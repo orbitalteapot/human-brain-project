@@ -5,5 +5,7 @@ av             # PyAV — video/audio decoding for training
 bitsandbytes   # 8-bit optimizer — required to fit the default ~900M brain on 16 GB
 
 # Optional
-# faster-whisper   # transcript generation (transcribe.py)
-# torchao          # alternative 8-bit optimizer backend
+# faster-whisper                 # transcript generation (transcribe.py)
+# nvidia-cublas-cu12             # GPU transcription on a CUDA-13 torch (CTranslate2 needs CUDA-12 libs)
+# nvidia-cudnn-cu12==9.*         #   "  — transcribe.py auto-adds these to the loader path
+# torchao                        # alternative 8-bit optimizer backend

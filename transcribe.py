@@ -16,8 +16,42 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import sys
 from pathlib import Path
 from typing import Iterator, List, Tuple
+
+
+def _bootstrap_cuda12_libpath() -> None:
+    """Put pip-installed CUDA-12 cuBLAS/cuDNN on the loader path for GPU transcription.
+
+    faster-whisper's CTranslate2 backend links CUDA 12 (libcublas.so.12, cuDNN 9). A
+    CUDA-13 torch does not ship those sonames, so we locate the ``nvidia-*-cu12`` wheels
+    and re-exec once with ``LD_LIBRARY_PATH`` set. No-op if the wheels aren't installed
+    (transcription then falls back to CPU).
+    """
+    try:
+        import importlib.util
+
+        lib_dirs = []
+        for pkg in ("nvidia.cublas", "nvidia.cudnn"):
+            spec = importlib.util.find_spec(pkg)
+            if spec and spec.submodule_search_locations:
+                lib = os.path.join(next(iter(spec.submodule_search_locations)), "lib")
+                if os.path.isdir(lib):
+                    lib_dirs.append(lib)
+    except Exception:
+        return
+    if not lib_dirs:
+        return
+    existing = os.environ.get("LD_LIBRARY_PATH", "").split(":")
+    if all(directory in existing for directory in lib_dirs):
+        return
+    os.environ["LD_LIBRARY_PATH"] = ":".join(lib_dirs + [p for p in existing if p])
+    os.execv(sys.executable, [sys.executable, *sys.argv])
+
+
+_bootstrap_cuda12_libpath()
 
 # Matches MediaWindowDataset.SUPPORTED in brain/data/media.py.
 SUPPORTED = {".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v"}
