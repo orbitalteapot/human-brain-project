@@ -1,0 +1,65 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# Tooling caches
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+
+# Model checkpoints, optimizer state, and config sidecars
+checkpoints/
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.bak
+*.config.json
+
+# Training data — videos, transcripts, audio (regenerable / large)
+video/
+data/
+datasets/
+*.mp4
+*.mkv
+*.mov
+*.avi
+*.webm
+*.m4v
+*.wav
+*.mp3
+*.transcript.jsonl
+
+# Whisper / model caches
+.cache/
+*.bin
+
+# Logs and experiment tracking
+runs/
+logs/
+outputs/
+*.log
+wandb/
+tensorboard/
+events.out.tfevents.*
+
+# HPC / scheduler artifacts
+slurm-*.out
+*.sbatch.log
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/

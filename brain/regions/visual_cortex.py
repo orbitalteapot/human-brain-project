@@ -1,0 +1,246 @@
+"""Occipital lobe / ventral visual stream.
+
+Learns visual features and object candidates directly from RGB pixels, from random
+initialization. Slot attention performs the unsupervised object binding that the
+ventral stream is thought to support.
+"""
+
+from __future__ import annotations
+
+import math
+from typing import Dict, List, Optional, Tuple
+
+import torch
+import torch.nn as nn
+
+from ..config import Config
+from ._encoder import build_transformer_encoder
+
+
+def sincos_2d_position(height: int, width: int, dim: int) -> torch.Tensor:
+    """Deterministic 2-D position features; no visual knowledge is imported."""
+    if dim % 4 != 0:
+        raise ValueError("model_dim must be divisible by 4 for 2-D sine/cosine positions")
+    y, x = torch.meshgrid(
+        torch.arange(height, dtype=torch.float32),
+        torch.arange(width, dtype=torch.float32),
+        indexing="ij",
+    )
+    quarter = dim // 4
+    frequencies = torch.exp(
+        torch.arange(quarter, dtype=torch.float32)
+        * (-math.log(10_000.0) / max(quarter - 1, 1))
+    )
+    x_phase = x.reshape(-1, 1) * frequencies.reshape(1, -1)
+    y_phase = y.reshape(-1, 1) * frequencies.reshape(1, -1)
+    return torch.cat(
+        [x_phase.sin(), x_phase.cos(), y_phase.sin(), y_phase.cos()], dim=-1
+    )
+
+
+class SlotAttention(nn.Module):
+    """Unsupervised competitive grouping of patch tokens into persistent object candidates."""
+
+    def __init__(self, dim: int, num_slots: int, iterations: int, hidden_dim: int):
+        super().__init__()
+        self.dim = dim
+        self.num_slots = num_slots
+        self.iterations = iterations
+        self.scale = dim**-0.5
+        self.epsilon = 1e-8
+
+        self.slot_mu = nn.Parameter(torch.zeros(1, 1, dim))
+        self.slot_log_sigma = nn.Parameter(torch.zeros(1, 1, dim))
+        nn.init.xavier_uniform_(self.slot_mu)
+        nn.init.constant_(self.slot_log_sigma, -1.0)
+
+        self.input_norm = nn.LayerNorm(dim)
+        self.slot_norm = nn.LayerNorm(dim)
+        self.mlp_norm = nn.LayerNorm(dim)
+        self.to_q = nn.Linear(dim, dim, bias=False)
+        self.to_k = nn.Linear(dim, dim, bias=False)
+        self.to_v = nn.Linear(dim, dim, bias=False)
+        self.gru = nn.GRUCell(dim, dim)
+        self.mlp = nn.Sequential(
+            nn.Linear(dim, hidden_dim), nn.GELU(), nn.Linear(hidden_dim, dim)
+        )
+
+    def _initial_slots(self, batch_size: int, device: torch.device, dtype: torch.dtype) -> torch.Tensor:
+        mu = self.slot_mu.expand(batch_size, self.num_slots, -1).to(dtype=dtype)
+        sigma = self.slot_log_sigma.exp().expand_as(mu).to(device=device, dtype=dtype)
+        noise = torch.randn_like(mu) if self.training else torch.zeros_like(mu)
+        return mu + sigma * noise
+
+    def forward(
+        self, inputs: torch.Tensor, initial_slots: Optional[torch.Tensor] = None
+    ) -> Tuple[torch.Tensor, torch.Tensor]:
+        batch_size, _, _ = inputs.shape
+        slots = (
+            self._initial_slots(batch_size, inputs.device, inputs.dtype)
+            if initial_slots is None
+            else initial_slots
+        )
+        inputs = self.input_norm(inputs)
+        keys = self.to_k(inputs)
+        values = self.to_v(inputs)
+        attention = torch.empty(0, device=inputs.device)
+
+        for _ in range(self.iterations):
+            previous = slots
+            queries = self.to_q(self.slot_norm(slots))
+            logits = torch.einsum("bkd,bnd->bkn", queries, keys) * self.scale
+            # Competition is across slots for each visual patch.
+            attention = logits.softmax(dim=1) + self.epsilon
+            normalized = attention / attention.sum(dim=-1, keepdim=True)
+            updates = torch.einsum("bkn,bnd->bkd", normalized, values)
+
+            slots = self.gru(
+                updates.reshape(-1, self.dim), previous.reshape(-1, self.dim)
+            ).reshape(batch_size, self.num_slots, self.dim)
+            slots = slots + self.mlp(self.mlp_norm(slots))
+
+        return slots, attention
+
+
+class VisualCortex(nn.Module):
+    """Learns visual features and object candidates from RGB pixels from random initialization."""
+
+    def __init__(self, cfg: Config):
+        super().__init__()
+        self.cfg = cfg
+        dim = cfg.model_dim
+        self.patch_embed = nn.Conv2d(
+            3, dim, kernel_size=cfg.patch_size, stride=cfg.patch_size, bias=True
+        )
+        self.mask_token = nn.Parameter(torch.zeros(1, 1, dim))
+        nn.init.normal_(self.mask_token, std=0.02)
+
+        patch_position = sincos_2d_position(
+            cfg.patches_per_side, cfg.patches_per_side, dim
+        )
+        self.register_buffer("patch_position", patch_position.unsqueeze(0), persistent=False)
+
+        frame_layer = nn.TransformerEncoderLayer(
+            d_model=dim,
+            nhead=cfg.transformer_heads,
+            dim_feedforward=4 * dim,
+            dropout=cfg.dropout,
+            activation="gelu",
+            batch_first=True,
+            norm_first=True,
+        )
+        self.frame_encoder = build_transformer_encoder(
+            frame_layer, cfg.frame_encoder_layers, cfg
+        )
+        self.slot_attention = SlotAttention(
+            dim=dim,
+            num_slots=cfg.num_object_slots,
+            iterations=cfg.slot_iterations,
+            hidden_dim=2 * dim,
+        )
+
+        self.decoder = nn.Sequential(
+            nn.Linear(2 * dim, 2 * dim),
+            nn.GELU(),
+            nn.Linear(2 * dim, cfg.patch_pixels + 1),
+        )
+
+        self.temporal_cls = nn.Parameter(torch.zeros(1, 1, dim))
+        self.temporal_position = nn.Parameter(
+            torch.randn(1, cfg.video_frames + 1, dim) * 0.02
+        )
+        temporal_layer = nn.TransformerEncoderLayer(
+            d_model=dim,
+            nhead=cfg.transformer_heads,
+            dim_feedforward=4 * dim,
+            dropout=cfg.dropout,
+            activation="gelu",
+            batch_first=True,
+            norm_first=True,
+        )
+        self.temporal_encoder = build_transformer_encoder(
+            temporal_layer, cfg.temporal_encoder_layers, cfg
+        )
+
+    def _mask_patches(self, tokens: torch.Tensor) -> torch.Tensor:
+        if not self.training or self.cfg.visual_mask_ratio <= 0.0:
+            return tokens
+        mask = torch.rand(tokens.shape[:2], device=tokens.device) < self.cfg.visual_mask_ratio
+        return torch.where(mask.unsqueeze(-1), self.mask_token.to(tokens.dtype), tokens)
+
+    def _decode_slots(
+        self, slots: torch.Tensor
+    ) -> Tuple[torch.Tensor, torch.Tensor]:
+        """Decode slots to raw RGB patches with soft ownership masks."""
+        batch, frames, slot_count, dim = slots.shape
+        patch_count = self.cfg.patch_count
+        position = self.patch_position.to(dtype=slots.dtype)
+        position = position[:, None, None, :, :].expand(
+            batch, frames, slot_count, patch_count, dim
+        )
+        slot_grid = slots.unsqueeze(3).expand(-1, -1, -1, patch_count, -1)
+        decoded = self.decoder(torch.cat([slot_grid, position], dim=-1))
+        patch_rgb = decoded[..., : self.cfg.patch_pixels]
+        mask_logits = decoded[..., self.cfg.patch_pixels :]
+        masks = mask_logits.softmax(dim=2)
+        reconstructed_patches = (patch_rgb * masks).sum(dim=2)
+        reconstruction = self._unpatchify(reconstructed_patches)
+        return reconstruction, masks.squeeze(-1)
+
+    def _unpatchify(self, patches: torch.Tensor) -> torch.Tensor:
+        batch, frames, patch_count, patch_pixels = patches.shape
+        side = self.cfg.patches_per_side
+        patch = self.cfg.patch_size
+        expected = side * side
+        if patch_count != expected or patch_pixels != self.cfg.patch_pixels:
+            raise ValueError("Unexpected patch tensor shape")
+        pixels = patches.reshape(batch, frames, side, side, 3, patch, patch)
+        pixels = pixels.permute(0, 1, 4, 2, 5, 3, 6).contiguous()
+        return pixels.reshape(batch, frames, 3, self.cfg.image_size, self.cfg.image_size)
+
+    def forward(self, video: torch.Tensor, decode: bool = True) -> Dict[str, torch.Tensor]:
+        batch, frames, channels, height, width = video.shape
+        if channels != 3 or height != self.cfg.image_size or width != self.cfg.image_size:
+            raise ValueError(
+                f"Expected video [B,T,3,{self.cfg.image_size},{self.cfg.image_size}], "
+                f"received {tuple(video.shape)}"
+            )
+
+        patches = self.patch_embed(video.reshape(batch * frames, channels, height, width))
+        tokens = patches.flatten(2).transpose(1, 2)
+        tokens = self._mask_patches(tokens + self.patch_position.to(tokens.dtype))
+        tokens = self.frame_encoder(tokens).reshape(
+            batch, frames, self.cfg.patch_count, self.cfg.model_dim
+        )
+
+        frame_slots: List[torch.Tensor] = []
+        frame_attention: List[torch.Tensor] = []
+        previous_slots: Optional[torch.Tensor] = None
+        for frame_index in range(frames):
+            current_slots, attention = self.slot_attention(
+                tokens[:, frame_index], initial_slots=previous_slots
+            )
+            frame_slots.append(current_slots)
+            frame_attention.append(attention)
+            # Reusing prior slots as initialization creates temporal object identity pressure.
+            previous_slots = current_slots
+
+        slots = torch.stack(frame_slots, dim=1)
+        attention = torch.stack(frame_attention, dim=1)
+
+        scene_tokens = slots.mean(dim=2)
+        cls = self.temporal_cls.expand(batch, -1, -1)
+        temporal = torch.cat([cls, scene_tokens], dim=1)
+        temporal = temporal + self.temporal_position[:, : frames + 1]
+        latent = self.temporal_encoder(temporal)[:, 0]
+
+        result: Dict[str, torch.Tensor] = {
+            "latent": latent,
+            "slots": slots,
+            "patch_attention": attention,
+        }
+        if decode:
+            reconstruction, masks = self._decode_slots(slots)
+            result["reconstruction"] = reconstruction
+            result["decoder_masks"] = masks
+        return result

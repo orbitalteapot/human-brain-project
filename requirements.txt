@@ -1,0 +1,9 @@
+# Install a torch build matching the target machine's CUDA — see pytorch.org/get-started.
+torch
+numpy
+av             # PyAV — video/audio decoding for training
+bitsandbytes   # 8-bit optimizer — required to fit the default ~900M brain on 16 GB
+
+# Optional
+# faster-whisper   # transcript generation (transcribe.py)
+# torchao          # alternative 8-bit optimizer backend
