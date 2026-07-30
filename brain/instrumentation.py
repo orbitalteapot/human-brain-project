@@ -54,6 +54,7 @@ class BrainProbe:
         "visual_cortex",
         "auditory_cortex",
         "language_cortex",
+        "language_production",
         "thalamus",
         "brainstem",
         "prefrontal_cortex",

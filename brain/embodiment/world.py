@@ -33,11 +33,6 @@ JOINT_NAMES = (
 NUM_JOINTS = len(JOINT_NAMES)
 
 
-def _hex(color: str) -> np.ndarray:
-    color = color.lstrip("#")
-    return np.array([int(color[i : i + 2], 16) for i in (0, 2, 4)], dtype=np.float32) / 255.0
-
-
 class World:
     def __init__(self, cfg: Config, world: WorldConfig | None = None):
         self.cfg = cfg
@@ -52,6 +47,9 @@ class World:
         grid = np.indices((self.height, self.width), dtype=np.float32)
         self._rows = grid[0]
         self._cols = grid[1]
+        # Per-pixel camera-space ray offsets (constant); world dirs are built each frame.
+        self._ray_u = (self._cols - self.width / 2) / self.focal
+        self._ray_v = -(self._rows - self.height / 2) / self.focal
         self._eye_frames: Deque[np.ndarray] = deque(maxlen=cfg.video_frames)
         self.reset()
 
@@ -131,46 +129,125 @@ class World:
         return eye, forward, right, up
 
     # -------------------------------------------------------------- senses
-    def _scene_spheres(self) -> list:
-        spheres = [(np.array(p[:3], dtype=np.float32), float(p[3]), _hex(p[4]))
-                   for p in self.wc.landmarks]
-        tp = self.wc.teacher_pos
-        spheres.append((np.array(tp[:3], dtype=np.float32), float(tp[3]), _hex(tp[4])))
-        return spheres
+    def _body_spheres(self, kin: Dict[str, object], eye: np.ndarray) -> list:
+        """Approximate the visible body as spheres along each bone (head excluded)."""
+        skin = np.array([0.82, 0.63, 0.49], dtype=np.float32)
+        cloth = np.array([0.24, 0.34, 0.55], dtype=np.float32)
+        spheres: list = []
+
+        def capsule(a: np.ndarray, b: np.ndarray, radius: float, color: np.ndarray, n: int) -> None:
+            for i in range(n + 1):
+                f = i / n
+                spheres.append((a * (1.0 - f) + b * f, radius, color))
+
+        capsule(kin["hip"], kin["shoulder"], 0.14, cloth, 5)  # torso
+        for side in ("L", "R"):
+            base, knee, foot = kin["legs"][side]
+            capsule(base, knee, 0.09, cloth, 4)
+            capsule(knee, foot, 0.07, cloth, 4)
+            spheres.append((foot, 0.08, skin))
+            sbase, elbow, hand = kin["arms"][side]
+            capsule(sbase, elbow, 0.07, skin, 4)
+            capsule(elbow, hand, 0.06, skin, 4)
+            spheres.append((hand, 0.07, skin))
+
+        # Drop anything hugging the camera (own neck/head) so it doesn't fill the view.
+        return [(c.astype(np.float32), r, col) for c, r, col in spheres
+                if np.linalg.norm(c - eye) > 0.32]
+
+    def _raycast_room(self, eye: np.ndarray, d: np.ndarray):
+        """Nearest hit on the enclosing box; returns (t, colour, inward-normal)."""
+        wc = self.wc
+        half = wc.room_size / 2.0
+        inf = np.float32(1e9)
+        ox, oy, oz = float(eye[0]), float(eye[1]), float(eye[2])
+        dx, dy, dz = d[..., 0], d[..., 1], d[..., 2]
+
+        def axis_t(o, dd, lo, hi):
+            with np.errstate(divide="ignore", invalid="ignore"):
+                t = np.where(dd > 0, (hi - o) / dd, (lo - o) / dd)
+            return np.where(np.abs(dd) < 1e-8, inf, t)
+
+        tx = axis_t(ox, dx, -half, half)
+        ty = axis_t(oy, dy, 0.0, wc.room_height)
+        tz = axis_t(oz, dz, -half, half)
+        t = np.minimum(np.minimum(tx, ty), tz)
+
+        face_x = (tx <= ty) & (tx <= tz)
+        face_y = (ty < tx) & (ty <= tz)
+        face_z = ~(face_x | face_y)
+
+        normal = np.zeros(d.shape, dtype=np.float32)
+        normal[..., 0] = np.where(face_x, -np.sign(dx), 0.0)
+        normal[..., 1] = np.where(face_y, -np.sign(dy), 0.0)
+        normal[..., 2] = np.where(face_z, -np.sign(dz), 0.0)
+
+        color = np.empty(d.shape, dtype=np.float32)
+        color[:] = np.array([0.66, 0.67, 0.72], dtype=np.float32)          # generic wall
+        color[face_y & (dy < 0)] = np.array([0.46, 0.41, 0.35])            # floor
+        color[face_y & (dy > 0)] = np.array([0.90, 0.90, 0.95])            # ceiling
+        color[face_x & (dx > 0)] = np.array([0.74, 0.58, 0.54])            # +x wall
+        color[face_x & (dx < 0)] = np.array([0.54, 0.68, 0.58])            # -x wall
+        color[face_z & (dz > 0)] = np.array([0.56, 0.60, 0.74])            # +z wall
+        color[face_z & (dz < 0)] = np.array([0.72, 0.66, 0.52])            # -z wall
+        return t, color, normal
+
+    def _raycast_body(self, eye: np.ndarray, d: np.ndarray, kin: Dict[str, object]):
+        t_best = np.full(d.shape[:2], np.float32(1e9))
+        color = np.zeros(d.shape, dtype=np.float32)
+        normal = np.zeros(d.shape, dtype=np.float32)
+        for center, radius, col in self._body_spheres(kin, eye):
+            oc = eye - center
+            b = (d * oc).sum(axis=-1)
+            c = float(oc @ oc) - radius * radius
+            disc = b * b - c
+            sq = np.sqrt(np.maximum(disc, 0.0))
+            t = -b - sq
+            hit = (disc > 0.0) & (t > 0.05) & (t < t_best)
+            if hit.any():
+                t_best = np.where(hit, t, t_best)
+                point = eye[None, None, :] + t[..., None] * d
+                n = point - center[None, None, :]
+                n = n / (np.linalg.norm(n, axis=-1, keepdims=True) + 1e-8)
+                color = np.where(hit[..., None], col[None, None, :], color)
+                normal = np.where(hit[..., None], n, normal)
+        return t_best, color, normal
 
     def _render_eye(self) -> np.ndarray:
         kin = self._kinematics()
         eye, forward, right, up = self._eye_pose(kin)
-        image = np.empty((self.height, self.width, 3), dtype=np.float32)
 
-        # Sky above the horizon, ground below it.
-        horizon = self.height / 2 + self.focal * forward[1]
-        vertical = self._rows / max(self.height - 1, 1)
-        sky = np.stack([0.45 + 0.25 * vertical, 0.6 + 0.2 * vertical,
-                        0.85 - 0.1 * vertical], axis=-1)
-        ground = np.stack([0.25 + 0.1 * vertical, 0.35 + 0.15 * vertical,
-                           0.2 + 0.05 * vertical], axis=-1)
-        below = (self._rows >= horizon)[..., None]
-        image[:] = np.where(below, ground, sky)
+        d = (
+            forward[None, None, :]
+            + self._ray_u[..., None] * right[None, None, :]
+            + self._ray_v[..., None] * up[None, None, :]
+        )
+        d = d / (np.linalg.norm(d, axis=-1, keepdims=True) + 1e-8)
 
-        # Painter's algorithm: draw spheres far to near.
-        drawables = []
-        for center, radius, color in self._scene_spheres():
-            rel = center - eye
-            depth = float(np.dot(rel, forward))
-            if depth <= 0.1:
-                continue
-            px = self.width / 2 + self.focal * float(np.dot(rel, right)) / depth
-            py = self.height / 2 - self.focal * float(np.dot(rel, up)) / depth
-            r_px = self.focal * radius / depth
-            drawables.append((depth, px, py, r_px, color))
-        for _depth, px, py, r_px, color in sorted(drawables, key=lambda d: -d[0]):
-            if r_px < 0.5:
-                continue
-            mask = (self._cols - px) ** 2 + (self._rows - py) ** 2 <= r_px ** 2
-            shade = float(np.clip(1.2 - _depth * 0.03, 0.35, 1.0))
-            image[mask] = color * shade
-        return np.clip(image, 0.0, 1.0)
+        t_wall, wall_color, wall_normal = self._raycast_room(eye, d)
+        t_body, body_color, body_normal = self._raycast_body(eye, d, kin)
+
+        use_body = t_body < t_wall
+        t = np.where(use_body, t_body, t_wall)
+        base = np.where(use_body[..., None], body_color, wall_color)
+        normal = np.where(use_body[..., None], body_normal, wall_normal)
+        hit = eye[None, None, :] + t[..., None] * d
+
+        # Diffuse lighting from a ceiling lamp + ambient fill.
+        light = np.array([0.0, self.wc.room_height - 0.2, 0.0], dtype=np.float32)
+        to_light = light[None, None, :] - hit
+        dist = np.linalg.norm(to_light, axis=-1, keepdims=True) + 1e-8
+        lambert = np.clip((normal * (to_light / dist)).sum(-1, keepdims=True), 0.0, 1.0)
+        atten = 1.0 / (1.0 + 0.006 * dist * dist)
+        intensity = self.wc.ambient_light + (1.0 - self.wc.ambient_light) * lambert * atten
+        image = base * intensity
+
+        # Floor grid lines for a sense of depth and motion.
+        on_floor = hit[..., 1] < 0.05
+        gx = np.abs(((hit[..., 0] + 0.5) % 1.0) - 0.5)
+        gz = np.abs(((hit[..., 2] + 0.5) % 1.0) - 0.5)
+        image[on_floor & ((gx < 0.025) | (gz < 0.025))] *= 0.55
+        return np.clip(image, 0.0, 1.0).astype(np.float32)
 
     def _synth_audio(self) -> np.ndarray:
         samples = self.cfg.audio_samples
@@ -179,8 +256,9 @@ class World:
         if self.voice_vol > 1e-3:
             wave += self.voice_vol * np.sin(2 * math.pi * self.voice_freq * t)
         if self._teacher_active():
-            distance = abs(self.wc.teacher_pos[0] - self.torso_x)
-            attenuation = 1.0 / (1.0 + 0.3 * distance)
+            tx, tz = self.wc.teacher_pos[0], self.wc.teacher_pos[2]
+            distance = math.hypot(tx - self.torso_x, tz)
+            attenuation = 1.0 / (1.0 + 0.15 * distance)
             wave += attenuation * np.sin(2 * math.pi * self.wc.teacher_hz * t)
         return np.clip(wave, -1.0, 1.0)
 
@@ -211,45 +289,35 @@ class World:
         }
 
     # ----------------------------------------------------------------- step
-    def step(self, motor: np.ndarray) -> Tuple[Dict[str, np.ndarray], float, bool, Dict[str, float]]:
+    def _physics(self, joint_cmd: np.ndarray, dt: float) -> None:
+        """One physics substep: integrate joints, translate via the stance foot, hold upright."""
         wc = self.wc
-        dt = wc.world_seconds_per_step
-        motor = np.clip(np.asarray(motor, dtype=np.float32), -1.0, 1.0)
-        joint_cmd = motor[:NUM_JOINTS]
         self.angles = np.clip(
             self.angles + joint_cmd * wc.joint_speed * dt, -wc.joint_limit, wc.joint_limit
         )
-        self.voice_freq = wc.voice_min_hz + (motor[10] * 0.5 + 0.5) * (
-            wc.voice_max_hz - wc.voice_min_hz
-        )
-        self.voice_vol = float(np.clip(motor[11] * 0.5 + 0.5, 0.0, 1.0))
-
         kin = self._kinematics()
-        contacts = {}
         stance_side, stance_y = None, math.inf
         for side in ("L", "R"):
             foot = kin["legs"][side][2]
-            on_ground = foot[1] <= 0.03
-            contacts[side] = on_ground
-            if on_ground and foot[1] < stance_y:
+            if foot[1] <= 0.03 and foot[1] < stance_y:
                 stance_side, stance_y = side, foot[1]
 
-        # Locomotion via a no-slip stance foot: the planted foot stays put, so
-        # cycling the legs translates the torso.
+        # No-slip stance foot: the planted foot stays put, so cycling the legs moves the torso.
         forward_speed = 0.0
         stance_rel_x = 0.0
         for side in ("L", "R"):
             rel_x = float(kin["legs"][side][2][0] - self.torso_x)
             if side == stance_side:
-                delta = rel_x - self._prev_rel_x[side]
-                shift = delta * wc.traction
+                shift = (rel_x - self._prev_rel_x[side]) * wc.traction
                 self.torso_x -= shift
                 forward_speed = -shift / dt
                 stance_rel_x = rel_x
             self._prev_rel_x[side] = float(kin["legs"][side][2][0] - self.torso_x)
         self.torso_vx = 0.8 * self.torso_vx + 0.2 * forward_speed
 
-        # Vertical support / falling.
+        wall = wc.room_size / 2.0 - wc.wall_margin
+        self.torso_x = float(np.clip(self.torso_x, -wall, wall))
+
         if stance_side is not None:
             self.torso_vy += (
                 wc.support_stiffness * (wc.stand_height - self.torso_y)
@@ -259,22 +327,37 @@ class World:
             self.torso_vy -= wc.gravity * dt
         self.torso_y = max(0.0, self.torso_y + self.torso_vy * dt)
 
-        # Balance: gravity tips the torso; keeping the stance foot under the body
-        # provides a restoring torque.
+        # Passive ankle stiffness holds it upright (no balance task); leg placement steers.
         self.pitch_vel += (
             wc.balance_gain * math.sin(self.pitch)
+            - wc.ankle_stiffness * self.pitch
             - wc.balance_gain * 0.6 * stance_rel_x
         ) * dt
         self.pitch_vel *= 0.98
         self.pitch += self.pitch_vel * dt
 
+    def step(self, motor: np.ndarray) -> Tuple[Dict[str, np.ndarray], float, bool, Dict[str, float]]:
+        wc = self.wc
+        dt = wc.world_seconds_per_step
+        motor = np.clip(np.asarray(motor, dtype=np.float32), -1.0, 1.0)
+        joint_cmd = motor[:NUM_JOINTS]
+        self.voice_freq = wc.voice_min_hz + (motor[10] * 0.5 + 0.5) * (
+            wc.voice_max_hz - wc.voice_min_hz
+        )
+        # Silence is the default; the being must actively drive the channel positive to speak.
+        self.voice_vol = float(np.clip(motor[11], 0.0, 1.0))
+
+        # Action repeat: hold the command over several substeps for bigger, learnable strides.
+        for _ in range(max(1, wc.action_repeat)):
+            self._physics(joint_cmd, dt)
         self._eye_frames.append(self._render_eye())
         self.step_index += 1
 
+        # Only a real fall ends the episode; passive uprightness keeps it continuous.
         fell = self.torso_y < wc.fall_height or abs(self.pitch) > wc.pitch_limit
-        timeout = self.step_index >= wc.max_episode_steps
-        done = fell or timeout
+        done = fell
 
+        # Walking-first reward: forward speed dominates; balance/energy are minor.
         upright = math.exp(-(self.pitch ** 2) / 0.2)
         reward = (
             wc.forward_weight * float(np.clip(self.torso_vx, -2.0, 2.0))
@@ -321,30 +404,33 @@ class World:
             bones.append(seg(sbase, elbow, "#c9bda3"))
             bones.append(seg(elbow, hand, "#c9bda3"))
 
-        objects = [{"pos": list(p[:3]), "r": p[3], "color": p[4]} for p in self.wc.landmarks]
+        objects = []
         sounds = []
         if self._teacher_active():
             tp = self.wc.teacher_pos
-            sounds.append({"pos": list(tp[:3]), "freq": self.wc.teacher_hz, "amp": 1.0})
+            sounds.append({"pos": [float(tp[0]), float(tp[1]), float(tp[2])],
+                           "freq": float(self.wc.teacher_hz), "amp": 1.0})
         if self.voice_vol > 0.05:
-            eye = kin["shoulder"]
-            sounds.append({"pos": [round(float(v), 3) for v in eye],
-                           "freq": round(self.voice_freq, 1), "amp": round(self.voice_vol, 2)})
+            mouth = kin["shoulder"]
+            sounds.append({"pos": [round(float(v), 3) for v in mouth],
+                           "freq": round(float(self.voice_freq), 1),
+                           "amp": round(float(self.voice_vol), 2)})
 
         eye, forward, _right, _up = self._eye_pose(kin)
         retina = self._eye_frames[-1]
         small = retina[::4, ::4]  # ~28x28 preview
         return {
+            "room": {"size": float(self.wc.room_size), "height": float(self.wc.room_height)},
             "bones": bones,
             "objects": objects,
             "sounds": sounds,
-            "teacher": {"pos": list(self.wc.teacher_pos[:3]),
+            "teacher": {"pos": [float(v) for v in self.wc.teacher_pos[:3]],
                         "color": self.wc.teacher_pos[4],
-                        "active": self._teacher_active()},
+                        "active": bool(self._teacher_active())},
             "camera": {"pos": [round(float(v), 3) for v in eye],
                        "dir": [round(float(v), 3) for v in forward]},
-            "torso": {"x": round(self.torso_x, 3), "y": round(self.torso_y, 3),
-                      "pitch": round(self.pitch, 3)},
-            "eye": {"w": small.shape[1], "h": small.shape[0],
+            "torso": {"x": round(float(self.torso_x), 3), "y": round(float(self.torso_y), 3),
+                      "pitch": round(float(self.pitch), 3)},
+            "eye": {"w": int(small.shape[1]), "h": int(small.shape[0]),
                     "px": (small * 255).astype(np.uint8).reshape(-1).tolist()},
         }

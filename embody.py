@@ -32,6 +32,11 @@ def main() -> None:
     parser.add_argument("--steps", type=int, default=0, help="0 means run until interrupted")
     parser.add_argument("--save-every", type=int, default=2_000)
     parser.add_argument("--update-every", type=int, default=8)
+    parser.add_argument("--narrate-every", type=int, default=150,
+                        help="steps between unprompted self-descriptions (0 disables)")
+    parser.add_argument("--full-brain", action="store_true",
+                        help="train the whole brain (slower); default trains only the sensorimotor path")
+    parser.add_argument("--lr", type=float, default=None, help="embodied learning rate")
     parser.add_argument("--viz", action="store_true", help="serve the browser dashboard")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8080)
@@ -53,7 +58,8 @@ def main() -> None:
     model = Brain(cfg)
     world = World(cfg, WorldConfig())
     viz = VizServer(args.host, args.port).start() if args.viz else None
-    trainer = EmbodiedTrainer(model, cfg, device, world=world, viz=viz, update_every=args.update_every)
+    trainer = EmbodiedTrainer(model, cfg, device, world=world, viz=viz, update_every=args.update_every,
+                              narrate_every=args.narrate_every, motor_only=not args.full_brain, lr=args.lr)
 
     if args.checkpoint.exists():
         trainer.load(args.checkpoint)

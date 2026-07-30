@@ -12,7 +12,7 @@ from __future__ import annotations
 import time
 from dataclasses import asdict
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, Optional
 
 import torch
 import torch.nn.functional as F
@@ -22,9 +22,14 @@ from .world import World
 from ..brain import Brain
 from ..checkpoint import load_compatible
 from ..config import Config, write_config_sidecar
+from ..data import ByteTokenizer
 from ..instrumentation import BrainProbe
 from ..optim import build_optimizer
 from ..losses import object_mask_regularization
+
+# The only regions trained during embodied RL (motor_only): the sensorimotor loop.
+# Everything else stays frozen so walking is fast and video-learned vision/language persist.
+MOTOR_TRAINABLE = ("thalamus", "brainstem", "hippocampus", "basal_ganglia", "motor_cortex")
 
 
 class EmbodiedTrainer:
@@ -37,25 +42,40 @@ class EmbodiedTrainer:
         viz: Optional["object"] = None,
         gamma: float = 0.99,
         update_every: int = 8,
-        entropy_coef: float = 5e-3,
+        entropy_coef: float = 1e-2,
         value_coef: float = 0.5,
         pixel_coef: float = 1.0,
+        narrate_every: int = 150,
+        motor_only: bool = True,
+        lr: Optional[float] = None,
     ):
         self.model = model.to(device)
         self.cfg = cfg
         self.device = device
         self.world = world or World(cfg, WorldConfig())
         self.viz = viz
+        self.motor_only = motor_only
         self.probe = BrainProbe(self.model)
+
+        if motor_only:
+            for name, param in self.model.named_parameters():
+                param.requires_grad = name.split(".", 1)[0] in MOTOR_TRAINABLE
+        trainable = [p for p in self.model.parameters() if p.requires_grad]
+        motor_lr = lr if lr is not None else (3e-4 if motor_only else cfg.learning_rate)
         self.optimizer, optimizer_name = build_optimizer(
-            model.parameters(), cfg.learning_rate, cfg.weight_decay, cfg.use_8bit_optimizer
+            trainable, motor_lr, cfg.weight_decay, cfg.use_8bit_optimizer
         )
-        print(f"Optimizer: {optimizer_name}")
+        print(
+            f"Optimizer: {optimizer_name} · lr {motor_lr:g} · "
+            f"{sum(p.numel() for p in trainable) / 1e6:.1f}M trainable"
+            + (" (sensorimotor only)" if motor_only else "")
+        )
         self.gamma = gamma
         self.update_every = update_every
         self.entropy_coef = entropy_coef
         self.value_coef = value_coef
         self.pixel_coef = pixel_coef
+        self.narrate_every = narrate_every
 
         self.memory: Optional[torch.Tensor] = None
         self.drives = torch.zeros(1, cfg.drive_dim, device=device)
@@ -64,10 +84,12 @@ class EmbodiedTrainer:
         self.steps = 0
         self.episodes = 0
 
-        self._buffer: List[Dict[str, torch.Tensor]] = []
         self._pred_workspace: Optional[torch.Tensor] = None
         self._ema_reward = 0.0
         self._ema_loss = 0.0
+        self._tokenizer = ByteTokenizer(cfg.text_tokens)
+        self._pending_chat: Optional[dict] = None
+        self._chat_id = 0
 
     # --------------------------------------------------------- developmental
     def _telemetry(self) -> torch.Tensor:
@@ -104,8 +126,6 @@ class EmbodiedTrainer:
         while True:
             done, info, reward = self._act(obs)
             obs = self._last_obs
-            if len(self._buffer) >= self.update_every or done:
-                self._update(bootstrap=not done)
             if done:
                 self.episodes += 1
                 obs = self.world.reset()
@@ -126,12 +146,35 @@ class EmbodiedTrainer:
         age = self._age_fraction()
         gate = self._speech_gate()
 
+        # Hear anything the user typed/spoke from the dashboard.
+        heard = self.viz.messages() if self.viz is not None else []
+        user_text = " ".join(heard).strip()
+        if user_text:
+            text = self._tokenizer.encode(user_text).unsqueeze(0).to(self.device)
+            gate = torch.ones(1, 1, device=self.device)  # attend when spoken to
+
         outputs = self.model.encode(
             video, audio, text, sensors, telemetry, self.drives, age, gate,
-            self.memory, decode_visual=True,
+            self.memory, decode_visual=not self.motor_only,
         )
         memory = outputs["memory"]
         workspace = outputs["workspace"]
+
+        # Reply when addressed, otherwise periodically describe the current scene
+        # (both grounded in the being's live vision via memory_latent).
+        utterance = None
+        if user_text:
+            with torch.no_grad():
+                reply_ids = self.model.speak(outputs["memory_latent"], max_len=60, greedy=True)
+            utterance = {"you": user_text, "being": ByteTokenizer.decode(reply_ids[0].tolist()).strip()}
+        elif self.narrate_every and self.steps % self.narrate_every == 0:
+            with torch.no_grad():
+                narration_ids = self.model.speak(outputs["memory_latent"], max_len=40, greedy=False)
+            utterance = {"being": ByteTokenizer.decode(narration_ids[0].tolist()).strip()}
+        if utterance is not None:
+            self._chat_id += 1
+            utterance["id"] = self._chat_id
+            self._pending_chat = utterance  # persists in every frame until replaced
 
         distribution = self.model.motor_cortex.distribution(memory)
         action = distribution.sample()
@@ -145,81 +188,62 @@ class EmbodiedTrainer:
         # Curiosity: prediction error of the pretrained world model, as intrinsic reward.
         curiosity = 0.0
         if self._pred_workspace is not None:
-            curiosity = F.smooth_l1_loss(
-                self._pred_workspace, workspace.detach()
-            ).item()
+            curiosity = F.smooth_l1_loss(self._pred_workspace, workspace.detach()).item()
         self._pred_workspace = self.model.cerebellum.predict_next_passive(memory.detach())
-
         reward = env_reward + self.world.wc.curiosity_weight * curiosity
 
-        pixel_loss = F.smooth_l1_loss(outputs["visual_reconstruction"], video)
-        mask_entropy, slot_usage = object_mask_regularization(outputs["decoder_masks"])
+        next_memory = memory.detach()
+        # One-step TD bootstrap from the next state's value: a cheap no-grad forward
+        # (no vision decode, no checkpoint recompute) so we never hold two graphs.
+        with torch.no_grad():
+            if done:
+                bootstrap = 0.0
+            else:
+                nv, na, nt, ns = self._obs_tensors(next_obs)
+                nxt = self.model.encode(
+                    nv, na, nt, ns, telemetry, self.drives, age, gate,
+                    next_memory, decode_visual=False,
+                )
+                bootstrap = float(nxt["value"].reshape(-1)[0])
 
-        self._buffer.append({
-            "log_prob": log_prob,
-            "entropy": entropy,
-            "value": value,
-            "reward": float(reward),
-            "pixel": pixel_loss,
-            "mask_entropy": mask_entropy,
-            "slot_usage": slot_usage,
-            "done": bool(done),
-        })
+        returns = torch.tensor([reward + self.gamma * bootstrap], device=self.device)
+        advantage = returns - value.detach()
 
-        # Truncated recurrence: carry memory forward but stop gradients at each step.
-        self.memory = memory.detach()
-        self.drives = (self.drives + 0.01 * outputs["drive_delta"].detach()).clamp(0.0, 1.0)
-        self.developmental_seconds += self.cfg.developmental_seconds_per_step
-        self.steps += 1
-        self._last_obs = next_obs
-        self._ema_reward = 0.99 * self._ema_reward + 0.01 * reward
-        return done, info, reward
-
-    def _update(self, bootstrap: bool) -> None:
-        if not self._buffer:
-            return
-        rewards = [record["reward"] for record in self._buffer]
-        values = torch.cat([record["value"] for record in self._buffer])
-
-        returns: List[float] = []
-        running = values[-1].item() if bootstrap else 0.0
-        for step in reversed(range(len(rewards))):
-            running = rewards[step] + self.gamma * running * (0.0 if self._buffer[step]["done"] else 1.0)
-            returns.insert(0, running)
-        return_tensor = torch.tensor(returns, device=self.device)
-        advantage = return_tensor - values.detach()
-        if advantage.numel() > 1:
-            advantage = (advantage - advantage.mean()) / (advantage.std() + 1e-6)
-
-        log_probs = torch.cat([record["log_prob"] for record in self._buffer])
-        entropies = torch.cat([record["entropy"] for record in self._buffer])
-        policy_loss = -(log_probs * advantage).mean() - self.entropy_coef * entropies.mean()
-        value_loss = F.smooth_l1_loss(values, return_tensor)
-        pixel_loss = torch.stack([record["pixel"] for record in self._buffer]).mean()
-        mask_entropy = torch.stack([record["mask_entropy"] for record in self._buffer]).mean()
-        slot_usage = torch.stack([record["slot_usage"] for record in self._buffer]).mean()
-
-        loss = (
-            policy_loss
-            + self.value_coef * value_loss
-            + self.pixel_coef * pixel_loss
-            + self.cfg.mask_entropy_weight * mask_entropy
-            + self.cfg.slot_usage_weight * slot_usage
-        )
+        policy_loss = -(log_prob * advantage).mean() - self.entropy_coef * entropy.mean()
+        value_loss = F.smooth_l1_loss(value, returns)
+        loss = policy_loss + self.value_coef * value_loss
+        if not self.motor_only:
+            # Keep refining vision only when the full brain is unfrozen.
+            pixel_loss = F.smooth_l1_loss(outputs["visual_reconstruction"], video)
+            mask_entropy, slot_usage = object_mask_regularization(outputs["decoder_masks"])
+            loss = (
+                loss
+                + self.pixel_coef * pixel_loss
+                + self.cfg.mask_entropy_weight * mask_entropy
+                + self.cfg.slot_usage_weight * slot_usage
+            )
 
         self.optimizer.zero_grad(set_to_none=True)
         loss.backward()
         torch.nn.utils.clip_grad_norm_(self.model.parameters(), 1.0)
         self.optimizer.step()
 
+        # Truncated recurrence: carry memory forward but stop gradients at each step.
+        self.memory = next_memory
+        self.drives = (self.drives + 0.01 * outputs["drive_delta"].detach()).clamp(0.0, 1.0)
+        self.developmental_seconds += self.cfg.developmental_seconds_per_step
+        self.steps += 1
+        self._last_obs = next_obs
+        self._ema_reward = 0.99 * self._ema_reward + 0.01 * reward
         self._ema_loss = 0.99 * self._ema_loss + 0.01 * float(loss.detach())
-        self._buffer.clear()
+        return done, info, reward
 
     # ------------------------------------------------------------------ viz
     def _publish(self, info: Dict[str, float], reward: float) -> None:
         frame = {
             "t": self.steps,
             "world": self.world.state(),
+            "chat": self._pending_chat,
             "brain": {
                 "activations": self.probe.snapshot(),
                 "cause": self.probe.cause(),

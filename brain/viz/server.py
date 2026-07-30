@@ -17,6 +17,20 @@ from typing import Optional
 _INDEX = Path(__file__).with_name("index.html")
 
 
+def _json_default(obj):
+    """Coerce numpy scalars/arrays (and anything else) into JSON-safe values."""
+    item = getattr(obj, "item", None)
+    if callable(item):
+        try:
+            return obj.item()
+        except (ValueError, TypeError):
+            pass
+    tolist = getattr(obj, "tolist", None)
+    if callable(tolist):
+        return obj.tolist()
+    return str(obj)
+
+
 class VizServer:
     def __init__(self, host: str = "127.0.0.1", port: int = 8080):
         self.host = host
@@ -25,9 +39,18 @@ class VizServer:
         self._frame = json.dumps({"t": 0, "world": None, "brain": None, "metrics": {}})
         self._condition = threading.Condition()
         self._httpd: Optional[ThreadingHTTPServer] = None
+        self._inbox: list = []
+        self._inbox_lock = threading.Lock()
+
+    def messages(self) -> list:
+        """Drain and return any text the user has sent from the dashboard."""
+        with self._inbox_lock:
+            pending = self._inbox[:]
+            self._inbox.clear()
+        return pending
 
     def publish(self, frame: dict) -> None:
-        payload = json.dumps(frame, separators=(",", ":"))
+        payload = json.dumps(frame, separators=(",", ":"), default=_json_default)
         with self._condition:
             self._frame = payload
             self._version += 1
@@ -51,6 +74,23 @@ class VizServer:
                     self._serve_stream()
                 else:
                     self._serve_index()
+
+            def do_POST(self):  # noqa: N802 (http.server API)
+                if not self.path.startswith("/say"):
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+                length = int(self.headers.get("Content-Length", 0))
+                raw = self.rfile.read(length) if length else b"{}"
+                try:
+                    text = str(json.loads(raw).get("text", "")).strip()
+                except (ValueError, TypeError):
+                    text = ""
+                if text:
+                    with server._inbox_lock:
+                        server._inbox.append(text)
+                self.send_response(204)
+                self.end_headers()
 
             def _serve_index(self):
                 body = _INDEX.read_bytes()

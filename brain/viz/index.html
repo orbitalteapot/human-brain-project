@@ -65,6 +65,20 @@
       </div>
       <canvas id="spark" class="flat" width="356" height="70" style="margin-top:10px"></canvas>
     </div>
+    <div class="card">
+      <h2>Talk to it 🎤</h2>
+      <div id="chatlog" style="height:120px;overflow-y:auto;font-size:12px;background:#05070a;border-radius:6px;padding:6px;margin-bottom:6px"></div>
+      <div style="display:flex;gap:6px">
+        <input id="chatinput" placeholder="say something…" autocomplete="off"
+               style="flex:1;background:#0d1117;color:#e6edf3;border:1px solid #30363d;border-radius:6px;padding:6px;font-size:12px" />
+        <button id="chatsend" style="background:#238636;color:#fff;border:0;border-radius:6px;padding:6px 10px;cursor:pointer">Send</button>
+        <button id="chatmic" title="click to speak" style="background:#30363d;color:#fff;border:0;border-radius:6px;padding:6px 8px;cursor:pointer">🎤</button>
+      </div>
+      <label style="font-size:11px;opacity:.85;display:block;margin-top:6px">
+        <input type="checkbox" id="chatspeak" checked> speak replies ·
+        <input type="checkbox" id="chatvoice" checked> hear its voice
+      </label>
+    </div>
   </div>
 </div>
 
@@ -95,12 +109,42 @@ camera.position.set(-3, 3, 5);
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
 
-scene.add(new THREE.HemisphereLight(0xbfd4ff, 0x202020, 1.1));
-const sun = new THREE.DirectionalLight(0xffffff, 1.0);
-sun.position.set(5, 10, 4);
-scene.add(sun);
-const grid = new THREE.GridHelper(80, 80, 0x2a3646, 0x1a2230);
-scene.add(grid);
+scene.add(new THREE.HemisphereLight(0xbfd4ff, 0x20242c, 0.5));
+const lamp = new THREE.PointLight(0xfff2d6, 1.3, 0, 1.4);
+scene.add(lamp);
+
+let roomBuilt = false;
+function buildRoom(size, height) {
+  if (roomBuilt) return; roomBuilt = true;
+  const h = size / 2;
+  lamp.position.set(0, height - 0.3, 0);
+  scene.fog = new THREE.Fog(0x0d1117, height, size * 1.3);
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(size, size),
+    new THREE.MeshStandardMaterial({ color: 0x6a5f50, roughness: 0.95 }));
+  floor.rotation.x = -Math.PI / 2; scene.add(floor);
+  scene.add(new THREE.GridHelper(size, size, 0x3a4657, 0x2a3646));
+  const ceil = new THREE.Mesh(new THREE.PlaneGeometry(size, size),
+    new THREE.MeshStandardMaterial({ color: 0xd8d8e0, roughness: 1 }));
+  ceil.rotation.x = Math.PI / 2; ceil.position.y = height; scene.add(ceil);
+  const walls = [
+    { pos: [0, height / 2, -h], ry: 0, col: 0xb8a884 },          // -z
+    { pos: [0, height / 2, h], ry: Math.PI, col: 0x8f99bc },     // +z
+    { pos: [-h, height / 2, 0], ry: Math.PI / 2, col: 0x8ab094 },// -x
+    { pos: [h, height / 2, 0], ry: -Math.PI / 2, col: 0xbc9489 },// +x
+  ];
+  walls.forEach(s => {
+    const wall = new THREE.Mesh(new THREE.PlaneGeometry(size, height),
+      new THREE.MeshStandardMaterial({ color: s.col, roughness: 1, side: THREE.DoubleSide }));
+    wall.position.set(s.pos[0], s.pos[1], s.pos[2]); wall.rotation.y = s.ry; scene.add(wall);
+  });
+  const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.3, 16, 12),
+    new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfff2d6, emissiveIntensity: 1 }));
+  bulb.position.copy(lamp.position); scene.add(bulb);
+}
+
+const head = new THREE.Mesh(new THREE.SphereGeometry(0.15, 20, 16),
+  new THREE.MeshStandardMaterial({ color: 0xe8c8a0, roughness: 0.6 }));
+head.visible = false; scene.add(head);
 
 const boneMat = new THREE.MeshStandardMaterial({ color: 0xd9d2c5, roughness: 0.7 });
 const bonePool = [];
@@ -150,10 +194,17 @@ function spawnRipple(pos, color) {
 
 function renderWorld(w) {
   const shown = toggles.world.checked;
+  if (w.room) buildRoom(w.room.size, w.room.height);
   let bi = 0;
   for (; bi < w.bones.length; bi++) placeBone(bone(bi), w.bones[bi].a, w.bones[bi].b, w.bones[bi].color);
   for (let k = bi; k < bonePool.length; k++) bonePool[k].visible = false;
   bonePool.forEach(m => m.visible = m.visible && shown);
+
+  // Head sphere sits at the tip of the neck bone (bones[1] = shoulder→head).
+  if (w.bones.length > 1) {
+    head.position.set(w.bones[1].b[0], w.bones[1].b[1], w.bones[1].b[2]);
+    head.visible = shown;
+  }
 
   const objs = w.objects.concat([{ pos: w.teacher.pos, r: 0.5, color: w.teacher.color }]);
   let oi = 0;
@@ -190,13 +241,20 @@ animate();
 
 // ------------------------------------------------------------- brain graph
 const NODES = {
-  visual_cortex: [0.12, 0.16, 'vision'], auditory_cortex: [0.12, 0.34, 'hearing'],
-  language_cortex: [0.12, 0.52, 'language'], thalamus: [0.12, 0.70, 'thalamus'],
-  brainstem: [0.12, 0.88, 'brainstem'], prefrontal_cortex: [0.40, 0.36, 'prefrontal'],
-  association: [0.40, 0.66, 'association'], hippocampus: [0.62, 0.36, 'hippocampus'],
-  cerebellum: [0.62, 0.70, 'cerebellum'], basal_ganglia: [0.86, 0.20, 'basal g.'],
-  amygdala: [0.86, 0.40, 'amygdala'], hypothalamus: [0.86, 0.58, 'hypothal.'],
-  motor_cortex: [0.86, 0.82, 'motor'],
+  visual_cortex:       [0.11, 0.12, 'visual ctx'],
+  auditory_cortex:     [0.11, 0.30, 'auditory ctx'],
+  language_cortex:     [0.11, 0.48, 'Wernicke'],
+  thalamus:            [0.11, 0.66, 'thalamus'],
+  brainstem:           [0.11, 0.84, 'brainstem'],
+  prefrontal_cortex:   [0.37, 0.30, 'prefrontal'],
+  association:         [0.37, 0.64, 'association'],
+  hippocampus:         [0.58, 0.34, 'hippocampus'],
+  cerebellum:          [0.58, 0.66, 'cerebellum'],
+  basal_ganglia:       [0.87, 0.12, 'basal ganglia'],
+  amygdala:            [0.87, 0.30, 'amygdala'],
+  hypothalamus:        [0.87, 0.48, 'hypothalamus'],
+  motor_cortex:        [0.87, 0.66, 'motor ctx'],
+  language_production: [0.87, 0.84, 'Broca'],
 };
 const EDGES = [
   ['visual_cortex', 'prefrontal_cortex'], ['auditory_cortex', 'prefrontal_cortex'],
@@ -206,6 +264,8 @@ const EDGES = [
   ['prefrontal_cortex', 'hippocampus'], ['hippocampus', 'basal_ganglia'],
   ['hippocampus', 'amygdala'], ['hippocampus', 'hypothalamus'],
   ['hippocampus', 'motor_cortex'], ['hippocampus', 'cerebellum'],
+  ['hippocampus', 'language_production'],       // memory -> speech production
+  ['language_cortex', 'language_production'],    // arcuate fasciculus (Wernicke -> Broca)
 ];
 const bcan = document.getElementById('brain'), bctx = bcan.getContext('2d');
 function px(n) { return [NODES[n][0] * bcan.width, NODES[n][1] * bcan.height]; }
@@ -261,6 +321,60 @@ function drawSpark() {
   sctx.strokeStyle = '#3fb950'; sctx.lineWidth = 1.5; sctx.stroke();
 }
 
+// ------------------------------------------------------------------ chat
+const chatlog = document.getElementById('chatlog');
+function appendChat(who, text) {
+  const line = document.createElement('div');
+  line.style.margin = '2px 0';
+  const tag = who === 'you' ? '<b style="color:#58a6ff">you</b>' : '<b style="color:#3fb950">being</b>';
+  line.innerHTML = `${tag} ${text || '…'}`;
+  chatlog.appendChild(line); chatlog.scrollTop = chatlog.scrollHeight;
+}
+async function sendMessage(text) {
+  text = (text || '').trim(); if (!text) return;
+  appendChat('you', text);
+  try { await fetch('/say', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) }); }
+  catch (e) { appendChat('being', '(offline)'); }
+}
+const chatInput = document.getElementById('chatinput');
+document.getElementById('chatsend').onclick = () => { sendMessage(chatInput.value); chatInput.value = ''; };
+chatInput.addEventListener('keydown', e => { if (e.key === 'Enter') { sendMessage(chatInput.value); chatInput.value = ''; } });
+
+// Microphone -> browser speech recognition -> text (Chrome/Edge).
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+const micBtn = document.getElementById('chatmic');
+if (SR) {
+  const recog = new SR(); recog.lang = 'en-US'; recog.interimResults = false;
+  let listening = false;
+  micBtn.onclick = () => { listening ? recog.stop() : recog.start(); };
+  recog.onstart = () => { listening = true; micBtn.style.background = '#a3311f'; };
+  recog.onend = () => { listening = false; micBtn.style.background = '#30363d'; };
+  recog.onresult = e => sendMessage(e.results[0][0].transcript);
+} else {
+  micBtn.disabled = true; micBtn.title = 'speech recognition not supported in this browser';
+}
+
+// Speaker: browser text-to-speech for replies + a WebAudio tone for its raw voice.
+function speak(text) {
+  if (!text || !document.getElementById('chatspeak').checked || !window.speechSynthesis) return;
+  const u = new SpeechSynthesisUtterance(text); u.rate = 1.0; u.pitch = 1.0;
+  window.speechSynthesis.cancel(); window.speechSynthesis.speak(u);
+}
+let audioCtx, osc, gain;
+function voiceTone(freq, vol) {
+  if (!document.getElementById('chatvoice').checked) { if (gain) gain.gain.value = 0; return; }
+  if (!audioCtx) {
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    osc = audioCtx.createOscillator(); gain = audioCtx.createGain();
+    osc.type = 'sawtooth'; gain.gain.value = 0; osc.connect(gain).connect(audioCtx.destination); osc.start();
+  }
+  osc.frequency.value = Math.max(50, freq || 100);
+  gain.gain.value = vol > 0.05 ? Math.min(vol, 1) * 0.08 : 0;
+}
+// AudioContext needs a user gesture to start.
+document.body.addEventListener('click', () => { if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume(); }, { once: true });
+let lastChatId = 0;
+
 // ------------------------------------------------------------------ stream
 const set = (id, v) => document.getElementById(id).textContent = v;
 const source = new EventSource('/stream');
@@ -281,6 +395,8 @@ source.onmessage = (event) => {
   set('dominant', (f.brain && f.brain.cause ? f.brain.cause.dominant : '—') || '—');
   set('voice', `${(m.voice_vol ?? 0).toFixed(2)} @ ${(m.voice_freq ?? 0).toFixed(0)}Hz`);
   set('teacher', m.teacher ? 'speaking' : 'silent');
+  if (f.chat && f.chat.id > lastChatId) { lastChatId = f.chat.id; appendChat('being', f.chat.being); speak(f.chat.being); }
+  voiceTone(m.voice_freq ?? 0, m.voice_vol ?? 0);
   hist.push(m.reward_ema ?? 0); if (hist.length > 240) hist.shift();
   drawSpark();
 };
