@@ -37,6 +37,7 @@ def main() -> None:
     parser.add_argument("--batch-size", type=int, default=8)
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--save-every", type=int, default=1_000)
+    parser.add_argument("--log-every", type=int, default=25, help="steps between progress logs")
     parser.add_argument(
         "--max-steps", type=int, default=0, help="0 means run to configured lifespan"
     )
@@ -73,14 +74,36 @@ def main() -> None:
     if args.checkpoint.exists():
         trainer.load(args.checkpoint)
 
+    total_videos = len(dataset.paths)
+    print(f"Streaming {total_videos} video(s) in a loop; Ctrl-C to stop.")
+    seen_videos: set = set()
+
     for batch in loader:
         metrics = trainer.pretrain_step(batch)
-        if trainer.steps % 25 == 0:
+
+        # Track which files are being watched and how far through each is.
+        watching = {}
+        paths, progress = batch.get("path"), batch.get("progress")
+        if paths is not None and progress is not None:
+            for file_path, fraction in zip(paths, progress.tolist()):
+                watching[file_path] = max(watching.get(file_path, 0.0), fraction)
+                if fraction >= 0.98:
+                    seen_videos.add(file_path)
+
+        if trainer.steps % args.log_every == 0:
             print(
-                f"step={trainer.steps} age={metrics['age_years']:.6f}y "
+                f"step={trainer.steps} age={metrics['age_years']:.4f}y "
                 f"loss={metrics['loss']:.4f} pixels={metrics['pixels']:.4f} "
-                f"slots={metrics['slots']:.4f} speech_gate={metrics['speech_gate']:.2f}"
+                f"speech={metrics['speech']:.4f} lang={metrics['language']:.4f} "
+                f"gate={metrics['speech_gate']:.2f}"
             )
+            if watching:
+                now = " · ".join(
+                    f"{Path(p).name} {f * 100:.0f}%" for p, f in sorted(watching.items())
+                )
+                print(f"  watching: {now}")
+            print(f"  videos seen: {len(seen_videos)}/{total_videos} (looping until stopped)")
+
         if trainer.steps % args.save_every == 0:
             trainer.save(args.checkpoint)
         if trainer.developmental_seconds >= cfg.target_experience_seconds:
