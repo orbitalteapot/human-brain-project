@@ -86,12 +86,19 @@ def fetch(name: str, root: Path, keep_archive: bool) -> None:
     print(f"\n{name} — {source['note']}")
     print(f"  ~{source['size_gb']} GiB → {destination}")
 
-    if destination.exists() and any(destination.iterdir()):
+    # A folder that merely exists proves nothing: an extraction killed halfway leaves
+    # most of the files behind, and silently training on 92% of a corpus is worse than
+    # failing loudly. Only the marker, written after extract() returns, means complete.
+    marker = destination / ".complete"
+    if marker.exists():
         print("  already present; skipping")
         return
+    if destination.exists() and any(destination.iterdir()):
+        print("  incomplete from an earlier run; re-extracting over it")
 
     archive = download(source["url"], root / "_archives")
     extract(archive, destination)
+    marker.touch()
     if not keep_archive:
         archive.unlink(missing_ok=True)
 
