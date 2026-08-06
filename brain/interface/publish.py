@@ -61,12 +61,15 @@ def encode_audio(waveform: torch.Tensor, sample_rate: int) -> Optional[str]:
 class TrainingPublisher:
     """Builds dashboard frames, throttled so it never paces the training loop."""
 
-    def __init__(self, broadcast, cfg, every: int = 10, media_every: int = 200):
+    def __init__(self, broadcast, cfg, every: int = 1, media_every: int = 20):
         self.broadcast = broadcast
         self.cfg = cfg
+        # Every call publishes by default. The trainers only call this at --log-every,
+        # so throttling again here multiplied the two intervals together and left the
+        # dashboard looking frozen — a frame every fifty steps at ordinary settings.
         self.every = max(every, 1)
         # Reconstructions and audio cost real work, so they refresh far less often
-        # than the numbers do.
+        # than the numbers do. Counted in publishes, not steps.
         self.media_every = max(media_every, 1)
         self.calls = 0
 

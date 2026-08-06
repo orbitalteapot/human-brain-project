@@ -356,3 +356,24 @@ def test_preflight_is_the_pipelines_first_stage():
     result = _pipeline("--days", "14", "--plan")
     lines = [line for line in result.stdout.splitlines() if line.startswith(("preflight", "corpora"))]
     assert lines and lines[0].startswith("preflight"), "nothing should run before the check"
+
+
+def test_module_trainers_honour_dashboard_controls():
+    """Most of a long run is spent in the module trainers, not the lifecycle stage.
+
+    Controls that only worked in `train.py` would leave Pause and Stop dead through the
+    reading and vision stages, which is where the days actually go.
+    """
+    source = (ROOT / "brain" / "modular.py").read_text()
+    assert "take_commands()" in source, "module trainers must drain dashboard commands"
+    assert "broadcast.paused" in source, "Pause must reach the module trainers"
+    assert "stopping" in source, "Stop must break the loop cleanly rather than kill it"
+
+
+def test_publisher_does_not_throttle_what_the_caller_already_throttled():
+    """Two intervals multiplied together left the dashboard looking frozen."""
+    from brain.config import Config
+    from brain.interface.publish import TrainingPublisher
+
+    publisher = TrainingPublisher(broadcast=None, cfg=Config())
+    assert publisher.every == 1

@@ -79,8 +79,31 @@ def run_module(
 
     started, last = time.time(), time.time()
     iterator = iter(loader)
+    stopping = False
     try:
         while True:
+            # Dashboard controls, honoured between steps so a click never interrupts a
+            # backward pass or a checkpoint write. The module trainers need this as much
+            # as the lifecycle does — they are where most of a long run is spent.
+            if publisher is not None:
+                for command in broadcast.take_commands():
+                    if command == "save":
+                        print(f"[{name}] checkpoint requested from the dashboard")
+                        trainer.save(args.checkpoint)
+                    elif command == "stop":
+                        print(f"[{name}] stop requested from the dashboard")
+                        stopping = True
+                while broadcast.paused and not stopping:
+                    print(f"[{name}] paused — GPU idle, nothing lost", flush=True)
+                    time.sleep(5)
+                    for command in broadcast.take_commands():
+                        if command == "save":
+                            trainer.save(args.checkpoint)
+                        elif command == "stop":
+                            stopping = True
+                if stopping:
+                    break
+
             try:
                 batch = next(iterator)
             except StopIteration:
