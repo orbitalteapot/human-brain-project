@@ -47,7 +47,7 @@ SOURCES = {
 
 def download(url: str, destination: Path) -> Path:
     """Fetch with a progress line, skipping anything already present."""
-    destination.parent.mkdir(parents=True, exist_ok=True)
+    destination.mkdir(parents=True, exist_ok=True)
     archive = destination / Path(url).name
     if archive.exists():
         print(f"  already downloaded: {archive.name}")
