@@ -1,0 +1,146 @@
+"""The developmental curriculum: what can be learned, and from what, at each age.
+
+Two things advance together as the being ages: which objectives are active, and which
+corpora it is fed. A one-year-old gets video and speech and does no reading; a
+twelve-year-old is mostly reading. Gates ramp rather than switch, so nothing arrives as
+a discontinuity in the loss.
+
+Age is driven by **experience actually consumed**, not by step count. The previous
+version added a fixed 3600 simulated seconds per optimizer step, which meant the whole
+curriculum shifted when the batch size or the GPU changed — an eighteen-year-old on one
+machine had seen three times as much as one on another.
+
+Gates that read zero are not merely down-weighted, they are *skipped*: a module whose
+gate is closed should not run a forward and backward pass to produce a gradient of
+exactly zero while weight decay quietly erodes it.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Dict, List
+
+from .config import Config
+
+# Objectives, and the age window over which each fades in.
+GATES = ("vision", "audio", "grounding", "hearing", "voice", "reading", "dialogue")
+
+
+@dataclass(frozen=True)
+class Stage:
+    name: str
+    start_years: float
+    diet: Dict[str, float]
+    description: str
+
+
+# Diets are relative weights over corpora; the sampler normalizes them.
+STAGES: List[Stage] = [
+    Stage("perception", 0.0, {"media": 0.7, "speech": 0.3},
+          "See, hear, segment objects, predict. No language at all."),
+    Stage("babble", 1.0, {"media": 0.5, "speech": 0.4, "voice": 0.1},
+          "First words and first sounds: grounding and the voice begin."),
+    Stage("speaking", 3.0, {"speech": 0.4, "media": 0.3, "voice": 0.2, "text": 0.1},
+          "Hearing and speaking at full weight; conversational turns."),
+    Stage("reading", 6.0, {"text": 0.5, "speech": 0.25, "media": 0.15, "voice": 0.1},
+          "Written language, read-aloud and dictation cycles."),
+    Stage("integration", 12.0, {"text": 0.3, "speech": 0.25, "media": 0.25, "voice": 0.2},
+          "Everything at full weight, longer context, dialogue."),
+]
+
+# (start, full) in simulated years for each gate's ramp.
+_RAMPS = {
+    "vision": (0.0, 0.0),
+    "audio": (0.0, 0.0),
+    "grounding": (1.0, 3.0),
+    "hearing": (1.0, 3.0),
+    "voice": (1.0, 3.0),
+    "reading": (6.0, 9.0),
+    "dialogue": (3.0, 6.0),
+}
+
+
+class Curriculum:
+    """Translates simulated age into gate weights and a corpus diet."""
+
+    def __init__(self, cfg: Config):
+        self.cfg = cfg
+        self.experience_seconds = 0.0
+
+    # ------------------------------------------------------------------- clock
+    def observe(self, seconds: float) -> None:
+        """Record experience consumed. This, and nothing else, advances age."""
+        self.experience_seconds += max(float(seconds), 0.0)
+
+    @property
+    def age_years(self) -> float:
+        """Simulated age, scaled so the target corpus spans the configured lifespan."""
+        fraction = self.experience_seconds / max(self.cfg.target_experience_seconds, 1e-9)
+        return min(fraction, 1.0) * self.cfg.years
+
+    @property
+    def age_fraction(self) -> float:
+        return min(self.age_years / max(self.cfg.years, 1e-9), 1.0)
+
+    @property
+    def finished(self) -> bool:
+        return self.experience_seconds >= self.cfg.target_experience_seconds
+
+    # ------------------------------------------------------------------- gates
+    def gate(self, name: str) -> float:
+        """Weight in [0, 1] for one objective at the current age."""
+        if name not in _RAMPS:
+            raise KeyError(f"unknown gate {name!r}; expected one of {GATES}")
+        start, full = _RAMPS[name]
+        age = self.age_years
+        # A degenerate ramp means "on from birth" — seeing and hearing are not waited
+        # for. Ordering this check first matters: at age 0 with start 0, testing
+        # `age <= start` would otherwise report vision as closed for the whole of the
+        # perception stage, which is the only stage in which it is the entire point.
+        if full <= start:
+            return 1.0 if age >= start else 0.0
+        if age <= start:
+            return 0.0
+        if age >= full:
+            return 1.0
+        return (age - start) / (full - start)
+
+    def gates(self) -> Dict[str, float]:
+        return {name: self.gate(name) for name in GATES}
+
+    def is_open(self, name: str, epsilon: float = 1e-6) -> bool:
+        """Whether the objective should run at all. Closed means skip, not down-weight."""
+        return self.gate(name) > epsilon
+
+    # ------------------------------------------------------------------ stages
+    @property
+    def stage(self) -> Stage:
+        age = self.age_years
+        current = STAGES[0]
+        for candidate in STAGES:
+            if age >= candidate.start_years:
+                current = candidate
+        return current
+
+    def diet(self) -> Dict[str, float]:
+        """Corpus mixing weights for the current stage, for MixedCorpusSampler."""
+        return dict(self.stage.diet)
+
+    # ------------------------------------------------------------- persistence
+    def state(self) -> Dict[str, float]:
+        return {"experience_seconds": self.experience_seconds}
+
+    def load_state(self, state: Dict[str, float]) -> None:
+        self.experience_seconds = float(state.get("experience_seconds", 0.0))
+
+    def summary(self) -> Dict[str, object]:
+        """What the dashboard shows: where the being is in its development."""
+        return {
+            "age_years": round(self.age_years, 4),
+            "stage": self.stage.name,
+            "description": self.stage.description,
+            "experience_hours": round(self.experience_seconds / 3600.0, 2),
+            "target_hours": self.cfg.lifetime_experience_hours,
+            "gates": {name: round(value, 3) for name, value in self.gates().items()},
+            "diet": self.diet(),
+        }

@@ -1,0 +1,107 @@
+"""MindState: what the being is, as distinct from what it knows.
+
+Weights are semantic memory and change slowly, at consolidation. Everything here changes
+continuously — the working trace, the narrative state, drives, the conversation so far —
+and previously none of it was saved at all, so every restart was amnesia.
+
+Kept separate from the checkpoint on purpose. Weights are gigabytes and rewritten at
+sleep; mind state is kilobytes and rewritten constantly. Saving them together would
+either make persistence too expensive to do often or make checkpointing too frequent.
+"""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Dict, List, Optional, Union
+
+import torch
+
+
+@dataclass
+class Turn:
+    """One exchange, stored as text so memory can be read and quoted."""
+
+    speaker: str
+    text: str
+    timestamp: float
+    age_years: float = 0.0
+
+
+@dataclass
+class MindState:
+    """Everything needed to wake up mid-thought."""
+
+    memory: Optional[torch.Tensor] = None
+    narrative: Optional[torch.Tensor] = None
+    drives: Optional[torch.Tensor] = None
+    experience_seconds: float = 0.0
+    steps: int = 0
+    sleep_cycles: int = 0
+    transcript: List[Turn] = field(default_factory=list)
+    segmenter: Dict[str, object] = field(default_factory=dict)
+    curiosity: Dict[str, object] = field(default_factory=dict)
+
+    @property
+    def age_years(self) -> float:
+        """Simulated age, from experience consumed rather than steps taken."""
+        return self.experience_seconds / (365.2425 * 24 * 3600)
+
+    def remember_turn(self, speaker: str, text: str, timestamp: float, age_years: float = 0.0) -> None:
+        text = text.strip()
+        if text:
+            self.transcript.append(Turn(speaker, text, timestamp, age_years))
+
+    def recent_dialogue(self, limit: int = 12) -> List[Turn]:
+        return self.transcript[-limit:]
+
+    def to(self, device: Union[str, torch.device]) -> "MindState":
+        device = torch.device(device)
+        for name in ("memory", "narrative", "drives"):
+            tensor = getattr(self, name)
+            if tensor is not None:
+                setattr(self, name, tensor.to(device))
+        return self
+
+    def save(self, path: Union[str, Path]) -> None:
+        """Atomic: a crash during a save must not cost the conversation."""
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "memory": None if self.memory is None else self.memory.detach().cpu(),
+            "narrative": None if self.narrative is None else self.narrative.detach().cpu(),
+            "drives": None if self.drives is None else self.drives.detach().cpu(),
+            "experience_seconds": self.experience_seconds,
+            "steps": self.steps,
+            "sleep_cycles": self.sleep_cycles,
+            "transcript": [asdict(t) for t in self.transcript],
+            "segmenter": self.segmenter,
+            "curiosity": self.curiosity,
+        }
+        temporary = path.with_suffix(path.suffix + ".tmp")
+        torch.save(payload, temporary)
+        temporary.replace(path)
+
+    @classmethod
+    def load(cls, path: Union[str, Path], device: Union[str, torch.device] = "cpu") -> "MindState":
+        payload = torch.load(path, map_location="cpu", weights_only=False)
+        state = cls(
+            memory=payload.get("memory"),
+            narrative=payload.get("narrative"),
+            drives=payload.get("drives"),
+            experience_seconds=float(payload.get("experience_seconds", 0.0)),
+            steps=int(payload.get("steps", 0)),
+            sleep_cycles=int(payload.get("sleep_cycles", 0)),
+            transcript=[Turn(**t) for t in payload.get("transcript", [])],
+            segmenter=payload.get("segmenter", {}),
+            curiosity=payload.get("curiosity", {}),
+        )
+        return state.to(device)
+
+    @classmethod
+    def load_or_new(
+        cls, path: Optional[Union[str, Path]], device: Union[str, torch.device] = "cpu"
+    ) -> "MindState":
+        if path is not None and Path(path).exists():
+            return cls.load(path, device)
+        return cls()

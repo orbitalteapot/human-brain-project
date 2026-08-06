@@ -1,0 +1,140 @@
+"""The library: what the being may read, and how it chooses.
+
+A single allow-listed directory, read-only, no network and no writes. The being chooses
+*what to read within it*, and nothing more — the scope is yours to set, and the code
+resolves every path against the root so a symlink cannot lead outside it.
+
+Choice is driven by learning progress, which produces a zone-of-proximal-development
+curriculum without anyone having to design one: documents that are already predicted
+well stop paying out, documents far beyond reach never start, and what remains is the
+material currently able to teach it something. When nobody is interacting, this is what
+it does.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Dict, Iterator, List, Optional, Union
+
+from .curiosity import Curiosity
+
+READABLE = {".txt", ".text", ".md", ".rst", ".json", ".csv", ".py"}
+
+
+@dataclass
+class Document:
+    path: Path
+    name: str
+    size: int
+    offset: int = 0  # how far in it has read, so it can resume where it left off
+
+    @property
+    def finished(self) -> bool:
+        return self.offset >= self.size
+
+
+class Library:
+    """A bounded corpus the being reads at its own pace and in its own order."""
+
+    def __init__(
+        self,
+        root: Union[str, Path],
+        curiosity: Optional[Curiosity] = None,
+        chunk_bytes: int = 4096,
+    ):
+        self.root = Path(root).expanduser().resolve()
+        if not self.root.is_dir():
+            raise NotADirectoryError(f"library root is not a directory: {self.root}")
+        self.chunk_bytes = chunk_bytes
+        self.curiosity = curiosity or Curiosity()
+        self.documents: Dict[str, Document] = {}
+        self.refresh()
+
+    def _permitted(self, path: Path) -> bool:
+        """Inside the root after resolution, so a symlink cannot escape the allow-list."""
+        try:
+            resolved = path.resolve()
+        except OSError:
+            return False
+        return resolved.is_file() and self.root in resolved.parents
+
+    def refresh(self) -> int:
+        """Rescan the root. New files become available; removed ones disappear."""
+        found = 0
+        seen = set()
+        for path in sorted(self.root.rglob("*")):
+            if path.suffix.lower() not in READABLE or not self._permitted(path):
+                continue
+            name = str(path.relative_to(self.root))
+            seen.add(name)
+            if name not in self.documents:
+                self.documents[name] = Document(path, name, path.stat().st_size)
+                found += 1
+        for name in set(self.documents) - seen:
+            del self.documents[name]
+        return found
+
+    # ------------------------------------------------------------------ choose
+    def choose(self) -> Optional[Document]:
+        """The document currently affording the most learning.
+
+        Unread documents are tried first — an unopened book could be anything, and
+        that optimism is what stops it rereading its favourite forever.
+        """
+        available = [d for d in self.documents.values() if not d.finished]
+        if not available:
+            for document in self.documents.values():
+                document.offset = 0  # a second pass; it has changed since the first
+            available = list(self.documents.values())
+        if not available:
+            return None
+
+        names = [d.name for d in available]
+        chosen = self.curiosity.best(names)
+        return self.documents.get(chosen, available[0])
+
+    def read(self, document: Optional[Document] = None) -> Optional[Dict[str, object]]:
+        """Read the next chunk of a document, advancing its position."""
+        document = document or self.choose()
+        if document is None:
+            return None
+        try:
+            with document.path.open("rb") as handle:
+                handle.seek(document.offset)
+                raw = handle.read(self.chunk_bytes)
+        except OSError:
+            del self.documents[document.name]
+            return None
+
+        if not raw:
+            document.offset = document.size
+            return None
+
+        document.offset += len(raw)
+        return {
+            "name": document.name,
+            "text": raw.decode("utf-8", errors="replace"),
+            "offset": document.offset,
+            "size": document.size,
+            "progress": document.offset / max(document.size, 1),
+        }
+
+    def report(self, name: str, error: float) -> float:
+        """Tell the library how hard that passage was; returns learning progress."""
+        return self.curiosity.observe(name, error)
+
+    def __len__(self) -> int:
+        return len(self.documents)
+
+    def __iter__(self) -> Iterator[Document]:
+        return iter(self.documents.values())
+
+    def summary(self, limit: int = 10) -> Dict[str, object]:
+        ranked = self.curiosity.ranking([d.name for d in self.documents.values()])[:limit]
+        return {
+            "root": str(self.root),
+            "documents": len(self.documents),
+            "finished": sum(1 for d in self.documents.values() if d.finished),
+            "most_rewarding": [{"name": n, "progress": round(p, 6)} for n, p in ranked],
+        }

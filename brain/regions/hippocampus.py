@@ -1,10 +1,20 @@
-"""Hippocampus: recurrent episodic memory.
+"""Hippocampus: episodic memory, fast and slow.
 
-Binds the current workspace state into a persistent memory trace and supports recall
-by reconstructing modality latents from that trace.
+Two mechanisms, because remembering happens on two timescales.
+
+The **recurrent trace** is a GRU carrying the last few seconds, trained through the
+sequence with truncated BPTT. Previously this was reset to zeros on every step, which
+made it a projection of the present rather than a memory of anything.
+
+**Recall** is content-addressable retrieval from a store of past episodes, keyed by the
+current workspace state — pattern completion, which is what the hippocampus is actually
+for. Retrieval reaches back arbitrarily far without paying backprop for the distance,
+and because the store is a plain tensor it survives a shutdown.
 """
 
 from __future__ import annotations
+
+from typing import Optional
 
 import torch
 import torch.nn as nn
@@ -17,16 +27,66 @@ class Hippocampus(nn.Module):
         super().__init__()
         self.cfg = cfg
         dim = cfg.model_dim
+
         self.memory_cell = nn.GRUCell(dim, cfg.memory_dim)
         self.memory_to_latent = nn.Linear(cfg.memory_dim, dim)
 
-        # Recall heads: read stored modality content back out of the memory trace.
-        self.reconstruct_video_latent = nn.Linear(cfg.memory_dim, dim)
-        self.reconstruct_audio = nn.Linear(cfg.memory_dim, dim)
-        self.reconstruct_text = nn.Linear(cfg.memory_dim, dim)
+        # Recall heads: read stored modality content back out of the trace. Deeper than
+        # a single projection, because a linear map from the trace makes the memory
+        # reconstruction objective almost free to satisfy and therefore uninformative.
+        self.reconstruct_video_latent = self._recall_head(cfg.memory_dim, dim)
+        self.reconstruct_audio = self._recall_head(cfg.memory_dim, dim)
+        self.reconstruct_text = self._recall_head(cfg.memory_dim, dim)
+
+        # Retrieval: query the episodic store, project what comes back into workspace
+        # tokens the prefrontal cortex can attend over.
+        self.retrieval_query = nn.Linear(dim, dim)
+        self.retrieval_project = nn.Linear(dim, dim)
+        self.retrieval_norm = nn.LayerNorm(dim)
+
+        # Compressed summary of an episode, written to the store at event boundaries.
+        self.episode_encoder = nn.Sequential(
+            nn.Linear(cfg.memory_dim, dim), nn.GELU(), nn.Linear(dim, dim)
+        )
+
+    @staticmethod
+    def _recall_head(memory_dim: int, dim: int) -> nn.Module:
+        return nn.Sequential(nn.Linear(memory_dim, dim), nn.GELU(), nn.Linear(dim, dim))
 
     def initial_memory(self, batch_size: int, device: torch.device) -> torch.Tensor:
         return torch.zeros(batch_size, self.cfg.memory_dim, device=device)
 
     def forward(self, workspace_latent: torch.Tensor, memory: torch.Tensor) -> torch.Tensor:
-        return self.memory_cell(workspace_latent, memory)
+        # GRUCell has no autocast kernel and is numerically touchy in low precision;
+        # the recurrence is small, so run it in fp32 and cast back.
+        return self.memory_cell(workspace_latent.float(), memory.float()).to(memory.dtype)
+
+    def summarize(self, memory: torch.Tensor) -> torch.Tensor:
+        """The episode vector written to the store when an event closes."""
+        return self.episode_encoder(memory)
+
+    def recall(
+        self, query_latent: torch.Tensor, store: Optional[torch.Tensor], top_k: int
+    ) -> torch.Tensor:
+        """Retrieve ``top_k`` episodes from ``store`` [N, D]; ``[B, top_k, D]``.
+
+        Returns zero tokens when the store is empty or ``top_k`` is zero, so early
+        training — when nothing has been remembered yet — needs no special casing.
+        """
+        batch, dim = query_latent.shape[0], self.cfg.model_dim
+        empty = torch.zeros(batch, top_k, dim, device=query_latent.device, dtype=query_latent.dtype)
+        if top_k <= 0 or store is None or store.numel() == 0:
+            return empty
+
+        store = store.to(query_latent.device, query_latent.dtype)
+        query = torch.nn.functional.normalize(self.retrieval_query(query_latent), dim=-1)
+        keys = torch.nn.functional.normalize(store, dim=-1)
+        similarity = query @ keys.T
+
+        take = min(top_k, store.shape[0])
+        _, indices = similarity.topk(take, dim=-1)
+        retrieved = store[indices]
+
+        if take < top_k:
+            retrieved = torch.cat([retrieved, empty[:, take:]], dim=1)
+        return self.retrieval_norm(self.retrieval_project(retrieved))

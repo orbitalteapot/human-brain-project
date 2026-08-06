@@ -9,11 +9,37 @@ deeper on a fixed-VRAM GPU.
 from __future__ import annotations
 
 import copy
+import functools
+import math
 from typing import Optional
 
 import torch
 import torch.nn as nn
 from torch.utils.checkpoint import checkpoint
+
+
+@functools.lru_cache(maxsize=32)
+def _position_table(length: int, dim: int, device: torch.device, dtype: torch.dtype):
+    position = torch.arange(length, device=device, dtype=torch.float32).unsqueeze(1)
+    frequency = torch.exp(
+        torch.arange(0, dim, 2, device=device, dtype=torch.float32)
+        * (-math.log(10_000.0) / dim)
+    )
+    table = torch.zeros(length, dim, device=device, dtype=torch.float32)
+    table[:, 0::2] = (position * frequency).sin()
+    table[:, 1::2] = (position * frequency).cos()
+    return table.to(dtype).unsqueeze(0)
+
+
+def sinusoidal_position(
+    length: int, dim: int, device: torch.device, dtype: torch.dtype
+) -> torch.Tensor:
+    """Deterministic 1-D positions, ``[1, length, dim]``.
+
+    Unlearned, so sequences longer than anything seen in training still get sensible
+    positions — which matters for audio, where utterance length varies freely.
+    """
+    return _position_table(length, dim, device, dtype)
 
 
 class CheckpointedTransformerEncoder(nn.Module):

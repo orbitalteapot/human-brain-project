@@ -1,75 +1,190 @@
 """Broca's area: language production.
 
-An autoregressive byte decoder that turns the being's current cognitive state into
-text, one token at a time. The cognitive state is injected as a prefix token, then a
-causal transformer predicts each following byte — so speech is grounded in what the
-being currently perceives and remembers, rather than free-floating.
+An autoregressive byte decoder. The cognitive state is injected as a prefix token and a
+causal transformer predicts each following byte, so what it says is grounded in what it
+currently perceives and remembers rather than free-floating.
+
+Two objectives train it. Grounded production conditions on the memory state and learns
+to describe; plain next-byte modelling over a text corpus teaches the structure of
+written language itself. The same weights serve reading and writing.
+
+Generation keeps a key/value cache. Without one, emitting sixty bytes means sixty full
+forward passes through the stack, which is affordable in a training loop and not
+affordable in a conversation.
 """
 
 from __future__ import annotations
+
+from typing import List, Optional, Tuple
 
 import torch
 import torch.nn as nn
 
 from ..config import Config
 from ..data.tokenizer import ByteTokenizer
-from ._encoder import build_transformer_encoder
+from ._encoder import sinusoidal_position
+
+
+class _CachedBlock(nn.Module):
+    """Pre-LN decoder block that can append to a running key/value cache."""
+
+    def __init__(self, dim: int, heads: int, dropout: float):
+        super().__init__()
+        self.norm_attention = nn.LayerNorm(dim)
+        self.attention = nn.MultiheadAttention(dim, heads, dropout=dropout, batch_first=True)
+        self.norm_feedforward = nn.LayerNorm(dim)
+        self.feedforward = nn.Sequential(
+            nn.Linear(dim, 4 * dim), nn.GELU(), nn.Dropout(dropout), nn.Linear(4 * dim, dim)
+        )
+        self.dropout = nn.Dropout(dropout)
+
+    def forward(
+        self,
+        hidden: torch.Tensor,
+        cache: Optional[torch.Tensor] = None,
+        causal: bool = True,
+    ) -> Tuple[torch.Tensor, torch.Tensor]:
+        normed = self.norm_attention(hidden)
+        keys = normed if cache is None else torch.cat([cache, normed], dim=1)
+
+        mask = None
+        if causal and normed.shape[1] > 1:
+            length = normed.shape[1]
+            mask = torch.triu(
+                torch.full((length, keys.shape[1]), float("-inf"), device=hidden.device),
+                diagonal=1 + keys.shape[1] - length,
+            )
+
+        attended, _ = self.attention(normed, keys, keys, attn_mask=mask, need_weights=False)
+        hidden = hidden + self.dropout(attended)
+        hidden = hidden + self.dropout(self.feedforward(self.norm_feedforward(hidden)))
+        return hidden, keys
 
 
 class LanguageProductionCortex(nn.Module):
     def __init__(self, cfg: Config):
         super().__init__()
+        self.cfg = cfg
         dim = cfg.model_dim
         self.max_tokens = cfg.text_tokens
         self.embedding = nn.Embedding(
             ByteTokenizer.VOCAB_SIZE, dim, padding_idx=ByteTokenizer.PAD
         )
         self.state_proj = nn.Linear(dim, dim)
-        self.position = nn.Parameter(torch.randn(1, cfg.text_tokens + 1, dim) * 0.02)
-        layer = nn.TransformerEncoderLayer(
-            d_model=dim,
-            nhead=cfg.transformer_heads,
-            dim_feedforward=4 * dim,
-            dropout=cfg.dropout,
-            activation="gelu",
-            batch_first=True,
-            norm_first=True,
-        )
-        self.transformer = build_transformer_encoder(
-            layer, cfg.language_production_layers, cfg
+        self.context_proj = nn.Linear(dim, dim)
+        self.blocks = nn.ModuleList(
+            _CachedBlock(dim, cfg.transformer_heads, cfg.dropout)
+            for _ in range(cfg.language_production_layers)
         )
         self.norm = nn.LayerNorm(dim)
         self.head = nn.Linear(dim, ByteTokenizer.VOCAB_SIZE)
+        # Reading and writing are the same statistics; tying the embedding to the
+        # output saves ~0.4M parameters and couples the two directions.
+        self.head.weight = self.embedding.weight
+        # nn.Embedding defaults to N(0,1), which through a tied head produces logits
+        # scaled by sqrt(dim) — initial cross-entropy an order of magnitude above
+        # ln(vocab) and a model that starts by unlearning its own initialization.
+        nn.init.normal_(self.embedding.weight, std=0.02)
+        nn.init.zeros_(self.head.bias)
+        with torch.no_grad():
+            self.embedding.weight[ByteTokenizer.PAD].zero_()
 
-    def forward(self, state: torch.Tensor, tokens: torch.Tensor) -> torch.Tensor:
-        """Return logits [B, L+1, vocab]; position i predicts token i (prefix predicts token 0)."""
-        prefix = self.state_proj(state).unsqueeze(1)
-        if tokens.numel():
-            sequence = torch.cat([prefix, self.embedding(tokens)], dim=1)
-        else:
-            sequence = prefix
-        length = sequence.shape[1]
-        sequence = sequence + self.position[:, :length]
-        mask = torch.triu(
-            torch.full((length, length), float("-inf"), device=sequence.device), diagonal=1
+    def _run(
+        self,
+        sequence: torch.Tensor,
+        offset: int = 0,
+        caches: Optional[List[Optional[torch.Tensor]]] = None,
+    ) -> Tuple[torch.Tensor, List[torch.Tensor]]:
+        positions = sinusoidal_position(
+            offset + sequence.shape[1], sequence.shape[-1], sequence.device, sequence.dtype
         )
-        encoded = self.transformer(sequence, mask=mask)
-        return self.head(self.norm(encoded))
+        hidden = sequence + positions[:, offset : offset + sequence.shape[1]]
+
+        updated: List[torch.Tensor] = []
+        for index, block in enumerate(self.blocks):
+            cache = caches[index] if caches is not None else None
+            hidden, keys = block(hidden, cache=cache)
+            updated.append(keys)
+        return self.head(self.norm(hidden)), updated
+
+    def _prefix(
+        self, state: torch.Tensor, context: Optional[torch.Tensor]
+    ) -> torch.Tensor:
+        """What the utterance is conditioned on, as a sequence of tokens.
+
+        Conditioning on ``state`` alone squeezes the whole scene through one vector,
+        which is the same bottleneck that made word-to-object binding impossible on the
+        input side. Passing the workspace tokens lets a description attend to the
+        particular object or the particular word it is about.
+        """
+        projected = self.state_proj(state).unsqueeze(1)
+        if context is None or context.numel() == 0:
+            return projected
+        return torch.cat([self.context_proj(context), projected], dim=1)
+
+    def forward(
+        self,
+        state: torch.Tensor,
+        tokens: torch.Tensor,
+        context: Optional[torch.Tensor] = None,
+    ) -> torch.Tensor:
+        """Teacher-forced logits ``[B, L+1, vocab]``; position i predicts token i."""
+        prefix = self._prefix(state, context)
+        sequence = (
+            torch.cat([prefix, self.embedding(tokens)], dim=1) if tokens.numel() else prefix
+        )
+        logits, _ = self._run(sequence)
+        # Trim the conditioning away so position 0 is always "predict the first byte",
+        # whatever the prefix length. Callers and the loss keep one contract.
+        return logits[:, prefix.shape[1] - 1 :]
+
+    def language_model(self, tokens: torch.Tensor) -> torch.Tensor:
+        """Ungrounded next-byte logits over a text corpus, ``[B, L, vocab]``.
+
+        No state prefix: this is reading for its own sake, which is what teaches the
+        shape of written language rather than how to describe a scene.
+        """
+        logits, _ = self._run(self.embedding(tokens))
+        return logits
 
     @torch.no_grad()
-    def generate(self, state: torch.Tensor, max_len: int = 64, greedy: bool = True) -> torch.Tensor:
+    def generate(
+        self,
+        state: torch.Tensor,
+        max_len: int = 64,
+        greedy: bool = True,
+        temperature: float = 1.0,
+        context: Optional[torch.Tensor] = None,
+    ) -> torch.Tensor:
+        """Autoregressive sampling with a key/value cache."""
         batch = state.shape[0]
-        tokens = torch.zeros(batch, 0, dtype=torch.long, device=state.device)
-        finished = torch.zeros(batch, dtype=torch.bool, device=state.device)
+        device = state.device
+        finished = torch.zeros(batch, dtype=torch.bool, device=device)
+        emitted: List[torch.Tensor] = []
+
+        hidden = self._prefix(state, context)
+        caches: Optional[List[Optional[torch.Tensor]]] = None
+        offset = 0
+
         for _ in range(min(max_len, self.max_tokens)):
-            next_logits = self.forward(state, tokens)[:, -1]
+            logits, caches = self._run(hidden, offset=offset, caches=caches)
+            offset += hidden.shape[1]
+
+            step = logits[:, -1].float()
             if greedy:
-                nxt = next_logits.argmax(dim=-1)
+                nxt = step.argmax(dim=-1)
             else:
-                nxt = torch.distributions.Categorical(logits=next_logits).sample()
-            nxt = torch.where(finished, torch.zeros_like(nxt), nxt)
-            tokens = torch.cat([tokens, nxt.unsqueeze(1)], dim=1)
+                nxt = torch.distributions.Categorical(
+                    logits=step / max(temperature, 1e-6)
+                ).sample()
+
+            nxt = torch.where(finished, torch.full_like(nxt, ByteTokenizer.PAD), nxt)
+            emitted.append(nxt)
             finished |= nxt.eq(ByteTokenizer.PAD)
             if bool(finished.all()):
                 break
-        return tokens
+            hidden = self.embedding(nxt).unsqueeze(1)
+
+        if not emitted:
+            return torch.zeros(batch, 0, dtype=torch.long, device=device)
+        return torch.stack(emitted, dim=1)

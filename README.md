@@ -1,17 +1,52 @@
-# 🧠 Human Brain Project — a neural simulation of the brain, region by region
+# 🧠 Human Brain Project — a mind that sees, hears, reads, writes, and speaks
 
-A from-scratch, self-supervised agent that learns the way a person might: it lives a
-compressed **developmental lifecycle** by watching raw video (pixels + sound), then
-continues learning inside a **simple 3D world** where it controls a body — limbs,
-an eye, and a voice — while you watch its brain light up in real time.
+A from-scratch, self-supervised being with no body. It watches through a camera, listens
+through a microphone, reads what you give it, writes back, and speaks in a voice it
+learned itself — while you watch its brain work in a browser.
 
 Every module is a neural network standing in for one **section of the brain**. Nothing
-is pretrained: no pretrained image classifier, object detector, or language model. All
-structure is learned locally from raw experience.
+inside `brain/regions/` is pretrained: no image classifier, no language model, no ASR.
+What *is* borrowed lives in `brain/periphery/`, deliberately outside the brain, so the
+boundary stays visible.
 
-> ⚠️ **Expectations.** This is a research-scale sandbox (~900M parameters on one 16 GB GPU),
-> not a digital person. "Self-awareness" is the *goal that shapes the design*, not a
-> claim about the result. See [Will it become intelligent?](#will-it-become-intelligent).
+> ⚠️ **Expectations.** This is a research-scale sandbox, not a digital person.
+> "Self-awareness" is the *goal that shapes the design*, not a claim about the result.
+> See [What to actually expect](#what-to-actually-expect).
+
+---
+
+## Start here
+
+```bash
+# 0. Verify the machine is ready — catches a dead driver, a full disk, an empty
+#    video folder. Everything it reports is something that would otherwise cost days.
+python scripts/preflight.py --preset 32gb --gpu-decode
+
+# 1. Put your own footage in place. This is the one corpus you supply.
+mkdir -p corpora/video && cp /your/footage/*.mp4 corpora/video/
+
+# 2. Start. It fetches every other corpus (~80 GB), trains each part in turn,
+#    assembles them, and lives the lifecycle. Leave it alone.
+python run_pipeline.py --days 14 --preset 32gb --gpu-decode --workers 8
+```
+
+Watch it at **http://127.0.0.1:8080** — the same URL through every stage. Pause, force a
+checkpoint, or stop cleanly from there.
+
+| | |
+|---|---|
+| Check progress | `python run_pipeline.py --status` |
+| Resume after a crash or reboot | re-run the same command; finished stages are skipped |
+| Talk to it mid-run | `python chat.py` — falls back to the CPU on its own so it does not fight training for VRAM |
+| See the schedule first | `python run_pipeline.py --days 14 --plan` |
+
+**~14 days** gets a brain that reads, writes, sees objects, and talks — using Whisper to
+hear and Piper to speak. Training its own ear and voice is **off by default** because it
+roughly doubles the time for authenticity rather than capability; add `--own-senses yes`
+if you want it.
+
+Smaller card? `--preset 16gb` gives a real 876M brain, roughly 2–3× slower. No GPU yet?
+`--preset cpu` checks the plumbing runs and learns nothing.
 
 ---
 
@@ -19,30 +54,40 @@ structure is learned locally from raw experience.
 - [How it works](#how-it-works)
 - [Brain regions](#brain-regions)
 - [Information flow](#information-flow)
-- [Project structure](#project-structure)
+- [Memory](#memory)
+- [Curiosity and autonomy](#curiosity-and-autonomy)
 - [Installation](#installation)
-- [What data to feed it](#what-data-to-feed-it)
+- [The data it needs](#the-data-it-needs)
 - [Usage](#usage)
-- [Hardware, memory & batch size](#hardware-memory--batch-size)
-- [Training time estimate](#training-time-estimate)
-- [Will it become intelligent?](#will-it-become-intelligent)
+- [Hardware and model size](#hardware-and-model-size)
+- [Verifying it works](#verifying-it-works)
+- [What to actually expect](#what-to-actually-expect)
 
 ---
 
 ## How it works
 
-Two complementary training modes share **one brain** and **one checkpoint**:
+Training happens in two stages, because training one brain end-to-end on video is the
+slowest possible route to any of this — video decoding dominates the wall clock, most of
+what language needs has nothing to do with pixels, and when something fails to learn
+there is no way to tell which part failed.
 
-1. **Lifecycle via video** (`train.py`) — the being passively watches media. It learns
-   to see, hear, segment objects, predict the near future, and (later in "life") ground
-   spoken words to what it sees. This is the bulk of learning.
-2. **Embodied life in a 3D sim** (`embody.py`) — the being acts. Its motor cortex drives
-   a jointed body; the world reacts; it learns to walk and vocalize by reinforcement while
-   vision keeps refining itself and the cerebellum's world-model supplies curiosity.
+**1. Grow the organs.** Each capability trains alone, against its own corpus and its own
+metric. [`checkpoint.py`](brain/checkpoint.py) merges the results by copying every tensor
+whose name and shape still match.
 
-A **developmental clock** gates learning by simulated age — for example, speech is ignored
-until ~1 simulated year and phased in over the next two, so the being learns to *see*
-before it learns *words*.
+| Trainer | Learns | Corpus | Gate |
+|---|---|---|---|
+| [`train_reading.py`](train_reading.py) | reading, writing | Gutenberg | bits/byte well below 8.0 |
+| [`train_vision.py`](train_vision.py) | seeing, objects | your video | slots separate; retrieval above chance |
+| [`train_hearing.py`](train_hearing.py) | hearing | LibriSpeech | WER < 30% |
+| [`train_voice.py`](train_voice.py) | speaking | LJSpeech | a sample you can understand |
+
+**2. Live the lifecycle.** [`train.py`](train.py) loads all four and trains the workspace,
+memory, and grounding jointly on a mixed corpus, over eighteen simulated years.
+
+Every weight is still trained from scratch by you. The sensory cortices simply develop
+before the whole mind runs, which is roughly the order it happens in anyway.
 
 ---
 
@@ -50,352 +95,534 @@ before it learns *words*.
 
 | Module | Brain region | Role |
 |---|---|---|
-| [`VisualCortex`](brain/regions/visual_cortex.py) | Occipital / ventral stream | Raw RGB → features → object "slots" (via `SlotAttention`) |
-| [`AuditoryCortex`](brain/regions/auditory_cortex.py) | Temporal lobe | Waveform → prosody / sound features |
-| [`LanguageCortex`](brain/regions/language_cortex.py) | Wernicke | Comprehends language locally from ASR bytes |
-| [`LanguageProductionCortex`](brain/regions/language_production.py) | Broca | Generates text token-by-token from the cognitive state |
-| [`Thalamus`](brain/regions/thalamus.py) | Thalamus | Relays proprioceptive/sensor input |
-| [`Brainstem`](brain/regions/brainstem.py) | Brainstem | Homeostasis: telemetry + drives + age |
-| [`PrefrontalCortex`](brain/regions/prefrontal_cortex.py) | Prefrontal cortex | **Global workspace** — integrates all senses |
-| [`Hippocampus`](brain/regions/hippocampus.py) | Hippocampus | Recurrent episodic memory + recall |
-| [`BasalGanglia`](brain/regions/basal_ganglia.py) | Basal ganglia | Action selection + value |
-| [`Amygdala`](brain/regions/amygdala.py) | Amygdala | Affect |
-| [`Hypothalamus`](brain/regions/hypothalamus.py) | Hypothalamus | Drive regulation |
-| [`MotorCortex`](brain/regions/motor_cortex.py) | Motor cortex | Continuous limb + voice control |
-| [`Cerebellum`](brain/regions/cerebellum.py) | Cerebellum | Forward / world models, curiosity |
-| [`AssociationCortex`](brain/regions/association_cortex.py) | Association cortex | Cross-modal binding, word→object grounding |
+| [`VisualCortex`](brain/regions/visual_cortex.py) | Occipital / ventral stream | RGB → features → object "slots" |
+| [`AuditoryCortex`](brain/regions/auditory_cortex.py) | Temporal lobe | Waveform → **mel frame sequence** → CTC, prosody |
+| [`LanguageCortex`](brain/regions/language_cortex.py) | Wernicke | Comprehension, as a **token sequence** |
+| [`LanguageProductionCortex`](brain/regions/language_production.py) | Broca | Writes text, byte by byte, with a KV cache |
+| [`VocalCortex`](brain/regions/vocal_cortex.py) | Motor cortex (larynx) | Speaks: predicts the mel the ear perceives |
+| [`Thalamus`](brain/regions/thalamus.py) | Thalamus | Relays interoceptive input |
+| [`Brainstem`](brain/regions/brainstem.py) | Brainstem | Homeostasis: drives + developmental age |
+| [`PrefrontalCortex`](brain/regions/prefrontal_cortex.py) | Prefrontal cortex | **Token workspace** — binds words to things |
+| [`Hippocampus`](brain/regions/hippocampus.py) | Hippocampus | Recurrent trace + episodic recall |
+| [`BasalGanglia`](brain/regions/basal_ganglia.py) | Basal ganglia | **Epistemic** action: attend / ask / read / replay / speak |
+| [`Amygdala`](brain/regions/amygdala.py) | Amygdala | Affect, grounded in prosody |
+| [`Hypothalamus`](brain/regions/hypothalamus.py) | Hypothalamus | Curiosity, boredom, sleep pressure |
+| [`Cerebellum`](brain/regions/cerebellum.py) | Cerebellum | World model; supplies surprise |
+| [`AssociationCortex`](brain/regions/association_cortex.py) | Association cortex | Word ↔ object binding |
+| [`InquiryCortex`](brain/regions/inquiry.py) | — | Turns uncertainty into a question |
+| [`NarrativeCortex`](brain/memory/narrative.py) | — | The slow timescale a plot lives on |
 
-The [`Brain`](brain/brain.py) wires them together (~**900M** parameters, trained with an
-8-bit optimizer + gradient checkpointing to fit 16 GB).
+There is no motor cortex. With no body there are no limbs to drive, and its role passes
+to the vocal cortex — anatomically the honest inheritance, since the motor cortex is what
+drives the larynx.
 
 ---
 
 ## Information flow
 
-### 1. One perceptual moment (`Brain.encode`)
+### One perceptual moment (`Brain.encode`)
 
 ```mermaid
 flowchart LR
-    V[Video RGB] --> VC[Visual cortex]
-    A[Audio wave] --> AC[Auditory cortex]
-    T[ASR bytes] --> LC[Language cortex]
-    S[Proprioception] --> TH[Thalamus]
-    B[Telemetry + drives + age] --> BS[Brainstem]
+    V[Camera] --> VC[Visual cortex]
+    A[Microphone] --> AC[Auditory cortex]
+    T[Text] --> LC[Language cortex]
+    B[Drives + age] --> BS[Brainstem]
 
-    VC --> PFC[Prefrontal cortex<br/>global workspace]
-    AC --> PFC
-    LC -->|× speech gate| PFC
-    TH --> PFC
+    VC -->|12 object slots| PFC[Prefrontal cortex<br/>token workspace]
+    AC -->|audio frames| PFC
+    LC -->|word tokens| PFC
     BS --> PFC
+    EP[(Episodic store)] -->|recalled| PFC
 
-    VC -. objects .-> ASSOC[Association cortex]
-    LC -. words .-> ASSOC
-    ASSOC --> HIP
-
-    PFC --> HIP[Hippocampus<br/>memory GRU]
-    HIP --> BG[Basal ganglia<br/>action + value]
-    HIP --> AM[Amygdala<br/>affect]
-    HIP --> HY[Hypothalamus<br/>drives]
-    HIP --> MC[Motor cortex<br/>limbs + voice]
-    HIP --> LP[Language production<br/>grounded text out]
-    HIP --> CB[Cerebellum<br/>predict next]
+    AC -.->|CTC| HEARD[heard text]
+    PFC --> HIP[Hippocampus]
+    HIP --> EP
+    HIP --> LP[Broca → writes]
+    HIP --> VOC[Vocal cortex → speaks]
+    HIP --> BG[Basal ganglia<br/>what to do next]
+    HIP --> CB[Cerebellum<br/>predicts next]
+    CB -.->|surprise| CUR[curiosity + event boundaries]
 ```
 
-### 2. Lifecycle training from video (`train.py`)
+Nothing is pooled to a single vector before the workspace. That is the change that makes
+word-to-object binding expressible at all: attention can align *this word* with *that
+object* only if both are still present as separate tokens.
 
-```mermaid
-flowchart TB
-    M[Media file .mp4/.mkv/...] --> D[Decode ~2s windows<br/>RGB · audio · ASR text]
-    D --> P[Pair consecutive windows<br/>current + next]
-    P --> E[Brain.encode current]
-    P --> E2[Brain.encode next · no grad]
-    E --> L{Self-supervised losses}
-    E2 --> L
-    L --> W[world prediction]
-    L --> PX[pixel reconstruction]
-    L --> SL[slot dynamics]
-    L --> AV[audio↔visual alignment]
-    L --> SP[speech↔object grounding<br/>age-gated]
-    L --> LG[text production<br/>age-gated]
-    L --> MM[memory recall]
-    W & PX & SL & AV & SP & LG & MM --> O[AdamW update]
-```
+### Running as one brain
 
-### 3. Embodied closed loop (`embody.py`)
+`Brain.encode` stops at the workspace, which is right for a trainer scoring a subset of
+objectives and wrong for a brain meant to be running whole — it leaves five regions
+dormant. **`Brain.think` runs all fifteen at once**, and returns
+`active_regions()` so you can check.
 
-```mermaid
-flowchart LR
-    WORLD[3D world] -->|eye image| BRAIN[Brain]
-    WORLD -->|audio| BRAIN
-    WORLD -->|proprioception| BRAIN
-    BRAIN -->|motor: joints + voice| WORLD
-    WORLD -->|reward: walk / balance / imitate| RL[Actor-critic + curiosity]
-    RL --> BRAIN
-    BRAIN -->|activations + cause→effect| VIZ[Browser dashboard]
-    WORLD -->|body / eye view| VIZ
-```
+Four connections make it an integrated system rather than fifteen things in a row:
 
-### 4. Developmental curriculum
+| Connection | Why it matters |
+|---|---|
+| **Top-down modulation** ([`modulation.py`](brain/regions/modulation.py)) | Memory and narrative state produce per-channel gain and shift on the visual and auditory cortices. Without it the workspace only ever *reads* from perception and never writes back, so attention has no mechanism to exist. Zero-initialized, so it starts as the identity and must earn its influence. |
+| **Writing attends the workspace** | Broca's area conditions on the workspace *tokens*, not one summary vector — the same bottleneck that made word-object binding impossible on the input side, avoided on the output side. |
+| **Narrative joins the workspace** | Where the being is in a longer arc is available to what it perceives and says next. |
+| **One surprise signal, two consumers** | The cerebellum's prediction error drives *both* curiosity and event segmentation, so the two can never disagree about what was surprising. |
 
-```mermaid
-timeline
-    title Simulated age (gates what can be learned)
-    0y : See, hear, segment objects, predict
-    1y : Speech grounding + text production fade in
-    3y : Speech fully integrated
-    18y : Configured end of the lifecycle
-```
+A gradient from a language loss reaches the visual cortex — there is a test for exactly
+that. Integration is not general intelligence, but it is the prerequisite that was
+missing: a mind whose parts can condition on each other.
+
+### The developmental curriculum
+
+| Sim age | Stage | Diet | Switches on |
+|---|---|---|---|
+| 0–1y | perception | video 70 / speech 30 | Pixels, masked-mel, world model, slots |
+| 1–3y | babble | video 50 / speech 40 / voice 10 | Vocal cortex imitates; grounding and hearing fade in |
+| 3–6y | speaking | speech 40 / video 30 / voice 20 / text 10 | CTC full weight, turn-taking |
+| 6–12y | reading | text 50 / speech 25 / video 15 / voice 10 | Text corpus, read-aloud cycles |
+| 12–18y | integration | balanced | Everything, longer context, dialogue |
+
+Age advances on **experience actually consumed**, not step count, so the curriculum fires
+at the same point regardless of batch size or GPU.
 
 ---
 
-## Project structure
+## Memory
 
-```
-train.py                     # entry point — lifecycle training from video
-embody.py                    # entry point — 3D simulation + live brain viz
-transcribe.py                # helper — generate Whisper transcript sidecars
-requirements.txt
-brain/
-├── config.py                # all hyperparameters / brain scale
-├── brain.py                 # Brain — wires every region together
-├── checkpoint.py            # tolerant loading across architecture changes
-├── instrumentation.py       # BrainProbe — live per-region activations
-├── losses.py                # self-supervised objectives
-├── training.py              # LifespanTrainer (video)
-├── data/                    # media decoding + byte tokenizer
-├── regions/                 # one file per brain region
-├── embodiment/              # world.py · loop.py · config.py
-└── viz/                     # server.py (SSE) + index.html (three.js)
-```
+Four timescales, previously all collapsed into one GRU that reset every step and did not
+survive a restart.
+
+| System | Span | Where |
+|---|---|---|
+| Working | seconds | Workspace + attention |
+| Recurrent trace | ~16s | Hippocampal GRU, trained with truncated BPTT |
+| **Episodic** | hours–years | [`EpisodicStore`](brain/memory/episodic.py) — searchable, on disk |
+| Semantic | permanent | Cortical weights, via sleep consolidation |
+
+Episodes are written from **everything it experiences** — video, passages it reads,
+utterances it hears, and live conversation — gated by surprisal, so material it already
+predicted well does not take a slot.
+
+**Event boundaries fall out of machinery already present.** The cerebellum's prediction
+error is the same signal that drives curiosity; when it spikes, an episode closes and is
+written. A [`NarrativeCortex`](brain/memory/narrative.py) then runs over *events* rather
+than windows, so its horizon is minutes — which is what following a plot requires.
+
+Episodes store **raw text beside the embeddings**, so memory is inspectable and it can
+quote you rather than merely behave as though it remembered.
+
+[`MindState`](brain/memory/state.py) persists separately from the weights and far more
+often. Close the interface and reopen it tomorrow and the conversation continues.
+
+### Recognizing people
+
+It recognizes you the way a person does: not by matching one stored picture, but by
+building an **identity** across every time it has seen you.
+
+| Piece | What it does |
+|---|---|
+| **Identity head** ([`visual_cortex.py`](brain/regions/visual_cortex.py)) | Each object slot gets an embedding of *what it is*, separate from where it is or how it is lit. Slot attention has already separated you from the background, so changing rooms does not change the vector. |
+| **Invariance objective** ([`losses.py`](brain/losses.py)) | The same slot at two moments of a window is a free positive pair — different pose, light, part-occluded — and every other object in the batch is a negative. This is what makes the embedding survive appearance change rather than track it. |
+| **Entity store** ([`entities.py`](brain/memory/entities.py)) | Each identity keeps several *exemplars*, not an average. Averaging views of a face blurs exactly what separates one person from another; matching the nearest exemplar lets one identity cover front-on and profile. Every encounter adds a view, so recognition improves over time. |
+| **Names** | `POST /api/name` binds a name to whoever is on camera. Tell it once, and afterwards it knows. |
+
+Measured on a controlled task where identity and nuisance occupy separate subspaces,
+training the invariance objective raised same-object separation from **+0.20 to +1.07**,
+giving **30/30 recognition under conditions never seen**, **0/150 false positives**, and
+exactly one entity per object.
+
+`GET /api/recognize` returns who is visible, how familiar, and how many times seen.
+Entities persist, so it recognizes you tomorrow.
+
+**What decides whether this works is training, not scale.** In an untrained identity
+space views of one person land far apart and fragment into several entities — there is a
+test asserting exactly that. The fix is not a looser threshold, which would merge
+different people, but the invariance objective doing its job. Expect fragmentation early
+in a run and consolidation as vision trains.
+
+---
+
+## Curiosity and autonomy
+
+Run with `--autonomous` and it keeps developing unprompted: attending to what is teaching
+it something, reading from a folder you allow it, and asking about what it cannot resolve.
+
+**Curiosity rewards learning progress, not prediction error.** An agent maximizing raw
+error is captured by noise — point a camera at wind-blown leaves and it stares forever.
+[`curiosity.py`](brain/curiosity.py) rewards the *derivative* instead, so noise (high
+error, flat) and mastered material (low error, flat) both score zero, and only the edge
+of comprehension pays out.
+
+**Sleep consolidates; a regression alarm protects.** Awake is near-pure inference writing
+episodes. Asleep replays them against the original corpora. Catastrophic forgetting is not
+solved, so four defences are layered — replay ratio, plasticity mask, anchor penalty, and
+a [`RegressionAlarm`](brain/eval/benchmark.py) that **rolls back automatically** if
+held-out metrics degrade. That last one is what makes running it overnight reasonable.
 
 ---
 
 ## Installation
 
-Requires Python 3.11+ and a CUDA GPU (tested on an RTX 5080, 16 GB).
+Requires Python 3.11+ and, for training, a CUDA GPU.
 
 ```bash
 python -m venv .venv
 source .venv/bin/activate
-pip install torch numpy av bitsandbytes    # or: pip install -r requirements.txt
+pip install -r requirements.txt
 ```
 
-`bitsandbytes` provides the 8-bit optimizer the default ~900M brain needs to fit 16 GB.
-Without it, set `use_8bit_optimizer=False` and shrink the model in [config.py](brain/config.py),
-or training will OOM. `av` (PyAV) is only needed for video training; the 3D simulation
-runs without it.
+Optional borrowed senses, so speech works before the brain's own does:
+
+```bash
+pip install faster-whisper piper-tts
+```
 
 ---
 
-## What data to feed it
+## The data it needs
 
-**Video training** consumes a **folder of video files** (searched recursively):
+**Each capability needs a different diet, and using the wrong one is the most expensive
+mistake available here.** A thousand hours of film will not teach speech: the speech in it
+is multi-speaker, buried under a score, and labelled by an ASR model that was guessing.
 
-```
-video/
-├── documentary.mp4
-├── walk_in_the_park.mkv
-└── cartoons/episode01.webm
-```
-
-- **Supported formats:** `.mp4 .mkv .mov .avi .webm .m4v`
-- Each file is decoded into synchronized ~2-second windows of **raw RGB frames**
-  (resized to 112×112), a **16 kHz mono waveform**, and optional **text**.
-- Frame size/labels don't matter — there are **no labels**. It learns from pixels and sound.
-
-**What kind of video works best**
-
-- **Long, continuous, natural footage with sound.** Think life-like streams: walks,
-  daily life, nature, conversations, children's programming. Continuity matters because
-  the being learns by predicting the *next* moment.
-- **Variety over time** — many scenes, objects, voices, environments.
-- **More hours = more "life."** The design targets a *lifespan* of experience; tens to
-  hundreds of hours is a reasonable starting scale, more is better.
-- Egocentric / first-person video is ideal (closest to "eyes"), but not required.
-
-**Optional: language grounding & speech.** To let the being learn to *understand* and
-*produce* words, drop an ASR transcript next to each video as a JSON-Lines sidecar.
-Generate it with any speech-to-text tool (e.g. Whisper). Transcripts train both the
-comprehension cortex (word↔object grounding) and Broca's area (grounded text generation).
-
-```
-documentary.mp4
-documentary.transcript.jsonl      # preferred  (documentary.jsonl also accepted)
-```
-
-Each line is one timestamped segment:
-
-```json
-{"start": 12.30, "end": 14.10, "text": "the fox jumps over the log"}
-```
-
-**Auto-generate transcripts** with the bundled Whisper helper (uses `faster-whisper`,
-which decodes via PyAV — no ffmpeg needed):
-
-```bash
-pip install faster-whisper
-.venv/bin/python transcribe.py video/ --model small     # writes *.transcript.jsonl next to each video
-```
-
-It skips files that already have a sidecar, reports files with no speech, and falls back
-from GPU to CPU automatically if CUDA libraries mismatch. Use talkative footage — a
-wordless clip yields an empty transcript and no language learning.
-
-Without transcripts the being still learns vision, audio, objects, and prediction — it
-just stays pre-verbal.
-
-**Making it talk.** Once trained, `Brain.speak(state)` autoregressively generates text
-from a cognitive-state vector (e.g. the current `memory_latent`), decoded back to a string
-with `ByteTokenizer.decode(...)`. Text output stays age-gated, so early in "life" it says
-nothing.
-
-**3D simulation** needs **no data** — the world generates the being's eye images, sounds,
-and proprioception procedurally.
-
----
-
-## Usage
-
-### Train on video (the lifecycle)
-
-```bash
-.venv/bin/python train.py video/ --batch-size 8 --workers 8
-```
-
-| Flag | Default | Meaning |
+| Capability | Corpus | Why this one |
 |---|---|---|
-| `media_root` | — | Folder of video files (required) |
-| `--checkpoint` | `checkpoints/brain.pt` | Save/resume path |
-| `--batch-size` | `8` | See [memory guidance](#hardware-memory--batch-size) |
-| `--workers` | `4` | DataLoader decode workers (raise to feed the GPU) |
-| `--save-every` | `1000` | Steps between checkpoints |
-| `--max-steps` | `0` | `0` = run the full 18-year lifecycle |
-| `--device` | `auto` | `auto` / `cuda` / `cpu` |
-| `--set` | — | Override any `Config` field, repeatable (e.g. `--set model_dim=1536`) |
-
-Training **auto-resumes** if the checkpoint exists, rebuilding the exact architecture from
-the `*.config.json` sidecar saved next to it.
-
-### Live in the 3D world (and watch the brain)
+| Hearing | **LibriSpeech** 960h | Clean and accurately labelled — the only kind CTC converges on |
+| Speaking | **LJSpeech** 24h | One speaker; an averaged voice resynthesizes as mud |
+| Reading | **Gutenberg** | Volume of clean prose |
+| Objects, grounding | **your video** | What film is genuinely good for: binding words to things |
 
 ```bash
-.venv/bin/python embody.py --viz          # open http://127.0.0.1:8080
+python scripts/fetch_corpora.py --all --root corpora
+python transcribe.py corpora/video/          # Whisper sidecars for grounding
 ```
 
-| Flag | Default | Meaning |
-|---|---|---|
-| `--checkpoint` | `checkpoints/brain.pt` | **Same brain as video training** |
-| `--viz` | off | Serve the browser dashboard |
-| `--steps` | `0` | `0` = run until Ctrl-C |
-| `--update-every` | `8` | RL rollout length before each update |
-| `--port` | `8080` | Dashboard port |
-| `--device` | `auto` | `auto` / `cuda` / `cpu` |
-| `--set` | — | Override any `Config` field (normally inherited from the checkpoint) |
+Expected layout — `train.py` uses whichever subfolders exist:
 
-The dashboard shows the 3D body, the being's eye view, a **brain-activity graph** (which
-region is firing), the highlighted **cause → effect** pathway, and live reward/loss charts.
-Toggle each overlay from the header.
-
-### Recommended workflow
-
-```bash
-# 1) Give it a childhood of video
-.venv/bin/python train.py video/ --batch-size 8 --workers 8
-
-# 2) Then let it wake up in a body, reusing everything it learned
-.venv/bin/python embody.py --viz
 ```
-
-Because both modes share `checkpoints/brain.pt`, you can alternate freely.
+corpora/
+├── video/     documentary.mp4 + documentary.transcript.jsonl
+├── speech/    LibriSpeech tree, or a JSONL manifest
+├── voice/     LJSpeech: metadata.csv + wavs/
+└── text/      *.txt
+```
 
 ---
 
-## Hardware, memory & batch size
+## Leave it running
 
-Measured on an RTX 5080 (16 GB), bf16 compute, **8-bit optimizer + gradient checkpointing**,
-full training step:
-
-| Batch | Peak VRAM | Notes |
-|---|---|---|
-| 8 | ~14.0 GB | Default (~900M params); drop to batch 6 if you hit OOM |
-
-The two memory-saving levers are on by default in [config.py](brain/config.py):
-`gradient_checkpointing=True` (recompute activations in backward) and
-`use_8bit_optimizer=True` (bitsandbytes AdamW8bit). Together they turn what would be a
-~2 GB-of-VRAM 258M model into a **900M** model that still fits. The embodied loop is
-single-agent and peaks ~9.7 GB. Checkpoints are ~5.1 GB (weights + 8-bit optimizer state).
-
-To scale differently, edit `model_dim` / the per-area `*_layers` in `config.py`. Measured
-ceiling on 16 GB is ~900M (batch 8); `dim1280` OOMs.
-
-### Scaling to bigger hardware
-
-Every `Config` field is overridable from the command line with `--set field=value` (no
-code edits needed), and each checkpoint saves a `*.config.json` sidecar so resumes and the
-embodied loop always rebuild the **exact** architecture they were trained with.
-
-On a larger GPU (e.g. A100/H100 40–80 GB) push scale and batch up:
+One command runs everything — fetch, train each organ, assemble, live the lifecycle —
+and resumes from where it stopped if anything interrupts it.
 
 ```bash
-# ~2–3B-parameter brain on an 80 GB card
-.venv/bin/python train.py /data/videos --batch-size 24 --workers 16 \
-    --set model_dim=1792 --set memory_dim=2048 \
-    --set transformer_layers=28 --set frame_encoder_layers=16 \
-    --set text_encoder_layers=12 --set language_production_layers=12
+python run_pipeline.py --days 18            # start it and walk away (downloads everything)
+python run_pipeline.py --days 18 --plan     # see the schedule first
+python run_pipeline.py --status             # where is it up to?
 ```
 
-Data scaling is already handled: the loader streams and shards a whole folder tree of
-videos (`RANK`/`WORLD_SIZE`-aware) and loops indefinitely, so it ingests arbitrarily
-large datasets without loading them into memory. Point `media_root` at the full corpus
-and raise `--workers` to keep the GPU fed.
+Re-running the same command after a crash, a reboot, or a deliberate stop **skips
+finished stages** and continues. Video is the one corpus you supply; everything else is
+fetched.
 
-> **Multi-GPU note:** the dataset shards across `RANK`/`WORLD_SIZE`, but gradient-synced
-> multi-GPU training (DDP) is not wired into the trainer yet — today, scale via a single
-> larger GPU. DDP is the natural next step for a multi-GPU node.
+**It asks before training its own ear and voice.** That gate is deliberate — those two
+stages roughly double the remaining compute for something Whisper and Piper already do
+well, and what they buy is authenticity rather than capability. Answer at the terminal,
+or from anywhere:
+
+```bash
+touch checkpoints/approve_own_senses        # yes, train them
+touch checkpoints/approve_own_senses.no     # no, keep the borrowed ones
+python run_pipeline.py --days 18 --own-senses no   # decide up front
+```
+
+### Progress cannot be lost halfway
+
+Four separate protections, because a fortnight is a long time for one file to survive:
+
+| | |
+|---|---|
+| **Refused bad saves** | A checkpoint containing NaN or infinity is **not written**. The last good one stays intact and the run halts loudly, rather than a single bad step silently destroying two weeks of work. |
+| **Rotating generations** | `brain.pt`, `.pt.1`, `.pt.2`, `.pt.3` — loading walks back through them until one is readable, so a power cut mid-write costs one generation, not the run. |
+| **Milestones** | Finishing a stage copies its checkpoint to `checkpoints/milestones/`, outside the rotation, where nothing later can overwrite it. |
+| **Disk guard** | A save is refused if the free space could only hold part of it. Half a checkpoint is a corrupt checkpoint. |
+
+Lower `--save-every` to lose less to an unexpected crash; the default is 500 steps.
+
+### What you can do from the browser while it develops
+
+The dashboard at `http://127.0.0.1:8080` stays on the same URL through every stage.
+
+**Watch:**
+- Loss curves for all objectives, and held-out metrics as they are computed
+- The **collapse monitor** — the panel that catches silent failure. If workspace spread
+  heads to zero, stop the run; everything training on top of it is learning from nothing
+- Curriculum stage, simulated age, and which gates are open
+- Input frames beside their reconstructions, and **slot masks as a colour overlay** — you
+  watch objects separate
+- **Playable audio**: what it heard, what it reconstructed, and its own speech. This is
+  how babble becoming words *sounds* rather than reads
+- Which pipeline stage is running and how many hours have gone in
+
+**Do:**
+- **Pause / Resume** — frees the GPU without losing anything, e.g. to use the machine
+- **Checkpoint now** — force a save before you touch anything
+- **Stop & save** — end the stage cleanly rather than killing a process mid-write
+
+Controls are honoured *between* steps, so a click never interrupts a backward pass or a
+checkpoint write.
+
+### Video decoding
+
+Decoding 1080p footage on the CPU runs at about **3.6 windows/second per worker**
+(measured, 7x realtime). Training at batch 6 x sequence 8 consumes ~48 windows/second at
+one step/second, so 16 CPU workers roughly *match* the GPU with no headroom.
+
+NVDEC decoding moves that off the CPU entirely:
+
+```bash
+python run_pipeline.py --days 18 --gpu-decode --workers 4
+```
+
+Two things to know. NVDEC is separate silicon from the SMs, so it does not compete with
+training for compute — but every decoding worker holds its own CUDA context (~200-300 MB),
+so **pair `--gpu-decode` with few workers**, not many. Each worker is far faster, so you
+need fewer anyway.
+
+If the hardware path produces nothing — a driver problem rather than an unsupported
+codec — it says so, switches to CPU decoding for the rest of the run, and carries on.
+Slow training is recoverable; silently training on an empty corpus is not.
+
+### Talking to it while it trains
+
+You can, but not on the GPU at the same time. The arithmetic at the default 1.5B:
+
+| | |
+|---|---|
+| Training | ~10 GB state + ~15 GB activations = **~25 GB** |
+| A second process for inference | weights + activations + CUDA context = **~5 GB** |
+| Together | **~30 GB of 32** — no headroom, so fragmentation kills one of them |
+
+So the trainers record that they hold the card, and `chat.py` and `live.py` notice and
+**run on the CPU instead**. Replies take a few seconds rather than milliseconds, and the
+training run is not touched:
+
+```bash
+python chat.py                    # says why it chose the CPU, then works
+```
+
+If you want a fast reply, press **Pause** on the dashboard first — that frees the whole
+card, and nothing is lost. Resume when you are done.
+
+Reading the checkpoint while training writes it is safe: saves go to a temporary file
+and are moved into place atomically, so a reader sees either the old file or the new one
+and never a half-written one. Milestones are a stable alternative:
+
+```bash
+python chat.py --checkpoint checkpoints/milestones/lifecycle.pt --device cpu
+```
 
 ---
 
-## Training time estimate
+## Usage — step by step
 
-The lifecycle is **157,785 steps** (18 simulated years at 1 simulated hour/step).
-Compute-only throughput on the RTX 5080 at the default ~900M scale:
+Every step below is a command you can copy. Times assume one modern GPU; see
+[what to actually expect](#what-to-actually-expect).
 
-| Batch | Steps/s | 1 sim-year | Speech onset (1y) | Full 18-year lifecycle |
+### Step 0 — Check the machine
+
+```bash
+python scripts/preflight.py --preset 32gb --gpu-decode   # the one that matters
+pytest tests/                                            # 219 tests, no corpus needed
+python scripts/vram_probe.py --write                     # optional: measure precisely
+```
+
+Preflight checks the driver, VRAM against the preset, free disk, PyAV and NVDEC, and
+which corpora are present — and prints what to do about anything it finds. The pipeline
+runs it first and refuses to start on a blocking problem, because a run that begins
+without a working GPU is still running a fortnight later with nothing to show.
+
+`vram_probe` is optional and advisory: it measures the largest configuration that
+actually fits and writes a config sidecar. `--preset` is usually enough.
+
+### Step 1 — Get the corpora (~80 GB, a few hours)
+
+```bash
+python scripts/fetch_corpora.py --all --root corpora
+mkdir -p corpora/video && cp /your/footage/*.mp4 corpora/video/
+python transcribe.py corpora/video/          # Whisper sidecars, for grounding
+```
+
+### Step 2 — Grow the organs
+
+Each trains alone against its own metric. Run them **one at a time** — two at 1.2B would
+need 27 GB of a 32 GB card and contend badly.
+
+```bash
+# Critical path — nothing works without these
+python train_reading.py corpora/text  --viz --workers 16    # ~100 GPU-h
+python train_vision.py  corpora/video --viz --workers 16    # 50–100 GPU-h
+
+# Background track — Whisper and Piper cover these meanwhile, so they never block
+python train_hearing.py corpora/speech --viz --workers 16   # 100–200 GPU-h
+python train_voice.py   corpora/voice  --viz --workers 16   # 30–50 GPU-h
+```
+
+Watch [http://127.0.0.1:8080](http://127.0.0.1:8080) while they run. Stop when the gate
+in the table above is met — or when a metric flatlines, which means something is wrong
+rather than finished.
+
+### Step 3 — Assemble one brain
+
+```bash
+python scripts/merge_brains.py --out checkpoints/brain.pt
+```
+
+This is the step that connects the modular stage to the joint one. Each region is taken
+from the module that owned it; it reports what percentage came from trained weights.
+Missing modules are left at initialization and named in the output.
+
+### Step 4 — Live the lifecycle
+
+```bash
+python train.py corpora --checkpoint checkpoints/brain.pt --viz --workers 16
+```
+
+Now every region trains together, the corpus mix shifts with simulated age, and grounding
+binds words to things. Resumes automatically if interrupted.
+
+### Step 5 — Talk to it
+
+```bash
+python live.py                                        # http://127.0.0.1:8080
+python live.py --ear learned --voice learned          # its own senses only
+python live.py --autonomous --library ~/documents     # keeps developing unprompted
+python chat.py                                        # headless text, same memory
+```
+
+Pick camera, microphone, and output device in the settings panel. Typing and speaking
+reach the brain the same way once the words exist; the microphone just goes through its
+ear first. Close it and reopen tomorrow — the conversation continues.
+
+### Verify everything is running as one brain
+
+```bash
+python -c "
+from brain import Brain, Config
+from brain.config import read_config_sidecar
+import torch
+cfg = read_config_sidecar('checkpoints/brain.pt') or Config()
+m = Brain(cfg).eval()
+s = dict(video=torch.rand(1,cfg.video_frames,3,112,112), audio=torch.randn(1,cfg.audio_samples)*.1,
+         text=torch.randint(1,200,(1,cfg.text_tokens)), sensors=torch.zeros(1,cfg.sensor_dim),
+         telemetry=torch.zeros(1,cfg.telemetry_dim), drives=torch.zeros(1,cfg.drive_dim),
+         age_fraction=torch.ones(1,1), language_gate=torch.ones(1,1))
+with torch.no_grad(): out = m.think(text_target=s['text'], **s)
+for region, live in m.active_regions(out).items(): print(('  OK ' if live else '  -- ') + region)
+"
+```
+
+All fifteen should read `OK`.
+
+**The training dashboard** (`--viz`) shows loss curves, the collapse monitor, curriculum
+gates, input beside its reconstruction, slot masks as a colour overlay so you can watch
+objects separate, and **playable audio** — heard, reconstructed, and its own speech. That
+last panel is how babble becoming words *sounds* rather than reads.
+
+**The live interface** has device pickers for camera, microphone, and audio output, plus
+switches between its own ear and Whisper, and its own voice and Piper. Typing and speaking
+reach the brain the same way once the words exist; the microphone just goes through its
+ear first. A/B-ing learned against borrowed is itself a progress readout.
+
+---
+
+## Hardware and model size
+
+Sized against what each capability demonstrably needs, not against available VRAM:
+
+| Capability | Module | Needs | Reference point |
+|---|---|---|---|
+| Hearing | Auditory + CTC | 150–250M | Whisper-base is 74M and works |
+| Writing | Language production | 300–500M | Byte-level needs more than subword |
+| Reading | Language cortex | 150–250M | — |
+| Speaking | Vocal cortex | 50–100M | Tacotron2 is 28M |
+| Objects | Visual + slots | 200–300M | SAVi-class 10–50M is adequate |
+| Integration | Workspace, memory, heads | 100–150M | — |
+| **Total** | | **~950M floor · ~1.2B sweet spot** | |
+
+### Smaller cards
+
+`--preset` sizes the brain for what you have. A 16 GB card gives a **real brain**, not a
+broken one — it is at the floor in the table above, not below it.
+
+| Preset | Params | Batch | Peak | What changes |
 |---|---|---|---|---|
-| 8 | ~1.45 | ~1.7 h | ~1.7 h | **~30 h** |
+| `--preset 16gb` | 876M | 2 | ~10.6 GB | Works. Roughly 2-3x slower wall-clock, and noticeably weaker writing — byte-level language models benefit from width more than anything else here. |
+| `--preset 24gb` | 1.07B | 4 | ~16 GB | Close to the sweet spot. |
+| `--preset 32gb` | 1.52B | 6 | ~25 GB | The shipped default. |
+| `--preset cpu` | 24M | 1 | — | For checking the plumbing runs. Learns nothing. |
 
-> These are **compute-bound floors**. Real wall-clock is usually **1.5–3× longer**
-> because video decoding (PyAV, CPU) is the true bottleneck — raise `--workers` and use
-> fast local storage to keep the GPU fed. (The smaller 258M brain ran ~3× faster; scale
-> trades speed for capacity.)
+The small batch a 16 GB card forces would normally cripple the contrastive objectives —
+two in-batch negatives is not a learning signal. The negative queue is exactly the
+mitigation: it supplies thousands of negatives regardless of batch size, so this is the
+one scaling problem already solved.
 
-**What "progress" looks like (one lifecycle):**
+A preset is ignored when resuming a checkpoint, because resizing mid-run would make every
+saved tensor the wrong shape.
 
-- **Minutes:** pixel-reconstruction and prediction losses fall fast.
-- **~30 min (sim age ~1y):** object slots stabilize; audio↔visual alignment forms;
-  speech grounding begins.
-- **Hours (sim age 3y+):** words start binding to objects and the being begins emitting
-  short **grounded text** — naming/describing what it perceives (needs transcripts).
-- **In the sim:** balancing/standing emerges before directed walking; babbling before
-  tone imitation — typically **tens of thousands** of embodied steps.
+**Spend spare VRAM on experience, not parameters.** Training state costs ~11 bytes per
+parameter (fp32 weights + gradients + 8-bit Adam + a bf16 EMA target), or ~6 with
+`param_dtype=bf16`. Everything left over buys `batch × sequence_length` — how much
+*continuous* experience each gradient step sees. Language lives across seconds and
+sentences, so under truncated BPTT a **900M model at S=16 learns more language than a
+1.8B model at S=2**.
+
+A note on 8-bit: `use_8bit_optimizer` quantizes **optimizer state only**. Weights and
+compute stay bf16/fp32. Genuine 8-bit *weights* are not offered — post-training
+quantization is a different problem from training, and int8 training from scratch diverges.
 
 ---
 
-## Will it become intelligent?
+## Verifying it works
 
-Honest answer: **a single 18-year lifecycle will not produce a self-aware being.**
+**Losses going down is not evidence.** Every degenerate solution here — a constant
+workspace, one slot owning the whole image, a contrastive loss satisfied by noise —
+produces clean-looking curves. That is why [`brain/eval/`](brain/eval/) exists and why
+the collapse monitor ships from the first run rather than the last.
 
-- **Scale.** 900M parameters fills a 16 GB GPU (via 8-bit optimizer + checkpointing) but is
-  still *many orders of magnitude* smaller and slower than a biological brain.
-- **What matters more than size.** Any emergent competence comes from the *learning
-  signals* — predictive world-modeling, cross-modal grounding, and the embodied
-  action↔consequence loop — and from the *amount and diversity of experience*. Feeding it
-  far more varied video, and running many lifecycles, matters more than one long pass.
-- **Reasonable near-term outcomes:** stable object perception, short-horizon prediction,
-  audio-visual and word-object associations, and a body that learns to balance, walk, and
-  babble toward heard tones — all learned from scratch, with the whole brain visible as it
-  happens.
+```bash
+pytest tests/                     # 166 tests, fixtures synthesized — no corpus needed
+```
+
+| What | Signal | Baseline |
+|---|---|---|
+| Collapse monitor | workspace spread and effective rank hold up | spread → 0 means stop |
+| Audio-visual retrieval | R@1 | chance is `k/n`, reported alongside |
+| Slot usage | uniformity near 1 | near 0 means one slot took everything |
+| World model | beats copy-the-current-frame | if not, it has learned no dynamics |
+| Hearing | WER | emitting nothing scores 1.0 |
+| Reading | bits/byte | uniform over bytes is 8.0 |
+
+---
+
+## What to actually expect
+
+**A single lifecycle will not produce a self-aware being.** Some honest numbers, on one
+modern GPU running continuously:
+
+| Stage | GPU-hours | Yields |
+|---|---|---|
+| Reading | ~100 | Coherent sentence structure |
+| Vision + objects | 50–100 | Stable object slots |
+| Integration | 100–200 | Grounding, dialogue, turn-taking |
+| **Working brain, borrowed ear and voice** | **~250–400** | ≈ 1.5–2.5 weeks |
+| Hearing from scratch | 100–200 | WER 20–30% — its own ear |
+| Voice from scratch | 30–50 | Its own voice, robotic by construction |
+| **Fully self-contained** | **~400–650** | ≈ 3–4 weeks |
+
+For calibration: **30 hours on 1000 hours of kids' films produces babble with speech-like
+prosody and no words.** The gap is roughly 10× the compute, on the right data.
+
+What is reasonable to expect: stable object perception, short-horizon prediction,
+word-object association, conversations it can resume tomorrow, self-directed reading, and
+questions asked unprompted about what it cannot resolve — all learned from scratch, with
+the whole brain visible and audible while it happens.
 
 Treat "self-awareness via a simulated lifecycle" as the **north star** guiding the
-architecture, and this repository as a working, inspectable substrate to experiment
-toward it.
+architecture, and this repository as a working, inspectable substrate to experiment toward it.

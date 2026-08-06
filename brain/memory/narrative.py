@@ -1,0 +1,95 @@
+"""Narrative state: the slow timescale where a plot lives.
+
+Three timescales are needed to follow a story, and only two existed. Frames integrate
+into a window, windows integrate into a scene — and scenes have to integrate into
+something, or a film is only ever the last sixteen seconds of itself.
+
+This is the third: a recurrence that advances once per *event* rather than once per
+window, so its horizon is measured in minutes rather than seconds. Its training signal
+is next-event prediction — given the events so far, what kind of thing happens next —
+which is the world model applied one level up, and is as close to "what happens next in
+the plot" as a self-supervised objective gets.
+"""
+
+from __future__ import annotations
+
+from typing import Dict, Optional
+
+import torch
+import torch.nn as nn
+
+from ..config import Config
+from ..regions._encoder import sinusoidal_position
+
+
+class NarrativeCortex(nn.Module):
+    """Recurrence over event embeddings, plus next-event prediction."""
+
+    def __init__(self, cfg: Config):
+        super().__init__()
+        self.cfg = cfg
+        dim = cfg.model_dim
+
+        self.cell = nn.GRUCell(dim, dim)
+        layer = nn.TransformerEncoderLayer(
+            d_model=dim,
+            nhead=cfg.transformer_heads,
+            dim_feedforward=4 * dim,
+            dropout=cfg.dropout,
+            activation="gelu",
+            batch_first=True,
+            norm_first=True,
+        )
+        self.context = nn.TransformerEncoder(
+            layer, num_layers=cfg.narrative_layers, enable_nested_tensor=False
+        )
+        self.predict = nn.Sequential(nn.Linear(dim, 2 * dim), nn.GELU(), nn.Linear(2 * dim, dim))
+        self.norm = nn.LayerNorm(dim)
+
+    def initial_state(self, batch_size: int, device: torch.device) -> torch.Tensor:
+        return torch.zeros(batch_size, self.cfg.model_dim, device=device)
+
+    def step(self, event: torch.Tensor, state: torch.Tensor) -> torch.Tensor:
+        """Advance one event. Called at boundaries, not every window."""
+        return self.cell(event.float(), state.float()).to(state.dtype)
+
+    def forward(self, events: torch.Tensor, state: Optional[torch.Tensor] = None) -> Dict[str, torch.Tensor]:
+        """Run a whole sequence of events, ``[B, E, D]``.
+
+        Returns the final state, the contextualized events, and — from every prefix —
+        a prediction of the event that followed it.
+        """
+        batch, count, _ = events.shape
+        if state is None:
+            state = self.initial_state(batch, events.device).to(events.dtype)
+
+        states = []
+        for index in range(count):
+            state = self.step(events[:, index], state)
+            states.append(state)
+        trace = torch.stack(states, dim=1)
+
+        positioned = events + sinusoidal_position(
+            count, events.shape[-1], events.device, events.dtype
+        )
+        causal = torch.triu(
+            torch.full((count, count), float("-inf"), device=events.device), diagonal=1
+        )
+        contextual = self.norm(self.context(positioned, mask=causal))
+
+        return {
+            "state": state,
+            "trace": trace,
+            "context": contextual,
+            # Position i predicts event i+1; the last has nothing to be scored against.
+            "predicted_next": self.predict(contextual),
+        }
+
+    def next_event_loss(self, events: torch.Tensor, state: Optional[torch.Tensor] = None) -> torch.Tensor:
+        """How well the narrative anticipates what happens next."""
+        if events.shape[1] < 2:
+            return events.sum() * 0.0
+        result = self(events, state)
+        predicted = result["predicted_next"][:, :-1]
+        actual = events[:, 1:].detach()
+        return torch.nn.functional.smooth_l1_loss(predicted, actual)

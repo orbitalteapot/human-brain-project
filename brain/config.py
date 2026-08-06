@@ -5,7 +5,15 @@ import json
 import typing
 from dataclasses import dataclass
 from pathlib import Path
-from typing import List, Optional, Sequence, Union
+from typing import Optional, Sequence, Union
+
+import torch
+
+# Weight/gradient storage precision. bf16 has the same exponent range as fp32, so it
+# is stable for from-scratch training while costing 6 bytes/param of state instead of
+# 10 (with an 8-bit optimizer). Genuine 8-bit *weights* are not offered: post-training
+# quantization is a different problem from training, and int8 training diverges.
+PARAM_DTYPES = {"fp32": torch.float32, "bf16": torch.bfloat16}
 
 
 @dataclass
@@ -17,65 +25,155 @@ class Config:
     visual_mask_ratio: float = 0.25
     num_object_slots: int = 12
     slot_iterations: int = 3
+    # Width of the identity embedding an object is recognized by, and how strongly the
+    # invariance objective pulls the same object's views together.
+    identity_dim: int = 128
+    identity_weight: float = 0.3
+    # Pixel reconstruction is decoded for a subset of frames only. The slot decoder
+    # materializes B*S*frames*slots*patches rows and is the single largest activation
+    # in the model; reconstruction does not need every frame to supply its gradient.
+    decode_frames: int = 2
+
+    # Decode video on the GPU's NVDEC engine rather than on CPU cores. NVDEC is separate
+    # silicon from the SMs so it does not compete with training for compute, but every
+    # decoding worker holds its own CUDA context (~200-300 MB). Pair it with *few*
+    # workers: each one becomes much faster, and sixteen contexts would cost several GB
+    # of the training budget.
+    gpu_decode: bool = False
 
     # Audio and transcript streams.
     sample_rate: int = 16_000
     window_seconds: float = 2.0
     text_tokens: int = 256
 
+    # Cochlea. hop 200 @ 16 kHz gives 80 frames/second, so a 2 s window becomes a
+    # 161-frame sequence — enough time resolution for phonemes to survive.
+    mel_bins: int = 80
+    mel_hop: int = 200
+    mel_n_fft: int = 512
+    mel_win_length: int = 400
+    mel_fmin: float = 0.0
+    mel_fmax: float = 8_000.0
+    # Fraction of mel frames masked for the reconstruction objective that teaches the
+    # auditory cortex acoustic structure.
+    audio_mask_ratio: float = 0.15
+
     sensor_dim: int = 16
     telemetry_dim: int = 8
     drive_dim: int = 3
-    # Brain scale. Sized to make full use of a ~16 GB GPU with 8-bit optimizer +
-    # gradient checkpointing (see the memory-saving flags below).
-    model_dim: int = 1152
-    memory_dim: int = 1536
-    action_dim: int = 8
-    # Continuous limb + vocal actuators the motor cortex drives in the 3D world.
-    motor_dim: int = 12
-    # Depth of each cortical area (number of transformer blocks).
-    transformer_layers: int = 18       # prefrontal / global workspace
-    frame_encoder_layers: int = 12     # per-frame visual cortex
-    temporal_encoder_layers: int = 6   # visual temporal integration
-    text_encoder_layers: int = 8       # language cortex (comprehension)
-    language_production_layers: int = 8  # Broca's area (text generation)
+
+    # Brain scale. Sized so state fits alongside the activations that truncated BPTT
+    # needs — sequence length buys more language than extra parameters do.
+    model_dim: int = 1536
+    memory_dim: int = 2048
     transformer_heads: int = 16
     dropout: float = 0.1
+
+    # Depth of each cortical area (number of transformer blocks).
+    transformer_layers: int = 7          # prefrontal / global workspace
+    frame_encoder_layers: int = 8        # per-frame visual cortex
+    temporal_encoder_layers: int = 3     # visual temporal integration
+    auditory_layers: int = 7             # auditory cortex (hearing)
+    text_encoder_layers: int = 6         # language cortex (comprehension)
+    language_production_layers: int = 8  # Broca's area (text generation)
+    vocal_layers: int = 4                # vocal cortex (speech synthesis)
+    narrative_layers: int = 2            # slow timescale over events
+
+    # Global workspace token budget. The workspace attends over real structure —
+    # individual objects, audio frames, words — rather than one pooled vector per
+    # modality, which is what makes word-to-object binding mechanically possible.
+    workspace_audio_tokens: int = 16
+    workspace_text_tokens: int = 32
+    workspace_memory_tokens: int = 8     # episodes retrieved from the store
+
+    # Epistemic action space. With no body, choosing is about where to look, what to
+    # read, what to ask, and what to consolidate.
+    action_dim: int = 5
+
+    # Truncated BPTT: consecutive windows carried with real backprop before detaching.
+    sequence_length: int = 8
 
     # Memory-saving levers that let the brain scale on a fixed-VRAM GPU.
     gradient_checkpointing: bool = True
     use_8bit_optimizer: bool = True
+    param_dtype: str = "bf16"
 
     learning_rate: float = 1.5e-4
     weight_decay: float = 0.05
+    warmup_steps: int = 2_000
+    min_learning_rate_ratio: float = 0.05
+    grad_clip: float = 1.0
     contrastive_temperature: float = 0.07
+    # Momentum of the EMA target encoder. The world model needs a target that is not
+    # the online network, or its optimum is a constant workspace.
+    ema_momentum: float = 0.996
+    # In-batch negatives at these batch sizes number in the single digits, which is
+    # far too few for InfoNCE; a queue supplies the rest.
+    negative_queue_size: int = 8_192
 
     world_loss_weight: float = 1.0
     pixel_reconstruction_weight: float = 1.0
+    audio_reconstruction_weight: float = 1.0
     slot_dynamics_weight: float = 0.5
+    variance_weight: float = 0.5
+    covariance_weight: float = 0.05
     audiovisual_alignment_weight: float = 0.15
     speech_grounding_weight: float = 0.20
     speech_production_weight: float = 0.20
+    text_language_weight: float = 1.0
+    hearing_weight: float = 1.0
+    voice_weight: float = 1.0
     memory_reconstruction_weight: float = 0.10
+    narrative_weight: float = 0.25
     mask_entropy_weight: float = 0.01
     slot_usage_weight: float = 0.005
+    prosody_weight: float = 0.05
+    turn_taking_weight: float = 0.05
 
-    # Speech is initially ignored by the cognitive workspace and introduced gradually.
-    speech_grounding_start_years: float = 1.0
-    speech_grounding_ramp_years: float = 2.0
+    # Slot dynamics predicts this many windows ahead. One step is nearly the identity
+    # once slot identity is carried across frames, so the objective needs a horizon.
+    slot_prediction_horizon: int = 2
 
+    # Episodic memory.
+    episodic_capacity: int = 250_000
+    event_boundary_percentile: float = 0.85  # surprise above this closes an episode
+    event_min_windows: int = 2
+
+    # Developmental clock, driven by experience actually consumed rather than by step
+    # count, so the curriculum fires at the same point on any batch size or GPU.
     years: float = 18.0
-    developmental_seconds_per_step: float = 3600.0
+    lifetime_experience_hours: float = 3_000.0
 
     def __post_init__(self) -> None:
         if self.image_size % self.patch_size != 0:
             raise ValueError("image_size must be divisible by patch_size")
         if self.model_dim % self.transformer_heads != 0:
             raise ValueError("model_dim must be divisible by transformer_heads")
+        if self.model_dim % 4 != 0:
+            raise ValueError("model_dim must be divisible by 4 for 2-D sine/cosine positions")
+        if self.mel_win_length > self.mel_n_fft:
+            raise ValueError("mel_win_length cannot exceed mel_n_fft")
+        if self.mel_fmax > self.sample_rate / 2:
+            raise ValueError("mel_fmax cannot exceed the Nyquist frequency")
+        if self.param_dtype not in PARAM_DTYPES:
+            raise ValueError(f"param_dtype must be one of {sorted(PARAM_DTYPES)}")
+        if not 1 <= self.decode_frames <= self.video_frames:
+            raise ValueError("decode_frames must be between 1 and video_frames")
+        if self.sequence_length < 1:
+            raise ValueError("sequence_length must be positive")
+
+    @property
+    def torch_dtype(self) -> torch.dtype:
+        return PARAM_DTYPES[self.param_dtype]
 
     @property
     def audio_samples(self) -> int:
         return int(self.sample_rate * self.window_seconds)
+
+    @property
+    def mel_frames(self) -> int:
+        """Log-mel frames per audio window (``torch.stft`` with ``center=True``)."""
+        return self.audio_samples // self.mel_hop + 1
 
     @property
     def patches_per_side(self) -> int:
@@ -90,8 +188,59 @@ class Config:
         return 3 * self.patch_size * self.patch_size
 
     @property
+    def workspace_tokens(self) -> int:
+        """Slots + audio + text + retrieved memory + sensor + brainstem + CLS."""
+        return (
+            self.num_object_slots
+            + self.workspace_audio_tokens
+            + self.workspace_text_tokens
+            + self.workspace_memory_tokens
+            + 3
+        )
+
+    @property
     def target_experience_seconds(self) -> float:
-        return self.years * 365.2425 * 24.0 * 3600.0
+        return self.lifetime_experience_hours * 3600.0
+
+
+# Scales that fit a given card, with the batch and sequence length each needs. Sizes are
+# computed from ~7.2 bytes/parameter of training state (bf16 weights and gradients,
+# 8-bit Adam moments, a bf16 EMA target) plus measured activation cost, leaving ~1 GB
+# for the CUDA context and fragmentation.
+PRESETS = {
+    "16gb": {
+        "config": {"model_dim": 1152, "memory_dim": 1536, "sequence_length": 8},
+        "batch_size": 2,
+        "note": "876M · ~10.6 GB · a real brain, roughly 2-3x slower than 32 GB",
+    },
+    "24gb": {
+        "config": {"model_dim": 1280, "memory_dim": 1792, "sequence_length": 8},
+        "batch_size": 4,
+        "note": "1.07B · ~16 GB",
+    },
+    "32gb": {
+        "config": {"model_dim": 1536, "memory_dim": 2048, "sequence_length": 8},
+        "batch_size": 6,
+        "note": "1.52B · ~25 GB · the shipped default",
+    },
+    "cpu": {
+        "config": {
+            "model_dim": 256, "memory_dim": 384, "transformer_layers": 2,
+            "frame_encoder_layers": 2, "temporal_encoder_layers": 1, "auditory_layers": 2,
+            "text_encoder_layers": 2, "language_production_layers": 2, "vocal_layers": 1,
+            "narrative_layers": 1, "sequence_length": 2, "param_dtype": "fp32",
+        },
+        "batch_size": 1,
+        "note": "24M · for checking the plumbing works, not for learning anything",
+    },
+}
+
+
+def apply_preset(cfg: "Config", name: str) -> "Config":
+    """Resize a config to fit a named card."""
+    if name not in PRESETS:
+        raise SystemExit(f"Unknown preset {name!r}; expected one of {sorted(PRESETS)}")
+    return dataclasses.replace(cfg, **PRESETS[name]["config"])
 
 
 def _coerce(field_type: type, value: str):

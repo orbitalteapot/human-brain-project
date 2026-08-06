@@ -1,117 +1,177 @@
-"""Entry point: train the brain on a lifespan of raw audiovisual experience."""
+"""Entry point: the lifecycle — one brain, every corpus, eighteen simulated years.
+
+This is the joint stage. It expects the four module trainers to have run first, and
+merges whatever it finds via ``load_compatible``, which copies every tensor whose name
+and shape still match. Running it from scratch works too; it is simply slower and gives
+you less to look at while you wait.
+
+    python train.py corpora/ --viz
+    python train.py corpora/ --viz --set model_dim=1792 --batch-size 8
+"""
 
 from __future__ import annotations
 
 import os
 
-# Reduce allocator fragmentation so the large model fits with headroom on 16 GB.
 os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 
 import argparse
+import time
 from pathlib import Path
 
 import torch
 from torch.utils.data import DataLoader
 
-from brain import Brain, Config, LifespanTrainer, MediaWindowDataset
-from brain.config import apply_overrides, read_config_sidecar
+from brain import Brain
+from brain.cli import common_arguments, format_metrics, load_config, resolve_device, start_dashboard, vram_gigabytes
+from brain.curriculum import Curriculum
+from brain.runlock import acquire, release
+from brain.data import MediaWindowDataset, MixedCorpusSampler, SpeechCorpusDataset, TextCorpusDataset
+from brain.eval import CollapseMonitor
+from brain.training import LifespanTrainer
+
+LOGGED = ("loss", "pixels", "audio_recon", "world", "slots", "audio_visual", "grounding", "bits_per_byte", "ctc")
 
 
-def resolve_device(choice: str) -> torch.device:
-    if choice == "auto":
-        return torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    return torch.device(choice)
+def build_corpora(root: Path, cfg, args):
+    """Whatever subdirectories exist become the diet; missing ones are simply absent."""
+    loaders = {}
+    if (root / "video").is_dir() or root.suffix.lower() in MediaWindowDataset.SUPPORTED:
+        media_root = root / "video" if (root / "video").is_dir() else root
+        loaders["media"] = DataLoader(
+            MediaWindowDataset(media_root, cfg, sequence_length=cfg.sequence_length),
+            batch_size=args.batch_size, num_workers=args.workers,
+            pin_memory=True, drop_last=True,
+            persistent_workers=args.workers > 0,
+        )
+    if (root / "text").is_dir():
+        loaders["text"] = DataLoader(
+            TextCorpusDataset(root / "text", cfg, sequence_length=cfg.sequence_length),
+            batch_size=args.batch_size, num_workers=max(args.workers // 2, 0),
+            pin_memory=True, drop_last=True,
+        )
+    for name, folder in (("speech", "speech"), ("voice", "voice")):
+        if (root / folder).is_dir():
+            loaders[name] = DataLoader(
+                SpeechCorpusDataset(root / folder, cfg),
+                batch_size=args.batch_size, num_workers=max(args.workers // 2, 0),
+                collate_fn=SpeechCorpusDataset.collate, pin_memory=True, drop_last=True,
+            )
+    if not loaders:
+        raise SystemExit(
+            f"No corpora under {root}. Expected video/, text/, speech/, voice/ — "
+            "run scripts/prepare_all.sh to build them."
+        )
+    return loaders
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(
-        description=(
-            "Train a raw-pixel, object-centric video learner. Generate optional "
-            "timestamped *.transcript.jsonl sidecars using any ASR model."
-        )
-    )
-    parser.add_argument("media_root", type=Path)
-    parser.add_argument(
-        "--checkpoint", type=Path, default=Path("checkpoints/brain.pt")
-    )
-    parser.add_argument("--batch-size", type=int, default=8)
-    parser.add_argument("--workers", type=int, default=4)
-    parser.add_argument("--save-every", type=int, default=1_000)
-    parser.add_argument("--log-every", type=int, default=25, help="steps between progress logs")
-    parser.add_argument(
-        "--max-steps", type=int, default=0, help="0 means run to configured lifespan"
-    )
-    parser.add_argument("--device", default="auto", help="auto/cuda/cpu")
-    parser.add_argument(
-        "--set",
-        action="append",
-        metavar="field=value",
-        help="Override any Config field, e.g. --set model_dim=1536 --set num_object_slots=16",
-    )
+    parser = argparse.ArgumentParser(description="Train the whole brain over its lifecycle.")
+    parser.add_argument("corpora", type=Path, help="folder holding video/ text/ speech/ voice/")
+    common_arguments(parser, "checkpoints/brain.pt")
     args = parser.parse_args()
 
-    # On resume, rebuild the exact architecture the checkpoint was trained with;
-    # otherwise start from defaults. CLI --set overrides apply on top either way.
-    stored = read_config_sidecar(args.checkpoint) if args.checkpoint.exists() else None
-    if stored is not None:
-        print(f"Resuming with architecture from {args.checkpoint}.config.json")
-    cfg = apply_overrides(stored or Config(), args.set)
-
+    cfg = load_config(args.checkpoint, args.set, getattr(args, 'preset', None))
     device = resolve_device(args.device)
-    dataset = MediaWindowDataset(args.media_root, cfg, repeat=True)
-    loader = DataLoader(
-        dataset,
-        batch_size=args.batch_size,
-        num_workers=args.workers,
-        pin_memory=device.type == "cuda",
-        persistent_workers=args.workers > 0,
-        prefetch_factor=2 if args.workers > 0 else None,
-        drop_last=True,
-    )
 
-    model = Brain(cfg)
-    trainer = LifespanTrainer(model, cfg, device)
+    curriculum = Curriculum(cfg)
+    trainer = LifespanTrainer(
+        Brain(cfg), cfg, device,
+        total_steps=args.max_steps or 200_000,
+        curriculum=curriculum,
+    )
     if args.checkpoint.exists():
         trainer.load(args.checkpoint)
 
-    total_videos = len(dataset.paths)
-    print(f"Streaming {total_videos} video(s) in a loop; Ctrl-C to stop.")
-    seen_videos: set = set()
+    loaders = build_corpora(args.corpora, cfg, args)
+    # Callable weights, re-read every batch, so the diet shifts continuously with age
+    # rather than in jumps at stage boundaries.
+    sampler = MixedCorpusSampler(loaders, curriculum.diet)
+    print(f"Corpora: {', '.join(sorted(loaders))} · stage {curriculum.stage.name}")
 
-    for batch in loader:
-        metrics = trainer.pretrain_step(batch)
+    monitor = CollapseMonitor()
+    publisher = None
+    if args.viz:
+        from brain.audio import GriffinLim
+        from brain.interface.publish import TrainingPublisher
 
-        # Track which files are being watched and how far through each is.
-        watching = {}
-        paths, progress = batch.get("path"), batch.get("progress")
-        if paths is not None and progress is not None:
-            for file_path, fraction in zip(paths, progress.tolist()):
-                watching[file_path] = max(watching.get(file_path, 0.0), fraction)
-                if fraction >= 0.98:
-                    seen_videos.add(file_path)
+        broadcast, _ = start_dashboard(args.host, args.port)
+        publisher = TrainingPublisher(broadcast, cfg)
+        vocoder = GriffinLim(cfg, n_iter=24).to(device)
 
-        if trainer.steps % args.log_every == 0:
-            print(
-                f"step={trainer.steps} age={metrics['age_years']:.4f}y "
-                f"loss={metrics['loss']:.4f} pixels={metrics['pixels']:.4f} "
-                f"speech={metrics['speech']:.4f} lang={metrics['language']:.4f} "
-                f"gate={metrics['speech_gate']:.2f}"
-            )
-            if watching:
-                now = " · ".join(
-                    f"{Path(p).name} {f * 100:.0f}%" for p, f in sorted(watching.items())
+    # Record that the GPU is busy, so chat.py and live.py fall back to the CPU rather
+    # than racing this process for VRAM and killing one of the two.
+    acquire(args.checkpoint.parent, stage="lifecycle", port=args.port,
+            checkpoint=str(args.checkpoint))
+
+    started, last = time.time(), time.time()
+    stopping = False
+    try:
+        for source, batch in sampler:
+            # Controls arrive from the dashboard and are honoured between steps, so a
+            # click never interrupts a backward pass or a checkpoint write.
+            if publisher is not None:
+                for command in broadcast.take_commands():
+                    if command == "save":
+                        print(f"  [dashboard] checkpoint requested")
+                        trainer.save(args.checkpoint)
+                    elif command == "stop":
+                        print(f"  [dashboard] stop requested")
+                        stopping = True
+                if stopping:
+                    break
+                while broadcast.paused:
+                    print("  [dashboard] paused — GPU idle, nothing lost", flush=True)
+                    time.sleep(5)
+                    for command in broadcast.take_commands():
+                        if command == "save":
+                            trainer.save(args.checkpoint)
+                        elif command == "stop":
+                            stopping = True
+                    if stopping:
+                        break
+                if stopping:
+                    break
+
+            metrics = trainer.step(source, batch)
+
+            if source == "media":
+                collapse = monitor.observe(workspace=trainer.metrics.get("_workspace"))
+                metrics.update(collapse)
+
+            if trainer.steps % args.log_every == 0:
+                rate = args.log_every / max(time.time() - last, 1e-6)
+                last = time.time()
+                print(
+                    f"step={trainer.steps} age={curriculum.age_years:.4f}y "
+                    f"[{curriculum.stage.name}] src={source} "
+                    f"{format_metrics(metrics, LOGGED)} {rate:.2f} steps/s"
                 )
-                print(f"  watching: {now}")
-            print(f"  videos seen: {len(seen_videos)}/{total_videos} (looping until stopped)")
+                if publisher is not None:
+                    publisher.publish(
+                        metrics, curriculum=curriculum,
+                        extra={
+                            "throughput": rate,
+                            "vram": vram_gigabytes(device),
+                            "episodes": len(trainer.episodic),
+                            "collapsing": monitor.is_collapsing(),
+                        },
+                    )
 
-        if trainer.steps % args.save_every == 0:
-            trainer.save(args.checkpoint)
-        if trainer.developmental_seconds >= cfg.target_experience_seconds:
-            break
-        if args.max_steps and trainer.steps >= args.max_steps:
-            break
-
-    trainer.save(args.checkpoint)
+            if trainer.steps % args.save_every == 0:
+                trainer.save(args.checkpoint)
+            if curriculum.finished:
+                print(f"\nLifecycle complete: {curriculum.age_years:.1f} simulated years.")
+                break
+            if args.max_steps and trainer.steps >= args.max_steps:
+                break
+    except KeyboardInterrupt:
+        print("\nStopping; saving.")
+    finally:
+        release(args.checkpoint.parent)
+        trainer.save(args.checkpoint)
+        hours = (time.time() - started) / 3600
+        print(f"Saved {args.checkpoint} at step {trainer.steps} after {hours:.2f}h.")
 
 
 if __name__ == "__main__":

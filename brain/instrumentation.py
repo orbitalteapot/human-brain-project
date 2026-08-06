@@ -55,6 +55,7 @@ class BrainProbe:
         "auditory_cortex",
         "language_cortex",
         "language_production",
+        "vocal_cortex",
         "thalamus",
         "brainstem",
         "prefrontal_cortex",
@@ -62,9 +63,9 @@ class BrainProbe:
         "basal_ganglia",
         "amygdala",
         "hypothalamus",
-        "motor_cortex",
         "cerebellum",
         "association",
+        "inquiry",
     )
 
     def __init__(self, brain: Brain, smoothing: float = 0.98):

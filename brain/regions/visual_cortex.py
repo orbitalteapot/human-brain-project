@@ -15,6 +15,7 @@ import torch.nn as nn
 
 from ..config import Config
 from ._encoder import build_transformer_encoder
+from .modulation import TopDownModulation
 
 
 def sincos_2d_position(height: int, width: int, dim: int) -> torch.Tensor:
@@ -132,6 +133,9 @@ class VisualCortex(nn.Module):
         self.frame_encoder = build_transformer_encoder(
             frame_layer, cfg.frame_encoder_layers, cfg
         )
+        # Perception is modulated by what the rest of the brain currently holds, so
+        # looking-for and idle-looking are not the same computation.
+        self.top_down = TopDownModulation(dim)
         self.slot_attention = SlotAttention(
             dim=dim,
             num_slots=cfg.num_object_slots,
@@ -143,6 +147,14 @@ class VisualCortex(nn.Module):
             nn.Linear(2 * dim, 2 * dim),
             nn.GELU(),
             nn.Linear(2 * dim, cfg.patch_pixels + 1),
+        )
+
+        # Identity: what a thing *is*, separately from where it is or how it is lit.
+        # Recognition keyed on the whole-scene latent fails the moment the room changes;
+        # keyed on a slot's identity embedding it does not, because the slot has already
+        # separated the person from the background.
+        self.identity_head = nn.Sequential(
+            nn.Linear(dim, dim), nn.GELU(), nn.Linear(dim, cfg.identity_dim)
         )
 
         self.temporal_cls = nn.Parameter(torch.zeros(1, 1, dim))
@@ -171,7 +183,13 @@ class VisualCortex(nn.Module):
     def _decode_slots(
         self, slots: torch.Tensor
     ) -> Tuple[torch.Tensor, torch.Tensor]:
-        """Decode slots to raw RGB patches with soft ownership masks."""
+        """Decode slots to raw RGB patches with soft ownership masks.
+
+        This is the largest activation in the model: it materializes
+        ``batch x frames x slots x patches`` rows through a wide MLP. The caller
+        decodes a subset of frames, which is what makes long sequences affordable —
+        reconstruction does not need every frame to supply its gradient.
+        """
         batch, frames, slot_count, dim = slots.shape
         patch_count = self.cfg.patch_count
         position = self.patch_position.to(dtype=slots.dtype)
@@ -198,7 +216,12 @@ class VisualCortex(nn.Module):
         pixels = pixels.permute(0, 1, 4, 2, 5, 3, 6).contiguous()
         return pixels.reshape(batch, frames, 3, self.cfg.image_size, self.cfg.image_size)
 
-    def forward(self, video: torch.Tensor, decode: bool = True) -> Dict[str, torch.Tensor]:
+    def forward(
+        self,
+        video: torch.Tensor,
+        decode: bool = True,
+        modulation: Optional[torch.Tensor] = None,
+    ) -> Dict[str, torch.Tensor]:
         batch, frames, channels, height, width = video.shape
         if channels != 3 or height != self.cfg.image_size or width != self.cfg.image_size:
             raise ValueError(
@@ -209,6 +232,9 @@ class VisualCortex(nn.Module):
         patches = self.patch_embed(video.reshape(batch * frames, channels, height, width))
         tokens = patches.flatten(2).transpose(1, 2)
         tokens = self._mask_patches(tokens + self.patch_position.to(tokens.dtype))
+        if modulation is not None:
+            # Repeated per frame: every frame in the window is seen in the same context.
+            tokens = self.top_down(tokens, modulation.repeat_interleave(frames, dim=0))
         tokens = self.frame_encoder(tokens).reshape(
             batch, frames, self.cfg.patch_count, self.cfg.model_dim
         )
@@ -238,9 +264,17 @@ class VisualCortex(nn.Module):
             "latent": latent,
             "slots": slots,
             "patch_attention": attention,
+            # [B, T, K, identity_dim] — one identity vector per object per frame.
+            "identity": torch.nn.functional.normalize(self.identity_head(slots), dim=-1),
         }
         if decode:
-            reconstruction, masks = self._decode_slots(slots)
+            # Evenly spaced frames rather than the first N, so the decoder sees the
+            # whole window's motion rather than only its opening instant.
+            chosen = torch.linspace(
+                0, frames - 1, min(self.cfg.decode_frames, frames), device=video.device
+            ).round().long().unique()
+            reconstruction, masks = self._decode_slots(slots[:, chosen])
             result["reconstruction"] = reconstruction
             result["decoder_masks"] = masks
+            result["decoded_frames"] = chosen
         return result

@@ -1,0 +1,371 @@
+"""End to end: training on every corpus, a conversation that survives a restart,
+and the interface that carries both.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+
+import pytest
+import torch
+from torch.utils.data import DataLoader
+
+from brain.brain import Brain
+from brain.config import Config
+from brain.curriculum import Curriculum
+from brain.data import MediaWindowDataset, MixedCorpusSampler, SpeechCorpusDataset, TextCorpusDataset
+from brain.interface import InteractionSession
+from brain.memory import EpisodicStore, MindState
+from brain.training import LifespanTrainer
+
+
+@pytest.fixture(scope="module")
+def tiny() -> Config:
+    return dataclasses.replace(
+        Config(),
+        model_dim=64, transformer_heads=4, memory_dim=96,
+        transformer_layers=1, frame_encoder_layers=1, temporal_encoder_layers=1,
+        auditory_layers=1, text_encoder_layers=1, language_production_layers=1,
+        vocal_layers=1, narrative_layers=1, video_frames=2, num_object_slots=3,
+        workspace_audio_tokens=4, workspace_text_tokens=4, workspace_memory_tokens=2,
+        text_tokens=32, param_dtype="fp32", sequence_length=3,
+        negative_queue_size=64, warmup_steps=2, lifetime_experience_hours=1.0,
+    )
+
+
+@pytest.fixture
+def trainer(tiny) -> LifespanTrainer:
+    return LifespanTrainer(
+        Brain(tiny), tiny, torch.device("cpu"), total_steps=50, curriculum=Curriculum(tiny)
+    )
+
+
+# ------------------------------------------------------------------ training
+def test_media_step_reports_every_objective(trainer, tiny, video_file):
+    loader = DataLoader(
+        MediaWindowDataset(video_file, tiny, sequence_length=3), batch_size=2
+    )
+    metrics = trainer.step("media", next(iter(loader)))
+    for key in ("loss", "pixels", "audio_recon", "world", "slots", "audio_visual",
+                "memory_recall", "workspace_std", "workspace_rank", "grad_norm"):
+        assert key in metrics
+        assert torch.isfinite(torch.tensor(metrics[key])), f"{key} is not finite"
+
+
+def test_every_corpus_trains(trainer, tiny, video_file, text_dir, speech_dir):
+    media = DataLoader(MediaWindowDataset(video_file, tiny, sequence_length=3), batch_size=2)
+    text = DataLoader(TextCorpusDataset(text_dir, tiny, sequence_length=2), batch_size=2)
+    speech = DataLoader(
+        SpeechCorpusDataset(speech_dir, tiny), batch_size=2,
+        collate_fn=SpeechCorpusDataset.collate,
+    )
+    for source, loader in (("media", media), ("text", text), ("speech", speech), ("voice", speech)):
+        metrics = trainer.step(source, next(iter(loader)))
+        assert metrics["source"] == source
+        assert torch.isfinite(torch.tensor(metrics["loss"]))
+
+
+def test_weights_actually_move(trainer, tiny, text_dir):
+    before = trainer.model.language_production.head.weight.detach().clone()
+    loader = DataLoader(TextCorpusDataset(text_dir, tiny, sequence_length=2), batch_size=4)
+    iterator = iter(loader)
+    for _ in range(5):
+        trainer.step("text", next(iterator))
+    assert not torch.allclose(before, trainer.model.language_production.head.weight)
+
+
+def test_the_ema_target_follows_but_lags(trainer, tiny, video_file):
+    """If the target were the online network, a constant workspace would score perfectly."""
+    online = trainer.model.prefrontal_cortex.norm.weight
+    target = trainer.target["prefrontal_cortex"].norm.weight
+    assert torch.allclose(online, target), "target starts as a copy"
+
+    loader = DataLoader(MediaWindowDataset(video_file, tiny, sequence_length=3), batch_size=2)
+    iterator = iter(loader)
+    for _ in range(3):
+        trainer.step("media", next(iterator))
+
+    assert not torch.allclose(online, target, atol=1e-9), "the target must move"
+    assert not target.requires_grad, "the target must never receive gradient"
+
+
+def test_memory_is_carried_through_the_sequence(trainer, tiny, video_file):
+    """Truncated BPTT is what turns the hippocampus into a memory rather than a
+    projection of the present."""
+    loader = DataLoader(MediaWindowDataset(video_file, tiny, sequence_length=3), batch_size=2)
+    metrics = trainer.step("media", next(iter(loader)))
+    assert metrics["memory_recall"] > 0.0
+
+    gru = trainer.model.hippocampus.memory_cell
+    assert any(p.grad is not None and p.grad.abs().sum() > 0 for p in gru.parameters()), \
+        "gradient must reach the recurrence, or it can learn nothing across time"
+
+
+def test_age_advances_only_on_lived_experience(trainer, tiny, video_file, text_dir):
+    media = DataLoader(MediaWindowDataset(video_file, tiny, sequence_length=3), batch_size=2)
+    trainer.step("media", next(iter(media)))
+    after_media = trainer.curriculum.experience_seconds
+    assert after_media > 0
+
+    text = DataLoader(TextCorpusDataset(text_dir, tiny, sequence_length=2), batch_size=2)
+    trainer.step("text", next(iter(text)))
+    assert trainer.curriculum.experience_seconds == after_media
+
+
+def test_episodes_are_written_at_surprising_moments(trainer, tiny, video_file):
+    loader = DataLoader(MediaWindowDataset(video_file, tiny, sequence_length=3), batch_size=2)
+    iterator = iter(loader)
+    for _ in range(3):
+        trainer.step("media", next(iterator))
+    assert len(trainer.episodic) > 0
+
+
+def test_checkpoint_round_trip(trainer, tiny, tmp_path, video_file):
+    loader = DataLoader(MediaWindowDataset(video_file, tiny, sequence_length=3), batch_size=2)
+    trainer.step("media", next(iter(loader)))
+
+    path = tmp_path / "brain.pt"
+    trainer.save(path)
+    assert path.exists() and path.with_suffix(".pt.config.json").exists()
+
+    revived = LifespanTrainer(Brain(tiny), tiny, torch.device("cpu"), total_steps=50)
+    revived.load(path)
+    assert revived.steps == trainer.steps
+    assert revived.curriculum.experience_seconds == trainer.curriculum.experience_seconds
+    assert torch.allclose(
+        revived.model.prefrontal_cortex.norm.weight,
+        trainer.model.prefrontal_cortex.norm.weight,
+    )
+
+
+def test_mixed_sampler_drives_the_trainer(trainer, tiny, video_file, text_dir, speech_dir):
+    loaders = {
+        "media": DataLoader(MediaWindowDataset(video_file, tiny, sequence_length=3), batch_size=2),
+        "text": DataLoader(TextCorpusDataset(text_dir, tiny, sequence_length=2), batch_size=2),
+        "speech": DataLoader(
+            SpeechCorpusDataset(speech_dir, tiny), batch_size=2,
+            collate_fn=SpeechCorpusDataset.collate,
+        ),
+    }
+    sampler = MixedCorpusSampler(loaders, trainer.curriculum.diet, seed=0)
+    seen = set()
+    for index, (source, batch) in enumerate(sampler):
+        seen.add(source)
+        assert torch.isfinite(torch.tensor(trainer.step(source, batch)["loss"]))
+        if index >= 5:
+            break
+    assert seen, "the curriculum's diet must select something"
+
+
+# ------------------------------------------------------------------- session
+@pytest.fixture
+def session(tiny, tmp_path) -> InteractionSession:
+    return InteractionSession(
+        Brain(tiny), tiny, torch.device("cpu"),
+        state=MindState(), episodic=EpisodicStore(tiny.model_dim, 64),
+        ear_backend="learned", voice_backend="learned",
+        state_path=tmp_path / "mind.state",
+    )
+
+
+def test_typing_gets_a_reply_and_a_voice(session):
+    result = session.respond("hello, what do you see?")
+    assert "reply" in result
+    assert "audio" in result and len(result["audio"]) > 0
+    assert result["sample_rate"] == session.cfg.sample_rate
+
+
+def test_conversation_survives_a_shutdown(tiny, tmp_path):
+    """The failure this fixes: every restart used to be amnesia."""
+    path = tmp_path / "mind.state"
+    model = Brain(tiny)
+
+    first = InteractionSession(
+        model, tiny, torch.device("cpu"), state=MindState(),
+        episodic=EpisodicStore(tiny.model_dim, 64),
+        ear_backend="learned", voice_backend="learned", state_path=path,
+    )
+    first.configure(speak_replies=False)
+    first.respond("the sky is grey today")
+    first.save()
+
+    revived = InteractionSession(
+        model, tiny, torch.device("cpu"),
+        state=MindState.load(path), episodic=EpisodicStore(tiny.model_dim, 64),
+        ear_backend="learned", voice_backend="learned", state_path=path,
+    )
+    assert len(revived.state.transcript) == 2
+    assert revived.state.transcript[0].text == "the sky is grey today"
+    assert revived.state.memory is not None
+
+
+def test_camera_and_microphone_reach_the_brain(session):
+    import numpy as np
+
+    for _ in range(session.cfg.video_frames):
+        session.see(np.random.randint(0, 255, (112, 112, 3), dtype=np.uint8))
+    session.listen(np.random.randn(16000).astype(np.float32) * 0.1, 16000)
+
+    outputs = session.perceive("what is that")
+    assert outputs["workspace"].shape == (1, session.cfg.model_dim)
+    assert session.transcribe()["backend"] == "learned"
+
+
+def test_settings_switch_the_backends(session):
+    settings = session.configure(speak_replies=False, sample_replies=False)
+    assert settings["speak_replies"] is False
+    assert "audio" not in session.respond("quiet please")
+
+
+def test_memory_is_searchable_in_its_own_words(session):
+    session.perceive("a red bar moves across")
+    session.episodic.write(
+        session.last_outputs["memory_latent"][0], text="a red bar moves across", salience=1.0
+    )
+    recalled = session.recall("what moved?")
+    assert recalled and recalled[0]["text"] == "a red bar moves across"
+
+
+# ----------------------------------------------------------------- interface
+def test_app_serves_both_modes(session):
+    pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+
+    from brain.interface import Broadcast, create_app
+
+    client = TestClient(create_app(session=session, mode="live"))
+    assert client.get("/").status_code == 200
+    assert client.get("/api/state").json()["mode"] == "live"
+    assert "episodes" in client.get("/api/memory").json()
+
+    dashboard = TestClient(create_app(session=None, dashboard=Broadcast(), mode="training"))
+    assert dashboard.get("/").status_code == 200
+
+
+def test_websocket_carries_a_conversation(session):
+    pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+
+    from brain.interface import create_app
+
+    with TestClient(create_app(session=session, mode="live")).websocket_connect("/live") as socket:
+        socket.send_json({"type": "say", "text": "hello"})
+        reply = socket.receive_json()
+        assert reply["type"] == "reply" and reply["heard"] == "hello"
+
+        socket.send_json({"type": "status"})
+        assert socket.receive_json()["type"] == "status"
+
+
+def test_dashboard_drops_stale_frames(tiny):
+    """A slow browser must never back up the training loop behind it."""
+    from brain.interface import Broadcast
+
+    broadcast = Broadcast()
+    for step in range(5):
+        broadcast.publish({"metrics": {"steps": step}})
+    assert broadcast.frame["metrics"]["steps"] == 4
+    assert broadcast.version == 5
+
+
+# ------------------------------------------------- watching a film as a film
+def test_windows_arrive_in_order_within_a_chunk(tiny, video_file):
+    """Shuffling would destroy the only temporal signal there is."""
+    from brain.data.media import decode_media_windows
+
+    starts = [w["start"] for w in decode_media_windows(video_file, tiny)]
+    assert starts == sorted(starts)
+
+
+def test_chunks_are_labelled_with_their_film_and_position(tiny, video_file):
+    dataset = MediaWindowDataset(video_file, tiny, sequence_length=2, repeat=False)
+    chunks = list(dataset)
+    assert [int(c["chunk"]) for c in chunks] == list(range(len(chunks)))
+    assert len({c["stream"] for c in chunks}) == 1, "one film is one stream"
+
+
+def test_a_rewatch_is_a_new_stream(tiny, video_file):
+    """Seeing a film again is a fresh viewing, not a continuation of the first."""
+    dataset = MediaWindowDataset(video_file, tiny, sequence_length=2, repeat=True)
+    iterator = iter(dataset)
+    total = len(list(MediaWindowDataset(video_file, tiny, sequence_length=2, repeat=False)))
+    streams = [next(iterator)["stream"] for _ in range(total + 1)]
+    assert streams[0] == streams[total - 1]
+    assert streams[total] != streams[0]
+
+
+def test_memory_continues_across_chunks_of_one_film(trainer, tiny, video_file):
+    """Context is the film, not the sixteen seconds a single chunk covers.
+
+    The fixture is short, so it also exercises the wrap: the chunks of one viewing
+    resume each other, and starting the film again does not.
+    """
+    per_viewing = len(
+        list(MediaWindowDataset(video_file, tiny, sequence_length=2, repeat=False))
+    )
+    assert per_viewing >= 2, "the fixture must have enough chunks to continue across"
+
+    loader = DataLoader(MediaWindowDataset(video_file, tiny, sequence_length=2), batch_size=1)
+    iterator = iter(loader)
+
+    resumed = [trainer.step("media", next(iterator))["resumed"] for _ in range(per_viewing + 1)]
+    assert resumed[0] == 0, "the opening chunk has nothing to continue from"
+    assert all(r == 1 for r in resumed[1:per_viewing]), "chunks of one film must continue"
+    assert resumed[per_viewing] == 0, "watching it again is a fresh viewing"
+
+
+def test_a_different_film_does_not_inherit_the_wrong_memory(trainer, tiny, video_file):
+    loader = DataLoader(MediaWindowDataset(video_file, tiny, sequence_length=2), batch_size=1)
+    batch = next(iter(loader))
+    trainer.step("media", batch)
+
+    impostor = dict(batch)
+    impostor["stream"] = ["a-completely-different-film"]
+    assert trainer.step("media", impostor)["resumed"] == 0
+
+
+def test_out_of_order_chunks_start_fresh(trainer, tiny, video_file):
+    """Workers interleave; a chunk that is not the expected next one must not resume."""
+    loader = DataLoader(MediaWindowDataset(video_file, tiny, sequence_length=2), batch_size=1)
+    batch = next(iter(loader))
+    trainer.step("media", batch)
+
+    skipped = dict(batch)
+    skipped["chunk"] = torch.tensor([99])
+    assert trainer.step("media", skipped)["resumed"] == 0
+
+
+def test_narrative_is_trained_not_merely_constructed(trainer, tiny, video_file):
+    """It was previously built, saved, and loaded — but never advanced or scored."""
+    before = trainer.narrative.predict[0].weight.detach().clone()
+    loader = DataLoader(MediaWindowDataset(video_file, tiny, sequence_length=3), batch_size=1)
+    iterator = iter(loader)
+
+    metrics = trainer.step("media", next(iterator))
+    assert metrics["narrative"] > 0.0, "next-event prediction must contribute a loss"
+    trainer.step("media", next(iterator))
+    assert not torch.allclose(before, trainer.narrative.predict[0].weight)
+
+
+def test_stream_table_does_not_grow_without_bound(trainer, tiny, video_file):
+    """Long runs see thousands of films; the continuity table must stay finite."""
+    loader = DataLoader(MediaWindowDataset(video_file, tiny, sequence_length=2), batch_size=1)
+    batch = next(iter(loader))
+    trainer.stream_limit = 4
+    for index in range(12):
+        variant = dict(batch)
+        variant["stream"] = [f"film-{index}"]
+        trainer.step("media", variant)
+    assert len(trainer.streams) <= trainer.stream_limit
+
+
+def test_what_happened_is_answerable_from_stored_text(trainer, tiny, video_file):
+    """Episodes keep the words that accompanied them, so recall can quote the film."""
+    loader = DataLoader(MediaWindowDataset(video_file, tiny, sequence_length=2), batch_size=1)
+    iterator = iter(loader)
+    for _ in range(3):
+        trainer.step("media", next(iterator))
+
+    assert len(trainer.episodic) > 0
+    remembered = " ".join(e.text for e in trainer.episodic.recent(20))
+    assert any(word in remembered for word in ("red bar", "blue stripe", "edge"))

@@ -1,13 +1,15 @@
-"""Interactive text chat with the being.
+"""Interactive text chat with the being — the headless path.
 
-Type a message; the brain hears it through the language cortex, updates its hippocampal
-memory, and Broca's area generates a reply. There is no body or vision here — just words.
+Same brain and same memory as live.py, without camera, microphone, or browser. Type a
+message; the language cortex reads it, the hippocampal trace updates, and Broca's area
+answers. The conversation persists to the same mind-state file, so this and the web
+interface are two doors into one mind rather than two separate sessions.
 
-    python chat.py                       # talk to checkpoints/brain.pt
+    python chat.py
     python chat.py --sample --max-len 120
 
-Note: replies are only coherent after the brain has been trained on transcripts
-(see transcribe.py + train.py). An untrained or lightly-trained being will babble.
+Replies are only coherent once reading has been trained (train_reading.py). Before
+that it babbles, honestly and visibly.
 """
 
 from __future__ import annotations
@@ -21,79 +23,78 @@ from pathlib import Path
 
 import torch
 
-from brain import Brain, Config
+from brain import Brain
 from brain.checkpoint import load_compatible
-from brain.config import apply_overrides, read_config_sidecar
-from brain.data import ByteTokenizer
-
-
-def resolve_device(choice: str) -> torch.device:
-    if choice == "auto":
-        return torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    return torch.device(choice)
+from brain.cli import load_config, resolve_device
+from brain.runlock import choose_device, explain
+from brain.interface import InteractionSession
+from brain.memory import EpisodicStore, MindState
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Chat with the being via text.")
     parser.add_argument("--checkpoint", type=Path, default=Path("checkpoints/brain.pt"))
+    parser.add_argument("--state", type=Path, default=Path("checkpoints/mind.state"))
     parser.add_argument("--device", default="auto", help="auto/cuda/cpu")
     parser.add_argument("--max-len", type=int, default=80, help="max reply length in bytes")
     parser.add_argument("--sample", action="store_true", help="sample replies instead of greedy")
-    parser.add_argument("--set", action="append", metavar="field=value", help="override any Config field")
+    parser.add_argument("--preset", default=None)
+    parser.add_argument("--set", action="append", metavar="field=value")
     args = parser.parse_args()
 
-    stored = read_config_sidecar(args.checkpoint) if args.checkpoint.exists() else None
-    cfg = apply_overrides(stored or Config(), args.set)
-    device = resolve_device(args.device)
+    cfg = load_config(args.checkpoint, args.set, getattr(args, 'preset', None))
+    choice, lock = choose_device(args.device, args.checkpoint.parent)
+    if lock is not None:
+        print(explain(lock))
+    device = resolve_device(choice)
 
-    model = Brain(cfg).to(device)
-    model.eval()
+    model = Brain(cfg).to(device=device, dtype=cfg.torch_dtype)
     if args.checkpoint.exists():
-        checkpoint = torch.load(args.checkpoint, map_location=device, weights_only=False)
-        loaded, _skipped, _missing = load_compatible(model, checkpoint["model"])
-        print(f"Loaded {loaded} tensors from {args.checkpoint} (step {checkpoint.get('steps', '?')}).")
+        payload = torch.load(args.checkpoint, map_location=device, weights_only=False)
+        loaded, _, _ = load_compatible(model, payload.get("model", payload))
+        print(f"Loaded {loaded} tensors from {args.checkpoint} (step {payload.get('steps', '?')}).")
     else:
         print("No checkpoint found — the being is untrained and will babble.")
+    model.eval()
 
-    tokenizer = ByteTokenizer(cfg.text_tokens)
-    memory = None
+    state = MindState.load_or_new(args.state, device)
+    episodes_path = args.state.with_suffix(".episodes")
+    episodic = (
+        EpisodicStore.load(episodes_path)
+        if episodes_path.exists()
+        else EpisodicStore(cfg.model_dim, cfg.episodic_capacity)
+    )
 
-    def blank_senses():
-        return {
-            "video": torch.zeros(1, cfg.video_frames, 3, cfg.image_size, cfg.image_size, device=device),
-            "audio": torch.zeros(1, cfg.audio_samples, device=device),
-            "sensors": torch.zeros(1, cfg.sensor_dim, device=device),
-            "telemetry": torch.zeros(1, cfg.telemetry_dim, device=device),
-            "drives": torch.zeros(1, cfg.drive_dim, device=device),
-            "age": torch.ones(1, 1, device=device),      # adult: language fully enabled
-            "gate": torch.ones(1, 1, device=device),     # attend to language
-        }
+    session = InteractionSession(
+        model, cfg, device, state=state, episodic=episodic,
+        voice_backend="learned", ear_backend="learned", state_path=args.state,
+    )
+    session.configure(speak_replies=False, sample_replies=args.sample, reply_max_bytes=args.max_len)
 
-    print("Talk to the being. Type a message and press Enter. 'quit' or Ctrl-C to exit.\n")
-    while True:
-        try:
-            message = input("you> ").strip()
-        except (EOFError, KeyboardInterrupt):
-            break
-        if not message or message.lower() in {"quit", "exit"}:
-            break
+    if state.transcript:
+        print(f"Resuming — {len(state.transcript)} turns remembered.")
+        for turn in state.recent_dialogue(4):
+            print(f"  {turn.speaker}> {turn.text[:70]}")
 
-        tokens = tokenizer.encode(message).unsqueeze(0).to(device)
-        senses = blank_senses()
-        with torch.no_grad():
-            out = model.encode(
-                senses["video"], senses["audio"], tokens, senses["sensors"],
-                senses["telemetry"], senses["drives"], senses["age"], senses["gate"],
-                memory, decode_visual=False,
-            )
-            memory = out["memory"]  # carry the conversation forward
-            reply_tokens = model.speak(
-                out["memory_latent"], max_len=args.max_len, greedy=not args.sample
-            )
-        reply = ByteTokenizer.decode(reply_tokens[0].tolist()).strip()
-        print(f"being> {reply if reply else '…'}\n")
+    print("\nTalk to it. 'recall' to see what it remembers, 'quit' to leave.\n")
+    try:
+        while True:
+            try:
+                message = input("you> ").strip()
+            except (EOFError, KeyboardInterrupt):
+                break
+            if not message or message.lower() in {"quit", "exit"}:
+                break
+            if message.lower() == "recall":
+                for episode in session.recall(message) or []:
+                    print(f"  · {episode['text'][:70]!r} (age {episode['age_years']:.2f}y)")
+                continue
 
-    print("\nbye")
+            result = session.respond(message)
+            print(f"being> {result['reply'] or '…'}\n")
+    finally:
+        session.save()
+        print("\nbye — state saved.")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,122 @@
+"""Entry point: talk to it.
+
+Serves the interface at http://127.0.0.1:8080 — camera, microphone, speaker, and a
+conversation. Typing and speaking both reach the brain, share one hippocampal trace, and
+that trace is checkpointed separately from the weights, so closing this and reopening it
+tomorrow resumes the conversation rather than starting a new one.
+
+    python live.py
+    python live.py --autonomous --library ~/documents
+    python live.py --ear learned --voice learned      # its own senses only
+
+Replaces embody.py. There is no body to drive any more; what is left is a mind you can
+speak with.
+"""
+
+from __future__ import annotations
+
+import os
+
+os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
+
+import argparse
+import signal
+from pathlib import Path
+
+import torch
+
+from brain import Brain
+from brain.checkpoint import load_compatible
+from brain.cli import load_config, resolve_device
+from brain.interface import InteractionSession, create_app, serve
+from brain.memory import EpisodicStore, MindState
+from brain.runlock import choose_device, explain
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Live interface: see, hear, read, speak.")
+    parser.add_argument("--checkpoint", type=Path, default=Path("checkpoints/brain.pt"))
+    parser.add_argument(
+        "--state", type=Path, default=Path("checkpoints/mind.state"),
+        help="conversation and memory, saved separately from the weights",
+    )
+    parser.add_argument("--ear", default="whisper", choices=["whisper", "learned"])
+    parser.add_argument("--voice", default="learned", choices=["piper", "learned"])
+    parser.add_argument("--library", type=Path, default=None,
+                        help="read-only folder it may read from when left alone")
+    parser.add_argument("--autonomous", action="store_true",
+                        help="keep learning, reading, and asking when unprompted")
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8080)
+    parser.add_argument("--device", default="auto")
+    parser.add_argument("--preset", default=None)
+    parser.add_argument("--set", action="append", metavar="field=value")
+    args = parser.parse_args()
+
+    cfg = load_config(args.checkpoint, args.set, getattr(args, 'preset', None))
+    choice, lock = choose_device(args.device, args.checkpoint.parent)
+    if lock is not None:
+        print(explain(lock))
+    device = resolve_device(choice)
+
+    model = Brain(cfg).to(device=device, dtype=cfg.torch_dtype)
+    if args.checkpoint.exists():
+        payload = torch.load(args.checkpoint, map_location=device, weights_only=False)
+        loaded, _, missing = load_compatible(model, payload.get("model", payload))
+        print(f"Loaded {loaded} tensors from {args.checkpoint} ({len(missing)} newly initialized).")
+    else:
+        print(
+            f"No checkpoint at {args.checkpoint} — the being is untrained and will babble.\n"
+            "Train the modules first: train_reading.py, train_vision.py, then train.py."
+        )
+    model.eval()
+
+    # Weights are semantic memory; this is everything else, and it is what makes a
+    # restart a continuation rather than amnesia.
+    state = MindState.load_or_new(args.state, device)
+    episodes_path = args.state.with_suffix(".episodes")
+    episodic = (
+        EpisodicStore.load(episodes_path)
+        if episodes_path.exists()
+        else EpisodicStore(cfg.model_dim, cfg.episodic_capacity)
+    )
+    if state.transcript:
+        last = state.transcript[-1]
+        print(f"Resuming — {len(state.transcript)} turns remembered, last: {last.speaker}: {last.text[:60]!r}")
+    if len(episodic):
+        print(f"Recalled {len(episodic)} episodes.")
+
+    session = InteractionSession(
+        model, cfg, device, state=state, episodic=episodic,
+        ear_backend=args.ear, voice_backend=args.voice, state_path=args.state,
+    )
+
+    if args.autonomous:
+        from brain.autonomy import AutonomyLoop
+        from brain.library import Library
+
+        library = Library(args.library) if args.library else None
+        session.autonomy = AutonomyLoop(
+            model, cfg, device, state=state, library=library, segmenter=session.segmenter
+        )
+        print(
+            "Autonomous: it will read and ask unprompted."
+            + (f" Library: {library.root} ({len(library)} documents)." if library else "")
+        )
+
+    def shutdown(*_):
+        print("\nSaving state…")
+        session.save()
+        raise SystemExit(0)
+
+    signal.signal(signal.SIGINT, shutdown)
+    signal.signal(signal.SIGTERM, shutdown)
+
+    try:
+        serve(create_app(session=session, mode="live"), args.host, args.port)
+    finally:
+        session.save()
+
+
+if __name__ == "__main__":
+    main()

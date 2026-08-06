@@ -1,0 +1,247 @@
+"""The whole brain running as one thing.
+
+Two properties are checked here that no single region can establish on its own: that
+every region is co-active in one pass, and that information genuinely crosses between
+them rather than each running in its own lane.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+import torch
+
+from brain.brain import Brain
+from brain.config import Config
+from brain.regions.modulation import TopDownModulation
+
+
+@pytest.fixture(scope="module")
+def cfg() -> Config:
+    return dataclasses.replace(
+        Config(),
+        model_dim=64, transformer_heads=4, memory_dim=96,
+        transformer_layers=1, frame_encoder_layers=1, temporal_encoder_layers=1,
+        auditory_layers=1, text_encoder_layers=1, language_production_layers=2,
+        vocal_layers=1, narrative_layers=1, video_frames=2, num_object_slots=3,
+        workspace_audio_tokens=4, workspace_text_tokens=4, workspace_memory_tokens=2,
+        text_tokens=32, param_dtype="fp32",
+    )
+
+
+@pytest.fixture(scope="module")
+def brain(cfg) -> Brain:
+    return Brain(cfg).eval()
+
+
+def senses(cfg: Config, batch: int = 2) -> dict:
+    return {
+        "video": torch.rand(batch, cfg.video_frames, 3, cfg.image_size, cfg.image_size),
+        "audio": torch.randn(batch, cfg.audio_samples) * 0.1,
+        "text": torch.randint(1, 200, (batch, cfg.text_tokens)),
+        "sensors": torch.zeros(batch, cfg.sensor_dim),
+        "telemetry": torch.zeros(batch, cfg.telemetry_dim),
+        "drives": torch.zeros(batch, cfg.drive_dim),
+        "age_fraction": torch.full((batch, 1), 0.5),
+        "language_gate": torch.ones(batch, 1),
+    }
+
+
+# ------------------------------------------------------- everything at once
+def test_every_region_is_active_in_one_pass(brain, cfg):
+    """``encode`` leaves five regions dormant, which is right for a trainer scoring a
+    subset and wrong for a brain that is meant to be running as a whole."""
+    inputs = senses(cfg)
+    with torch.no_grad():
+        outputs = brain.think(text_target=inputs["text"], **inputs)
+
+    active = brain.active_regions(outputs)
+    dormant = [name for name, running in active.items() if not running]
+    assert not dormant, f"dormant regions: {dormant}"
+    assert len(active) == 15
+
+
+def test_think_produces_every_modality_of_output(brain, cfg):
+    inputs = senses(cfg)
+    with torch.no_grad():
+        outputs = brain.think(text_target=inputs["text"], **inputs)
+
+    for key in ("workspace_tokens", "memory", "predicted_next", "surprise",
+                "word_object_alignment", "policy", "question_prompt", "question_worth",
+                "language_logits", "mel_prediction", "affect", "prosody"):
+        assert key in outputs, f"missing {key}"
+
+
+def test_encode_stays_cheap_for_the_trainers(brain, cfg):
+    """The split is deliberate: training must be able to skip output cortices."""
+    with torch.no_grad():
+        outputs = brain.encode(**senses(cfg))
+    assert "language_logits" not in outputs
+    assert "mel_prediction" not in outputs
+
+
+# --------------------------------------------------------------- top-down
+def test_modulation_is_the_identity_at_initialization(cfg):
+    """Adding a pathway must not disturb a sensory cortex that was training fine."""
+    modulation = TopDownModulation(cfg.model_dim)
+    features = torch.randn(2, 10, cfg.model_dim)
+    unchanged = modulation(features, torch.randn(2, cfg.model_dim))
+    assert torch.allclose(features, unchanged, atol=1e-6)
+
+
+def test_modulation_can_learn_to_matter(cfg):
+    """Zero-init must not mean permanently inert — gradient has to reach it."""
+    modulation = TopDownModulation(cfg.model_dim)
+    output = modulation(torch.randn(2, 10, cfg.model_dim), torch.randn(2, cfg.model_dim))
+    output.square().mean().backward()
+    assert any(
+        p.grad is not None and float(p.grad.abs().sum()) > 0 for p in modulation.parameters()
+    )
+
+
+def test_context_changes_what_perception_produces(cfg):
+    """Once trained, the same scene must be able to look different in different contexts
+    — that is the whole content of the word 'attention'."""
+    modulation = TopDownModulation(cfg.model_dim)
+    with torch.no_grad():  # simulate having learned a non-trivial mapping
+        modulation.project[-1].weight.normal_(std=0.5)
+
+    features = torch.randn(2, 10, cfg.model_dim)
+    searching = modulation(features, torch.randn(2, cfg.model_dim))
+    idle = modulation(features, torch.randn(2, cfg.model_dim))
+    assert not torch.allclose(searching, idle, atol=1e-3)
+
+
+def test_memory_feeds_back_into_perception(brain, cfg):
+    """The workspace must write to perception, not only read from it."""
+    inputs = senses(cfg)
+    with torch.no_grad():
+        brain.visual_cortex.top_down.project[-1].weight.normal_(std=0.5)
+        blank = brain.encode(memory=None, **inputs)
+        carried = brain.encode(
+            memory=torch.randn(2, cfg.memory_dim) * 3.0, **inputs
+        )
+        brain.visual_cortex.top_down.project[-1].weight.zero_()
+    assert not torch.allclose(blank["video"], carried["video"], atol=1e-4)
+
+
+# ------------------------------------------------------- cross-region flow
+def test_writing_is_conditioned_on_the_whole_workspace(brain, cfg):
+    """Conditioning on one summary vector is the same bottleneck that made word-object
+    binding impossible on the input side."""
+    state = torch.randn(2, cfg.model_dim)
+    tokens = torch.randint(1, 200, (2, 16))
+    with torch.no_grad():
+        alone = brain.language_production(state, tokens)
+        grounded = brain.language_production(
+            state, tokens, context=torch.randn(2, 12, cfg.model_dim)
+        )
+    assert alone.shape == grounded.shape, "the loss contract must not change"
+    assert not torch.allclose(alone, grounded, atol=1e-4), "context must reach the output"
+
+
+def test_narrative_state_reaches_the_workspace(brain, cfg):
+    """Where the being is in a longer arc must be available to what it perceives next."""
+    inputs = senses(cfg)
+    with torch.no_grad():
+        without = brain.encode(**inputs)
+        with_arc = brain.encode(narrative=torch.randn(2, cfg.model_dim), **inputs)
+    assert with_arc["workspace_tokens"].shape[1] == without["workspace_tokens"].shape[1] + 1
+    assert not torch.allclose(without["workspace"], with_arc["workspace"], atol=1e-4)
+
+
+def test_surprise_drives_both_curiosity_and_segmentation(brain, cfg):
+    """One signal, two consumers — they cannot disagree about what was surprising."""
+    inputs = senses(cfg)
+    with torch.no_grad():
+        outputs = brain.think(text_target=inputs["text"], **inputs)
+    expected = brain.cerebellum.surprise(outputs["predicted_next"], outputs["workspace"])
+    assert torch.allclose(outputs["surprise"], expected)
+
+
+def test_gradients_cross_between_regions(cfg):
+    """A loss on what it says must reach the eyes that saw the thing said about."""
+    model = Brain(cfg).train()
+    inputs = senses(cfg)
+    outputs = model.think(text_target=inputs["text"], **inputs)
+    outputs["language_logits"].square().mean().backward()
+
+    for region in ("visual_cortex", "auditory_cortex", "prefrontal_cortex", "hippocampus"):
+        module = getattr(model, region)
+        assert any(
+            p.grad is not None and float(p.grad.abs().sum()) > 0 for p in module.parameters()
+        ), f"a language loss did not reach {region}"
+
+
+def test_speaking_can_attend_the_workspace(brain, cfg):
+    with torch.no_grad():
+        tokens = brain.speak(
+            torch.randn(1, cfg.model_dim), max_len=6,
+            context=torch.randn(1, 10, cfg.model_dim),
+        )
+    assert tokens.shape[0] == 1 and tokens.shape[1] <= 6
+
+
+# -------------------------------------------------------------- merging
+def test_merge_assembles_one_brain_from_module_checkpoints(cfg, tmp_path):
+    """Without this the modular stage is disconnected from the joint stage."""
+    modules = {}
+    for name in ("reading", "vision", "hearing", "voice"):
+        model = Brain(cfg)
+        path = tmp_path / f"{name}.pt"
+        torch.save({"config": dataclasses.asdict(cfg), "model": model.state_dict()}, path)
+        from brain.config import write_config_sidecar
+
+        write_config_sidecar(cfg, path)
+        modules[name] = (path, model)
+
+    out = tmp_path / "brain.pt"
+    result = subprocess.run(
+        [sys.executable, str(Path(__file__).parent.parent / "scripts" / "merge_brains.py"),
+         *sum(([f"--{n}", str(p)] for n, (p, _) in modules.items()), []),
+         "--out", str(out)],
+        capture_output=True, text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert out.exists()
+
+    merged = torch.load(out, map_location="cpu", weights_only=False)["model"]
+    # Each region must come from the module that owned it, not from whichever file
+    # happened to be read last.
+    assert torch.allclose(
+        merged["visual_cortex.patch_embed.weight"],
+        modules["vision"][1].state_dict()["visual_cortex.patch_embed.weight"],
+    )
+    assert torch.allclose(
+        merged["language_production.embedding.weight"],
+        modules["reading"][1].state_dict()["language_production.embedding.weight"],
+    )
+    assert torch.allclose(
+        merged["vocal_cortex.to_mel.weight"],
+        modules["voice"][1].state_dict()["vocal_cortex.to_mel.weight"],
+    )
+
+
+def test_merge_refuses_mismatched_scales(cfg, tmp_path):
+    """Tensors from different widths cannot line up; better a clear error than silence."""
+    from brain.config import write_config_sidecar
+
+    for name, dim in (("vision", cfg.model_dim), ("reading", cfg.model_dim * 2)):
+        variant = dataclasses.replace(cfg, model_dim=dim)
+        path = tmp_path / f"{name}.pt"
+        torch.save({"model": Brain(variant).state_dict()}, path)
+        write_config_sidecar(variant, path)
+
+    result = subprocess.run(
+        [sys.executable, str(Path(__file__).parent.parent / "scripts" / "merge_brains.py"),
+         "--vision", str(tmp_path / "vision.pt"), "--reading", str(tmp_path / "reading.pt"),
+         "--hearing", str(tmp_path / "absent.pt"), "--voice", str(tmp_path / "absent.pt"),
+         "--out", str(tmp_path / "brain.pt")],
+        capture_output=True, text=True,
+    )
+    assert result.returncode != 0
+    assert "model_dim" in result.stdout + result.stderr

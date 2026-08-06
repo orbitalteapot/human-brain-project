@@ -1,0 +1,319 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Human Brain Project — live</title>
+<style>
+  :root {
+    --bg: #0d1117; --panel: #161b22; --line: #30363d; --text: #e6edf3;
+    --dim: #8b949e; --accent: #58a6ff; --good: #3fb950; --warn: #d29922;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 14px/1.5 ui-sans-serif, system-ui, -apple-system, sans-serif; }
+  header { display: flex; align-items: center; gap: 16px; padding: 10px 16px;
+           background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  header h1 { font-size: 15px; margin: 0; font-weight: 600; }
+  #status { margin-left: auto; color: var(--dim); font-size: 12px; }
+  #app { display: grid; grid-template-columns: 1fr 380px; gap: 12px; padding: 12px; }
+  @media (max-width: 900px) { #app { grid-template-columns: 1fr; } }
+  .card { background: var(--panel); border: 1px solid var(--line);
+          border-radius: 8px; padding: 12px; margin-bottom: 12px; }
+  .card h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em;
+             color: var(--dim); margin: 0 0 10px; font-weight: 600; }
+  video, canvas.view { width: 100%; border-radius: 6px; background: #05070a; display: block; }
+  label { display: block; font-size: 12px; color: var(--dim); margin: 8px 0 3px; }
+  select, input[type=range] { width: 100%; }
+  select { background: #0d1117; color: var(--text); border: 1px solid var(--line);
+           border-radius: 6px; padding: 5px; }
+  .row { display: flex; gap: 8px; align-items: center; }
+  .toggle { display: flex; align-items: center; gap: 6px; color: var(--text);
+            font-size: 13px; margin: 6px 0; }
+  #chatlog { height: 300px; overflow-y: auto; background: #05070a; border-radius: 6px;
+             padding: 10px; font-size: 13px; }
+  .turn { margin-bottom: 10px; }
+  .turn .who { color: var(--dim); font-size: 11px; text-transform: uppercase; letter-spacing: .05em; }
+  .turn.being .what { color: var(--accent); }
+  .turn.heard .what { color: var(--warn); font-style: italic; }
+  .composer { display: flex; gap: 6px; margin-top: 10px; }
+  .composer input { flex: 1; background: #05070a; border: 1px solid var(--line);
+                    border-radius: 6px; color: var(--text); padding: 8px; }
+  button { background: #21262d; color: var(--text); border: 1px solid var(--line);
+           border-radius: 6px; padding: 8px 12px; cursor: pointer; font-size: 13px; }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: #238636; border-color: #2ea043; }
+  button.recording { background: #da3633; border-color: #f85149; }
+  .metrics { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; font-size: 12px; }
+  .metrics b { font-variant-numeric: tabular-nums; }
+  .meter { height: 4px; background: #05070a; border-radius: 2px; overflow: hidden; }
+  .meter > div { height: 100%; background: var(--good); width: 0%; }
+  .hint { font-size: 11px; color: var(--dim); margin-top: 6px; line-height: 1.4; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🧠 Human Brain Project</h1>
+  <span id="age"></span>
+  <span id="status">connecting…</span>
+</header>
+
+<div id="app">
+  <div>
+    <div class="card">
+      <h2>What it sees</h2>
+      <video id="cam" autoplay muted playsinline></video>
+    </div>
+    <div class="card">
+      <h2>Conversation</h2>
+      <div id="chatlog"></div>
+      <div class="composer">
+        <input id="say" placeholder="type to it…" autocomplete="off">
+        <button class="primary" id="send">Send</button>
+        <button id="mic" title="hold to speak">🎤</button>
+      </div>
+      <div class="hint">
+        Typing and speaking reach the brain the same way once the words exist — the
+        microphone just goes through its ear first.
+      </div>
+    </div>
+  </div>
+
+  <div>
+    <div class="card">
+      <h2>Camera</h2>
+      <select id="camera"></select>
+      <label class="toggle"><input type="checkbox" id="camOn" checked> send frames</label>
+    </div>
+
+    <div class="card">
+      <h2>Microphone</h2>
+      <select id="microphone"></select>
+      <label>input gain <span id="gainValue">1.0</span></label>
+      <input type="range" id="gain" min="0" max="4" step="0.1" value="1">
+      <label>level</label>
+      <div class="meter"><div id="level"></div></div>
+      <label>ear</label>
+      <select id="ear">
+        <option value="whisper">borrowed (Whisper)</option>
+        <option value="learned">its own (CTC)</option>
+      </select>
+      <div class="hint">
+        Its own ear always runs and keeps training, whichever is selected. Switching
+        compares the two — that difference is the progress readout.
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Audio output</h2>
+      <select id="speaker"></select>
+      <label>volume <span id="volValue">1.0</span></label>
+      <input type="range" id="volume" min="0" max="1" step="0.05" value="1">
+      <label>voice</label>
+      <select id="voice">
+        <option value="learned">its own (mel + Griffin-Lim)</option>
+        <option value="piper">borrowed (Piper)</option>
+      </select>
+      <label class="toggle"><input type="checkbox" id="speak" checked> speak replies</label>
+      <div class="hint">
+        Its own voice is robotic by construction — Griffin-Lim reconstructs phase — and
+        is babble until the vocal cortex has trained.
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>State</h2>
+      <div class="metrics">
+        <span>age (sim years)</span><b id="m-age">—</b>
+        <span>steps</span><b id="m-steps">—</b>
+        <span>episodes</span><b id="m-episodes">—</b>
+        <span>events</span><b id="m-events">—</b>
+        <span>turns</span><b id="m-turns">—</b>
+      </div>
+      <button id="recall" style="width:100%;margin-top:10px">What do you remember?</button>
+      <div id="memories" class="hint"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const log = $('chatlog');
+let socket, audioCtx, micStream, processor, camStream, sending = false;
+let gain = 1.0, volume = 1.0;
+
+function addTurn(who, what, cls) {
+  const div = document.createElement('div');
+  div.className = 'turn ' + (cls || '');
+  div.innerHTML = `<div class="who"></div><div class="what"></div>`;
+  div.querySelector('.who').textContent = who;
+  div.querySelector('.what').textContent = what;
+  log.appendChild(div);
+  log.scrollTop = log.scrollHeight;
+}
+
+// ---------------------------------------------------------------- devices
+async function listDevices() {
+  // Labels are only populated after permission has been granted at least once.
+  const devices = await navigator.mediaDevices.enumerateDevices();
+  const fill = (el, kind, fallback) => {
+    el.innerHTML = '';
+    devices.filter(d => d.kind === kind).forEach((d, i) => {
+      const opt = document.createElement('option');
+      opt.value = d.deviceId;
+      opt.textContent = d.label || `${fallback} ${i + 1}`;
+      el.appendChild(opt);
+    });
+  };
+  fill($('camera'), 'videoinput', 'Camera');
+  fill($('microphone'), 'audioinput', 'Microphone');
+  fill($('speaker'), 'audiooutput', 'Output');
+}
+
+async function startCamera() {
+  if (camStream) camStream.getTracks().forEach(t => t.stop());
+  const deviceId = $('camera').value;
+  camStream = await navigator.mediaDevices.getUserMedia({
+    video: deviceId ? { deviceId: { exact: deviceId } } : true
+  });
+  $('cam').srcObject = camStream;
+  await listDevices();
+}
+
+async function startMic() {
+  if (micStream) micStream.getTracks().forEach(t => t.stop());
+  const deviceId = $('microphone').value;
+  micStream = await navigator.mediaDevices.getUserMedia({
+    audio: deviceId ? { deviceId: { exact: deviceId } } : true
+  });
+  audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
+  const source = audioCtx.createMediaStreamSource(micStream);
+  processor = audioCtx.createScriptProcessor(4096, 1, 1);
+  source.connect(processor);
+  processor.connect(audioCtx.destination);
+
+  processor.onaudioprocess = e => {
+    const input = e.inputBuffer.getChannelData(0);
+    const scaled = new Float32Array(input.length);
+    let peak = 0;
+    for (let i = 0; i < input.length; i++) {
+      scaled[i] = input[i] * gain;
+      peak = Math.max(peak, Math.abs(scaled[i]));
+    }
+    $('level').style.width = Math.min(peak * 140, 100) + '%';
+    if (sending && socket?.readyState === 1) {
+      socket.send(JSON.stringify({
+        type: 'audio', sample_rate: audioCtx.sampleRate,
+        data: btoa(String.fromCharCode(...new Uint8Array(scaled.buffer)))
+      }));
+    }
+  };
+  await listDevices();
+}
+
+// ------------------------------------------------------------------ frames
+const frameCanvas = document.createElement('canvas');
+frameCanvas.width = 112; frameCanvas.height = 112;
+const frameCtx = frameCanvas.getContext('2d', { willReadFrequently: true });
+
+function sendFrame() {
+  if ($('camOn').checked && socket?.readyState === 1 && $('cam').videoWidth) {
+    frameCtx.drawImage($('cam'), 0, 0, 112, 112);
+    const data = frameCtx.getImageData(0, 0, 112, 112).data;
+    socket.send(JSON.stringify({
+      type: 'frame', width: 112, height: 112,
+      data: btoa(String.fromCharCode(...data))
+    }));
+  }
+  setTimeout(sendFrame, 250);
+}
+
+// ---------------------------------------------------------------- transport
+function connect() {
+  socket = new WebSocket(`ws://${location.host}/live`);
+  socket.onopen = () => { $('status').textContent = 'connected'; sendFrame(); refresh(); };
+  socket.onclose = () => { $('status').textContent = 'disconnected — retrying'; setTimeout(connect, 2000); };
+  socket.onmessage = e => {
+    const msg = JSON.parse(e.data);
+    if (msg.type === 'heard') {
+      if (msg.text) addTurn('heard (' + (msg.backend || '?') + ')', msg.text, 'heard');
+      if (msg.learned && msg.learned !== msg.text)
+        addTurn('its own ear', msg.learned || '(nothing yet)', 'heard');
+    } else if (msg.type === 'reply') {
+      if (msg.heard) addTurn('you', msg.heard);
+      addTurn('being', msg.reply || '…', 'being');
+      if (msg.audio) play(msg.audio);
+    } else if (msg.type === 'status') {
+      $('m-age').textContent = (msg.age_years ?? 0).toFixed(4);
+      $('m-steps').textContent = msg.steps ?? 0;
+      $('m-episodes').textContent = msg.episodes ?? 0;
+      $('m-events').textContent = msg.events ?? 0;
+      $('m-turns').textContent = msg.turns ?? 0;
+      $('age').textContent = 'age ' + (msg.age_years ?? 0).toFixed(3) + 'y';
+    }
+  };
+}
+
+function play(b64) {
+  const bytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+  const audio = new Audio(URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' })));
+  audio.volume = volume;
+  if (audio.setSinkId && $('speaker').value) audio.setSinkId($('speaker').value).catch(() => {});
+  audio.play().catch(() => {});
+}
+
+const send = () => {
+  const text = $('say').value.trim();
+  if (text && socket?.readyState === 1) {
+    socket.send(JSON.stringify({ type: 'say', text }));
+    $('say').value = '';
+  }
+};
+const refresh = () => socket?.readyState === 1 && socket.send(JSON.stringify({ type: 'status' }));
+const settings = () => socket?.readyState === 1 && socket.send(JSON.stringify({
+  type: 'settings', value: {
+    ear_backend: $('ear').value, voice_backend: $('voice').value,
+    speak_replies: $('speak').checked
+  }
+}));
+
+// -------------------------------------------------------------------- wiring
+$('send').onclick = send;
+$('say').onkeydown = e => e.key === 'Enter' && send();
+$('camera').onchange = startCamera;
+$('microphone').onchange = startMic;
+$('gain').oninput = e => { gain = +e.target.value; $('gainValue').textContent = gain.toFixed(1); };
+$('volume').oninput = e => { volume = +e.target.value; $('volValue').textContent = volume.toFixed(2); };
+['ear', 'voice', 'speak'].forEach(id => $(id).onchange = settings);
+
+// Push-to-talk: audio streams only while held, so the ear is not fed the whole room.
+const startTalk = e => { e.preventDefault(); sending = true; $('mic').classList.add('recording'); };
+const stopTalk = e => {
+  e.preventDefault();
+  if (!sending) return;
+  sending = false;
+  $('mic').classList.remove('recording');
+  socket?.readyState === 1 && socket.send(JSON.stringify({ type: 'speak' }));
+};
+$('mic').addEventListener('mousedown', startTalk);
+$('mic').addEventListener('touchstart', startTalk);
+window.addEventListener('mouseup', stopTalk);
+window.addEventListener('touchend', stopTalk);
+
+$('recall').onclick = async () => {
+  const data = await (await fetch('/api/memory?top_k=6')).json();
+  $('memories').innerHTML = (data.episodes || []).length
+    ? data.episodes.map(e => `• "${e.text || '(wordless)'}" <i>(age ${(e.age_years||0).toFixed(2)}y)</i>`).join('<br>')
+    : 'nothing stored yet';
+};
+
+(async () => {
+  try { await startCamera(); await startMic(); }
+  catch (err) { $('status').textContent = 'camera/mic denied — text still works'; }
+  await listDevices();
+  connect();
+  setInterval(refresh, 3000);
+})();
+</script>
+</body>
+</html>

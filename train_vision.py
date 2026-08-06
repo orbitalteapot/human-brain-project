@@ -1,0 +1,66 @@
+"""Entry point: seeing and object separation, from video.
+
+Critical path. Gate: slot usage spread across slots rather than collapsed onto one, and
+audio-visual retrieval above chance.
+
+    python train_vision.py corpora/video --viz
+"""
+
+from __future__ import annotations
+
+import os
+
+os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
+
+import argparse
+from pathlib import Path
+
+import torch
+from torch.utils.data import DataLoader
+
+from brain.data import MediaWindowDataset
+from brain.cli import common_arguments
+from brain.eval import retrieval_at_k, slot_metrics
+from brain.modular import run_module
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Train the visual cortex on video.")
+    parser.add_argument("corpus", type=Path, help="folder of video files")
+    common_arguments(parser, "checkpoints/vision.pt")
+    args = parser.parse_args()
+
+    def evaluate(trainer):
+        outputs = getattr(trainer, "_last_media_outputs", None)
+        if outputs is None:
+            return {}
+        scores = slot_metrics(outputs["decoder_masks"])
+        association = trainer.model.association
+        scores.update(
+            retrieval_at_k(
+                association.video_projector(outputs["video"]),
+                association.audio_projector(outputs["audio"]),
+            )
+        )
+        return scores
+
+    run_module(
+        name="vision",
+        source="media",
+        args=args,
+        loader_factory=lambda cfg: DataLoader(
+            MediaWindowDataset(args.corpus, cfg, sequence_length=cfg.sequence_length),
+            batch_size=args.batch_size, num_workers=args.workers,
+            pin_memory=True, drop_last=True, persistent_workers=args.workers > 0,
+        ),
+        logged=("loss", "pixels", "world", "slots", "audio_visual", "workspace_std", "workspace_rank"),
+        trainable_prefixes=(
+            "visual_cortex", "auditory_cortex", "prefrontal_cortex",
+            "hippocampus", "cerebellum", "association", "thalamus", "brainstem",
+        ),
+        evaluate=evaluate,
+    )
+
+
+if __name__ == "__main__":
+    main()

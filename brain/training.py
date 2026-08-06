@@ -1,7 +1,22 @@
-"""Lifespan trainer: drives the brain through a developmental curriculum."""
+"""Lifespan trainer: drives the brain through a developmental curriculum.
+
+The important change from the earlier version is that a training sample is a *sequence*
+of consecutive windows rather than a pair. Memory is carried across the sequence with
+real backpropagation and detached only at the boundary, which is what turns the
+hippocampus from a projection of the present into a memory of anything. It also means
+window ``s+1`` is the prediction target for window ``s`` — no duplicated ``next_*``
+tensors, and the world model is trained against an EMA copy of the encoder rather than
+against itself.
+
+The trainer dispatches on corpus. Video teaches seeing, objects, and grounding; speech
+teaches hearing; text teaches reading and writing; single-speaker audio teaches the
+voice. Which of them arrives, and in what proportion, is the curriculum's business.
+"""
 
 from __future__ import annotations
 
+import math
+import os
 import time
 from dataclasses import asdict
 from pathlib import Path
@@ -10,259 +25,733 @@ from typing import Dict, Optional
 import torch
 import torch.nn.functional as F
 
-from .brain import Brain
-from .checkpoint import load_compatible
+from .brain import TARGET_MODULES, Brain
+from .checkpoint import load_compatible, load_newest_valid, safe_save
 from .config import Config, write_config_sidecar
-from .optim import build_optimizer
+from .curriculum import Curriculum
+from .data.tokenizer import ByteTokenizer
+from .ema import EmaTarget
 from .losses import (
+    NegativeQueue,
+    bits_per_byte,
+    ctc_loss,
+    effective_rank,
+    language_model_loss,
     language_production_loss,
     masked_contrastive_loss,
+    masked_mel_loss,
     masked_reconstruction_loss,
+    identity_invariance_loss,
     object_mask_regularization,
+    variance_covariance,
 )
+from .memory import EpisodicStore, NarrativeCortex, batch_boundaries
+from .optim import build_optimizer, parameter_groups
+from .schedule import warmup_cosine
 
 
 class LifespanTrainer:
-    def __init__(self, model: Brain, cfg: Config, device: torch.device):
-        self.model = model.to(device)
+    """Trains one brain across every corpus the curriculum draws from."""
+
+    def __init__(
+        self,
+        model: Brain,
+        cfg: Config,
+        device: torch.device,
+        total_steps: int = 200_000,
+        curriculum: Optional[Curriculum] = None,
+        episodic: Optional[EpisodicStore] = None,
+    ):
         self.cfg = cfg
         self.device = device
-        self.optimizer, optimizer_name = build_optimizer(
-            model.parameters(), cfg.learning_rate, cfg.weight_decay, cfg.use_8bit_optimizer
+        self.model = model.to(device=device, dtype=cfg.torch_dtype)
+        self.curriculum = curriculum or Curriculum(cfg)
+
+        self.narrative = NarrativeCortex(cfg).to(device=device, dtype=cfg.torch_dtype)
+        self.episodic = episodic if episodic is not None else EpisodicStore(
+            cfg.model_dim, cfg.episodic_capacity, identity_dim=cfg.identity_dim
         )
-        print(f"Optimizer: {optimizer_name}")
-        self.developmental_seconds = 0.0
-        self.media_exposure_seconds = 0.0
+
+        # A target that is not the online network. Without it the world-model objective
+        # is minimized by making the workspace constant.
+        self.target = EmaTarget(self.model, TARGET_MODULES, cfg.ema_momentum).to(
+            device=device, dtype=cfg.torch_dtype
+        )
+
+        self.audiovisual_queue = NegativeQueue(cfg.model_dim, cfg.negative_queue_size).to(device)
+        self.grounding_queue = NegativeQueue(cfg.model_dim, cfg.negative_queue_size).to(device)
+
+        groups = parameter_groups(self.model, cfg.weight_decay)
+        groups[0]["params"] += [
+            p for p in self.narrative.parameters() if p.requires_grad and p.ndim > 1
+        ]
+        groups[1]["params"] += [
+            p for p in self.narrative.parameters() if p.requires_grad and p.ndim <= 1
+        ]
+        trainable = groups[0]["params"] + groups[1]["params"]
+        self.optimizer, optimizer_name = build_optimizer(
+            groups, cfg.learning_rate, cfg.weight_decay, cfg.use_8bit_optimizer
+        )
+        self.scheduler = warmup_cosine(
+            self.optimizer, cfg.warmup_steps, total_steps, cfg.min_learning_rate_ratio
+        )
+        self._trainable = trainable
+
+        # fp16 needs loss scaling or gradients underflow to zero and training silently
+        # does nothing. bf16 has fp32's exponent range and does not.
+        self.amp_dtype = self._pick_amp_dtype()
+        self.scaler = torch.amp.GradScaler(
+            device.type, enabled=(self.amp_dtype == torch.float16)
+        )
+        print(
+            f"Optimizer: {optimizer_name} · params {sum(p.numel() for p in trainable)/1e6:.0f}M "
+            f"· weights {cfg.param_dtype} · autocast {self.amp_dtype}"
+        )
+
         self.steps = 0
         self.drives: Optional[torch.Tensor] = None
+        self.metrics: Dict[str, float] = {}
 
+        # Where each film has got to: stream id -> (next expected chunk, memory,
+        # narrative state). This is what lets the being watch a film *as a film* rather
+        # than as a bag of sixteen-second clips — the recurrent trace continues across
+        # chunks while backpropagation still stops at the chunk boundary.
+        self.streams: Dict[str, tuple] = {}
+        self.stream_limit = 512
+
+        # What counts as worth remembering, per modality. Running means rather than
+        # constants, so the bar rises as the model gets better at each and the store
+        # does not fill with material it already understood.
+        self._reading_threshold = 0.0
+        self._hearing_threshold = 0.0
+
+    def _pick_amp_dtype(self) -> torch.dtype:
+        if self.device.type != "cuda":
+            return torch.float32
+        if torch.cuda.is_bf16_supported():
+            return torch.bfloat16
+        return torch.float16
+
+    # ------------------------------------------------------------ housekeeping
     def _telemetry(self, batch_size: int) -> torch.Tensor:
+        """Interoceptive channels.
+
+        Derived from simulated age, not wall-clock or GPU allocator state: feeding real
+        time and VRAM usage into the brainstem made runs unreproducible and made a
+        checkpoint behave differently on different hardware.
+        """
         telemetry = torch.zeros(batch_size, self.cfg.telemetry_dim, device=self.device)
-        telemetry[:, 0] = time.time() % 86_400 / 86_400
-        if self.device.type == "cuda":
-            properties = torch.cuda.get_device_properties(self.device)
-            total_memory = max(properties.total_memory, 1)
-            telemetry[:, 1] = torch.cuda.memory_allocated(self.device) / total_memory
-            telemetry[:, 2] = torch.cuda.memory_reserved(self.device) / total_memory
+        phase = self.curriculum.age_years * 365.2425
+        telemetry[:, 0] = math.sin(2 * math.pi * phase)  # circadian, in simulated time
+        telemetry[:, 1] = math.cos(2 * math.pi * phase)
+        telemetry[:, 2] = self.curriculum.age_fraction
         return telemetry
 
-    def _age_years(self) -> float:
-        return self.developmental_seconds / (365.2425 * 24 * 3600)
+    def _drives_for(self, batch_size: int) -> torch.Tensor:
+        if self.drives is None or self.drives.shape[0] != batch_size:
+            self.drives = torch.zeros(batch_size, self.cfg.drive_dim, device=self.device)
+            self.drives[:, 1] = 0.5
+        return self.drives
 
-    def _age_fraction(self, batch_size: int) -> torch.Tensor:
-        fraction = min(
-            self.developmental_seconds / self.cfg.target_experience_seconds, 1.0
+    def _context(self, batch_size: int):
+        age = torch.full((batch_size, 1), self.curriculum.age_fraction, device=self.device)
+        return self._telemetry(batch_size), self._drives_for(batch_size), age
+
+    @torch.no_grad()
+    def _target_workspace(self, **kwargs) -> torch.Tensor:
+        """Workspace latent from the EMA copy — the world model's prediction target."""
+        regions = self.target
+        visual = regions["visual_cortex"](kwargs["video"], decode=False)
+        acoustic = regions["auditory_cortex"](kwargs["audio"], mask_input=False)
+        gate = kwargs["language_gate"]
+        if float(gate.reshape(-1)[0]) > 0.0:
+            language = regions["language_cortex"](kwargs["text"])
+            text_tokens = language["tokens"] * gate.reshape(-1, 1, 1)
+            text_padding = language["padding_mask"]
+        else:
+            shape = (kwargs["text"].shape[0], kwargs["text"].shape[1], self.cfg.model_dim)
+            text_tokens = torch.zeros(shape, device=self.device, dtype=visual["latent"].dtype)
+            text_padding = torch.zeros(shape[:2], dtype=torch.bool, device=self.device)
+        return regions["prefrontal_cortex"](
+            slots=visual["slots"][:, -1],
+            audio_frames=acoustic["frames"],
+            text_tokens=text_tokens,
+            sensor=regions["thalamus"](kwargs["sensors"]),
+            brainstem=regions["brainstem"](
+                kwargs["telemetry"], kwargs["drives"], kwargs["age_fraction"]
+            ),
+            memory_tokens=None,
+            audio_padding=acoustic["padding_mask"],
+            text_padding=text_padding,
+        )["latent"]
+
+    def _optimize(self, loss: torch.Tensor) -> float:
+        self.optimizer.zero_grad(set_to_none=True)
+        self.scaler.scale(loss).backward()
+        # Unscale before clipping, or the clip threshold is applied to scaled gradients
+        # and means nothing.
+        self.scaler.unscale_(self.optimizer)
+        norm = torch.nn.utils.clip_grad_norm_(self._trainable, self.cfg.grad_clip)
+        self.scaler.step(self.optimizer)
+        self.scaler.update()
+        self.scheduler.step()
+        self.target.update(self.model)
+        self.steps += 1
+        return float(norm)
+
+    def _autocast(self):
+        return torch.autocast(
+            device_type=self.device.type,
+            dtype=self.amp_dtype,
+            enabled=self.device.type == "cuda",
         )
-        return torch.full((batch_size, 1), fraction, device=self.device)
 
-    def _speech_gate(self, batch_size: int) -> torch.Tensor:
-        age = self._age_years()
-        gate = (age - self.cfg.speech_grounding_start_years) / max(
-            self.cfg.speech_grounding_ramp_years, 1e-8
-        )
-        gate = min(max(gate, 0.0), 1.0)
-        return torch.full((batch_size, 1), gate, device=self.device)
-
-    def pretrain_step(self, batch: Dict[str, torch.Tensor]) -> Dict[str, float]:
+    # -------------------------------------------------------------- dispatch
+    def step(self, source: str, batch: Dict[str, object]) -> Dict[str, float]:
+        handler = {
+            "media": self.media_step,
+            "text": self.text_step,
+            "speech": self.speech_step,
+            "voice": self.voice_step,
+        }.get(source)
+        if handler is None:
+            raise ValueError(f"no training step for corpus {source!r}")
         self.model.train()
+        metrics = handler(batch)
+        metrics.update(
+            {
+                "source": source,
+                "age_years": self.curriculum.age_years,
+                "stage": self.curriculum.stage.name,
+                "lr": self.scheduler.get_last_lr()[0],
+                "steps": self.steps,
+            }
+        )
+        self.metrics = metrics
+        return metrics
+
+    # --------------------------------------------------------- film continuity
+    def _resume_streams(self, batch: Dict[str, object], batch_size: int, dtype):
+        """Pick up each film where this batch's samples left off.
+
+        A batch mixes chunks from several films, and workers interleave, so continuity
+        is keyed by stream id rather than by batch position. A sample whose chunk is the
+        one we expect next inherits the stored trace; anything else starts fresh, which
+        covers a new film, a re-watch, and chunks arriving out of order.
+        """
+        memory = self.model.initial_memory(batch_size, self.device).to(dtype)
+        narrative = self.narrative.initial_state(batch_size, self.device).to(dtype)
+        resumed = 0
+
+        streams, chunks = batch.get("stream"), batch.get("chunk")
+        if streams is None or chunks is None:
+            return memory, narrative, resumed
+
+        for row in range(batch_size):
+            key = streams[row] if isinstance(streams, (list, tuple)) else str(streams)
+            stored = self.streams.get(key)
+            if stored is None:
+                continue
+            expected, saved_memory, saved_narrative = stored
+            if int(chunks[row]) != expected:
+                continue
+            memory[row] = saved_memory.to(self.device, dtype)
+            narrative[row] = saved_narrative.to(self.device, dtype)
+            resumed += 1
+        return memory, narrative, resumed
+
+    @torch.no_grad()
+    def _remember_streams(self, batch, memory, narrative, length: int) -> None:
+        """Store the detached trace so the next chunk of each film continues from it."""
+        streams, chunks = batch.get("stream"), batch.get("chunk")
+        if streams is None or chunks is None:
+            return
+        for row in range(memory.shape[0]):
+            key = streams[row] if isinstance(streams, (list, tuple)) else str(streams)
+            self.streams[key] = (
+                int(chunks[row]) + 1,
+                memory[row].detach().cpu(),
+                narrative[row].detach().cpu(),
+            )
+        # Films the loader has moved on from would otherwise accumulate forever.
+        if len(self.streams) > self.stream_limit:
+            for key in list(self.streams)[: len(self.streams) - self.stream_limit]:
+                del self.streams[key]
+
+    # ------------------------------------------------------- media (sequences)
+    def media_step(self, batch: Dict[str, object]) -> Dict[str, float]:
+        """Truncated BPTT over consecutive windows of lived experience."""
         video = batch["video"].to(self.device, non_blocking=True)
         audio = batch["audio"].to(self.device, non_blocking=True)
         text = batch["text"].to(self.device, non_blocking=True)
         sensors = batch["sensors"].to(self.device, non_blocking=True)
-        next_video = batch["next_video"].to(self.device, non_blocking=True)
-        next_audio = batch["next_audio"].to(self.device, non_blocking=True)
-        next_text = batch["next_text"].to(self.device, non_blocking=True)
-        next_sensors = batch["next_sensors"].to(self.device, non_blocking=True)
         audio_present = batch["audio_present"].to(self.device, dtype=torch.bool)
         text_present = batch["text_present"].to(self.device, dtype=torch.bool)
-        batch_size = video.shape[0]
 
-        if self.drives is None or self.drives.shape[0] != batch_size:
-            self.drives = torch.zeros(batch_size, self.cfg.drive_dim, device=self.device)
-            self.drives[:, 1] = 0.5
+        batch_size, length = video.shape[0], video.shape[1]
+        telemetry, drives, age = self._context(batch_size)
+        gates = self.curriculum.gates()
+        grounding_gate = gates["grounding"]
+        dtype = self.cfg.torch_dtype
 
-        telemetry = self._telemetry(batch_size)
-        age = self._age_fraction(batch_size)
-        speech_gate = self._speech_gate(batch_size)
-        initial_memory = self.model.initial_memory(batch_size, self.device)
+        totals: Dict[str, torch.Tensor] = {}
+        states = []
+        memory, narrative, resumed = self._resume_streams(batch, batch_size, dtype)
+        store = self.episodic.active() if len(self.episodic) else None
 
-        amp_enabled = self.device.type == "cuda"
-        amp_dtype = (
-            torch.bfloat16
-            if amp_enabled and torch.cuda.is_bf16_supported()
-            else torch.float16
-        )
-        with torch.autocast(
-            device_type=self.device.type, dtype=amp_dtype, enabled=amp_enabled
-        ):
-            current = self.model.encode(
-                video,
-                audio,
-                text,
-                sensors,
-                telemetry,
-                self.drives,
-                age,
-                speech_gate,
-                initial_memory,
-                decode_visual=True,
-            )
-            with torch.no_grad():
-                next_state = self.model.encode(
-                    next_video,
-                    next_audio,
-                    next_text,
-                    next_sensors,
-                    telemetry,
-                    self.drives,
-                    age,
-                    speech_gate,
-                    current["memory"].detach(),
-                    decode_visual=False,
+        def accumulate(name: str, value: torch.Tensor) -> None:
+            totals[name] = totals.get(name, 0.0) + value
+
+        with self._autocast():
+            for index in range(length):
+                gate = torch.full((batch_size, 1), grounding_gate, device=self.device, dtype=dtype)
+                current = self.model.encode(
+                    video=video[:, index].to(dtype),
+                    audio=audio[:, index].to(dtype),
+                    text=text[:, index],
+                    sensors=sensors[:, index].to(dtype),
+                    telemetry=telemetry.to(dtype),
+                    drives=drives.to(dtype),
+                    age_fraction=age.to(dtype),
+                    language_gate=gate,
+                    memory=memory,
+                    episodic_store=store,
+                    narrative=narrative,
+                    decode_visual=True,
+                )
+                states.append(current)
+                memory = current["memory"]
+
+                decoded = current["decoded_frames"]
+                accumulate(
+                    "pixels",
+                    F.smooth_l1_loss(current["visual_reconstruction"], video[:, index, decoded].to(dtype)),
+                )
+                accumulate(
+                    "audio_recon",
+                    masked_mel_loss(
+                        current["mel_reconstruction"], current["mel"], current["mel_mask"]
+                    ),
                 )
 
-            predicted_next = self.model.cerebellum.predict_next_passive(current["memory"])
-            world_loss = F.smooth_l1_loss(
-                predicted_next, next_state["workspace"].detach()
-            )
+                entropy, usage = object_mask_regularization(current["decoder_masks"])
+                accumulate("mask_entropy", entropy)
+                accumulate("slot_usage", usage)
+                # The same object at two moments of the window is a free positive pair —
+                # different pose, different light, same thing. This is what makes the
+                # identity embedding invariant rather than a pixel-similarity check.
+                accumulate("identity", identity_invariance_loss(current["identity"]))
 
-            # Direct learning target remains RGB pixels, not detector labels or teacher features.
-            pixel_loss = F.smooth_l1_loss(current["visual_reconstruction"], video)
+                accumulate(
+                    "audio_visual",
+                    masked_contrastive_loss(
+                        self.model.association.video_projector(current["video"]),
+                        self.model.association.audio_projector(current["audio"]),
+                        audio_present[:, index],
+                        self.cfg.contrastive_temperature,
+                        self.audiovisual_queue.negatives(),
+                    ),
+                )
 
-            slots = current["object_slots"]
-            predicted_slots = self.model.cerebellum.predict_slots(slots[:, :-1])
-            slot_dynamics_loss = F.smooth_l1_loss(
-                predicted_slots, slots[:, 1:].detach()
-            )
+                accumulate(
+                    "memory_recall",
+                    (
+                        F.smooth_l1_loss(
+                            self.model.hippocampus.reconstruct_video_latent(current["memory"]),
+                            current["video"].detach(),
+                        )
+                        + masked_reconstruction_loss(
+                            self.model.hippocampus.reconstruct_audio(current["memory"]),
+                            current["audio"],
+                            audio_present[:, index],
+                        )
+                    )
+                    / 2.0,
+                )
 
-            audiovisual_loss = masked_contrastive_loss(
-                self.model.association.video_projector(current["video"]),
-                self.model.association.audio_projector(current["audio"]),
-                audio_present,
-                self.cfg.contrastive_temperature,
-            )
+                if grounding_gate > 0.0:
+                    grounded = self.model.association.ground_words_to_objects(
+                        current["object_slots"], current["text_tokens"], current["text_padding"]
+                    )
+                    accumulate(
+                        "grounding",
+                        masked_contrastive_loss(
+                            self.model.association.object_projector(grounded["grounded_utterance"]),
+                            self.model.association.text_projector(current["text"]),
+                            text_present[:, index],
+                            self.cfg.contrastive_temperature,
+                            self.grounding_queue.negatives(),
+                        ),
+                    )
+                    accumulate(
+                        "production",
+                        language_production_loss(
+                            # Conditioned on the whole workspace, so describing a scene
+                            # can attend to the object being described rather than
+                            # working from one pooled summary of everything at once.
+                            self.model.language_logits(
+                                current["memory_latent"],
+                                text[:, index],
+                                context=current["workspace_tokens"],
+                            ),
+                            text[:, index],
+                            text_present[:, index],
+                        ),
+                    )
 
-            grounded_objects, _ = self.model.association.ground_text_to_objects(
-                current["object_slots"], current["text"]
-            )
-            speech_loss = masked_contrastive_loss(
-                self.model.association.object_projector(grounded_objects),
-                self.model.association.text_projector(current["text"]),
-                text_present,
-                self.cfg.contrastive_temperature,
-            )
-            speech_weight = speech_gate[0, 0]
+            # World model: predict the next window's workspace, as seen by the EMA
+            # target. Both the loss and the surprise that segments episodes come from
+            # here, which is why the two are always consistent.
+            surprise = torch.zeros(batch_size, length, device=self.device)
+            for index in range(length - 1):
+                target = self._target_workspace(
+                    video=video[:, index + 1].to(dtype),
+                    audio=audio[:, index + 1].to(dtype),
+                    text=text[:, index + 1],
+                    sensors=sensors[:, index + 1].to(dtype),
+                    telemetry=telemetry.to(dtype),
+                    drives=drives.to(dtype),
+                    age_fraction=age.to(dtype),
+                    language_gate=torch.full((batch_size, 1), grounding_gate, device=self.device, dtype=dtype),
+                )
+                predicted = self.model.cerebellum.predict_next_passive(states[index]["memory"])
+                accumulate("world", F.smooth_l1_loss(predicted, target))
+                surprise[:, index] = self.model.cerebellum.surprise(predicted, target).detach()
 
-            # Broca's area: grounded next-token production, conditioned on memory.
-            production_logits = self.model.language_logits(
-                current["memory_latent"], text
-            )
-            production_loss = language_production_loss(
-                production_logits, text, text_present
-            )
+            # Slot dynamics across *windows*, not frames. Within a window slot identity
+            # is chained, so a one-step objective would be solved by the identity map;
+            # across windows the slots are recomputed and prediction is real work.
+            horizon = min(self.cfg.slot_prediction_horizon, max(length - 1, 1))
+            for step in range(1, horizon + 1):
+                if length - step < 1:
+                    break
+                predicted = torch.stack(
+                    [
+                        self.model.cerebellum.predict_slots(
+                            states[i]["object_slots"][:, -1], steps=step
+                        )
+                        for i in range(length - step)
+                    ]
+                )
+                actual = torch.stack(
+                    [states[i + step]["object_slots"][:, -1].detach() for i in range(length - step)]
+                )
+                accumulate("slots", F.smooth_l1_loss(predicted, actual))
 
-            video_memory = F.smooth_l1_loss(
-                self.model.hippocampus.reconstruct_video_latent(current["memory"]),
-                current["video"].detach(),
+            # Narrative: one step per *event*, not per window, so its horizon is the
+            # film rather than the clip. Trained to predict the next event, which is the
+            # world model applied a level up — the nearest a self-supervised objective
+            # gets to "what happens next in the story".
+            events = torch.stack(
+                [self.model.hippocampus.summarize(state["memory"]) for state in states], dim=1
             )
-            audio_memory = masked_reconstruction_loss(
-                self.model.hippocampus.reconstruct_audio(current["memory"]),
-                current["audio"],
-                audio_present,
-            )
-            text_memory = masked_reconstruction_loss(
-                self.model.hippocampus.reconstruct_text(current["memory"]),
-                current["text"],
-                text_present,
-            )
-            memory_reconstruction = (video_memory + audio_memory + text_memory) / 3.0
+            narrative_result = self.narrative(events, narrative)
+            narrative = narrative_result["state"]
+            accumulate("narrative", self.narrative.next_event_loss(events, None))
 
-            mask_entropy, slot_usage = object_mask_regularization(
-                current["decoder_masks"]
-            )
+            workspaces = torch.stack([state["workspace"] for state in states], dim=1)
+            variance, covariance = variance_covariance(workspaces.reshape(-1, self.cfg.model_dim))
 
+            count = float(length)
             loss = (
-                self.cfg.world_loss_weight * world_loss
-                + self.cfg.pixel_reconstruction_weight * pixel_loss
-                + self.cfg.slot_dynamics_weight * slot_dynamics_loss
-                + self.cfg.audiovisual_alignment_weight * audiovisual_loss
-                + self.cfg.speech_grounding_weight * speech_weight * speech_loss
-                + self.cfg.speech_production_weight * speech_weight * production_loss
-                + self.cfg.memory_reconstruction_weight * memory_reconstruction
-                + self.cfg.mask_entropy_weight * mask_entropy
-                + self.cfg.slot_usage_weight * slot_usage
+                self.cfg.pixel_reconstruction_weight * totals["pixels"] / count
+                + self.cfg.audio_reconstruction_weight * totals["audio_recon"] / count
+                + self.cfg.world_loss_weight * totals.get("world", 0.0) / max(count - 1, 1)
+                + self.cfg.slot_dynamics_weight * totals.get("slots", 0.0)
+                + self.cfg.audiovisual_alignment_weight * totals["audio_visual"] / count
+                + self.cfg.memory_reconstruction_weight * totals["memory_recall"] / count
+                + self.cfg.mask_entropy_weight * totals["mask_entropy"] / count
+                + self.cfg.slot_usage_weight * totals["slot_usage"] / count
+                + self.cfg.variance_weight * variance
+                + self.cfg.covariance_weight * covariance
+                + self.cfg.narrative_weight * totals.get("narrative", 0.0)
+                + self.cfg.identity_weight * totals["identity"] / count
+            )
+            if grounding_gate > 0.0:
+                loss = loss + grounding_gate * (
+                    self.cfg.speech_grounding_weight * totals["grounding"] / count
+                    + self.cfg.speech_production_weight * totals["production"] / count
+                )
+
+        grad_norm = self._optimize(loss)
+
+        with torch.no_grad():
+            self.audiovisual_queue.enqueue(
+                self.model.association.audio_projector(states[-1]["audio"])
+            )
+            if grounding_gate > 0.0:
+                self.grounding_queue.enqueue(
+                    self.model.association.text_projector(states[-1]["text"])
+                )
+            self._write_episodes(states, surprise, batch)
+            self._remember_streams(batch, memory, narrative, length)
+            self.drives = (
+                self.drives + 0.01 * states[-1]["drive_delta"].detach().float()
+            ).clamp(0.0, 1.0)
+            # Flatten batch and sequence together before measuring spread. Taking the
+            # standard deviation across the batch axis alone yields NaN at batch size 1
+            # (Bessel's correction divides by n-1), which would silently blind the one
+            # monitor that catches collapse.
+            flat = workspaces.reshape(-1, self.cfg.model_dim).float()
+            rank = effective_rank(flat)
+            spread = (
+                flat.std(dim=0).mean() if flat.shape[0] > 1 else torch.zeros((), device=flat.device)
             )
 
-        self.optimizer.zero_grad(set_to_none=True)
-        loss.backward()
-        torch.nn.utils.clip_grad_norm_(self.model.parameters(), 1.0)
-        self.optimizer.step()
-
-        self.drives = (
-            self.drives + 0.01 * current["drive_delta"].detach()
-        ).clamp(0.0, 1.0)
-        self.media_exposure_seconds += float(batch["experience_seconds"].sum().item())
-        self.developmental_seconds += self.cfg.developmental_seconds_per_step
-        self.steps += 1
-
+        self.curriculum.observe(float(batch["experience_seconds"].sum()))
         return {
             "loss": float(loss.detach()),
-            "world": float(world_loss.detach()),
-            "pixels": float(pixel_loss.detach()),
-            "slots": float(slot_dynamics_loss.detach()),
-            "audio_visual": float(audiovisual_loss.detach()),
-            "speech": float(speech_loss.detach()),
-            "language": float(production_loss.detach()),
-            "speech_gate": float(speech_weight.detach()),
-            "age_years": self._age_years(),
-            "media_hours": self.media_exposure_seconds / 3600.0,
+            "pixels": float(totals["pixels"].detach()) / count,
+            "audio_recon": float(totals["audio_recon"].detach()) / count,
+            "world": float(totals.get("world", torch.zeros(())).detach()) / max(count - 1, 1),
+            "slots": float(totals.get("slots", torch.zeros(())).detach()),
+            "audio_visual": float(totals["audio_visual"].detach()) / count,
+            "grounding": float(totals.get("grounding", torch.zeros(())).detach()) / count,
+            "production": float(totals.get("production", torch.zeros(())).detach()) / count,
+            "memory_recall": float(totals["memory_recall"].detach()) / count,
+            "narrative": float(totals.get("narrative", torch.zeros(())).detach()),
+            "identity": float(totals["identity"].detach()) / count,
+            "resumed": resumed,
+            "workspace_std": float(spread),
+            "workspace_rank": float(rank),
+            "grad_norm": grad_norm,
         }
 
-    def save(self, path: Path) -> None:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        write_config_sidecar(self.cfg, path)
-        torch.save(
-            {
-                "config": asdict(self.cfg),
-                "model": self.model.state_dict(),
-                "optimizer": self.optimizer.state_dict(),
-                "developmental_seconds": self.developmental_seconds,
-                "media_exposure_seconds": self.media_exposure_seconds,
-                "steps": self.steps,
-                "drives": self.drives.cpu() if self.drives is not None else None,
-                "cpu_rng": torch.get_rng_state(),
-                "cuda_rng": (
-                    torch.cuda.get_rng_state_all() if torch.cuda.is_available() else None
-                ),
-            },
-            path,
+    @torch.no_grad()
+    def _write_episodes(self, states, surprise: torch.Tensor, batch: Dict[str, object]) -> None:
+        """Close an episode wherever the world model was most surprised."""
+        if surprise.numel() == 0 or len(self.episodic) >= self.episodic.capacity:
+            return
+        boundaries = batch_boundaries(surprise, self.cfg.event_boundary_percentile)
+        paths = batch.get("path")
+        for row, column in boundaries.nonzero(as_tuple=False).tolist():
+            summary = self.model.hippocampus.summarize(states[column]["memory"][row])
+            text = ByteTokenizer.decode(batch["text"][row, column].tolist())
+            self.episodic.write(
+                summary,
+                text=text,
+                salience=float(surprise[row, column]),
+                age_years=self.curriculum.age_years,
+                source=paths[row] if isinstance(paths, (list, tuple)) else "media",
+                # Keyed separately so "have I seen this before" is answerable from
+                # appearance alone, not from the whole multimodal mixture.
+                visual=states[column]["identity"][row, -1].mean(dim=0),
+            )
+
+    @torch.no_grad()
+    def _remember_reading(self, tokens: torch.Tensor, surprise: float) -> None:
+        """Keep a trace of a passage that was hard to predict.
+
+        A brain that reads a library and retains nothing of it episodically is not one.
+        Surprisal decides what is worth keeping: prose the model already predicts well
+        taught it nothing and is not worth a slot.
+        """
+        if surprise < self._reading_threshold or len(self.episodic) >= self.episodic.capacity:
+            return
+        row = 0
+        latent = self.model.language_cortex(tokens[row : row + 1, : self.cfg.text_tokens])
+        self.episodic.write(
+            self.model.hippocampus.summarize(
+                self.model.hippocampus.memory_cell(
+                    latent["latent"].float(),
+                    self.model.initial_memory(1, self.device).float(),
+                )
+            )[0],
+            text=ByteTokenizer.decode(tokens[row, : self.cfg.text_tokens].tolist()),
+            salience=surprise,
+            age_years=self.curriculum.age_years,
+            source="reading",
         )
 
+    @torch.no_grad()
+    def _remember_heard(self, batch, encoded, surprise: float) -> None:
+        """Keep a trace of an utterance it struggled to transcribe."""
+        if surprise < self._hearing_threshold or len(self.episodic) >= self.episodic.capacity:
+            return
+        row = 0
+        self.episodic.write(
+            self.model.hippocampus.summarize(
+                self.model.hippocampus.memory_cell(
+                    encoded["latent"][row : row + 1].float(),
+                    self.model.initial_memory(1, self.device).float(),
+                )
+            )[0],
+            text=ByteTokenizer.decode(batch["text"][row].tolist()),
+            salience=surprise,
+            age_years=self.curriculum.age_years,
+            source="heard",
+        )
+
+    # ------------------------------------------------------- text (read/write)
+    def text_step(self, batch: Dict[str, object]) -> Dict[str, float]:
+        """Next-byte modelling over contiguous prose — reading for its own sake."""
+        tokens = batch["text"].to(self.device, non_blocking=True)
+        if tokens.dim() == 3:  # [B, S, L] -> one unbroken stretch per sample
+            tokens = tokens.reshape(tokens.shape[0], -1)
+
+        with self._autocast():
+            logits = self.model.language_production.language_model(tokens)
+            loss = language_model_loss(logits, tokens)
+            scaled = self.cfg.text_language_weight * loss
+
+        grad_norm = self._optimize(scaled)
+        surprisal = float(loss.detach())
+        self._remember_reading(tokens, surprisal)
+        self._reading_threshold = 0.99 * self._reading_threshold + 0.01 * surprisal
+        return {
+            "loss": float(scaled.detach()),
+            "language_model": float(loss.detach()),
+            "bits_per_byte": float(bits_per_byte(loss.detach())),
+            "grad_norm": grad_norm,
+        }
+
+    # ------------------------------------------------------------ speech (ear)
+    def speech_step(self, batch: Dict[str, object]) -> Dict[str, float]:
+        """CTC over transcribed speech: the objective that turns sound into words."""
+        audio = batch["audio"].to(self.device, non_blocking=True)
+        text = batch["text"].to(self.device, non_blocking=True)
+        audio_lengths = batch["audio_length"].to(self.device)
+        text_lengths = batch["text_length"].to(self.device)
+
+        with self._autocast():
+            encoded = self.model.auditory_cortex(
+                audio.to(self.cfg.torch_dtype), lengths=audio_lengths, mask_input=True
+            )
+            frames = encoded["frames"]
+            input_lengths = torch.tensor(
+                [self.model.auditory_cortex.frames_for(int(n)) for n in audio_lengths],
+                device=self.device,
+            ).clamp(max=frames.shape[1])
+
+            hearing = ctc_loss(
+                self.model.auditory_cortex.log_probs(frames),
+                text,
+                input_lengths,
+                text_lengths,
+            )
+            reconstruction = masked_mel_loss(
+                encoded["mel_reconstruction"], encoded["mel"], encoded["mel_mask"]
+            )
+            loss = (
+                self.cfg.hearing_weight * hearing
+                + self.cfg.audio_reconstruction_weight * reconstruction
+            )
+
+        grad_norm = self._optimize(loss)
+        heard_surprisal = float(hearing.detach())
+        self._remember_heard(batch, encoded, heard_surprisal)
+        self._hearing_threshold = 0.99 * self._hearing_threshold + 0.01 * heard_surprisal
+        return {
+            "loss": float(loss.detach()),
+            "ctc": float(hearing.detach()),
+            "audio_recon": float(reconstruction.detach()),
+            "grad_norm": grad_norm,
+        }
+
+    # ---------------------------------------------------------- voice (speaking)
+    def voice_step(self, batch: Dict[str, object]) -> Dict[str, float]:
+        """Predict the mel of an utterance from its text — the inverse of the ear."""
+        audio = batch["audio"].to(self.device, non_blocking=True)
+        text = batch["text"].to(self.device, non_blocking=True)
+        babble = self.curriculum.gate("voice") < 1.0
+
+        with self._autocast():
+            with torch.no_grad():
+                target = self.model.auditory_cortex.front_end(audio).to(self.cfg.torch_dtype)
+            encoded = self.model.auditory_cortex(
+                audio.to(self.cfg.torch_dtype), mask_input=False
+            )
+            state = encoded["latent"]
+
+            # Early in life the voice imitates what it hears with no text to go on.
+            # That is what babbling is, and it is the honest sound of an untrained voice.
+            predicted = self.model.vocal_cortex(
+                state, None if babble else text, frames=target.shape[1]
+            )
+            loss = self.cfg.voice_weight * F.smooth_l1_loss(predicted, target)
+
+        grad_norm = self._optimize(loss)
+        return {
+            "loss": float(loss.detach()),
+            "mel": float(loss.detach()) / max(self.cfg.voice_weight, 1e-8),
+            "babble": float(babble),
+            "grad_norm": grad_norm,
+        }
+
+    # --------------------------------------------------------------- persistence
+    def save(self, path: Path, keep: int = 3, milestone: Optional[Path] = None) -> dict:
+        """Validated, rotated, atomic.
+
+        Returns the result rather than assuming success: over a run measured in weeks
+        the caller needs to know when a save was *refused*, because a refusal means the
+        model has gone non-finite and every further step is wasted.
+        """
+        path = Path(path)
+        write_config_sidecar(self.cfg, path)
+        payload = {
+            "config": asdict(self.cfg),
+            "model": self.model.state_dict(),
+            "narrative": self.narrative.state_dict(),
+            "target": self.target.state_dict(),
+            "optimizer": self.optimizer.state_dict(),
+            "scheduler": self.scheduler.state_dict(),
+            "scaler": self.scaler.state_dict(),
+            "curriculum": self.curriculum.state(),
+            "steps": self.steps,
+            "drives": None if self.drives is None else self.drives.cpu(),
+        }
+        result = safe_save(payload, path, keep=keep, milestone=milestone)
+        if not result["saved"]:
+            print(
+                f"\n!! CHECKPOINT REFUSED: {result['reason']}. "
+                f"The previous good checkpoint is intact at {path}.\n"
+                f"   Training is producing unusable weights — stop and investigate "
+                f"rather than letting it run.\n"
+            )
+            return result
+
+        if len(self.episodic):
+            self.episodic.save(path.with_suffix(path.suffix + ".episodes"))
+        return result
+
     def load(self, path: Path) -> None:
-        checkpoint = torch.load(path, map_location=self.device, weights_only=False)
+        path = Path(path)
+        checkpoint, source = load_newest_valid(path, map_location=self.device)
+        if checkpoint is None:
+            print(f"No loadable checkpoint at {path}; starting fresh.")
+            return
+        if source != path:
+            print(f"Recovered from {source.name} — the newest generation was unusable.")
         loaded, skipped, missing = load_compatible(self.model, checkpoint["model"])
         if skipped or missing:
             print(
                 f"Loaded {loaded} tensors; {len(skipped)} incompatible, "
                 f"{len(missing)} newly initialized (architecture changed)."
             )
-        try:
-            self.optimizer.load_state_dict(checkpoint["optimizer"])
-        except (ValueError, KeyError):
-            print("Optimizer state incompatible with new architecture; starting fresh.")
-        self.developmental_seconds = float(
-            checkpoint.get("developmental_seconds", 0.0)
-        )
-        self.media_exposure_seconds = float(
-            checkpoint.get("media_exposure_seconds", 0.0)
-        )
-        self.steps = int(checkpoint.get("steps", 0))
-        self.drives = checkpoint.get("drives")
-        if self.drives is not None:
-            self.drives = self.drives.to(self.device)
-        if checkpoint.get("cpu_rng") is not None:
-            torch.set_rng_state(checkpoint["cpu_rng"].cpu().to(torch.uint8))
-        if torch.cuda.is_available() and checkpoint.get("cuda_rng") is not None:
-            torch.cuda.set_rng_state_all(
-                [state.cpu().to(torch.uint8) for state in checkpoint["cuda_rng"]]
+        if "narrative" in checkpoint:
+            load_compatible(self.narrative, checkpoint["narrative"])
+        if "target" in checkpoint:
+            load_compatible(self.target, checkpoint["target"])
+        else:
+            self.target = EmaTarget(self.model, TARGET_MODULES, self.cfg.ema_momentum).to(
+                device=self.device, dtype=self.cfg.torch_dtype
             )
+
+        for name, holder in (("optimizer", self.optimizer), ("scheduler", self.scheduler), ("scaler", self.scaler)):
+            if name in checkpoint:
+                try:
+                    holder.load_state_dict(checkpoint[name])
+                except (ValueError, KeyError):
+                    print(f"{name.capitalize()} state incompatible; starting fresh.")
+
+        self.curriculum.load_state(checkpoint.get("curriculum", {}))
+        self.steps = int(checkpoint.get("steps", 0))
+        drives = checkpoint.get("drives")
+        self.drives = None if drives is None else drives.to(self.device)
+
+        store_path = source.with_suffix(source.suffix + ".episodes")
+        if not store_path.exists():
+            store_path = path.with_suffix(path.suffix + ".episodes")
+        if store_path.exists():
+            self.episodic = EpisodicStore.load(store_path)
+            print(f"Recalled {len(self.episodic)} episodes.")

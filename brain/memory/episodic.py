@@ -1,0 +1,241 @@
+"""The episodic store: what happened, and when.
+
+A ring of episode vectors with the raw text that accompanied them, searched by cosine
+similarity against the current cognitive state. Retrieval reaches back arbitrarily far
+without paying backprop for the distance, which is what lets a conversation resume after
+a restart and a film be recalled from its opening scene.
+
+Storing raw text beside the embeddings is deliberate. It makes memory *inspectable* —
+you can read exactly what was retained — and it lets the being quote what you actually
+said rather than merely behave as though it knew.
+
+Scale is comfortable: one episode per event means roughly 225k entries for a thousand
+hours, which is a few hundred megabytes and a single matmul to search.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Dict, List, Optional, Union
+
+import torch
+
+
+@dataclass
+class Episode:
+    """One remembered event. ``vector`` lives in the tensor store, keyed by ``index``."""
+
+    index: int
+    timestamp: float
+    age_years: float
+    salience: float
+    text: str = ""
+    source: str = ""
+    metadata: Dict[str, object] = field(default_factory=dict)
+
+
+class EpisodicStore:
+    """Fixed-capacity ring of episode vectors, persisted alongside their text."""
+
+    def __init__(
+        self,
+        dim: int,
+        capacity: int = 250_000,
+        device: Union[str, torch.device] = "cpu",
+        identity_dim: Optional[int] = None,
+    ):
+        self.dim = dim
+        # The visual signature is an *identity* embedding, which is a different width
+        # from the multimodal episode vector.
+        self.identity_dim = identity_dim or dim
+        self.capacity = capacity
+        self.device = torch.device(device)
+        self.vectors = torch.zeros(capacity, dim, dtype=torch.float16, device=self.device)
+        # A separate visual signature per episode. The main vector mixes every modality,
+        # which is right for "what was happening" and wrong for "have I seen this face
+        # before" — a familiar face in an unfamiliar room would not match on the mixture.
+        self.visual = torch.zeros(
+            capacity, self.identity_dim, dtype=torch.float16, device=self.device
+        )
+        self.has_visual = torch.zeros(capacity, dtype=torch.bool, device=self.device)
+        self.episodes: List[Optional[Episode]] = [None] * capacity
+        self.pointer = 0
+        self.count = 0
+
+    def __len__(self) -> int:
+        return self.count
+
+    @property
+    def is_empty(self) -> bool:
+        return self.count == 0
+
+    def write(
+        self,
+        vector: torch.Tensor,
+        text: str = "",
+        salience: float = 0.0,
+        age_years: float = 0.0,
+        source: str = "",
+        metadata: Optional[Dict[str, object]] = None,
+        timestamp: Optional[float] = None,
+        visual: Optional[torch.Tensor] = None,
+    ) -> Episode:
+        """Append one episode, overwriting the oldest when full."""
+        vector = vector.detach().reshape(-1).float()
+        if vector.numel() != self.dim:
+            raise ValueError(f"expected a {self.dim}-d episode vector, got {vector.numel()}")
+
+        slot = self.pointer
+        self.vectors[slot] = vector.to(self.vectors.dtype).to(self.device)
+        self.has_visual[slot] = visual is not None
+        if visual is not None:
+            self.visual[slot] = (
+                visual.detach().reshape(-1).float().to(self.visual.dtype).to(self.device)
+            )
+        episode = Episode(
+            index=slot,
+            timestamp=time.time() if timestamp is None else timestamp,
+            age_years=age_years,
+            salience=salience,
+            text=text,
+            source=source,
+            metadata=dict(metadata or {}),
+        )
+        self.episodes[slot] = episode
+        self.pointer = (self.pointer + 1) % self.capacity
+        self.count = min(self.count + 1, self.capacity)
+        return episode
+
+    def active(self) -> torch.Tensor:
+        """The written portion of the store, ``[count, dim]``."""
+        if self.count == 0:
+            return torch.zeros(0, self.dim, device=self.device)
+        if self.count < self.capacity:
+            return self.vectors[: self.count]
+        return self.vectors
+
+    def search(self, query: torch.Tensor, top_k: int = 8) -> List[Episode]:
+        """Most similar episodes to ``query``, nearest first."""
+        if self.count == 0:
+            return []
+        query = torch.nn.functional.normalize(query.detach().reshape(1, -1).float(), dim=-1)
+        keys = torch.nn.functional.normalize(self.active().float(), dim=-1)
+        scores = (query.to(keys.device) @ keys.T).squeeze(0)
+        _, indices = scores.topk(min(top_k, scores.numel()))
+        return [self.episodes[int(i)] for i in indices if self.episodes[int(i)] is not None]
+
+    def recognize(self, visual: torch.Tensor, top_k: int = 5) -> Dict[str, object]:
+        """Have I seen this before? Returns familiarity and the closest episodes.
+
+        Familiarity is cosine similarity to the nearest stored visual signature. It is a
+        graded "this resembles something I have seen", not an identity claim — the
+        episodes it returns carry whatever was *said* at the time, which is how a name
+        becomes attached to a face: you tell it, and the words are stored alongside.
+
+        Honest limit: this is appearance matching over learned visual features. It will
+        confuse people who look alike, and lighting or angle will move the score. Robust
+        re-identification is a harder problem than this architecture solves.
+        """
+        known = self.has_visual[: self.count] if self.count < self.capacity else self.has_visual
+        if self.count == 0 or not bool(known.any()):
+            return {"familiarity": 0.0, "episodes": [], "seen_before": False}
+
+        bank = (self.visual[: self.count] if self.count < self.capacity else self.visual).float()
+        query = torch.nn.functional.normalize(visual.detach().reshape(1, -1).float(), dim=-1)
+        keys = torch.nn.functional.normalize(bank, dim=-1)
+        scores = (query.to(keys.device) @ keys.T).squeeze(0)
+        scores = scores.masked_fill(~known.to(scores.device), -1.0)
+
+        take = min(top_k, int(known.sum()))
+        best, indices = scores.topk(take)
+        return {
+            "familiarity": float(best[0]),
+            "seen_before": float(best[0]) > 0.7,
+            "episodes": [
+                self.episodes[int(i)] for i in indices if self.episodes[int(i)] is not None
+            ],
+            "scores": [float(s) for s in best],
+        }
+
+    def recent(self, limit: int = 20) -> List[Episode]:
+        stored = [e for e in self.episodes if e is not None]
+        return sorted(stored, key=lambda e: e.timestamp)[-limit:]
+
+    def prune(self, keep: int) -> int:
+        """Drop the least salient episodes after consolidation.
+
+        Once an episode has been replayed into cortical weights, its trace has served
+        its purpose; keeping every one forever would grow the store without bound and
+        starve replay of the material that still has something to teach.
+        """
+        stored = [e for e in self.episodes if e is not None]
+        if len(stored) <= keep:
+            return 0
+
+        survivors = sorted(stored, key=lambda e: e.salience, reverse=True)[:keep]
+        vectors = torch.zeros_like(self.vectors)
+        visual = torch.zeros_like(self.visual)
+        has_visual = torch.zeros_like(self.has_visual)
+        episodes: List[Optional[Episode]] = [None] * self.capacity
+        for position, episode in enumerate(sorted(survivors, key=lambda e: e.timestamp)):
+            vectors[position] = self.vectors[episode.index]
+            visual[position] = self.visual[episode.index]
+            has_visual[position] = self.has_visual[episode.index]
+            episode.index = position
+            episodes[position] = episode
+
+        dropped = len(stored) - len(survivors)
+        self.vectors, self.visual, self.has_visual = vectors, visual, has_visual
+        self.episodes = episodes
+        self.count, self.pointer = len(survivors), len(survivors) % self.capacity
+        return dropped
+
+    # ------------------------------------------------------------- persistence
+    def save(self, path: Union[str, Path]) -> None:
+        """Write atomically — a crash mid-save must not destroy a lifetime of memory."""
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "dim": self.dim,
+            "identity_dim": self.identity_dim,
+            "capacity": self.capacity,
+            "pointer": self.pointer,
+            "count": self.count,
+            "vectors": self.active().cpu(),
+            "visual": (self.visual[: self.count] if self.count < self.capacity else self.visual).cpu(),
+            "has_visual": (self.has_visual[: self.count] if self.count < self.capacity else self.has_visual).cpu(),
+            "episodes": [asdict(e) for e in self.episodes if e is not None],
+        }
+        temporary = path.with_suffix(path.suffix + ".tmp")
+        torch.save(payload, temporary)
+        temporary.replace(path)
+
+    @classmethod
+    def load(
+        cls, path: Union[str, Path], device: Union[str, torch.device] = "cpu"
+    ) -> "EpisodicStore":
+        payload = torch.load(path, map_location="cpu", weights_only=False)
+        store = cls(payload["dim"], payload["capacity"], device=device,
+                    identity_dim=payload.get("identity_dim"))
+        vectors = payload["vectors"]
+        store.vectors[: vectors.shape[0]] = vectors.to(store.vectors.dtype).to(store.device)
+        if "visual" in payload:
+            visual = payload["visual"]
+            store.visual[: visual.shape[0]] = visual.to(store.visual.dtype).to(store.device)
+            flags = payload["has_visual"]
+            store.has_visual[: flags.shape[0]] = flags.to(store.device)
+        for record in payload["episodes"]:
+            store.episodes[record["index"]] = Episode(**record)
+        store.count, store.pointer = payload["count"], payload["pointer"]
+        return store
+
+    def export_text(self, path: Union[str, Path], limit: int = 1000) -> None:
+        """Dump recent episodes as readable JSONL, so memory can be inspected by eye."""
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("w", encoding="utf-8") as handle:
+            for episode in self.recent(limit):
+                handle.write(json.dumps(asdict(episode), default=str) + "\n")
