@@ -56,26 +56,43 @@ def download(url: str, destination: Path) -> Path:
     print(f"  downloading {url}")
     partial = archive.with_suffix(archive.suffix + ".part")
 
+    # \r redraws in place on a terminal, but appends forever in a redirected log — the
+    # first run of this left a 25 MB single-line file. Off the terminal, report decades.
+    live = sys.stdout.isatty()
+    milestone = [0]
+
     def progress(count: int, block: int, total: int) -> None:
-        if total > 0:
-            done = min(count * block / total, 1.0)
+        if total <= 0:
+            return
+        done = min(count * block / total, 1.0)
+        if live:
             sys.stdout.write(f"\r  {done*100:5.1f}%  {count*block/2**30:.2f} GiB")
             sys.stdout.flush()
+        elif done * 10 >= milestone[0] + 1:
+            milestone[0] = int(done * 10)
+            print(f"  {done*100:5.1f}%  {count*block/2**30:.2f} GiB", flush=True)
 
     urllib.request.urlretrieve(url, partial, reporthook=progress)
-    sys.stdout.write("\n")
+    if live:
+        sys.stdout.write("\n")
     partial.replace(archive)
     return archive
 
 
 def extract(archive: Path, destination: Path) -> None:
     print(f"  extracting {archive.name}")
-    if archive.suffixes[-2:] in ([".tar", ".gz"], [".tar", ".bz2"]) or archive.suffix in {".tgz", ".tbz2"}:
+    if archive.suffixes[-2:] in ([".tar", ".gz"], [".tar", ".bz2"]) or archive.suffix in {".tgz", ".tbz2", ".tar"}:
         with tarfile.open(archive) as handle:
             handle.extractall(destination, filter="data")
     elif archive.suffix == ".zip":
         with zipfile.ZipFile(archive) as handle:
             handle.extractall(destination)
+        # Gutenberg ships a .tar inside the .zip. Stopping after one unwrap leaves a
+        # single 29 GB file where the reader is globbing for .txt, and a corpus of zero
+        # files reads exactly like a corpus that loaded fine.
+        for nested in sorted(destination.glob("*.tar")):
+            extract(nested, destination)
+            nested.unlink()
     else:
         print(f"  don't know how to extract {archive.name}; leaving it in place")
 

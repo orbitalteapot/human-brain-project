@@ -65,6 +65,11 @@ class LifespanTrainer:
         self.cfg = cfg
         self.device = device
         self.model = model.to(device=device, dtype=cfg.torch_dtype)
+        # Hippocampus.forward deliberately runs the recurrence in fp32, but the blanket
+        # cast above takes the cell's weights to bf16 with everything else, and fp32
+        # activations then meet bf16 weights inside the GRU kernel. Keep it in fp32 so
+        # the intent there actually holds.
+        self.model.hippocampus.memory_cell.float()
         self.curriculum = curriculum or Curriculum(cfg)
 
         self.narrative = NarrativeCortex(cfg).to(device=device, dtype=cfg.torch_dtype)
@@ -538,6 +543,16 @@ class LifespanTrainer:
                 visual=states[column]["identity"][row, -1].mean(dim=0),
             )
 
+    def _trace(self, latent: torch.Tensor) -> torch.Tensor:
+        """One hippocampal step from a blank memory — a trace of a single passage.
+
+        Goes through Hippocampus.forward rather than poking memory_cell directly, so the
+        fp32 recurrence and the cast back to the model dtype stay in one place; the
+        summarizer downstream is model-dtype and mismatches otherwise.
+        """
+        memory = self.model.initial_memory(1, self.device).to(self.cfg.torch_dtype)
+        return self.model.hippocampus(latent.to(self.cfg.torch_dtype), memory)
+
     @torch.no_grad()
     def _remember_reading(self, tokens: torch.Tensor, surprise: float) -> None:
         """Keep a trace of a passage that was hard to predict.
@@ -551,12 +566,7 @@ class LifespanTrainer:
         row = 0
         latent = self.model.language_cortex(tokens[row : row + 1, : self.cfg.text_tokens])
         self.episodic.write(
-            self.model.hippocampus.summarize(
-                self.model.hippocampus.memory_cell(
-                    latent["latent"].float(),
-                    self.model.initial_memory(1, self.device).float(),
-                )
-            )[0],
+            self.model.hippocampus.summarize(self._trace(latent["latent"]))[0],
             text=ByteTokenizer.decode(tokens[row, : self.cfg.text_tokens].tolist()),
             salience=surprise,
             age_years=self.curriculum.age_years,
@@ -570,12 +580,7 @@ class LifespanTrainer:
             return
         row = 0
         self.episodic.write(
-            self.model.hippocampus.summarize(
-                self.model.hippocampus.memory_cell(
-                    encoded["latent"][row : row + 1].float(),
-                    self.model.initial_memory(1, self.device).float(),
-                )
-            )[0],
+            self.model.hippocampus.summarize(self._trace(encoded["latent"][row : row + 1]))[0],
             text=ByteTokenizer.decode(batch["text"][row].tolist()),
             salience=surprise,
             age_years=self.curriculum.age_years,

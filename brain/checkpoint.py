@@ -51,7 +51,14 @@ def find_corruption(state_dict: Dict[str, torch.Tensor], limit: int = 5) -> List
     bad: List[str] = []
     for name, tensor in state_dict.items():
         if torch.is_tensor(tensor) and tensor.is_floating_point():
-            if not torch.isfinite(tensor).all():
+            if tensor.numel() == 0:
+                continue
+            # min/max are reductions to a scalar, where isfinite(t).all() first
+            # allocates a full-size bool tensor — and this runs at peak memory, right
+            # after a training step, so on a tight card the check itself is what OOMs.
+            # NaN propagates through both reductions and ±Inf is caught by one of them.
+            hi, lo = tensor.max(), tensor.min()
+            if not (torch.isfinite(hi) and torch.isfinite(lo)):
                 bad.append(name)
                 if len(bad) >= limit:
                     break
