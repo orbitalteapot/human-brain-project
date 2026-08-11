@@ -74,7 +74,7 @@ def run_module(
         broadcast, _ = start_dashboard(args.host, args.port)
         publisher = TrainingPublisher(broadcast, cfg)
 
-    acquire(args.checkpoint.parent, stage=name, port=args.port,
+    acquire(args.checkpoint.parent, stage=name, port=args.port, device=str(device),
             checkpoint=str(args.checkpoint))
 
     started, last = time.time(), time.time()

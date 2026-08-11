@@ -770,3 +770,108 @@ def test_publisher_does_not_throttle_what_the_caller_already_throttled():
 
     publisher = TrainingPublisher(broadcast=None, cfg=Config())
     assert publisher.every == 1
+
+
+# ------------------------------------------------- two cards, tracked separately
+def _write_lock(path, *, pid=None, device="", stage="lifecycle"):
+    import json as _json
+    import os as _os
+    import time as _time
+
+    path.write_text(_json.dumps({
+        "pid": _os.getpid() if pid is None else pid, "started": _time.time(),
+        "stage": stage, "port": 8080, "checkpoint": "x", "device": device,
+    }))
+
+
+def test_two_trainers_on_two_cards_do_not_clobber_each_other(tmp_path):
+    """One lock file could only say "training is happening".
+
+    With a single record the second trainer overwrote the first's, and the first's
+    release was then a no-op — so growing two cortices at once, which is the whole
+    point of owning a second card, silently lost track of one of them.
+    """
+    from brain.runlock import acquire, held_devices, release
+
+    acquire(tmp_path, stage="reading", device="cuda:0")
+    acquire(tmp_path, stage="vision", device="cuda:1")
+
+    held = held_devices(tmp_path)
+    assert set(held) == {"cuda:0", "cuda:1"}
+    assert held["cuda:0"].stage == "reading"
+    assert held["cuda:1"].stage == "vision"
+
+    release(tmp_path, device="cuda:0")
+    assert set(held_devices(tmp_path)) == {"cuda:1"}
+
+
+def test_cuda_and_cuda0_are_the_same_card(tmp_path):
+    from brain.runlock import acquire, held_devices
+
+    acquire(tmp_path, stage="reading", device="cuda")
+    acquire(tmp_path, stage="vision", device="cuda:0")
+    assert set(held_devices(tmp_path)) == {"cuda:0"}, "one card, one lock"
+
+
+def test_a_conversation_takes_the_free_card_not_the_cpu(tmp_path, monkeypatch):
+    """The reason for the whole change: an idle second card should be used."""
+    import brain.runlock as runlock
+
+    _write_lock(tmp_path / ".training.cuda0.lock", device="cuda:0")
+
+    class _Cuda:
+        @staticmethod
+        def is_available():
+            return True
+
+        @staticmethod
+        def device_count():
+            return 2
+
+    monkeypatch.setattr(runlock, "torch", type("_T", (), {"cuda": _Cuda}), raising=False)
+    monkeypatch.setitem(__import__("sys").modules, "torch", type("_T", (), {"cuda": _Cuda}))
+
+    assert runlock.free_device(tmp_path) == "cuda:1"
+    device, lock = runlock.choose_device("auto", tmp_path)
+    assert device == "cuda:1"
+    assert lock is not None and lock.device == "cuda:0"
+    assert "cuda:1" in runlock.explain(lock, device)
+
+
+def test_the_cpu_is_the_fallback_only_when_every_card_is_busy(tmp_path, monkeypatch):
+    import brain.runlock as runlock
+
+    _write_lock(tmp_path / ".training.cuda0.lock", device="cuda:0")
+    _write_lock(tmp_path / ".training.cuda1.lock", device="cuda:1")
+
+    class _Cuda:
+        @staticmethod
+        def is_available():
+            return True
+
+        @staticmethod
+        def device_count():
+            return 2
+
+    monkeypatch.setitem(__import__("sys").modules, "torch", type("_T", (), {"cuda": _Cuda}))
+    assert runlock.free_device(tmp_path) is None
+    device, lock = runlock.choose_device("auto", tmp_path)
+    assert device == "cpu" and lock is not None
+    assert "Every GPU is busy" in runlock.explain(lock, device)
+
+
+def test_a_legacy_lock_still_counts_against_the_first_card(tmp_path):
+    """A lock written before locks knew about devices meant cuda:0."""
+    from brain.runlock import held_devices
+
+    _write_lock(tmp_path / ".training.lock", device="")
+    assert set(held_devices(tmp_path)) == {"cuda:0"}
+
+
+def test_a_stale_per_device_lock_is_cleaned_up(tmp_path):
+    from brain.runlock import held_devices
+
+    path = tmp_path / ".training.cuda0.lock"
+    _write_lock(path, pid=999_999, device="cuda:0")
+    assert held_devices(tmp_path) == {}
+    assert not path.exists()

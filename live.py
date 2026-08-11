@@ -55,7 +55,7 @@ def main() -> None:
     cfg = load_config(args.checkpoint, args.set, getattr(args, 'preset', None))
     choice, lock = choose_device(args.device, args.checkpoint.parent)
     if lock is not None:
-        print(explain(lock))
+        print(explain(lock, device))
     device = resolve_device(choice)
 
     model = Brain(cfg).to(device=device, dtype=cfg.torch_dtype)

@@ -100,7 +100,7 @@ def main() -> None:
 
     # Record that the GPU is busy, so chat.py and live.py fall back to the CPU rather
     # than racing this process for VRAM and killing one of the two.
-    acquire(args.checkpoint.parent, stage="lifecycle", port=args.port,
+    acquire(args.checkpoint.parent, stage="lifecycle", port=args.port, device=str(device),
             checkpoint=str(args.checkpoint))
 
     started, last = time.time(), time.time()

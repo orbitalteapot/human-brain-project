@@ -11,7 +11,8 @@ without arguing.
   [temporal] 0:47:12-0:48:30, 0:48:30-0:51:04
 ```
 
-It runs on one GPU, from 16 GB to 32 GB.
+It runs on one GPU. Inference needs about 4 GB; training the brain from
+scratch starts at 6 GB and scales to 32.
 
 ---
 
@@ -125,6 +126,43 @@ evaluation** rather than argued about:
 python watch.py film.mp4 --core scratch:1b   --eval questions.jsonl
 python watch.py film.mp4 --core open:Qwen/Qwen2.5-7B-Instruct --eval questions.jsonl
 ```
+
+---
+
+## Two cards
+
+If you have a second GPU, the useful thing is **not** to combine them for one training
+run. The arithmetic says so plainly: data-parallel over a 16 GB and a 32 GB card is
+limited by the smaller one, so it gives 2 x 32 = 64 windows/step at 748M parameters —
+the same experience per step the 32 GB card reaches **alone**, at 1.33B. Splitting a
+mismatched pair costs you half the brain and buys nothing.
+
+Use them for different jobs instead:
+
+```bash
+# Train on the big card
+python run_pipeline.py --days 18 --preset 32gb --device cuda:0
+
+# and, at the same time, on the small one:
+python live.py                       # takes cuda:1 by itself — no flag needed
+python watch.py film.mp4 --device cuda:1
+python transcribe.py corpora/video/ --device cuda:1
+```
+
+The lock in [`runlock.py`](brain/runlock.py) is per device, so a conversation moves to
+the free card on its own rather than falling back to the CPU. That fallback existed
+because one card cannot hold a trainer and an inference process at once; with two, it
+should never fire, and it now only does when *every* GPU is genuinely busy.
+
+The other use is growing two cortices at once, which one card cannot do:
+
+```bash
+python train_reading.py corpora/text  --preset 32gb --device cuda:0
+python train_vision.py  corpora/video --preset 16gb --device cuda:1
+```
+
+Both are tracked separately. Sharing one record, the second trainer used to overwrite
+the first's and the first's release became a no-op.
 
 ---
 
