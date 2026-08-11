@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import argparse
 import http.client
+import importlib.util
 import json
 import os
 import socket
@@ -137,6 +138,7 @@ SOURCES: Dict[str, dict] = {
         "min_gb": 0.1,  # per shard; scaled in floors()
         "optional": True,
         "per_shard": True,
+        "needs": "pyarrow",
     },
 }
 

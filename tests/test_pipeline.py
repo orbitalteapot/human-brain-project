@@ -709,6 +709,16 @@ def test_preflight_notices_an_empty_video_folder(tmp_path):
     assert "one corpus you supply" in result.stdout
 
 
+def test_preflight_says_which_corpora_arrive_by_themselves(tmp_path):
+    """Before a fortnight, the owner should be able to see that only video is theirs."""
+    (tmp_path / "video").mkdir()
+    result = _preflight("--device", "cpu", "--corpora", str(tmp_path),
+                        "--checkpoints", str(tmp_path))
+    assert "corpus: text" in result.stdout and "fetched automatically" in result.stdout
+    assert "corpus: speech" in result.stdout
+    assert "fetched automatically except video" in result.stdout
+
+
 def test_preflight_flags_untranscribed_video(tmp_path, video_file):
     """Without transcripts there is no word-to-object grounding."""
     import shutil
