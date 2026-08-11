@@ -21,6 +21,9 @@ httpx          # required by fastapi's TestClient
 # work from day one while the auditory cortex trains. There is no borrowed voice,
 # because there is no voice — the being has no motor output at all and answers in text.
 # faster-whisper                 # borrowed ear, and transcript generation (transcribe.py)
+# pyarrow                        # `fetch_corpora.py --modern-text` — the modern reading
+#                                #   corpus ships as parquet. Checked before the download
+#                                #   starts, so a missing reader costs a message, not GiB.
 # nvidia-cublas-cu12             # GPU transcription on a CUDA-13 torch (CTranslate2 needs CUDA-12 libs)
 # nvidia-cudnn-cu12==9.*         #   "  — transcribe.py auto-adds these to the loader path
 # torchao                        # alternative 8-bit optimizer backend

@@ -532,10 +532,10 @@ def test_the_urls_are_the_ones_the_corpora_actually_live_at(fetcher):
 
 def test_the_optional_corpus_is_off_by_default(fetcher):
     """28 GiB should never arrive because somebody typed --all."""
-    args = fetcher.build_parser().parse_args(["--all"])
-    wanted = [n for n in fetcher.SOURCES
-              if getattr(args, n) or (args.all and not fetcher.SOURCES[n]["optional"])]
-    assert wanted == ["text", "speech"]
+    parse = fetcher.build_parser().parse_args
+    assert fetcher.chosen(parse(["--all"])) == ["text", "speech"]
+    assert fetcher.chosen(parse(["--all", "--modern-text"])) == ["text", "speech", "modern_text"]
+    assert fetcher.chosen(parse(["--modern-text"])) == ["modern_text"]
     assert len(fetcher.urls_for("modern_text", shards=3)) == 3
 
 

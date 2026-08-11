@@ -632,7 +632,8 @@ def status_of(name: str, root: Path, shards: int = DEFAULT_MODERN_SHARDS) -> Cor
     source = SOURCES[name]
     folder = Path(root) / source["folder"]
     complete = (folder / MARKER).exists()
-    present = folder.is_dir() and any(p.name != MARKER for p in folder.iterdir())
+    ignore = {MARKER, *nested_folders(name)}  # a corpus nested inside this one is not this one
+    present = folder.is_dir() and any(p.name not in ignore for p in folder.iterdir())
 
     if complete:
         files, ready = int(read_marker(folder).get("files", 0)), True
@@ -766,6 +767,16 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def chosen(args: argparse.Namespace) -> List[str]:
+    """Which corpora the flags ask for.
+
+    ``--all`` means every corpus the being needs, and deliberately not the optional
+    extras: 28 GiB should never arrive because somebody typed --all.
+    """
+    return [name for name in SOURCES
+            if getattr(args, name) or (args.all and not SOURCES[name].get("optional", False))]
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -776,10 +787,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             f"{args.root / 'video'} and run: python transcribe.py {args.root / 'video'}"
         )
 
-    wanted = [
-        name for name in SOURCES
-        if getattr(args, name) or (args.all and not SOURCES[name].get("optional", False))
-    ]
+    wanted = chosen(args)
     if not wanted:
         parser.error("choose at least one corpus, or --all")
 

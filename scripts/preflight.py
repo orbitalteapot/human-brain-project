@@ -31,6 +31,9 @@ else:
 
 OK, WARN, FAIL = "OK  ", "WARN", "FAIL"
 
+# Kept in step with brain/data/media.py, without importing torch to find it out.
+VIDEO_SUFFIXES = {".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v"}
+
 
 class Report:
     def __init__(self) -> None:
@@ -187,7 +190,10 @@ def check_corpora(report: Report, corpora: Path, modern_text: bool = False) -> N
         report.add(OK, "auto-fetch", f"~{pending:.0f} GiB downloads by itself before training")
 
     video = corpora / "video"
-    files = list(video.rglob("*.mp4")) + list(video.rglob("*.mkv")) if video.is_dir() else []
+    # The same set the loader and the pipeline use — a preflight that cannot see .mov
+    # footage reports an empty folder to someone who has already filled it.
+    files = sorted(p for p in video.rglob("*")
+                   if p.suffix.lower() in VIDEO_SUFFIXES) if video.is_dir() else []
     if files:
         transcripts = sum(1 for f in files if f.with_suffix(".transcript.jsonl").exists())
         report.add(OK, "corpus: video", f"{len(files)} files, {transcripts} transcribed "
