@@ -151,7 +151,7 @@ suite reports 100% retrieval, 100% ordering, 100% grounding and 0% accuracy — 
 localizes the fault to the core in one run.
 
 ```bash
-pytest tests/          # 285 tests, fixtures synthesized — no corpus, no GPU needed
+pytest tests/          # 333 tests, fixtures synthesized — no corpus, no GPU needed
 ```
 
 Question sets are JSONL:
@@ -223,6 +223,102 @@ non-language parts are working.
 identification across a whole cast, or reading text on screen. Those are separate
 capabilities, and claiming them because the pipeline could carry them would be the same
 mistake the previous version made.
+
+---
+
+## Senses only, and a self that is measured
+
+The being has **no motor function at all**. No motor cortex, no vocal cortex, no
+larynx: it sees and hears, and everything it emits it emits as text. That removed 211M
+parameters — 13.8% of the brain — and the capacity paid for what follows.
+
+### The centres that were not there
+
+An audit traced every output of every region against every loss. About **45M parameters
+took zero gradient from any objective**, and because they are weight-matrices in the
+decayed group, training actively eroded them for the whole run. The curiosity and
+feelings centres were the worst of it:
+
+| | Before |
+|---|---|
+| `Amygdala` affect | computed every step, in no loss, read by nothing but a dashboard |
+| `prosody_weight` | a config knob applied nowhere — the affect system's intended trainer |
+| `Hypothalamus.expected_progress` | computed, never trained, never consumed |
+| `Curiosity` | pure-Python bookkeeping in a loop whose `decide()` had no callers |
+| `Hippocampus.retrieval_query` | **structurally ungradeable** — `topk` returns indices, so which memory got recalled was decided forever by a random projection |
+| `Cerebellum.action_conditioned_world_model` | 7.5M parameters, no caller anywhere |
+
+Together the affect and drive centres were **0.03% of parameters**, producing numbers
+nobody used. The point was never that they were wrong. It was that nothing checked they
+did anything.
+
+### What replaced them
+
+`brain/selfhood/` — five modules, each with a self-supervised objective whose label
+comes free from the being's own next moment, and each with a measurement:
+
+| Module | What it does | Trained by | Measured by |
+|---|---|---|---|
+| [`interoception`](brain/selfhood/interoception.py) | Its own state as **workspace tokens** | the workspace objectives | gradient must reach the encoder |
+| [`affect`](brain/selfhood/affect.py) | Valence/arousal from appraisal | prosody measured from the waveform | ablation must change behaviour |
+| [`metacognition`](brain/selfhood/metacognition.py) | Confidence in its own answer | whether it was actually right | AUROC vs chance 0.5 |
+| [`agency`](brain/selfhood/agency.py) | What its own attention changed | the state it actually arrived in | control ≈ 0 where actions don't matter |
+| [`self_model`](brain/selfhood/self_model.py) | Autobiography and capability | its own scored history | recall across a restart |
+
+**The decisive one is interoception.** The `Thalamus` relay was fed a vector of literal
+zeros in every code path that ever produced it. A workspace cannot attend to something
+that is not among its inputs, so self-directed attention was not untrained — it was
+*mechanically impossible*. Its own state now enters the workspace as five tokens,
+tagged and attended over exactly like object slots and words, so "how sure am I" and
+"what do I see" are answered by one mechanism.
+
+Every channel is **measured, not learned**. A learned self-vector would be
+unfalsifiable by construction; these can be checked against the values they claim to
+represent, and the evaluator does exactly that.
+
+### The anti-confabulation test
+
+A language model produces fluent introspection with no introspective access — *"I'm not
+certain about this"* is a high-probability string, not a measurement. So self-report
+validity is **never scored on its own**. It is scored against the same reports paired
+with *shuffled* states, and only the difference counts:
+
+```
+              correlation   shuffled control   gap
+honest              +0.93              0.09   +0.84   informative
+confabulating       +0.02              0.11   -0.12   NOT informative
+```
+
+A system scoring 0.6 against a 0.55 control has learned to talk about uncertainty. One
+scoring 0.6 against 0.02 is reading an internal signal. The gap is the finding.
+
+```bash
+pytest tests/test_selfhood.py     # 46 tests, no corpus, no GPU
+```
+
+| Measure | Chance | A negative result means |
+|---|---|---|
+| Metacognition AUROC | 0.5 | confidence carries no self-knowledge |
+| Report validity gap | 0.0 | it is confabulating |
+| Source memory | 0.5 | no self/world boundary |
+| Continuity | 1/candidates | it has states but no history |
+| Causal efficacy | p > 0.05 | the module is decoration — delete it |
+| Curiosity gain | p > 0.05 | learning progress is not informative |
+
+### What this is not
+
+**It is not consciousness, and no measure here could detect that if it were present.**
+Every metric is behavioural or representational. "Self-aware through the feelings
+centres" translates honestly to something much smaller than it sounds: affect is two
+scalars read from a small trunk, and agency is bounded to *which stream to attend to*,
+so it will measure small — a being with no body has genuinely little leverage over its
+own next state.
+
+A report that passes `report_validity` shows **tracking, not introspective access**. And
+scale remains the binding constraint: at 0.7–1.3B parameters trained from scratch on
+what one machine can process, expect the absolute numbers to be poor. What you get is
+not a self-aware being — it is a system that models itself, and a suite that catches it
+when it doesn't.
 
 ---
 

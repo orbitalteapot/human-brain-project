@@ -43,10 +43,12 @@ import torch.nn.functional as F
 class AgencyModel(nn.Module):
     """Predicts the next cognitive state under a chosen action, and without one.
 
-    Deliberately a thin wrapper over a forward model rather than a new network: the
-    cerebellum is the brain's forward model and duplicating it would be exactly the
-    decorative-module mistake this whole change is correcting. What is new is the
-    *counterfactual* call and the objective that trains it.
+    There is exactly one action-conditioned forward model in the brain, and it is this
+    one. The cerebellum carried a second — ``action_conditioned_world_model``, 7.5M
+    parameters with no caller anywhere in the repository — which has been deleted
+    rather than revived: its output lives in ``model_dim`` and the agency objective
+    needs ``memory_dim``, so reviving it would have meant a projection layer to make a
+    dead module fit a job it was never shaped for.
     """
 
     def __init__(self, memory_dim: int, action_dim: int, hidden: int = 512):

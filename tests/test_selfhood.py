@@ -565,3 +565,67 @@ def test_the_workspace_actually_depends_on_how_it_is(tiny_brain, tiny_senses):
 def test_config_token_count_matches_the_encoder(tiny_brain):
     """Two places name the same number; a test keeps them from drifting."""
     assert tiny_brain.cfg.workspace_self_tokens == tiny_brain.self_system.num_tokens
+
+
+# ------------------------------------------------- the dead machinery, revived
+def test_episodic_recall_relevance_is_learnable(tiny_brain, tiny_senses):
+    """``retrieval_query`` was structurally ungradeable, not merely untrained.
+
+    Its output fed ``topk``, which returns integer indices, so the gradient path
+    terminated there and the projection deciding *which memory gets recalled* was
+    frozen at its random initialization for the life of the run. Weighting the
+    retrieved episodes by their own similarity restores the path.
+    """
+    brain = tiny_brain
+    store = torch.randn(50, brain.cfg.model_dim)
+    out = brain.encode(episodic_store=store, **tiny_senses)
+
+    brain.zero_grad()
+    out["workspace"].square().mean().backward()
+    gradient = sum(
+        float(p.grad.abs().sum())
+        for p in brain.hippocampus.retrieval_query.parameters()
+        if p.grad is not None
+    )
+    assert gradient > 0, "recall relevance is still decided by a frozen random projection"
+
+
+def test_recall_still_handles_an_empty_store(tiny_brain):
+    brain = tiny_brain
+    query = torch.randn(2, brain.cfg.model_dim)
+    assert brain.hippocampus.recall(query, None, 2).shape == (2, 2, brain.cfg.model_dim)
+    assert brain.hippocampus.recall(query, torch.zeros(0, brain.cfg.model_dim), 2).shape == (
+        2, 2, brain.cfg.model_dim
+    )
+
+
+def test_there_is_exactly_one_action_conditioned_forward_model(tiny_brain):
+    """The cerebellum carried a second, with no caller anywhere. Building a new one
+    beside it would have repeated the mistake being corrected, one layer up."""
+    assert not hasattr(tiny_brain.cerebellum, "action_conditioned_world_model")
+    assert not hasattr(tiny_brain.cerebellum, "predict_next_interactive")
+    assert hasattr(tiny_brain.self_system.agency, "forward_model")
+
+
+def test_familiarity_is_measured_or_zero(tiny_brain, tiny_cfg):
+    """A channel that cannot be measured must read zero, not plausible.
+
+    The first version returned ``memory_latent.abs().mean()`` — a magnitude, not a
+    similarity to anything. A fabricated channel dressed as a measurement is the exact
+    dishonesty the self-system exists to avoid, and it would have flowed straight into
+    the affect appraisal.
+    """
+    import torch as _torch
+
+    from brain.training import LifespanTrainer
+
+    trainer = LifespanTrainer(
+        tiny_brain, tiny_cfg, _torch.device("cpu"), total_steps=10
+    )
+    current = {"memory_latent": _torch.randn(2, tiny_cfg.model_dim)}
+    assert trainer._familiarity(current) == 0.0, "empty store must read zero"
+
+    for _ in range(8):
+        trainer.episodic.write(_torch.randn(tiny_cfg.model_dim))
+    value = trainer._familiarity(current)
+    assert 0.0 <= value <= 1.0

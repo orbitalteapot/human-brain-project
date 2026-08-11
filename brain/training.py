@@ -46,6 +46,7 @@ from .losses import (
     object_mask_regularization,
     variance_covariance,
 )
+from .curiosity import Curiosity
 from .memory import EpisodicStore, NarrativeCortex, batch_boundaries
 from .selfhood import CorrectnessLog, SelfModel, SelfNarrator
 from .optim import build_optimizer, parameter_groups
@@ -177,6 +178,11 @@ class LifespanTrainer:
         # next window's perception, so it persists exactly as the memory trace does.
         self._last_self_state: Optional[torch.Tensor] = None
         self._last_surprise = 0.0
+        # The curiosity centre, finally connected to something. It was a pure-Python
+        # bookkeeper used only by an autonomy loop whose decide() had no callers; the
+        # learning-progress channel it computes now feeds the appraisal that produces
+        # affect, which is what the owner meant by "curiosity and feelings centres".
+        self.curiosity = Curiosity()
         self._learning_progress = 0.0
         self.correctness = CorrectnessLog()
         self.self_model = SelfModel()
@@ -197,17 +203,25 @@ class LifespanTrainer:
             (batch_size,), self._last_surprise, device=self.device, dtype=torch.float32
         )
 
-    @staticmethod
-    def _familiarity(current: Dict[str, torch.Tensor]) -> float:
-        """How strongly the retrieved episodes match the present.
+    @torch.no_grad()
+    def _familiarity(self, current: Dict[str, torch.Tensor]) -> float:
+        """Cosine similarity to the nearest stored episode. Zero when nothing is stored.
 
-        Read from the recalled memory tokens rather than recomputed: if nothing was
-        retrieved the workspace saw nothing familiar, which is the honest answer.
+        The first version of this read ``memory_latent.abs().mean()``, which is a
+        magnitude and not a similarity to anything — a fabricated channel dressed as a
+        measurement, which is the exact dishonesty the whole self-system is built to
+        avoid. If a channel cannot be measured it must read zero, not plausible.
         """
-        recalled = current.get("memory_latent")
-        if recalled is None:
+        if not len(self.episodic):
             return 0.0
-        return float(recalled.detach().float().abs().mean().clamp(0.0, 1.0))
+        query = self.model.hippocampus.retrieval_query(current["memory_latent"].detach())
+        keys = self.episodic.active().to(query.device, query.dtype)
+        if keys.numel() == 0:
+            return 0.0
+        similarity = (
+            F.normalize(query.float(), dim=-1) @ F.normalize(keys.float(), dim=-1).T
+        )
+        return float(similarity.max(dim=-1).values.mean().clamp(0.0, 1.0))
 
     def _pick_amp_dtype(self) -> torch.dtype:
         if self.device.type != "cuda":
@@ -604,6 +618,13 @@ class LifespanTrainer:
                     self.model.association.text_projector(states[-1]["text"])
                 )
             self._write_episodes(states, surprise, batch, self_observations)
+            # Learning progress on this stream: how fast the world model's error is
+            # falling here. Rewarding the derivative rather than the error is what
+            # stops a noisy stream capturing attention forever.
+            streams = batch.get("stream")
+            key = (streams[0] if isinstance(streams, (list, tuple)) else "media") or "media"
+            world_error = float(totals.get("world", torch.zeros(())).detach()) / max(count - 1, 1)
+            self._learning_progress = self.curiosity.observe(str(key), world_error)
             self._last_self_state = self_state.detach().cpu()
             self._last_surprise = float(surprise[:, :-1].mean()) if surprise.shape[1] > 1 else 0.0
             self._remember_streams(batch, memory, narrative, length)

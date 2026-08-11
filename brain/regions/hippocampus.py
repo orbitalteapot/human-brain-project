@@ -40,6 +40,9 @@ class Hippocampus(nn.Module):
 
         # Retrieval: query the episodic store, project what comes back into workspace
         # tokens the prefrontal cortex can attend over.
+        # Sharpness of the recall weighting. Low enough that one clearly-matching
+        # episode dominates, high enough that gradient reaches the runners-up.
+        self.retrieval_temperature = 0.1
         self.retrieval_query = nn.Linear(dim, dim)
         self.retrieval_project = nn.Linear(dim, dim)
         self.retrieval_norm = nn.LayerNorm(dim)
@@ -84,8 +87,19 @@ class Hippocampus(nn.Module):
         similarity = query @ keys.T
 
         take = min(top_k, store.shape[0])
-        _, indices = similarity.topk(take, dim=-1)
+        scores, indices = similarity.topk(take, dim=-1)
         retrieved = store[indices]
+
+        # Scale each retrieved episode by its own (differentiable) similarity.
+        #
+        # Without this the gradient path dies at ``topk``, which returns integer
+        # indices, and ``retrieval_query`` receives exactly zero gradient for the whole
+        # run — measured. The consequence is not subtle: which memory gets recalled
+        # would be decided forever by a random projection. Softmax over the selected
+        # scores restores the path, so the query learns what is worth recalling, while
+        # the hard top-k keeps retrieval sparse and the store searchable.
+        weights = (scores / max(self.retrieval_temperature, 1e-4)).softmax(dim=-1)
+        retrieved = retrieved * weights.unsqueeze(-1).to(retrieved.dtype) * take
 
         if take < top_k:
             retrieved = torch.cat([retrieved, empty[:, take:]], dim=1)
