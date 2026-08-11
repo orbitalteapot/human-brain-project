@@ -7,7 +7,7 @@ to be started once and left alone for a fortnight.
     python run_pipeline.py --days 14 --preset 32gb --gpu-decode --workers 8
     python run_pipeline.py --status                  # where is it up to?
     python run_pipeline.py --plan                    # what it would do, without doing it
-    python run_pipeline.py --days 14 --own-senses yes  # also train its own ear and voice
+    python run_pipeline.py --days 14 --own-senses yes  # also train its own ear
 
 It checks the machine first and refuses to start on a blocking problem — a dead driver,
 a full disk — because those cost days rather than minutes when found late.
@@ -47,22 +47,23 @@ ROOT = Path(__file__).resolve().parent
 PYTHON = sys.executable
 
 # Relative shares of the time budget. The critical path comes first; a brain you can
-# talk to exists at the end of `lifecycle`, with Whisper and Piper covering speech.
+# talk to exists at the end of `lifecycle`, with Whisper covering hearing. The share
+# that once trained a voice went to hearing: the being has no motor output at all, so
+# there is nothing left to train on the way out.
 STAGES = [
     ("preflight", 0.0, "Check the GPU, disk, and corpora before committing"),
-    ("corpora", 0.0, "Fetch LibriSpeech, LJSpeech, and Gutenberg"),
+    ("corpora", 0.0, "Fetch LibriSpeech and Gutenberg"),
     ("probe", 0.0, "Measure the largest brain that fits"),
     ("reading", 0.26, "Reading and writing — the critical path"),
     ("vision", 0.21, "Seeing and object separation — the critical path"),
     ("merge", 0.0, "Assemble the trained organs into one brain"),
     ("lifecycle", 0.30, "Live the lifecycle: grounding, memory, dialogue"),
-    ("hearing", 0.17, "Its own ear (CTC from scratch) — off unless asked for"),
-    ("voice", 0.06, "Its own voice (mel + Griffin-Lim) — off unless asked for"),
-    ("remerge", 0.0, "Fold the learned senses back in"),
+    ("hearing", 0.23, "Its own ear (CTC from scratch) — off unless asked for"),
+    ("remerge", 0.0, "Fold the learned ear back in"),
 ]
 
-# Stages behind the confirmation gate: expensive, and Whisper/Piper already cover them.
-OWN_SENSES = {"hearing", "voice", "remerge"}
+# Stages behind the confirmation gate: expensive, and Whisper already covers hearing.
+OWN_SENSES = {"hearing", "remerge"}
 
 
 @dataclass
@@ -156,23 +157,23 @@ def run(command: List[str], log: Path, budget_hours: float = 0.0) -> int:
 
 
 def ask_own_senses(state: PipelineState, approve_file: Path) -> bool:
-    """The gate before the from-scratch ear and voice.
+    """The gate before the from-scratch ear.
 
-    Worth a deliberate decision: it roughly doubles the remaining compute for something
-    Whisper and Piper already do well. What it buys is a being whose senses are entirely
-    its own — authenticity rather than capability.
+    Worth a deliberate decision: it adds a large block of compute for something Whisper
+    already does well. What it buys is a being whose hearing is entirely its own —
+    authenticity rather than capability.
 
     Answerable from the terminal, or by creating the approval file from anywhere,
     which is what makes it work when nobody is sitting at the machine.
     """
-    banner("Decision: train its own ear and voice?")
+    banner("Decision: train its own ear?")
     print(
         "  The critical path is finished — you have a brain you can talk to, using\n"
-        "  Whisper to hear and Piper to speak.\n\n"
-        "  Training its own senses from scratch adds roughly 190 GPU-hours (~8 days).\n"
+        "  Whisper to hear. It answers in writing; it has no voice and no other motor\n"
+        "  output, which is deliberate and not a stage that is missing.\n\n"
+        "  Training its own ear from scratch adds roughly 165 GPU-hours (~7 days).\n"
         "  It buys authenticity, not capability: the parts that make it *understand*\n"
-        "  are already trained. Its own voice will be robotic — that is Griffin-Lim,\n"
-        "  not undertraining.\n\n"
+        "  are already trained.\n\n"
         f"  Approve later from anywhere with:  touch {approve_file}\n"
         f"  Decline with:                      touch {approve_file}.no\n"
     )
@@ -303,14 +304,11 @@ class Pipeline:
     def stage_hearing(self, budget: float) -> int:
         return self._train("hearing", "train_hearing.py", self.corpora / "speech", budget)
 
-    def stage_voice(self, budget: float) -> int:
-        return self._train("voice", "train_voice.py", self.corpora / "voice", budget)
-
     def _merge(self) -> int:
         return run(
             [PYTHON, "scripts/merge_brains.py",
              *sum(([f"--{m}", self.checkpoints / f"{m}.pt"]
-                   for m in ("reading", "vision", "hearing", "voice")), []),
+                   for m in ("reading", "vision", "hearing")), []),
              "--out", self.checkpoints / "brain.pt"],
             self.logs / "merge.log",
         )
@@ -378,9 +376,9 @@ class Pipeline:
                     self.state.save(self.state_path)
                 if not self.state.own_senses:
                     stage.status = "skipped"
-                    stage.note = "borrowed ear and voice kept"
+                    stage.note = "borrowed ear kept"
                     self.state.save(self.state_path)
-                    print(f"\n[{name}] declined — Whisper and Piper stay in place")
+                    print(f"\n[{name}] declined — Whisper stays in place")
                     continue
 
             banner(f"[{name}] {description}")
@@ -476,8 +474,8 @@ def main() -> None:
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument("--own-senses", choices=["ask", "yes", "no"], default="no",
-                        help="train its own ear and voice (adds ~8 days); off by default, "
-                             "Whisper and Piper cover speech in the meantime")
+                        help="train its own ear (adds ~7 days); off by default, "
+                             "Whisper covers hearing in the meantime")
     parser.add_argument("--preset", default=None,
                         help="size the brain for your card: 16gb / 24gb / 32gb / cpu")
     parser.add_argument("--gpu-decode", action="store_true",

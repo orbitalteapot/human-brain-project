@@ -19,7 +19,6 @@ from .filmqa import (
 from .metrics import (
     edit_distance,
     error_rate,
-    mel_cepstral_distortion,
     prediction_vs_baseline,
     reading_metrics,
     retrieval_at_k,
@@ -38,7 +37,6 @@ __all__ = [
     "evaluate",
     "grounding_rate",
     "load_questions",
-    "mel_cepstral_distortion",
     "ordering_accuracy",
     "prediction_vs_baseline",
     "reading_metrics",

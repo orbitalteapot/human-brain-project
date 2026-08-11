@@ -1,11 +1,13 @@
 """Transcribed speech: the corpus the ear is trained on.
 
 Pairs of (waveform, what was said). This is what CTC needs to learn hearing from
-scratch, and — read in the opposite direction — what the vocal cortex needs to learn
-to speak. Clean, accurately labelled speech is the only kind either converges on;
-movie audio buried under a score will not do it.
+scratch, and it is read in one direction only — the being hears, it does not speak.
+Clean, accurately labelled speech is the only kind CTC converges on; movie audio buried
+under a score will not do it.
 
-Reads a JSONL manifest, or scans a LibriSpeech or LJSpeech directory directly.
+Reads a JSONL manifest, or scans a LibriSpeech or LJSpeech directory directly. The
+LJSpeech layout is still understood because it is perfectly good labelled speech to
+listen to, not because anything here would imitate the speaker.
 """
 
 from __future__ import annotations

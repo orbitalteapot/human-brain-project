@@ -186,8 +186,9 @@ def _pipeline(*args) -> subprocess.CompletedProcess:
 def test_plan_lists_every_stage_and_the_gate():
     result = _pipeline("--days", "18", "--plan")
     assert result.returncode == 0
-    for stage in ("reading", "vision", "merge", "lifecycle", "hearing", "voice"):
+    for stage in ("reading", "vision", "merge", "lifecycle", "hearing"):
         assert stage in result.stdout
+    assert "voice" not in result.stdout, "there is no voice stage; nothing here is motor"
     assert "asks first" in result.stdout, "the own-senses gate must be visible up front"
 
 
@@ -211,7 +212,7 @@ def test_completed_stages_are_recorded_for_resume(tmp_path):
             "reading": {"status": "done", "started": None, "finished": None,
                         "hours": 101.5, "note": ""},
             "hearing": {"status": "skipped", "started": None, "finished": None,
-                        "hours": 0.0, "note": "borrowed ear and voice kept"},
+                        "hours": 0.0, "note": "borrowed ear kept"},
         },
     }))
     result = _pipeline("--checkpoints", str(tmp_path), "--status")

@@ -6,12 +6,14 @@ speech in it is multi-speaker, buried under a score, and labelled by an ASR mode
 was itself guessing.
 
     speech  LibriSpeech 960h        clean, accurately labelled — CTC converges on this
-    voice   LJSpeech 24h            one speaker; an averaged voice resynthesizes as mud
     text    Project Gutenberg       volume of clean prose
     video   yours                   what film is genuinely good for: grounding words in things
 
+There is no single-speaker corpus here, because there is nothing to synthesize: the
+being has no voice, and speech is fetched to be *heard* rather than imitated.
+
     python scripts/fetch_corpora.py --all --root corpora
-    python scripts/fetch_corpora.py --voice --text --root corpora
+    python scripts/fetch_corpora.py --speech --text --root corpora
 """
 
 from __future__ import annotations
@@ -29,12 +31,6 @@ SOURCES = {
         "folder": "speech",
         "note": "LibriSpeech train-clean-100 (100h). Add train-clean-360 and train-other-500 for the full 960h.",
         "size_gb": 6.3,
-    },
-    "voice": {
-        "url": "https://data.keithito.com/data/speech/LJSpeech-1.1.tar.bz2",
-        "folder": "voice",
-        "note": "LJSpeech 1.1 — 24h, one speaker, which is what a learnable voice needs.",
-        "size_gb": 2.6,
     },
     "text": {
         "url": "https://www.gutenberg.org/cache/epub/feeds/txt-files.tar.zip",

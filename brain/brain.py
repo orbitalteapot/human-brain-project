@@ -4,6 +4,11 @@ Wires the anatomical regions into one object-centric, predictive learner with re
 memory, episodic recall, and language in both directions. ``encode`` is the flow of
 information through the brain for a single perceptual moment.
 
+**There is no motor output of any kind.** No motor cortex, no vocal cortex, no larynx:
+the being sees and hears, and everything it emits it emits as text. That is a deliberate
+boundary, not an omission waiting to be filled — the only channels out are the words
+Broca's area writes and the questions the inquiry cortex asks.
+
 Two structural properties matter more than any individual module.
 
 Nothing is pooled before it reaches the workspace. Objects arrive as slots, speech as
@@ -38,7 +43,6 @@ from .regions import (
     PrefrontalCortex,
     Thalamus,
     VisualCortex,
-    VocalCortex,
 )
 
 # Regions the EMA target encoder mirrors: everything on the path to a workspace state.
@@ -53,7 +57,7 @@ TARGET_MODULES = (
 
 
 class Brain(nn.Module):
-    """Object-centric predictive learner with memory, language, and a voice."""
+    """Object-centric predictive learner with memory and language. Senses only, no motor."""
 
     def __init__(self, cfg: Config):
         super().__init__()
@@ -64,9 +68,8 @@ class Brain(nn.Module):
         self.auditory_cortex = AuditoryCortex(cfg)
         self.language_cortex = LanguageCortex(cfg)
 
-        # Expressive cortices: writing and speaking.
+        # The only expressive cortex there is: text. Nothing here drives a muscle.
         self.language_production = LanguageProductionCortex(cfg)
-        self.vocal_cortex = VocalCortex(cfg)
 
         # Relays and homeostatic core.
         self.thalamus = Thalamus(cfg)
@@ -97,20 +100,19 @@ class Brain(nn.Module):
         text_target: Optional[torch.Tensor] = None,
         narrative_state: Optional[torch.Tensor] = None,
         speak: bool = True,
-        vocalize: bool = True,
         **senses,
     ) -> Dict[str, torch.Tensor]:
         """One moment with **every region active at once**.
 
         ``encode`` deliberately stops at the workspace and its immediate readouts, so
-        the trainers can skip output cortices they are not scoring. That leaves five
-        regions dormant in any single call, which is fine for training and wrong for a
-        brain that is supposed to be running as a whole.
+        the trainers can skip the output cortex they are not scoring. That leaves
+        several regions dormant in any single call, which is fine for training and wrong
+        for a brain that is supposed to be running as a whole.
 
         ``think`` closes the loop: perception feeds the workspace, the workspace feeds
-        memory, memory drives prediction, narrative, policy, writing, speaking, and
-        asking — and what comes back out modulates the next perception. Every region is
-        co-active and the outputs of each are available to the others.
+        memory, memory drives prediction, narrative, policy, writing, and asking — and
+        what comes back out modulates the next perception. Every region is co-active and
+        the outputs of each are available to the others.
         """
         outputs = self.encode(narrative=narrative_state, **senses)
         memory, latent = outputs["memory"], outputs["memory_latent"]
@@ -140,16 +142,10 @@ class Brain(nn.Module):
         outputs["uncertain_slot"] = slot_index
 
         # Broca: what it would write, conditioned on the whole workspace rather than a
-        # single summary vector.
+        # single summary vector. This is the whole of its output side.
         if speak and text_target is not None:
             outputs["language_logits"] = self.language_production(
                 latent, text_target, context=workspace_tokens
-            )
-
-        # Vocal cortex: what it would sound like saying it.
-        if vocalize:
-            outputs["mel_prediction"] = self.vocal_cortex(
-                latent, text_target if text_target is not None else None
             )
         return outputs
 
@@ -170,7 +166,6 @@ class Brain(nn.Module):
             "hypothalamus": "drive_delta" in outputs,
             "inquiry": "question_prompt" in outputs,
             "language_production": "language_logits" in outputs,
-            "vocal_cortex": "mel_prediction" in outputs,
         }
 
     # ---------------------------------------------------------------- language
@@ -192,17 +187,13 @@ class Brain(nn.Module):
         temperature: float = 1.0,
         context: Optional[torch.Tensor] = None,
     ) -> torch.Tensor:
-        """Generate text from a cognitive state, optionally attending the workspace."""
+        """Write text from a cognitive state, optionally attending the workspace.
+
+        Named for the act, not the medium: what comes out is bytes, never audio.
+        """
         return self.language_production.generate(
             state, max_len=max_len, greedy=greedy, temperature=temperature, context=context
         )
-
-    @torch.no_grad()
-    def vocalize(
-        self, state: torch.Tensor, tokens: Optional[torch.Tensor] = None, frames: Optional[int] = None
-    ) -> torch.Tensor:
-        """Render speech as log-mel, ready for the vocoder. ``tokens=None`` is babble."""
-        return self.vocal_cortex(state, tokens, frames=frames)
 
     @torch.no_grad()
     def hear(self, waveform: torch.Tensor, lengths: Optional[torch.Tensor] = None) -> torch.Tensor:

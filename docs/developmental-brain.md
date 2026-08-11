@@ -1,8 +1,12 @@
-# 🧠 Human Brain Project — a mind that sees, hears, reads, writes, and speaks
+# 🧠 Human Brain Project — a mind that sees, hears, reads, and writes
 
-A from-scratch, self-supervised being with no body. It watches through a camera, listens
-through a microphone, reads what you give it, writes back, and speaks in a voice it
-learned itself — while you watch its brain work in a browser.
+A from-scratch, self-supervised being with **no body and no motor system of any kind**.
+It watches through a camera, listens through a microphone, reads what you give it, and
+answers in writing — while you watch its brain work in a browser.
+
+Vision and hearing in; text out. That boundary is the design, not a stage still to be
+built: speaking is motor output — the motor cortex is precisely what drives the larynx —
+so there is no vocal cortex, no larynx, and no text-to-speech anywhere in the repository.
 
 Every module is a neural network standing in for one **section of the brain**. Nothing
 inside `brain/regions/` is pretrained: no image classifier, no language model, no ASR.
@@ -40,12 +44,12 @@ checkpoint, or stop cleanly from there.
 | Talk to it mid-run | `python chat.py` — falls back to the CPU on its own so it does not fight training for VRAM |
 | See the schedule first | `python run_pipeline.py --days 14 --plan` |
 
-**~14 days** gets a brain that reads, writes, sees objects, and talks — using Whisper to
-hear and Piper to speak. Training its own ear and voice is **off by default** because it
-roughly doubles the time for authenticity rather than capability; add `--own-senses yes`
+**~14 days** gets a brain that reads, writes, sees objects, and holds a conversation —
+using Whisper to hear, and writing its side of it. Training its own ear is **off by
+default** because it buys authenticity rather than capability; add `--own-senses yes`
 if you want it.
 
-Smaller card? `--preset 16gb` gives a real 876M brain, roughly 2–3× slower. No GPU yet?
+Smaller card? `--preset 16gb` gives a real 741M brain, roughly 2–3× slower. No GPU yet?
 `--preset cpu` checks the plumbing runs and learns nothing.
 
 ---
@@ -81,9 +85,11 @@ whose name and shape still match.
 | [`train_reading.py`](train_reading.py) | reading, writing | Gutenberg | bits/byte well below 8.0 |
 | [`train_vision.py`](train_vision.py) | seeing, objects | your video | slots separate; retrieval above chance |
 | [`train_hearing.py`](train_hearing.py) | hearing | LibriSpeech | WER < 30% |
-| [`train_voice.py`](train_voice.py) | speaking | LJSpeech | a sample you can understand |
 
-**2. Live the lifecycle.** [`train.py`](train.py) loads all four and trains the workspace,
+There is no fourth trainer. A `train_voice.py` would be training a motor output, and the
+being has none.
+
+**2. Live the lifecycle.** [`train.py`](train.py) loads all three and trains the workspace,
 memory, and grounding jointly on a mixed corpus, over eighteen simulated years.
 
 Every weight is still trained from scratch by you. The sensory cortices simply develop
@@ -98,8 +104,7 @@ before the whole mind runs, which is roughly the order it happens in anyway.
 | [`VisualCortex`](brain/regions/visual_cortex.py) | Occipital / ventral stream | RGB → features → object "slots" |
 | [`AuditoryCortex`](brain/regions/auditory_cortex.py) | Temporal lobe | Waveform → **mel frame sequence** → CTC, prosody |
 | [`LanguageCortex`](brain/regions/language_cortex.py) | Wernicke | Comprehension, as a **token sequence** |
-| [`LanguageProductionCortex`](brain/regions/language_production.py) | Broca | Writes text, byte by byte, with a KV cache |
-| [`VocalCortex`](brain/regions/vocal_cortex.py) | Motor cortex (larynx) | Speaks: predicts the mel the ear perceives |
+| [`LanguageProductionCortex`](brain/regions/language_production.py) | Broca | Writes text, byte by byte, with a KV cache — the only output there is |
 | [`Thalamus`](brain/regions/thalamus.py) | Thalamus | Relays interoceptive input |
 | [`Brainstem`](brain/regions/brainstem.py) | Brainstem | Homeostasis: drives + developmental age |
 | [`PrefrontalCortex`](brain/regions/prefrontal_cortex.py) | Prefrontal cortex | **Token workspace** — binds words to things |
@@ -112,9 +117,16 @@ before the whole mind runs, which is roughly the order it happens in anyway.
 | [`InquiryCortex`](brain/regions/inquiry.py) | — | Turns uncertainty into a question |
 | [`NarrativeCortex`](brain/memory/narrative.py) | — | The slow timescale a plot lives on |
 
-There is no motor cortex. With no body there are no limbs to drive, and its role passes
-to the vocal cortex — anatomically the honest inheritance, since the motor cortex is what
-drives the larynx.
+**There is no motor cortex, and nothing inherits its role.** With no body there are no
+limbs to drive, and a vocal cortex would not have been a way around that — the motor
+cortex is exactly what drives the larynx, so speaking is motor output wearing a
+sensory-sounding name. Both are absent by design.
+
+What that leaves is genuinely asymmetric, and deliberately so: two senses in (sight and
+hearing), one channel out (text). `AuditoryCortex` stays because hearing is sensory;
+`LanguageProductionCortex` stays because bytes are expression with no muscle anywhere in
+the path. Nothing in `brain/` synthesizes audio, and `brain/periphery/` holds one
+peripheral — the borrowed ear.
 
 ---
 
@@ -138,8 +150,7 @@ flowchart LR
     AC -.->|CTC| HEARD[heard text]
     PFC --> HIP[Hippocampus]
     HIP --> EP
-    HIP --> LP[Broca → writes]
-    HIP --> VOC[Vocal cortex → speaks]
+    HIP --> LP[Broca → writes<br/>the only way out]
     HIP --> BG[Basal ganglia<br/>what to do next]
     HIP --> CB[Cerebellum<br/>predicts next]
     CB -.->|surprise| CUR[curiosity + event boundaries]
@@ -152,11 +163,11 @@ object* only if both are still present as separate tokens.
 ### Running as one brain
 
 `Brain.encode` stops at the workspace, which is right for a trainer scoring a subset of
-objectives and wrong for a brain meant to be running whole — it leaves five regions
-dormant. **`Brain.think` runs all fifteen at once**, and returns
+objectives and wrong for a brain meant to be running whole — it leaves several regions
+dormant. **`Brain.think` runs all fourteen at once**, and returns
 `active_regions()` so you can check.
 
-Four connections make it an integrated system rather than fifteen things in a row:
+Four connections make it an integrated system rather than fourteen things in a row:
 
 | Connection | Why it matters |
 |---|---|
@@ -174,10 +185,13 @@ missing: a mind whose parts can condition on each other.
 | Sim age | Stage | Diet | Switches on |
 |---|---|---|---|
 | 0–1y | perception | video 70 / speech 30 | Pixels, masked-mel, world model, slots |
-| 1–3y | babble | video 50 / speech 40 / voice 10 | Vocal cortex imitates; grounding and hearing fade in |
-| 3–6y | speaking | speech 40 / video 30 / voice 20 / text 10 | CTC full weight, turn-taking |
-| 6–12y | reading | text 50 / speech 25 / video 15 / voice 10 | Text corpus, read-aloud cycles |
+| 1–3y | words | video 50 / speech 50 | Grounding and hearing fade in |
+| 3–6y | conversation | speech 60 / video 30 / text 10 | CTC full weight, turn-taking, answered in writing |
+| 6–12y | reading | text 50 / speech 35 / video 15 | Text corpus, listening while it reads |
 | 12–18y | integration | balanced | Everything, longer context, dialogue |
+
+No stage has a share for a voice, because there is nothing to train on the way out. The
+share that would have gone there is spent on hearing instead.
 
 Age advances on **experience actually consumed**, not step count, so the curriculum fires
 at the same point regardless of batch size or GPU.
@@ -268,10 +282,10 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-Optional borrowed senses, so speech works before the brain's own does:
+Optional borrowed ear, so speech reaches it before its own ear works:
 
 ```bash
-pip install faster-whisper piper-tts
+pip install faster-whisper
 ```
 
 ---
@@ -285,9 +299,13 @@ is multi-speaker, buried under a score, and labelled by an ASR model that was gu
 | Capability | Corpus | Why this one |
 |---|---|---|
 | Hearing | **LibriSpeech** 960h | Clean and accurately labelled — the only kind CTC converges on |
-| Speaking | **LJSpeech** 24h | One speaker; an averaged voice resynthesizes as mud |
 | Reading | **Gutenberg** | Volume of clean prose |
 | Objects, grounding | **your video** | What film is genuinely good for: binding words to things |
+
+There is no single-speaker corpus in that table. LJSpeech was fetched to train a voice;
+with no voice to train, speech is fetched to be *heard* and LibriSpeech is the better
+corpus for that. (`brain/data/speech.py` still reads an LJSpeech directory if you happen
+to have one — it is perfectly good labelled speech to listen to.)
 
 ```bash
 python scripts/fetch_corpora.py --all --root corpora
@@ -300,7 +318,6 @@ Expected layout — `train.py` uses whichever subfolders exist:
 corpora/
 ├── video/     documentary.mp4 + documentary.transcript.jsonl
 ├── speech/    LibriSpeech tree, or a JSONL manifest
-├── voice/     LJSpeech: metadata.csv + wavs/
 └── text/      *.txt
 ```
 

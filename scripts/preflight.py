@@ -148,7 +148,7 @@ def check_corpora(report: Report, corpora: Path) -> None:
                    "Roughly 80 GiB and a few hours on the first run.")
         return
 
-    for name, needed in (("text", True), ("speech", False), ("voice", False)):
+    for name, needed in (("text", True), ("speech", False)):
         folder = corpora / name
         present = folder.is_dir() and any(folder.iterdir())
         if present:
@@ -157,7 +157,7 @@ def check_corpora(report: Report, corpora: Path) -> None:
             report.add(WARN, f"corpus: {name}", "missing — reading is on the critical path",
                        "The pipeline fetches it; or run scripts/fetch_corpora.py --text")
         else:
-            report.add(OK, f"corpus: {name}", "absent (only needed for its own ear/voice)")
+            report.add(OK, f"corpus: {name}", "absent (only needed for its own ear)")
 
     video = corpora / "video"
     files = list(video.rglob("*.mp4")) + list(video.rglob("*.mkv")) if video.is_dir() else []

@@ -76,7 +76,6 @@ class Config:
     auditory_layers: int = 7             # auditory cortex (hearing)
     text_encoder_layers: int = 6         # language cortex (comprehension)
     language_production_layers: int = 8  # Broca's area (text generation)
-    vocal_layers: int = 4                # vocal cortex (speech synthesis)
     narrative_layers: int = 2            # slow timescale over events
 
     # Global workspace token budget. The workspace attends over real structure —
@@ -122,7 +121,6 @@ class Config:
     speech_production_weight: float = 0.20
     text_language_weight: float = 1.0
     hearing_weight: float = 1.0
-    voice_weight: float = 1.0
     memory_reconstruction_weight: float = 0.10
     narrative_weight: float = 0.25
     mask_entropy_weight: float = 0.01
@@ -211,27 +209,27 @@ PRESETS = {
     "16gb": {
         "config": {"model_dim": 1152, "memory_dim": 1536, "sequence_length": 8},
         "batch_size": 2,
-        "note": "876M · ~10.6 GB · a real brain, roughly 2-3x slower than 32 GB",
+        "note": "741M · ~9.6 GB · a real brain, roughly 2-3x slower than 32 GB",
     },
     "24gb": {
         "config": {"model_dim": 1280, "memory_dim": 1792, "sequence_length": 8},
         "batch_size": 4,
-        "note": "1.07B · ~16 GB",
+        "note": "918M · ~15 GB",
     },
     "32gb": {
         "config": {"model_dim": 1536, "memory_dim": 2048, "sequence_length": 8},
         "batch_size": 6,
-        "note": "1.52B · ~25 GB · the shipped default",
+        "note": "1.32B · ~23 GB · the shipped default",
     },
     "cpu": {
         "config": {
             "model_dim": 256, "memory_dim": 384, "transformer_layers": 2,
             "frame_encoder_layers": 2, "temporal_encoder_layers": 1, "auditory_layers": 2,
-            "text_encoder_layers": 2, "language_production_layers": 2, "vocal_layers": 1,
+            "text_encoder_layers": 2, "language_production_layers": 2,
             "narrative_layers": 1, "sequence_length": 2, "param_dtype": "fp32",
         },
         "batch_size": 1,
-        "note": "24M · for checking the plumbing works, not for learning anything",
+        "note": "15M · for checking the plumbing works, not for learning anything",
     },
 }
 

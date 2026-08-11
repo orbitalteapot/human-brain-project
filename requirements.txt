@@ -17,10 +17,10 @@ uvicorn        # ASGI server
 pytest         # test suite (tests/) — fixtures are synthesized, no corpus needed
 httpx          # required by fastapi's TestClient
 
-# Optional peripherals. These are borrowed senses, not part of the brain: they let
-# speech in and out work from day one while the auditory and vocal cortices train.
+# Optional peripherals. A borrowed sense is not part of the brain: it lets speech *in*
+# work from day one while the auditory cortex trains. There is no borrowed voice,
+# because there is no voice — the being has no motor output at all and answers in text.
 # faster-whisper                 # borrowed ear, and transcript generation (transcribe.py)
-# piper-tts                      # borrowed voice
 # nvidia-cublas-cu12             # GPU transcription on a CUDA-13 torch (CTranslate2 needs CUDA-12 libs)
 # nvidia-cudnn-cu12==9.*         #   "  — transcribe.py auto-adds these to the loader path
 # torchao                        # alternative 8-bit optimizer backend

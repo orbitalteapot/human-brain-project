@@ -103,11 +103,13 @@
   </div>
 
   <div class="card">
-    <h2>Its voice</h2>
+    <h2>Its ear</h2>
     <div class="hint">heard</div><audio id="audioHeard" controls></audio>
     <div class="hint">reconstructed</div><audio id="audioRecon" controls></audio>
-    <div class="hint">its own speech</div><audio id="audioSpoken" controls></audio>
-    <div class="hint">This is how babble becoming words sounds rather than reads.</div>
+    <div class="hint">
+      What went in, and what the auditory cortex rebuilt from a masked copy of it. The
+      second one catching up to the first is what learning to hear sounds like.
+    </div>
   </div>
 
   <div class="card">
@@ -270,7 +272,6 @@ source.onmessage = e => {
   // Audio
   wav($('audioHeard'), f.audio?.heard);
   wav($('audioRecon'), f.audio?.reconstruction);
-  wav($('audioSpoken'), f.audio?.spoken);
 
   // Benchmarks and the regression alarm
   if (f.benchmarks) {

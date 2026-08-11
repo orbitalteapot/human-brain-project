@@ -26,7 +26,7 @@ def tiny() -> Config:
         model_dim=64, transformer_heads=4, memory_dim=96,
         transformer_layers=1, frame_encoder_layers=1, temporal_encoder_layers=1,
         auditory_layers=1, text_encoder_layers=1, language_production_layers=1,
-        vocal_layers=1, narrative_layers=1, video_frames=2, num_object_slots=3,
+        narrative_layers=1, video_frames=2, num_object_slots=3,
         workspace_audio_tokens=4, workspace_text_tokens=4, workspace_memory_tokens=2,
         text_tokens=32, param_dtype="fp32", sequence_length=3,
         negative_queue_size=64, warmup_steps=2, lifetime_experience_hours=1.0,
@@ -59,10 +59,21 @@ def test_every_corpus_trains(trainer, tiny, video_file, text_dir, speech_dir):
         SpeechCorpusDataset(speech_dir, tiny), batch_size=2,
         collate_fn=SpeechCorpusDataset.collate,
     )
-    for source, loader in (("media", media), ("text", text), ("speech", speech), ("voice", speech)):
+    for source, loader in (("media", media), ("text", text), ("speech", speech)):
         metrics = trainer.step(source, next(iter(loader)))
         assert metrics["source"] == source
         assert torch.isfinite(torch.tensor(metrics["loss"]))
+
+
+def test_there_is_no_training_step_for_speaking(trainer, speech_dir, tiny):
+    """The corpora are the three the being can learn from. Asking it to train a voice
+    must fail loudly rather than quietly finding some other handler."""
+    speech = DataLoader(
+        SpeechCorpusDataset(speech_dir, tiny), batch_size=2,
+        collate_fn=SpeechCorpusDataset.collate,
+    )
+    with pytest.raises(ValueError, match="no training step"):
+        trainer.step("voice", next(iter(speech)))
 
 
 def test_weights_actually_move(trainer, tiny, text_dir):
@@ -192,16 +203,16 @@ def session(tiny, tmp_path) -> InteractionSession:
     return InteractionSession(
         Brain(tiny), tiny, torch.device("cpu"),
         state=MindState(), episodic=EpisodicStore(tiny.model_dim, 64),
-        ear_backend="learned", voice_backend="learned",
+        ear_backend="learned",
         state_path=tmp_path / "mind.state",
     )
 
 
-def test_typing_gets_a_reply_and_a_voice(session):
+def test_typing_gets_a_written_reply_and_nothing_audible(session):
+    """The being answers in text. There is no path by which it can emit sound."""
     result = session.respond("hello, what do you see?")
     assert "reply" in result
-    assert "audio" in result and len(result["audio"]) > 0
-    assert result["sample_rate"] == session.cfg.sample_rate
+    assert "audio" not in result and "sample_rate" not in result
 
 
 def test_conversation_survives_a_shutdown(tiny, tmp_path):
@@ -212,16 +223,15 @@ def test_conversation_survives_a_shutdown(tiny, tmp_path):
     first = InteractionSession(
         model, tiny, torch.device("cpu"), state=MindState(),
         episodic=EpisodicStore(tiny.model_dim, 64),
-        ear_backend="learned", voice_backend="learned", state_path=path,
+        ear_backend="learned", state_path=path,
     )
-    first.configure(speak_replies=False)
     first.respond("the sky is grey today")
     first.save()
 
     revived = InteractionSession(
         model, tiny, torch.device("cpu"),
         state=MindState.load(path), episodic=EpisodicStore(tiny.model_dim, 64),
-        ear_backend="learned", voice_backend="learned", state_path=path,
+        ear_backend="learned", state_path=path,
     )
     assert len(revived.state.transcript) == 2
     assert revived.state.transcript[0].text == "the sky is grey today"
@@ -241,9 +251,11 @@ def test_camera_and_microphone_reach_the_brain(session):
 
 
 def test_settings_switch_the_backends(session):
-    settings = session.configure(speak_replies=False, sample_replies=False)
-    assert settings["speak_replies"] is False
-    assert "audio" not in session.respond("quiet please")
+    settings = session.configure(sample_replies=False, reply_max_bytes=40)
+    assert settings["sample_replies"] is False
+    assert settings["reply_max_bytes"] == 40
+    # There is no output backend to switch: the only peripheral is the ear.
+    assert "voice_backend" not in settings and "speak_replies" not in settings
 
 
 def test_memory_is_searchable_in_its_own_words(session):

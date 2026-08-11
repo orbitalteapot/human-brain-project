@@ -27,7 +27,7 @@ def cfg() -> Config:
         model_dim=64, transformer_heads=4, memory_dim=96,
         transformer_layers=1, frame_encoder_layers=1, temporal_encoder_layers=1,
         auditory_layers=1, text_encoder_layers=1, language_production_layers=2,
-        vocal_layers=1, narrative_layers=1, video_frames=2, num_object_slots=3,
+        narrative_layers=1, video_frames=2, num_object_slots=3,
         workspace_audio_tokens=4, workspace_text_tokens=4, workspace_memory_tokens=2,
         text_tokens=32, param_dtype="fp32",
     )
@@ -53,7 +53,7 @@ def senses(cfg: Config, batch: int = 2) -> dict:
 
 # ------------------------------------------------------- everything at once
 def test_every_region_is_active_in_one_pass(brain, cfg):
-    """``encode`` leaves five regions dormant, which is right for a trainer scoring a
+    """``encode`` leaves several regions dormant, which is right for a trainer scoring a
     subset and wrong for a brain that is meant to be running as a whole."""
     inputs = senses(cfg)
     with torch.no_grad():
@@ -62,7 +62,10 @@ def test_every_region_is_active_in_one_pass(brain, cfg):
     active = brain.active_regions(outputs)
     dormant = [name for name, running in active.items() if not running]
     assert not dormant, f"dormant regions: {dormant}"
-    assert len(active) == 15
+    # Fourteen: every region there is. The fifteenth was the vocal cortex, and it is
+    # gone — this being has no motor output of any kind.
+    assert len(active) == 14
+    assert "vocal_cortex" not in active
 
 
 def test_think_produces_every_modality_of_output(brain, cfg):
@@ -72,16 +75,26 @@ def test_think_produces_every_modality_of_output(brain, cfg):
 
     for key in ("workspace_tokens", "memory", "predicted_next", "surprise",
                 "word_object_alignment", "policy", "question_prompt", "question_worth",
-                "language_logits", "mel_prediction", "affect", "prosody"):
+                "language_logits", "affect", "prosody"):
         assert key in outputs, f"missing {key}"
 
 
+def test_nothing_it_produces_is_audible(brain, cfg):
+    """Text is the only channel out. Mel appears in the outputs as something *heard* —
+    the ear's input and the auditory cortex's reconstruction of it — never as something
+    the brain synthesized to say."""
+    inputs = senses(cfg)
+    with torch.no_grad():
+        outputs = brain.think(text_target=inputs["text"], **inputs)
+    assert "mel_prediction" not in outputs
+    assert "mel" in outputs, "what it hears must still be there"
+
+
 def test_encode_stays_cheap_for_the_trainers(brain, cfg):
-    """The split is deliberate: training must be able to skip output cortices."""
+    """The split is deliberate: training must be able to skip the output cortex."""
     with torch.no_grad():
         outputs = brain.encode(**senses(cfg))
     assert "language_logits" not in outputs
-    assert "mel_prediction" not in outputs
 
 
 # --------------------------------------------------------------- top-down
@@ -190,7 +203,7 @@ def test_speaking_can_attend_the_workspace(brain, cfg):
 def test_merge_assembles_one_brain_from_module_checkpoints(cfg, tmp_path):
     """Without this the modular stage is disconnected from the joint stage."""
     modules = {}
-    for name in ("reading", "vision", "hearing", "voice"):
+    for name in ("reading", "vision", "hearing"):
         model = Brain(cfg)
         path = tmp_path / f"{name}.pt"
         torch.save({"config": dataclasses.asdict(cfg), "model": model.state_dict()}, path)
@@ -221,8 +234,8 @@ def test_merge_assembles_one_brain_from_module_checkpoints(cfg, tmp_path):
         modules["reading"][1].state_dict()["language_production.embedding.weight"],
     )
     assert torch.allclose(
-        merged["vocal_cortex.to_mel.weight"],
-        modules["voice"][1].state_dict()["vocal_cortex.to_mel.weight"],
+        merged["auditory_cortex.ctc_head.weight"],
+        modules["hearing"][1].state_dict()["auditory_cortex.ctc_head.weight"],
     )
 
 
@@ -239,7 +252,7 @@ def test_merge_refuses_mismatched_scales(cfg, tmp_path):
     result = subprocess.run(
         [sys.executable, str(Path(__file__).parent.parent / "scripts" / "merge_brains.py"),
          "--vision", str(tmp_path / "vision.pt"), "--reading", str(tmp_path / "reading.pt"),
-         "--hearing", str(tmp_path / "absent.pt"), "--voice", str(tmp_path / "absent.pt"),
+         "--hearing", str(tmp_path / "absent.pt"),
          "--out", str(tmp_path / "brain.pt")],
         capture_output=True, text=True,
     )

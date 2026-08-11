@@ -1,8 +1,11 @@
 """Turning training state into something watchable.
 
-Packs metrics, reconstructions, slot masks, and audio into a dashboard frame. Everything
-here is best-effort and cheap: the dashboard exists so a long run can be watched, and it
-must never become a reason the run is slower or a source of crashes in it.
+Packs metrics, reconstructions, slot masks, and audio into a dashboard frame. The audio
+is always *incoming* audio — what the ear took in and what the auditory cortex rebuilt
+from a masked copy of it. The being produces no sound of its own.
+
+Everything here is best-effort and cheap: the dashboard exists so a long run can be
+watched, and it must never become a reason the run is slower or a source of crashes.
 """
 
 from __future__ import annotations
@@ -47,7 +50,7 @@ def slot_overlay(masks: torch.Tensor, image_size: int, patches_per_side: int) ->
 
 def encode_audio(waveform: torch.Tensor, sample_rate: int) -> Optional[str]:
     """Base64 WAV, or None if there is nothing to hear."""
-    from ..periphery.voice import to_wav_bytes
+    from ..audio import to_wav_bytes
 
     if waveform is None or waveform.numel() == 0:
         return None
@@ -84,7 +87,6 @@ class TrainingPublisher:
         outputs: Optional[Dict[str, torch.Tensor]] = None,
         video: Optional[torch.Tensor] = None,
         vocoder=None,
-        model=None,
         extra: Optional[Dict[str, Any]] = None,
     ) -> None:
         self.calls += 1
@@ -104,7 +106,7 @@ class TrainingPublisher:
             except Exception:
                 pass  # never let the dashboard break a run
             try:
-                frame["audio"] = self._audio(outputs, vocoder, model)
+                frame["audio"] = self._audio(outputs, vocoder)
             except Exception:
                 pass
 
@@ -122,7 +124,12 @@ class TrainingPublisher:
             )
         return vision
 
-    def _audio(self, outputs, vocoder, model) -> Dict[str, Any]:
+    def _audio(self, outputs, vocoder) -> Dict[str, Any]:
+        """Both panels are the ear: what came in, and what the cortex rebuilt of it.
+
+        Nothing here is the being talking — there is no voice to record. Griffin-Lim is
+        used only to make a spectrogram audible, so hearing can be judged by ear.
+        """
         if vocoder is None or "mel" not in outputs:
             return {}
         audio: Dict[str, Any] = {}
@@ -134,10 +141,5 @@ class TrainingPublisher:
             rebuilt = outputs["mel_reconstruction"][:1].float()
             audio["reconstruction"] = encode_audio(
                 vocoder(rebuilt, length=vocoder.samples_for(rebuilt.shape[1])), self.cfg.sample_rate
-            )
-        if model is not None and "memory_latent" in outputs:
-            spoken = model.vocalize(outputs["memory_latent"][:1], None, frames=mel.shape[1])
-            audio["spoken"] = encode_audio(
-                vocoder(spoken.float(), length=length), self.cfg.sample_rate
             )
         return audio

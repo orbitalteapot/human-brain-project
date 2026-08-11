@@ -1,8 +1,13 @@
 """One module per section of the brain.
 
-``MotorCortex`` is gone: with no body there are no limbs to drive. Its role passes to
-``VocalCortex``, which is the anatomically honest inheritance — the motor cortex is what
-drives the larynx — and keeps speaking symmetric with hearing.
+**There is no motor region here, and nothing inherits the motor cortex's role.** With no
+body there are no limbs to drive, and a vocal cortex would be no different in kind — the
+motor cortex is precisely what drives the larynx, so speaking is motor output wearing a
+sensory-sounding name. Both are absent by design.
+
+What remains is a being that sees and hears, and answers in text. ``AuditoryCortex`` is
+the ear and stays; ``LanguageProductionCortex`` is Broca's area and writes bytes, which
+is expression without a muscle anywhere in the path.
 """
 
 from .amygdala import Amygdala
@@ -19,7 +24,6 @@ from .language_production import LanguageProductionCortex
 from .prefrontal_cortex import PerceiverPool, PrefrontalCortex
 from .thalamus import Thalamus
 from .visual_cortex import SlotAttention, VisualCortex, sincos_2d_position
-from .vocal_cortex import VocalCortex
 
 __all__ = [
     "ACTIONS",
@@ -41,6 +45,5 @@ __all__ = [
     "SlotAttention",
     "Thalamus",
     "VisualCortex",
-    "VocalCortex",
     "sincos_2d_position",
 ]

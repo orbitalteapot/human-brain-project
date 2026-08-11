@@ -9,8 +9,9 @@ tensors, and the world model is trained against an EMA copy of the encoder rathe
 against itself.
 
 The trainer dispatches on corpus. Video teaches seeing, objects, and grounding; speech
-teaches hearing; text teaches reading and writing; single-speaker audio teaches the
-voice. Which of them arrives, and in what proportion, is the curriculum's business.
+teaches hearing; text teaches reading and writing. Which of them arrives, and in what
+proportion, is the curriculum's business. Nothing here trains an output that is not
+text: the being has no motor system to supervise.
 """
 
 from __future__ import annotations
@@ -67,7 +68,7 @@ def experience_seconds(source: str, batch: Dict[str, object], cfg: Config) -> fl
     if explicit is not None:
         return float(explicit.sum())
 
-    if source in {"speech", "voice"}:
+    if source == "speech":
         lengths = batch.get("audio_length")
         if lengths is not None:
             return float(lengths.sum()) / max(cfg.sample_rate, 1)
@@ -258,7 +259,6 @@ class LifespanTrainer:
             "media": self.media_step,
             "text": self.text_step,
             "speech": self.speech_step,
-            "voice": self.voice_step,
         }.get(source)
         if handler is None:
             raise ValueError(f"no training step for corpus {source!r}")
@@ -695,36 +695,6 @@ class LifespanTrainer:
             "loss": float(loss.detach()),
             "ctc": float(hearing.detach()),
             "audio_recon": float(reconstruction.detach()),
-            "grad_norm": grad_norm,
-        }
-
-    # ---------------------------------------------------------- voice (speaking)
-    def voice_step(self, batch: Dict[str, object]) -> Dict[str, float]:
-        """Predict the mel of an utterance from its text — the inverse of the ear."""
-        audio = batch["audio"].to(self.device, non_blocking=True)
-        text = batch["text"].to(self.device, non_blocking=True)
-        babble = self.curriculum.gate("voice") < 1.0
-
-        with self._autocast():
-            with torch.no_grad():
-                target = self.model.auditory_cortex.front_end(audio).to(self.cfg.torch_dtype)
-            encoded = self.model.auditory_cortex(
-                audio.to(self.cfg.torch_dtype), mask_input=False
-            )
-            state = encoded["latent"]
-
-            # Early in life the voice imitates what it hears with no text to go on.
-            # That is what babbling is, and it is the honest sound of an untrained voice.
-            predicted = self.model.vocal_cortex(
-                state, None if babble else text, frames=target.shape[1]
-            )
-            loss = self.cfg.voice_weight * F.smooth_l1_loss(predicted, target)
-
-        grad_norm = self._optimize(loss)
-        return {
-            "loss": float(loss.detach()),
-            "mel": float(loss.detach()) / max(self.cfg.voice_weight, 1e-8),
-            "babble": float(babble),
             "grad_norm": grad_norm,
         }
 

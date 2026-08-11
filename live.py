@@ -1,16 +1,16 @@
 """Entry point: talk to it.
 
-Serves the interface at http://127.0.0.1:8080 — camera, microphone, speaker, and a
-conversation. Typing and speaking both reach the brain, share one hippocampal trace, and
-that trace is checkpointed separately from the weights, so closing this and reopening it
-tomorrow resumes the conversation rather than starting a new one.
+Serves the interface at http://127.0.0.1:8080 — camera, microphone, and a conversation.
+Typing and talking both reach the brain, share one hippocampal trace, and that trace is
+checkpointed separately from the weights, so closing this and reopening it tomorrow
+resumes the conversation rather than starting a new one.
 
     python live.py
     python live.py --autonomous --library ~/documents
-    python live.py --ear learned --voice learned      # its own senses only
+    python live.py --ear learned                      # its own ear only
 
-Replaces embody.py. There is no body to drive any more; what is left is a mind you can
-speak with.
+Replaces embody.py. There is no body to drive and no voice to drive it with; what is
+left is a mind that watches, listens, and writes back.
 """
 
 from __future__ import annotations
@@ -34,14 +34,13 @@ from brain.runlock import choose_device, explain
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Live interface: see, hear, read, speak.")
+    parser = argparse.ArgumentParser(description="Live interface: see, hear, read, write.")
     parser.add_argument("--checkpoint", type=Path, default=Path("checkpoints/brain.pt"))
     parser.add_argument(
         "--state", type=Path, default=Path("checkpoints/mind.state"),
         help="conversation and memory, saved separately from the weights",
     )
     parser.add_argument("--ear", default="whisper", choices=["whisper", "learned"])
-    parser.add_argument("--voice", default="learned", choices=["piper", "learned"])
     parser.add_argument("--library", type=Path, default=None,
                         help="read-only folder it may read from when left alone")
     parser.add_argument("--autonomous", action="store_true",
@@ -88,7 +87,7 @@ def main() -> None:
 
     session = InteractionSession(
         model, cfg, device, state=state, episodic=episodic,
-        ear_backend=args.ear, voice_backend=args.voice, state_path=args.state,
+        ear_backend=args.ear, state_path=args.state,
     )
 
     if args.autonomous:

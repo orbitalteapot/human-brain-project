@@ -1,12 +1,13 @@
 """InteractionSession: the being, live.
 
-Holds one conversation. Camera frames and microphone audio come in, text and speech go
-out, and the hippocampal trace carries across the whole exchange — including across a
+Holds one conversation. Camera frames and microphone audio come in, **text goes out**,
+and the hippocampal trace carries across the whole exchange — including across a
 restart, because MindState is checkpointed separately from the weights.
 
-Typing and speaking are the same path once the words exist. What differs is only how
-they get there: the keyboard hands over bytes directly, while the microphone goes
-through the ear, whichever backend is currently driving.
+The channels are asymmetric on purpose. You may type at it or speak to it, and both
+arrive the same way once the words exist: the keyboard hands over bytes directly, while
+the microphone goes through the ear, whichever backend is currently driving. It answers
+in writing either way, because it has no voice and nothing else to act with.
 """
 
 from __future__ import annotations
@@ -23,7 +24,6 @@ from ..config import Config
 from ..data.tokenizer import ByteTokenizer
 from ..memory import EntityStore, EpisodicStore, EventSegmenter, MindState
 from ..periphery.ear import build_ear
-from ..periphery.voice import build_voice
 
 
 class InteractionSession:
@@ -37,7 +37,6 @@ class InteractionSession:
         state: Optional[MindState] = None,
         episodic: Optional[EpisodicStore] = None,
         ear_backend: str = "whisper",
-        voice_backend: str = "learned",
         state_path: Optional[Path] = None,
     ):
         self.model = model.eval()
@@ -57,12 +56,9 @@ class InteractionSession:
 
         self.ear = build_ear(ear_backend, model=model, cfg=cfg, device=device)
         self.learned_ear = build_ear("learned", model=model, cfg=cfg, device=device)
-        self.voice = build_voice(voice_backend, model=model, cfg=cfg, device=device)
 
         self.settings: Dict[str, object] = {
             "ear_backend": ear_backend,
-            "voice_backend": voice_backend,
-            "speak_replies": True,
             "reply_max_bytes": 120,
             "sample_replies": True,
         }
@@ -165,7 +161,7 @@ class InteractionSession:
 
     @torch.no_grad()
     def respond(self, heard: str, speaker: str = "you") -> Dict[str, object]:
-        """Take a turn: perceive what was said, then answer in text and voice."""
+        """Take a turn: perceive what was said, then answer — in writing, always."""
         now = time.time()
         if heard.strip():
             self.state.remember_turn(speaker, heard, now, self.state.age_years)
@@ -188,11 +184,6 @@ class InteractionSession:
             "turn_logit": float(outputs["turn_logit"][0]),
             "affect": outputs["affect"][0].float().cpu().tolist(),
         }
-        if self.settings["speak_replies"] and reply:
-            waveform = self.voice.say(reply, outputs["memory_latent"])
-            result["audio"] = waveform
-            result["sample_rate"] = self.voice.sample_rate
-            result["voice_backend"] = self.voice.name
         return result
 
     def _identities(self) -> Optional[torch.Tensor]:
@@ -284,10 +275,6 @@ class InteractionSession:
             self.ear = build_ear(
                 str(changes["ear_backend"]), model=self.model, cfg=self.cfg, device=self.device
             )
-        if "voice_backend" in changes:
-            self.voice = build_voice(
-                str(changes["voice_backend"]), model=self.model, cfg=self.cfg, device=self.device
-            )
         return dict(self.settings)
 
     # ------------------------------------------------------------- persistence
@@ -311,5 +298,4 @@ class InteractionSession:
             "events": self.segmenter.boundaries,
             "settings": dict(self.settings),
             "ear": self.ear.name,
-            "voice": self.voice.name,
         }
