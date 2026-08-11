@@ -1,20 +1,27 @@
-"""The cochlea: waveform <-> log-mel, and a vocoder to speak it back.
+"""The cochlea: waveform -> log-mel, and a way to render that log-mel back to sound.
 
-This is the one place the audio representation is defined, so the ear the brain
-hears through and the voice it speaks with are the same spectrogram. Training and
-the live interface both import from here.
+This is the one place the audio representation is defined, so everything that hears —
+the auditory cortex in training, the ear in the live interface — works on the same
+spectrogram.
 
 Nothing here is learned. A mel filterbank is fixed frequency transduction — the
 biological cochlea does the same job with a basilar membrane — and Griffin-Lim is
 a deterministic phase-reconstruction algorithm, not a trained vocoder. The learned
-part starts downstream, in the auditory and vocal cortices.
+part starts downstream, in the auditory cortex.
+
+Griffin-Lim exists here for *listening back*, not for speaking. The being has no voice;
+what it renders to audio is what its ear took in and what its auditory cortex rebuilt
+from a masked version of it, so a human can hear how well it is hearing.
 """
 
 from __future__ import annotations
 
+import io
 import math
+import wave
 from typing import Optional
 
+import numpy as np
 import torch
 import torch.nn as nn
 
@@ -101,13 +108,26 @@ class AudioFrontEnd(nn.Module):
         return ((log_mel - MEL_MEAN) / MEL_STD).transpose(1, 2)
 
 
+def to_wav_bytes(waveform: np.ndarray, sample_rate: int) -> bytes:
+    """PCM-16 WAV, which is what the browser plays back."""
+    clipped = np.clip(waveform, -1.0, 1.0)
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as handle:
+        handle.setnchannels(1)
+        handle.setsampwidth(2)
+        handle.setframerate(sample_rate)
+        handle.writeframes((clipped * 32767.0).astype(np.int16).tobytes())
+    return buffer.getvalue()
+
+
 class GriffinLim(nn.Module):
     """Normalized log-mel -> waveform, by iterative phase reconstruction.
 
-    The brain predicts spectrogram magnitude; phase is not represented anywhere in
-    it, exactly as the auditory system does not represent absolute phase. Griffin-Lim
-    recovers a plausible phase from magnitude alone. It sounds characteristically
-    robotic — that is inherent to the method, not a sign the voice is undertrained.
+    The auditory cortex represents spectrogram magnitude; phase is not represented
+    anywhere in the brain, exactly as the auditory system does not represent absolute
+    phase. Griffin-Lim recovers a plausible phase from magnitude alone so that what was
+    heard — and what the cortex reconstructed of it — can be played back and judged by
+    ear. It sounds characteristically robotic; that is inherent to the method.
     """
 
     def __init__(self, cfg, n_iter: int = 60, momentum: float = 0.99):

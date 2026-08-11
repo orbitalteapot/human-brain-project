@@ -76,7 +76,6 @@ class Config:
     auditory_layers: int = 7             # auditory cortex (hearing)
     text_encoder_layers: int = 6         # language cortex (comprehension)
     language_production_layers: int = 8  # Broca's area (text generation)
-    vocal_layers: int = 4                # vocal cortex (speech synthesis)
     narrative_layers: int = 2            # slow timescale over events
 
     # Global workspace token budget. The workspace attends over real structure —
@@ -122,13 +121,16 @@ class Config:
     speech_production_weight: float = 0.20
     text_language_weight: float = 1.0
     hearing_weight: float = 1.0
-    voice_weight: float = 1.0
     memory_reconstruction_weight: float = 0.10
     narrative_weight: float = 0.25
     mask_entropy_weight: float = 0.01
     slot_usage_weight: float = 0.005
     prosody_weight: float = 0.05
-    turn_taking_weight: float = 0.05
+    # Intrinsically motivated action selection, and knowing what is worth asking about.
+    # Both are small: they shape where attention goes, and should not be competing with
+    # the objectives that build the representation attention is spent on.
+    policy_weight: float = 0.05
+    inquiry_weight: float = 0.05
 
     # Slot dynamics predicts this many windows ahead. One step is nearly the identity
     # once slot identity is carried across frames, so the objective needs a horizon.
@@ -187,14 +189,20 @@ class Config:
     def patch_pixels(self) -> int:
         return 3 * self.patch_size * self.patch_size
 
+    # Interoceptive tokens: one per group in InteroceptiveEncoder.GROUPS. Named here
+    # rather than imported to keep brain.config free of a dependency on brain.selfhood,
+    # which imports torch modules; asserted equal by a test so the two cannot drift.
+    workspace_self_tokens: int = 5
+
     @property
     def workspace_tokens(self) -> int:
-        """Slots + audio + text + retrieved memory + sensor + brainstem + CLS."""
+        """Slots + audio + text + retrieved memory + self + sensor + brainstem + CLS."""
         return (
             self.num_object_slots
             + self.workspace_audio_tokens
             + self.workspace_text_tokens
             + self.workspace_memory_tokens
+            + self.workspace_self_tokens
             + 3
         )
 
@@ -203,35 +211,54 @@ class Config:
         return self.lifetime_experience_hours * 3600.0
 
 
-# Scales that fit a given card, with the batch and sequence length each needs. Sizes are
-# computed from ~7.2 bytes/parameter of training state (bf16 weights and gradients,
-# 8-bit Adam moments, a bf16 EMA target) plus measured activation cost, leaving ~1 GB
-# for the CUDA context and fragmentation.
+# Scales that fill a given card, with the batch and sequence length each needs.
+#
+# Training state costs ~7.2 bytes/parameter (bf16 weights and gradients, 8-bit Adam
+# moments, a bf16 EMA target); the rest of the card is activations, which scale with
+# batch x sequence_length. Removing the vocal cortex freed 13.8% of the brain, and
+# these spend it — mostly on sequence length rather than width, because under
+# truncated BPTT that is what hearing, reading and dialogue actually depend on, and it
+# is the one axis a wider model cannot substitute for.
+#
+# About 10% of each card is deliberately left alone. That is not waste: the CUDA
+# context, allocator fragmentation, and any NVDEC decode workers live there, and a run
+# that dies of OOM on hour nine of a fortnight costs far more than the memory it was
+# reaching for.
+#
+# These are conservative defaults computed from the arithmetic above, not measured on
+# your card. To actually fill your GPU, measure it:
+#
+#     python scripts/vram_probe.py --write
+#
+# which runs real training steps across widths, batches and sequence lengths, picks
+# the configuration that uses the most of the card without exceeding the budget, and
+# writes a config sidecar the trainers pick up. A preset is a starting point; the
+# probe is the answer.
 PRESETS = {
     "16gb": {
-        "config": {"model_dim": 1152, "memory_dim": 1536, "sequence_length": 8},
-        "batch_size": 2,
-        "note": "876M · ~10.6 GB · a real brain, roughly 2-3x slower than 32 GB",
+        "config": {"model_dim": 1152, "memory_dim": 1536, "sequence_length": 12},
+        "batch_size": 3,
+        "note": "748M · ~13.5 GB of 16 · 36 windows/step (was 16)",
     },
     "24gb": {
-        "config": {"model_dim": 1280, "memory_dim": 1792, "sequence_length": 8},
+        "config": {"model_dim": 1408, "memory_dim": 1920, "sequence_length": 12},
         "batch_size": 4,
-        "note": "1.07B · ~16 GB",
+        "note": "1.12B · ~21 GB of 24 · 48 windows/step",
     },
     "32gb": {
-        "config": {"model_dim": 1536, "memory_dim": 2048, "sequence_length": 8},
+        "config": {"model_dim": 1536, "memory_dim": 2048, "sequence_length": 16},
         "batch_size": 6,
-        "note": "1.52B · ~25 GB · the shipped default",
+        "note": "1.33B · ~29 GB of 32 · 96 windows/step (was 48) · the shipped default",
     },
     "cpu": {
         "config": {
             "model_dim": 256, "memory_dim": 384, "transformer_layers": 2,
             "frame_encoder_layers": 2, "temporal_encoder_layers": 1, "auditory_layers": 2,
-            "text_encoder_layers": 2, "language_production_layers": 2, "vocal_layers": 1,
+            "text_encoder_layers": 2, "language_production_layers": 2,
             "narrative_layers": 1, "sequence_length": 2, "param_dtype": "fp32",
         },
         "batch_size": 1,
-        "note": "24M · for checking the plumbing works, not for learning anything",
+        "note": "15M · for checking the plumbing works, not for learning anything",
     },
 }
 

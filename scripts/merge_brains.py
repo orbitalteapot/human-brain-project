@@ -2,10 +2,10 @@
 
 The module trainers each produce a checkpoint containing a *whole* brain, but only some
 regions in it were actually trained — the rest stayed at initialization. This walks the
-four in a fixed order and takes, from each, only the regions it was responsible for.
+three in a fixed order and takes, from each, only the regions it was responsible for.
 
 Without this step the modular stage is disconnected from the joint stage: `train.py`
-would load one checkpoint and silently discard the other three.
+would load one checkpoint and silently discard the other two.
 
     python scripts/merge_brains.py --out checkpoints/brain.pt
     python scripts/merge_brains.py --reading checkpoints/reading.pt --vision checkpoints/vision.pt
@@ -26,15 +26,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from brain import Brain, Config  # noqa: E402
 from brain.config import read_config_sidecar, write_config_sidecar  # noqa: E402
 
-# Which regions each module trainer is the authority on. Order matters where they
-# overlap: hearing owns the auditory cortex outright, and voice — which also touches it
-# while learning to imitate — must not overwrite that.
+# Which regions each module trainer is the authority on. Hearing owns the auditory
+# cortex outright; nothing else may write to it.
 OWNERSHIP = [
     ("vision", ("visual_cortex", "prefrontal_cortex", "hippocampus", "cerebellum",
                 "association", "thalamus", "brainstem")),
     ("reading", ("language_cortex", "language_production")),
     ("hearing", ("auditory_cortex",)),
-    ("voice", ("vocal_cortex",)),
 ]
 
 
@@ -99,8 +97,8 @@ def main() -> None:
     missing = [name for name, _ in sources if not Path(getattr(args, name)).exists()]
     if missing:
         print(f"\n  Not found (left at initialization): {', '.join(missing)}")
-        if "hearing" in missing or "voice" in missing:
-            print("  Whisper and Piper cover those until their trainers finish.")
+        if "hearing" in missing:
+            print("  Whisper covers hearing until its own ear finishes training.")
 
     brain.load_state_dict(target)
     args.out.parent.mkdir(parents=True, exist_ok=True)

@@ -28,14 +28,8 @@ class Cerebellum(nn.Module):
         dim = cfg.model_dim
         self.horizon = cfg.slot_prediction_horizon
 
-        self.action_embedding = nn.Embedding(cfg.action_dim, 64)
         self.passive_world_model = nn.Sequential(
             nn.Linear(cfg.memory_dim, cfg.memory_dim),
-            nn.GELU(),
-            nn.Linear(cfg.memory_dim, dim),
-        )
-        self.action_conditioned_world_model = nn.Sequential(
-            nn.Linear(cfg.memory_dim + 64, cfg.memory_dim),
             nn.GELU(),
             nn.Linear(cfg.memory_dim, dim),
         )
@@ -48,14 +42,6 @@ class Cerebellum(nn.Module):
 
     def predict_next_passive(self, memory: torch.Tensor) -> torch.Tensor:
         return self.passive_world_model(memory)
-
-    def predict_next_interactive(
-        self, memory: torch.Tensor, action: torch.Tensor
-    ) -> torch.Tensor:
-        action_latent = self.action_embedding(action)
-        return self.action_conditioned_world_model(
-            torch.cat([memory, action_latent], dim=-1)
-        )
 
     def predict_slots(self, slots: torch.Tensor, steps: int = 1) -> torch.Tensor:
         """Predict slot state ``steps`` windows ahead (1-indexed)."""

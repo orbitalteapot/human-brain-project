@@ -11,7 +11,7 @@ Three heads read that sequence:
 * a **masked-mel** reconstruction head, which is how acoustic structure is learned in
   the first place (self-supervised, no transcript required);
 * a **CTC** head over the byte vocabulary, which is how speech becomes words;
-* a **prosody** head predicting pitch and energy contours, which is what the amygdala
+* prosody is measured directly from the mel by ``brain/selfhood/affect.py``, which is what the affect system
   appraises and what a transcript throws away.
 """
 
@@ -67,7 +67,6 @@ class AuditoryCortex(nn.Module):
         # subsampling collapsed keeps the head aligned with the input resolution.
         self.reconstruct = nn.Linear(dim, cfg.mel_bins * self.SUBSAMPLE)
         self.ctc_head = nn.Linear(dim, ByteTokenizer.VOCAB_SIZE)
-        self.prosody_head = nn.Linear(dim, 2)  # log-pitch proxy, energy
 
         self.top_down = TopDownModulation(dim)
         self.pooled_query = nn.Parameter(torch.randn(1, 1, dim) * 0.02)
@@ -139,5 +138,3 @@ class AuditoryCortex(nn.Module):
         """Byte log-probabilities per encoded frame, for CTC."""
         return self.ctc_head(frames).float().log_softmax(dim=-1)
 
-    def prosody(self, frames: torch.Tensor) -> torch.Tensor:
-        return self.prosody_head(frames)

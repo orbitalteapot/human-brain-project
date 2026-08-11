@@ -26,7 +26,7 @@ def tiny() -> Config:
         model_dim=64, transformer_heads=4, memory_dim=96,
         transformer_layers=1, frame_encoder_layers=1, temporal_encoder_layers=1,
         auditory_layers=1, text_encoder_layers=1, language_production_layers=1,
-        vocal_layers=1, narrative_layers=1, video_frames=2, num_object_slots=3,
+        narrative_layers=1, video_frames=2, num_object_slots=3,
         workspace_audio_tokens=4, workspace_text_tokens=4, workspace_memory_tokens=2,
         text_tokens=32, param_dtype="fp32", sequence_length=3,
         negative_queue_size=64, warmup_steps=2, lifetime_experience_hours=1.0,
@@ -59,10 +59,21 @@ def test_every_corpus_trains(trainer, tiny, video_file, text_dir, speech_dir):
         SpeechCorpusDataset(speech_dir, tiny), batch_size=2,
         collate_fn=SpeechCorpusDataset.collate,
     )
-    for source, loader in (("media", media), ("text", text), ("speech", speech), ("voice", speech)):
+    for source, loader in (("media", media), ("text", text), ("speech", speech)):
         metrics = trainer.step(source, next(iter(loader)))
         assert metrics["source"] == source
         assert torch.isfinite(torch.tensor(metrics["loss"]))
+
+
+def test_there_is_no_training_step_for_speaking(trainer, speech_dir, tiny):
+    """The corpora are the three the being can learn from. Asking it to train a voice
+    must fail loudly rather than quietly finding some other handler."""
+    speech = DataLoader(
+        SpeechCorpusDataset(speech_dir, tiny), batch_size=2,
+        collate_fn=SpeechCorpusDataset.collate,
+    )
+    with pytest.raises(ValueError, match="no training step"):
+        trainer.step("voice", next(iter(speech)))
 
 
 def test_weights_actually_move(trainer, tiny, text_dir):
@@ -101,7 +112,14 @@ def test_memory_is_carried_through_the_sequence(trainer, tiny, video_file):
         "gradient must reach the recurrence, or it can learn nothing across time"
 
 
-def test_age_advances_only_on_lived_experience(trainer, tiny, video_file, text_dir):
+def test_age_advances_on_every_kind_of_experience(trainer, tiny, video_file, text_dir):
+    """Reading and listening are experience too.
+
+    Only ``media_step`` used to report to the curriculum. Since film is 15-25% of the
+    diet from the reading stage onward, that aged the being several times slower than
+    the stage table was written for, and the hours it spent reading counted as
+    nothing. Every corpus now converts to lived seconds.
+    """
     media = DataLoader(MediaWindowDataset(video_file, tiny, sequence_length=3), batch_size=2)
     trainer.step("media", next(iter(media)))
     after_media = trainer.curriculum.experience_seconds
@@ -109,7 +127,29 @@ def test_age_advances_only_on_lived_experience(trainer, tiny, video_file, text_d
 
     text = DataLoader(TextCorpusDataset(text_dir, tiny, sequence_length=2), batch_size=2)
     trainer.step("text", next(iter(text)))
-    assert trainer.curriculum.experience_seconds == after_media
+    assert trainer.curriculum.experience_seconds > after_media
+
+
+def test_experience_is_measured_in_comparable_units(tiny):
+    """An hour of film and an hour of reading must age the being by the same hour."""
+    from brain.training import BYTES_PER_WORD, WORDS_PER_MINUTE, experience_seconds
+
+    # One hour of prose at the configured reading speed.
+    bytes_per_hour = int(WORDS_PER_MINUTE * 60 * BYTES_PER_WORD)
+    text = experience_seconds("text", {"text": torch.zeros(1, bytes_per_hour)}, tiny)
+    assert text == pytest.approx(3600.0, rel=0.01)
+
+    # One hour of audio, measured from its sample count.
+    speech = experience_seconds(
+        "speech", {"audio_length": torch.tensor([tiny.sample_rate * 3600])}, tiny
+    )
+    assert speech == pytest.approx(3600.0, rel=0.01)
+
+    # An explicit duration always wins over anything inferred.
+    explicit = experience_seconds(
+        "media", {"experience_seconds": torch.tensor([12.0, 8.0])}, tiny
+    )
+    assert explicit == pytest.approx(20.0)
 
 
 def test_episodes_are_written_at_surprising_moments(trainer, tiny, video_file):
@@ -163,16 +203,16 @@ def session(tiny, tmp_path) -> InteractionSession:
     return InteractionSession(
         Brain(tiny), tiny, torch.device("cpu"),
         state=MindState(), episodic=EpisodicStore(tiny.model_dim, 64),
-        ear_backend="learned", voice_backend="learned",
+        ear_backend="learned",
         state_path=tmp_path / "mind.state",
     )
 
 
-def test_typing_gets_a_reply_and_a_voice(session):
+def test_typing_gets_a_written_reply_and_nothing_audible(session):
+    """The being answers in text. There is no path by which it can emit sound."""
     result = session.respond("hello, what do you see?")
     assert "reply" in result
-    assert "audio" in result and len(result["audio"]) > 0
-    assert result["sample_rate"] == session.cfg.sample_rate
+    assert "audio" not in result and "sample_rate" not in result
 
 
 def test_conversation_survives_a_shutdown(tiny, tmp_path):
@@ -183,16 +223,15 @@ def test_conversation_survives_a_shutdown(tiny, tmp_path):
     first = InteractionSession(
         model, tiny, torch.device("cpu"), state=MindState(),
         episodic=EpisodicStore(tiny.model_dim, 64),
-        ear_backend="learned", voice_backend="learned", state_path=path,
+        ear_backend="learned", state_path=path,
     )
-    first.configure(speak_replies=False)
     first.respond("the sky is grey today")
     first.save()
 
     revived = InteractionSession(
         model, tiny, torch.device("cpu"),
         state=MindState.load(path), episodic=EpisodicStore(tiny.model_dim, 64),
-        ear_backend="learned", voice_backend="learned", state_path=path,
+        ear_backend="learned", state_path=path,
     )
     assert len(revived.state.transcript) == 2
     assert revived.state.transcript[0].text == "the sky is grey today"
@@ -212,9 +251,11 @@ def test_camera_and_microphone_reach_the_brain(session):
 
 
 def test_settings_switch_the_backends(session):
-    settings = session.configure(speak_replies=False, sample_replies=False)
-    assert settings["speak_replies"] is False
-    assert "audio" not in session.respond("quiet please")
+    settings = session.configure(sample_replies=False, reply_max_bytes=40)
+    assert settings["sample_replies"] is False
+    assert settings["reply_max_bytes"] == 40
+    # There is no output backend to switch: the only peripheral is the ear.
+    assert "voice_backend" not in settings and "speak_replies" not in settings
 
 
 def test_memory_is_searchable_in_its_own_words(session):
@@ -369,3 +410,93 @@ def test_what_happened_is_answerable_from_stored_text(trainer, tiny, video_file)
     assert len(trainer.episodic) > 0
     remembered = " ".join(e.text for e in trainer.episodic.recent(20))
     assert any(word in remembered for word in ("red bar", "blue stripe", "edge"))
+
+
+def test_no_parameter_is_dead(trainer, tiny, video_file, text_dir, speech_dir):
+    """Every parameter in the brain must receive gradient from some corpus.
+
+    This is the test the project most needed and did not have. An audit of the
+    previous design found ~45M parameters — the narrative GRU, the whole inquiry
+    cortex, an action-conditioned world model with no caller, the affect and drive
+    heads, the retrieval query — taking zero gradient from any objective while weight
+    decay eroded them for the entire run. Every one of them was reachable, plausible,
+    and documented as though it worked.
+
+    Nothing catches that except measuring it. Run one step of every corpus, union the
+    parameters that received gradient, and require the complement to be empty.
+    """
+    trainer.curriculum.experience_seconds = tiny.target_experience_seconds * 0.9
+    loaders = {
+        "media": DataLoader(
+            MediaWindowDataset(video_file, tiny, sequence_length=3), batch_size=2
+        ),
+        "text": DataLoader(TextCorpusDataset(text_dir, tiny, sequence_length=2), batch_size=2),
+        "speech": DataLoader(
+            SpeechCorpusDataset(speech_dir, tiny), batch_size=2,
+            collate_fn=SpeechCorpusDataset.collate,
+        ),
+    }
+
+    # Several rounds, not one. Two pathways are legitimately silent on the very first
+    # step and neither is dead: the zero-initialized top-down modulation passes no
+    # gradient back to whatever feeds it until its own last layer moves off zero, and
+    # episodic retrieval has nothing to retrieve until the first episodes are written.
+    # Both come alive within a couple of steps. Asserting on one step would either fail
+    # spuriously or force those pathways to be initialized in a way that destabilizes
+    # the sensory cortices, which is the trade the zero-init exists to avoid.
+    model = trainer.model
+    reached = {name: False for name, _ in model.named_parameters()}
+    for _ in range(3):
+        for source, loader in loaders.items():
+            model.zero_grad(set_to_none=True)
+            trainer.step(source, next(iter(loader)))
+            for name, parameter in model.named_parameters():
+                if parameter.grad is not None and float(parameter.grad.abs().sum()) > 0:
+                    reached[name] = True
+
+    sizes = {name: p.numel() for name, p in model.named_parameters()}
+    dead = sorted(
+        ((sizes[n], n) for n, seen in reached.items() if not seen), reverse=True
+    )
+    assert not dead, (
+        f"{len(dead)} dead tensors, {sum(k for k, _ in dead):,} parameters:\n"
+        + "\n".join(f"  {k:>10,}  {n}" for k, n in dead[:20])
+    )
+
+
+def test_affect_reaches_perception_memory_and_action(trainer, tiny, video_file):
+    """Affect's three outlets must each be on the loss path.
+
+    A feeling that changes nothing is decoration, which is exactly what the amygdala
+    was. Each outlet has a distinct consumer: gain modulates the next window's
+    perception, salience weights the recall objective, temperature scales the policy.
+    """
+    loader = DataLoader(MediaWindowDataset(video_file, tiny, sequence_length=3), batch_size=2)
+    trainer.curriculum.experience_seconds = tiny.target_experience_seconds * 0.9
+    iterator = iter(loader)
+    # The gain outlet feeds top-down modulation, which is zero-initialized and so
+    # passes nothing back until it has moved; a few steps is enough.
+    for _ in range(3):
+        trainer.model.zero_grad(set_to_none=True)
+        trainer.step("media", next(iterator))
+
+    affect = trainer.model.self_system.affect
+    for outlet in ("gain_head", "salience_head", "temperature_head"):
+        module = getattr(affect, outlet)
+        assert any(
+            p.grad is not None and float(p.grad.abs().sum()) > 0 for p in module.parameters()
+        ), f"{outlet} is not connected to anything"
+
+
+def test_curiosity_rewards_the_policy(trainer, tiny, video_file):
+    """The loop the owner asked for: curiosity measures progress, the policy chooses."""
+    loader = DataLoader(MediaWindowDataset(video_file, tiny, sequence_length=3), batch_size=2)
+    metrics = trainer.step("media", next(iter(loader)))
+    assert "policy" in metrics and "curiosity_reward" in metrics
+    assert trainer.curiosity.streams, "the curiosity centre must have observed something"
+
+    ganglia = trainer.model.basal_ganglia
+    assert any(
+        p.grad is not None and float(p.grad.abs().sum()) > 0
+        for p in ganglia.action_head.parameters()
+    ), "the policy takes no gradient — action selection is still random"

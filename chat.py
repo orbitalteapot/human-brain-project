@@ -67,9 +67,9 @@ def main() -> None:
 
     session = InteractionSession(
         model, cfg, device, state=state, episodic=episodic,
-        voice_backend="learned", ear_backend="learned", state_path=args.state,
+        ear_backend="learned", state_path=args.state,
     )
-    session.configure(speak_replies=False, sample_replies=args.sample, reply_max_bytes=args.max_len)
+    session.configure(sample_replies=args.sample, reply_max_bytes=args.max_len)
 
     if state.transcript:
         print(f"Resuming — {len(state.transcript)} turns remembered.")

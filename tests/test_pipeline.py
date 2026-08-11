@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import io
 import json
 import subprocess
 import sys
+import tarfile
+import urllib.error
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -20,6 +24,27 @@ from brain.checkpoint import (
 )
 
 ROOT = Path(__file__).resolve().parent.parent
+
+
+def _module(name: str, relative: str):
+    """Load a script that is not importable as a package: scripts/, or the root runner."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(name, ROOT / relative)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture(scope="module")
+def fetcher():
+    return _module("fetch_corpora", "scripts/fetch_corpora.py")
+
+
+@pytest.fixture(scope="module")
+def runner():
+    return _module("run_pipeline_under_test", "run_pipeline.py")
 
 
 # ------------------------------------------------------------------ safety
@@ -186,8 +211,9 @@ def _pipeline(*args) -> subprocess.CompletedProcess:
 def test_plan_lists_every_stage_and_the_gate():
     result = _pipeline("--days", "18", "--plan")
     assert result.returncode == 0
-    for stage in ("reading", "vision", "merge", "lifecycle", "hearing", "voice"):
+    for stage in ("reading", "vision", "merge", "lifecycle", "hearing"):
         assert stage in result.stdout
+    assert "voice" not in result.stdout, "there is no voice stage; nothing here is motor"
     assert "asks first" in result.stdout, "the own-senses gate must be visible up front"
 
 
@@ -211,7 +237,7 @@ def test_completed_stages_are_recorded_for_resume(tmp_path):
             "reading": {"status": "done", "started": None, "finished": None,
                         "hours": 101.5, "note": ""},
             "hearing": {"status": "skipped", "started": None, "finished": None,
-                        "hours": 0.0, "note": "borrowed ear and voice kept"},
+                        "hours": 0.0, "note": "borrowed ear kept"},
         },
     }))
     result = _pipeline("--checkpoints", str(tmp_path), "--status")
@@ -228,6 +254,363 @@ def test_reset_marks_a_stage_for_rerun(tmp_path):
     }))
     assert _pipeline("--checkpoints", str(tmp_path), "--reset", "vision").returncode == 0
     assert json.loads(state.read_text())["stages"]["vision"]["status"] == "pending"
+
+
+# ----------------------------------------------------------------- fetching
+# Nothing below touches the network. Every byte comes from a stand-in for one HTTP
+# endpoint, which is the whole reason the transport is a single injectable seam: a
+# fetcher that can only be tested by downloading 12 GiB is a fetcher nobody tests.
+class _Response:
+    def __init__(self, body: bytes, status: int, headers: dict):
+        self.body = io.BytesIO(body)
+        self.status = status
+        self.headers = headers
+
+    def read(self, size: int = -1) -> bytes:
+        return self.body.read(size)
+
+    def close(self) -> None:
+        self.body.close()
+
+
+class _Server:
+    """One endpoint, serving bytes from memory, with the failure modes that matter.
+
+    ``ranges=False`` is a server that ignores the Range header — common, and the case
+    where appending to the partial file would produce a corrupt archive that only fails
+    hours later at extraction time.
+    """
+
+    def __init__(self, payload: bytes = b"", *, ranges: bool = True, fails: int = 0,
+                 error: BaseException | None = None, cut_first: int | None = None):
+        self.payload = payload
+        self.ranges = ranges
+        self.fails = fails
+        self.error = error
+        self.cut_first = cut_first
+        self.offsets: list[int] = []
+
+    def __call__(self, url: str, offset: int = 0):
+        self.offsets.append(offset)
+        if self.fails > 0:
+            self.fails -= 1
+            raise self.error or ConnectionResetError("connection reset by peer")
+        start = offset if self.ranges else 0
+        body = self.payload[start:]
+        if self.cut_first is not None:
+            body, self.cut_first = body[: self.cut_first], None
+        return _Response(
+            body,
+            status=206 if (offset and self.ranges) else 200,
+            headers={"Content-Length": str(len(self.payload) - start)},
+        )
+
+
+def _tar_gz(files: dict) -> bytes:
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+        for name, text in files.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(text.encode())
+            archive.addfile(info, io.BytesIO(text.encode()))
+    return buffer.getvalue()
+
+
+def _tar_inside_zip(files: dict) -> bytes:
+    """Gutenberg's shape: a .tar of the books, wrapped in a .zip."""
+    inner = io.BytesIO()
+    with tarfile.open(fileobj=inner, mode="w") as archive:
+        for name, text in files.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(text.encode())
+            archive.addfile(info, io.BytesIO(text.encode()))
+    outer = io.BytesIO()
+    with zipfile.ZipFile(outer, mode="w") as bundle:
+        bundle.writestr("txt-files.tar", inner.getvalue())
+    return outer.getvalue()
+
+
+def _http_error(code: int) -> urllib.error.HTTPError:
+    return urllib.error.HTTPError("https://example.invalid/x", code, "nope", {}, None)
+
+
+@pytest.fixture
+def toy(fetcher, monkeypatch):
+    """A corpus shaped like the real ones, small enough to serve from memory."""
+    monkeypatch.setitem(fetcher.SOURCES, "toy", {
+        "url": "https://example.invalid/toy.tar.gz",
+        "mirrors": (),
+        "folder": "toy",
+        "note": "a test corpus",
+        "size_gb": 0.001,
+        "suffixes": {".txt"},
+        "min_files": 3,
+        "min_gb": 0.0,
+        "optional": False,
+    })
+    return "toy"
+
+
+def test_a_download_resumes_instead_of_starting_over(fetcher, tmp_path):
+    """The failure this prevents: an 11-of-12-GiB download restarting from zero."""
+    payload = bytes(range(256)) * 500
+    archives = tmp_path / "_archives"
+    archives.mkdir()
+    (archives / "corpus.tar.gz.part").write_bytes(payload[:40_000])
+
+    server = _Server(payload)
+    result = fetcher.download("https://example.invalid/corpus.tar.gz", archives,
+                              opener=server, chunk=4096, sleep=lambda _: None)
+
+    assert result.read_bytes() == payload
+    assert server.offsets == [40_000], "it asked for the whole file again"
+    assert not (archives / "corpus.tar.gz.part").exists()
+
+
+def test_a_server_without_range_support_restarts_cleanly(fetcher, tmp_path):
+    """Appending to the partial when the server ignored Range would splice the file."""
+    payload = b"REAL" * 5_000
+    archives = tmp_path / "_archives"
+    archives.mkdir()
+    (archives / "corpus.tar.gz.part").write_bytes(b"stale" * 100)
+
+    server = _Server(payload, ranges=False)
+    result = fetcher.download("https://example.invalid/corpus.tar.gz", archives,
+                              opener=server, chunk=1024, sleep=lambda _: None)
+
+    assert result.read_bytes() == payload
+
+
+def test_a_body_that_stops_early_is_resumed_not_accepted(fetcher, tmp_path):
+    """Content-Length is the contract: a short body is a failure, not a small corpus."""
+    payload = b"x" * 20_000
+    server = _Server(payload, cut_first=5_000)
+    result = fetcher.download("https://example.invalid/corpus.tar.gz", tmp_path,
+                              opener=server, chunk=1024, sleep=lambda _: None)
+
+    assert result.read_bytes() == payload
+    assert server.offsets == [0, 5_000], "the retry should carry on from the short body"
+
+
+def test_transient_failures_back_off_exponentially(fetcher, tmp_path):
+    delays: list[float] = []
+    server = _Server(b"payload" * 100, fails=2)
+    result = fetcher.download("https://example.invalid/corpus.tar.gz", tmp_path,
+                              opener=server, base_delay=1.0, sleep=delays.append)
+
+    assert result.exists()
+    assert delays == [1.0, 2.0]
+
+
+def test_a_missing_url_is_not_retried(fetcher, tmp_path):
+    """Retrying a 404 wastes minutes and tells you nothing; a 503 is worth retrying."""
+    gone = _Server(b"", fails=99, error=_http_error(404))
+    with pytest.raises(fetcher.PermanentError):
+        fetcher.download("https://example.invalid/corpus.tar.gz", tmp_path,
+                         opener=gone, sleep=lambda _: None)
+    assert len(gone.offsets) == 1
+
+    busy = _Server(b"", fails=99, error=_http_error(503))
+    with pytest.raises(fetcher.TransientError):
+        fetcher.download("https://example.invalid/corpus.tar.gz", tmp_path,
+                         opener=busy, attempts=3, sleep=lambda _: None)
+    assert len(busy.offsets) == 3
+
+
+def test_a_mirror_is_tried_when_the_primary_fails(fetcher, tmp_path):
+    """And what the primary left behind is discarded: mirrors lag, and finishing one
+    host's file off with another's build makes an archive that fails at extraction."""
+    payload = b"mirrored" * 100
+    calls = []
+    (tmp_path / "corpus.tar.gz.part").write_bytes(b"half a different build")
+
+    def opener(url, offset=0):
+        calls.append((url, offset))
+        if "primary" in url:
+            raise _http_error(404)
+        return _Response(payload, 200, {"Content-Length": str(len(payload))})
+
+    result = fetcher.download_any(
+        ["https://primary.invalid/corpus.tar.gz", "https://mirror.invalid/corpus.tar.gz"],
+        tmp_path, opener=opener, sleep=lambda _: None,
+    )
+    assert result.read_bytes() == payload
+    assert [url.split("//")[1].split(".")[0] for url, _ in calls] == ["primary", "mirror"]
+    assert calls[-1][1] == 0, "the mirror was asked to continue another host's file"
+
+
+def test_the_tar_inside_the_zip_is_unwrapped(fetcher, tmp_path):
+    """One unwrap leaves a single huge .tar where the reader is globbing for .txt."""
+    archive = tmp_path / "txt-files.tar.zip"
+    archive.write_bytes(_tar_inside_zip({"pg1.txt": "call me ishmael", "pg2.txt": "hello"}))
+
+    fetcher.extract(archive, tmp_path / "text")
+
+    assert sorted(p.name for p in (tmp_path / "text").glob("*.txt")) == ["pg1.txt", "pg2.txt"]
+    assert not list((tmp_path / "text").glob("*.tar")), "the inner tar should be gone"
+
+
+def test_a_corpus_that_extracted_to_almost_nothing_is_not_complete(fetcher, toy, tmp_path):
+    """The whole point of the marker: 8% of a corpus reads exactly like all of it."""
+    server = _Server(_tar_gz({"only.txt": "one lonely file"}))
+    with pytest.raises(fetcher.FetchError, match="almost nothing"):
+        fetcher.fetch(toy, tmp_path, opener=server, sleep=lambda _: None)
+
+    assert not (tmp_path / "toy" / fetcher.MARKER).exists()
+    assert (tmp_path / "_archives" / "toy.tar.gz").exists(), "the download should be reusable"
+
+
+def test_the_marker_is_written_only_once_verification_passes(fetcher, toy, tmp_path):
+    server = _Server(_tar_gz({f"book{i}.txt": "prose " * 50 for i in range(4)}))
+    result = fetcher.fetch(toy, tmp_path, opener=server, sleep=lambda _: None)
+
+    assert result.ok and result.files == 4
+    payload = json.loads((tmp_path / "toy" / fetcher.MARKER).read_text())
+    assert payload["files"] == 4 and payload["corpus"] == "toy"
+
+    # And a complete corpus is never fetched again, however often the pipeline restarts.
+    fetcher.fetch(toy, tmp_path, opener=server, sleep=lambda _: None)
+    assert server.offsets == [0]
+
+
+def test_a_nested_corpus_does_not_make_its_host_look_present(fetcher, tmp_path):
+    """FineWeb-Edu unpacks inside text/. Counting it would skip Gutenberg entirely."""
+    modern = tmp_path / "text" / "fineweb-edu"
+    modern.mkdir(parents=True)
+    for index in range(50):
+        (modern / f"shard{index}.txt").write_text("modern prose " * 100)
+    (modern / fetcher.MARKER).write_text("{}")
+
+    assert fetcher.verify_corpus("text", tmp_path).files == 0
+    assert not fetcher.is_ready("text", tmp_path)
+    assert fetcher.is_ready("modern_text", tmp_path)
+
+
+def test_an_optional_corpus_failing_does_not_fail_the_run(fetcher, tmp_path, monkeypatch):
+    """Reading is the critical path; the modern extra is a bonus, not a blocker."""
+    gone = _Server(b"", fails=99, error=_http_error(404))
+    # Patched on the module, not passed in, so this also pins down that the transport
+    # stays replaceable — a default bound at import time would silently go online.
+    monkeypatch.setattr(fetcher, "http_open", gone)
+
+    assert fetcher.run_fetch(["modern_text"], tmp_path, sleep=lambda _: None) == 0
+    assert fetcher.run_fetch(["text"], tmp_path, sleep=lambda _: None) == 1
+    assert gone.offsets, "nothing was asked of the stand-in — a real request escaped"
+
+
+def test_parquet_needs_pyarrow_and_says_so_before_downloading(fetcher, tmp_path, monkeypatch):
+    """4 GiB spent discovering a missing import is 4 GiB of somebody's connection."""
+    monkeypatch.setitem(sys.modules, "pyarrow", None)
+    with pytest.raises(fetcher.MissingDependency, match="pyarrow"):
+        fetcher.parquet_to_text(tmp_path / "shard.parquet", tmp_path / "out")
+
+    monkeypatch.setattr(fetcher.importlib.util, "find_spec", lambda _: None)
+    never = _Server(b"", fails=99)
+    with pytest.raises(fetcher.MissingDependency):
+        fetcher.fetch("modern_text", tmp_path, opener=never, sleep=lambda _: None)
+    assert not never.offsets, "it asked the network for something it could not unpack"
+
+
+def test_video_is_never_fetchable(fetcher, capsys):
+    """The one corpus the owner supplies. Nothing here may go looking for it."""
+    assert "video" not in fetcher.SOURCES
+    with pytest.raises(SystemExit):
+        fetcher.main(["--video"])
+    assert "transcribe.py" in capsys.readouterr().err
+
+
+def test_the_urls_are_the_ones_the_corpora_actually_live_at(fetcher):
+    """A stale URL costs a day: the pipeline stops at the first stage that needs bytes."""
+    text, speech = fetcher.SOURCES["text"], fetcher.SOURCES["speech"]
+    assert text["url"] == "https://www.gutenberg.org/cache/epub/feeds/txt-files.tar.zip"
+    assert speech["url"].startswith("https://www.openslr.org/resources/12/")
+    assert speech["url"].endswith("train-clean-100.tar.gz")
+    for source in fetcher.SOURCES.values():
+        for url in (source["url"], *source["mirrors"]):
+            assert url.startswith("https://"), url
+
+
+def test_the_optional_corpus_is_off_by_default(fetcher):
+    """28 GiB should never arrive because somebody typed --all."""
+    parse = fetcher.build_parser().parse_args
+    assert fetcher.chosen(parse(["--all"])) == ["text", "speech"]
+    assert fetcher.chosen(parse(["--all", "--modern-text"])) == ["text", "speech", "modern_text"]
+    assert fetcher.chosen(parse(["--modern-text"])) == ["modern_text"]
+    assert len(fetcher.urls_for("modern_text", shards=3)) == 3
+
+
+# ------------------------------------------------------- the pipeline fetches
+def test_the_pipeline_stops_early_when_there_is_no_footage(runner, tmp_path):
+    """Everything else downloads itself; this is the only thing it can ask you for."""
+    (tmp_path / "video").mkdir()
+    problem = runner.video_problem(tmp_path)
+    assert problem and "transcribe.py" in problem
+    assert str(tmp_path / "video") in problem
+
+
+def test_footage_without_transcripts_is_refused(runner, tmp_path, video_file):
+    import shutil
+
+    video = tmp_path / "video"
+    video.mkdir()
+    shutil.copy(video_file, video / "clip.mp4")
+    assert "transcript" in runner.video_problem(tmp_path)
+
+    (video / "clip.transcript.jsonl").write_text('{"start": 0, "end": 1, "text": "hi"}\n')
+    assert runner.video_problem(tmp_path) is None
+
+
+def test_the_pipeline_fetches_text_and_speech_and_never_video(runner, tmp_path):
+    args = runner.build_parser().parse_args(["--corpora", str(tmp_path)])
+    jobs = runner.Pipeline(args).fetch_jobs()
+
+    assert [job.corpus for job in jobs] == ["text", "speech"]
+    assert all(job.needed for job in jobs), "an absent corpus must be fetched"
+    assert [job.fatal for job in jobs] == [True, False], "reading is the critical path"
+    for job in jobs:
+        assert "video" not in " ".join(job.command)
+        assert "--root" in job.command and str(tmp_path) in job.command
+
+
+def test_a_corpus_already_present_is_not_fetched_again(runner, fetcher, tmp_path):
+    (tmp_path / "text").mkdir()
+    (tmp_path / "text" / fetcher.MARKER).write_text("{}")
+    args = runner.build_parser().parse_args(["--corpora", str(tmp_path)])
+    jobs = {job.corpus: job for job in runner.Pipeline(args).fetch_jobs()}
+
+    assert not jobs["text"].needed
+    assert jobs["speech"].needed
+
+
+def test_the_optional_modern_text_is_requested_only_when_asked(runner, tmp_path):
+    plain = runner.build_parser().parse_args(["--corpora", str(tmp_path)])
+    assert "modern_text" not in {job.corpus for job in runner.Pipeline(plain).fetch_jobs()}
+
+    asked = runner.build_parser().parse_args(
+        ["--corpora", str(tmp_path), "--modern-text", "--modern-text-shards", "3"]
+    )
+    jobs = {job.corpus: job for job in runner.Pipeline(asked).fetch_jobs()}
+    assert not jobs["modern_text"].fatal, "a bonus corpus must not stop the run"
+    assert "3" in jobs["modern_text"].command
+
+
+def test_the_fetcher_loads_in_a_fresh_process(runner):
+    """It is loaded by path rather than imported, which breaks in ways this file hides:
+    the first @dataclass in a module missing from sys.modules raises at import time."""
+    result = subprocess.run(
+        [sys.executable, "-c",
+         "import run_pipeline; assert run_pipeline.load_fetcher() is not None; print('ok')"],
+        capture_output=True, text=True, cwd=ROOT,
+    )
+    assert result.returncode == 0 and "ok" in result.stdout, result.stderr
+
+
+def test_speech_only_blocks_the_run_when_its_own_ear_was_asked_for(runner, tmp_path):
+    args = runner.build_parser().parse_args(
+        ["--corpora", str(tmp_path), "--own-senses", "yes"]
+    )
+    jobs = {job.corpus: job for job in runner.Pipeline(args).fetch_jobs()}
+    assert jobs["speech"].fatal
 
 
 # ------------------------------------------------------------- GPU sharing
@@ -335,6 +718,16 @@ def test_preflight_notices_an_empty_video_folder(tmp_path):
                         "--checkpoints", str(tmp_path))
     assert "corpus: video" in result.stdout
     assert "one corpus you supply" in result.stdout
+
+
+def test_preflight_says_which_corpora_arrive_by_themselves(tmp_path):
+    """Before a fortnight, the owner should be able to see that only video is theirs."""
+    (tmp_path / "video").mkdir()
+    result = _preflight("--device", "cpu", "--corpora", str(tmp_path),
+                        "--checkpoints", str(tmp_path))
+    assert "corpus: text" in result.stdout and "fetched automatically" in result.stdout
+    assert "corpus: speech" in result.stdout
+    assert "fetched automatically except video" in result.stdout
 
 
 def test_preflight_flags_untranscribed_video(tmp_path, video_file):

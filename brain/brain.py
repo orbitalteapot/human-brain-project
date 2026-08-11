@@ -4,6 +4,11 @@ Wires the anatomical regions into one object-centric, predictive learner with re
 memory, episodic recall, and language in both directions. ``encode`` is the flow of
 information through the brain for a single perceptual moment.
 
+**There is no motor output of any kind.** No motor cortex, no vocal cortex, no larynx:
+the being sees and hears, and everything it emits it emits as text. That is a deliberate
+boundary, not an omission waiting to be filled — the only channels out are the words
+Broca's area writes and the questions the inquiry cortex asks.
+
 Two structural properties matter more than any individual module.
 
 Nothing is pooled before it reaches the workspace. Objects arrive as slots, speech as
@@ -23,8 +28,8 @@ import torch
 import torch.nn as nn
 
 from .config import Config
+from .selfhood.system import SelfSystem
 from .regions import (
-    Amygdala,
     AssociationCortex,
     AuditoryCortex,
     BasalGanglia,
@@ -38,7 +43,6 @@ from .regions import (
     PrefrontalCortex,
     Thalamus,
     VisualCortex,
-    VocalCortex,
 )
 
 # Regions the EMA target encoder mirrors: everything on the path to a workspace state.
@@ -53,7 +57,7 @@ TARGET_MODULES = (
 
 
 class Brain(nn.Module):
-    """Object-centric predictive learner with memory, language, and a voice."""
+    """Object-centric predictive learner with memory and language. Senses only, no motor."""
 
     def __init__(self, cfg: Config):
         super().__init__()
@@ -64,9 +68,8 @@ class Brain(nn.Module):
         self.auditory_cortex = AuditoryCortex(cfg)
         self.language_cortex = LanguageCortex(cfg)
 
-        # Expressive cortices: writing and speaking.
+        # The only expressive cortex there is: text. Nothing here drives a muscle.
         self.language_production = LanguageProductionCortex(cfg)
-        self.vocal_cortex = VocalCortex(cfg)
 
         # Relays and homeostatic core.
         self.thalamus = Thalamus(cfg)
@@ -78,8 +81,17 @@ class Brain(nn.Module):
 
         # Subcortical decision, affect and drive systems.
         self.basal_ganglia = BasalGanglia(cfg)
-        self.amygdala = Amygdala(cfg)
         self.hypothalamus = Hypothalamus(cfg)
+
+        # The self-system: interoception, affect, metacognition, agency. Replaces the
+        # amygdala's decorative affect head with one that is trained and that changes
+        # behaviour, and gives the workspace its own state to attend over.
+        self.self_system = SelfSystem(
+            model_dim=cfg.model_dim,
+            memory_dim=cfg.memory_dim,
+            action_dim=cfg.action_dim,
+            dropout=cfg.dropout,
+        )
 
         # Forward models, binding, and asking.
         self.cerebellum = Cerebellum(cfg)
@@ -97,21 +109,33 @@ class Brain(nn.Module):
         text_target: Optional[torch.Tensor] = None,
         narrative_state: Optional[torch.Tensor] = None,
         speak: bool = True,
-        vocalize: bool = True,
         **senses,
     ) -> Dict[str, torch.Tensor]:
         """One moment with **every region active at once**.
 
         ``encode`` deliberately stops at the workspace and its immediate readouts, so
-        the trainers can skip output cortices they are not scoring. That leaves five
-        regions dormant in any single call, which is fine for training and wrong for a
-        brain that is supposed to be running as a whole.
+        the trainers can skip the output cortex they are not scoring. That leaves
+        several regions dormant in any single call, which is fine for training and wrong
+        for a brain that is supposed to be running as a whole.
 
         ``think`` closes the loop: perception feeds the workspace, the workspace feeds
-        memory, memory drives prediction, narrative, policy, writing, speaking, and
-        asking — and what comes back out modulates the next perception. Every region is
-        co-active and the outputs of each are available to the others.
+        memory, memory drives prediction, narrative, policy, writing, and asking — and
+        what comes back out modulates the next perception. Every region is co-active and
+        the outputs of each are available to the others.
         """
+        # The self-system runs on every ``think``. Without an interoceptive state the
+        # workspace has nothing of its own to attend to and the channel is dormant —
+        # which is exactly the dead pathway this whole change exists to close. A
+        # neutral state is supplied when the caller has none, so the pathway is always
+        # live even on the first moment of a life.
+        if senses.get("interoception") is None:
+            from .selfhood import InteroceptiveState
+
+            reference = senses["video"]
+            senses["interoception"] = InteroceptiveState().to_tensor(
+                reference.shape[0], reference.device, reference.dtype
+            )
+
         outputs = self.encode(narrative=narrative_state, **senses)
         memory, latent = outputs["memory"], outputs["memory_latent"]
         workspace_tokens = outputs["workspace_tokens"]
@@ -132,6 +156,25 @@ class Brain(nn.Module):
         # Basal ganglia: what to do about any of it.
         outputs["policy"] = self.basal_ganglia.policy(memory)
 
+        # The self-loop: appraise the moment, feel something about it, judge how sure it
+        # is, and measure how much of what just happened it brought about. The reading
+        # produced here is what the *next* moment perceives.
+        observation = self.self_system.observe(
+            memory,
+            surprise=outputs["surprise"].detach().reshape(-1),
+            action=outputs["policy"]["choice"].detach(),
+            logits=outputs.get("language_logits"),
+            age_fraction=float(senses["age_fraction"].reshape(-1)[0]),
+        )
+        outputs["self_state"] = observation["state"]
+        outputs["interoception_next"] = observation["tensor"]
+        outputs["valence"] = observation["affect"]["valence"]
+        outputs["arousal"] = observation["affect"]["arousal"]
+        outputs["salience"] = observation["salience"]
+        outputs["control"] = observation["agency"]["control"]
+        if observation["metacognition"] is not None:
+            outputs["confidence"] = observation["metacognition"]["confidence"]
+
         # Inquiry: what it cannot resolve, and how much that is worth asking about.
         entity, slot_index = self.inquiry.most_uncertain_slot(outputs["object_slots"])
         question = self.inquiry(latent, entity, kind="object")
@@ -140,16 +183,10 @@ class Brain(nn.Module):
         outputs["uncertain_slot"] = slot_index
 
         # Broca: what it would write, conditioned on the whole workspace rather than a
-        # single summary vector.
+        # single summary vector. This is the whole of its output side.
         if speak and text_target is not None:
             outputs["language_logits"] = self.language_production(
                 latent, text_target, context=workspace_tokens
-            )
-
-        # Vocal cortex: what it would sound like saying it.
-        if vocalize:
-            outputs["mel_prediction"] = self.vocal_cortex(
-                latent, text_target if text_target is not None else None
             )
         return outputs
 
@@ -166,11 +203,10 @@ class Brain(nn.Module):
             "cerebellum": "predicted_next" in outputs,
             "association": "word_object_alignment" in outputs,
             "basal_ganglia": "policy" in outputs,
-            "amygdala": "affect" in outputs,
+            "self_system": "self_tokens" in outputs,
             "hypothalamus": "drive_delta" in outputs,
             "inquiry": "question_prompt" in outputs,
             "language_production": "language_logits" in outputs,
-            "vocal_cortex": "mel_prediction" in outputs,
         }
 
     # ---------------------------------------------------------------- language
@@ -192,17 +228,13 @@ class Brain(nn.Module):
         temperature: float = 1.0,
         context: Optional[torch.Tensor] = None,
     ) -> torch.Tensor:
-        """Generate text from a cognitive state, optionally attending the workspace."""
+        """Write text from a cognitive state, optionally attending the workspace.
+
+        Named for the act, not the medium: what comes out is bytes, never audio.
+        """
         return self.language_production.generate(
             state, max_len=max_len, greedy=greedy, temperature=temperature, context=context
         )
-
-    @torch.no_grad()
-    def vocalize(
-        self, state: torch.Tensor, tokens: Optional[torch.Tensor] = None, frames: Optional[int] = None
-    ) -> torch.Tensor:
-        """Render speech as log-mel, ready for the vocoder. ``tokens=None`` is babble."""
-        return self.vocal_cortex(state, tokens, frames=frames)
 
     @torch.no_grad()
     def hear(self, waveform: torch.Tensor, lengths: Optional[torch.Tensor] = None) -> torch.Tensor:
@@ -232,10 +264,18 @@ class Brain(nn.Module):
         episodic_store: Optional[torch.Tensor] = None,
         audio_lengths: Optional[torch.Tensor] = None,
         narrative: Optional[torch.Tensor] = None,
+        interoception: Optional[torch.Tensor] = None,
+        affect_gain: Optional[torch.Tensor] = None,
         decode_visual: bool = True,
         mask_audio: bool = True,
     ) -> Dict[str, torch.Tensor]:
-        """One perceptual moment. ``language_gate`` scalar in [0,1] gates comprehension."""
+        """One perceptual moment. ``language_gate`` scalar in [0,1] gates comprehension.
+
+        ``interoception`` is the being's own measured state, ``[B, len(CHANNELS)]``.
+        Passing it puts "how am I" into the workspace beside "what do I see", which is
+        the mechanism self-directed attention needs to exist at all. Omitting it falls
+        back to the previous behaviour, so an older checkpoint still runs.
+        """
         batch = video.shape[0]
         device, dtype = video.device, video.dtype
 
@@ -247,6 +287,12 @@ class Brain(nn.Module):
             context = self.hippocampus.memory_to_latent(memory)
             if narrative is not None:
                 context = context + narrative
+        # Affect modulates perception. This is the outlet that makes a feeling more
+        # than a readout: what the being felt a moment ago changes the gain on what it
+        # sees and hears now. Within a training sequence the moments share one graph,
+        # so the gain head is trained by whether that modulation helped.
+        if affect_gain is not None:
+            context = affect_gain if context is None else context + affect_gain
 
         visual = self.visual_cortex(video, decode=decode_visual, modulation=context)
         acoustic = self.auditory_cortex(
@@ -269,7 +315,12 @@ class Brain(nn.Module):
             text_padding = torch.zeros(batch, text.shape[1], dtype=torch.bool, device=device)
             language = {"tokens": text_tokens, "latent": text_latent}
 
-        sensor_latent = self.thalamus(sensors)
+        # The thalamus relays the interoceptive state, not a zero vector. When no
+        # state is supplied the caller's `sensors` is used, which preserves the old
+        # contract for checkpoints and callers that predate the self-system.
+        sensor_latent = self.thalamus(
+            interoception.to(dtype) if interoception is not None else sensors
+        )
         brainstem_latent = self.brainstem(telemetry, drives, age_fraction)
 
         if memory is None:
@@ -284,6 +335,13 @@ class Brain(nn.Module):
             # in a longer arc is available to perception and to what it says next.
             recalled = torch.cat([recalled, narrative.unsqueeze(1)], dim=1)
 
+        # Interoception: the being's own state, perceived. The thalamic ``sensors``
+        # channel was fed literal zeros in every code path that ever produced it, so
+        # this is the first signal that pathway has carried.
+        self_tokens = None
+        if interoception is not None:
+            self_tokens = self.self_system.tokens(interoception.to(dtype))
+
         workspace = self.prefrontal_cortex(
             slots=visual["slots"][:, -1],
             audio_frames=acoustic["frames"],
@@ -291,6 +349,7 @@ class Brain(nn.Module):
             sensor=sensor_latent,
             brainstem=brainstem_latent,
             memory_tokens=recalled,
+            self_tokens=self_tokens,
             audio_padding=acoustic["padding_mask"],
             text_padding=text_padding,
         )
@@ -298,7 +357,6 @@ class Brain(nn.Module):
         new_memory = self.hippocampus(workspace_latent, memory)
 
         action_logits, value = self.basal_ganglia(new_memory)
-        affect = self.amygdala.appraise(new_memory)
         drive = self.hypothalamus.regulate(new_memory)
 
         output: Dict[str, torch.Tensor] = {
@@ -319,15 +377,14 @@ class Brain(nn.Module):
             "patch_attention": visual["patch_attention"],
             "action_logits": action_logits,
             "value": value,
-            "turn_logit": self.basal_ganglia.turn_logit(new_memory),
-            "affect": affect["affect"],
-            "prosody": affect["prosody"],
             "drive_delta": drive["drive_delta"],
             "expected_progress": drive["expected_progress"],
         }
         if "mel_reconstruction" in acoustic:
             output["mel_reconstruction"] = acoustic["mel_reconstruction"]
             output["mel_mask"] = acoustic["mel_mask"]
+        if self_tokens is not None:
+            output["self_tokens"] = self_tokens
         if decode_visual:
             output["visual_reconstruction"] = visual["reconstruction"]
             output["decoder_masks"] = visual["decoder_masks"]

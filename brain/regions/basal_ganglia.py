@@ -1,12 +1,28 @@
 """Basal ganglia: action selection.
 
 With no body, choosing is epistemic. The being decides where to look, what to read,
-what to ask about, what to consolidate, and when to speak — actions on its own
-knowledge rather than on the world. The action head, which previously produced logits
-nothing was ever trained against, now selects among those.
+what to ask about, and what to consolidate — actions on its own knowledge rather than
+on the world.
 
-Each action is rewarded by learning progress on what it engaged with, so the policy
-learns to spend attention where understanding is actually improving.
+The docstring here used to claim "each action is rewarded by learning progress" while
+no such objective existed anywhere: the action head, the value head and a turn-taking
+head together held about 4.2M parameters that took zero gradient for the life of every
+run, and the dashboard displayed the turn probability as though it meant something.
+
+It means something now. ``policy_loss`` below is an advantage-weighted policy gradient
+whose reward is the learning progress measured by ``brain/curiosity.py`` — the
+derivative of prediction error, not the error itself, so a noisy stream that can never
+be predicted pays nothing and cannot capture attention. The value head is the baseline
+that makes that advantage low-variance, which is the only reason it exists.
+
+That closes the loop the whole self-system turns on:
+
+    curiosity measures progress -> policy chooses where to attend -> agency measures
+    what that choice changed -> appraisal turns it into affect -> affect biases the
+    next choice
+
+The turn-taking head is gone. Conversational timing is a motor competence, and this
+being has no motor output.
 """
 
 from __future__ import annotations
@@ -15,11 +31,13 @@ from typing import Dict, Tuple
 
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 
 from ..config import Config
 
-# Index order is fixed: the interface and the autonomy loop both read it.
-ACTIONS = ("attend", "ask", "read", "replay", "speak")
+# Index order is fixed and persisted: the interface and the autonomy loop both
+# read it, and a checkpoint's action embeddings are indexed by it.
+ACTIONS = ("attend", "ask", "read", "replay", "report")
 
 
 class BasalGanglia(nn.Module):
@@ -34,19 +52,9 @@ class BasalGanglia(nn.Module):
         self.value_head = nn.Sequential(
             nn.Linear(dim, dim // 4), nn.GELU(), nn.Linear(dim // 4, 1)
         )
-        # Turn-taking: is a conversational boundary coming up? Supervised by the gaps
-        # between transcript segments, so knowing when to speak is learned from how
-        # people actually alternate rather than from a fixed timer.
-        self.turn_head = nn.Sequential(
-            nn.Linear(dim, dim // 4), nn.GELU(), nn.Linear(dim // 4, 1)
-        )
 
     def forward(self, memory: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
         return self.action_head(memory), self.value_head(memory).squeeze(-1)
-
-    def turn_logit(self, memory: torch.Tensor) -> torch.Tensor:
-        """Unnormalized log-odds that it is this speaker's turn."""
-        return self.turn_head(memory).squeeze(-1)
 
     def policy(self, memory: torch.Tensor, temperature: float = 1.0) -> Dict[str, torch.Tensor]:
         logits, value = self(memory)
@@ -57,3 +65,44 @@ class BasalGanglia(nn.Module):
             "probabilities": probabilities,
             "choice": probabilities.argmax(dim=-1),
         }
+
+
+def policy_loss(
+    logits: torch.Tensor,
+    value: torch.Tensor,
+    action: torch.Tensor,
+    reward: torch.Tensor,
+    entropy_weight: float = 0.01,
+) -> Dict[str, torch.Tensor]:
+    """Advantage-weighted policy gradient over the epistemic actions.
+
+    The reward is learning progress on whatever the being engaged with, which is
+    available every step at no cost — no annotation, no environment, no episode
+    boundary. That is what makes an intrinsically motivated policy trainable inside a
+    passive corpus loop at all.
+
+    The entropy term is not decoration either. Learning progress is nearly flat early
+    in training, when nothing is yet predictable enough for its derivative to mean
+    much, and a policy trained on a flat reward collapses onto whichever action it
+    happened to favour at initialization and stops exploring. Entropy holds it open
+    until the reward has shape.
+    """
+    logits = logits.float()
+    log_probabilities = logits.log_softmax(dim=-1)
+    probabilities = log_probabilities.exp()
+
+    chosen = log_probabilities.gather(-1, action.unsqueeze(-1)).squeeze(-1)
+    advantage = (reward.float() - value.float()).detach()
+
+    policy = -(chosen * advantage).mean()
+    # The baseline is regressed onto the reward it is meant to predict; without it the
+    # advantage is just the reward and the gradient is far noisier.
+    baseline = F.smooth_l1_loss(value.float(), reward.float().detach())
+    entropy = -(probabilities * log_probabilities).sum(dim=-1).mean()
+
+    return {
+        "policy": policy,
+        "value": baseline,
+        "entropy": entropy,
+        "total": policy + 0.5 * baseline - entropy_weight * entropy,
+    }

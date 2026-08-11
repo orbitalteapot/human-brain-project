@@ -1,6 +1,6 @@
 """Entry point: the lifecycle — one brain, every corpus, eighteen simulated years.
 
-This is the joint stage. It expects the four module trainers to have run first, and
+This is the joint stage. It expects the three module trainers to have run first, and
 merges whatever it finds via ``load_compatible``, which copies every tensor whose name
 and shape still match. Running it from scratch works too; it is simply slower and gives
 you less to look at while you wait.
@@ -50,16 +50,15 @@ def build_corpora(root: Path, cfg, args):
             batch_size=args.batch_size, num_workers=max(args.workers // 2, 0),
             pin_memory=True, drop_last=True,
         )
-    for name, folder in (("speech", "speech"), ("voice", "voice")):
-        if (root / folder).is_dir():
-            loaders[name] = DataLoader(
-                SpeechCorpusDataset(root / folder, cfg),
-                batch_size=args.batch_size, num_workers=max(args.workers // 2, 0),
-                collate_fn=SpeechCorpusDataset.collate, pin_memory=True, drop_last=True,
-            )
+    if (root / "speech").is_dir():
+        loaders["speech"] = DataLoader(
+            SpeechCorpusDataset(root / "speech", cfg),
+            batch_size=args.batch_size, num_workers=max(args.workers // 2, 0),
+            collate_fn=SpeechCorpusDataset.collate, pin_memory=True, drop_last=True,
+        )
     if not loaders:
         raise SystemExit(
-            f"No corpora under {root}. Expected video/, text/, speech/, voice/ — "
+            f"No corpora under {root}. Expected video/, text/, speech/ — "
             "run scripts/prepare_all.sh to build them."
         )
     return loaders
@@ -67,7 +66,7 @@ def build_corpora(root: Path, cfg, args):
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Train the whole brain over its lifecycle.")
-    parser.add_argument("corpora", type=Path, help="folder holding video/ text/ speech/ voice/")
+    parser.add_argument("corpora", type=Path, help="folder holding video/ text/ speech/")
     common_arguments(parser, "checkpoints/brain.pt")
     args = parser.parse_args()
 

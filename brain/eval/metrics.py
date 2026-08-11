@@ -134,22 +134,6 @@ def prediction_vs_baseline(
     }
 
 
-# --------------------------------------------------------------------- voice
-@torch.no_grad()
-def mel_cepstral_distortion(predicted: torch.Tensor, target: torch.Tensor) -> Dict[str, float]:
-    """Distance between predicted and true log-mel, in dB.
-
-    The conventional MCD constant assumes cepstral coefficients; over log-mel it is a
-    monotone proxy, so track it as a trend rather than against published numbers.
-    """
-    difference = (predicted.float() - target.float()).pow(2).sum(dim=-1).clamp_min(1e-10)
-    constant = 10.0 / torch.log(torch.tensor(10.0)) * torch.sqrt(torch.tensor(2.0))
-    return {
-        "mcd": float((constant * difference.sqrt()).mean()),
-        "mel_rmse": float((predicted.float() - target.float()).pow(2).mean().sqrt()),
-    }
-
-
 # ------------------------------------------------------------------- reading
 @torch.no_grad()
 def reading_metrics(logits: torch.Tensor, tokens: torch.Tensor) -> Dict[str, float]:

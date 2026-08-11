@@ -22,8 +22,10 @@ from typing import Dict, List
 
 from .config import Config
 
-# Objectives, and the age window over which each fades in.
-GATES = ("vision", "audio", "grounding", "hearing", "voice", "reading", "dialogue")
+# Objectives, and the age window over which each fades in. Every one of them is about
+# taking something in or writing it down; there is no gate for speaking, because there
+# is nothing in this brain that speaks.
+GATES = ("vision", "audio", "grounding", "hearing", "reading", "dialogue")
 
 
 @dataclass(frozen=True)
@@ -38,13 +40,13 @@ class Stage:
 STAGES: List[Stage] = [
     Stage("perception", 0.0, {"media": 0.7, "speech": 0.3},
           "See, hear, segment objects, predict. No language at all."),
-    Stage("babble", 1.0, {"media": 0.5, "speech": 0.4, "voice": 0.1},
-          "First words and first sounds: grounding and the voice begin."),
-    Stage("speaking", 3.0, {"speech": 0.4, "media": 0.3, "voice": 0.2, "text": 0.1},
-          "Hearing and speaking at full weight; conversational turns."),
-    Stage("reading", 6.0, {"text": 0.5, "speech": 0.25, "media": 0.15, "voice": 0.1},
-          "Written language, read-aloud and dictation cycles."),
-    Stage("integration", 12.0, {"text": 0.3, "speech": 0.25, "media": 0.25, "voice": 0.2},
+    Stage("words", 1.0, {"media": 0.5, "speech": 0.5},
+          "First words: grounding and hearing begin."),
+    Stage("conversation", 3.0, {"speech": 0.6, "media": 0.3, "text": 0.1},
+          "Hearing at full weight; turn-taking, answered in writing."),
+    Stage("reading", 6.0, {"text": 0.5, "speech": 0.35, "media": 0.15},
+          "Written language, and listening while it reads."),
+    Stage("integration", 12.0, {"text": 0.3, "speech": 0.45, "media": 0.25},
           "Everything at full weight, longer context, dialogue."),
 ]
 
@@ -54,7 +56,6 @@ _RAMPS = {
     "audio": (0.0, 0.0),
     "grounding": (1.0, 3.0),
     "hearing": (1.0, 3.0),
-    "voice": (1.0, 3.0),
     "reading": (6.0, 9.0),
     "dialogue": (3.0, 6.0),
 }

@@ -51,7 +51,11 @@ class PrefrontalCortex(nn.Module):
     """Integrates every stream into one cognitive state over a real token sequence."""
 
     # Order matters only for the modality embedding lookup.
-    STREAMS = ("slots", "audio", "text", "memory", "sensor", "brainstem", "cls")
+    # "self" is the interoceptive stream: the brain's own measured state, attended
+    # over on exactly the same footing as objects, sounds and words. Its absence is
+    # what made self-directed attention impossible rather than merely untrained —
+    # a workspace cannot attend to something that is not among its inputs.
+    STREAMS = ("slots", "audio", "text", "memory", "self", "sensor", "brainstem", "cls")
 
     def __init__(self, cfg: Config):
         super().__init__()
@@ -94,6 +98,7 @@ class PrefrontalCortex(nn.Module):
         sensor: torch.Tensor,
         brainstem: torch.Tensor,
         memory_tokens: Optional[torch.Tensor] = None,
+        self_tokens: Optional[torch.Tensor] = None,
         audio_padding: Optional[torch.Tensor] = None,
         text_padding: Optional[torch.Tensor] = None,
     ) -> Dict[str, torch.Tensor]:
@@ -108,6 +113,8 @@ class PrefrontalCortex(nn.Module):
         ]
         if memory_tokens is not None and memory_tokens.shape[1] > 0:
             parts.append(self._tagged(memory_tokens, "memory"))
+        if self_tokens is not None and self_tokens.shape[1] > 0:
+            parts.append(self._tagged(self_tokens, "self"))
         parts.append(self._tagged(sensor.unsqueeze(1), "sensor"))
         parts.append(self._tagged(brainstem.unsqueeze(1), "brainstem"))
         parts.append(self._tagged(self.cls.expand(batch, -1, -1).to(dtype), "cls"))

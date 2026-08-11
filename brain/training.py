@@ -9,8 +9,9 @@ tensors, and the world model is trained against an EMA copy of the encoder rathe
 against itself.
 
 The trainer dispatches on corpus. Video teaches seeing, objects, and grounding; speech
-teaches hearing; text teaches reading and writing; single-speaker audio teaches the
-voice. Which of them arrives, and in what proportion, is the curriculum's business.
+teaches hearing; text teaches reading and writing. Which of them arrives, and in what
+proportion, is the curriculum's business. Nothing here trains an output that is not
+text: the being has no motor system to supervise.
 """
 
 from __future__ import annotations
@@ -45,9 +46,52 @@ from .losses import (
     object_mask_regularization,
     variance_covariance,
 )
+from .curiosity import Curiosity
 from .memory import EpisodicStore, NarrativeCortex, batch_boundaries
+from .selfhood import CorrectnessLog, SelfModel, SelfNarrator
 from .optim import build_optimizer, parameter_groups
 from .schedule import warmup_cosine
+
+
+def experience_seconds(source: str, batch: Dict[str, object], cfg: Config) -> float:
+    """How much lived time one batch represents, whatever corpus it came from.
+
+    The developmental clock is meant to run on experience rather than on optimizer
+    steps, so that the curriculum fires at the same point on any batch size or GPU.
+    That only worked for film, which carried an explicit duration; reading and
+    listening advanced it by nothing.
+
+    Film reports its own duration. Speech is measured from its sample count. Text has
+    no duration of its own, so it is converted at a reading speed — 250 words per
+    minute, at roughly five bytes a word — which is what makes an hour spent reading
+    comparable to an hour spent watching.
+    """
+    explicit = batch.get("experience_seconds")
+    if explicit is not None:
+        return float(explicit.sum())
+
+    if source == "speech":
+        lengths = batch.get("audio_length")
+        if lengths is not None:
+            return float(lengths.sum()) / max(cfg.sample_rate, 1)
+        audio = batch.get("audio")
+        if audio is not None:
+            return float(audio.shape[0] * audio.shape[-1]) / max(cfg.sample_rate, 1)
+        return 0.0
+
+    if source == "text":
+        tokens = batch.get("text")
+        if tokens is None:
+            return 0.0
+        bytes_read = float(tokens.numel())
+        return bytes_read / (BYTES_PER_WORD * WORDS_PER_MINUTE / 60.0)
+
+    return 0.0
+
+
+# Reading speed used to convert bytes of prose into lived seconds.
+WORDS_PER_MINUTE = 250.0
+BYTES_PER_WORD = 5.0
 
 
 class LifespanTrainer:
@@ -129,6 +173,55 @@ class LifespanTrainer:
         # does not fill with material it already understood.
         self._reading_threshold = 0.0
         self._hearing_threshold = 0.0
+
+        # The self-loop's carried state. The interoceptive reading is fed back into the
+        # next window's perception, so it persists exactly as the memory trace does.
+        self._last_self_state: Optional[torch.Tensor] = None
+        self._last_surprise = 0.0
+        # The curiosity centre, finally connected to something. It was a pure-Python
+        # bookkeeper used only by an autonomy loop whose decide() had no callers; the
+        # learning-progress channel it computes now feeds the appraisal that produces
+        # affect, which is what the owner meant by "curiosity and feelings centres".
+        self.curiosity = Curiosity()
+        self._learning_progress = 0.0
+        self.correctness = CorrectnessLog()
+        self.self_model = SelfModel()
+        self.narrator = SelfNarrator()
+
+    # ------------------------------------------------------------------- self
+    def _self_state(self, batch_size: int, dtype) -> torch.Tensor:
+        """The interoceptive state to perceive this step, carried from the last one."""
+        if self._last_self_state is None or self._last_self_state.shape[0] != batch_size:
+            from .selfhood import InteroceptiveState
+
+            return InteroceptiveState().to_tensor(batch_size, self.device, dtype)
+        return self._last_self_state.to(self.device, dtype)
+
+    def _recent_surprise(self, batch_size: int) -> torch.Tensor:
+        """Last window's world-model error, which is this window's novelty appraisal."""
+        return torch.full(
+            (batch_size,), self._last_surprise, device=self.device, dtype=torch.float32
+        )
+
+    @torch.no_grad()
+    def _familiarity(self, current: Dict[str, torch.Tensor]) -> float:
+        """Cosine similarity to the nearest stored episode. Zero when nothing is stored.
+
+        The first version of this read ``memory_latent.abs().mean()``, which is a
+        magnitude and not a similarity to anything — a fabricated channel dressed as a
+        measurement, which is the exact dishonesty the whole self-system is built to
+        avoid. If a channel cannot be measured it must read zero, not plausible.
+        """
+        if not len(self.episodic):
+            return 0.0
+        query = self.model.hippocampus.retrieval_query(current["memory_latent"].detach())
+        keys = self.episodic.active().to(query.device, query.dtype)
+        if keys.numel() == 0:
+            return 0.0
+        similarity = (
+            F.normalize(query.float(), dim=-1) @ F.normalize(keys.float(), dim=-1).T
+        )
+        return float(similarity.max(dim=-1).values.mean().clamp(0.0, 1.0))
 
     def _pick_amp_dtype(self) -> torch.dtype:
         if self.device.type != "cuda":
@@ -217,12 +310,16 @@ class LifespanTrainer:
             "media": self.media_step,
             "text": self.text_step,
             "speech": self.speech_step,
-            "voice": self.voice_step,
         }.get(source)
         if handler is None:
             raise ValueError(f"no training step for corpus {source!r}")
         self.model.train()
         metrics = handler(batch)
+        # Age advances on everything experienced, not on film alone. Only media_step
+        # used to report, so a reading-stage diet — where film is 15-25% of steps —
+        # aged the being four to six times slower than intended, and the hours it
+        # spent reading and listening counted as no experience at all.
+        self.curriculum.observe(experience_seconds(source, batch, self.cfg))
         metrics.update(
             {
                 "source": source,
@@ -301,6 +398,14 @@ class LifespanTrainer:
 
         totals: Dict[str, torch.Tensor] = {}
         states = []
+        self_observations = []
+        # Carried across windows and across steps, like the memory trace: how the being
+        # was a moment ago is part of how it perceives the next moment.
+        self_state = self._self_state(batch_size, dtype)
+        # Affect's perceptual outlet. Carried from window to window *inside* the
+        # sequence's single graph, so the gain head is trained by whether modulating
+        # perception that way actually helped.
+        affect_gain = None
         memory, narrative, resumed = self._resume_streams(batch, batch_size, dtype)
         store = self.episodic.active() if len(self.episodic) else None
 
@@ -322,10 +427,69 @@ class LifespanTrainer:
                     memory=memory,
                     episodic_store=store,
                     narrative=narrative,
+                    # The self-state measured at the *previous* window. It has to be the
+                    # previous one: the current window's surprise is not knowable until
+                    # after it has been perceived, and feeding a state derived from this
+                    # step's own output would close a loop with no time in it.
+                    interoception=self_state,
+                    affect_gain=affect_gain,
                     decode_visual=True,
                 )
                 states.append(current)
                 memory = current["memory"]
+
+                # The self-loop. Runs every window so affect and confidence track the
+                # sequence rather than being sampled once per batch.
+                # Its own answer, so metacognition has something to be confident
+                # *about*. Without this the head sees only the cognitive state and
+                # takes no gradient at all — measured.
+                own_logits = None
+                if grounding_gate > 0.0:
+                    own_logits = self.model.language_logits(
+                        current["memory_latent"], text[:, index],
+                        context=current["workspace_tokens"],
+                    )
+
+                # Whether that answer was actually right — the label that turns a
+                # confidence number into self-knowledge. Free: the being scored its own
+                # next-byte prediction anyway.
+                own_correct = None
+                if own_logits is not None:
+                    with torch.no_grad():
+                        target = text[:, index]
+                        predicted = own_logits[:, : target.shape[1]].argmax(dim=-1)
+                        valid = target.ne(ByteTokenizer.PAD)
+                        own_correct = (
+                            (predicted.eq(target) & valid).sum(dim=1).float()
+                            / valid.sum(dim=1).clamp_min(1).float()
+                        )
+
+                observation = self.model.self_system.observe(
+                    # The hippocampal memory, not its projection: the self-system is
+                    # sized on memory_dim, and memory_latent is model_dim.
+                    current["memory"].detach(),
+                    surprise=self._recent_surprise(batch_size),
+                    learning_progress=self._learning_progress,
+                    expected_progress=float(current["expected_progress"].detach().float().mean()),
+                    familiarity=self._familiarity(current),
+                    action=current["action_logits"].argmax(dim=-1).detach(),
+                    logits=own_logits,
+                    drives=drives,
+                    age_fraction=self.curriculum.age_fraction,
+                )
+                self_state = observation["tensor"].detach()
+                affect_gain = observation["gain"]
+                # The hypothalamus actually regulates. Its delta moves the drive vector
+                # the *next* window is perceived under, inside this sequence's graph, so
+                # the head is trained by whether that regulation helped rather than
+                # being a number nudged onto a detached buffer.
+                drives = (drives + 0.01 * current["drive_delta"]).clamp(0.0, 1.0)
+                observation["correct"] = own_correct
+                # How wrong, not merely whether. A model that can forecast the size of
+                # its error knows more about itself than one that can only forecast
+                # the fact of it.
+                observation["error"] = None if own_correct is None else 1.0 - own_correct
+                self_observations.append(observation)
 
                 decoded = current["decoded_frames"]
                 accumulate(
@@ -358,6 +522,9 @@ class LifespanTrainer:
                     ),
                 )
 
+                # Memory is asked what it saw, what it heard, and what was said. The
+                # third was built and never scored — 5.5M parameters that could not
+                # learn, on the one modality a question is most likely to be about.
                 accumulate(
                     "memory_recall",
                     (
@@ -370,8 +537,13 @@ class LifespanTrainer:
                             current["audio"],
                             audio_present[:, index],
                         )
+                        + masked_reconstruction_loss(
+                            self.model.hippocampus.reconstruct_text(current["memory"]),
+                            current["text"],
+                            text_present[:, index],
+                        )
                     )
-                    / 2.0,
+                    / 3.0,
                 )
 
                 if grounding_gate > 0.0:
@@ -452,7 +624,20 @@ class LifespanTrainer:
             )
             narrative_result = self.narrative(events, narrative)
             narrative = narrative_result["state"]
-            accumulate("narrative", self.narrative.next_event_loss(events, None))
+            accumulate(
+                "narrative",
+                self.narrative.next_event_loss(events, result=narrative_result),
+            )
+
+            # Affect's memory outlet, applied before the objective is summed. What it
+            # felt strongly about, it should be able to recall — so salience weights the
+            # recall objective rather than merely deciding what gets written, which is a
+            # no_grad decision and could never train the head.
+            if self_observations:
+                salience = torch.stack(
+                    [o["salience"].mean() for o in self_observations]
+                ).mean().clamp(0.25, 2.0)
+                totals["memory_recall"] = totals["memory_recall"] * salience
 
             workspaces = torch.stack([state["workspace"] for state in states], dim=1)
             variance, covariance = variance_covariance(workspaces.reshape(-1, self.cfg.model_dim))
@@ -472,6 +657,42 @@ class LifespanTrainer:
                 + self.cfg.narrative_weight * totals.get("narrative", 0.0)
                 + self.cfg.identity_weight * totals["identity"] / count
             )
+
+            # The self-objectives. Each is skipped when its label is absent rather than
+            # faked, so a silent window trains no prosody head and an unscoreable step
+            # trains no confidence head.
+            self_loss, self_metrics = self._self_losses(self_observations, states)
+            loss = loss + self_loss
+
+            # Curiosity chooses. The policy over epistemic actions is trained by the
+            # learning progress its choices produced, with the value head as baseline —
+            # which is what closes the loop the self-system turns on: curiosity scores
+            # progress, the policy picks where to attend, agency measures what that
+            # changed, and appraisal turns it into affect that biases the next choice.
+            policy = self._policy_loss(states, self_observations)
+            loss = loss + self.cfg.policy_weight * policy["total"]
+            self_metrics["policy"] = float(policy["policy"].detach())
+            self_metrics["value_baseline"] = float(policy["value"].detach())
+            self_metrics["policy_entropy"] = float(policy["entropy"].detach())
+            self_metrics["curiosity_reward"] = self._learning_progress
+
+            # Inquiry: how worth asking about is the thing it cannot resolve? Scored
+            # against how much that slot's instability actually fell by the next
+            # window, so the being learns not to ask about noise.
+            # The hypothalamus forecasts how much this situation affords. Its label is
+            # the learning progress actually measured on the step, which is what makes
+            # curiosity anticipatory rather than a running commentary.
+            progress_target = torch.full(
+                (len(states),), float(self._learning_progress), device=self.device
+            )
+            expected = torch.stack([s_["expected_progress"].mean() for s_ in states])
+            accumulate("drive", F.smooth_l1_loss(expected.float(), progress_target))
+            loss = loss + 0.05 * totals["drive"]
+            self_metrics["drive_forecast"] = float(totals["drive"].detach())
+
+            inquiry = self._inquiry_loss(states)
+            loss = loss + self.cfg.inquiry_weight * inquiry
+            self_metrics["inquiry"] = float(inquiry.detach())
             if grounding_gate > 0.0:
                 loss = loss + grounding_gate * (
                     self.cfg.speech_grounding_weight * totals["grounding"] / count
@@ -488,7 +709,16 @@ class LifespanTrainer:
                 self.grounding_queue.enqueue(
                     self.model.association.text_projector(states[-1]["text"])
                 )
-            self._write_episodes(states, surprise, batch)
+            self._write_episodes(states, surprise, batch, self_observations)
+            # Learning progress on this stream: how fast the world model's error is
+            # falling here. Rewarding the derivative rather than the error is what
+            # stops a noisy stream capturing attention forever.
+            streams = batch.get("stream")
+            key = (streams[0] if isinstance(streams, (list, tuple)) else "media") or "media"
+            world_error = float(totals.get("world", torch.zeros(())).detach()) / max(count - 1, 1)
+            self._learning_progress = self.curiosity.observe(str(key), world_error)
+            self._last_self_state = self_state.detach().cpu()
+            self._last_surprise = float(surprise[:, :-1].mean()) if surprise.shape[1] > 1 else 0.0
             self._remember_streams(batch, memory, narrative, length)
             self.drives = (
                 self.drives + 0.01 * states[-1]["drive_delta"].detach().float()
@@ -503,7 +733,6 @@ class LifespanTrainer:
                 flat.std(dim=0).mean() if flat.shape[0] > 1 else torch.zeros((), device=flat.device)
             )
 
-        self.curriculum.observe(float(batch["experience_seconds"].sum()))
         return {
             "loss": float(loss.detach()),
             "pixels": float(totals["pixels"].detach()) / count,
@@ -517,16 +746,131 @@ class LifespanTrainer:
             "narrative": float(totals.get("narrative", torch.zeros(())).detach()),
             "identity": float(totals["identity"].detach()) / count,
             "resumed": resumed,
+            **self_metrics,
             "workspace_std": float(spread),
             "workspace_rank": float(rank),
             "grad_norm": grad_norm,
         }
 
+    def _policy_loss(self, states, observations=None):
+        """Advantage-weighted policy gradient rewarded by learning progress.
+
+        The reward is a scalar for the whole step rather than per-action credit: with
+        one intrinsic signal and no environment there is nothing finer to attribute
+        with, and pretending otherwise would be inventing structure. It is enough to
+        move the policy toward whatever it was doing when understanding improved.
+        """
+        from .regions.basal_ganglia import policy_loss
+
+        logits = torch.stack([s["action_logits"] for s in states], dim=1)
+        value = torch.stack([s["value"] for s in states], dim=1)
+        action = logits.detach().argmax(dim=-1)
+        reward = torch.full_like(value, float(self._learning_progress))
+
+        # Affect's third outlet: how widely to explore. A frightened or bored being
+        # should not weigh its options the same way an engaged one does, and scaling
+        # the logits is the whole of what that means here. It is also what puts the
+        # temperature head on the loss path — an outlet nothing consumes is decoration.
+        if observations:
+            temperature = torch.stack(
+                [o["temperature"] for o in observations], dim=1
+            ).clamp(0.25, 4.0)
+            logits = logits / temperature.unsqueeze(-1)
+
+        return policy_loss(
+            logits.reshape(-1, logits.shape[-1]),
+            value.reshape(-1),
+            action.reshape(-1),
+            reward.reshape(-1),
+        )
+
+    def _inquiry_loss(self, states):
+        """Train ``worth`` against the uncertainty reduction that actually followed.
+
+        The module's docstring always claimed it was "trained by whether the answer
+        actually reduced uncertainty"; no such objective existed and its 10M parameters
+        never moved. The honest passive version of that label is available here: take
+        the instability of the slot it wanted to ask about, and see how much lower that
+        slot's instability is one window later. A being that learns this stops asking
+        about noise, because noise never resolves.
+        """
+        if len(states) < 2:
+            return torch.zeros((), device=self.device)
+
+        total = torch.zeros((), device=self.device)
+        for index in range(len(states) - 1):
+            slots = states[index]["object_slots"]
+            entity, chosen = self.model.inquiry.most_uncertain_slot(slots)
+            question = self.model.inquiry(states[index]["memory_latent"], entity)
+
+            with torch.no_grad():
+                before = slots.float().var(dim=1).mean(dim=-1)
+                after = states[index + 1]["object_slots"].float().var(dim=1).mean(dim=-1)
+                rows = torch.arange(slots.shape[0], device=slots.device)
+                # How much the uncertainty about *that* slot fell. Normalized, so the
+                # target is "what fraction of the confusion resolved" rather than a
+                # quantity that shrinks with the model over a lifetime.
+                resolved = (
+                    (before[rows, chosen] - after[rows, chosen])
+                    / before[rows, chosen].clamp_min(1e-6)
+                ).clamp(0.0, 1.0)
+
+            total = total + F.binary_cross_entropy(
+                question["worth"].float().clamp(1e-6, 1 - 1e-6), resolved
+            )
+        return total / max(len(states) - 1, 1)
+
+    def _self_losses(self, observations, states):
+        """Score every self-objective that has a label available this step.
+
+        The labels all come from the being's own next moment: the agency model is
+        scored against the memory state it actually arrived in, the appraisal forecast
+        against the appraisal that actually followed, and the prosody head against the
+        mel the ear actually heard. Nothing here needs an annotation.
+        """
+        total = torch.zeros((), device=self.device)
+        merged: Dict[str, float] = {}
+        if not observations:
+            return total, merged
+
+        for index, observation in enumerate(observations):
+            following = states[index + 1] if index + 1 < len(states) else None
+            value, metrics = self.model.self_system.losses(
+                observation,
+                correct=observation.get("correct"),
+                actual_error=observation.get("error"),
+                actual_next_memory=(
+                    following["memory"].detach() if following is not None else None
+                ),
+                mel=states[index].get("mel"),
+                mel_mask=states[index].get("mel_mask"),
+            )
+            total = total + value
+            merged = metrics
+        return total / max(len(observations), 1), merged
+
     @torch.no_grad()
-    def _write_episodes(self, states, surprise: torch.Tensor, batch: Dict[str, object]) -> None:
+    def _remember_self(self, observations) -> None:
+        """Write the moments when something about the being changed."""
+        for observation in observations:
+            event = self.narrator.observe(
+                observation["state"], domain="media", age_years=self.curriculum.age_years
+            )
+            if event is not None:
+                self.self_model.remember_self(
+                    kind=event["kind"], text=event["text"], state=event["state"],
+                    age_years=event["age_years"], salience=event.get("salience", 0.0),
+                )
+
+    @torch.no_grad()
+    def _write_episodes(
+        self, states, surprise: torch.Tensor, batch: Dict[str, object], observations=None
+    ) -> None:
         """Close an episode wherever the world model was most surprised."""
         if surprise.numel() == 0 or len(self.episodic) >= self.episodic.capacity:
             return
+        if observations:
+            self._remember_self(observations)
         boundaries = batch_boundaries(surprise, self.cfg.event_boundary_percentile)
         paths = batch.get("path")
         for row, column in boundaries.nonzero(as_tuple=False).tolist():
@@ -650,36 +994,6 @@ class LifespanTrainer:
             "loss": float(loss.detach()),
             "ctc": float(hearing.detach()),
             "audio_recon": float(reconstruction.detach()),
-            "grad_norm": grad_norm,
-        }
-
-    # ---------------------------------------------------------- voice (speaking)
-    def voice_step(self, batch: Dict[str, object]) -> Dict[str, float]:
-        """Predict the mel of an utterance from its text — the inverse of the ear."""
-        audio = batch["audio"].to(self.device, non_blocking=True)
-        text = batch["text"].to(self.device, non_blocking=True)
-        babble = self.curriculum.gate("voice") < 1.0
-
-        with self._autocast():
-            with torch.no_grad():
-                target = self.model.auditory_cortex.front_end(audio).to(self.cfg.torch_dtype)
-            encoded = self.model.auditory_cortex(
-                audio.to(self.cfg.torch_dtype), mask_input=False
-            )
-            state = encoded["latent"]
-
-            # Early in life the voice imitates what it hears with no text to go on.
-            # That is what babbling is, and it is the honest sound of an untrained voice.
-            predicted = self.model.vocal_cortex(
-                state, None if babble else text, frames=target.shape[1]
-            )
-            loss = self.cfg.voice_weight * F.smooth_l1_loss(predicted, target)
-
-        grad_norm = self._optimize(loss)
-        return {
-            "loss": float(loss.detach()),
-            "mel": float(loss.detach()) / max(self.cfg.voice_weight, 1e-8),
-            "babble": float(babble),
             "grad_norm": grad_norm,
         }
 

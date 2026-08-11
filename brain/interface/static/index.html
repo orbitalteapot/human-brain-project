@@ -73,8 +73,9 @@
         <button id="mic" title="hold to speak">🎤</button>
       </div>
       <div class="hint">
-        Typing and speaking reach the brain the same way once the words exist — the
-        microphone just goes through its ear first.
+        Typing and talking reach the brain the same way once the words exist — the
+        microphone just goes through its ear first. It always answers in writing: there
+        is no voice, and no motor system of any kind, in this being.
       </div>
     </div>
   </div>
@@ -105,23 +106,6 @@
     </div>
 
     <div class="card">
-      <h2>Audio output</h2>
-      <select id="speaker"></select>
-      <label>volume <span id="volValue">1.0</span></label>
-      <input type="range" id="volume" min="0" max="1" step="0.05" value="1">
-      <label>voice</label>
-      <select id="voice">
-        <option value="learned">its own (mel + Griffin-Lim)</option>
-        <option value="piper">borrowed (Piper)</option>
-      </select>
-      <label class="toggle"><input type="checkbox" id="speak" checked> speak replies</label>
-      <div class="hint">
-        Its own voice is robotic by construction — Griffin-Lim reconstructs phase — and
-        is babble until the vocal cortex has trained.
-      </div>
-    </div>
-
-    <div class="card">
       <h2>State</h2>
       <div class="metrics">
         <span>age (sim years)</span><b id="m-age">—</b>
@@ -140,7 +124,7 @@
 const $ = id => document.getElementById(id);
 const log = $('chatlog');
 let socket, audioCtx, micStream, processor, camStream, sending = false;
-let gain = 1.0, volume = 1.0;
+let gain = 1.0;
 
 function addTurn(who, what, cls) {
   const div = document.createElement('div');
@@ -167,7 +151,6 @@ async function listDevices() {
   };
   fill($('camera'), 'videoinput', 'Camera');
   fill($('microphone'), 'audioinput', 'Microphone');
-  fill($('speaker'), 'audiooutput', 'Output');
 }
 
 async function startCamera() {
@@ -242,7 +225,6 @@ function connect() {
     } else if (msg.type === 'reply') {
       if (msg.heard) addTurn('you', msg.heard);
       addTurn('being', msg.reply || '…', 'being');
-      if (msg.audio) play(msg.audio);
     } else if (msg.type === 'status') {
       $('m-age').textContent = (msg.age_years ?? 0).toFixed(4);
       $('m-steps').textContent = msg.steps ?? 0;
@@ -254,14 +236,6 @@ function connect() {
   };
 }
 
-function play(b64) {
-  const bytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
-  const audio = new Audio(URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' })));
-  audio.volume = volume;
-  if (audio.setSinkId && $('speaker').value) audio.setSinkId($('speaker').value).catch(() => {});
-  audio.play().catch(() => {});
-}
-
 const send = () => {
   const text = $('say').value.trim();
   if (text && socket?.readyState === 1) {
@@ -271,10 +245,7 @@ const send = () => {
 };
 const refresh = () => socket?.readyState === 1 && socket.send(JSON.stringify({ type: 'status' }));
 const settings = () => socket?.readyState === 1 && socket.send(JSON.stringify({
-  type: 'settings', value: {
-    ear_backend: $('ear').value, voice_backend: $('voice').value,
-    speak_replies: $('speak').checked
-  }
+  type: 'settings', value: { ear_backend: $('ear').value }
 }));
 
 // -------------------------------------------------------------------- wiring
@@ -283,17 +254,17 @@ $('say').onkeydown = e => e.key === 'Enter' && send();
 $('camera').onchange = startCamera;
 $('microphone').onchange = startMic;
 $('gain').oninput = e => { gain = +e.target.value; $('gainValue').textContent = gain.toFixed(1); };
-$('volume').oninput = e => { volume = +e.target.value; $('volValue').textContent = volume.toFixed(2); };
-['ear', 'voice', 'speak'].forEach(id => $(id).onchange = settings);
+$('ear').onchange = settings;
 
 // Push-to-talk: audio streams only while held, so the ear is not fed the whole room.
+// Releasing tells the brain to listen to what just arrived — you are the one speaking.
 const startTalk = e => { e.preventDefault(); sending = true; $('mic').classList.add('recording'); };
 const stopTalk = e => {
   e.preventDefault();
   if (!sending) return;
   sending = false;
   $('mic').classList.remove('recording');
-  socket?.readyState === 1 && socket.send(JSON.stringify({ type: 'speak' }));
+  socket?.readyState === 1 && socket.send(JSON.stringify({ type: 'listen' }));
 };
 $('mic').addEventListener('mousedown', startTalk);
 $('mic').addEventListener('touchstart', startTalk);

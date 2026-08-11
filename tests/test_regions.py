@@ -19,7 +19,6 @@ from brain.regions import (
     LanguageCortex,
     LanguageProductionCortex,
     PrefrontalCortex,
-    VocalCortex,
 )
 
 
@@ -31,7 +30,7 @@ def small() -> Config:
         model_dim=64, transformer_heads=4, memory_dim=96,
         transformer_layers=1, frame_encoder_layers=1, temporal_encoder_layers=1,
         auditory_layers=1, text_encoder_layers=1, language_production_layers=2,
-        vocal_layers=1, narrative_layers=1, video_frames=2, num_object_slots=3,
+        narrative_layers=1, video_frames=2, num_object_slots=3,
         workspace_audio_tokens=4, workspace_text_tokens=4, workspace_memory_tokens=2,
         text_tokens=32, param_dtype="fp32",
     )
@@ -181,25 +180,22 @@ def test_generation_stops_at_end_of_utterance(small):
     assert tokens.shape[1] <= 10
 
 
-# --------------------------------------------------------------------- voice
-def test_vocal_cortex_predicts_what_the_ear_perceives(small):
-    """Speaking and hearing must share one representation, or the cycle cannot close."""
-    cortex = VocalCortex(small)
-    mel = cortex(torch.randn(2, small.model_dim), torch.randint(1, 200, (2, small.text_tokens)))
-    assert mel.shape == (2, small.mel_frames, small.mel_bins)
+# ------------------------------------------------- nothing on the motor side
+def test_the_brain_has_no_motor_region_at_all(small):
+    """The being sees and hears; everything it emits, it emits as text.
 
+    A vocal cortex would be motor output under a sensory-sounding name — the motor
+    cortex is precisely what drives the larynx — so its absence is the property, not an
+    unfinished module. Asserted on the assembled brain because a deleted file proves
+    nothing about what got wired in.
+    """
+    from brain.regions import __all__ as exported
 
-def test_babble_needs_no_text(small):
-    """Before it has words, the voice imitates what it hears — that is what babble is."""
-    mel = VocalCortex(small)(torch.randn(2, small.model_dim), None)
-    assert mel.shape == (2, small.mel_frames, small.mel_bins)
-
-
-def test_durations_are_non_negative(small):
-    cortex = VocalCortex(small)
-    durations = cortex.durations(torch.randn(2, small.model_dim), torch.randint(1, 200, (2, 16)))
-    assert durations.shape == (2, 16)
-    assert (durations >= 0).all()
+    assembled = Brain(small)
+    for name in ("vocal_cortex", "motor_cortex", "larynx"):
+        assert not hasattr(assembled, name), f"{name} is motor output and must not exist"
+    assert not hasattr(assembled, "vocalize"), "nothing may render the brain to audio"
+    assert not any("Vocal" in n or "Motor" in n for n in exported)
 
 
 # ------------------------------------------------------------------ binding
@@ -228,7 +224,8 @@ def test_padding_does_not_vote_in_the_utterance_summary(small):
 
 # ---------------------------------------------------- subcortical, retasked
 def test_every_action_is_epistemic(small):
-    assert ACTIONS == ("attend", "ask", "read", "replay", "speak")
+    # "speak" became "report": the being writes, it has no larynx.
+    assert ACTIONS == ("attend", "ask", "read", "replay", "report")
     ganglia = BasalGanglia(small)
     policy = ganglia.policy(torch.randn(2, small.memory_dim))
     assert policy["probabilities"].shape == (2, len(ACTIONS))
@@ -255,7 +252,7 @@ def test_encode_produces_every_downstream_signal(brain, small):
     with torch.no_grad():
         out = brain.encode(language_gate=torch.ones(2, 1), **senses(small))
     for key in ("workspace", "memory", "memory_latent", "object_slots", "audio_frames",
-                "text_tokens", "affect", "prosody", "turn_logit", "value", "mel"):
+                "text_tokens", "value", "mel"):
         assert key in out, f"missing {key}"
 
 
@@ -271,19 +268,21 @@ def test_closed_language_gate_skips_the_stack_entirely(brain, small):
 def test_gradients_reach_every_region(small):
     """Nothing should sit in the graph collecting weight decay and no gradient."""
     model = Brain(small).train()
-    out = model.encode(language_gate=torch.ones(2, 1), **senses(small))
+    from brain.selfhood import InteroceptiveState
+
+    inputs = senses(small)
+    inputs["interoception"] = InteroceptiveState(confidence=0.6, surprise=0.4).to_tensor(2)
+    out = model.encode(language_gate=torch.ones(2, 1), **inputs)
     loss = (
         out["workspace"].square().mean()
         + out["visual_reconstruction"].square().mean()
-        + out["affect"].square().mean()
-        + out["prosody"].square().mean()
-        + out["turn_logit"].square().mean()
+        + out["value"].square().mean()
         + out["drive_delta"].square().mean()
         + out["value"].square().mean()
     )
     loss.backward()
     for region in ("visual_cortex", "auditory_cortex", "prefrontal_cortex", "hippocampus",
-                   "basal_ganglia", "amygdala", "hypothalamus", "thalamus", "brainstem"):
+                   "basal_ganglia", "self_system", "hypothalamus", "thalamus", "brainstem"):
         module = getattr(model, region)
         assert any(
             p.grad is not None and float(p.grad.abs().sum()) > 0 for p in module.parameters()

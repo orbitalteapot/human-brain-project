@@ -1,9 +1,10 @@
 """The web interface: one app, two modes.
 
-``live`` is the conversation — camera and microphone up, text and speech down.
+``live`` is the conversation — camera and microphone up, text down. Nothing audible
+comes back: the being has no voice, so its side of the exchange is always written.
 ``training`` is the dashboard — losses, the collapse monitor, reconstructions, and
-playable audio, so you can watch and hear the being develop rather than reading numbers
-off a terminal.
+playable audio of what it *heard* and what its auditory cortex rebuilt, so you can watch
+and hear the being develop rather than reading numbers off a terminal.
 
 The publish path always holds only the most recent frame. A browser that cannot keep up
 gets stale frames dropped rather than backing up the training loop behind it — the one
@@ -186,7 +187,7 @@ def create_app(session=None, dashboard: Optional[Broadcast] = None, mode: str = 
 
     @app.websocket("/live")
     async def live(socket: WebSocket) -> None:
-        """Camera frames and microphone audio up; text, speech, and activity down."""
+        """Camera frames and microphone audio up; text and activity down."""
         await socket.accept()
         if session is None:
             await socket.send_json({"error": "no live session"})
@@ -207,7 +208,9 @@ def create_app(session=None, dashboard: Optional[Broadcast] = None, mode: str = 
                     session.listen(chunk, int(message.get("sample_rate", 16_000)))
                 elif kind == "say":
                     await _reply(socket, session, str(message.get("text", "")))
-                elif kind == "speak":
+                elif kind == "listen":
+                    # The *user* has finished talking; transcribe what came in. This is
+                    # the ear, not a mouth — nothing about it produces sound.
                     heard = session.transcribe()
                     if heard.get("text", "").strip():
                         await socket.send_json({"type": "heard", **heard})
@@ -233,15 +236,7 @@ async def _reply(socket, session, text: str) -> None:
         "heard": result["heard"],
         "reply": result["reply"],
         "affect": result["affect"],
-        "turn_logit": result["turn_logit"],
     }
-    if "audio" in result:
-        from ..periphery.voice import to_wav_bytes
-
-        payload["audio"] = base64.b64encode(
-            to_wav_bytes(result["audio"], result["sample_rate"])
-        ).decode("ascii")
-        payload["voice_backend"] = result["voice_backend"]
     await socket.send_json(payload)
 
 

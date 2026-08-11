@@ -77,19 +77,39 @@ class NarrativeCortex(nn.Module):
         )
         contextual = self.norm(self.context(positioned, mask=causal))
 
+        # The recurrent trace joins the prediction. Without this the GRU runs, is
+        # returned, and is scored by nothing — 14.2M parameters frozen at their random
+        # initialization for the life of the run, whose output is nonetheless fed back
+        # into perception as top-down context and into the workspace as a token. The
+        # transformer branch alone sees a fixed window; the GRU is the part that
+        # carries an unbounded past, which is the whole reason a narrative timescale
+        # exists. Predicting from both puts it on the loss path.
         return {
             "state": state,
             "trace": trace,
             "context": contextual,
             # Position i predicts event i+1; the last has nothing to be scored against.
-            "predicted_next": self.predict(contextual),
+            "predicted_next": self.predict(contextual + trace),
         }
 
-    def next_event_loss(self, events: torch.Tensor, state: Optional[torch.Tensor] = None) -> torch.Tensor:
-        """How well the narrative anticipates what happens next."""
+    def next_event_loss(
+        self,
+        events: torch.Tensor,
+        state: Optional[torch.Tensor] = None,
+        result: Optional[Dict[str, torch.Tensor]] = None,
+    ) -> torch.Tensor:
+        """How well the narrative anticipates what happens next.
+
+        ``result`` lets the caller pass a forward pass it has already run. The trainer
+        used to run the sequence once from the *resumed* state to update continuity and
+        then call this, which ran it a second time from a *zero* state — so the loss
+        never saw the carried narrative and the second pass was pure waste. Passing the
+        result in scores the pass that actually happened.
+        """
         if events.shape[1] < 2:
             return events.sum() * 0.0
-        result = self(events, state)
+        if result is None:
+            result = self(events, state)
         predicted = result["predicted_next"][:, :-1]
         actual = events[:, 1:].detach()
         return torch.nn.functional.smooth_l1_loss(predicted, actual)

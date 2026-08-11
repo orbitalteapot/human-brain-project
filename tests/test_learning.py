@@ -61,10 +61,26 @@ def test_batch_size_does_not_change_the_schedule(curriculum):
 
 
 def test_nothing_linguistic_before_the_first_year(curriculum):
-    for gate in ("grounding", "hearing", "voice", "reading"):
+    for gate in ("grounding", "hearing", "reading"):
         assert curriculum.gate(gate) == 0.0
     assert curriculum.gate("vision") == 1.0
     assert curriculum.stage.name == "perception"
+
+
+def test_no_stage_ever_feeds_a_corpus_for_speaking(curriculum):
+    """Every gate and every corpus is on the way *in*, or is text on the way out.
+
+    A 'voice' gate would be a motor objective, and asking for one must raise rather
+    than silently score zero — the being has no motor system to open a gate onto.
+    """
+    from brain.curriculum import STAGES
+
+    assert "voice" not in GATES
+    with pytest.raises(KeyError):
+        curriculum.gate("voice")
+    for stage in STAGES:
+        assert "voice" not in stage.diet
+        assert sum(stage.diet.values()) == pytest.approx(1.0)
 
 
 def test_gates_ramp_rather_than_switch(curriculum):

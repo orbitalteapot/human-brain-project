@@ -35,6 +35,9 @@ class MindState:
     memory: Optional[torch.Tensor] = None
     narrative: Optional[torch.Tensor] = None
     drives: Optional[torch.Tensor] = None
+    # How it was. Persisted with the rest of the mind so reopening the interface
+    # tomorrow continues a state, not merely a set of facts.
+    interoception: Optional[torch.Tensor] = None
     experience_seconds: float = 0.0
     steps: int = 0
     sleep_cycles: int = 0
@@ -57,7 +60,7 @@ class MindState:
 
     def to(self, device: Union[str, torch.device]) -> "MindState":
         device = torch.device(device)
-        for name in ("memory", "narrative", "drives"):
+        for name in ("memory", "narrative", "drives", "interoception"):
             tensor = getattr(self, name)
             if tensor is not None:
                 setattr(self, name, tensor.to(device))
@@ -71,6 +74,7 @@ class MindState:
             "memory": None if self.memory is None else self.memory.detach().cpu(),
             "narrative": None if self.narrative is None else self.narrative.detach().cpu(),
             "drives": None if self.drives is None else self.drives.detach().cpu(),
+            "interoception": None if self.interoception is None else self.interoception.detach().cpu(),
             "experience_seconds": self.experience_seconds,
             "steps": self.steps,
             "sleep_cycles": self.sleep_cycles,
@@ -89,6 +93,7 @@ class MindState:
             memory=payload.get("memory"),
             narrative=payload.get("narrative"),
             drives=payload.get("drives"),
+            interoception=payload.get("interoception"),
             experience_seconds=float(payload.get("experience_seconds", 0.0)),
             steps=int(payload.get("steps", 0)),
             sleep_cycles=int(payload.get("sleep_cycles", 0)),

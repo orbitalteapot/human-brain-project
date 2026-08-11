@@ -1,12 +1,13 @@
 """InteractionSession: the being, live.
 
-Holds one conversation. Camera frames and microphone audio come in, text and speech go
-out, and the hippocampal trace carries across the whole exchange — including across a
+Holds one conversation. Camera frames and microphone audio come in, **text goes out**,
+and the hippocampal trace carries across the whole exchange — including across a
 restart, because MindState is checkpointed separately from the weights.
 
-Typing and speaking are the same path once the words exist. What differs is only how
-they get there: the keyboard hands over bytes directly, while the microphone goes
-through the ear, whichever backend is currently driving.
+The channels are asymmetric on purpose. You may type at it or speak to it, and both
+arrive the same way once the words exist: the keyboard hands over bytes directly, while
+the microphone goes through the ear, whichever backend is currently driving. It answers
+in writing either way, because it has no voice and nothing else to act with.
 """
 
 from __future__ import annotations
@@ -23,7 +24,6 @@ from ..config import Config
 from ..data.tokenizer import ByteTokenizer
 from ..memory import EntityStore, EpisodicStore, EventSegmenter, MindState
 from ..periphery.ear import build_ear
-from ..periphery.voice import build_voice
 
 
 class InteractionSession:
@@ -37,13 +37,13 @@ class InteractionSession:
         state: Optional[MindState] = None,
         episodic: Optional[EpisodicStore] = None,
         ear_backend: str = "whisper",
-        voice_backend: str = "learned",
         state_path: Optional[Path] = None,
     ):
         self.model = model.eval()
         self.cfg = cfg
         self.device = device
         self.state = state or MindState()
+        self.self_observation = None
         self.episodic = episodic or EpisodicStore(
             cfg.model_dim, cfg.episodic_capacity, identity_dim=cfg.identity_dim
         )
@@ -57,12 +57,9 @@ class InteractionSession:
 
         self.ear = build_ear(ear_backend, model=model, cfg=cfg, device=device)
         self.learned_ear = build_ear("learned", model=model, cfg=cfg, device=device)
-        self.voice = build_voice(voice_backend, model=model, cfg=cfg, device=device)
 
         self.settings: Dict[str, object] = {
             "ear_backend": ear_backend,
-            "voice_backend": voice_backend,
-            "speak_replies": True,
             "reply_max_bytes": 120,
             "sample_replies": True,
         }
@@ -155,6 +152,21 @@ class InteractionSession:
 
         predicted = self.model.cerebellum.predict_next_passive(outputs["memory"])
         surprise = float(self.model.cerebellum.surprise(predicted, outputs["workspace"]).mean())
+
+        # The self-loop, live. What the dashboard reports as affect used to be a fixed
+        # random function of memory — the amygdala's head took zero gradient from any
+        # loss. These are appraised from measured quantities and the state is carried
+        # into the next moment's perception, exactly as in training.
+        self.self_observation = self.model.self_system.observe(
+            outputs["memory"],
+            surprise=torch.full((outputs["memory"].shape[0],), surprise, device=outputs["memory"].device),
+            action=outputs["action_logits"].argmax(dim=-1),
+            drives=self.state.drives,
+            age_fraction=min(self.state.age_years / max(self.cfg.years, 1e-9), 1.0),
+            boundary=False,
+        )
+        self.state.interoception = self.self_observation["tensor"].detach().cpu()
+
         if self.segmenter.observe(surprise) and text.strip():
             self.episodic.write(
                 self.model.hippocampus.summarize(outputs["memory"][0]),
@@ -165,7 +177,7 @@ class InteractionSession:
 
     @torch.no_grad()
     def respond(self, heard: str, speaker: str = "you") -> Dict[str, object]:
-        """Take a turn: perceive what was said, then answer in text and voice."""
+        """Take a turn: perceive what was said, then answer — in writing, always."""
         now = time.time()
         if heard.strip():
             self.state.remember_turn(speaker, heard, now, self.state.age_years)
@@ -182,17 +194,19 @@ class InteractionSession:
         reply = ByteTokenizer.decode(reply_ids[0].tolist()).strip()
         self.state.remember_turn("being", reply, time.time(), self.state.age_years)
 
+        state = self.self_observation["state"] if self.self_observation else None
         result: Dict[str, object] = {
             "heard": heard,
             "reply": reply,
-            "turn_logit": float(outputs["turn_logit"][0]),
-            "affect": outputs["affect"][0].float().cpu().tolist(),
+            "affect": [
+                state.valence if state else 0.0,
+                state.arousal if state else 0.0,
+                state.control if state else 0.0,
+            ],
+            # How it is, in words, rendered from measured values rather than generated.
+            # This is the reference a generated self-report is scored against.
+            "how_it_is": state.describe() if state else "",
         }
-        if self.settings["speak_replies"] and reply:
-            waveform = self.voice.say(reply, outputs["memory_latent"])
-            result["audio"] = waveform
-            result["sample_rate"] = self.voice.sample_rate
-            result["voice_backend"] = self.voice.name
         return result
 
     def _identities(self) -> Optional[torch.Tensor]:
@@ -284,10 +298,6 @@ class InteractionSession:
             self.ear = build_ear(
                 str(changes["ear_backend"]), model=self.model, cfg=self.cfg, device=self.device
             )
-        if "voice_backend" in changes:
-            self.voice = build_voice(
-                str(changes["voice_backend"]), model=self.model, cfg=self.cfg, device=self.device
-            )
         return dict(self.settings)
 
     # ------------------------------------------------------------- persistence
@@ -311,5 +321,4 @@ class InteractionSession:
             "events": self.segmenter.boundaries,
             "settings": dict(self.settings),
             "ear": self.ear.name,
-            "voice": self.voice.name,
         }

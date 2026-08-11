@@ -66,3 +66,7 @@ slurm-*.out
 .DS_Store
 Thumbs.db
 .idea/
+
+# Film memories and evaluation output
+memories/
+filmqa_results.json
