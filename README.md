@@ -228,7 +228,7 @@ mistake the previous version made.
 
 ## The original developmental brain
 
-Everything from the earlier design still exists and still runs — the fifteen brain
+Everything from the earlier design still exists and still runs — the fourteen brain
 regions, the simulated lifecycle, the object-slot visual cortex, curiosity, sleep
 consolidation, the episodic store, the live interface. It is documented in
 [docs/developmental-brain.md](docs/developmental-brain.md) and driven by `train.py`,

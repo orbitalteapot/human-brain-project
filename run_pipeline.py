@@ -196,7 +196,7 @@ def ask_own_senses(state: PipelineState, approve_file: Path) -> bool:
             time.sleep(60)
 
     try:
-        answer = input("  Train its own ear and voice? [y/N] ").strip().lower()
+        answer = input("  Train its own ear? [y/N] ").strip().lower()
     except (EOFError, KeyboardInterrupt):
         return False
     return answer in {"y", "yes"}

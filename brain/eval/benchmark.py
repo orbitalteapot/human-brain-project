@@ -24,7 +24,6 @@ GUARDED = {
     "wer": ("lower", 0.10),
     "bits_per_byte": ("lower", 0.05),
     "recall": ("higher", 0.15),
-    "mcd": ("lower", 0.10),
     "slot_usage_uniformity": ("higher", 0.20),
 }
 

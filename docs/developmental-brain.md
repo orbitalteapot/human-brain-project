@@ -338,14 +338,13 @@ Re-running the same command after a crash, a reboot, or a deliberate stop **skip
 finished stages** and continues. Video is the one corpus you supply; everything else is
 fetched.
 
-**It asks before training its own ear and voice.** That gate is deliberate — those two
-stages roughly double the remaining compute for something Whisper and Piper already do
-well, and what they buy is authenticity rather than capability. Answer at the terminal,
-or from anywhere:
+**It asks before training its own ear.** That gate is deliberate — the stage costs a
+large block of compute for something Whisper already does well, and what it buys is
+authenticity rather than capability. Answer at the terminal, or from anywhere:
 
 ```bash
-touch checkpoints/approve_own_senses        # yes, train them
-touch checkpoints/approve_own_senses.no     # no, keep the borrowed ones
+touch checkpoints/approve_own_senses        # yes, train it
+touch checkpoints/approve_own_senses.no     # no, keep the borrowed ear
 python run_pipeline.py --days 18 --own-senses no   # decide up front
 ```
 
@@ -373,8 +372,9 @@ The dashboard at `http://127.0.0.1:8080` stays on the same URL through every sta
 - Curriculum stage, simulated age, and which gates are open
 - Input frames beside their reconstructions, and **slot masks as a colour overlay** — you
   watch objects separate
-- **Playable audio**: what it heard, what it reconstructed, and its own speech. This is
-  how babble becoming words *sounds* rather than reads
+- **Playable audio**: what it heard, and what its auditory cortex reconstructed from a
+  masked copy of it. The second catching up to the first is what learning to hear sounds
+  like. Nothing on this dashboard is the being talking — it has no voice
 - Which pipeline stage is running and how many hours have gone in
 
 **Do:**
@@ -408,13 +408,13 @@ Slow training is recoverable; silently training on an empty corpus is not.
 
 ### Talking to it while it trains
 
-You can, but not on the GPU at the same time. The arithmetic at the default 1.5B:
+You can, but not on the GPU at the same time. The arithmetic at the default 1.3B:
 
 | | |
 |---|---|
-| Training | ~10 GB state + ~15 GB activations = **~25 GB** |
+| Training | ~9 GB state + ~14 GB activations = **~23 GB** |
 | A second process for inference | weights + activations + CUDA context = **~5 GB** |
-| Together | **~30 GB of 32** — no headroom, so fragmentation kills one of them |
+| Together | **~28 GB of 32** — almost no headroom, so fragmentation kills one of them |
 
 So the trainers record that they hold the card, and `chat.py` and `live.py` notice and
 **run on the CPU instead**. Replies take a few seconds rather than milliseconds, and the
@@ -468,7 +468,7 @@ python transcribe.py corpora/video/          # Whisper sidecars, for grounding
 
 ### Step 2 — Grow the organs
 
-Each trains alone against its own metric. Run them **one at a time** — two at 1.2B would
+Each trains alone against its own metric. Run them **one at a time** — two at 1.3B would
 need 27 GB of a 32 GB card and contend badly.
 
 ```bash
@@ -476,10 +476,11 @@ need 27 GB of a 32 GB card and contend badly.
 python train_reading.py corpora/text  --viz --workers 16    # ~100 GPU-h
 python train_vision.py  corpora/video --viz --workers 16    # 50–100 GPU-h
 
-# Background track — Whisper and Piper cover these meanwhile, so they never block
+# Background track — Whisper covers this meanwhile, so it never blocks
 python train_hearing.py corpora/speech --viz --workers 16   # 100–200 GPU-h
-python train_voice.py   corpora/voice  --viz --workers 16   # 30–50 GPU-h
 ```
+
+Three trainers, not four. There is no voice to train.
 
 Watch [http://127.0.0.1:8080](http://127.0.0.1:8080) while they run. Stop when the gate
 in the table above is met — or when a metric flatlines, which means something is wrong
@@ -508,14 +509,15 @@ binds words to things. Resumes automatically if interrupted.
 
 ```bash
 python live.py                                        # http://127.0.0.1:8080
-python live.py --ear learned --voice learned          # its own senses only
+python live.py --ear learned                          # its own ear only
 python live.py --autonomous --library ~/documents     # keeps developing unprompted
 python chat.py                                        # headless text, same memory
 ```
 
-Pick camera, microphone, and output device in the settings panel. Typing and speaking
-reach the brain the same way once the words exist; the microphone just goes through its
-ear first. Close it and reopen tomorrow — the conversation continues.
+Pick camera and microphone in the settings panel. Typing and talking reach the brain the
+same way once the words exist; the microphone just goes through its ear first. It always
+answers in writing — there is no audio coming back. Close it and reopen tomorrow — the
+conversation continues.
 
 ### Verify everything is running as one brain
 
@@ -535,17 +537,18 @@ for region, live in m.active_regions(out).items(): print(('  OK ' if live else '
 "
 ```
 
-All fifteen should read `OK`.
+All fourteen should read `OK`. There is no fifteenth: the vocal cortex is gone, and with
+it every motor path out of the brain.
 
 **The training dashboard** (`--viz`) shows loss curves, the collapse monitor, curriculum
 gates, input beside its reconstruction, slot masks as a colour overlay so you can watch
-objects separate, and **playable audio** — heard, reconstructed, and its own speech. That
-last panel is how babble becoming words *sounds* rather than reads.
+objects separate, and **playable audio** — what it heard, and what the auditory cortex
+rebuilt from a masked copy. Both panels are the ear; neither is the being talking.
 
-**The live interface** has device pickers for camera, microphone, and audio output, plus
-switches between its own ear and Whisper, and its own voice and Piper. Typing and speaking
-reach the brain the same way once the words exist; the microphone just goes through its
-ear first. A/B-ing learned against borrowed is itself a progress readout.
+**The live interface** has device pickers for camera and microphone, plus a switch
+between its own ear and Whisper. Typing and talking reach the brain the same way once the
+words exist; the microphone just goes through its ear first, and the reply comes back as
+text. A/B-ing the learned ear against the borrowed one is itself a progress readout.
 
 ---
 
@@ -558,10 +561,12 @@ Sized against what each capability demonstrably needs, not against available VRA
 | Hearing | Auditory + CTC | 150–250M | Whisper-base is 74M and works |
 | Writing | Language production | 300–500M | Byte-level needs more than subword |
 | Reading | Language cortex | 150–250M | — |
-| Speaking | Vocal cortex | 50–100M | Tacotron2 is 28M |
 | Objects | Visual + slots | 200–300M | SAVi-class 10–50M is adequate |
 | Integration | Workspace, memory, heads | 100–150M | — |
-| **Total** | | **~950M floor · ~1.2B sweet spot** | |
+| **Total** | | **~900M floor · ~1.1B sweet spot** | |
+
+Speaking has no row. It used to cost 50–100M for a vocal cortex; that budget is not spent
+at all, which is why the shipped default fell from 1.52B to 1.32B.
 
 ### Smaller cards
 
@@ -570,10 +575,10 @@ broken one — it is at the floor in the table above, not below it.
 
 | Preset | Params | Batch | Peak | What changes |
 |---|---|---|---|---|
-| `--preset 16gb` | 876M | 2 | ~10.6 GB | Works. Roughly 2-3x slower wall-clock, and noticeably weaker writing — byte-level language models benefit from width more than anything else here. |
-| `--preset 24gb` | 1.07B | 4 | ~16 GB | Close to the sweet spot. |
-| `--preset 32gb` | 1.52B | 6 | ~25 GB | The shipped default. |
-| `--preset cpu` | 24M | 1 | — | For checking the plumbing runs. Learns nothing. |
+| `--preset 16gb` | 741M | 2 | ~9.6 GB | Works. Roughly 2-3x slower wall-clock, and noticeably weaker writing — byte-level language models benefit from width more than anything else here. |
+| `--preset 24gb` | 918M | 4 | ~15 GB | Close to the sweet spot. |
+| `--preset 32gb` | 1.32B | 6 | ~23 GB | The shipped default. |
+| `--preset cpu` | 15M | 1 | — | For checking the plumbing runs. Learns nothing. |
 
 The small batch a 16 GB card forces would normally cripple the contrastive objectives —
 two in-batch negatives is not a learning signal. The negative queue is exactly the
@@ -628,13 +633,13 @@ modern GPU running continuously:
 | Reading | ~100 | Coherent sentence structure |
 | Vision + objects | 50–100 | Stable object slots |
 | Integration | 100–200 | Grounding, dialogue, turn-taking |
-| **Working brain, borrowed ear and voice** | **~250–400** | ≈ 1.5–2.5 weeks |
+| **Working brain, borrowed ear** | **~250–400** | ≈ 1.5–2.5 weeks |
 | Hearing from scratch | 100–200 | WER 20–30% — its own ear |
-| Voice from scratch | 30–50 | Its own voice, robotic by construction |
-| **Fully self-contained** | **~400–650** | ≈ 3–4 weeks |
+| **Fully self-contained** | **~350–600** | ≈ 2–3.5 weeks |
 
-For calibration: **30 hours on 1000 hours of kids' films produces babble with speech-like
-prosody and no words.** The gap is roughly 10× the compute, on the right data.
+For calibration: **30 hours on 1000 hours of kids' films produces a transcript that is
+mostly wrong and a workspace that has barely separated objects.** The gap is roughly 10×
+the compute, on the right data.
 
 What is reasonable to expect: stable object perception, short-horizon prediction,
 word-object association, conversations it can resume tomorrow, self-directed reading, and
