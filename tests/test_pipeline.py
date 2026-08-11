@@ -418,11 +418,14 @@ def test_a_missing_url_is_not_retried(fetcher, tmp_path):
 
 
 def test_a_mirror_is_tried_when_the_primary_fails(fetcher, tmp_path):
+    """And what the primary left behind is discarded: mirrors lag, and finishing one
+    host's file off with another's build makes an archive that fails at extraction."""
     payload = b"mirrored" * 100
     calls = []
+    (tmp_path / "corpus.tar.gz.part").write_bytes(b"half a different build")
 
     def opener(url, offset=0):
-        calls.append(url)
+        calls.append((url, offset))
         if "primary" in url:
             raise _http_error(404)
         return _Response(payload, 200, {"Content-Length": str(len(payload))})
@@ -432,7 +435,8 @@ def test_a_mirror_is_tried_when_the_primary_fails(fetcher, tmp_path):
         tmp_path, opener=opener, sleep=lambda _: None,
     )
     assert result.read_bytes() == payload
-    assert len(calls) == 2
+    assert [url.split("//")[1].split(".")[0] for url, _ in calls] == ["primary", "mirror"]
+    assert calls[-1][1] == 0, "the mirror was asked to continue another host's file"
 
 
 def test_the_tar_inside_the_zip_is_unwrapped(fetcher, tmp_path):
@@ -494,10 +498,17 @@ def test_an_optional_corpus_failing_does_not_fail_the_run(fetcher, tmp_path, mon
     assert gone.offsets, "nothing was asked of the stand-in — a real request escaped"
 
 
-def test_parquet_needs_pyarrow_and_says_so(fetcher, tmp_path, monkeypatch):
+def test_parquet_needs_pyarrow_and_says_so_before_downloading(fetcher, tmp_path, monkeypatch):
+    """4 GiB spent discovering a missing import is 4 GiB of somebody's connection."""
     monkeypatch.setitem(sys.modules, "pyarrow", None)
     with pytest.raises(fetcher.MissingDependency, match="pyarrow"):
         fetcher.parquet_to_text(tmp_path / "shard.parquet", tmp_path / "out")
+
+    monkeypatch.setattr(fetcher.importlib.util, "find_spec", lambda _: None)
+    never = _Server(b"", fails=99)
+    with pytest.raises(fetcher.MissingDependency):
+        fetcher.fetch("modern_text", tmp_path, opener=never, sleep=lambda _: None)
+    assert not never.offsets, "it asked the network for something it could not unpack"
 
 
 def test_video_is_never_fetchable(fetcher, capsys):

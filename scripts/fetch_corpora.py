@@ -358,6 +358,11 @@ def download_any(urls: Sequence[str], destination: Path, **kwargs) -> Path:
     """Try each URL in turn — primary first, then mirrors — and return what landed."""
     last: Optional[BaseException] = None
     for index, url in enumerate(urls):
+        if index:
+            # Half a file from one host must never be finished off by another: mirrors
+            # lag, Gutenberg rebuilds weekly, and splicing two builds together yields an
+            # archive that looks fine until it fails at extraction, hours later.
+            (destination / (filename_for(url) + ".part")).unlink(missing_ok=True)
         try:
             return download(url, destination, **kwargs)
         except FetchError as error:
@@ -439,6 +444,20 @@ def unpack(archive: Path, destination: Path) -> None:
         parquet_to_text(archive, destination)
     else:
         extract(archive, destination)
+
+
+def check_requirements(name: str) -> None:
+    """Refuse before the download, not after it.
+
+    Discovering that a 4 GiB parquet corpus cannot be unpacked once it has finished
+    downloading is 4 GiB of somebody's connection spent on nothing.
+    """
+    needs = SOURCES[name].get("needs")
+    if needs and importlib.util.find_spec(needs) is None:
+        raise MissingDependency(
+            f"{name} is shipped as parquet and needs {needs} to become plain text — "
+            f"`pip install {needs}`, then ask for it again"
+        )
 
 
 # --------------------------------------------------------------------- verifying
@@ -650,11 +669,15 @@ def fetch(name: str, root: Path, keep_archive: bool = False, *,
     if destination.exists() and any(destination.iterdir()):
         print("  incomplete from an earlier run; re-fetching over it")
 
-    archives = [
-        download_any(part, root / "_archives", opener=opener, sleep=sleep, attempts=attempts)
-        for part in urls_for(name, shards)
-    ]
-    for archive in archives:
+    check_requirements(name)
+
+    # Unpacked as each part lands rather than at the end: a shard that cannot be
+    # unpacked stops the run after one download instead of after thirteen.
+    archives = []
+    for part in urls_for(name, shards):
+        archive = download_any(part, root / "_archives", opener=opener,
+                               sleep=sleep, attempts=attempts)
+        archives.append(archive)
         unpack(archive, destination)
 
     result = verify_corpus(name, root, shards)
