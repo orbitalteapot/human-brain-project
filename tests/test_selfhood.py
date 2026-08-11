@@ -51,6 +51,45 @@ from brain.selfhood import (
 from brain.selfhood.agency import realized_control
 
 
+@pytest.fixture(scope="module")
+def tiny_cfg():
+    import dataclasses
+
+    from brain.config import Config
+
+    return dataclasses.replace(
+        Config(), model_dim=64, transformer_heads=4, memory_dim=96,
+        transformer_layers=1, frame_encoder_layers=1, temporal_encoder_layers=1,
+        auditory_layers=1, text_encoder_layers=1, language_production_layers=1,
+        narrative_layers=1, video_frames=2, num_object_slots=3,
+        workspace_audio_tokens=4, workspace_text_tokens=4, workspace_memory_tokens=2,
+        text_tokens=32, param_dtype="fp32",
+    )
+
+
+@pytest.fixture
+def tiny_brain(tiny_cfg):
+    from brain.brain import Brain
+
+    torch.manual_seed(0)
+    return Brain(tiny_cfg)
+
+
+@pytest.fixture
+def tiny_senses(tiny_cfg):
+    cfg, batch = tiny_cfg, 2
+    return dict(
+        video=torch.rand(batch, cfg.video_frames, 3, cfg.image_size, cfg.image_size),
+        audio=torch.randn(batch, cfg.audio_samples) * 0.1,
+        text=torch.randint(1, 200, (batch, cfg.text_tokens)),
+        sensors=torch.zeros(batch, cfg.sensor_dim),
+        telemetry=torch.zeros(batch, cfg.telemetry_dim),
+        drives=torch.zeros(batch, cfg.drive_dim),
+        age_fraction=torch.ones(batch, 1),
+        language_gate=torch.ones(batch, 1),
+    )
+
+
 # ----------------------------------------------------------------- interoception
 def test_state_round_trips_through_a_tensor():
     state = InteroceptiveState(confidence=0.7, surprise=0.3, valence=-0.4)
@@ -457,3 +496,72 @@ def test_report_renders_without_optional_sections():
     text = report({"metacognition": metacognition_scores([0.9, 0.1], [1.0, 0.0])})
     assert "Metacognition" in text
     assert summarize({})["metacognition_auroc"] == pytest.approx(0.5)
+
+
+# ------------------------------------------------------- integration with Brain
+def test_interoception_reaches_the_workspace(tiny_brain, tiny_senses):
+    """The self-channel must be wired, not merely present.
+
+    ``Thalamus``'s relay was fed literal zeros in every code path that produced it,
+    so its first-layer weights took zero gradient for the whole life of the project.
+    This asserts the replacement channel is not the same thing with a new name.
+    """
+    from brain.selfhood import CHANNELS, InteroceptiveState
+
+    brain, batch = tiny_brain, tiny_senses["video"].shape[0]
+    without = brain.encode(**tiny_senses)
+    assert "self_tokens" not in without
+
+    state = InteroceptiveState(**{name: 0.3 + 0.01 * i for i, name in enumerate(CHANNELS)})
+    with_self = brain.encode(interoception=state.to_tensor(batch), **tiny_senses)
+    assert with_self["self_tokens"].shape[1] == brain.self_system.num_tokens
+    assert (
+        with_self["workspace_tokens"].shape[1]
+        == without["workspace_tokens"].shape[1] + brain.self_system.num_tokens
+    )
+
+
+def test_gradient_from_the_workspace_reaches_the_interoceptive_encoder(
+    tiny_brain, tiny_senses
+):
+    """The single test that decides whether the self-system is real.
+
+    If no gradient arrives here, the interoceptive encoder is 45M dead parameters
+    with a better docstring, which is precisely what it replaced.
+    """
+    from brain.selfhood import CHANNELS, InteroceptiveState
+
+    brain, batch = tiny_brain, tiny_senses["video"].shape[0]
+    state = InteroceptiveState(**{name: 0.3 + 0.01 * i for i, name in enumerate(CHANNELS)})
+    out = brain.encode(interoception=state.to_tensor(batch), **tiny_senses)
+
+    brain.zero_grad()
+    out["workspace"].square().mean().backward()
+    parameters = list(brain.self_system.encoder.named_parameters())
+    live = [n for n, p in parameters if p.grad is not None and p.grad.abs().sum() > 0]
+    assert len(live) == len(parameters), (
+        f"dead in the interoceptive encoder: "
+        f"{[n for n, _ in parameters if n not in live]}"
+    )
+
+
+def test_the_workspace_actually_depends_on_how_it_is(tiny_brain, tiny_senses):
+    """Attending to one's own state has to change the state one arrives in."""
+    from brain.selfhood import InteroceptiveState
+
+    brain, batch = tiny_brain.eval(), tiny_senses["video"].shape[0]
+    with torch.no_grad():
+        calm = brain.encode(
+            interoception=InteroceptiveState(confidence=0.95, surprise=0.05).to_tensor(batch),
+            **tiny_senses,
+        )["workspace"]
+        alarmed = brain.encode(
+            interoception=InteroceptiveState(confidence=0.05, surprise=0.95).to_tensor(batch),
+            **tiny_senses,
+        )["workspace"]
+    assert not torch.allclose(calm, alarmed, atol=1e-5)
+
+
+def test_config_token_count_matches_the_encoder(tiny_brain):
+    """Two places name the same number; a test keeps them from drifting."""
+    assert tiny_brain.cfg.workspace_self_tokens == tiny_brain.self_system.num_tokens

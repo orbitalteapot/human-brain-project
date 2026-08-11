@@ -28,6 +28,7 @@ import torch
 import torch.nn as nn
 
 from .config import Config
+from .selfhood.system import SelfSystem
 from .regions import (
     Amygdala,
     AssociationCortex,
@@ -84,6 +85,16 @@ class Brain(nn.Module):
         self.amygdala = Amygdala(cfg)
         self.hypothalamus = Hypothalamus(cfg)
 
+        # The self-system: interoception, affect, metacognition, agency. Replaces the
+        # amygdala's decorative affect head with one that is trained and that changes
+        # behaviour, and gives the workspace its own state to attend over.
+        self.self_system = SelfSystem(
+            model_dim=cfg.model_dim,
+            memory_dim=cfg.memory_dim,
+            action_dim=cfg.action_dim,
+            dropout=cfg.dropout,
+        )
+
         # Forward models, binding, and asking.
         self.cerebellum = Cerebellum(cfg)
         self.association = AssociationCortex(cfg)
@@ -114,6 +125,19 @@ class Brain(nn.Module):
         what comes back out modulates the next perception. Every region is co-active and
         the outputs of each are available to the others.
         """
+        # The self-system runs on every ``think``. Without an interoceptive state the
+        # workspace has nothing of its own to attend to and the channel is dormant —
+        # which is exactly the dead pathway this whole change exists to close. A
+        # neutral state is supplied when the caller has none, so the pathway is always
+        # live even on the first moment of a life.
+        if senses.get("interoception") is None:
+            from .selfhood import InteroceptiveState
+
+            reference = senses["video"]
+            senses["interoception"] = InteroceptiveState().to_tensor(
+                reference.shape[0], reference.device, reference.dtype
+            )
+
         outputs = self.encode(narrative=narrative_state, **senses)
         memory, latent = outputs["memory"], outputs["memory_latent"]
         workspace_tokens = outputs["workspace_tokens"]
@@ -133,6 +157,25 @@ class Brain(nn.Module):
 
         # Basal ganglia: what to do about any of it.
         outputs["policy"] = self.basal_ganglia.policy(memory)
+
+        # The self-loop: appraise the moment, feel something about it, judge how sure it
+        # is, and measure how much of what just happened it brought about. The reading
+        # produced here is what the *next* moment perceives.
+        observation = self.self_system.observe(
+            memory,
+            surprise=outputs["surprise"].detach().reshape(-1),
+            action=outputs["policy"]["choice"].detach(),
+            logits=outputs.get("language_logits"),
+            age_fraction=float(senses["age_fraction"].reshape(-1)[0]),
+        )
+        outputs["self_state"] = observation["state"]
+        outputs["interoception_next"] = observation["tensor"]
+        outputs["valence"] = observation["affect"]["valence"]
+        outputs["arousal"] = observation["affect"]["arousal"]
+        outputs["salience"] = observation["salience"]
+        outputs["control"] = observation["agency"]["control"]
+        if observation["metacognition"] is not None:
+            outputs["confidence"] = observation["metacognition"]["confidence"]
 
         # Inquiry: what it cannot resolve, and how much that is worth asking about.
         entity, slot_index = self.inquiry.most_uncertain_slot(outputs["object_slots"])
@@ -163,6 +206,7 @@ class Brain(nn.Module):
             "association": "word_object_alignment" in outputs,
             "basal_ganglia": "policy" in outputs,
             "amygdala": "affect" in outputs,
+            "self_system": "self_tokens" in outputs,
             "hypothalamus": "drive_delta" in outputs,
             "inquiry": "question_prompt" in outputs,
             "language_production": "language_logits" in outputs,
@@ -223,10 +267,17 @@ class Brain(nn.Module):
         episodic_store: Optional[torch.Tensor] = None,
         audio_lengths: Optional[torch.Tensor] = None,
         narrative: Optional[torch.Tensor] = None,
+        interoception: Optional[torch.Tensor] = None,
         decode_visual: bool = True,
         mask_audio: bool = True,
     ) -> Dict[str, torch.Tensor]:
-        """One perceptual moment. ``language_gate`` scalar in [0,1] gates comprehension."""
+        """One perceptual moment. ``language_gate`` scalar in [0,1] gates comprehension.
+
+        ``interoception`` is the being's own measured state, ``[B, len(CHANNELS)]``.
+        Passing it puts "how am I" into the workspace beside "what do I see", which is
+        the mechanism self-directed attention needs to exist at all. Omitting it falls
+        back to the previous behaviour, so an older checkpoint still runs.
+        """
         batch = video.shape[0]
         device, dtype = video.device, video.dtype
 
@@ -275,6 +326,13 @@ class Brain(nn.Module):
             # in a longer arc is available to perception and to what it says next.
             recalled = torch.cat([recalled, narrative.unsqueeze(1)], dim=1)
 
+        # Interoception: the being's own state, perceived. The thalamic ``sensors``
+        # channel was fed literal zeros in every code path that ever produced it, so
+        # this is the first signal that pathway has carried.
+        self_tokens = None
+        if interoception is not None:
+            self_tokens = self.self_system.tokens(interoception.to(dtype))
+
         workspace = self.prefrontal_cortex(
             slots=visual["slots"][:, -1],
             audio_frames=acoustic["frames"],
@@ -282,6 +340,7 @@ class Brain(nn.Module):
             sensor=sensor_latent,
             brainstem=brainstem_latent,
             memory_tokens=recalled,
+            self_tokens=self_tokens,
             audio_padding=acoustic["padding_mask"],
             text_padding=text_padding,
         )
@@ -319,6 +378,8 @@ class Brain(nn.Module):
         if "mel_reconstruction" in acoustic:
             output["mel_reconstruction"] = acoustic["mel_reconstruction"]
             output["mel_mask"] = acoustic["mel_mask"]
+        if self_tokens is not None:
+            output["self_tokens"] = self_tokens
         if decode_visual:
             output["visual_reconstruction"] = visual["reconstruction"]
             output["decoder_masks"] = visual["decoder_masks"]

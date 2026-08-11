@@ -185,14 +185,20 @@ class Config:
     def patch_pixels(self) -> int:
         return 3 * self.patch_size * self.patch_size
 
+    # Interoceptive tokens: one per group in InteroceptiveEncoder.GROUPS. Named here
+    # rather than imported to keep brain.config free of a dependency on brain.selfhood,
+    # which imports torch modules; asserted equal by a test so the two cannot drift.
+    workspace_self_tokens: int = 5
+
     @property
     def workspace_tokens(self) -> int:
-        """Slots + audio + text + retrieved memory + sensor + brainstem + CLS."""
+        """Slots + audio + text + retrieved memory + self + sensor + brainstem + CLS."""
         return (
             self.num_object_slots
             + self.workspace_audio_tokens
             + self.workspace_text_tokens
             + self.workspace_memory_tokens
+            + self.workspace_self_tokens
             + 3
         )
 

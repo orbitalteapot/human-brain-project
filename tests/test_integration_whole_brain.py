@@ -62,10 +62,33 @@ def test_every_region_is_active_in_one_pass(brain, cfg):
     active = brain.active_regions(outputs)
     dormant = [name for name, running in active.items() if not running]
     assert not dormant, f"dormant regions: {dormant}"
-    # Fourteen: every region there is. The fifteenth was the vocal cortex, and it is
-    # gone — this being has no motor output of any kind.
-    assert len(active) == 14
+    # Fifteen: fourteen anatomical regions plus the self-system. The vocal cortex is
+    # gone — this being has no motor output of any kind — and the self-system took its
+    # place in the count, which is the trade the whole redesign makes.
+    assert len(active) == 15
     assert "vocal_cortex" not in active
+    assert active["self_system"], "the interoceptive pathway must run on every think()"
+
+
+def test_think_reports_how_it_is(brain, cfg):
+    """The self-loop must produce a state, not merely exist.
+
+    Every field here is read from a measured quantity rather than generated, which is
+    what makes it checkable against the being's own later self-report.
+    """
+    inputs = senses(cfg)
+    with torch.no_grad():
+        outputs = brain.think(text_target=inputs["text"], **inputs)
+
+    for key in ("self_state", "interoception_next", "valence", "arousal", "salience", "control"):
+        assert key in outputs, f"{key} missing from think()"
+
+    state = outputs["self_state"]
+    assert 0.0 <= state.confidence <= 1.0
+    assert -1.0 <= state.valence <= 1.0
+    assert state.describe(), "the state must be renderable in words"
+    # An untrained being must not claim its attention changes everything.
+    assert float(outputs["control"].abs().max()) == 0.0
 
 
 def test_think_produces_every_modality_of_output(brain, cfg):

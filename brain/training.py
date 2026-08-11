@@ -47,6 +47,7 @@ from .losses import (
     variance_covariance,
 )
 from .memory import EpisodicStore, NarrativeCortex, batch_boundaries
+from .selfhood import CorrectnessLog, SelfModel, SelfNarrator
 from .optim import build_optimizer, parameter_groups
 from .schedule import warmup_cosine
 
@@ -171,6 +172,42 @@ class LifespanTrainer:
         # does not fill with material it already understood.
         self._reading_threshold = 0.0
         self._hearing_threshold = 0.0
+
+        # The self-loop's carried state. The interoceptive reading is fed back into the
+        # next window's perception, so it persists exactly as the memory trace does.
+        self._last_self_state: Optional[torch.Tensor] = None
+        self._last_surprise = 0.0
+        self._learning_progress = 0.0
+        self.correctness = CorrectnessLog()
+        self.self_model = SelfModel()
+        self.narrator = SelfNarrator()
+
+    # ------------------------------------------------------------------- self
+    def _self_state(self, batch_size: int, dtype) -> torch.Tensor:
+        """The interoceptive state to perceive this step, carried from the last one."""
+        if self._last_self_state is None or self._last_self_state.shape[0] != batch_size:
+            from .selfhood import InteroceptiveState
+
+            return InteroceptiveState().to_tensor(batch_size, self.device, dtype)
+        return self._last_self_state.to(self.device, dtype)
+
+    def _recent_surprise(self, batch_size: int) -> torch.Tensor:
+        """Last window's world-model error, which is this window's novelty appraisal."""
+        return torch.full(
+            (batch_size,), self._last_surprise, device=self.device, dtype=torch.float32
+        )
+
+    @staticmethod
+    def _familiarity(current: Dict[str, torch.Tensor]) -> float:
+        """How strongly the retrieved episodes match the present.
+
+        Read from the recalled memory tokens rather than recomputed: if nothing was
+        retrieved the workspace saw nothing familiar, which is the honest answer.
+        """
+        recalled = current.get("memory_latent")
+        if recalled is None:
+            return 0.0
+        return float(recalled.detach().float().abs().mean().clamp(0.0, 1.0))
 
     def _pick_amp_dtype(self) -> torch.dtype:
         if self.device.type != "cuda":
@@ -347,6 +384,10 @@ class LifespanTrainer:
 
         totals: Dict[str, torch.Tensor] = {}
         states = []
+        self_observations = []
+        # Carried across windows and across steps, like the memory trace: how the being
+        # was a moment ago is part of how it perceives the next moment.
+        self_state = self._self_state(batch_size, dtype)
         memory, narrative, resumed = self._resume_streams(batch, batch_size, dtype)
         store = self.episodic.active() if len(self.episodic) else None
 
@@ -368,10 +409,32 @@ class LifespanTrainer:
                     memory=memory,
                     episodic_store=store,
                     narrative=narrative,
+                    # The self-state measured at the *previous* window. It has to be the
+                    # previous one: the current window's surprise is not knowable until
+                    # after it has been perceived, and feeding a state derived from this
+                    # step's own output would close a loop with no time in it.
+                    interoception=self_state,
                     decode_visual=True,
                 )
                 states.append(current)
                 memory = current["memory"]
+
+                # The self-loop. Runs every window so affect and confidence track the
+                # sequence rather than being sampled once per batch.
+                observation = self.model.self_system.observe(
+                    # The hippocampal memory, not its projection: the self-system is
+                    # sized on memory_dim, and memory_latent is model_dim.
+                    current["memory"].detach(),
+                    surprise=self._recent_surprise(batch_size),
+                    learning_progress=self._learning_progress,
+                    expected_progress=float(current["expected_progress"].detach().float().mean()),
+                    familiarity=self._familiarity(current),
+                    action=current["action_logits"].argmax(dim=-1).detach(),
+                    drives=drives,
+                    age_fraction=self.curriculum.age_fraction,
+                )
+                self_state = observation["tensor"].detach()
+                self_observations.append(observation)
 
                 decoded = current["decoded_frames"]
                 accumulate(
@@ -518,6 +581,12 @@ class LifespanTrainer:
                 + self.cfg.narrative_weight * totals.get("narrative", 0.0)
                 + self.cfg.identity_weight * totals["identity"] / count
             )
+
+            # The self-objectives. Each is skipped when its label is absent rather than
+            # faked, so a silent window trains no prosody head and an unscoreable step
+            # trains no confidence head.
+            self_loss, self_metrics = self._self_losses(self_observations, states)
+            loss = loss + self_loss
             if grounding_gate > 0.0:
                 loss = loss + grounding_gate * (
                     self.cfg.speech_grounding_weight * totals["grounding"] / count
@@ -534,7 +603,9 @@ class LifespanTrainer:
                 self.grounding_queue.enqueue(
                     self.model.association.text_projector(states[-1]["text"])
                 )
-            self._write_episodes(states, surprise, batch)
+            self._write_episodes(states, surprise, batch, self_observations)
+            self._last_self_state = self_state.detach().cpu()
+            self._last_surprise = float(surprise[:, :-1].mean()) if surprise.shape[1] > 1 else 0.0
             self._remember_streams(batch, memory, narrative, length)
             self.drives = (
                 self.drives + 0.01 * states[-1]["drive_delta"].detach().float()
@@ -562,16 +633,61 @@ class LifespanTrainer:
             "narrative": float(totals.get("narrative", torch.zeros(())).detach()),
             "identity": float(totals["identity"].detach()) / count,
             "resumed": resumed,
+            **self_metrics,
             "workspace_std": float(spread),
             "workspace_rank": float(rank),
             "grad_norm": grad_norm,
         }
 
+    def _self_losses(self, observations, states):
+        """Score every self-objective that has a label available this step.
+
+        The labels all come from the being's own next moment: the agency model is
+        scored against the memory state it actually arrived in, the appraisal forecast
+        against the appraisal that actually followed, and the prosody head against the
+        mel the ear actually heard. Nothing here needs an annotation.
+        """
+        total = torch.zeros((), device=self.device)
+        merged: Dict[str, float] = {}
+        if not observations:
+            return total, merged
+
+        for index, observation in enumerate(observations):
+            following = states[index + 1] if index + 1 < len(states) else None
+            value, metrics = self.model.self_system.losses(
+                observation,
+                actual_next_memory=(
+                    following["memory"].detach() if following is not None else None
+                ),
+                mel=states[index].get("mel"),
+                mel_mask=states[index].get("mel_mask"),
+            )
+            total = total + value
+            merged = metrics
+        return total / max(len(observations), 1), merged
+
     @torch.no_grad()
-    def _write_episodes(self, states, surprise: torch.Tensor, batch: Dict[str, object]) -> None:
+    def _remember_self(self, observations) -> None:
+        """Write the moments when something about the being changed."""
+        for observation in observations:
+            event = self.narrator.observe(
+                observation["state"], domain="media", age_years=self.curriculum.age_years
+            )
+            if event is not None:
+                self.self_model.remember_self(
+                    kind=event["kind"], text=event["text"], state=event["state"],
+                    age_years=event["age_years"], salience=event.get("salience", 0.0),
+                )
+
+    @torch.no_grad()
+    def _write_episodes(
+        self, states, surprise: torch.Tensor, batch: Dict[str, object], observations=None
+    ) -> None:
         """Close an episode wherever the world model was most surprised."""
         if surprise.numel() == 0 or len(self.episodic) >= self.episodic.capacity:
             return
+        if observations:
+            self._remember_self(observations)
         boundaries = batch_boundaries(surprise, self.cfg.event_boundary_percentile)
         paths = batch.get("path")
         for row, column in boundaries.nonzero(as_tuple=False).tolist():
