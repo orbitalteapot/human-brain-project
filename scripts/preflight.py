@@ -93,10 +93,15 @@ def check_preset(report: Report, memory: float, preset: str | None) -> None:
 
     if memory <= 0:
         return
-    suggested = "32gb" if memory >= 30 else "24gb" if memory >= 22 else "16gb" if memory >= 14 else None
+    suggested = (
+        "32gb" if memory >= 30 else "24gb" if memory >= 22 else
+        "16gb" if memory >= 14 else "12gb" if memory >= 11 else
+        "8gb" if memory >= 7.5 else "6gb" if memory >= 5.5 else None
+    )
     if suggested is None:
-        report.add(FAIL, "VRAM", f"{memory:.0f} GiB is below the 16 GiB floor",
-                   "Train on a larger card, or use --preset cpu to check the plumbing only.")
+        report.add(FAIL, "VRAM", f"{memory:.0f} GiB is below the 6 GiB floor",
+                   "Train on a larger card, or use --preset cpu to check the plumbing only. "
+                   "Inference needs far less than training — the brain runs in ~3 GB.")
         return
 
     if preset and preset != suggested:

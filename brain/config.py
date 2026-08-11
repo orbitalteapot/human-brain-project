@@ -225,8 +225,11 @@ class Config:
 # that dies of OOM on hour nine of a fortnight costs far more than the memory it was
 # reaching for.
 #
-# These are conservative defaults computed from the arithmetic above, not measured on
-# your card. To actually fill your GPU, measure it:
+# The activation figures come from a fitted model — per-window cost measured at two
+# widths, which gives roughly dim**0.6, halved for bf16 — and it reproduces this
+# repository's one previously measured configuration to within 3%. It is still a model.
+# An earlier revision of this table trusted linear arithmetic instead and asked a 32 GB
+# card for 38 GB. To actually fill your GPU, measure it:
 #
 #     python scripts/vram_probe.py --write
 #
@@ -235,20 +238,49 @@ class Config:
 # writes a config sidecar the trainers pick up. A preset is a starting point; the
 # probe is the answer.
 PRESETS = {
+    # Small cards. Shallower as well as narrower: at 200M the depth of the shipped
+    # brain buys less than the experience per step that the depth costs.
+    "6gb": {
+        "config": {
+            "model_dim": 768, "memory_dim": 1024, "sequence_length": 8,
+            "transformer_layers": 4, "frame_encoder_layers": 4,
+            "temporal_encoder_layers": 2, "auditory_layers": 4,
+            "text_encoder_layers": 3, "language_production_layers": 4,
+            "narrative_layers": 1,
+        },
+        "batch_size": 1,
+        "note": "207M · ~3.8 GB of 6 · the floor that still learns · slow",
+    },
+    "8gb": {
+        "config": {
+            "model_dim": 768, "memory_dim": 1024, "sequence_length": 8,
+            "transformer_layers": 4, "frame_encoder_layers": 4,
+            "temporal_encoder_layers": 2, "auditory_layers": 4,
+            "text_encoder_layers": 3, "language_production_layers": 4,
+            "narrative_layers": 1,
+        },
+        "batch_size": 2,
+        "note": "207M · ~5.4 GB of 8 · 16 windows/step",
+    },
+    "12gb": {
+        "config": {"model_dim": 1024, "memory_dim": 1408, "sequence_length": 12},
+        "batch_size": 2,
+        "note": "593M · ~10.5 GB of 12 · 24 windows/step",
+    },
     "16gb": {
-        "config": {"model_dim": 1152, "memory_dim": 1536, "sequence_length": 12},
-        "batch_size": 3,
-        "note": "748M · ~13.5 GB of 16 · 36 windows/step (was 16)",
+        "config": {"model_dim": 1152, "memory_dim": 1536, "sequence_length": 16},
+        "batch_size": 2,
+        "note": "748M · ~14 GB of 16 · 32 windows/step",
     },
     "24gb": {
-        "config": {"model_dim": 1408, "memory_dim": 1920, "sequence_length": 12},
-        "batch_size": 4,
-        "note": "1.12B · ~21 GB of 24 · 48 windows/step",
+        "config": {"model_dim": 1280, "memory_dim": 1792, "sequence_length": 16},
+        "batch_size": 3,
+        "note": "925M · ~20 GB of 24 · 48 windows/step",
     },
     "32gb": {
         "config": {"model_dim": 1536, "memory_dim": 2048, "sequence_length": 16},
-        "batch_size": 6,
-        "note": "1.33B · ~29 GB of 32 · 96 windows/step (was 48) · the shipped default",
+        "batch_size": 4,
+        "note": "1.33B · ~29 GB of 32 · 64 windows/step · the shipped default",
     },
     "cpu": {
         "config": {
@@ -258,7 +290,7 @@ PRESETS = {
             "narrative_layers": 1, "sequence_length": 2, "param_dtype": "fp32",
         },
         "batch_size": 1,
-        "note": "15M · for checking the plumbing works, not for learning anything",
+        "note": "17M · for checking the plumbing works, not for learning anything",
     },
 }
 
