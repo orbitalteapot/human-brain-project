@@ -62,10 +62,10 @@ def test_every_region_is_active_in_one_pass(brain, cfg):
     active = brain.active_regions(outputs)
     dormant = [name for name, running in active.items() if not running]
     assert not dormant, f"dormant regions: {dormant}"
-    # Fifteen: fourteen anatomical regions plus the self-system. The vocal cortex is
-    # gone — this being has no motor output of any kind — and the self-system took its
-    # place in the count, which is the trade the whole redesign makes.
-    assert len(active) == 15
+    # Fourteen. The vocal cortex is gone (no motor output) and so is the amygdala,
+    # whose affect head took zero gradient from any loss and which the self-system
+    # replaces with one that is trained and that changes behaviour.
+    assert len(active) == 14
     assert "vocal_cortex" not in active
     assert active["self_system"], "the interoceptive pathway must run on every think()"
 
@@ -98,7 +98,7 @@ def test_think_produces_every_modality_of_output(brain, cfg):
 
     for key in ("workspace_tokens", "memory", "predicted_next", "surprise",
                 "word_object_alignment", "policy", "question_prompt", "question_worth",
-                "language_logits", "affect", "prosody"):
+                "language_logits", "valence", "arousal", "control", "salience"):
         assert key in outputs, f"missing {key}"
 
 

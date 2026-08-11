@@ -4,6 +4,9 @@ Every failure here is one that would otherwise surface hours in, or — worse �
 surface at all: a driver mismatch that silently sends everything to the CPU, an NVDEC
 path that decodes nothing, a disk that fills on day nine, a video folder nobody filled.
 
+The corpus section answers one question in particular: is there anything left for *you*
+to do? Every corpus but video downloads itself, so the answer should be "only video".
+
     python scripts/preflight.py
     python scripts/preflight.py --corpora corpora --days 14
 """
@@ -17,6 +20,14 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+try:  # the fetcher is a script next door, and it owns the definition of "present"
+    from fetch_corpora import SOURCES, status_of
+except Exception as _error:  # noqa: BLE001 — preflight must still report everything else
+    SOURCES, status_of, _FETCHER_ERROR = {}, None, _error
+else:
+    _FETCHER_ERROR = None
 
 OK, WARN, FAIL = "OK  ", "WARN", "FAIL"
 
@@ -142,36 +153,54 @@ def check_decoding(report: Report, gpu_decode: bool) -> None:
                    "Harmless. Raise --workers to keep the GPU fed.")
 
 
-def check_corpora(report: Report, corpora: Path) -> None:
-    if not corpora.exists():
-        report.add(WARN, "corpora", f"{corpora} missing — the pipeline will fetch it",
-                   "Roughly 80 GiB and a few hours on the first run.")
-        return
+def check_corpora(report: Report, corpora: Path, modern_text: bool = False) -> None:
+    """Present or not, and — the part worth knowing before a fortnight — automatic or not.
 
-    for name, needed in (("text", True), ("speech", False)):
-        folder = corpora / name
-        present = folder.is_dir() and any(folder.iterdir())
-        if present:
-            report.add(OK, f"corpus: {name}", str(folder))
-        elif needed:
-            report.add(WARN, f"corpus: {name}", "missing — reading is on the critical path",
-                       "The pipeline fetches it; or run scripts/fetch_corpora.py --text")
+    Only one line here should ever ask anything of the owner. Everything the fetcher
+    knows about arrives on its own, resumes when interrupted, and is verified before it
+    counts as present; video is supplied by hand and is deliberately not fetchable.
+    """
+    if _FETCHER_ERROR is not None:
+        report.add(WARN, "corpora", f"could not read the fetcher: {_FETCHER_ERROR}",
+                   "Check scripts/fetch_corpora.py imports cleanly.")
+
+    pending = 0.0
+    for name in SOURCES:
+        status = status_of(name, corpora)
+        label = f"corpus: {name}"
+        if status.optional and not modern_text and not status.present:
+            report.add(OK, label, "not requested — add --modern-text for modern prose")
+            continue
+
+        if status.ready:
+            report.add(OK, label, f"{status.summary} — {status.folder}")
+        elif status.present:
+            pending += status.size_gb
+            report.add(WARN, label, status.summary,
+                       "An earlier fetch was interrupted. The pipeline resumes it; "
+                       f"or run scripts/fetch_corpora.py --{name.replace('_', '-')}")
         else:
-            report.add(OK, f"corpus: {name}", "absent (only needed for its own ear)")
+            pending += status.size_gb
+            report.add(OK, label, status.summary)
+
+    if pending:
+        report.add(OK, "auto-fetch", f"~{pending:.0f} GiB downloads by itself before training")
 
     video = corpora / "video"
     files = list(video.rglob("*.mp4")) + list(video.rglob("*.mkv")) if video.is_dir() else []
     if files:
         transcripts = sum(1 for f in files if f.with_suffix(".transcript.jsonl").exists())
-        report.add(OK, "corpus: video", f"{len(files)} files, {transcripts} transcribed")
+        report.add(OK, "corpus: video", f"{len(files)} files, {transcripts} transcribed "
+                                        "(yours — never fetched)")
         if transcripts < len(files):
             report.add(WARN, "transcripts", f"{len(files) - transcripts} without one",
                        f"python transcribe.py {video} — needed for word-to-object grounding.")
     else:
         report.add(
             WARN, "corpus: video", "empty — this is the one corpus you supply",
-            f"Put 50-200 hours of footage in {video}, then run transcribe.py over it. "
-            "Without it, vision and grounding are skipped.",
+            f"Put 50-200 hours of footage in {video}, then run: python transcribe.py {video}. "
+            "The pipeline stops at the corpora stage without it (--allow-no-video to "
+            "run reading only).",
         )
 
 
@@ -182,6 +211,8 @@ def main() -> None:
     parser.add_argument("--preset", default=None)
     parser.add_argument("--device", default="auto")
     parser.add_argument("--gpu-decode", action="store_true")
+    parser.add_argument("--modern-text", action="store_true",
+                        help="report on the optional modern text corpus too")
     parser.add_argument("--days", type=float, default=14.0)
     args = parser.parse_args()
 
@@ -194,8 +225,9 @@ def main() -> None:
     check_preset(report, memory, args.preset)
     check_disk(report, args.corpora, args.checkpoints, smoke_test=args.device == "cpu")
     check_decoding(report, args.gpu_decode)
-    check_corpora(report, args.corpora)
+    check_corpora(report, args.corpora, modern_text=args.modern_text)
     report.show()
+    print("\nEvery corpus above is fetched automatically except video, which is yours.")
 
     print()
     if report.failures:

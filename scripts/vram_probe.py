@@ -61,13 +61,73 @@ def try_configuration(cfg: Config, batch: int, sequence: int, device: torch.devi
         return {"fits": False, "reason": str(error)[:120]}
 
 
+def search(
+    device, total: float, utilization: float, sequence_options, dim_options,
+    max_batch: int, verbose: bool = True,
+) -> dict:
+    """Find the configuration that uses the most of the card without exceeding it.
+
+    Searched jointly over width, sequence length and batch, because they trade against
+    each other and picking any one first leaves the card under-used. The scoring rule
+    is deliberate: among configurations that fit, prefer the one seeing the most
+    *continuous experience* per step (``batch x sequence``), breaking ties toward
+    width. Under truncated BPTT that is what hearing, reading and dialogue depend on,
+    and it is the one axis a bigger model cannot substitute for.
+
+    ``utilization`` is the fraction of the card to aim at. The remainder is not waste:
+    the CUDA context, the allocator's fragmentation, and the decoder workers all live
+    there, and a run that OOMs on hour nine of a fortnight has cost more than the
+    memory it was trying to use.
+    """
+    budget = total * utilization
+    header = f"{'dim':>6} {'batch':>6} {'seq':>5} {'windows':>8} {'peak GiB':>10}  result"
+    if verbose:
+        print(header)
+        print("-" * len(header))
+
+    best = None
+    for dim in dim_options:
+        cfg = dataclasses.replace(Config(), model_dim=dim)
+        params = parameter_count(cfg)
+        for sequence in sequence_options:
+            # Batch is monotone in memory, so stop this row at the first failure
+            # rather than probing every larger batch.
+            for batch in range(1, max_batch + 1):
+                result = try_configuration(cfg, batch, sequence, device)
+                if not result["fits"] or result["peak_gb"] > budget:
+                    if verbose and batch == 1:
+                        reason = result.get("reason", f"over budget ({budget:.1f} GiB)")
+                        print(f"{dim:>6} {batch:>6} {sequence:>5} {batch*sequence:>8} "
+                              f"{'—':>10}  {reason}")
+                    break
+                windows = batch * sequence
+                score = (windows, dim)
+                if verbose:
+                    print(f"{dim:>6} {batch:>6} {sequence:>5} {windows:>8} "
+                          f"{result['peak_gb']:>10.2f}  ok")
+                if best is None or score > best["score"]:
+                    best = {
+                        "score": score, "model_dim": dim, "batch": batch,
+                        "sequence": sequence, "peak_gb": result["peak_gb"],
+                        "params": params,
+                    }
+    return best
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Measure the largest configuration that fits.")
-    parser.add_argument("--target-params", type=float, default=1.2e9)
-    parser.add_argument("--sequence", type=int, default=8)
+    parser = argparse.ArgumentParser(
+        description="Measure the largest configuration that fits, and fill the card."
+    )
+    parser.add_argument("--target-params", type=float, default=0.0,
+                        help="pin the width to a parameter count instead of searching")
+    parser.add_argument("--sequence", type=int, default=0,
+                        help="pin the sequence length instead of searching")
     parser.add_argument("--max-batch", type=int, default=16)
+    parser.add_argument("--utilization", type=float, default=0.90,
+                        help="fraction of the card to aim at (default 0.90)")
     parser.add_argument("--out", type=Path, default=Path("checkpoints/brain.pt.config.json"))
     parser.add_argument("--write", action="store_true", help="save the winning config sidecar")
+    parser.add_argument("--quiet", action="store_true")
     args = parser.parse_args()
 
     if not torch.cuda.is_available():
@@ -75,57 +135,50 @@ def main() -> None:
             "CUDA unavailable. If a GPU is installed, the loaded kernel module probably "
             "does not match the installed driver — a reboot usually fixes it."
         )
+    if not 0.5 <= args.utilization <= 0.98:
+        raise SystemExit("--utilization must be between 0.5 and 0.98")
 
     device = torch.device("cuda")
     properties = torch.cuda.get_device_properties(device)
     total = properties.total_memory / 2**30
-    print(f"{properties.name} · {total:.1f} GiB · sm_{properties.major}{properties.minor}\n")
+    print(f"{properties.name} · {total:.1f} GiB · sm_{properties.major}{properties.minor}")
+    print(f"aiming to use {args.utilization:.0%} — {total*args.utilization:.1f} GiB\n")
 
-    # Width first: pick the model_dim closest to the parameter target, keeping the
-    # divisibility the architecture requires (heads, and 4 for 2-D positions).
-    best_dim, best_gap = 1536, float("inf")
-    for dim in range(768, 2305, 64):
-        if dim % 16 or dim % 4:
-            continue
-        count = parameter_count(dataclasses.replace(Config(), model_dim=dim))
-        gap = abs(count - args.target_params)
-        if gap < best_gap:
-            best_dim, best_gap = dim, gap
-    cfg = dataclasses.replace(Config(), model_dim=best_dim)
-    print(f"model_dim={best_dim} → {parameter_count(cfg)/1e9:.2f}B parameters\n")
+    if args.target_params:
+        best_dim, best_gap = 1536, float("inf")
+        for dim in range(768, 2561, 64):
+            if dim % 16:
+                continue
+            gap = abs(parameter_count(dataclasses.replace(Config(), model_dim=dim))
+                      - args.target_params)
+            if gap < best_gap:
+                best_dim, best_gap = dim, gap
+        dim_options = [best_dim]
+    else:
+        dim_options = [d for d in range(1024, 2305, 128) if d % 16 == 0]
 
-    print(f"{'batch':>6} {'seq':>5} {'windows':>8} {'peak GiB':>10}  result")
-    print("-" * 48)
-    winner = None
-    for batch in range(1, args.max_batch + 1):
-        result = try_configuration(cfg, batch, args.sequence, device)
-        windows = batch * args.sequence
-        if result["fits"]:
-            print(f"{batch:>6} {args.sequence:>5} {windows:>8} {result['peak_gb']:>10.2f}  ok")
-            winner = (batch, args.sequence, result["peak_gb"])
-        else:
-            print(f"{batch:>6} {args.sequence:>5} {windows:>8} {'—':>10}  {result['reason']}")
-            break
+    sequence_options = [args.sequence] if args.sequence else [4, 8, 12, 16]
 
-    if winner is None:
-        raise SystemExit("\nNothing fits. Reduce --target-params or model_dim.")
+    best = search(device, total, args.utilization, sequence_options, dim_options,
+                  args.max_batch, verbose=not args.quiet)
+    if best is None:
+        raise SystemExit("\nNothing fits. Lower --utilization, or the floor of the width search.")
 
-    batch, sequence, peak = winner
-    seconds = batch * sequence * cfg.window_seconds
+    seconds = best["batch"] * best["sequence"] * Config().window_seconds
     print(
-        f"\nLargest fit: batch {batch} x sequence {sequence} = {seconds:.0f}s of "
-        f"continuous experience per step, peak {peak:.2f} GiB of {total:.1f}."
+        f"\nBest fit: model_dim {best['model_dim']} ({best['params']/1e9:.2f}B) · "
+        f"batch {best['batch']} x sequence {best['sequence']} = {seconds:.0f}s of "
+        f"continuous experience per step"
     )
-    print(
-        "\nIf you want more: prefer raising sequence_length over model_dim. Sequence "
-        "length is what hearing, reading, and dialogue actually depend on."
-    )
+    print(f"Peak {best['peak_gb']:.2f} GiB of {total:.1f} — {best['peak_gb']/total:.0%} of the card.")
 
     if args.write:
-        cfg = dataclasses.replace(cfg, sequence_length=sequence)
+        cfg = dataclasses.replace(
+            Config(), model_dim=best["model_dim"], sequence_length=best["sequence"]
+        )
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(json.dumps(dataclasses.asdict(cfg), indent=2))
-        print(f"\nWrote {args.out} (use --batch-size {batch}).")
+        print(f"\nWrote {args.out} — train with --batch-size {best['batch']}.")
 
 
 if __name__ == "__main__":

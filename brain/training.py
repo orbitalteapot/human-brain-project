@@ -402,6 +402,10 @@ class LifespanTrainer:
         # Carried across windows and across steps, like the memory trace: how the being
         # was a moment ago is part of how it perceives the next moment.
         self_state = self._self_state(batch_size, dtype)
+        # Affect's perceptual outlet. Carried from window to window *inside* the
+        # sequence's single graph, so the gain head is trained by whether modulating
+        # perception that way actually helped.
+        affect_gain = None
         memory, narrative, resumed = self._resume_streams(batch, batch_size, dtype)
         store = self.episodic.active() if len(self.episodic) else None
 
@@ -428,6 +432,7 @@ class LifespanTrainer:
                     # after it has been perceived, and feeding a state derived from this
                     # step's own output would close a loop with no time in it.
                     interoception=self_state,
+                    affect_gain=affect_gain,
                     decode_visual=True,
                 )
                 states.append(current)
@@ -435,6 +440,30 @@ class LifespanTrainer:
 
                 # The self-loop. Runs every window so affect and confidence track the
                 # sequence rather than being sampled once per batch.
+                # Its own answer, so metacognition has something to be confident
+                # *about*. Without this the head sees only the cognitive state and
+                # takes no gradient at all — measured.
+                own_logits = None
+                if grounding_gate > 0.0:
+                    own_logits = self.model.language_logits(
+                        current["memory_latent"], text[:, index],
+                        context=current["workspace_tokens"],
+                    )
+
+                # Whether that answer was actually right — the label that turns a
+                # confidence number into self-knowledge. Free: the being scored its own
+                # next-byte prediction anyway.
+                own_correct = None
+                if own_logits is not None:
+                    with torch.no_grad():
+                        target = text[:, index]
+                        predicted = own_logits[:, : target.shape[1]].argmax(dim=-1)
+                        valid = target.ne(ByteTokenizer.PAD)
+                        own_correct = (
+                            (predicted.eq(target) & valid).sum(dim=1).float()
+                            / valid.sum(dim=1).clamp_min(1).float()
+                        )
+
                 observation = self.model.self_system.observe(
                     # The hippocampal memory, not its projection: the self-system is
                     # sized on memory_dim, and memory_latent is model_dim.
@@ -444,10 +473,22 @@ class LifespanTrainer:
                     expected_progress=float(current["expected_progress"].detach().float().mean()),
                     familiarity=self._familiarity(current),
                     action=current["action_logits"].argmax(dim=-1).detach(),
+                    logits=own_logits,
                     drives=drives,
                     age_fraction=self.curriculum.age_fraction,
                 )
                 self_state = observation["tensor"].detach()
+                affect_gain = observation["gain"]
+                # The hypothalamus actually regulates. Its delta moves the drive vector
+                # the *next* window is perceived under, inside this sequence's graph, so
+                # the head is trained by whether that regulation helped rather than
+                # being a number nudged onto a detached buffer.
+                drives = (drives + 0.01 * current["drive_delta"]).clamp(0.0, 1.0)
+                observation["correct"] = own_correct
+                # How wrong, not merely whether. A model that can forecast the size of
+                # its error knows more about itself than one that can only forecast
+                # the fact of it.
+                observation["error"] = None if own_correct is None else 1.0 - own_correct
                 self_observations.append(observation)
 
                 decoded = current["decoded_frames"]
@@ -481,6 +522,9 @@ class LifespanTrainer:
                     ),
                 )
 
+                # Memory is asked what it saw, what it heard, and what was said. The
+                # third was built and never scored — 5.5M parameters that could not
+                # learn, on the one modality a question is most likely to be about.
                 accumulate(
                     "memory_recall",
                     (
@@ -493,8 +537,13 @@ class LifespanTrainer:
                             current["audio"],
                             audio_present[:, index],
                         )
+                        + masked_reconstruction_loss(
+                            self.model.hippocampus.reconstruct_text(current["memory"]),
+                            current["text"],
+                            text_present[:, index],
+                        )
                     )
-                    / 2.0,
+                    / 3.0,
                 )
 
                 if grounding_gate > 0.0:
@@ -575,7 +624,20 @@ class LifespanTrainer:
             )
             narrative_result = self.narrative(events, narrative)
             narrative = narrative_result["state"]
-            accumulate("narrative", self.narrative.next_event_loss(events, None))
+            accumulate(
+                "narrative",
+                self.narrative.next_event_loss(events, result=narrative_result),
+            )
+
+            # Affect's memory outlet, applied before the objective is summed. What it
+            # felt strongly about, it should be able to recall — so salience weights the
+            # recall objective rather than merely deciding what gets written, which is a
+            # no_grad decision and could never train the head.
+            if self_observations:
+                salience = torch.stack(
+                    [o["salience"].mean() for o in self_observations]
+                ).mean().clamp(0.25, 2.0)
+                totals["memory_recall"] = totals["memory_recall"] * salience
 
             workspaces = torch.stack([state["workspace"] for state in states], dim=1)
             variance, covariance = variance_covariance(workspaces.reshape(-1, self.cfg.model_dim))
@@ -601,6 +663,36 @@ class LifespanTrainer:
             # trains no confidence head.
             self_loss, self_metrics = self._self_losses(self_observations, states)
             loss = loss + self_loss
+
+            # Curiosity chooses. The policy over epistemic actions is trained by the
+            # learning progress its choices produced, with the value head as baseline —
+            # which is what closes the loop the self-system turns on: curiosity scores
+            # progress, the policy picks where to attend, agency measures what that
+            # changed, and appraisal turns it into affect that biases the next choice.
+            policy = self._policy_loss(states, self_observations)
+            loss = loss + self.cfg.policy_weight * policy["total"]
+            self_metrics["policy"] = float(policy["policy"].detach())
+            self_metrics["value_baseline"] = float(policy["value"].detach())
+            self_metrics["policy_entropy"] = float(policy["entropy"].detach())
+            self_metrics["curiosity_reward"] = self._learning_progress
+
+            # Inquiry: how worth asking about is the thing it cannot resolve? Scored
+            # against how much that slot's instability actually fell by the next
+            # window, so the being learns not to ask about noise.
+            # The hypothalamus forecasts how much this situation affords. Its label is
+            # the learning progress actually measured on the step, which is what makes
+            # curiosity anticipatory rather than a running commentary.
+            progress_target = torch.full(
+                (len(states),), float(self._learning_progress), device=self.device
+            )
+            expected = torch.stack([s_["expected_progress"].mean() for s_ in states])
+            accumulate("drive", F.smooth_l1_loss(expected.float(), progress_target))
+            loss = loss + 0.05 * totals["drive"]
+            self_metrics["drive_forecast"] = float(totals["drive"].detach())
+
+            inquiry = self._inquiry_loss(states)
+            loss = loss + self.cfg.inquiry_weight * inquiry
+            self_metrics["inquiry"] = float(inquiry.detach())
             if grounding_gate > 0.0:
                 loss = loss + grounding_gate * (
                     self.cfg.speech_grounding_weight * totals["grounding"] / count
@@ -660,6 +752,74 @@ class LifespanTrainer:
             "grad_norm": grad_norm,
         }
 
+    def _policy_loss(self, states, observations=None):
+        """Advantage-weighted policy gradient rewarded by learning progress.
+
+        The reward is a scalar for the whole step rather than per-action credit: with
+        one intrinsic signal and no environment there is nothing finer to attribute
+        with, and pretending otherwise would be inventing structure. It is enough to
+        move the policy toward whatever it was doing when understanding improved.
+        """
+        from .regions.basal_ganglia import policy_loss
+
+        logits = torch.stack([s["action_logits"] for s in states], dim=1)
+        value = torch.stack([s["value"] for s in states], dim=1)
+        action = logits.detach().argmax(dim=-1)
+        reward = torch.full_like(value, float(self._learning_progress))
+
+        # Affect's third outlet: how widely to explore. A frightened or bored being
+        # should not weigh its options the same way an engaged one does, and scaling
+        # the logits is the whole of what that means here. It is also what puts the
+        # temperature head on the loss path — an outlet nothing consumes is decoration.
+        if observations:
+            temperature = torch.stack(
+                [o["temperature"] for o in observations], dim=1
+            ).clamp(0.25, 4.0)
+            logits = logits / temperature.unsqueeze(-1)
+
+        return policy_loss(
+            logits.reshape(-1, logits.shape[-1]),
+            value.reshape(-1),
+            action.reshape(-1),
+            reward.reshape(-1),
+        )
+
+    def _inquiry_loss(self, states):
+        """Train ``worth`` against the uncertainty reduction that actually followed.
+
+        The module's docstring always claimed it was "trained by whether the answer
+        actually reduced uncertainty"; no such objective existed and its 10M parameters
+        never moved. The honest passive version of that label is available here: take
+        the instability of the slot it wanted to ask about, and see how much lower that
+        slot's instability is one window later. A being that learns this stops asking
+        about noise, because noise never resolves.
+        """
+        if len(states) < 2:
+            return torch.zeros((), device=self.device)
+
+        total = torch.zeros((), device=self.device)
+        for index in range(len(states) - 1):
+            slots = states[index]["object_slots"]
+            entity, chosen = self.model.inquiry.most_uncertain_slot(slots)
+            question = self.model.inquiry(states[index]["memory_latent"], entity)
+
+            with torch.no_grad():
+                before = slots.float().var(dim=1).mean(dim=-1)
+                after = states[index + 1]["object_slots"].float().var(dim=1).mean(dim=-1)
+                rows = torch.arange(slots.shape[0], device=slots.device)
+                # How much the uncertainty about *that* slot fell. Normalized, so the
+                # target is "what fraction of the confusion resolved" rather than a
+                # quantity that shrinks with the model over a lifetime.
+                resolved = (
+                    (before[rows, chosen] - after[rows, chosen])
+                    / before[rows, chosen].clamp_min(1e-6)
+                ).clamp(0.0, 1.0)
+
+            total = total + F.binary_cross_entropy(
+                question["worth"].float().clamp(1e-6, 1 - 1e-6), resolved
+            )
+        return total / max(len(states) - 1, 1)
+
     def _self_losses(self, observations, states):
         """Score every self-objective that has a label available this step.
 
@@ -677,6 +837,8 @@ class LifespanTrainer:
             following = states[index + 1] if index + 1 < len(states) else None
             value, metrics = self.model.self_system.losses(
                 observation,
+                correct=observation.get("correct"),
+                actual_error=observation.get("error"),
                 actual_next_memory=(
                     following["memory"].detach() if following is not None else None
                 ),

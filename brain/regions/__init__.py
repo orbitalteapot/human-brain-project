@@ -10,7 +10,6 @@ the ear and stays; ``LanguageProductionCortex`` is Broca's area and writes bytes
 is expression without a muscle anywhere in the path.
 """
 
-from .amygdala import Amygdala
 from .association_cortex import AssociationCortex
 from .auditory_cortex import AuditoryCortex
 from .basal_ganglia import ACTIONS, BasalGanglia
@@ -27,7 +26,6 @@ from .visual_cortex import SlotAttention, VisualCortex, sincos_2d_position
 
 __all__ = [
     "ACTIONS",
-    "Amygdala",
     "AssociationCortex",
     "AuditoryCortex",
     "BasalGanglia",

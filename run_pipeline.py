@@ -25,7 +25,10 @@ non-finite weights is refused rather than allowed to overwrite the last good one
 **It stops rather than wasting a week.** If a stage produces unusable weights or its
 metric flatlines, the pipeline halts and says so instead of burning the remaining budget.
 
-Video is the one corpus you supply. Everything else is fetched.
+Video is the one corpus you supply. Everything else — reading, speech, and the optional
+modern text behind ``--modern-text`` — is downloaded, resumed and verified without you.
+The run stops immediately if there is no footage, before spending hours on downloads
+that would only be followed by a stage it cannot run.
 """
 
 from __future__ import annotations
@@ -52,7 +55,7 @@ PYTHON = sys.executable
 # there is nothing left to train on the way out.
 STAGES = [
     ("preflight", 0.0, "Check the GPU, disk, and corpora before committing"),
-    ("corpora", 0.0, "Fetch LibriSpeech and Gutenberg"),
+    ("corpora", 0.0, "Fetch Gutenberg and LibriSpeech; check your footage is there"),
     ("probe", 0.0, "Measure the largest brain that fits"),
     ("reading", 0.26, "Reading and writing — the critical path"),
     ("vision", 0.21, "Seeing and object separation — the critical path"),
@@ -64,6 +67,87 @@ STAGES = [
 
 # Stages behind the confirmation gate: expensive, and Whisper already covers hearing.
 OWN_SENSES = {"hearing", "remerge"}
+
+# Kept in step with brain/data/media.py, but spelled out here so the pipeline stays
+# importable without torch — `--plan` and `--status` must answer instantly.
+VIDEO_SUFFIXES = {".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v"}
+TRANSCRIPT_SUFFIX = ".transcript.jsonl"
+
+_FETCHER: object = None
+
+
+def load_fetcher():
+    """Import ``scripts/fetch_corpora.py`` as a module — it is a script, not a package.
+
+    Sharing its idea of "this corpus is already here" is what stops the pipeline
+    re-downloading 12 GiB it already has. If it cannot be loaded the pipeline simply
+    runs the fetcher, which is a no-op for a corpus that is already complete.
+    """
+    global _FETCHER
+    if _FETCHER is None:
+        import importlib.util
+
+        path = ROOT / "scripts" / "fetch_corpora.py"
+        try:
+            spec = importlib.util.spec_from_file_location("fetch_corpora", path)
+            module = importlib.util.module_from_spec(spec)
+            # Registered before it is executed: @dataclass resolves annotations through
+            # sys.modules, and a module missing from there fails on its first dataclass.
+            sys.modules[spec.name] = module
+            spec.loader.exec_module(module)  # type: ignore[union-attr]
+            _FETCHER = module
+        except Exception as error:  # noqa: BLE001
+            print(f"  (could not load {path}: {error})")
+            _FETCHER = False
+    return _FETCHER or None
+
+
+def video_files(folder: Path) -> List[Path]:
+    if not folder.is_dir():
+        return []
+    return sorted(p for p in folder.rglob("*") if p.suffix.lower() in VIDEO_SUFFIXES)
+
+
+def video_problem(corpora: Path) -> Optional[str]:
+    """The one thing nothing here can fetch for you. Returns what to say, or None.
+
+    Checked before any download: finding an empty video folder after 20 GiB have come
+    down wastes hours, and filling it takes the owner longer than the download does.
+    """
+    video = corpora / "video"
+    files = video_files(video)
+    kinds = " ".join(sorted(VIDEO_SUFFIXES))
+    what_to_do = (
+        "  What to do:\n"
+        f"    1. put your footage in {video}   ({kinds})\n"
+        f"    2. python transcribe.py {video}\n"
+        "    3. re-run this same command — finished stages are skipped\n\n"
+        "  To run anyway, without vision or grounding, add --allow-no-video."
+    )
+    if not files:
+        return (
+            f"  {video} is empty.\n\n"
+            "  Video is the one corpus you supply; everything else is fetched\n"
+            "  automatically. Vision, grounding and the lifecycle all read from it.\n\n"
+            + what_to_do
+        )
+    if not any(f.with_suffix(TRANSCRIPT_SUFFIX).exists() for f in files):
+        return (
+            f"  {len(files)} video file(s) in {video}, and not one transcript sidecar.\n\n"
+            "  Grounding is what film is for: it needs the words beside the pictures,\n"
+            f"  as {TRANSCRIPT_SUFFIX} files written by transcribe.py.\n\n"
+            + what_to_do
+        )
+    return None
+
+
+@dataclass
+class FetchJob:
+    """One corpus the pipeline will fetch. Video is never one of these."""
+    corpus: str
+    command: List[str]
+    fatal: bool
+    needed: bool
 
 
 @dataclass
@@ -244,27 +328,83 @@ class Pipeline:
             command += ["--preset", self.args.preset]
         if self.args.gpu_decode:
             command += ["--gpu-decode"]
+        if self.args.modern_text:
+            command += ["--modern-text"]
 
         code = run(command, self.logs / "preflight.log")
         print((self.logs / "preflight.log").read_text().split("Preflight")[-1].strip()[:2000])
         return code
 
+    def fetch_jobs(self) -> List[FetchJob]:
+        """Everything the pipeline will download, and whether it can do without it.
+
+        Reading is the critical path, so a text corpus that will not download stops the
+        run. Speech only matters if you asked for its own ear — otherwise Whisper hears
+        for it, and an OpenSLR outage should not cost you the fortnight. The optional
+        modern text is never fatal.
+        """
+        fetcher = load_fetcher()
+        base = [PYTHON, "scripts/fetch_corpora.py", "--root", str(self.corpora)]
+        shards = self.args.modern_text_shards
+        wanted = [("text", True), ("speech", self.args.own_senses == "yes")]
+        if self.args.modern_text:
+            wanted.append(("modern_text", False))
+
+        jobs = []
+        for corpus, fatal in wanted:
+            command = base + ["--" + corpus.replace("_", "-")]
+            if corpus == "modern_text":
+                command += ["--modern-text-shards", str(shards)]
+            needed = True
+            if fetcher is not None:
+                try:
+                    needed = not fetcher.is_ready(corpus, self.corpora, shards)
+                except Exception:  # noqa: BLE001 — an unreadable corpus is a missing one
+                    needed = True
+            jobs.append(FetchJob(corpus, command, fatal, needed))
+        return jobs
+
     def stage_corpora(self, budget: float) -> int:
+        """Fetch everything except video, and refuse to start without video.
+
+        The footage check comes first on purpose. It is the only thing here a machine
+        cannot do for you, and finding it undone is much cheaper before the downloads
+        than after them.
+        """
+        problem = None if self.args.allow_no_video else video_problem(self.corpora)
+        if problem:
+            banner("No footage yet — stopping before anything is downloaded")
+            print(problem)
+            return 2
+
+        video = self.corpora / "video"
+        video.mkdir(parents=True, exist_ok=True)
+        files = video_files(video)
+        untranscribed = [f for f in files if not f.with_suffix(TRANSCRIPT_SUFFIX).exists()]
+        if untranscribed:
+            print(f"  NOTE: {len(untranscribed)} of {len(files)} video(s) have no transcript;")
+            print(f"  grounding only uses transcribed footage. {PYTHON} transcribe.py {video}")
+
         if self.args.skip_fetch:
             print("  --skip-fetch given")
             return 0
-        code = run(
-            [PYTHON, "scripts/fetch_corpora.py", "--all", "--root", self.corpora],
-            self.logs / "corpora.log",
-        )
-        video = self.corpora / "video"
-        video.mkdir(parents=True, exist_ok=True)
-        if not any(video.iterdir()):
-            print(
-                f"\n  NOTE: {video} is empty. Vision and grounding need your footage.\n"
-                f"  Drop videos there and run: {PYTHON} transcribe.py {video}\n"
-            )
-        return code
+
+        for job in self.fetch_jobs():
+            if not job.needed:
+                print(f"  {job.corpus}: already present")
+                continue
+            code = run(job.command, self.logs / "corpora.log")
+            if code == 0:
+                continue
+            if job.fatal:
+                print(
+                    f"\n  Could not fetch {job.corpus} (exit {code}).\n"
+                    f"  See {self.logs / 'corpora.log'}. Nothing was marked complete, so\n"
+                    f"  re-running this command resumes the download rather than restarting it."
+                )
+                return code
+            print(f"  {job.corpus} could not be fetched (exit {code}) — continuing without it")
+        return 0
 
     def stage_probe(self, budget: float) -> int:
         """Advisory, not required.
@@ -456,7 +596,7 @@ class Pipeline:
         print(f"{'total':<12} {sum(self.budget.values()):>8.1f}h")
 
 
-def main() -> None:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Run the whole pipeline unattended.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -480,13 +620,26 @@ def main() -> None:
                         help="size the brain for your card: 16gb / 24gb / 32gb / cpu")
     parser.add_argument("--gpu-decode", action="store_true",
                         help="decode video on NVDEC; pair with few --workers")
-    parser.add_argument("--skip-fetch", action="store_true")
+    parser.add_argument("--skip-fetch", action="store_true",
+                        help="assume the corpora are already in place")
+    parser.add_argument("--modern-text", action="store_true",
+                        help="also fetch FineWeb-Edu, so reading is not limited to "
+                             "pre-1928 public domain prose (~4.4 GiB by default, "
+                             "needs pyarrow; never fatal if it fails)")
+    parser.add_argument("--modern-text-shards", type=int, default=2, metavar="N",
+                        help="how many FineWeb-Edu shards, ~2.2 GiB each (default 2)")
+    parser.add_argument("--allow-no-video", action="store_true",
+                        help="start without footage: reading only, no vision or grounding")
     parser.add_argument("--set", action="append", metavar="field=value",
                         help="override any Config field, passed to every trainer")
     parser.add_argument("--status", action="store_true", help="report progress and exit")
     parser.add_argument("--plan", action="store_true", help="show the plan and exit")
     parser.add_argument("--reset", metavar="STAGE", help="mark a stage pending and re-run it")
-    args = parser.parse_args()
+    return parser
+
+
+def main() -> None:
+    args = build_parser().parse_args()
 
     pipeline = Pipeline(args)
     if args.plan:

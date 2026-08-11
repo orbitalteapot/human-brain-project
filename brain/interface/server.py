@@ -236,7 +236,6 @@ async def _reply(socket, session, text: str) -> None:
         "heard": result["heard"],
         "reply": result["reply"],
         "affect": result["affect"],
-        "turn_logit": result["turn_logit"],
     }
     await socket.send_json(payload)
 

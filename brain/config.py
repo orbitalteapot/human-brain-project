@@ -126,7 +126,11 @@ class Config:
     mask_entropy_weight: float = 0.01
     slot_usage_weight: float = 0.005
     prosody_weight: float = 0.05
-    turn_taking_weight: float = 0.05
+    # Intrinsically motivated action selection, and knowing what is worth asking about.
+    # Both are small: they shape where attention goes, and should not be competing with
+    # the objectives that build the representation attention is spent on.
+    policy_weight: float = 0.05
+    inquiry_weight: float = 0.05
 
     # Slot dynamics predicts this many windows ahead. One step is nearly the identity
     # once slot identity is carried across frames, so the objective needs a horizon.
@@ -207,25 +211,44 @@ class Config:
         return self.lifetime_experience_hours * 3600.0
 
 
-# Scales that fit a given card, with the batch and sequence length each needs. Sizes are
-# computed from ~7.2 bytes/parameter of training state (bf16 weights and gradients,
-# 8-bit Adam moments, a bf16 EMA target) plus measured activation cost, leaving ~1 GB
-# for the CUDA context and fragmentation.
+# Scales that fill a given card, with the batch and sequence length each needs.
+#
+# Training state costs ~7.2 bytes/parameter (bf16 weights and gradients, 8-bit Adam
+# moments, a bf16 EMA target); the rest of the card is activations, which scale with
+# batch x sequence_length. Removing the vocal cortex freed 13.8% of the brain, and
+# these spend it — mostly on sequence length rather than width, because under
+# truncated BPTT that is what hearing, reading and dialogue actually depend on, and it
+# is the one axis a wider model cannot substitute for.
+#
+# About 10% of each card is deliberately left alone. That is not waste: the CUDA
+# context, allocator fragmentation, and any NVDEC decode workers live there, and a run
+# that dies of OOM on hour nine of a fortnight costs far more than the memory it was
+# reaching for.
+#
+# These are conservative defaults computed from the arithmetic above, not measured on
+# your card. To actually fill your GPU, measure it:
+#
+#     python scripts/vram_probe.py --write
+#
+# which runs real training steps across widths, batches and sequence lengths, picks
+# the configuration that uses the most of the card without exceeding the budget, and
+# writes a config sidecar the trainers pick up. A preset is a starting point; the
+# probe is the answer.
 PRESETS = {
     "16gb": {
-        "config": {"model_dim": 1152, "memory_dim": 1536, "sequence_length": 8},
-        "batch_size": 2,
-        "note": "741M · ~9.6 GB · a real brain, roughly 2-3x slower than 32 GB",
+        "config": {"model_dim": 1152, "memory_dim": 1536, "sequence_length": 12},
+        "batch_size": 3,
+        "note": "748M · ~13.5 GB of 16 · 36 windows/step (was 16)",
     },
     "24gb": {
-        "config": {"model_dim": 1280, "memory_dim": 1792, "sequence_length": 8},
+        "config": {"model_dim": 1408, "memory_dim": 1920, "sequence_length": 12},
         "batch_size": 4,
-        "note": "918M · ~15 GB",
+        "note": "1.12B · ~21 GB of 24 · 48 windows/step",
     },
     "32gb": {
-        "config": {"model_dim": 1536, "memory_dim": 2048, "sequence_length": 8},
+        "config": {"model_dim": 1536, "memory_dim": 2048, "sequence_length": 16},
         "batch_size": 6,
-        "note": "1.32B · ~23 GB · the shipped default",
+        "note": "1.33B · ~29 GB of 32 · 96 windows/step (was 48) · the shipped default",
     },
     "cpu": {
         "config": {

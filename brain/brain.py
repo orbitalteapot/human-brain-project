@@ -30,7 +30,6 @@ import torch.nn as nn
 from .config import Config
 from .selfhood.system import SelfSystem
 from .regions import (
-    Amygdala,
     AssociationCortex,
     AuditoryCortex,
     BasalGanglia,
@@ -82,7 +81,6 @@ class Brain(nn.Module):
 
         # Subcortical decision, affect and drive systems.
         self.basal_ganglia = BasalGanglia(cfg)
-        self.amygdala = Amygdala(cfg)
         self.hypothalamus = Hypothalamus(cfg)
 
         # The self-system: interoception, affect, metacognition, agency. Replaces the
@@ -205,7 +203,6 @@ class Brain(nn.Module):
             "cerebellum": "predicted_next" in outputs,
             "association": "word_object_alignment" in outputs,
             "basal_ganglia": "policy" in outputs,
-            "amygdala": "affect" in outputs,
             "self_system": "self_tokens" in outputs,
             "hypothalamus": "drive_delta" in outputs,
             "inquiry": "question_prompt" in outputs,
@@ -268,6 +265,7 @@ class Brain(nn.Module):
         audio_lengths: Optional[torch.Tensor] = None,
         narrative: Optional[torch.Tensor] = None,
         interoception: Optional[torch.Tensor] = None,
+        affect_gain: Optional[torch.Tensor] = None,
         decode_visual: bool = True,
         mask_audio: bool = True,
     ) -> Dict[str, torch.Tensor]:
@@ -289,6 +287,12 @@ class Brain(nn.Module):
             context = self.hippocampus.memory_to_latent(memory)
             if narrative is not None:
                 context = context + narrative
+        # Affect modulates perception. This is the outlet that makes a feeling more
+        # than a readout: what the being felt a moment ago changes the gain on what it
+        # sees and hears now. Within a training sequence the moments share one graph,
+        # so the gain head is trained by whether that modulation helped.
+        if affect_gain is not None:
+            context = affect_gain if context is None else context + affect_gain
 
         visual = self.visual_cortex(video, decode=decode_visual, modulation=context)
         acoustic = self.auditory_cortex(
@@ -311,7 +315,12 @@ class Brain(nn.Module):
             text_padding = torch.zeros(batch, text.shape[1], dtype=torch.bool, device=device)
             language = {"tokens": text_tokens, "latent": text_latent}
 
-        sensor_latent = self.thalamus(sensors)
+        # The thalamus relays the interoceptive state, not a zero vector. When no
+        # state is supplied the caller's `sensors` is used, which preserves the old
+        # contract for checkpoints and callers that predate the self-system.
+        sensor_latent = self.thalamus(
+            interoception.to(dtype) if interoception is not None else sensors
+        )
         brainstem_latent = self.brainstem(telemetry, drives, age_fraction)
 
         if memory is None:
@@ -348,7 +357,6 @@ class Brain(nn.Module):
         new_memory = self.hippocampus(workspace_latent, memory)
 
         action_logits, value = self.basal_ganglia(new_memory)
-        affect = self.amygdala.appraise(new_memory)
         drive = self.hypothalamus.regulate(new_memory)
 
         output: Dict[str, torch.Tensor] = {
@@ -369,9 +377,6 @@ class Brain(nn.Module):
             "patch_attention": visual["patch_attention"],
             "action_logits": action_logits,
             "value": value,
-            "turn_logit": self.basal_ganglia.turn_logit(new_memory),
-            "affect": affect["affect"],
-            "prosody": affect["prosody"],
             "drive_delta": drive["drive_delta"],
             "expected_progress": drive["expected_progress"],
         }

@@ -410,3 +410,93 @@ def test_what_happened_is_answerable_from_stored_text(trainer, tiny, video_file)
     assert len(trainer.episodic) > 0
     remembered = " ".join(e.text for e in trainer.episodic.recent(20))
     assert any(word in remembered for word in ("red bar", "blue stripe", "edge"))
+
+
+def test_no_parameter_is_dead(trainer, tiny, video_file, text_dir, speech_dir):
+    """Every parameter in the brain must receive gradient from some corpus.
+
+    This is the test the project most needed and did not have. An audit of the
+    previous design found ~45M parameters — the narrative GRU, the whole inquiry
+    cortex, an action-conditioned world model with no caller, the affect and drive
+    heads, the retrieval query — taking zero gradient from any objective while weight
+    decay eroded them for the entire run. Every one of them was reachable, plausible,
+    and documented as though it worked.
+
+    Nothing catches that except measuring it. Run one step of every corpus, union the
+    parameters that received gradient, and require the complement to be empty.
+    """
+    trainer.curriculum.experience_seconds = tiny.target_experience_seconds * 0.9
+    loaders = {
+        "media": DataLoader(
+            MediaWindowDataset(video_file, tiny, sequence_length=3), batch_size=2
+        ),
+        "text": DataLoader(TextCorpusDataset(text_dir, tiny, sequence_length=2), batch_size=2),
+        "speech": DataLoader(
+            SpeechCorpusDataset(speech_dir, tiny), batch_size=2,
+            collate_fn=SpeechCorpusDataset.collate,
+        ),
+    }
+
+    # Several rounds, not one. Two pathways are legitimately silent on the very first
+    # step and neither is dead: the zero-initialized top-down modulation passes no
+    # gradient back to whatever feeds it until its own last layer moves off zero, and
+    # episodic retrieval has nothing to retrieve until the first episodes are written.
+    # Both come alive within a couple of steps. Asserting on one step would either fail
+    # spuriously or force those pathways to be initialized in a way that destabilizes
+    # the sensory cortices, which is the trade the zero-init exists to avoid.
+    model = trainer.model
+    reached = {name: False for name, _ in model.named_parameters()}
+    for _ in range(3):
+        for source, loader in loaders.items():
+            model.zero_grad(set_to_none=True)
+            trainer.step(source, next(iter(loader)))
+            for name, parameter in model.named_parameters():
+                if parameter.grad is not None and float(parameter.grad.abs().sum()) > 0:
+                    reached[name] = True
+
+    sizes = {name: p.numel() for name, p in model.named_parameters()}
+    dead = sorted(
+        ((sizes[n], n) for n, seen in reached.items() if not seen), reverse=True
+    )
+    assert not dead, (
+        f"{len(dead)} dead tensors, {sum(k for k, _ in dead):,} parameters:\n"
+        + "\n".join(f"  {k:>10,}  {n}" for k, n in dead[:20])
+    )
+
+
+def test_affect_reaches_perception_memory_and_action(trainer, tiny, video_file):
+    """Affect's three outlets must each be on the loss path.
+
+    A feeling that changes nothing is decoration, which is exactly what the amygdala
+    was. Each outlet has a distinct consumer: gain modulates the next window's
+    perception, salience weights the recall objective, temperature scales the policy.
+    """
+    loader = DataLoader(MediaWindowDataset(video_file, tiny, sequence_length=3), batch_size=2)
+    trainer.curriculum.experience_seconds = tiny.target_experience_seconds * 0.9
+    iterator = iter(loader)
+    # The gain outlet feeds top-down modulation, which is zero-initialized and so
+    # passes nothing back until it has moved; a few steps is enough.
+    for _ in range(3):
+        trainer.model.zero_grad(set_to_none=True)
+        trainer.step("media", next(iterator))
+
+    affect = trainer.model.self_system.affect
+    for outlet in ("gain_head", "salience_head", "temperature_head"):
+        module = getattr(affect, outlet)
+        assert any(
+            p.grad is not None and float(p.grad.abs().sum()) > 0 for p in module.parameters()
+        ), f"{outlet} is not connected to anything"
+
+
+def test_curiosity_rewards_the_policy(trainer, tiny, video_file):
+    """The loop the owner asked for: curiosity measures progress, the policy chooses."""
+    loader = DataLoader(MediaWindowDataset(video_file, tiny, sequence_length=3), batch_size=2)
+    metrics = trainer.step("media", next(iter(loader)))
+    assert "policy" in metrics and "curiosity_reward" in metrics
+    assert trainer.curiosity.streams, "the curiosity centre must have observed something"
+
+    ganglia = trainer.model.basal_ganglia
+    assert any(
+        p.grad is not None and float(p.grad.abs().sum()) > 0
+        for p in ganglia.action_head.parameters()
+    ), "the policy takes no gradient — action selection is still random"

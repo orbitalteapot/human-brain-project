@@ -189,16 +189,23 @@ class AffectCore(nn.Module):
         # arrives one step later for free, which is what makes it self-supervised.
         self.appraisal_forecast = nn.Linear(hidden, len(APPRAISALS))
 
+        # The three outlets read the affect itself, not merely the trunk beneath it.
+        # That ordering is the difference between valence and arousal *being* the
+        # affect and being two more readouts sitting beside it: measured, a parallel
+        # arrangement leaves both heads with no gradient at all, because nothing
+        # downstream consumes them.
+        outlet = hidden + 2
+
         # Causal outlet 1: how strongly this moment should be written to memory.
-        self.salience_head = nn.Sequential(nn.Linear(hidden, 1), nn.Sigmoid())
+        self.salience_head = nn.Sequential(nn.Linear(outlet, 1), nn.Sigmoid())
         # Causal outlet 2: top-down gain on the sensory cortices. Zero-initialized so
         # it starts as the identity and has to earn its influence — the same discipline
         # TopDownModulation uses.
-        self.gain_head = nn.Linear(hidden, model_dim)
+        self.gain_head = nn.Linear(outlet, model_dim)
         nn.init.zeros_(self.gain_head.weight)
         nn.init.zeros_(self.gain_head.bias)
         # Causal outlet 3: exploration temperature for action selection.
-        self.temperature_head = nn.Sequential(nn.Linear(hidden, 1), nn.Softplus())
+        self.temperature_head = nn.Sequential(nn.Linear(outlet, 1), nn.Softplus())
 
     def forward(
         self, memory: torch.Tensor, appraisal: torch.Tensor
@@ -210,15 +217,19 @@ class AffectCore(nn.Module):
                 f"got {appraisal.shape[-1]}"
             )
         hidden = self.trunk(torch.cat([memory, appraisal.to(memory.dtype)], dim=-1))
+        valence = self.valence_head(hidden).squeeze(-1)
+        arousal = self.arousal_head(hidden).squeeze(-1)
+        # Everything the affect *does*, it does through valence and arousal.
+        felt = torch.cat([hidden, valence.unsqueeze(-1), arousal.unsqueeze(-1)], dim=-1)
         return {
-            "valence": self.valence_head(hidden).squeeze(-1),
-            "arousal": self.arousal_head(hidden).squeeze(-1),
+            "valence": valence,
+            "arousal": arousal,
             "prosody": self.prosody_head(hidden),
             "appraisal_forecast": self.appraisal_forecast(hidden),
-            "salience": self.salience_head(hidden).squeeze(-1),
-            "gain": self.gain_head(hidden),
+            "salience": self.salience_head(felt).squeeze(-1),
+            "gain": self.gain_head(felt),
             # Centred on 1.0: neutral affect leaves action selection exactly as it was.
-            "temperature": 1.0 + self.temperature_head(hidden).squeeze(-1) - 0.6931472,
+            "temperature": 1.0 + self.temperature_head(felt).squeeze(-1) - 0.6931472,
         }
 
     def appraise(

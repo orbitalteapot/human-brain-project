@@ -224,7 +224,8 @@ def test_padding_does_not_vote_in_the_utterance_summary(small):
 
 # ---------------------------------------------------- subcortical, retasked
 def test_every_action_is_epistemic(small):
-    assert ACTIONS == ("attend", "ask", "read", "replay", "speak")
+    # "speak" became "report": the being writes, it has no larynx.
+    assert ACTIONS == ("attend", "ask", "read", "replay", "report")
     ganglia = BasalGanglia(small)
     policy = ganglia.policy(torch.randn(2, small.memory_dim))
     assert policy["probabilities"].shape == (2, len(ACTIONS))
@@ -251,7 +252,7 @@ def test_encode_produces_every_downstream_signal(brain, small):
     with torch.no_grad():
         out = brain.encode(language_gate=torch.ones(2, 1), **senses(small))
     for key in ("workspace", "memory", "memory_latent", "object_slots", "audio_frames",
-                "text_tokens", "affect", "prosody", "turn_logit", "value", "mel"):
+                "text_tokens", "value", "mel"):
         assert key in out, f"missing {key}"
 
 
@@ -267,19 +268,21 @@ def test_closed_language_gate_skips_the_stack_entirely(brain, small):
 def test_gradients_reach_every_region(small):
     """Nothing should sit in the graph collecting weight decay and no gradient."""
     model = Brain(small).train()
-    out = model.encode(language_gate=torch.ones(2, 1), **senses(small))
+    from brain.selfhood import InteroceptiveState
+
+    inputs = senses(small)
+    inputs["interoception"] = InteroceptiveState(confidence=0.6, surprise=0.4).to_tensor(2)
+    out = model.encode(language_gate=torch.ones(2, 1), **inputs)
     loss = (
         out["workspace"].square().mean()
         + out["visual_reconstruction"].square().mean()
-        + out["affect"].square().mean()
-        + out["prosody"].square().mean()
-        + out["turn_logit"].square().mean()
+        + out["value"].square().mean()
         + out["drive_delta"].square().mean()
         + out["value"].square().mean()
     )
     loss.backward()
     for region in ("visual_cortex", "auditory_cortex", "prefrontal_cortex", "hippocampus",
-                   "basal_ganglia", "amygdala", "hypothalamus", "thalamus", "brainstem"):
+                   "basal_ganglia", "self_system", "hypothalamus", "thalamus", "brainstem"):
         module = getattr(model, region)
         assert any(
             p.grad is not None and float(p.grad.abs().sum()) > 0 for p in module.parameters()

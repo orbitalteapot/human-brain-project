@@ -43,6 +43,7 @@ class InteractionSession:
         self.cfg = cfg
         self.device = device
         self.state = state or MindState()
+        self.self_observation = None
         self.episodic = episodic or EpisodicStore(
             cfg.model_dim, cfg.episodic_capacity, identity_dim=cfg.identity_dim
         )
@@ -151,6 +152,21 @@ class InteractionSession:
 
         predicted = self.model.cerebellum.predict_next_passive(outputs["memory"])
         surprise = float(self.model.cerebellum.surprise(predicted, outputs["workspace"]).mean())
+
+        # The self-loop, live. What the dashboard reports as affect used to be a fixed
+        # random function of memory — the amygdala's head took zero gradient from any
+        # loss. These are appraised from measured quantities and the state is carried
+        # into the next moment's perception, exactly as in training.
+        self.self_observation = self.model.self_system.observe(
+            outputs["memory"],
+            surprise=torch.full((outputs["memory"].shape[0],), surprise, device=outputs["memory"].device),
+            action=outputs["action_logits"].argmax(dim=-1),
+            drives=self.state.drives,
+            age_fraction=min(self.state.age_years / max(self.cfg.years, 1e-9), 1.0),
+            boundary=False,
+        )
+        self.state.interoception = self.self_observation["tensor"].detach().cpu()
+
         if self.segmenter.observe(surprise) and text.strip():
             self.episodic.write(
                 self.model.hippocampus.summarize(outputs["memory"][0]),
@@ -178,11 +194,18 @@ class InteractionSession:
         reply = ByteTokenizer.decode(reply_ids[0].tolist()).strip()
         self.state.remember_turn("being", reply, time.time(), self.state.age_years)
 
+        state = self.self_observation["state"] if self.self_observation else None
         result: Dict[str, object] = {
             "heard": heard,
             "reply": reply,
-            "turn_logit": float(outputs["turn_logit"][0]),
-            "affect": outputs["affect"][0].float().cpu().tolist(),
+            "affect": [
+                state.valence if state else 0.0,
+                state.arousal if state else 0.0,
+                state.control if state else 0.0,
+            ],
+            # How it is, in words, rendered from measured values rather than generated.
+            # This is the reference a generated self-report is scored against.
+            "how_it_is": state.describe() if state else "",
         }
         return result
 
