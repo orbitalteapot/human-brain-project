@@ -306,3 +306,29 @@ def test_decoding_a_subset_of_frames(brain, small):
         out = brain.encode(language_gate=torch.ones(2, 1), **senses(small))
     assert out["visual_reconstruction"].shape[1] == len(out["decoded_frames"])
     assert out["visual_reconstruction"].shape[1] <= small.decode_frames
+
+
+def test_every_named_region_actually_exists(small):
+    """Two lists name regions by string, and a wrong name fails silently.
+
+    ``AWAKE_PLASTIC`` decides what keeps learning while the being is awake and
+    ``BrainProbe.REGIONS`` decides what the dashboard reports. Both are membership
+    tests against ``named_parameters``, so a region that has been renamed or deleted
+    is not an error — it simply never matches, and the consequence (a module frozen
+    forever, a panel permanently reading zero) looks like a training problem rather
+    than a typo. Both listed the amygdala for a while after it was removed.
+    """
+    from brain.autonomy.consolidate import AWAKE_PLASTIC
+    from brain.instrumentation import BrainProbe
+
+    present = {name for name, _ in Brain(small).named_children()}
+    for label, names in (("AWAKE_PLASTIC", AWAKE_PLASTIC), ("BrainProbe.REGIONS", BrainProbe.REGIONS)):
+        unmatched = [n for n in names if n not in present]
+        assert not unmatched, f"{label} names regions that do not exist: {unmatched}"
+
+
+def test_the_self_system_keeps_learning_while_awake(small):
+    """Confidence and affect must track the situation, not lag a sleep cycle behind."""
+    from brain.autonomy.consolidate import AWAKE_PLASTIC
+
+    assert "self_system" in AWAKE_PLASTIC

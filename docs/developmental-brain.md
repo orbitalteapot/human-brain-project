@@ -49,7 +49,7 @@ using Whisper to hear, and writing its side of it. Training its own ear is **off
 default** because it buys authenticity rather than capability; add `--own-senses yes`
 if you want it.
 
-Smaller card? `--preset 16gb` gives a real 741M brain, roughly 2–3× slower. No GPU yet?
+Smaller card? `--preset 16gb` gives a real 748M brain, roughly 2–3× slower. Smaller still? `--preset 6gb` is the floor that learns anything. No GPU yet?
 `--preset cpu` checks the plumbing runs and learns nothing.
 
 ---
@@ -110,7 +110,9 @@ before the whole mind runs, which is roughly the order it happens in anyway.
 | [`PrefrontalCortex`](brain/regions/prefrontal_cortex.py) | Prefrontal cortex | **Token workspace** — binds words to things |
 | [`Hippocampus`](brain/regions/hippocampus.py) | Hippocampus | Recurrent trace + episodic recall |
 | [`BasalGanglia`](brain/regions/basal_ganglia.py) | Basal ganglia | **Epistemic** action: attend / ask / read / replay / speak |
-| [`Amygdala`](brain/regions/amygdala.py) | Amygdala | Affect, grounded in prosody |
+| [`AffectCore`](brain/selfhood/affect.py) | Amygdala | Core affect from appraisal — and it changes what is attended to and remembered |
+| [`Metacognition`](brain/selfhood/metacognition.py) | — | How confident it is that its own answer is right |
+| [`InteroceptiveEncoder`](brain/selfhood/interoception.py) | Insula (loosely) | Its own state, as workspace tokens |
 | [`Hypothalamus`](brain/regions/hypothalamus.py) | Hypothalamus | Curiosity, boredom, sleep pressure |
 | [`Cerebellum`](brain/regions/cerebellum.py) | Cerebellum | World model; supplies surprise |
 | [`AssociationCortex`](brain/regions/association_cortex.py) | Association cortex | Word ↔ object binding |
@@ -446,7 +448,7 @@ Every step below is a command you can copy. Times assume one modern GPU; see
 
 ```bash
 python scripts/preflight.py --preset 32gb --gpu-decode   # the one that matters
-pytest tests/                                            # 219 tests, no corpus needed
+pytest tests/                                            # 370 tests, fixtures synthesized — no corpus needed
 python scripts/vram_probe.py --write                     # optional: measure precisely
 ```
 
@@ -573,12 +575,15 @@ at all, which is why the shipped default fell from 1.52B to 1.32B.
 `--preset` sizes the brain for what you have. A 16 GB card gives a **real brain**, not a
 broken one — it is at the floor in the table above, not below it.
 
-| Preset | Params | Batch | Peak | What changes |
-|---|---|---|---|---|
-| `--preset 16gb` | 741M | 2 | ~9.6 GB | Works. Roughly 2-3x slower wall-clock, and noticeably weaker writing — byte-level language models benefit from width more than anything else here. |
-| `--preset 24gb` | 918M | 4 | ~15 GB | Close to the sweet spot. |
-| `--preset 32gb` | 1.32B | 6 | ~23 GB | The shipped default. |
-| `--preset cpu` | 15M | 1 | — | For checking the plumbing runs. Learns nothing. |
+| Preset | Params | Batch | Seq | Windows/step | Notes |
+|---|---|---|---|---|---|
+| `--preset 6gb` | 207M | 1 | 8 | 8 | the floor that still learns · slow |
+| `--preset 8gb` | 207M | 2 | 8 | 16 | 16 windows/step |
+| `--preset 12gb` | 593M | 2 | 12 | 24 | 24 windows/step |
+| `--preset 16gb` | 748M | 2 | 16 | 32 | 32 windows/step |
+| `--preset 24gb` | 925M | 3 | 16 | 48 | 48 windows/step |
+| `--preset 32gb` | 1.33B | 4 | 16 | 64 | 64 windows/step · the shipped default |
+| `--preset cpu` | 17M | 1 | 2 | 2 | for checking the plumbing works, not for learning anything |
 
 The small batch a 16 GB card forces would normally cripple the contrastive objectives —
 two in-batch negatives is not a learning signal. The negative queue is exactly the
@@ -609,7 +614,7 @@ produces clean-looking curves. That is why [`brain/eval/`](brain/eval/) exists a
 the collapse monitor ships from the first run rather than the last.
 
 ```bash
-pytest tests/                     # 166 tests, fixtures synthesized — no corpus needed
+pytest tests/                     # 370 tests, fixtures synthesized — no corpus needed
 ```
 
 | What | Signal | Baseline |

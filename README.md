@@ -189,7 +189,7 @@ suite reports 100% retrieval, 100% ordering, 100% grounding and 0% accuracy — 
 localizes the fault to the core in one run.
 
 ```bash
-pytest tests/          # 333 tests, fixtures synthesized — no corpus, no GPU needed
+pytest tests/          # 370 tests, fixtures synthesized — no corpus, no GPU needed
 ```
 
 Question sets are JSONL:
@@ -332,7 +332,16 @@ scoring 0.6 against 0.02 is reading an internal signal. The gap is the finding.
 
 ```bash
 pytest tests/test_selfhood.py     # 46 tests, no corpus, no GPU
+
+# and, on a run in progress — is it coming to know itself?
+python selfcheck.py --checkpoint checkpoints/brain.pt
 ```
+
+`selfcheck.py` reads what the trainer accumulated, so it costs no GPU and needs no
+corpus. It reports the AUROC of confidence against its own correctness beside the 0.500
+chance line, the autobiography, what it is good and bad at, and whether the trajectory
+is rising. **At chance after a long run is a real result** — it means the confidence
+signal carries nothing, and it is worth acting on rather than waiting out.
 
 | Measure | Chance | A negative result means |
 |---|---|---|

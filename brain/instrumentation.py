@@ -60,7 +60,7 @@ class BrainProbe:
         "prefrontal_cortex",
         "hippocampus",
         "basal_ganglia",
-        "amygdala",
+        "self_system",
         "hypothalamus",
         "cerebellum",
         "association",

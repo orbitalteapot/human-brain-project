@@ -485,6 +485,21 @@ class LifespanTrainer:
                 # being a number nudged onto a detached buffer.
                 drives = (drives + 0.01 * current["drive_delta"]).clamp(0.0, 1.0)
                 observation["correct"] = own_correct
+                # Keep the running record the calibration measures are read from.
+                # Computing correctness for the loss and never storing it left the
+                # headline self-modelling number — does confidence predict its own
+                # errors — with nothing to be computed from.
+                if own_correct is not None and observation["metacognition"] is not None:
+                    self.correctness.record(
+                        observation["metacognition"]["confidence"].detach(), own_correct
+                    )
+                    self.self_model.observe_outcome(
+                        "grounded_production",
+                        correct=float(own_correct.mean()),
+                        confidence=float(
+                            observation["metacognition"]["confidence"].detach().float().mean()
+                        ),
+                    )
                 # How wrong, not merely whether. A model that can forecast the size of
                 # its error knows more about itself than one that can only forecast
                 # the fact of it.
@@ -1018,6 +1033,21 @@ class LifespanTrainer:
             "curriculum": self.curriculum.state(),
             "steps": self.steps,
             "drives": None if self.drives is None else self.drives.cpu(),
+            # The being's life, as distinct from its weights. Without these a restart
+            # keeps everything it learned and loses everything it *was*: its
+            # calibration history, which streams it had found worth attending to, the
+            # running scales that make "surprising" mean anything, and how it was a
+            # moment ago. "Over time" is exactly this surviving.
+            "self_model": self.self_model.state(),
+            "correctness": self.correctness.state(),
+            "curiosity": self.curiosity.state(),
+            "narrator": self.narrator.state(),
+            "self_system": self.model.self_system.state(),
+            "self_state": (
+                None if self._last_self_state is None else self._last_self_state.cpu()
+            ),
+            "last_surprise": self._last_surprise,
+            "learning_progress": self._learning_progress,
         }
         result = safe_save(payload, path, keep=keep, milestone=milestone)
         if not result["saved"]:
@@ -1031,6 +1061,10 @@ class LifespanTrainer:
 
         if len(self.episodic):
             self.episodic.save(path.with_suffix(path.suffix + ".episodes"))
+        # Also written beside the checkpoint as readable JSON. The checkpoint is
+        # disposable — it is rewritten every consolidation and its tensors change shape
+        # whenever the architecture does — and the autobiography must outlive both.
+        self.self_model.save(path.with_suffix(path.suffix + ".self.json"))
         return result
 
     def load(self, path: Path) -> None:
@@ -1067,6 +1101,27 @@ class LifespanTrainer:
         self.steps = int(checkpoint.get("steps", 0))
         drives = checkpoint.get("drives")
         self.drives = None if drives is None else drives.to(self.device)
+
+        # Continue being the same entity, not merely reload what it knew.
+        self.self_model.load_state(checkpoint.get("self_model", {}))
+        self.correctness.load_state(checkpoint.get("correctness", {}))
+        self.curiosity.load_state(checkpoint.get("curiosity", {}))
+        self.narrator.load_state(checkpoint.get("narrator", {}))
+        self.model.self_system.load_state(checkpoint.get("self_system", {}))
+        carried = checkpoint.get("self_state")
+        self._last_self_state = None if carried is None else carried
+        self._last_surprise = float(checkpoint.get("last_surprise", 0.0))
+        self._learning_progress = float(checkpoint.get("learning_progress", 0.0))
+
+        # The JSON copy is authoritative when it is newer or the checkpoint predates
+        # the self-system: it is the one file written to survive an architecture change.
+        life = path.with_suffix(path.suffix + ".self.json")
+        if life.exists():
+            try:
+                self.self_model = SelfModel.load(life)
+            except (ValueError, OSError) as error:
+                print(f"Could not read {life.name}: {error}. Keeping the checkpoint's copy.")
+        self.self_model.sessions += 1
 
         store_path = source.with_suffix(source.suffix + ".episodes")
         if not store_path.exists():

@@ -33,7 +33,16 @@ from ..eval.benchmark import Benchmark, RegressionAlarm
 
 # Modules that keep learning while the being is awake. Everything else is frozen until
 # sleep, when consolidation can afford to touch it under replay.
-AWAKE_PLASTIC = ("hippocampus", "association", "basal_ganglia", "hypothalamus", "amygdala", "inquiry")
+#
+# The self-system belongs here and was missing: metacognition and affect are exactly
+# the things that should track the situation as it changes, and freezing them until
+# the next sleep cycle means the being's confidence in itself is stale for hours at a
+# time. "amygdala" was in this list and no longer exists — a name matched by nothing,
+# which is silent rather than loud because the check below is a membership test.
+AWAKE_PLASTIC = (
+    "hippocampus", "association", "basal_ganglia", "hypothalamus",
+    "self_system", "inquiry",
+)
 
 
 class Consolidator:

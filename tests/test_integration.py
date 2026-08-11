@@ -500,3 +500,82 @@ def test_curiosity_rewards_the_policy(trainer, tiny, video_file):
         p.grad is not None and float(p.grad.abs().sum()) > 0
         for p in ganglia.action_head.parameters()
     ), "the policy takes no gradient — action selection is still random"
+
+
+def test_the_life_survives_a_restart(trainer, tiny, tmp_path, video_file):
+    """Weights are what it learned; the self-model is what it *was*.
+
+    A checkpoint carrying only weights makes every restart a competent amnesiac: it
+    keeps everything it knows and loses its calibration history, which streams had
+    been worth attending to, the running scales that make "surprising" mean anything,
+    and how it was a moment ago. "Developing over time" is precisely this surviving.
+    """
+    from brain.selfhood import InteroceptiveState
+
+    loader = DataLoader(MediaWindowDataset(video_file, tiny, sequence_length=3), batch_size=2)
+    iterator = iter(loader)
+    for _ in range(2):
+        trainer.step("media", next(iterator))
+
+    trainer.self_model.remember_self(
+        "first", "first time with film", InteroceptiveState(confidence=0.4), age_years=0.2
+    )
+    trainer.self_model.observe_outcome("reading", correct=1.0, confidence=0.8)
+    trainer.correctness.record(torch.tensor([0.9, 0.2]), torch.tensor([1.0, 0.0]))
+    trainer.curiosity.observe("a-film", 0.5)
+    trainer.curiosity.observe("a-film", 0.4)
+
+    path = tmp_path / "brain.pt"
+    trainer.save(path)
+    assert path.with_suffix(".pt.self.json").exists(), (
+        "the autobiography must also be written as JSON — it has to outlive an "
+        "architecture change, and the checkpoint does not"
+    )
+
+    revived = LifespanTrainer(Brain(tiny), tiny, torch.device("cpu"), total_steps=50)
+    revived.load(path)
+
+    assert any(e.text == "first time with film" for e in revived.self_model.autobiography)
+    assert revived.self_model.competence["reading"].attempts == 1
+    assert revived.correctness.metrics()["n"] == 2
+    assert "a-film" in revived.curiosity.streams
+    assert revived.model.self_system.monitor.steps > 0, "the running scales must carry over"
+    assert revived.self_model.sessions == 1, "a restart is a new session of one life"
+
+
+def test_a_checkpoint_without_a_self_model_still_loads(trainer, tiny, tmp_path, video_file):
+    """Checkpoints written before the self-system existed must not be rejected."""
+    loader = DataLoader(MediaWindowDataset(video_file, tiny, sequence_length=3), batch_size=2)
+    trainer.step("media", next(iter(loader)))
+    path = tmp_path / "old.pt"
+    trainer.save(path)
+
+    payload = torch.load(path, map_location="cpu", weights_only=False)
+    for key in ("self_model", "correctness", "curiosity", "narrator", "self_system"):
+        payload.pop(key, None)
+    torch.save(payload, path)
+    path.with_suffix(".pt.self.json").unlink(missing_ok=True)
+
+    revived = LifespanTrainer(Brain(tiny), tiny, torch.device("cpu"), total_steps=50)
+    revived.load(path)          # must not raise
+    assert len(revived.self_model) == 0
+
+
+def test_calibration_is_actually_recorded(trainer, tiny, video_file):
+    """Computing correctness for the loss and never storing it is a silent failure.
+
+    The headline self-modelling measure — does confidence predict its own errors —
+    is read from this running record. Without it, `selfcheck.py` reports "no record
+    yet" forever on a run that is in fact producing labels every step, which reads
+    like the being learning nothing about itself rather than like a missing line.
+    """
+    trainer.curriculum.experience_seconds = tiny.target_experience_seconds * 0.9
+    loader = DataLoader(MediaWindowDataset(video_file, tiny, sequence_length=3), batch_size=2)
+    iterator = iter(loader)
+    for _ in range(2):
+        trainer.step("media", next(iterator))
+
+    metrics = trainer.correctness.metrics()
+    assert metrics["n"] > 0, "no (confidence, correct) pairs were recorded"
+    assert 0.0 <= metrics["auroc"] <= 1.0
+    assert trainer.self_model.competence["grounded_production"].attempts > 0
