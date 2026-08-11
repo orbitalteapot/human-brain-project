@@ -50,6 +50,47 @@ from .optim import build_optimizer, parameter_groups
 from .schedule import warmup_cosine
 
 
+def experience_seconds(source: str, batch: Dict[str, object], cfg: Config) -> float:
+    """How much lived time one batch represents, whatever corpus it came from.
+
+    The developmental clock is meant to run on experience rather than on optimizer
+    steps, so that the curriculum fires at the same point on any batch size or GPU.
+    That only worked for film, which carried an explicit duration; reading and
+    listening advanced it by nothing.
+
+    Film reports its own duration. Speech is measured from its sample count. Text has
+    no duration of its own, so it is converted at a reading speed — 250 words per
+    minute, at roughly five bytes a word — which is what makes an hour spent reading
+    comparable to an hour spent watching.
+    """
+    explicit = batch.get("experience_seconds")
+    if explicit is not None:
+        return float(explicit.sum())
+
+    if source in {"speech", "voice"}:
+        lengths = batch.get("audio_length")
+        if lengths is not None:
+            return float(lengths.sum()) / max(cfg.sample_rate, 1)
+        audio = batch.get("audio")
+        if audio is not None:
+            return float(audio.shape[0] * audio.shape[-1]) / max(cfg.sample_rate, 1)
+        return 0.0
+
+    if source == "text":
+        tokens = batch.get("text")
+        if tokens is None:
+            return 0.0
+        bytes_read = float(tokens.numel())
+        return bytes_read / (BYTES_PER_WORD * WORDS_PER_MINUTE / 60.0)
+
+    return 0.0
+
+
+# Reading speed used to convert bytes of prose into lived seconds.
+WORDS_PER_MINUTE = 250.0
+BYTES_PER_WORD = 5.0
+
+
 class LifespanTrainer:
     """Trains one brain across every corpus the curriculum draws from."""
 
@@ -223,6 +264,11 @@ class LifespanTrainer:
             raise ValueError(f"no training step for corpus {source!r}")
         self.model.train()
         metrics = handler(batch)
+        # Age advances on everything experienced, not on film alone. Only media_step
+        # used to report, so a reading-stage diet — where film is 15-25% of steps —
+        # aged the being four to six times slower than intended, and the hours it
+        # spent reading and listening counted as no experience at all.
+        self.curriculum.observe(experience_seconds(source, batch, self.cfg))
         metrics.update(
             {
                 "source": source,
@@ -503,7 +549,6 @@ class LifespanTrainer:
                 flat.std(dim=0).mean() if flat.shape[0] > 1 else torch.zeros((), device=flat.device)
             )
 
-        self.curriculum.observe(float(batch["experience_seconds"].sum()))
         return {
             "loss": float(loss.detach()),
             "pixels": float(totals["pixels"].detach()) / count,

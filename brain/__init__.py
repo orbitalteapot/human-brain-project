@@ -1,11 +1,24 @@
-"""A neural simulation of the human brain, organized by anatomical region.
+"""A mind that watches a film and answers questions about what happened.
 
-Each submodule under :mod:`brain.regions` implements one section of the brain as a
-neural network; :class:`brain.brain.Brain` wires them into a single object-centric,
-predictive, memory-equipped mind that sees, hears, reads, writes, and speaks.
+Three packages carry the capability:
 
-Nothing in ``brain.regions`` is pretrained. What is borrowed lives in
-:mod:`brain.periphery`, deliberately outside the brain, so the boundary stays visible.
+:mod:`brain.core`        the language core — reasoning, answering, and the embedding
+                         space everything else joins. Trained from scratch or loaded
+                         from open weights, behind one interface.
+:mod:`brain.perception`  a frozen vision tower, scene segmentation, and the projector
+                         that carries a scene into the core's embedding space. The
+                         projector is the only part that must be trained.
+:mod:`brain.film`        watching, remembering, and answering.
+
+The original developmental design — fifteen anatomical regions wired into one
+object-centric predictive learner, trained through a simulated lifecycle — is intact
+under :mod:`brain.regions` and driven by :class:`brain.training.LifespanTrainer`. See
+``docs/developmental-brain.md``. Two of its ideas were promoted rather than replaced:
+surprise-based event segmentation, which is how the film is cut into scenes, and the
+episodic store, which is how a film is remembered.
+
+Importing this package pulls in no video or transformer stack; the heavy dependencies
+are imported lazily by the modules that need them.
 """
 
 from .audio import AudioFrontEnd, GriffinLim

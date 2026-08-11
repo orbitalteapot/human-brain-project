@@ -96,8 +96,17 @@ def check_preset(report: Report, memory: float, preset: str | None) -> None:
                        f"Add --preset {suggested} to size the brain for this card.")
 
 
-def check_disk(report: Report, corpora: Path, checkpoints: Path) -> None:
-    for label, path, needed in (("corpora disk", corpora, 100), ("checkpoint disk", checkpoints, 60)):
+def check_disk(report: Report, corpora: Path, checkpoints: Path, smoke_test: bool = False) -> None:
+    """Is there room for the corpora and the checkpoints?
+
+    A ``--device cpu`` run is a plumbing check that fetches nothing and trains
+    nothing, so holding it to the full-run budget turns a deliberate smoke test into
+    a blocking failure on any machine without a spare 160 GiB. It still needs enough
+    room to write a checkpoint, so the requirement is lowered rather than skipped.
+    """
+    budget = (("corpora disk", corpora, 2), ("checkpoint disk", checkpoints, 2)) if smoke_test \
+        else (("corpora disk", corpora, 100), ("checkpoint disk", checkpoints, 60))
+    for label, path, needed in budget:
         target = path if path.exists() else path.parent if path.parent.exists() else Path.cwd()
         free = shutil.disk_usage(target).free / 2**30
         if free < needed:
@@ -183,7 +192,7 @@ def main() -> None:
     report = Report()
     memory = check_gpu(report, args.device)
     check_preset(report, memory, args.preset)
-    check_disk(report, args.corpora, args.checkpoints)
+    check_disk(report, args.corpora, args.checkpoints, smoke_test=args.device == "cpu")
     check_decoding(report, args.gpu_decode)
     check_corpora(report, args.corpora)
     report.show()

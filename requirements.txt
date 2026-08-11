@@ -1,8 +1,13 @@
 # Install a torch build matching the target machine's CUDA — see pytorch.org/get-started.
 torch
 numpy
-av             # PyAV — video/audio decoding for training and speech corpora
-bitsandbytes   # 8-bit optimizer state (~2 bytes/param instead of 8)
+av             # PyAV — video/audio decoding for films and speech corpora
+bitsandbytes   # 4-bit weights for an open core, and 8-bit optimizer state
+
+# The language core and the vision tower.
+transformers   # open-weights cores and pretrained image towers
+tokenizers     # BPE trained on your own corpus, for a scratch core
+accelerate     # device placement for a quantized core
 
 # Interface
 fastapi        # live session + training dashboard

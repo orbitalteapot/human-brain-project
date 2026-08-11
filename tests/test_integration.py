@@ -101,7 +101,14 @@ def test_memory_is_carried_through_the_sequence(trainer, tiny, video_file):
         "gradient must reach the recurrence, or it can learn nothing across time"
 
 
-def test_age_advances_only_on_lived_experience(trainer, tiny, video_file, text_dir):
+def test_age_advances_on_every_kind_of_experience(trainer, tiny, video_file, text_dir):
+    """Reading and listening are experience too.
+
+    Only ``media_step`` used to report to the curriculum. Since film is 15-25% of the
+    diet from the reading stage onward, that aged the being several times slower than
+    the stage table was written for, and the hours it spent reading counted as
+    nothing. Every corpus now converts to lived seconds.
+    """
     media = DataLoader(MediaWindowDataset(video_file, tiny, sequence_length=3), batch_size=2)
     trainer.step("media", next(iter(media)))
     after_media = trainer.curriculum.experience_seconds
@@ -109,7 +116,29 @@ def test_age_advances_only_on_lived_experience(trainer, tiny, video_file, text_d
 
     text = DataLoader(TextCorpusDataset(text_dir, tiny, sequence_length=2), batch_size=2)
     trainer.step("text", next(iter(text)))
-    assert trainer.curriculum.experience_seconds == after_media
+    assert trainer.curriculum.experience_seconds > after_media
+
+
+def test_experience_is_measured_in_comparable_units(tiny):
+    """An hour of film and an hour of reading must age the being by the same hour."""
+    from brain.training import BYTES_PER_WORD, WORDS_PER_MINUTE, experience_seconds
+
+    # One hour of prose at the configured reading speed.
+    bytes_per_hour = int(WORDS_PER_MINUTE * 60 * BYTES_PER_WORD)
+    text = experience_seconds("text", {"text": torch.zeros(1, bytes_per_hour)}, tiny)
+    assert text == pytest.approx(3600.0, rel=0.01)
+
+    # One hour of audio, measured from its sample count.
+    speech = experience_seconds(
+        "speech", {"audio_length": torch.tensor([tiny.sample_rate * 3600])}, tiny
+    )
+    assert speech == pytest.approx(3600.0, rel=0.01)
+
+    # An explicit duration always wins over anything inferred.
+    explicit = experience_seconds(
+        "media", {"experience_seconds": torch.tensor([12.0, 8.0])}, tiny
+    )
+    assert explicit == pytest.approx(20.0)
 
 
 def test_episodes_are_written_at_surprising_moments(trainer, tiny, video_file):
