@@ -74,9 +74,37 @@ def check_gpu(report: Report, device: str) -> float:
         )
         return 0.0
 
-    properties = torch.cuda.get_device_properties(0)
-    memory = properties.total_memory / 2**30
-    report.add(OK, "GPU", f"{properties.name}, {memory:.1f} GiB, sm_{properties.major}{properties.minor}")
+    from brain.hardware import eight_bit_available, probe as probe_machine
+
+    machine = probe_machine()
+    memory = machine.total_gb
+    report.add(OK, "GPU", machine.describe())
+
+    if machine.unified:
+        report.add(
+            OK, "unified memory",
+            f"shared pool: {machine.reserve_gb:.0f} GiB reserved for the OS and loaders",
+            "Bandwidth, not capacity, is the limit on these machines. Prefer a larger "
+            "brain taking fewer, bigger steps, and keep gradient checkpointing on.",
+        )
+    if machine.bandwidth_gb_s and machine.bandwidth_gb_s < 400:
+        report.add(
+            WARN, "bandwidth", f"{machine.bandwidth_gb_s:.0f} GB/s is modest for training",
+            "Every optimizer step streams the whole training state twice. Expect "
+            "fewer steps per second than a discrete card of the same era, and spend "
+            "the memory on model size and sequence length rather than on more steps.",
+        )
+
+    ok_8bit, backend = eight_bit_available()
+    if ok_8bit:
+        report.add(OK, "8-bit optimizer", f"{backend} — state at 7.4 bytes/param")
+    else:
+        report.add(
+            WARN, "8-bit optimizer", "no backend loads; fp32 moments will be used",
+            "That is 13.4 bytes/param instead of 7.4, and the presets are sized for "
+            "the smaller figure. On aarch64 try `pip install torchao`; otherwise drop "
+            "to the next preset down.",
+        )
 
     if torch.cuda.is_bf16_supported():
         report.add(OK, "bf16", "supported — weights at 6 bytes/param instead of 10")

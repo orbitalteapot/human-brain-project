@@ -2,7 +2,13 @@
 torch
 numpy
 av             # PyAV — video/audio decoding for films and speech corpora
-bitsandbytes   # 4-bit weights for an open core, and 8-bit optimizer state
+bitsandbytes   # 4-bit weights for an open core, and 8-bit optimizer state.
+#              # NO aarch64 WHEEL. On a Grace Blackwell desktop (DGX Spark and
+#              # relatives, all arm64) pip will not find this, build_optimizer falls
+#              # back silently to fp32 moments — 13.4 bytes/param instead of 7.4 — and
+#              # the presets are sized for the smaller figure. Install torchao there:
+#              #   pip install torchao
+#              # The trainer prints which backend it got and what the state costs.
 
 # The language core and the vision tower.
 transformers   # open-weights cores and pretrained image towers

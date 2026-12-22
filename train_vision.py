@@ -19,9 +19,15 @@ import torch
 from torch.utils.data import DataLoader
 
 from brain.data import MediaWindowDataset
+from brain.hardware import loader_settings
 from brain.cli import common_arguments
 from brain.eval import retrieval_at_k, slot_metrics
 from brain.modular import run_module
+
+# Pinned host memory exists so a copy to the device can overlap compute. On a unified
+# pool — a Grace Blackwell desktop — there is no copy to overlap, and pinning is a
+# wasted memcpy into the very pool the model is competing for.
+_PIN = loader_settings()["pin_memory"]
 
 
 def main() -> None:
@@ -51,7 +57,7 @@ def main() -> None:
         loader_factory=lambda cfg: DataLoader(
             MediaWindowDataset(args.corpus, cfg, sequence_length=cfg.sequence_length),
             batch_size=args.batch_size, num_workers=args.workers,
-            pin_memory=True, drop_last=True, persistent_workers=args.workers > 0,
+            pin_memory=_PIN, drop_last=True, persistent_workers=args.workers > 0,
         ),
         logged=("loss", "pixels", "world", "slots", "audio_visual", "workspace_std", "workspace_rank"),
         trainable_prefixes=(

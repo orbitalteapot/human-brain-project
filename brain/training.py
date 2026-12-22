@@ -30,6 +30,7 @@ from .brain import TARGET_MODULES, Brain
 from .checkpoint import load_compatible, load_newest_valid, safe_save
 from .config import Config, write_config_sidecar
 from .curriculum import Curriculum
+from .hardware import optimizer_state_bytes
 from .data.tokenizer import ByteTokenizer
 from .ema import EmaTarget
 from .losses import (
@@ -152,9 +153,25 @@ class LifespanTrainer:
         self.scaler = torch.amp.GradScaler(
             device.type, enabled=(self.amp_dtype == torch.float16)
         )
+        # Say what the state actually costs. build_optimizer falls back silently from
+        # bitsandbytes to torchao to plain AdamW, and plain AdamW keeps fp32 moments —
+        # 13.4 bytes per parameter against 7.4. The presets are sized for the 8-bit
+        # path, so on a machine where no 8-bit backend loads (aarch64 often has no
+        # bitsandbytes wheel) a configuration that fits on paper overflows in practice.
+        # Reporting it is the difference between a puzzling OOM and an obvious one.
+        count = sum(p.numel() for p in trainable)
+        eight_bit = "8bit" in optimizer_name.lower()
+        bytes_each = optimizer_state_bytes(eight_bit, cfg.param_dtype)
         print(
-            f"Optimizer: {optimizer_name} · params {sum(p.numel() for p in trainable)/1e6:.0f}M "
+            f"Optimizer: {optimizer_name} · params {count/1e6:.0f}M "
             f"· weights {cfg.param_dtype} · autocast {self.amp_dtype}"
+        )
+        print(
+            f"Training state: {bytes_each:.1f} bytes/param -> "
+            f"{count*bytes_each/2**30:.1f} GiB"
+            + ("" if eight_bit else
+               "  !! no 8-bit optimizer backend loaded; the presets are sized for 7.4 "
+               "bytes/param, so expect ~80% more state than the preset note claims")
         )
 
         self.steps = 0

@@ -25,7 +25,7 @@ import torch.nn as nn
 from ..audio import AudioFrontEnd
 from ..config import Config
 from ..data.tokenizer import ByteTokenizer
-from ._encoder import build_transformer_encoder, sinusoidal_position
+from ._encoder import build_encoder, sinusoidal_position
 from .modulation import TopDownModulation
 
 
@@ -51,16 +51,9 @@ class AuditoryCortex(nn.Module):
         self.mask_token = nn.Parameter(torch.zeros(1, 1, cfg.mel_bins))
         nn.init.normal_(self.mask_token, std=0.02)
 
-        layer = nn.TransformerEncoderLayer(
-            d_model=dim,
-            nhead=cfg.transformer_heads,
-            dim_feedforward=4 * dim,
-            dropout=cfg.dropout,
-            activation="gelu",
-            batch_first=True,
-            norm_first=True,
-        )
-        self.encoder = build_transformer_encoder(layer, cfg.auditory_layers, cfg)
+        # Rotary, not absolute: an utterance longer than the training window still
+        # gets sensible positions, and utterance length varies freely.
+        self.encoder = build_encoder(cfg, cfg.auditory_layers, rotary=True)
         self.norm = nn.LayerNorm(dim)
 
         # Reconstruct the masked mel frames from context. Predicting every frame the
@@ -98,7 +91,8 @@ class AuditoryCortex(nn.Module):
         observed, mel_mask = (self._mask(mel) if mask_input else (mel, None))
 
         tokens = self.subsample(observed.transpose(1, 2)).transpose(1, 2)
-        tokens = tokens + sinusoidal_position(
+        if not self.encoder.rotary:
+            tokens = tokens + sinusoidal_position(
             tokens.shape[1], tokens.shape[-1], tokens.device, tokens.dtype
         )
         tokens = self.top_down(tokens, modulation)

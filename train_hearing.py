@@ -21,10 +21,16 @@ from pathlib import Path
 import torch
 from torch.utils.data import DataLoader
 
+from brain.hardware import loader_settings
 from brain.cli import common_arguments
 from brain.data import ByteTokenizer, SpeechCorpusDataset
 from brain.eval import transcription_metrics
 from brain.modular import run_module
+
+# Pinned host memory exists so a copy to the device can overlap compute. On a unified
+# pool — a Grace Blackwell desktop — there is no copy to overlap, and pinning is a
+# wasted memcpy into the very pool the model is competing for.
+_PIN = loader_settings()["pin_memory"]
 
 
 def main() -> None:
@@ -39,7 +45,7 @@ def main() -> None:
         dataset = SpeechCorpusDataset(args.corpus, cfg)
         return DataLoader(
             dataset, batch_size=args.batch_size, num_workers=args.workers,
-            collate_fn=SpeechCorpusDataset.collate, pin_memory=True, drop_last=True,
+            collate_fn=SpeechCorpusDataset.collate, pin_memory=_PIN, drop_last=True,
         )
 
     @torch.no_grad()

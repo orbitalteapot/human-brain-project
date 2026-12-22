@@ -448,7 +448,7 @@ Every step below is a command you can copy. Times assume one modern GPU; see
 
 ```bash
 python scripts/preflight.py --preset 32gb --gpu-decode   # the one that matters
-pytest tests/                                            # 370 tests, fixtures synthesized — no corpus needed
+pytest tests/                                            # 390 tests, fixtures synthesized — no corpus needed
 python scripts/vram_probe.py --write                     # optional: measure precisely
 ```
 
@@ -577,12 +577,13 @@ broken one — it is at the floor in the table above, not below it.
 
 | Preset | Params | Batch | Seq | Windows/step | Notes |
 |---|---|---|---|---|---|
-| `--preset 6gb` | 207M | 1 | 8 | 8 | the floor that still learns · slow |
-| `--preset 8gb` | 207M | 2 | 8 | 16 | 16 windows/step |
-| `--preset 12gb` | 593M | 2 | 12 | 24 | 24 windows/step |
-| `--preset 16gb` | 748M | 2 | 16 | 32 | 32 windows/step |
-| `--preset 24gb` | 925M | 3 | 16 | 48 | 48 windows/step |
-| `--preset 32gb` | 1.33B | 4 | 16 | 64 | 64 windows/step · the shipped default |
+| `--preset 6gb` | 196M | 2 | 12 | 24 | ~4.3 GB of 6 · 24 windows/step · the floor that still learns |
+| `--preset 8gb` | 264M | 3 | 12 | 36 | ~6.7 GB of 8 · 36 windows/step |
+| `--preset 12gb` | 548M | 2 | 16 | 32 | ~8.5 GB of 12 · 32 windows/step |
+| `--preset 16gb` | 688M | 3 | 16 | 48 | ~12.3 GB of 16 · 48 windows/step |
+| `--preset 24gb` | 1.02B | 4 | 16 | 64 | ~18.4 GB of 24 · 64 windows/step |
+| `--preset 32gb` | 1.41B | 5 | 16 | 80 | ~25.4 GB of 32 · 80 windows/step · the discrete-card default |
+| `--preset spark` | 3.94B | 10 | 16 | 160 | ~70 GB of 128 · 160 windows/step (320s of continuous experience) |
 | `--preset cpu` | 17M | 1 | 2 | 2 | for checking the plumbing works, not for learning anything |
 
 The small batch a 16 GB card forces would normally cripple the contrastive objectives —
@@ -614,7 +615,7 @@ produces clean-looking curves. That is why [`brain/eval/`](brain/eval/) exists a
 the collapse monitor ships from the first run rather than the last.
 
 ```bash
-pytest tests/                     # 370 tests, fixtures synthesized — no corpus needed
+pytest tests/                     # 390 tests, fixtures synthesized — no corpus needed
 ```
 
 | What | Signal | Baseline |

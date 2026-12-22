@@ -19,7 +19,7 @@ import torch.nn as nn
 
 from ..config import Config
 from ..data.tokenizer import ByteTokenizer
-from ._encoder import build_transformer_encoder, sinusoidal_position
+from ._encoder import build_encoder, sinusoidal_position
 
 
 class LanguageCortex(nn.Module):
@@ -30,16 +30,7 @@ class LanguageCortex(nn.Module):
         self.embedding = nn.Embedding(
             ByteTokenizer.VOCAB_SIZE, dim, padding_idx=ByteTokenizer.PAD
         )
-        layer = nn.TransformerEncoderLayer(
-            d_model=dim,
-            nhead=cfg.transformer_heads,
-            dim_feedforward=4 * dim,
-            dropout=cfg.dropout,
-            activation="gelu",
-            batch_first=True,
-            norm_first=True,
-        )
-        self.transformer = build_transformer_encoder(layer, cfg.text_encoder_layers, cfg)
+        self.transformer = build_encoder(cfg, cfg.text_encoder_layers, rotary=True)
         self.norm = nn.LayerNorm(dim)
         # nn.Embedding defaults to N(0,1); at this width that swamps the positional
         # signal and starts training far from a sensible scale.
@@ -59,7 +50,8 @@ class LanguageCortex(nn.Module):
         safe_mask[empty, 0] = False
 
         encoded = self.embedding(safe_tokens)
-        encoded = encoded + sinusoidal_position(
+        if not self.transformer.rotary:
+            encoded = encoded + sinusoidal_position(
             encoded.shape[1], encoded.shape[-1], encoded.device, encoded.dtype
         )
         encoded = self.norm(self.transformer(encoded, src_key_padding_mask=safe_mask))

@@ -69,6 +69,17 @@ class Config:
     transformer_heads: int = 16
     dropout: float = 0.1
 
+    # Cortical block. The modern one is RMSNorm + grouped-query attention + SwiGLU +
+    # rotary positions; the legacy one is nn.TransformerEncoderLayer, which is what the
+    # project was built on. Turn it off only to finish a run that started on the old
+    # architecture — the parameter names differ and a checkpoint does not transfer.
+    modern_blocks: bool = True
+    # Key/value heads for grouped-query attention. None means transformer_heads // 4.
+    # Fewer KV heads means less attention weight to stream per step, which is what
+    # matters on a machine whose memory bandwidth is the limit rather than its compute.
+    kv_heads: Optional[int] = None
+    rope_theta: float = 10_000.0
+
     # Depth of each cortical area (number of transformer blocks).
     transformer_layers: int = 7          # prefrontal / global workspace
     frame_encoder_layers: int = 8        # per-frame visual cortex
@@ -211,76 +222,96 @@ class Config:
         return self.lifetime_experience_hours * 3600.0
 
 
-# Scales that fill a given card, with the batch and sequence length each needs.
+# Scales that fill a given machine.
 #
-# Training state costs ~7.2 bytes/parameter (bf16 weights and gradients, 8-bit Adam
-# moments, a bf16 EMA target); the rest of the card is activations, which scale with
-# batch x sequence_length. Removing the vocal cortex freed 13.8% of the brain, and
-# these spend it — mostly on sequence length rather than width, because under
-# truncated BPTT that is what hearing, reading and dialogue actually depend on, and it
-# is the one axis a wider model cannot substitute for.
+# Training state costs 7.4 bytes per parameter: bf16 weights and gradients, 8-bit Adam
+# moments, and a bf16 EMA target over the 71% of the brain it mirrors. The rest of the
+# machine is activations, which scale with batch x sequence_length.
 #
-# About 10% of each card is deliberately left alone. That is not waste: the CUDA
-# context, allocator fragmentation, and any NVDEC decode workers live there, and a run
-# that dies of OOM on hour nine of a fortnight costs far more than the memory it was
-# reaching for.
+# The per-window activation figure is MEASURED, not assumed: real training steps at two
+# widths put the modern cortical block at 161 MB/window at dim 1152 in bf16, scaling as
+# dim**0.6. That is 61% of what the legacy nn.TransformerEncoderLayer stack cost, which
+# is why every entry below grew when the cortices were ported — grouped-query attention
+# and SDPA simply store less.
 #
-# The activation figures come from a fitted model — per-window cost measured at two
-# widths, which gives roughly dim**0.6, halved for bf16 — and it reproduces this
-# repository's one previously measured configuration to within 3%. It is still a model.
-# An earlier revision of this table trusted linear arithmetic instead and asked a 32 GB
-# card for 38 GB. To actually fill your GPU, measure it:
+# Sequence length is 16 wherever it fits and batch is what varies. Under truncated BPTT
+# the sequence is what hearing, reading and dialogue depend on, and the negative queue
+# already supplies the negatives a small batch cannot.
 #
-#     python scripts/vram_probe.py --write
+# Each entry leaves 20-30% of the machine alone. That is not timidity: a run that dies
+# of fragmentation on day nine of a fortnight has cost far more than the memory it was
+# reaching for. The figures are a model; scripts/vram_probe.py measures YOUR machine
+# and writes a sidecar, and it is the authority.
 #
-# which runs real training steps across widths, batches and sequence lengths, picks
-# the configuration that uses the most of the card without exceeding the budget, and
-# writes a config sidecar the trainers pick up. A preset is a starting point; the
-# probe is the answer.
+# A WARNING THE NUMBERS BELOW ASSUME AWAY. build_optimizer falls back silently from
+# bitsandbytes to torchao to plain AdamW, and plain AdamW keeps fp32 moments — 13.4
+# bytes per parameter instead of 7.4. On aarch64, where a bitsandbytes wheel may simply
+# not exist, that fallback pushes the 8, 16, 24 and 32 GB entries past their card. The
+# trainer now says which backend it got and what it costs; believe it over this table.
 PRESETS = {
-    # Small cards. Shallower as well as narrower: at 200M the depth of the shipped
-    # brain buys less than the experience per step that the depth costs.
+    # Small cards. Shallower as well as narrower: at a few hundred million parameters
+    # the depth of the full stack buys less than the experience per step it costs.
     "6gb": {
         "config": {
-            "model_dim": 768, "memory_dim": 1024, "sequence_length": 8,
+            "model_dim": 768, "memory_dim": 1024, "sequence_length": 12,
             "transformer_layers": 4, "frame_encoder_layers": 4,
             "temporal_encoder_layers": 2, "auditory_layers": 4,
             "text_encoder_layers": 3, "language_production_layers": 4,
             "narrative_layers": 1,
         },
-        "batch_size": 1,
-        "note": "207M · ~3.8 GB of 6 · the floor that still learns · slow",
+        "batch_size": 2,
+        "note": "196M · ~4.3 GB of 6 · 24 windows/step · the floor that still learns",
     },
     "8gb": {
         "config": {
-            "model_dim": 768, "memory_dim": 1024, "sequence_length": 8,
+            "model_dim": 896, "memory_dim": 1216, "sequence_length": 12,
             "transformer_layers": 4, "frame_encoder_layers": 4,
             "temporal_encoder_layers": 2, "auditory_layers": 4,
             "text_encoder_layers": 3, "language_production_layers": 4,
             "narrative_layers": 1,
         },
-        "batch_size": 2,
-        "note": "207M · ~5.4 GB of 8 · 16 windows/step",
+        "batch_size": 3,
+        "note": "264M · ~6.7 GB of 8 · 36 windows/step",
     },
     "12gb": {
-        "config": {"model_dim": 1024, "memory_dim": 1408, "sequence_length": 12},
+        "config": {"model_dim": 1024, "memory_dim": 1408, "sequence_length": 16},
         "batch_size": 2,
-        "note": "593M · ~10.5 GB of 12 · 24 windows/step",
+        "note": "548M · ~8.5 GB of 12 · 32 windows/step",
     },
     "16gb": {
         "config": {"model_dim": 1152, "memory_dim": 1536, "sequence_length": 16},
-        "batch_size": 2,
-        "note": "748M · ~14 GB of 16 · 32 windows/step",
+        "batch_size": 3,
+        "note": "688M · ~12.3 GB of 16 · 48 windows/step",
     },
     "24gb": {
-        "config": {"model_dim": 1280, "memory_dim": 1792, "sequence_length": 16},
-        "batch_size": 3,
-        "note": "925M · ~20 GB of 24 · 48 windows/step",
+        "config": {"model_dim": 1408, "memory_dim": 1920, "sequence_length": 16},
+        "batch_size": 4,
+        "note": "1.02B · ~18.4 GB of 24 · 64 windows/step",
     },
     "32gb": {
-        "config": {"model_dim": 1536, "memory_dim": 2048, "sequence_length": 16},
-        "batch_size": 4,
-        "note": "1.33B · ~29 GB of 32 · 64 windows/step · the shipped default",
+        "config": {"model_dim": 1664, "memory_dim": 2176, "sequence_length": 16},
+        "batch_size": 5,
+        "note": "1.41B · ~25.4 GB of 32 · 80 windows/step · the discrete-card default",
+    },
+    # A big-memory, modest-bandwidth machine: Grace Blackwell desktops (DGX Spark and
+    # relatives) with 128 GB of coherent LPDDR5X. Four times a 32 GB card's memory at
+    # roughly a quarter of its bandwidth, and the bandwidth is what decides how to use
+    # it. Every optimizer step streams the whole training state twice, so the sensible
+    # shape is a LARGER brain taking FEWER, BIGGER steps — not the same brain faster.
+    #
+    # Gradient checkpointing stays on despite the headroom, which is the opposite of
+    # what "use the memory" suggests. Measured against each other: the same 2.8B brain
+    # without recompute fits 64 windows a step, with recompute it fits 160. Recompute
+    # costs ~30% more arithmetic, and arithmetic is the cheaper resource here.
+    #
+    # A fifth of the machine is left alone. The pool is shared with the operating
+    # system, the page cache and twenty cores of video decoding, so this is nothing
+    # like the one gigabyte of allocator slack a discrete card needs. It is also the
+    # only entry in this table where the fp32 optimizer fallback still fits (92 GB).
+    "spark": {
+        "config": {"model_dim": 2816, "memory_dim": 3776, "sequence_length": 16},
+        "batch_size": 10,
+        "note": "3.94B · ~70 GB of 128 · 160 windows/step (320s of continuous experience)",
     },
     "cpu": {
         "config": {

@@ -25,10 +25,17 @@ from torch.utils.data import DataLoader
 from brain import Brain
 from brain.cli import common_arguments, format_metrics, load_config, resolve_device, start_dashboard, vram_gigabytes
 from brain.curriculum import Curriculum
+from brain.hardware import loader_settings
 from brain.runlock import acquire, release
 from brain.data import MediaWindowDataset, MixedCorpusSampler, SpeechCorpusDataset, TextCorpusDataset
 from brain.eval import CollapseMonitor
 from brain.training import LifespanTrainer
+
+# Pinned host memory exists so the copy to the device can overlap compute. On a unified
+# pool — a Grace Blackwell desktop, where the CPU and GPU share one coherent LPDDR5X
+# bank — there is no copy to overlap, and pinning is a wasted memcpy into the very pool
+# the model is competing for.
+_PIN = loader_settings()["pin_memory"]
 
 LOGGED = ("loss", "pixels", "audio_recon", "world", "slots", "audio_visual", "grounding", "bits_per_byte", "ctc")
 
@@ -41,20 +48,20 @@ def build_corpora(root: Path, cfg, args):
         loaders["media"] = DataLoader(
             MediaWindowDataset(media_root, cfg, sequence_length=cfg.sequence_length),
             batch_size=args.batch_size, num_workers=args.workers,
-            pin_memory=True, drop_last=True,
+            pin_memory=_PIN, drop_last=True,
             persistent_workers=args.workers > 0,
         )
     if (root / "text").is_dir():
         loaders["text"] = DataLoader(
             TextCorpusDataset(root / "text", cfg, sequence_length=cfg.sequence_length),
             batch_size=args.batch_size, num_workers=max(args.workers // 2, 0),
-            pin_memory=True, drop_last=True,
+            pin_memory=_PIN, drop_last=True,
         )
     if (root / "speech").is_dir():
         loaders["speech"] = DataLoader(
             SpeechCorpusDataset(root / "speech", cfg),
             batch_size=args.batch_size, num_workers=max(args.workers // 2, 0),
-            collate_fn=SpeechCorpusDataset.collate, pin_memory=True, drop_last=True,
+            collate_fn=SpeechCorpusDataset.collate, pin_memory=_PIN, drop_last=True,
         )
     if not loaders:
         raise SystemExit(

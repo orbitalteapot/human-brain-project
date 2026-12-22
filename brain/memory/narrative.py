@@ -19,7 +19,7 @@ import torch
 import torch.nn as nn
 
 from ..config import Config
-from ..regions._encoder import sinusoidal_position
+from ..regions._encoder import build_encoder, sinusoidal_position
 
 
 class NarrativeCortex(nn.Module):
@@ -31,18 +31,7 @@ class NarrativeCortex(nn.Module):
         dim = cfg.model_dim
 
         self.cell = nn.GRUCell(dim, dim)
-        layer = nn.TransformerEncoderLayer(
-            d_model=dim,
-            nhead=cfg.transformer_heads,
-            dim_feedforward=4 * dim,
-            dropout=cfg.dropout,
-            activation="gelu",
-            batch_first=True,
-            norm_first=True,
-        )
-        self.context = nn.TransformerEncoder(
-            layer, num_layers=cfg.narrative_layers, enable_nested_tensor=False
-        )
+        self.context = build_encoder(cfg, cfg.narrative_layers, rotary=True)
         self.predict = nn.Sequential(nn.Linear(dim, 2 * dim), nn.GELU(), nn.Linear(2 * dim, dim))
         self.norm = nn.LayerNorm(dim)
 
@@ -69,13 +58,15 @@ class NarrativeCortex(nn.Module):
             states.append(state)
         trace = torch.stack(states, dim=1)
 
-        positioned = events + sinusoidal_position(
-            count, events.shape[-1], events.device, events.dtype
-        )
-        causal = torch.triu(
-            torch.full((count, count), float("-inf"), device=events.device), diagonal=1
-        )
-        contextual = self.norm(self.context(positioned, mask=causal))
+        positioned = events
+        if not self.context.rotary:
+            positioned = events + sinusoidal_position(
+                count, events.shape[-1], events.device, events.dtype
+            )
+        # Causal: position i may only see events up to i, or predicting event i+1 is
+        # reading the answer. The modern stack refuses an explicit mask rather than
+        # silently dropping one, which is how this stayed correct through the port.
+        contextual = self.norm(self.context(positioned, is_causal=True))
 
         # The recurrent trace joins the prediction. Without this the GRU runs, is
         # returned, and is scored by nothing — 14.2M parameters frozen at their random

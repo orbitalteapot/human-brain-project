@@ -18,9 +18,15 @@ from pathlib import Path
 
 from torch.utils.data import DataLoader
 
+from brain.hardware import loader_settings
 from brain.cli import common_arguments
 from brain.data import TextCorpusDataset
 from brain.modular import run_module
+
+# Pinned host memory exists so a copy to the device can overlap compute. On a unified
+# pool — a Grace Blackwell desktop — there is no copy to overlap, and pinning is a
+# wasted memcpy into the very pool the model is competing for.
+_PIN = loader_settings()["pin_memory"]
 
 
 def main() -> None:
@@ -36,7 +42,7 @@ def main() -> None:
         loader_factory=lambda cfg: DataLoader(
             TextCorpusDataset(args.corpus, cfg, sequence_length=cfg.sequence_length),
             batch_size=args.batch_size, num_workers=args.workers,
-            pin_memory=True, drop_last=True,
+            pin_memory=_PIN, drop_last=True,
         ),
         logged=("loss", "bits_per_byte", "grad_norm", "lr"),
         trainable_prefixes=("language_cortex", "language_production"),

@@ -14,7 +14,7 @@ import torch
 import torch.nn as nn
 
 from ..config import Config
-from ._encoder import build_transformer_encoder
+from ._encoder import build_encoder
 from .modulation import TopDownModulation
 
 
@@ -121,18 +121,11 @@ class VisualCortex(nn.Module):
         )
         self.register_buffer("patch_position", patch_position.unsqueeze(0), persistent=False)
 
-        frame_layer = nn.TransformerEncoderLayer(
-            d_model=dim,
-            nhead=cfg.transformer_heads,
-            dim_feedforward=4 * dim,
-            dropout=cfg.dropout,
-            activation="gelu",
-            batch_first=True,
-            norm_first=True,
-        )
-        self.frame_encoder = build_transformer_encoder(
-            frame_layer, cfg.frame_encoder_layers, cfg
-        )
+        # rotary=False on purpose: a patch's position is two-dimensional and is
+        # already carried by the additive sine/cosine grid above. One-dimensional
+        # rotary cannot express it, and swapping one for the other would quietly
+        # throw away a dimension of the image.
+        self.frame_encoder = build_encoder(cfg, cfg.frame_encoder_layers, rotary=False)
         # Perception is modulated by what the rest of the brain currently holds, so
         # looking-for and idle-looking are not the same computation.
         self.top_down = TopDownModulation(dim)
@@ -161,18 +154,9 @@ class VisualCortex(nn.Module):
         self.temporal_position = nn.Parameter(
             torch.randn(1, cfg.video_frames + 1, dim) * 0.02
         )
-        temporal_layer = nn.TransformerEncoderLayer(
-            d_model=dim,
-            nhead=cfg.transformer_heads,
-            dim_feedforward=4 * dim,
-            dropout=cfg.dropout,
-            activation="gelu",
-            batch_first=True,
-            norm_first=True,
-        )
-        self.temporal_encoder = build_transformer_encoder(
-            temporal_layer, cfg.temporal_encoder_layers, cfg
-        )
+        # Also rotary=False: the learned temporal embedding below spans at most
+        # video_frames + 1 positions, which is short, bounded, and already learned.
+        self.temporal_encoder = build_encoder(cfg, cfg.temporal_encoder_layers, rotary=False)
 
     def _mask_patches(self, tokens: torch.Tensor) -> torch.Tensor:
         if not self.training or self.cfg.visual_mask_ratio <= 0.0:

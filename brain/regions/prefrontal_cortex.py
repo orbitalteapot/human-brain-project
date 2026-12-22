@@ -20,7 +20,7 @@ import torch
 import torch.nn as nn
 
 from ..config import Config
-from ._encoder import build_transformer_encoder, sinusoidal_position
+from ._encoder import build_encoder, sinusoidal_position
 
 
 class PerceiverPool(nn.Module):
@@ -74,16 +74,7 @@ class PrefrontalCortex(nn.Module):
         )
         self.cls = nn.Parameter(torch.zeros(1, 1, dim))
 
-        layer = nn.TransformerEncoderLayer(
-            d_model=dim,
-            nhead=cfg.transformer_heads,
-            dim_feedforward=4 * dim,
-            dropout=cfg.dropout,
-            activation="gelu",
-            batch_first=True,
-            norm_first=True,
-        )
-        self.workspace = build_transformer_encoder(layer, cfg.transformer_layers, cfg)
+        self.workspace = build_encoder(cfg, cfg.transformer_layers, rotary=True)
         self.norm = nn.LayerNorm(dim)
 
     def _tagged(self, tokens: torch.Tensor, stream: str) -> torch.Tensor:
@@ -122,7 +113,8 @@ class PrefrontalCortex(nn.Module):
         tokens = torch.cat(parts, dim=1)
         # Positions distinguish the slots and frames within a stream; the modality
         # embedding already separates the streams from each other.
-        tokens = tokens + sinusoidal_position(
+        if not self.workspace.rotary:
+            tokens = tokens + sinusoidal_position(
             tokens.shape[1], tokens.shape[-1], tokens.device, dtype
         )
 

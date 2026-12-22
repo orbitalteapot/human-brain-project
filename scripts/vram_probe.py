@@ -26,6 +26,7 @@ import torch
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from brain import Brain, Config  # noqa: E402
+from brain.hardware import probe as probe_machine  # noqa: E402
 from brain.training import LifespanTrainer  # noqa: E402
 
 
@@ -139,10 +140,24 @@ def main() -> None:
         raise SystemExit("--utilization must be between 0.5 and 0.98")
 
     device = torch.device("cuda")
-    properties = torch.cuda.get_device_properties(device)
-    total = properties.total_memory / 2**30
-    print(f"{properties.name} · {total:.1f} GiB · sm_{properties.major}{properties.minor}")
-    print(f"aiming to use {args.utilization:.0%} — {total*args.utilization:.1f} GiB\n")
+    machine = probe_machine()
+    total = machine.total_gb
+    print(machine.describe())
+
+    # On a unified pool the headline total is shared with the operating system, the
+    # page cache and every data-loader worker's decoded video. Targeting 90% of it the
+    # way one would on a discrete card does not leave slack — it takes memory the
+    # machine is already using, and the run dies to the OOM reaper rather than to a
+    # clean CUDA error. The default ceiling therefore drops on such machines.
+    ceiling = args.utilization
+    if machine.unified and ceiling > 0.75:
+        ceiling = 0.75
+        print(
+            f"unified memory: capping the target at {ceiling:.0%} rather than "
+            f"{args.utilization:.0%} — this pool is shared with the OS and the loaders"
+        )
+    args.utilization = ceiling
+    print(f"aiming to use {ceiling:.0%} — {total*ceiling:.1f} GiB\n")
 
     if args.target_params:
         best_dim, best_gap = 1536, float("inf")
@@ -155,7 +170,8 @@ def main() -> None:
                 best_dim, best_gap = dim, gap
         dim_options = [best_dim]
     else:
-        dim_options = [d for d in range(1024, 2305, 128) if d % 16 == 0]
+        upper = 3200 if machine.unified or total > 40 else 2305
+        dim_options = [d for d in range(1024, upper, 128) if d % 16 == 0]
 
     sequence_options = [args.sequence] if args.sequence else [4, 8, 12, 16]
 
