@@ -1,0 +1,258 @@
+"""The world over a socket, and the owner's page.
+
+    python -m world.server --port 8800                 # real clock, real time
+    python -m world.server --clock sim --pace lockstep  # as fast as the beings act
+
+One WebSocket endpoint, ``/ws``, for beings and visitors alike. JSON text frames, plus
+one binary frame with the view after an observation that has one.
+
+A being (``world.client.RemoteWorld``)::
+
+    -> {"type": "join", "name": "Ada", "kind": "being", "view": 224}
+    <- {"type": "observation", "observation": {...}, "view": true}   then the view's bytes
+    -> {"type": "act", "action": {...}}
+    <- {"type": "observation", ...}        after the tick that applied the action
+    -> {"type": "leave"}
+
+``pace="realtime"`` steps the world every ``TICK_SECONDS`` (divided by ``speed``); a
+being's action applies to the next tick and its observation comes back after it — a
+being that thinks for longer than a tick simply does nothing in the ticks between, and
+everything it heard or felt in them arrives with its next observation. ``pace="lockstep"``
+steps as soon as every connected being has acted: accelerated life over a socket. A
+being whose connection drops without ``leave`` keeps its body in the world (asleep in
+bed overnight, say); joining again with the same name takes it back.
+
+A visitor (the owner's page)::
+
+    -> {"type": "join", "name": "Owner", "kind": "visitor"}
+    <- {"type": "joined", "id": "p5", "map": {...}}
+    -> {"type": "input", "forward": 1, "strafe": 0, "turn": 0}   held until changed
+    -> {"type": "say", "text": "hello"}    /   {"type": "verb", "verb": "wave"}
+    <- {"type": "tick", "state": {...}, "heard": [...], "events": [...]}   every tick
+
+The page sees the whole house from above (it is the owner's view, not the being's).
+Speech typed there travels like any speech, so a being near the owner's avatar hears it
+as ``Heard(speaker=<owner's name>)``.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import math
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any, Dict, Optional
+
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi.responses import HTMLResponse, JSONResponse
+
+from .api import TICK_SECONDS, VERBS, Action
+from .world import World
+
+_STATIC = Path(__file__).with_name("static")
+
+
+class Hub:
+    """Who is connected, what each wants to do next tick, and the ticking itself."""
+
+    def __init__(self, world: World, pace: str = "realtime", speed: float = 1.0):
+        if pace not in ("realtime", "lockstep"):
+            raise ValueError("pace is 'realtime' or 'lockstep'")
+        self.world = world
+        self.pace = pace
+        self.speed = speed
+        self.beings: Dict[str, Dict[str, Any]] = {}
+        self.visitors: Dict[str, Dict[str, Any]] = {}
+        self.lock = asyncio.Lock()
+        self.task: Optional[asyncio.Task] = None
+        self.ticks = 0
+
+    async def observation(self, name: str, socket: WebSocket) -> None:
+        obs = self.world.observe(name)
+        await socket.send_text(json.dumps({"type": "observation", "observation": obs.to_dict(),
+                                           "view": obs.view is not None}))
+        if obs.view is not None:
+            await socket.send_bytes(obs.view)
+
+    async def tick(self) -> None:
+        async with self.lock:
+            world = self.world
+            for name, being in self.beings.items():
+                if being["action"] is not None and name in world.names:
+                    world.set_action(name, being["action"])
+                    being["action"] = None
+                    being["waiting"] = True
+            for name, visitor in self.visitors.items():
+                if name not in world.names:
+                    continue
+                say = visitor["say"].pop(0) if visitor["say"] else None
+                verb, target = visitor["verb"] or ("none", None)
+                visitor["verb"] = None
+                world.set_action(name, Action(forward=visitor["forward"], strafe=visitor["strafe"],
+                                              turn=visitor["turn"], say=say, verb=verb, target=target))
+            world.step()
+            self.ticks += 1
+            for name, being in list(self.beings.items()):
+                if being["waiting"]:
+                    being["waiting"] = False
+                    try:
+                        await self.observation(name, being["socket"])
+                    except Exception:
+                        pass
+            if self.visitors:
+                state = world.snapshot()
+                for name, visitor in list(self.visitors.items()):
+                    if name not in world.names:
+                        continue
+                    obs = world.observe(name)
+                    message = {"type": "tick", "state": state, "you": world.names[name],
+                               "heard": [h.__dict__ for h in obs.heard], "events": obs.events}
+                    try:
+                        await visitor["socket"].send_text(json.dumps(message))
+                    except Exception:
+                        pass
+
+    async def run(self) -> None:
+        loop = asyncio.get_running_loop()
+        next_at = loop.time()
+        while True:
+            if self.pace == "lockstep" and self.beings:
+                await asyncio.sleep(0.05)              # lockstep ticks are driven by the beings
+                continue
+            next_at += TICK_SECONDS / self.speed
+            await self.tick()
+            await asyncio.sleep(max(0.0, next_at - loop.time()))
+            if loop.time() - next_at > 1.0:            # fell far behind: do not try to catch up
+                next_at = loop.time()
+
+    async def maybe_lockstep(self) -> None:
+        if self.pace == "lockstep" and self.beings and all(b["action"] is not None for b in self.beings.values()):
+            await self.tick()
+
+
+def create_app(world: Optional[World] = None, pace: str = "realtime", speed: float = 1.0) -> FastAPI:
+    world = world or World(clock="real")
+    hub = Hub(world, pace, speed)
+
+    @asynccontextmanager
+    async def lifespan(app):
+        hub.task = asyncio.create_task(hub.run())
+        try:
+            yield
+        finally:
+            hub.task.cancel()
+
+    app = FastAPI(title="The being's world", lifespan=lifespan)
+    app.state.world = world
+    app.state.hub = hub
+
+    @app.get("/", response_class=HTMLResponse)
+    async def page() -> str:
+        return (_STATIC / "index.html").read_text()
+
+    @app.get("/api/map")
+    async def plan() -> JSONResponse:
+        return JSONResponse(world.place.to_dict())
+
+    @app.get("/api/state")
+    async def state() -> JSONResponse:
+        async with hub.lock:
+            return JSONResponse(world.snapshot())
+
+    @app.websocket("/ws")
+    async def socket(ws: WebSocket) -> None:
+        await ws.accept()
+        name: Optional[str] = None
+        kind = "being"
+        try:
+            while True:
+                message = json.loads(await ws.receive_text())
+                kind_of = message.get("type")
+                if kind_of == "join":
+                    name = str(message["name"])[:40]
+                    kind = message.get("kind", "being")
+                    async with hub.lock:
+                        world.join(name, kind)
+                        if kind == "being":
+                            size = int(message.get("view") or 0)
+                            world.set_view(name, size)
+                            hub.beings[name] = {"socket": ws, "action": None, "waiting": False}
+                            await hub.observation(name, ws)
+                        else:
+                            hub.visitors[name] = {"socket": ws, "forward": 0.0, "strafe": 0.0, "turn": 0.0,
+                                                  "say": [], "verb": None}
+                            await ws.send_text(json.dumps({"type": "joined", "id": world.names[name],
+                                                           "map": world.place.to_dict()}))
+                elif name is None:
+                    await ws.send_text(json.dumps({"type": "error", "error": "join first"}))
+                elif kind_of == "act" and name in hub.beings:
+                    action = Action.from_dict(message.get("action", {}))
+                    if action.verb not in VERBS:
+                        await ws.send_text(json.dumps({"type": "error", "error": f"unknown verb {action.verb}"}))
+                        continue
+                    hub.beings[name]["action"] = action
+                    await hub.maybe_lockstep()
+                elif kind_of == "input" and name in hub.visitors:
+                    visitor = hub.visitors[name]
+                    for axis in ("forward", "strafe", "turn"):
+                        value = float(message.get(axis, 0.0))
+                        visitor[axis] = 0.0 if math.isnan(value) else max(-1.0, min(1.0, value))
+                elif kind_of == "say" and name in hub.visitors:
+                    text = str(message.get("text", "")).strip()[:300]
+                    if text:
+                        hub.visitors[name]["say"].append(text)
+                elif kind_of == "verb" and name in hub.visitors:
+                    verb = message.get("verb", "none")
+                    if verb in VERBS:
+                        hub.visitors[name]["verb"] = (verb, message.get("target"))
+                elif kind_of == "leave":
+                    async with hub.lock:
+                        world.leave(name)
+                    hub.beings.pop(name, None)
+                    hub.visitors.pop(name, None)
+                    await ws.close()
+                    return
+        except WebSocketDisconnect:
+            pass
+        finally:
+            if name is not None:
+                hub.beings.pop(name, None)            # the body stays; only the connection goes
+                if hub.visitors.pop(name, None) is not None:
+                    async with hub.lock:
+                        world.leave(name)              # a visitor's avatar leaves with them
+
+    return app
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Serve the being's world.")
+    parser.add_argument("--host", default="0.0.0.0")
+    parser.add_argument("--port", type=int, default=8800)
+    parser.add_argument("--clock", choices=("real", "sim"), default="real")
+    parser.add_argument("--start", default="07:00", help="simulated start time (with --clock sim)")
+    parser.add_argument("--pace", choices=("realtime", "lockstep"), default="realtime")
+    parser.add_argument("--speed", type=float, default=1.0, help="realtime ticks run this many times faster")
+    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--no-people", action="store_true")
+    parser.add_argument("--weather", action="store_true")
+    parser.add_argument("--hide-reflections", action="store_true",
+                        help="reflections look like any other body (no reflection flag, own ids)")
+    parser.add_argument("--llm", default=None, help="OpenAI-compatible chat URL for people's open talk")
+    parser.add_argument("--llm-model", default="local")
+    args = parser.parse_args()
+    mind = None
+    if args.llm:
+        from .minds import LLMMind
+        mind = LLMMind(url=args.llm, model=args.llm_model)
+    world = World(seed=args.seed, clock=args.clock, start=args.start, people=not args.no_people,
+                  weather=args.weather, reveal_reflections=not args.hide_reflections, mind=mind)
+    import uvicorn
+
+    print(f"The world is at http://{args.host}:{args.port}/  (beings: ws://{args.host}:{args.port}/ws)")
+    uvicorn.run(create_app(world, args.pace, args.speed), host=args.host, port=args.port, log_level="warning")
+
+
+if __name__ == "__main__":
+    main()

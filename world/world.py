@@ -1,0 +1,1588 @@
+"""The reference world: deterministic, headless, much faster than real time.
+
+``World`` is the canonical implementation of the contract in ``world/api.py``. Any
+other world a being lives in (a realistic one in a game engine) is checked against what
+this one does; ``docs/world.md`` states the semantics in prose, and the tests pin them.
+
+One tick is ``TICK_SECONDS`` of world time. In a tick, in this order:
+
+1. the clock moves on;
+2. people decide (their routines, their replies);
+3. every present body's action is applied, in the order bodies joined: its verb, its
+   words, its gaze, its turn, then its walk (with collision);
+4. lights, fire and weather; every being's needs;
+5. sounds and speech travel to every listener (walls attenuate);
+6. people look around (each every fifth tick, staggered) and update their beliefs.
+
+An observation is built when it is asked for, from the state after the tick, plus
+everything heard, sounded and felt since that body's last observation — so a being that
+thinks slowly over a socket misses no words.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+import math
+import random
+from collections import deque
+from dataclasses import dataclass, field
+from typing import Callable, Deque, Dict, Iterable, List, Optional, Tuple
+
+import numpy as np
+
+from .api import TICK_SECONDS, VERBS, Action, Body, Heard, Observation, Seen, Sound, WorldClient
+from .body import FACE_PLACES, Mark, Needs
+from .geometry import Blockers, Occluders, point_rect_distance, point_segment_distance, reflect_heading, wrap
+from .place import DOOR_HEIGHT, Door, Furniture, Mirror, Place, ThingSpec, default_place
+
+# --- the senses -------------------------------------------------------------------
+FIELD_OF_VIEW = math.radians(90.0)          # a being's eyes: horizontal = vertical (square view)
+PERSON_FIELD_OF_VIEW = math.radians(180.0)  # what people notice, for their beliefs
+PERSON_VERTICAL_VIEW = math.radians(140.0)
+MAX_SIGHT = 25.0                            # metres
+MIN_LIGHT = 0.05                            # below this a thing is not seen (unless it glows)
+MARK_SIGHT = 3.0                            # a mark on skin is made out within this (path) length
+LABEL_SIGHT = 2.5                           # a label can be read within this
+TITLE_SIGHT = 1.5
+WORDS_LOUDNESS = 0.12                       # words are understood at or above this
+SOUND_LOUDNESS = 0.03                       # anything quieter is not heard at all
+WAKE_LOUDNESS = 0.5                         # a sleeper wakes at this
+ATTENUATION = {"wall": 0.25, "window": 0.4, "door": 0.5, "fence": 0.9}
+# --- the body ---------------------------------------------------------------------
+BODY_RADIUS = 0.25
+WALK_SPEED = 1.4
+BACK_SPEED = 0.7
+STRAFE_SPEED = 0.8
+TURN_RATE = 2.0                             # radians per second at turn = 1
+GAZE_YAW_LIMIT = 1.4
+GAZE_PITCH_LIMIT = 1.2
+REACH = 1.1                                 # metres from the body's centre
+REACH_ANGLE = math.radians(100.0)           # how far round from straight ahead a hand reaches
+GESTURE_TICKS = 5
+FALL_SPEED = 1.2                            # bumping at or above this may knock it over
+FALL_CHANCE = 0.25
+
+
+def _r(value: float) -> float:
+    return round(float(value), 4)
+
+
+def _smooth(edge0: float, edge1: float, x: float) -> float:
+    t = min(max((x - edge0) / (edge1 - edge0), 0.0), 1.0)
+    return t * t * (3.0 - 2.0 * t)
+
+
+@dataclass
+class Thing:
+    id: str
+    kind: str
+    x: float
+    y: float
+    z: float
+    size: float
+    color: Tuple[float, float, float]
+    on: Optional[str] = "floor"              # furniture id, "floor", or a container's id
+    held_by: Optional[str] = None            # agent id
+    movable: bool = True
+    food: float = 0.0
+    container: bool = False
+    lid: bool = False
+    open: bool = True
+    label: str = ""
+    light: float = 0.0
+    lit: bool = False
+    title: str = ""
+    home: str = ""
+    full: bool = False                       # a cup with water in it
+
+    @staticmethod
+    def from_spec(spec: ThingSpec, z: float) -> "Thing":
+        return Thing(spec.id, spec.kind, spec.at[0], spec.at[1], z, spec.size, spec.color, spec.on,
+                     None, spec.movable, spec.food, spec.container, spec.lid, spec.open, spec.label,
+                     spec.light, spec.lit, spec.title, spec.home)
+
+
+@dataclass
+class Agent:
+    id: str
+    name: str
+    kind: str                                # being | person | visitor
+    x: float
+    y: float
+    heading: float = 0.0
+    height: float = 1.7
+    color: Tuple[float, float, float] = (0.2, 0.45, 0.75)
+    radius: float = BODY_RADIUS
+    gaze_yaw: float = 0.0
+    gaze_pitch: float = 0.0
+    posture: str = "standing"
+    seat: Optional[str] = None               # furniture it sits or lies on
+    holding: Optional[str] = None
+    marks: List[Mark] = field(default_factory=list)
+    present: bool = True
+    asleep: bool = False
+    needs: Optional[Needs] = None
+    speed: float = 0.0
+    gesture: str = ""
+    gesture_target: Optional[str] = None
+    gesture_until: int = -1
+    speaking_until: int = -1
+    action: Action = field(default_factory=Action)
+    heard: List[Heard] = field(default_factory=list)
+    sounds: Dict[Tuple[str, str], Sound] = field(default_factory=dict)
+    events: List[str] = field(default_factory=list)
+    contacts: List[str] = field(default_factory=list)
+    felt: List[str] = field(default_factory=list)
+    known: set = field(default_factory=set)  # agent ids whose names it knows
+    view_size: int = 0
+    bumping: Optional[str] = None
+    last_refusal: int = -100
+    controller: object = None                # a people.Person for people
+
+    @property
+    def base_z(self) -> float:
+        return self._seat_z
+
+    _seat_z: float = 0.0
+
+    @property
+    def eye_z(self) -> float:
+        if self.posture == "standing":
+            return self.height - 0.1
+        if self.posture == "sitting":
+            return self._seat_z + 0.42 * self.height + 0.0
+        if self.posture == "lying":
+            return self._seat_z + 0.15
+        return 0.2                                   # fallen
+
+    def points(self) -> List[Tuple[float, float, float]]:
+        """Where its head and its trunk are: what an eye has to reach to see it."""
+        eye = self.eye_z
+        if self.posture in ("lying", "fallen"):
+            low = self._seat_z + 0.12
+            return [(self.x, self.y, eye), (self.x, self.y, low)]
+        return [(self.x, self.y, eye), (self.x, self.y, self._seat_z + 0.55 * (eye - self._seat_z))]
+
+    def hand(self) -> Tuple[float, float, float]:
+        return (self.x + 0.45 * math.cos(self.heading), self.y + 0.45 * math.sin(self.heading),
+                max(self.eye_z - 0.35, 0.1))
+
+
+@dataclass
+class Speech:
+    speaker: str
+    text: str
+    x: float
+    y: float
+    z: float
+    loudness: float
+
+
+@dataclass
+class Noise:
+    kind: str
+    x: float
+    y: float
+    loudness: float
+    source: str = ""
+
+
+class World(WorldClient):
+    """A house, a garden, things, people, a day — the reference world.
+
+    Parameters
+    ----------
+    seed: all chance in the world (people's small variations, stumbling) comes from it.
+    clock: ``"sim"`` — time moves ``TICK_SECONDS`` per tick from ``start`` on ``day``;
+        ``"real"`` — the time of day is the machine's local clock (``now`` overrides it),
+        so night in the world is the being's real night.
+    people: the household (Mara, Teo, Ilse) with their routines; ``False`` for an
+        empty house; or a list of ``people.Character``.
+    eyes: render a first-person view for beings (``view_size`` square RGB).
+    reveal_reflections: ``Seen.reflection`` is set for what is seen in a mirror and
+        the reflection keeps the thing's id. ``False`` makes a reflection look like any
+        other thing (an opaque id of its own, ``reflection`` false): telling a
+        reflection from a body is then the being's to work out.
+    weather: rain some days (sound, less light, colder outside).
+    mind: how people talk (``minds.TemplateMind`` by default; ``minds.LLMMind`` or a
+        callable for open conversation).
+    """
+
+    def __init__(self, seed: int = 0, clock: str = "sim", start: str = "07:00", day: int = 1,
+                 people=True, place: Optional[Place] = None, eyes: bool = False,
+                 view_size: int = 224, reveal_reflections: bool = True, weather: bool = False,
+                 now: Optional[Callable[[], dt.datetime]] = None, mind=None):
+        if clock not in ("sim", "real"):
+            raise ValueError("clock is 'sim' or 'real'")
+        self.seed = seed
+        self.rng = random.Random(seed)
+        self.clock_mode = clock
+        self._now = now or dt.datetime.now
+        hours, minutes = (int(v) for v in start.split(":"))
+        self._seconds = (day - 1) * 86400.0 + hours * 3600.0 + minutes * 60.0
+        self._start_date = self._now().date() if clock == "real" else None
+        self.tick = 0
+        self.place = place or default_place()
+        self.eyes = eyes
+        self.view_size = view_size
+        self.reveal_reflections = reveal_reflections
+        self.weather = weather
+        self.furniture: Dict[str, Furniture] = {f.id: f for f in self.place.furniture}
+        self.doors: Dict[str, Door] = {d.id: d for d in self.place.doors}
+        self.mirrors: Dict[str, Mirror] = {m.id: m for m in self.place.mirrors}
+        self.windows = {w.id: w for w in self.place.walls if w.kind == "window"}
+        self.things: Dict[str, Thing] = {}
+        for spec in self.place.things:
+            self.things[spec.id] = Thing.from_spec(spec, self._support_z(spec.on))
+        self.agents: Dict[str, Agent] = {}
+        self.names: Dict[str, str] = {}
+        self._next_id = 1
+        self._speech: List[Speech] = []
+        self._noises: List[Noise] = []
+        self.transcript: Deque[Tuple[int, str, str]] = deque(maxlen=200)
+        self.log: Deque[Tuple[int, str, str, Optional[str], str]] = deque(maxlen=200_000)
+        self._build_geometry()
+        self._renderer = None
+        self.people: Dict[str, object] = {}
+        from .minds import TemplateMind
+        self.mind = mind if mind is not None else TemplateMind()
+        if people:
+            from .people import Person, household
+            characters = household() if people is True else list(people)
+            for character in characters:
+                agent = self._spawn(character.name, "person", height=character.height,
+                                    color=character.color)
+                person = Person(self, agent, character, self.rng.randrange(1 << 30))
+                agent.controller = person
+                self.people[agent.id] = person
+            for person in self.people.values():
+                person.settle()
+
+    # ------------------------------------------------------------------ geometry --
+    def _build_geometry(self) -> None:
+        segments, tags, movers = [], [], []
+        self._tag_kind: Dict[str, str] = {}
+        for wall in self.place.walls:
+            for z0, z1 in wall.bands():
+                segments.append((wall.a[0], wall.a[1], wall.b[0], wall.b[1], z0, z1))
+                tags.append(wall.id)
+            movers.append((wall.id, wall.a[0], wall.a[1], wall.b[0], wall.b[1]))
+            self._tag_kind[wall.id] = wall.kind
+        for door in self.place.doors:
+            segments.append((door.a[0], door.a[1], door.b[0], door.b[1], 0.0, DOOR_HEIGHT))
+            tags.append(door.id)
+            movers.append((door.id, door.a[0], door.a[1], door.b[0], door.b[1]))
+            self._tag_kind[door.id] = "door"
+        boxes, box_tags, rects = [], [], []
+        self._box_index: Dict[str, List[int]] = {}
+        for furn in self.place.furniture:
+            for x0, y0, x1, y1, top in furn.boxes:
+                self._box_index.setdefault(furn.id, []).append(len(boxes))
+                boxes.append((x0, y0, 0.0, x1, y1, top))
+                box_tags.append(furn.id)
+                if top > 0.3:
+                    rects.append((furn.id, x0, y0, x1, y1))
+            self._tag_kind[furn.id] = furn.kind
+        self.occluders = Occluders(segments, boxes, tags, box_tags)
+        self.blockers = Blockers(movers, rects)
+        for door in self.place.doors:
+            self._set_door(door, door.open)
+
+    def _set_door(self, door: Door, open_: bool) -> None:
+        door.open = open_
+        self.occluders.set_active(door.id, not open_)
+        if open_:
+            self.blockers.off.add(door.id)
+        else:
+            self.blockers.off.discard(door.id)
+
+    def _support_z(self, on: Optional[str]) -> float:
+        if on in self.furniture:
+            return self.furniture[on].surface or self.furniture[on].top
+        if on is not None and on in getattr(self, "things", {}):
+            return self.things[on].z + 0.03
+        for spec in self.place.things:                 # during construction
+            if spec.id == on:
+                return self._support_z(spec.on) + 0.03
+        return 0.0
+
+    # --------------------------------------------------------------------- time --
+    @property
+    def seconds(self) -> float:
+        """Seconds since midnight of day 1 (simulated or real)."""
+        if self.clock_mode == "real":
+            now = self._now()
+            days = (now.date() - self._start_date).days
+            return days * 86400.0 + now.hour * 3600.0 + now.minute * 60.0 + now.second + now.microsecond / 1e6
+        return self._seconds
+
+    @property
+    def clock(self) -> float:
+        return (self.seconds % 86400.0) / 3600.0
+
+    @property
+    def day(self) -> int:
+        return int(self.seconds // 86400.0) + 1
+
+    def set_time(self, hours: float, day: Optional[int] = None) -> None:
+        """Move a simulated clock (scenarios). A real clock cannot be moved."""
+        if self.clock_mode == "real":
+            raise RuntimeError("a real clock cannot be set")
+        day = self.day if day is None else day
+        self._seconds = (day - 1) * 86400.0 + hours * 3600.0
+
+    def sun(self) -> float:
+        hour = self.clock
+        light = _smooth(5.5, 7.0, hour) * (1.0 - _smooth(19.5, 21.0, hour))
+        return light * (0.6 if self.raining() else 1.0)
+
+    def raining(self) -> bool:
+        if not self.weather:
+            return False
+        rng = random.Random(self.seed * 7919 + self.day)
+        if rng.random() > 0.3:
+            return False
+        start = rng.uniform(8.0, 18.0)
+        return start <= self.clock < start + 2.0
+
+    # ------------------------------------------------------------------ agents --
+    def _spawn(self, name: str, kind: str, height: float = 1.7,
+               color=(0.2, 0.45, 0.75), at: Optional[Tuple[float, float, float]] = None) -> Agent:
+        agent_id = f"p{self._next_id}"
+        self._next_id += 1
+        x, y, heading = at or self.place.spawn.get(kind, self.place.spawn["being"])
+        agent = Agent(agent_id, name, kind, x, y, heading, height=height, color=color)
+        if kind == "being":
+            agent.needs = Needs()
+        x, y = self.free_spot(x, y, agent_id)
+        agent.x, agent.y = x, y
+        self.agents[agent_id] = agent
+        self.names[name] = agent_id
+        # Who knows whose name: everyone knows a visitor (the owner) and a visitor knows
+        # everyone; the people of the house know one another and the being; a being
+        # learns people's names when they introduce themselves.
+        for other in self.agents.values():
+            if other is agent:
+                continue
+            if kind == "visitor" or other.kind == "visitor":
+                other.known.add(agent_id)
+                agent.known.add(other.id)
+            if other.kind == "person" and kind in ("person", "being"):
+                other.known.add(agent_id)
+            if kind == "person" and other.kind in ("person", "being"):
+                agent.known.add(other.id)
+        agent.known.add(agent_id)
+        return agent
+
+    def free_spot(self, x: float, y: float, ignore: Optional[str] = None,
+                  radius: float = BODY_RADIUS) -> Tuple[float, float]:
+        """The nearest place to (x, y) a body can stand (spiral search)."""
+        if not self._body_blocked(x, y, radius, ignore):
+            return x, y
+        for ring in range(1, 30):
+            r = 0.15 * ring
+            for k in range(12):
+                a = k * math.pi / 6.0
+                px, py = x + r * math.cos(a), y + r * math.sin(a)
+                if not self._body_blocked(px, py, radius, ignore):
+                    return px, py
+        return x, y
+
+    def _body_blocked(self, x: float, y: float, radius: float, ignore: Optional[str]) -> Optional[str]:
+        hit = self.blockers.collides(x, y, radius)
+        if hit:
+            return hit
+        for other in self.agents.values():
+            if other.id == ignore or not other.present or other.seat is not None:
+                continue
+            if (other.x - x) ** 2 + (other.y - y) ** 2 < (radius + other.radius) ** 2:
+                return other.id
+        return None
+
+    def agent(self, name_or_id: str) -> Agent:
+        if name_or_id in self.agents:
+            return self.agents[name_or_id]
+        if name_or_id in self.names:
+            return self.agents[self.names[name_or_id]]
+        raise KeyError(f"no one called {name_or_id!r} is in the world")
+
+    def person(self, name: str):
+        """The controller (routine, beliefs, mind) of one of the people."""
+        return self.agent(name).controller
+
+    # ------------------------------------------------------------- WorldClient --
+    def join(self, name: str, kind: str = "being") -> Observation:
+        if kind not in ("being", "visitor"):
+            raise ValueError("a body joins as a 'being' or a 'visitor'")
+        if name in self.names:
+            agent = self.agents[self.names[name]]
+            agent.present = True
+        else:
+            agent = self._spawn(name, kind, color=(0.2, 0.45, 0.75) if kind == "being" else (0.75, 0.3, 0.3))
+            if self.eyes and kind == "being":
+                agent.view_size = self.view_size
+        return self.observe(name)
+
+    def act(self, name: str, action: Action) -> Observation:
+        """Set this body's action, step the world one tick, and return what it senses.
+
+        In process, every ``act`` is one tick. With several beings in one process, use
+        ``act_many`` so they share the tick.
+        """
+        self.set_action(name, action)
+        self.step()
+        return self.observe(name)
+
+    def act_many(self, actions: Dict[str, Action]) -> Dict[str, Observation]:
+        for name, action in actions.items():
+            self.set_action(name, action)
+        self.step()
+        return {name: self.observe(name) for name in actions}
+
+    def leave(self, name: str) -> None:
+        if name not in self.names:
+            return
+        agent = self.agents.pop(self.names.pop(name))
+        if agent.holding:
+            self._place_on_floor(self.things[agent.holding], agent.x, agent.y)
+        for other in self.agents.values():
+            other.known.discard(agent.id)
+
+    def set_action(self, name: str, action: Action) -> None:
+        agent = self.agent(name)
+        if action.verb not in VERBS:
+            raise ValueError(f"unknown verb {action.verb!r}; one of {VERBS}")
+        agent.action = action
+
+    # ------------------------------------------------------------------- ticks --
+    def step(self, ticks: int = 1) -> None:
+        for _ in range(ticks):
+            self._step()
+
+    def run(self, seconds: float) -> None:
+        """Let world time pass (bodies that do not act stand still)."""
+        self.step(int(round(seconds / TICK_SECONDS)))
+
+    def _step(self) -> None:
+        self.tick += 1
+        if self.clock_mode == "sim":
+            self._seconds += TICK_SECONDS
+        for person in self.people.values():
+            person.agent.action = person.decide()
+        for agent in list(self.agents.values()):
+            agent.contacts = []
+            if agent.present:
+                action, agent.action = agent.action, Action()
+                self._apply(agent, action)
+        for agent in self.agents.values():
+            if agent.needs is not None and agent.present:
+                self._live(agent)
+        self._ambient()
+        self._deliver()
+        for person in self.people.values():
+            person.after_tick()
+
+    # ------------------------------------------------------------------ action --
+    def _event(self, agent: Agent, text: str) -> None:
+        agent.events.append(text)
+
+    def _apply(self, agent: Agent, action: Action) -> None:
+        if agent.asleep:
+            if action.verb == "wake":
+                self._wake(agent, "you woke up")
+                self.log.append((self.tick, agent.id, "wake", None, "ok"))
+            return
+        if action.verb and action.verb != "none":
+            self._verb(agent, action.verb, action.target)
+        if action.say:
+            self._say(agent, str(action.say))
+        look = action.look or (0.0, 0.0)
+        agent.gaze_yaw = min(max(agent.gaze_yaw + float(look[0]), -GAZE_YAW_LIMIT), GAZE_YAW_LIMIT)
+        agent.gaze_pitch = min(max(agent.gaze_pitch + float(look[1]), -GAZE_PITCH_LIMIT), GAZE_PITCH_LIMIT)
+        turn = min(max(float(action.turn), -1.0), 1.0)
+        forward = min(max(float(action.forward), -1.0), 1.0)
+        strafe = min(max(float(action.strafe), -1.0), 1.0)
+        if agent.posture in ("standing", "sitting") and turn:
+            if agent.posture == "standing" or agent.seat is None:
+                agent.heading = wrap(agent.heading + turn * TURN_RATE * TICK_SECONDS)
+        agent.speed = 0.0
+        if forward or strafe:
+            if agent.posture == "standing":
+                self._move(agent, forward, strafe)
+            elif self.tick - agent.last_refusal > 25:
+                agent.last_refusal = self.tick
+                self._event(agent, f"you cannot walk while {agent.posture}; stand up first"
+                            if agent.posture != "fallen" else "you are on the ground; stand up first")
+        else:
+            agent.bumping = None
+
+    def _move(self, agent: Agent, forward: float, strafe: float) -> None:
+        v_forward = forward * (WALK_SPEED if forward >= 0 else BACK_SPEED)
+        v_strafe = strafe * STRAFE_SPEED
+        scale = 1.0
+        if agent.needs is not None:
+            if agent.needs.rest < 0.1 or agent.needs.energy < 0.05:
+                scale *= 0.5
+            if agent.needs.pain > 0.6:
+                scale *= 0.6
+        h = agent.heading
+        dx = (math.cos(h) * v_forward - math.sin(h) * v_strafe) * scale * TICK_SECONDS
+        dy = (math.sin(h) * v_forward + math.cos(h) * v_strafe) * scale * TICK_SECONDS
+        intended = math.hypot(dx, dy)
+        if intended <= 0:
+            return
+        x0, y0 = agent.x, agent.y
+        hit = self._body_blocked(x0 + dx, y0 + dy, agent.radius, agent.id)
+        if hit is None:
+            agent.x, agent.y = x0 + dx, y0 + dy
+        else:
+            best = None
+            for sx, sy in ((dx, 0.0), (0.0, dy)):
+                if (sx or sy) and self._body_blocked(x0 + sx, y0 + sy, agent.radius, agent.id) is None:
+                    if best is None or abs(sx) + abs(sy) > abs(best[0]) + abs(best[1]):
+                        best = (sx, sy)
+            if best is not None:
+                agent.x, agent.y = x0 + best[0], y0 + best[1]
+        moved = math.hypot(agent.x - x0, agent.y - y0)
+        agent.speed = moved / TICK_SECONDS
+        attempted = intended / TICK_SECONDS
+        if hit is not None and moved < 0.5 * intended and attempted > 0.2:
+            agent.contacts.append(hit)
+            if agent.bumping != hit:
+                agent.bumping = hit
+                self._bump(agent, hit, attempted)
+        else:
+            agent.bumping = None
+
+    def _what(self, observer: Agent, tag: str) -> str:
+        if tag in self.agents:
+            other = self.agents[tag]
+            return other.name if tag in observer.known else "someone"
+        kind = self._tag_kind.get(tag, "wall")
+        return f"the {kind}"
+
+    def _bump(self, agent: Agent, tag: str, speed: float) -> None:
+        what = self._what(agent, tag)
+        self._event(agent, f"you bumped into {what}")
+        self._noises.append(Noise("bump", agent.x, agent.y, 0.3, agent.id))
+        if agent.needs is not None:
+            agent.needs.hurt(0.05 + 0.15 * min(speed / WALK_SPEED, 1.0))
+        if tag in self.agents:
+            other = self.agents[tag]
+            other.events.append(f"{self._what(other, agent.id)} bumped into you")
+        if speed >= FALL_SPEED and agent.kind == "being" and self.rng.random() < FALL_CHANCE:
+            agent.posture = "fallen"
+            agent.seat = None
+            agent._seat_z = 0.0
+            self._event(agent, "you fell down")
+            self._noises.append(Noise("thud", agent.x, agent.y, 0.6, ""))
+            if agent.needs is not None:
+                agent.needs.hurt(0.35)
+            if agent.holding:
+                thing = self.things[agent.holding]
+                self._place_on_floor(thing, *agent.hand()[:2])
+                agent.holding = None
+                self._event(agent, f"you dropped the {thing.kind}")
+
+    # -------------------------------------------------------------- resolution --
+    def resolve(self, agent: Agent, target: Optional[str]):
+        """(kind, object) for an id: thing, furniture, door, window, mirror, agent, self."""
+        if target is None:
+            return None, None
+        if target == "self" or target.startswith("self:") or target in (agent.id, agent.name):
+            return "self", agent
+        if target in self.things:
+            thing = self.things[target]
+            if thing.on in self.things and not self.things[thing.on].open:
+                return None, None                   # shut away: not there for a hand
+            return "thing", thing
+        if target in self.furniture:
+            return "furniture", self.furniture[target]
+        if target in self.doors:
+            return "door", self.doors[target]
+        if target in self.windows:
+            return "window", self.windows[target]
+        if target in self.mirrors:
+            return "mirror", self.mirrors[target]
+        if target in self.agents and self.agents[target].present:
+            return "agent", self.agents[target]
+        if target in self.names and self.agents[self.names[target]].present:
+            return "agent", self.agents[self.names[target]]
+        return None, None
+
+    def thing_position(self, thing: Thing) -> Tuple[float, float, float]:
+        if thing.held_by and thing.held_by in self.agents:
+            return self.agents[thing.held_by].hand()
+        if thing.on in self.things:
+            return self.thing_position(self.things[thing.on])[:2] + (self.things[thing.on].z + 0.03,)
+        return (thing.x, thing.y, thing.z)
+
+    def reach(self, agent: Agent, kind: str, obj) -> Tuple[float, float]:
+        """(distance from the body's centre, angle from straight ahead) to an object."""
+        if kind == "thing":
+            x, y, _ = self.thing_position(obj)
+            distance = max(0.0, math.hypot(x - agent.x, y - agent.y) - obj.size / 2.0)
+        elif kind == "furniture":
+            distance = min(point_rect_distance(agent.x, agent.y, b[0], b[1], b[2], b[3]) for b in obj.boxes)
+            x0 = min(b[0] for b in obj.boxes); x1 = max(b[2] for b in obj.boxes)
+            y0 = min(b[1] for b in obj.boxes); y1 = max(b[3] for b in obj.boxes)
+            x = min(max(agent.x, x0), x1)
+            y = min(max(agent.y, y0), y1)
+        elif kind in ("door", "window", "mirror"):
+            distance = point_segment_distance(agent.x, agent.y, obj.a[0], obj.a[1], obj.b[0], obj.b[1])
+            x, y = 0.5 * (obj.a[0] + obj.b[0]), 0.5 * (obj.a[1] + obj.b[1])
+        elif kind == "agent":
+            distance = max(0.0, math.hypot(obj.x - agent.x, obj.y - agent.y) - obj.radius)
+            x, y = obj.x, obj.y
+        else:
+            return 0.0, 0.0
+        if distance < 1e-6:
+            return distance, 0.0
+        angle = abs(wrap(math.atan2(y - agent.y, x - agent.x) - agent.heading))
+        return distance, angle
+
+    def _within_reach(self, agent: Agent, kind: str, obj) -> bool:
+        if kind == "thing" and obj.held_by == agent.id:
+            return True
+        distance, angle = self.reach(agent, kind, obj)
+        return distance <= REACH and angle <= REACH_ANGLE
+
+    def _nearest(self, agent: Agent, test) -> Optional[str]:
+        best, best_d = None, None
+        for thing in self.things.values():
+            if thing.held_by == agent.id or not test("thing", thing):
+                continue
+            kind, _ = self.resolve(agent, thing.id)
+            if kind is None or not self._within_reach(agent, "thing", thing):
+                continue
+            d, angle = self.reach(agent, "thing", thing)
+            if angle > math.radians(60):
+                continue
+            if best_d is None or d < best_d:
+                best, best_d = thing.id, d
+        for group, kind in ((self.furniture, "furniture"), (self.doors, "door")):
+            for obj in group.values():
+                if not test(kind, obj) or not self._within_reach(agent, kind, obj):
+                    continue
+                d, angle = self.reach(agent, kind, obj)
+                if angle > math.radians(60):
+                    continue
+                if best_d is None or d < best_d:
+                    best, best_d = obj.id, d
+        return best
+
+    # ------------------------------------------------------------------- verbs --
+    def _verb(self, agent: Agent, verb: str, target: Optional[str]) -> None:
+        handler = getattr(self, f"_do_{verb}", None)
+        before = len(agent.events)
+        moved = agent.holding if verb in ("put", "drop") else target if verb == "grab" else None
+        if handler is not None:
+            handler(agent, target)
+        result = agent.events[before] if len(agent.events) > before else ""
+        self.log.append((self.tick, agent.id, verb, target, result))
+        if verb == "grab" and agent.holding:
+            moved = agent.holding
+        if moved and result.startswith(("you put", "you picked", "you dropped", "you gave")):
+            for person in self.people.values():
+                person.witness(agent, moved)            # people who see it done know where it went
+
+    def _refuse_reach(self, agent: Agent, kind: str, obj) -> bool:
+        if kind is None:
+            self._event(agent, "you reach for nothing")
+            return True
+        if not self._within_reach(agent, kind, obj):
+            self._event(agent, "it is too far to reach")
+            return True
+        return False
+
+    def _do_grab(self, agent: Agent, target: Optional[str]) -> None:
+        if agent.holding:
+            self._event(agent, "your hand is full")
+            return
+        if target is None:
+            target = self._nearest(agent, lambda k, o: k == "thing" and o.movable and o.held_by is None)
+            if target is None:
+                self._event(agent, "there is nothing here to pick up")
+                return
+        kind, obj = self.resolve(agent, target)
+        if kind in ("furniture", "door", "window", "mirror"):
+            self._event(agent, f"you cannot lift the {getattr(obj, 'kind', kind)}")
+            return
+        if kind == "agent" or kind == "self":
+            self._event(agent, "you cannot pick that up")
+            return
+        if self._refuse_reach(agent, kind, obj):
+            return
+        if obj.held_by and obj.held_by != agent.id:
+            self._event(agent, f"{self._what(agent, obj.held_by)} is holding the {obj.kind}")
+            return
+        if not obj.movable:
+            self._event(agent, f"you cannot lift the {obj.kind}")
+            return
+        obj.held_by, obj.on = agent.id, None
+        agent.holding = obj.id
+        self._event(agent, f"you picked up the {obj.kind}")
+
+    def _place_on_floor(self, thing: Thing, x: float, y: float) -> None:
+        if self.blockers.collides(x, y, 0.05) is not None:
+            x, y = self.free_spot(x, y, radius=0.08)
+        thing.x, thing.y, thing.z = x, y, 0.0
+        thing.on, thing.held_by = "floor", None
+
+    def _do_drop(self, agent: Agent, target: Optional[str]) -> None:
+        if not agent.holding:
+            self._event(agent, "you are not holding anything")
+            return
+        thing = self.things[agent.holding]
+        hx, hy, _ = agent.hand()
+        if self.blockers.crossings((agent.x, agent.y), (hx, hy)):
+            hx, hy = agent.x, agent.y
+        self._place_on_floor(thing, hx, hy)
+        agent.holding = None
+        self._event(agent, f"you dropped the {thing.kind}")
+        self._noises.append(Noise("thud", hx, hy, 0.35 if thing.kind != "ball" else 0.45, ""))
+
+    def put_on(self, thing: Thing, furn: Furniture, near: Tuple[float, float]) -> None:
+        """Lay a thing on a surface, at the spot of the top nearest to ``near``."""
+        box = max(furn.boxes, key=lambda b: (b[4] == (furn.surface or b[4]), (b[2] - b[0]) * (b[3] - b[1])))
+        x0, y0, x1, y1, top = box
+        mx = min(0.12, (x1 - x0) / 2.0)
+        my = min(0.12, (y1 - y0) / 2.0)
+        thing.x = min(max(near[0], x0 + mx), x1 - mx)
+        thing.y = min(max(near[1], y0 + my), y1 - my)
+        thing.z = furn.surface if furn.surface is not None else top
+        thing.on, thing.held_by = furn.id, None
+
+    def put_in(self, thing: Thing, container: Thing) -> None:
+        x, y, z = self.thing_position(container)
+        thing.x, thing.y, thing.z = x, y, z + 0.03
+        thing.on, thing.held_by = container.id, None
+
+    def _do_put(self, agent: Agent, target: Optional[str]) -> None:
+        if not agent.holding:
+            self._event(agent, "you are not holding anything")
+            return
+        if target is None or target == "floor":
+            self._do_drop(agent, None)
+            return
+        thing = self.things[agent.holding]
+        kind, obj = self.resolve(agent, target)
+        if kind == "self" or (kind == "thing" and obj.id == thing.id):
+            self._event(agent, "you are already holding it")
+            return
+        if self._refuse_reach(agent, kind, obj):
+            return
+        if kind == "agent":
+            if obj.holding or obj.asleep:
+                self._event(agent, f"{self._what(agent, obj.id)} cannot take it")
+                return
+            thing.held_by, thing.on = obj.id, None
+            obj.holding, agent.holding = thing.id, None
+            self._event(agent, f"you gave the {thing.kind} to {self._what(agent, obj.id)}")
+            obj.events.append(f"{self._what(obj, agent.id)} gave you the {thing.kind}")
+            return
+        if kind == "thing":
+            if not obj.container:
+                self._event(agent, f"you cannot put things in the {obj.kind}")
+                return
+            if not obj.open:
+                self._event(agent, f"the {obj.kind} is closed")
+                return
+            if obj.held_by and obj.held_by != agent.id:
+                self._event(agent, f"{self._what(agent, obj.held_by)} is holding the {obj.kind}")
+                return
+            self.put_in(thing, obj)
+            agent.holding = None
+            self._event(agent, f"you put the {thing.kind} in the {obj.kind}")
+            return
+        if kind == "furniture" and obj.surface is not None:
+            self.put_on(thing, obj, (agent.x, agent.y))
+            agent.holding = None
+            if obj.drink and thing.kind == "cup":
+                thing.full = True
+                self._event(agent, f"you put the cup in the {obj.kind} and it filled with water")
+                self._noises.append(Noise("water", thing.x, thing.y, 0.3, ""))
+            else:
+                self._event(agent, f"you put the {thing.kind} on the {obj.kind}")
+            return
+        name = getattr(obj, "kind", kind)
+        self._event(agent, f"you cannot put things on the {name}")
+
+    def _do_open(self, agent: Agent, target: Optional[str]) -> None:
+        self._open_close(agent, target, True)
+
+    def _do_close(self, agent: Agent, target: Optional[str]) -> None:
+        self._open_close(agent, target, False)
+
+    def _open_close(self, agent: Agent, target: Optional[str], opening: bool) -> None:
+        word = "open" if opening else "close"
+        if target is None:
+            target = self._nearest(agent, lambda k, o: k == "door" or (k == "thing" and o.lid))
+            if target is None:
+                self._event(agent, f"there is nothing here to {word}")
+                return
+        kind, obj = self.resolve(agent, target)
+        if kind == "door":
+            if self._refuse_reach(agent, kind, obj):
+                return
+            if obj.open == opening:
+                self._event(agent, f"the door is already {'open' if opening else 'closed'}")
+                return
+            if opening and obj.locked:
+                self._event(agent, "the door is locked")
+                self._noises.append(Noise("rattle", *self._mid(obj), 0.3, ""))
+                return
+            if not opening:
+                for other in self.agents.values():
+                    if other.present and point_segment_distance(other.x, other.y, *obj.a, *obj.b) < other.radius:
+                        self._event(agent, "something is in the way of the door")
+                        return
+            self._set_door(obj, opening)
+            self._event(agent, f"you {'opened' if opening else 'closed'} the door")
+            self._noises.append(Noise("door", *self._mid(obj), 0.5, ""))
+            return
+        if kind == "thing" and obj.lid:
+            if self._refuse_reach(agent, kind, obj):
+                return
+            if obj.open == opening:
+                self._event(agent, f"the {obj.kind} is already {'open' if opening else 'closed'}")
+                return
+            obj.open = opening
+            self._event(agent, f"you {'opened' if opening else 'closed'} the {obj.kind}")
+            self._noises.append(Noise("lid", obj.x, obj.y, 0.15, ""))
+            return
+        if kind is None:
+            self._event(agent, "you reach for nothing")
+            return
+        self._event(agent, f"you cannot {word} that")
+
+    @staticmethod
+    def _mid(obj) -> Tuple[float, float]:
+        return 0.5 * (obj.a[0] + obj.b[0]), 0.5 * (obj.a[1] + obj.b[1])
+
+    def _do_eat(self, agent: Agent, target: Optional[str]) -> None:
+        if target is None:
+            target = agent.holding or self._nearest(agent, lambda k, o: k == "thing" and o.food > 0)
+            if target is None:
+                self._event(agent, "there is nothing here to eat")
+                return
+        kind, obj = self.resolve(agent, target)
+        if kind != "thing":
+            self._event(agent, "you cannot eat that" if kind else "you reach for nothing")
+            return
+        if self._refuse_reach(agent, kind, obj):
+            return
+        if obj.food <= 0:
+            self._event(agent, f"you cannot eat the {obj.kind}")
+            return
+        if obj.held_by and obj.held_by != agent.id:
+            self._event(agent, f"{self._what(agent, obj.held_by)} is holding the {obj.kind}")
+            return
+        if agent.needs is not None and agent.needs.energy >= 0.97:
+            self._event(agent, "you are full")
+            return
+        if agent.holding == obj.id:
+            agent.holding = None
+        del self.things[obj.id]
+        if agent.needs is not None:
+            agent.needs.energy = min(1.0, agent.needs.energy + obj.food)
+        self._event(agent, f"you ate the {obj.kind}")
+        self._noises.append(Noise("crunch", agent.x, agent.y, 0.2, ""))
+
+    def _do_drink(self, agent: Agent, target: Optional[str]) -> None:
+        if target is None:
+            if agent.holding and self.things[agent.holding].kind == "cup":
+                target = agent.holding
+            else:
+                target = self._nearest(agent, lambda k, o: (k == "furniture" and o.drink)
+                                       or (k == "thing" and o.kind == "cup"))
+            if target is None:
+                self._event(agent, "there is nothing here to drink")
+                return
+        kind, obj = self.resolve(agent, target)
+        if kind is None:
+            self._event(agent, "you reach for nothing")
+            return
+        if self._refuse_reach(agent, kind, obj):
+            return
+        if kind == "furniture" and obj.drink:
+            self._event(agent, "you drank water from the tap")
+        elif kind == "thing" and obj.kind == "cup":
+            if not obj.full:
+                self._event(agent, "the cup is empty")
+                return
+            obj.full = False
+            self._event(agent, "you drank the water")
+        else:
+            self._event(agent, "there is nothing to drink there")
+            return
+        if agent.needs is not None:
+            agent.needs.energy = min(1.0, agent.needs.energy + 0.02)
+        self._noises.append(Noise("water", agent.x, agent.y, 0.2, ""))
+
+    def _seat_on(self, agent: Agent, furn: Furniture, spot, posture: str) -> None:
+        x, y, z, heading = spot
+        agent.x, agent.y, agent.heading = x, y, heading
+        agent._seat_z = z
+        agent.seat = furn.id
+        agent.posture = posture
+
+    def _do_sit(self, agent: Agent, target: Optional[str]) -> None:
+        self._rest_on(agent, target, "sitting")
+
+    def _do_lie(self, agent: Agent, target: Optional[str]) -> None:
+        self._rest_on(agent, target, "lying")
+
+    def _rest_on(self, agent: Agent, target: Optional[str], posture: str) -> None:
+        verb = "sat down" if posture == "sitting" else "lay down"
+        if agent.posture == posture and (target is None or target == agent.seat):
+            self._event(agent, f"you are already {posture}")
+            return
+        if target is None or target == "floor":
+            if agent.seat is not None:
+                self._stand_up(agent)
+            agent.posture, agent.seat, agent._seat_z = posture, None, 0.0
+            self._event(agent, f"you {verb} on the floor")
+            return
+        kind, obj = self.resolve(agent, target)
+        if kind != "furniture" or (posture == "sitting" and obj.seat is None and obj.bed is None) \
+                or (posture == "lying" and obj.bed is None):
+            name = getattr(obj, "kind", "that") if kind else "that"
+            self._event(agent, f"you cannot {'sit' if posture == 'sitting' else 'lie'} on the {name}"
+                        if kind else "you reach for nothing")
+            return
+        if self._refuse_reach(agent, kind, obj):
+            return
+        for other in self.agents.values():
+            if other is not agent and other.present and other.seat == obj.id:
+                self._event(agent, f"{self._what(agent, other.id)} is already there")
+                return
+        spot = obj.seat if posture == "sitting" and obj.seat else obj.bed
+        if posture == "sitting" and obj.seat is None:
+            spot = obj.bed
+        self._seat_on(agent, obj, spot, posture)
+        self._event(agent, f"you {verb} on the {obj.kind}")
+
+    def _stand_up(self, agent: Agent) -> None:
+        if agent.seat is not None:
+            furn = self.furniture[agent.seat]
+            ax, ay = furn.approach or (agent.x, agent.y)
+            agent.x, agent.y = self.free_spot(ax, ay, agent.id)
+        agent.seat, agent._seat_z, agent.posture = None, 0.0, "standing"
+
+    def _do_stand(self, agent: Agent, target: Optional[str]) -> None:
+        if agent.posture == "standing":
+            self._event(agent, "you are already standing")
+            return
+        self._stand_up(agent)
+        self._event(agent, "you stood up")
+
+    def _do_sleep(self, agent: Agent, target: Optional[str]) -> None:
+        if agent.posture == "standing":
+            self._event(agent, "you cannot sleep standing up")
+            return
+        if agent.needs is not None and agent.needs.rest >= 0.95:
+            self._event(agent, "you are not sleepy")
+            return
+        self._fall_asleep(agent, "you fell asleep")
+
+    def _fall_asleep(self, agent: Agent, text: str) -> None:
+        agent.asleep = True
+        agent.gesture = ""
+        agent.gaze_yaw = agent.gaze_pitch = 0.0
+        self._event(agent, text)
+
+    def _wake(self, agent: Agent, text: str) -> None:
+        if agent.asleep:
+            agent.asleep = False
+            self._event(agent, text)
+
+    def _do_wake(self, agent: Agent, target: Optional[str]) -> None:
+        self._event(agent, "you are already awake")
+
+    def _gesture(self, agent: Agent, name: str, target: Optional[str]) -> None:
+        agent.gesture, agent.gesture_target = name, target
+        agent.gesture_until = self.tick + GESTURE_TICKS
+
+    def _do_point(self, agent: Agent, target: Optional[str]) -> None:
+        kind, obj = self.resolve(agent, target)
+        if kind is None:
+            self._gesture(agent, "point", None)
+            self._event(agent, "you pointed")
+            return
+        self._gesture(agent, "point", target)
+        what = "yourself" if kind == "self" else (
+            self._what(agent, obj.id) if kind == "agent" else f"the {getattr(obj, 'kind', kind)}")
+        self._event(agent, f"you pointed at {what}")
+
+    def _do_wave(self, agent: Agent, target: Optional[str]) -> None:
+        self._gesture(agent, "wave", target)
+        self._event(agent, "you waved")
+
+    def _do_touch(self, agent: Agent, target: Optional[str]) -> None:
+        if target is None:
+            self._event(agent, "you touched nothing")
+            return
+        kind, obj = self.resolve(agent, target)
+        if kind == "self":
+            place = target.split(":", 1)[1] if target.startswith("self:") else ""
+            places = (place,) if place else FACE_PLACES
+            felt = [m.describe() for m in agent.marks if m.place in places]
+            agent.felt = felt
+            where = f"your {place}" if place else "your face"
+            self._event(agent, f"you touched {where}")
+            if felt:
+                for text in felt:
+                    self._event(agent, f"you feel something: {text}")
+            agent.contacts.append(agent.id)
+            return
+        if kind is None:
+            self._event(agent, "you reach for nothing")
+            return
+        if self._refuse_reach(agent, kind, obj):
+            return
+        agent.contacts.append(obj.id)
+        if kind == "agent":
+            self._event(agent, f"you touched {self._what(agent, obj.id)}")
+            obj.events.append(f"{self._what(obj, agent.id)} touched you")
+            if obj.asleep:
+                self._wake(obj, "you woke up: someone touched you")
+            if obj.controller is not None:
+                obj.controller.touched_by(agent)
+            return
+        if kind == "thing" and obj.light > 0:
+            obj.lit = not obj.lit
+            self._event(agent, f"the {obj.kind} turned {'on' if obj.lit else 'off'}")
+            self._noises.append(Noise("click", obj.x, obj.y, 0.1, ""))
+            return
+        if kind == "furniture" and obj.fire:
+            if obj.lit:
+                if agent.needs is not None:
+                    agent.needs.hurt(0.5)
+                self._event(agent, "you burned your hand on the fire")
+            else:
+                self._event(agent, "the ashes are cold")
+            return
+        if kind == "mirror":
+            self._event(agent, "you touched the mirror: it is cold and smooth")
+            return
+        self._event(agent, f"you touched the {getattr(obj, 'kind', kind)}")
+
+    # ------------------------------------------------------------------ speech --
+    def _say(self, agent: Agent, text: str) -> None:
+        text = " ".join(text.split())[:500]
+        if not text:
+            return
+        loudness = 2.0 if text.endswith("!") else 1.0
+        x, y, z = agent.x, agent.y, agent.eye_z
+        self._speech.append(Speech(agent.id, text, x, y, z, loudness))
+        agent.speaking_until = self.tick + max(2, int(len(text.split()) / 2.5 / TICK_SECONDS))
+        self.transcript.append((self.tick, agent.name, text))
+
+    def say(self, name: str, text: str) -> None:
+        """Make someone speak this tick (scenarios, the owner's page)."""
+        self._say(self.agent(name), text)
+
+    def loudness(self, x0: float, y0: float, x1: float, y1: float, source: float) -> float:
+        """How loud a sound made at (x0, y0) is at (x1, y1): distance, then every wall."""
+        distance = math.hypot(x1 - x0, y1 - y0)
+        level = source / (1.0 + distance)
+        if level < SOUND_LOUDNESS:
+            return level
+        for tag in self.blockers.crossings((x0, y0), (x1, y1)):
+            level *= ATTENUATION.get(self._tag_kind.get(tag, "wall"), 0.25)
+        return level
+
+    def _bearing(self, listener: Agent, x: float, y: float) -> float:
+        return wrap(math.atan2(y - listener.y, x - listener.x) - listener.heading - listener.gaze_yaw)
+
+    def _ambient(self) -> None:
+        for agent in self.agents.values():
+            if agent.present and agent.speed > 0.3 and agent.posture == "standing":
+                self._noises.append(Noise("footsteps", agent.x, agent.y, 0.25 * agent.speed / WALK_SPEED,
+                                          agent.id))
+            if agent.gesture and self.tick > agent.gesture_until:
+                agent.gesture, agent.gesture_target = "", None
+        for furn in self.furniture.values():
+            if furn.fire and furn.lit:
+                cx, cy = furn.center
+                self._noises.append(Noise("crackle", cx, cy, 0.25, furn.id))
+        if self.raining():
+            for agent in self.agents.values():
+                if agent.present:
+                    outdoors = not self._indoor(agent.x, agent.y)
+                    agent.sounds[("rain", "")] = Sound("rain", 0.0, 0.0, 0.6 if outdoors else 0.15)
+
+    def _deliver(self) -> None:
+        listeners = [a for a in self.agents.values() if a.present]
+        for noise in self._noises:
+            for listener in listeners:
+                if listener.id == noise.source and noise.kind == "footsteps":
+                    continue
+                level = self.loudness(noise.x, noise.y, listener.x, listener.y, noise.loudness)
+                if level < SOUND_LOUDNESS:
+                    continue
+                if listener.asleep:
+                    if level >= WAKE_LOUDNESS:
+                        self._wake(listener, f"you woke up: a {noise.kind} woke you")
+                    else:
+                        continue
+                distance = math.hypot(noise.x - listener.x, noise.y - listener.y)
+                bearing = self._bearing(listener, noise.x, noise.y) if distance > 1e-6 else 0.0
+                sound = Sound(noise.kind, _r(bearing), _r(distance), _r(level))
+                key = (noise.kind, noise.source or f"{noise.x:.1f},{noise.y:.1f}")
+                listener.sounds[key] = sound
+        for speech in self._speech:
+            speaker = self.agents.get(speech.speaker)
+            for listener in listeners:
+                if listener.id == speech.speaker:
+                    listener.heard.append(Heard(listener.name, speech.text, 0.0, 0.0, 1.0, own=True))
+                    continue
+                level = self.loudness(speech.x, speech.y, listener.x, listener.y, speech.loudness)
+                if level < SOUND_LOUDNESS:
+                    continue
+                if listener.asleep:
+                    if level >= WAKE_LOUDNESS:
+                        self._wake(listener, "you woke up: a voice woke you")
+                    else:
+                        continue
+                distance = math.hypot(speech.x - listener.x, speech.y - listener.y)
+                bearing = self._bearing(listener, speech.x, speech.y) if distance > 1e-6 else 0.0
+                if level >= WORDS_LOUDNESS:
+                    if speaker is not None and _introduces(speech.text, speaker.name):
+                        listener.known.add(speaker.id)
+                    who = speaker.name if speaker is not None and speaker.id in listener.known else ""
+                    listener.heard.append(Heard(who, speech.text, _r(bearing), _r(distance), _r(level)))
+                    if listener.controller is not None and speaker is not None:
+                        listener.controller.hear(speaker, speech.text, level)
+                else:
+                    listener.sounds[("voice", speech.speaker)] = Sound("voice", _r(bearing), _r(distance), _r(level))
+        self._noises = []
+        self._speech = []
+
+    # ------------------------------------------------------------------- needs --
+    def _indoor(self, x: float, y: float) -> bool:
+        zone = self.place.zone(self.place.zone_at(x, y))
+        return zone.indoor if zone else False
+
+    def surroundings(self, x: float, y: float) -> float:
+        """How warm it is here, 0 cold .. 1 hot (0.5 comfortable)."""
+        sun = self.sun()
+        if self._indoor(x, y):
+            level = 0.42 + 0.08 * sun
+        else:
+            level = 0.18 + 0.32 * sun + (0.05 * sun if not self.raining() else -0.1)
+        zone = self.place.zone_at(x, y)
+        for furn in self.furniture.values():
+            if furn.fire and furn.lit and self.place.zone_at(*furn.center) == zone:
+                distance = math.hypot(x - furn.center[0], y - furn.center[1])
+                level += 0.35 * max(0.0, 1.0 - distance / 3.0)
+        return level
+
+    def _live(self, agent: Agent) -> None:
+        needs = agent.needs
+        in_bed = agent.seat is not None and self.furniture[agent.seat].kind == "bed"
+        needs.update(TICK_SECONDS, asleep=agent.asleep, posture=agent.posture, in_bed=in_bed,
+                     speed=agent.speed, surroundings=self.surroundings(agent.x, agent.y))
+        if not agent.asleep:
+            if needs.rest <= 0.0:
+                if agent.posture == "standing":
+                    agent.posture = "lying"
+                self._fall_asleep(agent, "you were too tired to stay awake and fell asleep")
+            elif needs.health < 0.1:
+                agent.posture = "fallen"
+                agent.seat, agent._seat_z = None, 0.0
+                self._fall_asleep(agent, "you fainted")
+        else:
+            if needs.rest >= 1.0 and self.sun() > 0.3 and needs.health >= 0.1:
+                self._wake(agent, "you woke up rested")
+            elif needs.pain >= 0.4:
+                self._wake(agent, "you woke up in pain")
+
+    # -------------------------------------------------------------- the world --
+    def set_fire(self, lit: bool, hearth: str = "hearth") -> None:
+        self.furniture[hearth].lit = lit
+
+    def restock(self) -> List[str]:
+        """Put back any food that was eaten (someone brought more)."""
+        made = []
+        for spec in self.place.things:
+            if spec.food > 0 and spec.id not in self.things:
+                self.things[spec.id] = Thing.from_spec(spec, self._support_z(spec.on))
+                made.append(spec.id)
+        return made
+
+    def mark(self, name: str, text: str = "red spot", place: str = "forehead", visible: bool = True) -> Mark:
+        """Put a mark on someone's skin (no event: a sleeper does not notice)."""
+        mark = Mark(text, place, visible)
+        self.agent(name).marks.append(mark)
+        return mark
+
+    def clear_marks(self, name: str) -> None:
+        self.agent(name).marks.clear()
+
+    def cover_mirror(self, covered: bool = True, mirror: str = "mirror") -> None:
+        self.mirrors[mirror].covered = covered
+
+    def move_thing(self, thing_id: str, to: str, at: Optional[Tuple[float, float]] = None) -> None:
+        """Move a thing directly (scenario set-up; no one sees it happen unless looking)."""
+        thing = self.things[thing_id]
+        if thing.held_by:
+            self.agents[thing.held_by].holding = None
+        if to in self.furniture:
+            furn = self.furniture[to]
+            self.put_on(thing, furn, at or furn.center)
+        elif to in self.things:
+            self.put_in(thing, self.things[to])
+        else:
+            x, y = at if at is not None else (thing.x, thing.y)
+            self._place_on_floor(thing, x, y)
+
+    def place_agent(self, name: str, x: float, y: float, heading: Optional[float] = None) -> None:
+        agent = self.agent(name)
+        agent.seat, agent._seat_z, agent.posture = None, 0.0, "standing"
+        agent.x, agent.y = self.free_spot(x, y, agent.id)
+        if heading is not None:
+            agent.heading = wrap(heading)
+
+    def lay_in_bed(self, name: str, asleep: bool = True, bed: str = "bed") -> None:
+        agent = self.agent(name)
+        furn = self.furniture[bed]
+        self._seat_on(agent, furn, furn.bed, "lying")
+        agent.asleep = asleep
+
+    def ask(self, person: str, question: str, asker: Optional[str] = None) -> str:
+        """What a person would answer, from their beliefs (no sound is made)."""
+        return self.person(person).answer(question, self.agent(asker) if asker else None)
+
+    # ------------------------------------------------------------------ senses --
+    def light_at(self, x: float, y: float, z: float = 1.0) -> float:
+        zone_name = self.place.zone_at(x, y)
+        zone = self.place.zone(zone_name)
+        sun = self.sun()
+        if zone is None:
+            level = 0.06 + 0.94 * sun
+        elif zone.indoor:
+            level = zone.daylight * sun
+        else:
+            level = 0.06 + 0.94 * sun
+        for thing in self.things.values():
+            if thing.light > 0 and thing.lit:
+                tx, ty, tz = self.thing_position(thing)
+                distance = math.hypot(tx - x, ty - y)
+                if self.place.zone_at(tx, ty) == zone_name or distance < 1.5:
+                    level += thing.light * max(0.0, 1.0 - distance / 5.0)
+        for furn in self.furniture.values():
+            if furn.fire and furn.lit:
+                cx, cy = furn.center
+                distance = math.hypot(cx - x, cy - y)
+                if self.place.zone_at(cx, cy) == zone_name or distance < 1.5:
+                    level += 0.6 * max(0.0, 1.0 - distance / 5.0)
+        return level
+
+    def _facing(self, heading: float, x: float, y: float, ex: float, ey: float) -> float:
+        """How a body at (x, y) facing ``heading`` is turned from an eye: 0 = facing it."""
+        return wrap(heading - math.atan2(ey - y, ex - x))
+
+    def _targets(self, observer: Agent) -> List[dict]:
+        """Everything that could be seen: one dict per thing, with the points to aim at."""
+        targets = []
+        for thing in self.things.values():
+            if thing.on in self.things:
+                box = self.things[thing.on]
+                if not box.open:
+                    continue
+            x, y, z = self.thing_position(thing)
+            state: Dict[str, object] = {}
+            if thing.held_by:
+                state["held_by"] = thing.held_by
+            elif thing.on in self.things:
+                state["in"] = thing.on
+            elif thing.on:
+                state["on"] = thing.on
+            if thing.lid:
+                state["open"] = thing.open
+            if thing.light > 0:
+                state["lit"] = thing.lit
+            if thing.kind == "cup":
+                state["full"] = thing.full
+            targets.append(dict(id=thing.id, kind=thing.kind, obj=thing, points=[(x, y, z + thing.size / 2.0)],
+                                size=thing.size, color=thing.color, state=state, ignore=(-1, -1),
+                                glow=thing.light > 0 and thing.lit, agent=None))
+        for furn in self.furniture.values():
+            cx, cy = furn.center
+            boxes = (self._box_index[furn.id] + [-1, -1])[:2]
+            state = {"lit": furn.lit} if furn.fire else {}
+            targets.append(dict(id=furn.id, kind=furn.kind, obj=furn,
+                                points=[(cx, cy, furn.top * 0.9), (cx, cy, furn.top * 0.5)],
+                                size=furn.size, color=furn.color, state=state,
+                                ignore=tuple(boxes), glow=furn.fire and furn.lit, agent=None))
+        for door in self.doors.values():
+            mx, my = self._mid(door)
+            targets.append(dict(id=door.id, kind="door", obj=door, points=[(mx, my, 1.0)], size=2.1,
+                                color=door.color, state={"open": door.open}, ignore=(-1, -1), glow=False,
+                                agent=None, flat=door))
+        for window in self.windows.values():
+            mx, my = self._mid(window)
+            targets.append(dict(id=window.id, kind="window", obj=window, points=[(mx, my, 1.5)], size=2.0,
+                                color=(0.7, 0.85, 0.95), state={}, ignore=(-1, -1), glow=False, agent=None,
+                                flat=window))
+        for mirror in self.mirrors.values():
+            mx, my = self._mid(mirror)
+            targets.append(dict(id=mirror.id, kind="mirror", obj=mirror, points=[(mx, my, 0.5 * (mirror.z0 + mirror.z1))],
+                                size=mirror.z1 - mirror.z0, color=(0.8, 0.85, 0.9),
+                                state={"covered": mirror.covered}, ignore=(-1, -1), glow=False, agent=None,
+                                flat=mirror))
+        for other in self.agents.values():
+            if not other.present:
+                continue
+            targets.append(dict(id=other.id, kind="person", obj=other, points=other.points(),
+                                size=other.height, color=other.color, state=None, ignore=(-1, -1),
+                                glow=False, agent=other))
+        return targets
+
+    def _person_state(self, other: Agent, facing: float) -> Dict[str, object]:
+        state: Dict[str, object] = {"posture": other.posture, "facing": _r(facing),
+                                    "moving": _r(other.speed)}
+        if other.holding:
+            state["holding"] = self.things[other.holding].kind if other.holding in self.things else other.holding
+        if other.gesture:
+            state["gesture"] = other.gesture
+            if other.gesture_target:
+                state["gesture_at"] = other.gesture_target
+        if other.speaking_until >= self.tick:
+            state["speaking"] = True
+        if other.asleep:
+            state["asleep"] = True
+        return state
+
+    def _marks_seen(self, other: Agent, facing: float, distance: float) -> List[str]:
+        if distance > MARK_SIGHT:
+            return []
+        front = abs(facing) < math.pi / 2.0
+        return [m.describe() for m in other.marks if m.visible and m.front == front]
+
+    def _alias(self, mirror_id: str, thing_id: str) -> str:
+        digest = hashlib.sha1(f"{self.seed}:{mirror_id}:{thing_id}".encode()).hexdigest()[:8]
+        return f"x{digest}"
+
+    def perceive(self, observer: Agent, fov: float = FIELD_OF_VIEW, vfov: Optional[float] = None,
+                 mirrors: bool = True) -> List[Seen]:
+        """What ``observer`` sees now: line of sight, field of view, light; and mirrors."""
+        if observer.asleep or not observer.present:
+            return []
+        vfov = fov if vfov is None else vfov
+        ex, ey, ez = observer.x, observer.y, observer.eye_z
+        yaw = observer.heading + observer.gaze_yaw
+        pitch = observer.gaze_pitch
+        half_h, half_v = fov / 2.0, vfov / 2.0
+        targets = self._targets(observer)
+        rays_s, rays_t, rays_ignore, owners = [], [], [], []
+        candidates = []                       # (target, point index, reflection info)
+
+        def in_view(px: float, py: float, pz: float):
+            dx, dy, dz = px - ex, py - ey, pz - ez
+            horizontal = math.hypot(dx, dy)
+            distance = math.sqrt(horizontal * horizontal + dz * dz)
+            if distance > MAX_SIGHT or distance < 1e-6:
+                return None
+            bearing = wrap(math.atan2(dy, dx) - yaw)
+            elevation = math.atan2(dz, horizontal) - pitch
+            if abs(bearing) > half_h or abs(elevation) > half_v:
+                return None
+            return bearing, elevation, distance
+
+        def push(start, end, ignore) -> int:
+            rays_s.append(start)
+            rays_t.append(end)
+            rays_ignore.append(ignore)
+            return len(rays_s) - 1
+
+        for target in targets:
+            if target["agent"] is observer:
+                continue
+            flat = target.get("flat")
+            for point in target["points"]:
+                px, py, pz = point
+                if flat is not None:          # pull a flat thing's point towards the eye
+                    d = math.hypot(ex - px, ey - py) or 1.0
+                    px, py = px + 0.05 * (ex - px) / d, py + 0.05 * (ey - py) / d
+                geometry = in_view(px, py, pz)
+                if geometry is None:
+                    continue
+                ray = push((ex, ey, ez), (px, py, pz), target["ignore"])
+                candidates.append((target, geometry, [ray], None))
+                if len(target["points"]) == 1:
+                    break
+        if mirrors:
+            for mirror in self.mirrors.values():
+                if mirror.covered:
+                    continue
+                nx, ny = mirror.front
+                (ax, ay), (bx, by) = mirror.a, mirror.b
+                eye_side = (ex - ax) * nx + (ey - ay) * ny
+                if eye_side <= 0.02:
+                    continue
+                length2 = (bx - ax) ** 2 + (by - ay) ** 2
+                for target in targets:
+                    if target["obj"] is mirror:
+                        continue
+                    for point in target["points"]:
+                        px, py, pz = point
+                        side_t = (px - ax) * nx + (py - ay) * ny
+                        if side_t <= 0.01:
+                            continue
+                        vx, vy = px - 2.0 * side_t * nx, py - 2.0 * side_t * ny
+                        s = eye_side / (eye_side + side_t)
+                        hx, hy, hz = ex + s * (vx - ex), ey + s * (vy - ey), ez + s * (pz - ez)
+                        u = ((hx - ax) * (bx - ax) + (hy - ay) * (by - ay)) / length2
+                        if not (0.0 <= u <= 1.0 and mirror.z0 <= hz <= mirror.z1):
+                            continue
+                        geometry = in_view(vx, vy, pz)
+                        if geometry is None:
+                            continue
+                        hx2, hy2 = hx + 0.01 * nx, hy + 0.01 * ny
+                        r1 = push((ex, ey, ez), (hx2, hy2, hz), (-1, -1))
+                        r2 = push((hx2, hy2, hz), (px, py, pz), target["ignore"])
+                        candidates.append((target, geometry, [r1, r2], mirror))
+                        if len(target["points"]) == 1:
+                            break
+        if not rays_s:
+            return []
+        blocked = self.occluders.blocked(np.array(rays_s), np.array(rays_t), np.array(rays_ignore))
+        seen: Dict[Tuple[str, bool], Seen] = {}
+        for target, geometry, rays, mirror in candidates:
+            if any(blocked[r] for r in rays):
+                continue
+            px, py, pz = rays_t[rays[-1]]
+            if not target["glow"] and self.light_at(px, py, pz) < MIN_LIGHT:
+                continue
+            bearing, elevation, distance = geometry
+            reflection = mirror is not None
+            key = (target["id"], reflection)
+            if key in seen:
+                continue
+            seen_id = target["id"]
+            name = ""
+            marks: List[str] = []
+            state = target["state"]
+            other = target["agent"]
+            if other is not None:
+                if reflection:
+                    (ax, ay), (bx, by) = mirror.a, mirror.b
+                    nx, ny = mirror.front
+                    side_t = (other.x - ax) * nx + (other.y - ay) * ny
+                    vx, vy = other.x - 2 * side_t * nx, other.y - 2 * side_t * ny
+                    heading = reflect_heading(other.heading, ax, ay, bx, by)
+                    facing = self._facing(heading, vx, vy, ex, ey)
+                else:
+                    facing = self._facing(other.heading, other.x, other.y, ex, ey)
+                state = self._person_state(other, facing)
+                marks = self._marks_seen(other, facing, distance)
+                if other.id in observer.known and (self.reveal_reflections or not reflection):
+                    name = other.name
+            else:
+                state = dict(state)
+                obj = target["obj"]
+                if target["kind"] == "box" or getattr(obj, "label", ""):
+                    if distance <= LABEL_SIGHT and obj.label:
+                        state["label"] = obj.label
+                if getattr(obj, "title", "") and distance <= TITLE_SIGHT:
+                    state["title"] = obj.title
+            if reflection and not self.reveal_reflections:
+                seen_id = self._alias(mirror.id, target["id"])
+                for key_name in ("held_by", "in", "on", "gesture_at"):
+                    if key_name in state and isinstance(state[key_name], str):
+                        state[key_name] = self._alias(mirror.id, state[key_name])
+            seen[key] = Seen(seen_id, target["kind"], name, _r(bearing), _r(elevation), _r(distance),
+                             _r(target["size"]), tuple(target["color"]), state,
+                             reflection and self.reveal_reflections, marks)
+        return sorted(seen.values(), key=lambda s: (s.distance, s.id))
+
+    def observe(self, name: str) -> Observation:
+        agent = self.agent(name)
+        seen = self.perceive(agent) if agent.present else []
+        needs = agent.needs or Needs(energy=1.0, rest=1.0, health=1.0, warmth=0.5, pain=0.0)
+        touching = []
+        if agent.holding:
+            touching.append(agent.holding)
+        if agent.seat:
+            touching.append(agent.seat)
+        for contact in agent.contacts:
+            if contact not in touching:
+                touching.append(contact)
+        body = Body(
+            position=(_r(agent.x), _r(agent.y), _r(agent.base_z)), heading=_r(wrap(agent.heading)),
+            gaze=(_r(agent.gaze_yaw), _r(agent.gaze_pitch)), posture=agent.posture, speed=_r(agent.speed),
+            holding=agent.holding, touching=touching, energy=_r(needs.energy), rest=_r(needs.rest),
+            health=_r(needs.health), warmth=_r(needs.warmth), pain=_r(needs.pain), asleep=agent.asleep,
+            marks=list(agent.felt),
+        )
+        view, size = None, 0
+        if agent.view_size and agent.present:
+            view = self.render(agent, agent.view_size)
+            size = agent.view_size
+        obs = Observation(agent=agent.name, tick=self.tick, clock=_r(self.clock), day=self.day, seen=seen,
+                          heard=agent.heard, sounds=list(agent.sounds.values()), body=body,
+                          events=agent.events, view=view, view_size=size)
+        agent.heard, agent.sounds, agent.events, agent.felt = [], {}, [], []
+        return obs
+
+    def render(self, agent: Agent, size: int = 224) -> bytes:
+        """The first-person view from this body's eyes: size x size x 3 RGB bytes."""
+        if self._renderer is None:
+            from .eyes import Eyes
+            self._renderer = Eyes(self)
+        return self._renderer.render(agent, size).tobytes()
+
+    def set_view(self, name: str, size: int = 224) -> None:
+        """Give (size > 0) or take away (0) one body's rendered view."""
+        self.agent(name).view_size = size
+
+    # ---------------------------------------------------------------- god view --
+    def snapshot(self) -> Dict[str, object]:
+        """Everything, for the owner's page and for tests — never sent to a being."""
+        agents = []
+        for agent in self.agents.values():
+            entry = {
+                "id": agent.id, "name": agent.name, "kind": agent.kind, "present": agent.present,
+                "x": _r(agent.x), "y": _r(agent.y), "heading": _r(agent.heading),
+                "posture": agent.posture, "asleep": agent.asleep, "color": agent.color,
+                "holding": self.things[agent.holding].kind if agent.holding in self.things else None,
+                "zone": self.place.zone_at(agent.x, agent.y) if agent.present else "away",
+                "marks": [m.describe() for m in agent.marks], "gesture": agent.gesture,
+                "speaking": agent.speaking_until >= self.tick,
+            }
+            if agent.needs is not None:
+                n = agent.needs
+                entry["needs"] = {"energy": _r(n.energy), "rest": _r(n.rest), "health": _r(n.health),
+                                  "warmth": _r(n.warmth), "pain": _r(n.pain)}
+            if agent.controller is not None:
+                entry["doing"] = agent.controller.doing
+            agents.append(entry)
+        things = []
+        for thing in self.things.values():
+            if thing.on in self.things and not self.things[thing.on].open:
+                hidden = True
+            else:
+                hidden = False
+            x, y, z = self.thing_position(thing)
+            things.append({"id": thing.id, "kind": thing.kind, "x": _r(x), "y": _r(y), "z": _r(z),
+                           "on": thing.on, "held_by": thing.held_by, "open": thing.open, "lit": thing.lit,
+                           "hidden": hidden, "color": thing.color, "size": thing.size})
+        return {
+            "tick": self.tick, "clock": _r(self.clock), "day": self.day, "sun": _r(self.sun()),
+            "raining": self.raining(), "agents": agents, "things": things,
+            "doors": [{"id": d.id, "open": d.open, "locked": d.locked} for d in self.doors.values()],
+            "mirrors": [{"id": m.id, "covered": m.covered} for m in self.mirrors.values()],
+            "fire": any(f.lit for f in self.furniture.values() if f.fire),
+            "speech": [{"tick": t, "speaker": s, "text": x} for t, s, x in list(self.transcript)[-30:]],
+        }
+
+
+def _introduces(text: str, name: str) -> bool:
+    """Whether a line says the speaker's own name as an introduction."""
+    lowered = " " + text.lower().replace(",", " ").replace(".", " ").replace("!", " ") + " "
+    who = name.lower()
+    return any(f" {lead} {who} " in lowered for lead in ("i'm", "i am", "name is", "call me", "it's", "this is"))

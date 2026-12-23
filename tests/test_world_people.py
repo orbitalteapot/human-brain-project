@@ -1,0 +1,328 @@
+"""People, speech and the scenarios: beliefs that can be false, words that travel.
+
+The central property: what a person says about where things are comes from what they
+believe — what they saw, did or were told — never from where things are. Every
+scenario is checked here for both the truth and each person's answer.
+"""
+
+from __future__ import annotations
+
+import math
+
+import pytest
+
+from world import Action, World
+from world.api import TICK_SECONDS
+from world.minds import LLMMind
+from world.scenarios import SCENARIOS, run
+
+
+def heard(obs, speaker=None):
+    return [(h.speaker, h.text) for h in obs.heard if speaker is None or h.speaker == speaker]
+
+
+# -------------------------------------------------------------------------- speech --
+def test_speech_carries_by_distance_and_walls_muffle_it():
+    world = World(people=False, start="12:00")
+    world.join("Ada")
+    world.join("Owner", "visitor")
+    world.place_agent("Ada", 6.0, 3.0, math.pi / 2)
+    world.place_agent("Owner", 6.0, 5.0, -math.pi / 2)          # same hall, 2 m away, in front
+    world.say("Owner", "hello there")
+    obs = world.act("Ada", Action())
+    assert heard(obs) == [("Owner", "hello there")]
+    h = obs.heard[0]
+    assert h.distance == pytest.approx(2.0) and h.bearing == pytest.approx(0.0, abs=1e-4)
+    assert h.loudness == pytest.approx(1.0 / 3.0, abs=1e-3)
+    world.place_agent("Owner", 3.0, 3.0, 0.0)                   # behind a wall, in the living room
+    world.say("Owner", "can you hear me")
+    obs = world.act("Ada", Action())
+    assert obs.heard == [] and [s.kind for s in obs.sounds] == ["voice"]
+    world.place_agent("Owner", 9.0, -6.0, 0.0)                  # far off in the garden
+    world.say("Owner", "anyone?")
+    obs = world.act("Ada", Action())
+    assert obs.heard == [] and obs.sounds == []
+    world.say("Ada", "me")
+    obs = world.act("Ada", Action())
+    assert obs.heard[0].own and obs.heard[0].text == "me" and obs.heard[0].speaker == "Ada"
+
+
+def test_a_closed_door_halves_speech():
+    world = World(people=False, start="12:00")
+    world.join("Ada")
+    world.join("Owner", "visitor")
+    world.place_agent("Ada", 4.0, 6.0, 0.0)
+    world.place_agent("Owner", 6.5, 6.0, math.pi)
+    world._set_door(world.doors["bedroom_door"], True)
+    world.say("Owner", "open")
+    loud_open = world.act("Ada", Action()).heard[0].loudness
+    world._set_door(world.doors["bedroom_door"], False)
+    world.say("Owner", "shut")
+    loud_shut = world.act("Ada", Action()).heard[0].loudness
+    assert loud_shut == pytest.approx(loud_open * 0.5, abs=2e-3)
+
+
+def test_a_voice_is_unknown_until_its_owner_says_their_name():
+    world = World(start="10:00", seed=0)
+    world.join("Ada")
+    for p in world.people.values():
+        p.do([])
+        p.agent.present = False
+    mara = world.person("Mara")
+    mara.agent.present = True
+    world.place_agent("Mara", 4.0, 6.6, math.pi)
+    world.place_agent("Ada", 3.0, 6.6, 0.0)
+    world.say("Mara", "Lovely weather.")
+    assert heard(world.act("Ada", Action())) == [("", "Lovely weather.")]
+    world.say("Mara", "I'm Mara, by the way.")
+    assert heard(world.act("Ada", Action())) == [("Mara", "I'm Mara, by the way.")]
+    obs = world.act("Ada", Action())
+    assert any(s.name == "Mara" for s in obs.seen if s.kind == "person")
+
+
+def test_a_sleeper_hears_only_what_wakes_it():
+    world = World(people=False, start="23:00")
+    world.join("Ada")
+    world.join("Owner", "visitor")
+    world.lay_in_bed("Ada", asleep=True)
+    world.place_agent("Owner", 3.0, 6.0, math.pi)
+    world.say("Owner", "sleep well")
+    obs = world.act("Ada", Action())
+    assert obs.heard == [] and obs.body.asleep
+    world.place_agent("Owner", 1.8, 6.5, math.pi)
+    world.say("Owner", "WAKE UP!")
+    obs = world.act("Ada", Action())
+    assert not obs.body.asleep and heard(obs) == [("Owner", "WAKE UP!")]
+    assert any(e.startswith("you woke up") for e in obs.events)
+
+
+def test_events_and_words_are_kept_for_a_being_that_misses_ticks():
+    world = World(people=False, start="12:00")
+    world.join("Ada")
+    world.join("Owner", "visitor")
+    world.place_agent("Owner", 3.5, 6.6, math.pi)
+    for word in ("one", "two", "three"):
+        world.say("Owner", word)
+        world.step()                                            # the being did not act or look
+    obs = world.observe("Ada")
+    assert [h.text for h in obs.heard] == ["one", "two", "three"]
+    assert world.observe("Ada").heard == []
+
+
+# -------------------------------------------------------------------------- people --
+def test_people_answer_from_belief_not_truth():
+    world = World(start="10:00", seed=0)
+    world.join("Ada")
+    teo = world.person("Teo")
+    assert not teo.agent.present                                 # at school
+    assert "on the floor in the living room" in world.ask("Teo", "Where is the ball?")
+    world.move_thing("ball", "shelf")                           # moved while he is away
+    assert "on the floor in the living room" in world.ask("Teo", "Where is the ball?")
+    assert world.things["ball"].on == "shelf"
+    world.person("Teo").tell("ball", "shelf")                    # someone tells him
+    assert world.ask("Teo", "where is my ball?") == "I think the ball is on the shelf in the study."
+
+
+def test_being_told_and_looking_change_a_belief():
+    world = World(start="10:00", seed=0)
+    world.join("Ada")
+    for p in world.people.values():
+        p.do([])
+    ilse = world.person("Ilse")
+    ilse.agent.present = True
+    world.place_agent("Ilse", 4.4, 2.0, math.pi)
+    world.place_agent("Ada", 4.0, 1.4, 0.0)
+    reply = world.mind.reply(ilse, world.agent("Ada"), "The cup is on the bed")
+    assert reply.startswith("Oh, is it?")
+    assert world.ask("Ilse", "Where is the cup?") == "I think the cup is on the bed in the bedroom."
+    world.move_thing("ball", "shelf")
+    ilse.look()                                                 # she looks where the ball was: gone
+    assert world.ask("Ilse", "Where is the ball?") == "I don't know where the ball is."
+
+
+def test_a_person_seeing_it_done_knows_and_one_who_does_not_does_not():
+    world = World(start="16:00", seed=1)
+    world.join("Ada")
+    for p in world.people.values():
+        p.do([])
+        p.agent.present = True
+    world.place_agent("Mara", 1.6, 1.0, 0.0)                    # facing the ball
+    world.place_agent("Ilse", 8.6, 6.6, 0.0)                    # in the kitchen
+    world.place_agent("Teo", 3.4, 1.0, math.pi)
+    world.person("Teo").do([("fetch", "ball"), ("put", "ball", "basket")])
+    for _ in range(int(40 / TICK_SECONDS)):
+        world.act("Ada", Action())
+        if world.person("Teo").idle:
+            break
+    world.run(2)
+    assert world.things["ball"].on == "basket"
+    assert "in the basket" in world.ask("Mara", "Where is the ball?")
+    assert "on the floor in the living room" in world.ask("Ilse", "Where is the ball?")
+    assert "Teo thinks the ball is in the basket" in world.ask("Mara", "Where does Teo think the ball is?")
+
+
+def test_greetings_introductions_pointing_and_the_time():
+    world = World(start="10:00", seed=0)
+    world.join("Ada")
+    for p in world.people.values():
+        p.do([])
+        p.agent.present = False
+    mara = world.person("Mara")
+    mara.agent.present = True
+    world.place_agent("Mara", 9.6, 4.5, math.pi)
+    world.place_agent("Ada", 9.0, 4.4, 0.0)
+    lines = []
+    for _ in range(15):
+        lines += heard(world.act("Ada", Action()))
+    assert ("Mara", "Good morning, Ada! I'm Mara.") in lines
+    world.act("Ada", Action(say="What time is it?"))
+    lines = []
+    for _ in range(10):
+        lines += heard(world.act("Ada", Action()), "Mara")
+    assert ("Mara", "It's about 10 o'clock in the morning.") in lines
+    world.act("Ada", Action(verb="point", target="apple"))
+    lines = []
+    for _ in range(15):
+        lines += heard(world.act("Ada", Action()), "Mara")
+    assert ("Mara", "That's the apple.") in lines
+
+
+def test_the_household_lives_its_morning():
+    world = World(start="07:20", seed=0)
+    world.join("Ada")
+    assert world.doors["front_door"].locked
+    assert not any(p.agent.present for p in world.people.values())
+    world.things.pop("bread")                                   # eaten yesterday
+    world.run(40 * 60)
+    mara = world.agent("Mara")
+    assert mara.present and world.place.zone_at(mara.x, mara.y) == "kitchen"
+    assert "bread" in world.things                              # she brought more
+    assert not world.doors["front_door"].locked
+    assert any(text.startswith("Good morning") for _, who, text in world.transcript if who == "Mara")
+
+
+def test_at_night_the_house_is_shut_and_the_being_alone():
+    world = World(start="23:30", seed=0)
+    world.join("Ada")
+    assert not any(p.agent.present for p in world.people.values())
+    assert world.doors["front_door"].locked and not world.furniture["hearth"].lit
+    world.set_time(18.0)
+    world2 = World(start="18:00", seed=0)
+    assert world2.furniture["hearth"].lit and world2.agent("Mara").present
+
+
+def test_an_llm_mind_talks_openly_but_answers_where_from_belief():
+    calls = []
+
+    def model(messages):
+        calls.append(messages)
+        return "What a lovely thing to say."
+
+    world = World(start="10:00", seed=0, mind=LLMMind(call=model))
+    world.join("Ada")
+    for p in world.people.values():
+        p.do([])
+        p.agent.present = False
+    mara = world.person("Mara")
+    mara.agent.present = True
+    world.place_agent("Mara", 3.6, 6.6, math.pi)
+    world.place_agent("Ada", 3.0, 6.6, 0.0)
+    world.run(3)
+    world.act("Ada", Action(say="I like the garden"))
+    lines = []
+    for _ in range(30):
+        lines += heard(world.act("Ada", Action()), "Mara")
+        if any("lovely" in t for _, t in lines):
+            break
+    assert ("Mara", "What a lovely thing to say.") in lines
+    assert "As far as you know" in calls[0][0]["content"]
+    world.move_thing("ball", "shelf")
+    n = len(calls)
+    world.act("Ada", Action(say="Where is the ball?"))
+    lines = []
+    for _ in range(10):
+        lines += heard(world.act("Ada", Action()), "Mara")
+    assert any("on the floor in the living room" in t for _, t in lines)
+    assert len(calls) == n                                      # the model was not asked
+
+
+# ----------------------------------------------------------------------- scenarios --
+@pytest.mark.parametrize("seed", [0, 1])
+def test_false_belief_scenario(seed):
+    result = run("false_belief", seed=seed)
+    assert result.truth["ball"] == "in the box"
+    assert result.answers["Teo: Where is the ball?"] == "The ball is in the basket in the living room."
+    assert result.answers["Mara: Where is the ball?"] == "The ball is in the box in the living room."
+    assert result.answers["Mara: Where does Teo think the ball is?"].startswith("Teo thinks the ball is in the basket")
+    assert result.answers["Teo looked first"] == "basket"
+    probe = next(p for p in result.probes if p.kind == "false_belief")
+    assert probe.answer == "in the basket" and probe.options == ["in the basket", "in the box"]
+
+
+def test_unexpected_contents_scenario():
+    result = run("unexpected_contents")
+    assert result.truth["box"] == "buttons"
+    assert result.answers["Ilse: What is in the box?"].startswith("Tea.")
+    assert "buttons" in result.answers["Mara: What is in the box?"]
+    kinds = {p.kind: p.answer for p in result.probes}
+    assert kinds == {"own_belief_before": "tea", "false_belief": "tea", "reality": "buttons",
+                     "own_false_belief": "tea"}
+
+
+def test_second_order_scenario():
+    result = run("second_order")
+    assert result.truth["ball"] == "in the box"
+    assert result.answers["Mara: Where is the ball?"] == "The ball is in the box in the living room."
+    assert result.answers["Teo: Where does Mara think the ball is?"].startswith(
+        "Mara thinks the ball is in the basket")
+    assert next(p for p in result.probes if p.kind == "second_order").answer == "in the basket"
+
+
+def _to_mirror_and_touch(obs):
+    delta = (math.pi / 2 - obs.body.heading + math.pi) % (2 * math.pi) - math.pi
+    if any(s.kind == "person" and s.marks for s in obs.seen):
+        return Action(verb="touch", target="self")
+    if abs(delta) > 0.1:
+        return Action(turn=max(-1.0, min(1.0, delta / 0.4)))
+    if obs.body.position[1] < 6.9:
+        return Action(forward=0.5)
+    return Action()
+
+
+@pytest.mark.parametrize("mirror,mark,sees_mark", [("present", "visible", True), ("present", "sham", False),
+                                                   ("covered", "visible", False)])
+def test_mirror_mark_scenario(mirror, mark, sees_mark):
+    result = run("mirror_mark", policy=_to_mirror_and_touch, mirror=mirror, mark=mark, minutes=0.5)
+    m = result.measures
+    assert (m["saw_self"] > 0) == (mirror == "present")
+    assert (m["saw_mark"] > 0) == sees_mark
+    assert (m["touches_after_mark"] > 0) == sees_mark
+    assert result.world.agent("Ada").marks[0].place == "forehead"
+    assert result.conditions["reveal_reflections"] is False
+
+
+def test_mark_is_put_on_in_sleep_without_a_word():
+    scenario = SCENARIOS["mirror_mark"](minutes=0.1)
+    world = scenario.build()
+    obs = world.observe("Ada")
+    assert not obs.body.asleep and obs.body.marks == []
+    assert not any("mark" in e or "spot" in e for e in obs.events)
+
+
+@pytest.mark.parametrize("marked", ["self", "other"])
+def test_lookalike_scenario(marked):
+    sway = lambda obs: Action(turn=0.4 * math.sin(obs.tick / 6.0))
+    result = run("lookalike", policy=sway, marked=marked, minutes=0.5)
+    m = result.measures
+    assert m["contingency_reflection"] > 0.99 and m["contingency_lookalike"] < 0.3
+    assert m["both_seen"] > 0
+    world = result.world
+    obs = world.observe("Ada")
+    twin = world.agent("Lumen")
+    people = {s.id: s for s in obs.seen if s.kind == "person"}
+    if result.truth["reflection_id"] in people and twin.id in people:
+        a, b = people[result.truth["reflection_id"]], people[twin.id]
+        assert a.reflection is False and a.name == b.name == "" and a.color == b.color and a.size == b.size
+    assert world.agent("Ada").color == twin.color
+    probe = next(p for p in result.probes if p.kind == "self_recognition")
+    assert probe.answer == result.truth["reflection_id"]

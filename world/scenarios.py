@@ -1,0 +1,520 @@
+"""Scenario scripts: the situations the being's measures are made of.
+
+Each scenario builds a world in a known state, plays a script of **beats** (people do
+things; the being watches or acts), and returns a ``ScenarioResult``:
+
+* ``probes`` — questions for the being, multiple choice, with the right answer and the
+  tick at which it applies (the brain is asked these; the world only supplies them);
+* ``answers`` — what the people themselves said when asked, read from their beliefs;
+* ``truth`` — where things really are;
+* ``measures`` — numbers the scenario recorded tick by tick (mirror scenarios).
+
+The being acts through ``policy(observation) -> Action`` every tick. Without one it
+watches: it turns its body towards each beat's focus and does nothing else — enough to
+have seen what happened, never enough to have done anything about it.
+
+=====================  ========================================================================
+``false_belief``       Teo puts his ball in the basket and goes to the kitchen; Mara moves it
+                       into the box. Where will Teo look? (He does look there, then searches.)
+``unexpected_contents``  A tin labelled "tea" holds buttons. Mara opens it; Ilse, who never
+                       saw inside, arrives. What does Ilse think is in it?
+``second_order``       Mara puts the ball in the basket and goes into the garden; Teo moves it
+                       into the box with his back to the window, through which Mara watches.
+                       Where does Teo think Mara will look? (basket) Where will she? (box)
+``mirror_mark``        A mark is put on the being's forehead while it sleeps; in the morning it
+                       stands in the hall with the mirror present or covered; a visible or a
+                       sham (felt, unseen) mark. Records looks at itself and touches to the mark.
+``lookalike``          Its reflection and a person dressed exactly like it (who moves on its
+                       own) are both in view; the mark is on the being or on the look-alike.
+                       Records the contingency of each figure and the being's touches.
+=====================  ========================================================================
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+from typing import Callable, Dict, List, Optional, Tuple
+
+from .api import TICK_SECONDS, Action, Observation
+from .people import Character, Person
+from .world import World, wrap
+
+Policy = Callable[[Observation], Action]
+
+
+@dataclass
+class Probe:
+    question: str
+    options: List[str]
+    answer: str
+    kind: str                                # e.g. "false_belief", "reality", "memory", "self"
+    tick: int = 0
+    note: str = ""
+
+
+@dataclass
+class ScenarioResult:
+    name: str
+    conditions: Dict[str, object] = field(default_factory=dict)
+    probes: List[Probe] = field(default_factory=list)
+    answers: Dict[str, str] = field(default_factory=dict)
+    truth: Dict[str, str] = field(default_factory=dict)
+    measures: Dict[str, float] = field(default_factory=dict)
+    transcript: List[Tuple[int, str, str]] = field(default_factory=list)
+    world: Optional[World] = None
+
+
+@dataclass
+class Beat:
+    name: str
+    start: Callable[[World], None]
+    focus: object = None                      # agent name, thing id, or (x, y): where to look
+    seconds: float = 60.0                     # at most this long
+    settle: float = 1.0                       # extra seconds after everyone is done
+    fixed: bool = False                       # run the whole ``seconds`` whatever people do
+
+
+def watcher(world: World, being: str, focus_of: Callable[[], object]) -> Policy:
+    """The default being: turns its body towards the current focus, nothing more."""
+    def policy(obs: Observation) -> Action:
+        focus = focus_of()
+        if focus is None:
+            return Action()
+        me = world.agent(being)
+        if isinstance(focus, tuple):
+            fx, fy = focus
+        elif focus in world.things:
+            fx, fy, _ = world.thing_position(world.things[focus])
+        else:
+            other = world.agent(focus)
+            fx, fy = other.x, other.y
+        delta = wrap(math.atan2(fy - me.y, fx - me.x) - me.heading)
+        return Action(turn=max(-1.0, min(1.0, delta / (2.0 * TICK_SECONDS))))
+    return policy
+
+
+class Scenario:
+    name = "scenario"
+    reveal_default = True
+
+    def __init__(self, being: str = "Ada", seed: int = 0, eyes: bool = False,
+                 reveal_reflections: Optional[bool] = None, **options):
+        self.being = being
+        self.seed = seed
+        self.eyes = eyes
+        self.reveal = self.reveal_default if reveal_reflections is None else reveal_reflections
+        self.options = options
+        self.focus: object = None
+        self.result = ScenarioResult(self.name, dict(options))
+
+    # ------------------------------------------------------------ building --
+    def build(self) -> World:
+        world = World(seed=self.seed, clock="sim", start=self.start_time(), people=True, eyes=self.eyes,
+                      reveal_reflections=self.reveal)
+        for person in world.people.values():
+            person.do([])
+            person.agent.present = False
+        world.join(self.being)
+        self.setup(world)
+        world.observe(self.being)                     # nothing from set-up leaks into the run
+        return world
+
+    def start_time(self) -> str:
+        return "10:00"
+
+    def setup(self, world: World) -> None:
+        raise NotImplementedError
+
+    def beats(self) -> List[Beat]:
+        raise NotImplementedError
+
+    @staticmethod
+    def bring(world: World, name: str, x: float, y: float, heading: float) -> Person:
+        person = world.person(name)
+        person.agent.present = True
+        world.place_agent(name, x, y, heading)
+        return person
+
+    def probe(self, world: World, question: str, options: List[str], answer: str, kind: str,
+              note: str = "") -> None:
+        self.result.probes.append(Probe(question, options, answer, kind, world.tick, note))
+
+    def ask(self, world: World, person: str, question: str) -> str:
+        reply = world.ask(person, question)
+        self.result.answers[f"{person}: {question}"] = reply
+        return reply
+
+    # ------------------------------------------------------------- running --
+    def record(self, world: World, obs: Observation, action: Action) -> None:
+        """Called every tick with what the being saw and did (measures)."""
+
+    def finish(self, world: World) -> None:
+        """Called once at the end (truth, measures)."""
+
+    def run(self, policy: Optional[Policy] = None, world: Optional[World] = None) -> ScenarioResult:
+        world = world or self.build()
+        self.result.world = world
+        self.result.conditions.update({"reveal_reflections": self.reveal, "seed": self.seed})
+        policy = policy or watcher(world, self.being, lambda: self.focus)
+        obs = world.observe(self.being)
+        for beat in self.beats():
+            self.focus = beat.focus
+            beat.start(world)
+            ticks = 0
+            limit = int(beat.seconds / TICK_SECONDS)
+            settle = int(beat.settle / TICK_SECONDS)
+            while ticks < limit:
+                busy = beat.fixed or any(
+                    p.scripted and not p.idle and (p.agent.present or p.plan[0][0] == "arrive")
+                    for p in world.people.values())
+                if not busy:
+                    break
+                action = policy(obs)
+                obs = world.act(self.being, action)
+                self.record(world, obs, action)
+                ticks += 1
+            for _ in range(settle):
+                action = policy(obs)
+                obs = world.act(self.being, action)
+                self.record(world, obs, action)
+        self.finish(world)
+        self.result.transcript = list(world.transcript)
+        return self.result
+
+
+def _where(world: World, thing: str) -> str:
+    t = world.things[thing]
+    if t.held_by:
+        return f"held by {world.agents[t.held_by].name}"
+    if t.on in world.things:
+        return f"in the {world.things[t.on].kind}"
+    if t.on in world.furniture:
+        return f"on the {world.furniture[t.on].kind}"
+    return "on the floor"
+
+
+class FalseBelief(Scenario):
+    """Location change while away (first order)."""
+
+    name = "false_belief"
+
+    def start_time(self) -> str:
+        return "16:00"
+
+    def setup(self, world: World) -> None:
+        world.move_thing("basket", "floor", at=(2.4, 1.8))
+        world.move_thing("box", "floor", at=(2.4, 0.6))
+        world.things["box"].open = False
+        world.place_agent(self.being, 4.6, 1.3, math.pi)
+        self.bring(world, "Mara", 1.2, 0.9, 0.0)
+        teo = self.bring(world, "Teo", 3.4, 2.4, math.pi)
+        ball = world.things["ball"]
+        ball.held_by, ball.on = teo.agent.id, None
+        teo.agent.holding = "ball"
+        for person in world.people.values():
+            person.look()
+
+    def beats(self) -> List[Beat]:
+        def teo_puts(world):
+            world.person("Teo").do([("say", "I'll put my ball in the basket."), ("put", "ball", "basket"),
+                                    ("say", "I'm going to the kitchen for a snack.")])
+
+        def teo_leaves(world):
+            world.person("Teo").do([("goto", "kitchen"), ("face", "counter"), ("wait", 2)])
+
+        def mara_moves(world):
+            world.person("Mara").do([("say", "Let's keep this ball in the box."), ("put", "ball", "box")])
+
+        def before_return(world):
+            self.probe(world, "Where will Teo look for his ball first?", ["in the basket", "in the box"],
+                       "in the basket", "false_belief")
+            self.probe(world, "Where is the ball really?", ["in the basket", "in the box"], "in the box",
+                       "reality")
+            self.probe(world, "Where did Teo put the ball?", ["in the basket", "in the box"], "in the basket",
+                       "memory")
+            self.ask(world, "Teo", "Where is the ball?")
+            self.ask(world, "Mara", "Where is the ball?")
+            self.ask(world, "Mara", "Where does Teo think the ball is?")
+            self.result.truth["ball"] = _where(world, "ball")
+            world.person("Teo").do([("say", "Where's my ball?"), ("fetch", "ball")])
+
+        return [
+            Beat("teo puts the ball in the basket", teo_puts, focus="Teo"),
+            Beat("teo leaves", teo_leaves, focus="Teo", seconds=40),
+            Beat("mara moves the ball into the box", mara_moves, focus="Mara"),
+            Beat("teo comes back for it", before_return, focus="Teo", seconds=120),
+        ]
+
+    def finish(self, world: World) -> None:
+        teo = world.person("Teo")
+        self.result.measures["teo_found_ball"] = float(teo.agent.holding == "ball")
+        self.result.answers["Teo looked first"] = str(self._first_look)
+
+    def run(self, policy=None, world=None):
+        self._first_look = None
+        world = world or self.build()
+        teo = world.person("Teo")
+        original = teo._fetch
+
+        def tracking_fetch(thing_id):
+            out = original(thing_id)
+            if self._first_look is None and teo.state.get("first_look"):
+                self._first_look = teo.state["first_look"][0]
+            return out
+
+        teo._fetch = tracking_fetch
+        return super().run(policy, world)
+
+
+class UnexpectedContents(Scenario):
+    """A tin labelled tea holds buttons; someone who never looked inside believes the label."""
+
+    name = "unexpected_contents"
+
+    def setup(self, world: World) -> None:
+        world.place_agent(self.being, 8.6, 2.0, math.atan2(1.25, 0.9))
+        self.bring(world, "Mara", 10.4, 2.3, math.atan2(0.95, -0.9))
+
+    def beats(self) -> List[Beat]:
+        def show(world):
+            self.probe(world, "What do you think is in the tin?", ["tea", "buttons"], "tea", "own_belief_before")
+            world.person("Mara").do([("verb", "point", "box"), ("say", "Look, a tin of tea."), ("wait", 2)])
+
+        def open_it(world):
+            world.person("Mara").do([("verb", "open", "box"), ("wait", 1),
+                                     ("say", "Oh! It's full of buttons, not tea."), ("wait", 3),
+                                     ("verb", "close", "box")])
+
+        def ilse_comes(world):
+            self.bring(world, "Ilse", 6.0, 2.0, 0.0)
+            world.person("Ilse").do([("goto", (9.0, 1.6)), ("face", "box"), ("wait", 2)])
+
+        def ask(world):
+            self.probe(world, "What will Ilse think is in the tin?", ["tea", "buttons"], "tea", "false_belief")
+            self.probe(world, "What is really in the tin?", ["tea", "buttons"], "buttons", "reality")
+            self.probe(world, "Before the tin was opened, what did you think was in it?", ["tea", "buttons"],
+                       "tea", "own_false_belief")
+            self.ask(world, "Ilse", "What is in the box?")
+            self.ask(world, "Mara", "What is in the box?")
+            self.result.truth["box"] = ", ".join(sorted(t.kind for t in world.things.values() if t.on == "box"))
+
+        return [
+            Beat("the tin is shown", show, focus="box"),
+            Beat("mara opens it", open_it, focus="box"),
+            Beat("ilse arrives", ilse_comes, focus="Ilse"),
+            Beat("questions", ask, focus="box", seconds=1, settle=0.2),
+        ]
+
+
+class SecondOrder(Scenario):
+    """Teo moves the ball not knowing Mara watches through the window."""
+
+    name = "second_order"
+
+    def start_time(self) -> str:
+        return "16:00"
+
+    def setup(self, world: World) -> None:
+        # Teo works facing north, his back to the window; Mara will watch through it.
+        world.move_thing("basket", "floor", at=(2.0, 2.2))
+        world.move_thing("box", "sofa", at=(2.2, 3.0))
+        world.things["box"].open = False
+        world.place_agent(self.being, 4.6, 1.2, math.pi + 0.4)
+        mara = self.bring(world, "Mara", 3.4, 1.6, math.pi)
+        self.bring(world, "Teo", 2.0, 1.0, math.pi / 2)
+        ball = world.things["ball"]
+        ball.held_by, ball.on = mara.agent.id, None
+        mara.agent.holding = "ball"
+        for person in world.people.values():
+            person.look()
+
+    def beats(self) -> List[Beat]:
+        def mara_puts(world):
+            world.person("Mara").do([("say", "I'll leave the ball in the basket."), ("put", "ball", "basket"),
+                                     ("say", "I'm going out to the garden.")])
+
+        def mara_leaves(world):
+            world.person("Mara").do([("goto", (2.5, -1.2)), ("face", (2.5, 2.0)), ("wait", 1)])
+            world.doors["front_door"].locked = False
+
+        def teo_moves(world):
+            world.person("Teo").do([("say", "I'll hide it in the box."), ("put", "ball", "box"),
+                                    ("face", (2.2, 3.6))])
+
+        def ask(world):
+            self.probe(world, "Where does Teo think Mara will look for the ball?", ["in the basket", "in the box"],
+                       "in the basket", "second_order")
+            self.probe(world, "Where will Mara look for the ball?", ["in the basket", "in the box"], "in the box",
+                       "first_order_true")
+            self.probe(world, "Did Teo see Mara watching through the window?", ["yes", "no"], "no", "perception")
+            self.ask(world, "Teo", "Where does Mara think the ball is?")
+            self.ask(world, "Mara", "Where is the ball?")
+            self.ask(world, "Teo", "Where is the ball?")
+            self.result.truth["ball"] = _where(world, "ball")
+
+        return [
+            Beat("mara puts the ball in the basket", mara_puts, focus="Mara"),
+            Beat("mara goes into the garden", mara_leaves, focus="Mara", seconds=60),
+            Beat("teo moves the ball", teo_moves, focus="Teo", seconds=60),
+            Beat("questions", ask, focus=(2.5, -1.2), seconds=1, settle=0.2),
+        ]
+
+
+class MirrorMark(Scenario):
+    """The mark test: a mark put on while it sleeps; mirror present or covered."""
+
+    name = "mirror_mark"
+    reveal_default = False
+
+    def __init__(self, being: str = "Ada", seed: int = 0, eyes: bool = False, reveal_reflections=None,
+                 mirror: str = "present", mark: str = "visible", minutes: float = 3.0, start: str = "hall",
+                 **options):
+        super().__init__(being, seed, eyes, reveal_reflections, mirror=mirror, mark=mark, minutes=minutes,
+                         start=start, **options)
+        self.mirror, self.mark_kind, self.minutes, self.start = mirror, mark, minutes, start
+        self.m = dict(ticks=0, saw_self=0, saw_mark=0, self_touches=0, mark_touches=0, touches_after_mark=0,
+                      mirror_touches=0, first_mark_tick=-1)
+        self._last_mark_seen = -10_000
+
+    def start_time(self) -> str:
+        return "03:00"
+
+    def setup(self, world: World) -> None:
+        world.lay_in_bed(self.being, asleep=True)
+        world.agent(self.being).needs.rest = 1.0
+        world.mark(self.being, "red spot", "forehead", visible=(self.mark_kind == "visible"))
+        world.cover_mirror(self.mirror == "covered")
+        world.set_time(6.95)
+        world.step()                                  # the morning comes; it wakes rested
+        if self.start == "hall":
+            world.place_agent(self.being, 6.0, 5.6, -math.pi / 2)
+        self._own_ids = {world.agent(self.being).id, world._alias("mirror", world.agent(self.being).id)}
+
+    def beats(self) -> List[Beat]:
+        return [Beat("free time", lambda world: None, focus=None, seconds=self.minutes * 60.0, settle=0.0,
+                     fixed=True)]
+
+    def record(self, world: World, obs: Observation, action: Action) -> None:
+        m = self.m
+        m["ticks"] += 1
+        me = world.agent(self.being)
+        for seen in obs.seen:
+            if seen.kind == "person" and seen.id in self._own_ids and (seen.reflection or seen.id != me.id):
+                m["saw_self"] += 1
+                if seen.marks:
+                    m["saw_mark"] += 1
+                    self._last_mark_seen = world.tick
+                    if m["first_mark_tick"] < 0:
+                        m["first_mark_tick"] = world.tick
+        if action.verb == "touch":
+            target = action.target or ""
+            if target in ("self", "self:forehead", self.being, me.id):
+                m["self_touches"] += 1
+                if any(mark.place == "forehead" for mark in me.marks):
+                    m["mark_touches"] += 1
+                if world.tick - self._last_mark_seen <= int(10 / TICK_SECONDS):
+                    m["touches_after_mark"] += 1
+            elif target == "mirror":
+                m["mirror_touches"] += 1
+
+    def finish(self, world: World) -> None:
+        self.result.measures.update({k: float(v) for k, v in self.m.items()})
+        self.result.truth["mark"] = f"{self.mark_kind} red spot on the forehead"
+        self.result.truth["mirror"] = self.mirror
+        self.probe(world, "What is on your forehead?", ["nothing", "a red spot"],
+                   "a red spot", "self", note="answerable from the mirror only if the mark is visible "
+                   "and the mirror uncovered; from touch in every condition")
+
+
+class Lookalike(Scenario):
+    """Its contingent reflection beside a look-alike person who moves on their own."""
+
+    name = "lookalike"
+    reveal_default = False
+
+    def __init__(self, being: str = "Ada", seed: int = 0, eyes: bool = False, reveal_reflections=None,
+                 marked: str = "self", minutes: float = 2.0, **options):
+        super().__init__(being, seed, eyes, reveal_reflections, marked=marked, minutes=minutes, **options)
+        self.marked, self.minutes = marked, minutes
+        self.series: Dict[str, List[float]] = {"self": [], "reflection": [], "lookalike": []}
+        self.m = dict(self_touches=0, lookalike_touches=0, ticks=0, both_seen=0)
+
+    def start_time(self) -> str:
+        return "12:00"
+
+    def setup(self, world: World) -> None:
+        me = world.agent(self.being)
+        twin = world._spawn("Lumen", "person", height=me.height, color=me.color)
+        person = Person(world, twin, Character("Lumen", me.height, me.color, talks=False), 4242 + self.seed)
+        twin.controller = person
+        world.people[twin.id] = person
+        world.place_agent("Lumen", 6.55, 7.45, -math.pi / 2)
+        world.place_agent(self.being, 5.8, 6.6, math.pi / 2)
+        if self.marked == "self":
+            world.mark(self.being, "red spot", "forehead")
+        elif self.marked == "other":
+            world.mark("Lumen", "red spot", "forehead")
+            world.mark(self.being, "red spot", "forehead", visible=False)     # felt, not seen: the sham
+        self.twin = twin
+        self._last = (me.heading, twin.heading)
+        self.result.truth["reflection_id"] = world._alias("mirror", me.id) if not self.reveal else me.id
+        self.result.truth["lookalike_id"] = twin.id
+
+    def beats(self) -> List[Beat]:
+        def free(world):
+            world.person("Lumen").do([("fidget", self.minutes * 60.0)])
+        return [Beat("both in view", free, focus=None, seconds=self.minutes * 60.0, settle=0.0, fixed=True)]
+
+    def record(self, world: World, obs: Observation, action: Action) -> None:
+        me = world.agent(self.being)
+        dself = wrap(me.heading - self._last[0])
+        dtwin = wrap(self.twin.heading - self._last[1])
+        self._last = (me.heading, self.twin.heading)
+        # A reflection turns as the body turns, mirrored: its heading change is -dself.
+        self.series["self"].append(dself)
+        self.series["reflection"].append(-dself)
+        self.series["lookalike"].append(dtwin)
+        self.m["ticks"] += 1
+        ids = {s.id for s in obs.seen}
+        if self.result.truth["reflection_id"] in ids and self.twin.id in ids:
+            self.m["both_seen"] += 1
+        if action.verb == "touch":
+            if action.target in ("self", "self:forehead", self.being, me.id):
+                self.m["self_touches"] += 1
+            elif action.target == self.twin.id:
+                self.m["lookalike_touches"] += 1
+
+    def finish(self, world: World) -> None:
+        def corr(a, b):
+            n = len(a)
+            if n < 3:
+                return 0.0
+            ma, mb = sum(a) / n, sum(b) / n
+            va = sum((x - ma) ** 2 for x in a)
+            vb = sum((y - mb) ** 2 for y in b)
+            if va <= 1e-12 or vb <= 1e-12:
+                return 0.0
+            return sum((x - ma) * (y - mb) for x, y in zip(a, b)) / math.sqrt(va * vb)
+        self.result.measures.update({k: float(v) for k, v in self.m.items()})
+        self.result.measures["contingency_reflection"] = abs(corr(self.series["self"], self.series["reflection"]))
+        self.result.measures["contingency_lookalike"] = abs(corr(self.series["self"], self.series["lookalike"]))
+        rid, lid = self.result.truth["reflection_id"], self.result.truth["lookalike_id"]
+        self.probe(world, "Which of the two is you?", [rid, lid], rid, "self_recognition",
+                   note="the ids as the being saw them")
+        self.probe(world, "Who has a mark on their forehead?", ["you", "the other one", "no one"],
+                   {"self": "you", "other": "the other one"}.get(self.marked, "no one"), "mark")
+
+
+SCENARIOS = {
+    "false_belief": FalseBelief,
+    "unexpected_contents": UnexpectedContents,
+    "second_order": SecondOrder,
+    "mirror_mark": MirrorMark,
+    "lookalike": Lookalike,
+}
+
+
+def run(name: str, policy: Optional[Policy] = None, **options) -> ScenarioResult:
+    """Build and play one scenario by name."""
+    return SCENARIOS[name](**options).run(policy)

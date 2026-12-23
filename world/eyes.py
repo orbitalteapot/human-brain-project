@@ -1,0 +1,355 @@
+"""The being's eyes: a first-person RGB view, rendered on the CPU with numpy.
+
+A column raycaster over the same geometry the world simulates (walls with their height
+bands, closed doors, window glass, furniture boxes as solid blocks), with a floor and a
+ceiling (or sky) behind, and billboards for things and bodies on top, all through one
+depth buffer. Field of view: ``world.FIELD_OF_VIEW`` horizontally and vertically (a
+square image), looking along ``heading + gaze yaw``; gaze pitch shears the image
+up or down. Light is the world's light (sun through windows, the lamp, the fire), so a
+dark room is dark.
+
+**The mirror** is rendered by a second pass from the eye reflected in the mirror's
+plane, with each column's ray mirrored and starting where the real ray met the glass;
+that pass, and only that pass, draws the being's own body. What the being sees in the
+glass is therefore the same geometry the world's ``Seen(reflection=True)`` describes.
+"""
+
+from __future__ import annotations
+
+import math
+from typing import List, Optional, Tuple
+
+import numpy as np
+
+from .place import DOOR_HEIGHT, WALL_HEIGHT
+
+SKIN = (0.86, 0.7, 0.56)
+CEILING = (0.93, 0.92, 0.88)
+GLASS = 0.01                     # how far the mirror's glass stands off its wall
+
+
+class Eyes:
+    def __init__(self, world):
+        self.world = world
+        self._static_segments()
+
+    def _static_segments(self) -> None:
+        world = self.world
+        rows, colors, tags, kinds = [], [], [], []
+        for wall in world.place.walls:
+            for z0, z1 in wall.bands():
+                rows.append((wall.a[0], wall.a[1], wall.b[0], wall.b[1], z0, z1))
+                colors.append(wall.color)
+                tags.append(wall.id)
+                kinds.append(0)
+            if wall.kind == "window":           # the glass: faint, see-through (not drawn)
+                pass
+        for door in world.place.doors:
+            rows.append((door.a[0], door.a[1], door.b[0], door.b[1], 0.0, DOOR_HEIGHT))
+            colors.append(door.color)
+            tags.append(door.id)
+            kinds.append(1)
+            rows.append((door.a[0], door.a[1], door.b[0], door.b[1], DOOR_HEIGHT, WALL_HEIGHT))
+            colors.append((0.86, 0.82, 0.74))
+            tags.append("")
+            kinds.append(0)
+        for mirror in world.place.mirrors:
+            nx, ny = mirror.front
+            off = GLASS
+            rows.append((mirror.a[0] + off * nx, mirror.a[1] + off * ny, mirror.b[0] + off * nx,
+                         mirror.b[1] + off * ny, mirror.z0, mirror.z1))
+            colors.append((0.78, 0.8, 0.82))
+            tags.append(mirror.id)
+            kinds.append(2)
+        for furn in world.place.furniture:
+            for x0, y0, x1, y1, top in furn.boxes:
+                for a, b in (((x0, y0), (x1, y0)), ((x1, y0), (x1, y1)), ((x1, y1), (x0, y1)), ((x0, y1), (x0, y0))):
+                    rows.append((a[0], a[1], b[0], b[1], 0.0, top))
+                    colors.append(furn.color)
+                    tags.append(furn.id)
+                    kinds.append(3)
+        self.seg = np.array(rows, dtype=np.float64)
+        self.seg_color = np.array(colors, dtype=np.float64)
+        self.seg_tag = tags
+        self.seg_kind = np.array(kinds)
+        normals = np.stack([-(self.seg[:, 3] - self.seg[:, 1]), self.seg[:, 2] - self.seg[:, 0]], axis=1)
+        self.seg_normal = normals / np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-9)
+        zones = world.place.zones
+        self.zone_rect = np.array([z.rect for z in zones], dtype=np.float64)
+        self.zone_floor = np.array([z.floor for z in zones] + [(0.27, 0.42, 0.22)], dtype=np.float64)
+        self.zone_indoor = np.array([z.indoor for z in zones] + [False])
+        self.zone_daylight = np.array([z.daylight if z.indoor else 1.0 for z in zones] + [1.0])
+
+    # ---------------------------------------------------------------- light --
+    def _zone_index(self, x: np.ndarray, y: np.ndarray) -> np.ndarray:
+        index = np.full(x.shape, len(self.zone_rect), dtype=np.int64)
+        for k in range(len(self.zone_rect) - 1, -1, -1):
+            x0, y0, x1, y1 = self.zone_rect[k]
+            inside = (x >= x0) & (x <= x1) & (y >= y0) & (y <= y1)
+            index[inside] = k
+        return index
+
+    def _sources(self) -> List[Tuple[float, float, float, int]]:
+        world = self.world
+        out = []
+        for thing in world.things.values():
+            if thing.light > 0 and thing.lit:
+                x, y, _ = world.thing_position(thing)
+                out.append((x, y, thing.light, int(self._zone_index(np.array([x]), np.array([y]))[0])))
+        for furn in world.furniture.values():
+            if furn.fire and furn.lit:
+                x, y = furn.center
+                out.append((x, y, 0.6, int(self._zone_index(np.array([x]), np.array([y]))[0])))
+        return out
+
+    def _light(self, x: np.ndarray, y: np.ndarray, zone: Optional[np.ndarray] = None) -> np.ndarray:
+        sun = self.world.sun()
+        if zone is None:
+            zone = self._zone_index(x, y)
+        level = np.where(self.zone_indoor[zone], self.zone_daylight[zone] * sun, 0.06 + 0.94 * sun)
+        for sx, sy, power, szone in self._lights:
+            d = np.hypot(x - sx, y - sy)
+            near = (zone == szone) | (d < 1.5)
+            level = level + np.where(near, power * np.clip(1.0 - d / 5.0, 0.0, None), 0.0)
+        return level
+
+    @staticmethod
+    def _shade(level: np.ndarray) -> np.ndarray:
+        return np.clip(0.03 + 1.05 * level, 0.0, 1.15)
+
+    # --------------------------------------------------------------- render --
+    def render(self, agent, size: int = 224) -> np.ndarray:
+        from .world import FIELD_OF_VIEW
+
+        world = self.world
+        self._lights = self._sources()
+        f = (size / 2.0) / math.tan(FIELD_OF_VIEW / 2.0)
+        offsets = (size / 2.0 - (np.arange(size) + 0.5)) / f
+        theta = np.arctan(offsets)                       # left positive
+        yaw = agent.heading + agent.gaze_yaw
+        horizon = size / 2.0 + f * math.tan(agent.gaze_pitch)
+        image = np.zeros((size, size, 3), dtype=np.float64)
+        depth = np.full((size, size), np.inf)
+        ex, ey, ez = agent.x, agent.y, agent.eye_z
+        mirror_hit = self._pass(image, depth, (ex, ey, ez), yaw, 1.0, theta, f, horizon,
+                                np.zeros(size), np.ones(size, dtype=bool), skip=agent.id)
+        for mirror, mask, near in mirror_hit:
+            if mirror.covered:
+                continue
+            (ax, ay), (bx, by) = mirror.a, mirror.b
+            nx, ny = mirror.front
+            ax, ay = ax + GLASS * nx, ay + GLASS * ny          # the glass stands just off the wall
+            side = (ex - ax) * nx + (ey - ay) * ny
+            if side <= 0:
+                continue
+            vx, vy = ex - 2 * side * nx, ey - 2 * side * ny
+            line = math.atan2(by - ay, bx - ax)
+            vyaw = 2.0 * line - yaw
+            columns = mask.any(axis=0)
+            sub_image = np.zeros_like(image)
+            sub_depth = np.full_like(depth, np.inf)
+            self._pass(sub_image, sub_depth, (vx, vy, ez), vyaw, -1.0, theta, f, horizon, near, columns,
+                       skip=None, mirror_skip=mirror.id)
+            tint = np.array([0.92, 0.95, 1.0])
+            image[mask] = sub_image[mask] * tint
+        return (np.clip(image, 0.0, 1.0) * 255.0 + 0.5).astype(np.uint8)
+
+    def _pass(self, image, depth, eye, yaw, flip, theta, f, horizon, near, columns, skip=None,
+              mirror_skip=None):
+        """Draw the world from ``eye`` into ``image``/``depth`` for the given columns.
+
+        ``flip`` -1 draws a mirrored camera (the view in a mirror); ``near`` is, per
+        column, the distance along the ray before which nothing is drawn.
+        """
+        world = self.world
+        size = image.shape[0]
+        ex, ey, ez = eye
+        cos_t = np.cos(theta)
+        angles = yaw + flip * theta
+        dx, dy = np.cos(angles), np.sin(angles)
+        cols = np.nonzero(columns)[0]
+        if len(cols) == 0:
+            return []
+        rows = np.arange(size) + 0.5
+        # Floor, ceiling and sky.
+        below = rows > horizon
+        dist = np.full(size, np.inf)
+        dist[below] = f * ez / (rows[below] - horizon)
+        above = ~below
+        cdist = np.full(size, np.inf)
+        cdist[above] = f * max(WALL_HEIGHT - ez, 0.05) / (horizon - rows[above])
+        plane = np.where(below, dist, cdist)              # perpendicular depth per row
+        t = plane[:, None] / cos_t[None, cols]            # distance along each column's ray
+        px = ex + t * dx[None, cols]
+        py = ey + t * dy[None, cols]
+        zone = self._zone_index(px, py)
+        light = self._shade(self._light(px, py, zone))
+        floor = self.zone_floor[zone]
+        checker = ((np.floor(px * 2.0) + np.floor(py * 2.0)) % 2.0)[..., None] * 0.05
+        floor = floor * (0.95 + checker)
+        sun = world.sun()
+        sky_top = np.array([0.35, 0.55, 0.85]) * (0.08 + 0.92 * sun) + np.array([0.01, 0.01, 0.04])
+        indoor_ceiling = self.zone_indoor[zone]
+        color = np.where(below[:, None, None], floor * light[..., None],
+                         np.where(indoor_ceiling[..., None], np.array(CEILING) * light[..., None],
+                                  sky_top[None, None, :]))
+        far = np.where(np.isfinite(plane), plane, 1e6)[:, None] * np.ones((1, len(cols)))
+        valid = t > near[None, cols] if np.any(near) else np.ones_like(t, dtype=bool)
+        sky = (~below)[:, None] & ~indoor_ceiling
+        far = np.where(sky, 1e6, far)
+        sub = image[:, cols]
+        sub_depth = depth[:, cols]
+        paint = valid
+        sub[paint] = color[paint]
+        sub_depth[paint] = far[paint]
+        image[:, cols] = sub
+        depth[:, cols] = sub_depth
+        # Walls, doors, window frames, the mirror, furniture.
+        active = np.ones(len(self.seg), dtype=bool)
+        for k, tag in enumerate(self.seg_tag):
+            if self.seg_kind[k] == 1 and world.doors[tag].open:
+                active[k] = False
+            if mirror_skip is not None and tag == mirror_skip:
+                active[k] = False
+        seg = self.seg[active]
+        seg_color = self.seg_color[active]
+        seg_kind = self.seg_kind[active]
+        seg_normal = self.seg_normal[active]
+        seg_tags = [tag for tag, on in zip(self.seg_tag, active) if on]
+        rx, ry = dx[cols][:, None], dy[cols][:, None]
+        ax, ay = seg[:, 0][None, :], seg[:, 1][None, :]
+        sx, sy = (seg[:, 2] - seg[:, 0])[None, :], (seg[:, 3] - seg[:, 1])[None, :]
+        denom = rx * sy - ry * sx
+        safe = np.where(np.abs(denom) < 1e-12, np.inf, denom)
+        qpx, qpy = ax - ex, ay - ey
+        hit_t = (qpx * sy - qpy * sx) / safe
+        hit_u = (qpx * ry - qpy * rx) / safe
+        hit = (hit_t > 0.02) & (hit_u >= 0.0) & (hit_u <= 1.0) & (hit_t > near[cols][:, None])
+        mirrors = []
+        for k in np.nonzero(hit.any(axis=0))[0]:
+            ck = np.nonzero(hit[:, k])[0]
+            c = cols[ck]
+            tk = hit_t[ck, k]
+            perp = tk * cos_t[c]
+            z0, z1 = seg[k, 4], seg[k, 5]
+            top = horizon - f * (z1 - ez) / perp
+            bottom = horizon - f * (z0 - ez) / perp
+            mask = (rows[:, None] >= top[None, :]) & (rows[:, None] < bottom[None, :]) & (perp[None, :] < depth[:, c])
+            if not mask.any():
+                continue
+            hx, hy = ex + tk * dx[c], ey + tk * dy[c]
+            facing = 0.65 + 0.35 * np.abs(dx[c] * seg_normal[k, 0] + dy[c] * seg_normal[k, 1])
+            level = self._shade(self._light(hx - 0.05 * dx[c], hy - 0.05 * dy[c])) * facing
+            colr = seg_color[k][None, :] * level[:, None]
+            sub = image[:, c]
+            sub_depth = depth[:, c]
+            painted = np.where(mask[..., None], colr[None, :, :], sub)
+            image[:, c] = painted
+            depth[:, c] = np.where(mask, perp[None, :], sub_depth)
+            if seg_kind[k] == 2:
+                full = np.zeros((size, size), dtype=bool)
+                full[:, c] = mask
+                near_cols = np.zeros(size)
+                near_cols[c] = tk
+                mirrors.append((world.mirrors[seg_tags[k]], full, near_cols))
+        # Things and bodies, as billboards.
+        self._sprites(image, depth, eye, yaw, flip, f, horizon, near, columns, skip)
+        # A mirror painted earlier may since be covered by something nearer.
+        out = []
+        for mirror, full, near_cols in mirrors:
+            still = full & (depth <= np.where(np.isfinite(near_cols), near_cols * cos_t, np.inf)[None, :] + 1e-6)
+            out.append((mirror, still, near_cols))
+        return out
+
+    def _sprites(self, image, depth, eye, yaw, flip, f, horizon, near, columns, skip) -> None:
+        world = self.world
+        size = image.shape[0]
+        ex, ey, ez = eye
+        items = []
+        for thing in world.things.values():
+            if thing.on in world.things and not world.things[thing.on].open:
+                continue
+            x, y, z = world.thing_position(thing)
+            color = thing.color
+            if thing.light > 0 and thing.lit:
+                color = (1.0, 0.95, 0.6)
+            items.append((x, y, z, z + thing.size, thing.size, color, thing.light > 0 and thing.lit, None))
+        for furn in world.furniture.values():
+            if furn.fire and furn.lit:
+                cx, cy = furn.center
+                items.append((cx, cy, furn.top, furn.top + 0.45, 0.45, (1.0, 0.55, 0.15), True, None))
+        for agent in world.agents.values():
+            if not agent.present or agent.id == skip:
+                continue
+            items.append((agent.x, agent.y, agent._seat_z, agent.eye_z + 0.12, 0.46, agent.color, False, agent))
+        for x, y, z0, z1, width, color, glow, agent in items:
+            vx, vy = x - ex, y - ey
+            angle = math.atan2(vy, vx)
+            rel = (angle - yaw + math.pi) % (2 * math.pi) - math.pi
+            rel *= flip
+            if abs(rel) > 1.2:
+                continue
+            distance = math.hypot(vx, vy)
+            perp = distance * math.cos(rel)
+            if perp < 0.1:
+                continue
+            column = size / 2.0 - f * math.tan(rel)
+            half = 0.5 * f * width / perp
+            lying = agent is not None and agent.posture in ("lying", "fallen")
+            if lying:
+                half = 0.5 * f * 1.6 / perp
+                z1 = z0 + 0.35
+            c0, c1 = int(max(column - half, 0)), int(min(column + half, size))
+            r0 = int(max(horizon - f * (z1 - ez) / perp, 0))
+            r1 = int(min(horizon - f * (z0 - ez) / perp, size))
+            if c0 >= c1 or r0 >= r1:
+                continue
+            cs = np.arange(c0, c1)
+            ok = columns[cs]
+            if not ok.any():
+                continue
+            if np.any(near):
+                ok &= distance > near[cs]
+            rr = np.arange(r0, r1)
+            mask = (perp < depth[r0:r1, c0:c1]) & ok[None, :]
+            level = 1.0 if glow else float(self._shade(self._light(np.array([x]), np.array([y])))[0])
+            if agent is None:
+                cy = 0.5 * (r0 + r1)
+                cx = column
+                ry = max(0.5 * (r1 - r0), 0.5)
+                rx = max(half, 0.5)
+                shape = (((rr[:, None] + 0.5 - cy) / ry) ** 2 + ((cs[None, :] + 0.5 - cx) / rx) ** 2) <= 1.0
+                mask &= shape
+                patch = np.array(color) * level
+                image[r0:r1, c0:c1][mask] = patch
+                depth[r0:r1, c0:c1][mask] = perp
+                continue
+            # A body: clothes below, a head on top, marks on the face if it faces us.
+            head_z = agent.eye_z + 0.02
+            if lying:
+                body = mask
+                image[r0:r1, c0:c1][body] = np.array(color) * level
+                depth[r0:r1, c0:c1][body] = perp
+                continue
+            neck = horizon - f * (head_z - 0.14 - ez) / perp
+            body_mask = mask & (rr[:, None] >= neck)
+            body_mask &= np.abs(cs[None, :] + 0.5 - column) <= half
+            image[r0:r1, c0:c1][body_mask] = np.array(color) * level
+            depth[r0:r1, c0:c1][body_mask] = perp
+            head_r = 0.11 * f / perp
+            head_row = horizon - f * (head_z - ez) / perp
+            head = mask & ((((rr[:, None] + 0.5 - head_row) ** 2) + ((cs[None, :] + 0.5 - column) ** 2)) <= head_r ** 2)
+            image[r0:r1, c0:c1][head] = np.array(SKIN) * level
+            depth[r0:r1, c0:c1][head] = perp - 0.01
+            # The camera is real geometry even in the mirror pass (only the image is
+            # flipped), so the face shows when the body faces this camera.
+            facing = (agent.heading - math.atan2(ey - y, ex - x) + math.pi) % (2 * math.pi) - math.pi
+            if abs(facing) < math.pi / 2:
+                spot_r = max(0.035 * f / perp, 0.8)
+                for mark in agent.marks:
+                    if not mark.visible or not mark.front:
+                        continue
+                    mark_row = head_row - 0.06 * f / perp
+                    spot = mask & ((((rr[:, None] + 0.5 - mark_row) ** 2) + ((cs[None, :] + 0.5 - column) ** 2))
+                                   <= spot_r ** 2)
+                    image[r0:r1, c0:c1][spot] = np.array([0.85, 0.05, 0.08]) * level
