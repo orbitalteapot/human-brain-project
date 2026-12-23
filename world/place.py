@@ -91,6 +91,10 @@ class Furniture:
     drink: bool = False                       # a tap
     fire: bool = False                        # a hearth
     lit: bool = False
+    # API 2 (activities, world/activities.py):
+    seats: List[Tuple[float, float, float, float]] = field(default_factory=list)  # more places to sit
+    screen: Optional[Tuple[float, float]] = None   # a television: unit normal its picture faces
+    stove: bool = False                       # cooks what is put on it
 
     @property
     def top(self) -> float:
@@ -144,6 +148,7 @@ class ThingSpec:
     lit: bool = False
     title: str = ""
     home: str = ""                           # where a tidy person returns it
+    ingredient: float = 0.0                  # energy it gives once cooked (API 2: the stove)
 
 
 @dataclass
@@ -276,7 +281,14 @@ def default_place() -> Place:
                   approach=(2.6, 6.9)),
         Furniture("sofa", "sofa", [(1.2, 2.7, 3.2, 3.5, 0.45), (1.2, 3.5, 3.2, 3.85, 0.85)],
                   color=(0.62, 0.25, 0.22), surface=0.45, seat=(2.2, 3.1, 0.45, -1.5708),
-                  bed=(2.2, 3.1, 0.45, 3.1416), approach=(2.2, 2.2)),
+                  bed=(2.2, 3.1, 0.45, 3.1416), approach=(2.2, 2.2),
+                  seats=[(2.85, 3.1, 0.45, -1.5708), (1.55, 3.1, 0.45, -1.5708)]),
+        # API 2: the television (a low cabinet with the screen on it, facing the sofa's
+        # side of the room) and the kitchen stove.
+        Furniture("tv", "television", [(3.7, 0.05, 4.7, 0.45, 1.15)], color=(0.1, 0.1, 0.12),
+                  approach=(4.2, 0.95), screen=(0.0, 1.0)),
+        Furniture("stove", "stove", [(11.35, 5.0, 11.9, 6.0, 0.9)], color=(0.85, 0.85, 0.82),
+                  surface=0.9, approach=(10.9, 5.5), stove=True),
         Furniture("hearth", "fire", [(0.0, 1.5, 0.6, 2.5, 0.35)], color=(0.45, 0.42, 0.4),
                   approach=(1.1, 2.0), fire=True),
         Furniture("counter", "counter", [(8.0, 7.3, 10.4, 7.9, 0.9)], color=(0.8, 0.8, 0.78),
@@ -317,6 +329,13 @@ def default_place() -> Place:
         ThingSpec("buttons", "buttons", "box", (9.5, 3.25), 0.05, (0.85, 0.3, 0.6), home="box"),
         ThingSpec("basket", "basket", "floor", (4.3, 3.4), 0.4, (0.7, 0.55, 0.3), container=True,
                   home="floor"),
+        # API 2: a radio for the owner's music, a board game, ingredients for the stove.
+        ThingSpec("radio", "radio", "counter", (10.15, 7.55), 0.2, (0.55, 0.32, 0.2), home="counter"),
+        ThingSpec("board", "board", "desk", (10.25, 3.25), 0.3, (0.78, 0.62, 0.36), home="desk"),
+        ThingSpec("eggs", "eggs", "counter", (8.15, 7.45), 0.12, (0.95, 0.92, 0.82), home="counter",
+                  ingredient=0.25),
+        ThingSpec("potatoes", "potatoes", "counter", (8.2, 7.72), 0.15, (0.7, 0.55, 0.35), home="counter",
+                  ingredient=0.2),
     ]
 
     waypoints = {

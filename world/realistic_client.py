@@ -18,8 +18,19 @@ request is sent once more. ``timeout`` bounds every wait.
 The realistic world's extensions (ignored by the reference server, never sent to a being's
 own connection) are reached through a separate admin connection: ``hello``, ``scenario``,
 ``scenario_result``, ``ask``, ``advance``, ``snapshot``, ``set_time``, ``log``, ``say_as``,
-``mark``, ``cover_mirror``, ``place``. ``audio=True`` asks for the owner's voice as sound: PCM16
+``mark``, ``cover_mirror``, ``place``, and (API 2) ``control`` (the television's and the
+radio's remote) and ``catalogue``. ``audio=True`` asks for the owner's voice as sound: PCM16
 chunks heard by a body arrive in ``world.audio[name]`` as ``(meta, bytes)``.
+
+Admin calls need the world's admin token (``hello`` excepted). The realistic world makes
+one when it starts without ``--admin-token`` and writes it, readable only by the owner,
+to ``world/realistic/.admin-token`` on the world PC (``--admin-token-file`` elsewhere).
+``admin_token=None`` (the default) takes ``$WORLD_ADMIN_TOKEN``, else that file when this
+runs on the world PC; give it explicitly from anywhere else. A being never needs it.
+
+API 2: a being asks for film frames with ``media_size`` (default: its view size, else
+224); they arrive as ``Media.frame`` (one binary frame per ``Media`` with a
+``frame_size``, after the view; the message says how many in ``"frames"``).
 
 Protocol (JSON text frames; one binary frame with the view after an observation that has one)::
 
@@ -37,13 +48,27 @@ from __future__ import annotations
 
 import itertools
 import json
+import os
 import time
 from dataclasses import fields
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from .api import VERBS, Action, Body, Heard, Observation, Seen, Sound, WorldClient
+from .api import VERBS, Action, Body, Heard, Media, Observation, Seen, Sound, WorldClient
+from .client import attach_frames
 
 DEFAULT_PORT = 8800
+TOKEN_FILE = Path(__file__).resolve().parent / "realistic" / ".admin-token"
+
+
+def admin_token_from(path: Optional[os.PathLike] = None) -> str:
+    """The admin token: ``$WORLD_ADMIN_TOKEN``, else the world PC's token file ("" if neither)."""
+    if os.environ.get("WORLD_ADMIN_TOKEN"):
+        return os.environ["WORLD_ADMIN_TOKEN"].strip()
+    try:
+        return Path(path or TOKEN_FILE).read_text().strip()
+    except OSError:
+        return ""
 
 
 def normalize_url(url: str) -> str:
@@ -70,6 +95,7 @@ def observation_from(data: Dict[str, Any], view: Optional[bytes] = None) -> Obse
     data["heard"] = [_keep(Heard, h) for h in data.get("heard", [])]
     data["sounds"] = [_keep(Sound, s) for s in data.get("sounds", [])]
     data["body"] = _keep(Body, data.get("body", {}))
+    data["media"] = [_keep(Media, m) for m in data.get("media", [])]
     return Observation.from_dict(data, view=view)
 
 
@@ -80,7 +106,8 @@ class WorldError(RuntimeError):
 class RealisticWorld(WorldClient):
     def __init__(self, url: str = "ws://127.0.0.1:8800/ws", view_size: int = 0, timeout: float = 30.0,
                  reconnect: bool = True, retries: int = 5, backoff: float = 0.5, audio: bool = False,
-                 admin_token: str = ""):
+                 admin_token: Optional[str] = None, media_size: Optional[int] = None,
+                 admin_token_file: Optional[os.PathLike] = None):
         self.url = normalize_url(url)
         self.view_size = int(view_size)
         self.timeout = float(timeout)
@@ -88,7 +115,8 @@ class RealisticWorld(WorldClient):
         self.retries = int(retries)
         self.backoff = float(backoff)
         self.want_audio = audio
-        self.admin_token = admin_token
+        self.media_size = (self.view_size or 224) if media_size is None else int(media_size)
+        self.admin_token = admin_token_from(admin_token_file) if admin_token is None else admin_token
         self._sockets: Dict[str, Any] = {}
         self._kinds: Dict[str, str] = {}
         self._admin = None
@@ -135,10 +163,16 @@ class RealisticWorld(WorldClient):
                     if isinstance(view, str):
                         view = view.encode("latin-1")
                     view = bytes(view)
-                return observation_from(message["observation"], view=view)
+                obs = observation_from(message["observation"], view=view)
+                frames = []
+                for _ in range(int(message.get("frames") or 0)):
+                    raw = socket.recv(timeout=self.timeout)
+                    frames.append(raw.encode("latin-1") if isinstance(raw, str) else bytes(raw))
+                attach_frames(obs, frames)
+                return obs
 
     def _join_message(self, name: str, kind: str) -> str:
-        message = {"type": "join", "name": name, "kind": kind, "view": self.view_size}
+        message = {"type": "join", "name": name, "kind": kind, "view": self.view_size, "media": self.media_size}
         if self.want_audio:
             message["audio"] = True
         return json.dumps(message)
@@ -293,6 +327,16 @@ class RealisticWorld(WorldClient):
 
     def place(self, name: str, x: float, y: float, heading: Optional[float] = None) -> bool:
         return bool(self._call("place", name=name, x=x, y=y, heading=heading)["ok"])
+
+    def control(self, op: str, player: str = "tv", item: Optional[str] = None,
+                seconds: Optional[float] = None) -> Dict[str, Any]:
+        """The television's or the radio's remote (API 2): ``play`` [item], ``pause``,
+        ``resume``, ``toggle``, ``seek``, ``skip``, ``stop``, ``next``."""
+        reply = self._call("control", op=op, player=player, item=item, seconds=seconds)
+        return {k: v for k, v in reply.items() if k not in ("type", "id")}
+
+    def catalogue(self, kind: Optional[str] = None) -> List[Dict[str, Any]]:
+        return self._call("catalogue", of_kind=kind)["items"]
 
 
 def open_world(url: str, **options) -> RealisticWorld:

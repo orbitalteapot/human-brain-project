@@ -22,6 +22,7 @@ python -m world.server --port 8800
 #   --speed 4                     real-time pacing, four times faster
 #   --hide-reflections            reflections look like any other body
 #   --llm http://host:8000/v1/chat/completions   open talk for the people (optional)
+#   --library /mnt/nas/library    the owner's films, books and music (see Activities)
 ```
 
 A brain elsewhere connects with `world.client.RemoteWorld("ws://<host>:8800/ws",
@@ -45,8 +46,9 @@ and takes it back by joining with the same name.
 | bedroom | the bed (lie, sleep), a bedside table with the **lamp** (touch: on/off; it can be carried and lights where it goes) |
 | hall | the full-length **mirror** on its north wall, facing down the hall; the front door (locked at night) |
 | kitchen | counter with the **cup** and the **bread**, the sink (drink; put the cup in it to fill it), the table with the **apple** |
-| living room | the hearth (**fire**, lit in the evening: warm, and it burns), the sofa, the **basket**, the **ball** |
-| study | the desk with a tin, the **box**, labelled *tea* and full of **buttons**; the shelf with the **book** (*Notes on Clouds*) |
+| living room | the hearth (**fire**, lit in the evening: warm, and it burns), the sofa (seats three), the **television** (`tv`), the **basket**, the **ball** |
+| kitchen (API 2) | the **stove**, the **radio**, the **eggs** and **potatoes** on the counter |
+| study | the desk with a tin, the **box**, labelled *tea* and full of **buttons**, and the **board** (*Lantern Path*); the shelf with the **book** (*Notes on Clouds*) and the owner's books |
 | garden | a tree, a bench, a low fence (1.1 m: you see over it) with a gate to the road |
 
 Food eaten is brought back by Mara each morning. Day and night follow the sun; with
@@ -60,7 +62,7 @@ being alone with the house shut.
 | | Routine (± up to 6 min a day, from the seed) |
 |---|---|
 | **Mara** | 07:30 lets herself in and brings bread · 10:00 garden · 12:00 lunch · 14:00 reads on the sofa · 16:45 lights the fire · 19:00 kitchen · 20:45 puts the fire out, leaves, locks the door |
-| **Teo** | 15:30 home from school, fetches his ball from **wherever he believes it is** (and searches if it isn't there), plays in the garden · 17:15 drops it in the living room · 18:45 leaves |
+| **Teo** | 15:30 home from school, fetches his ball from **wherever he believes it is** (and searches if it isn't there), plays in the garden · 17:15 drops it in the living room, sits on the sofa and puts a film on (with a library) · 18:45 turns it off if nobody else is in the room, and leaves |
 | **Ilse** | 11:00 visits and tidies things back to where they belong (the ball to the basket) · 12:15 leaves · 16:30 to 18:15 in the kitchen |
 
 They walk the same physics as the being, open doors, carry and put things, greet the
@@ -126,6 +128,126 @@ being's own body is drawn.
 | one being + three people, no rendering | about 1,800 ticks/s (360× real time); a simulated day in about 4 minutes |
 | one being, empty house | about 3,800 ticks/s |
 | a 224×224 view | about 15–22 ms; with the mirror in view about 28 ms |
+
+## Activities (API 2)
+
+The owner's own films, books and music are part of the house, and so is doing things
+together: watching a film on the sofa, reading, music on the radio, playing ball,
+hide-and-find, a board game, cooking. `world/activities.py` implements them;
+`world/library.py` reads the library. Everything stays on the home network.
+
+### The owner's library
+
+A folder of the owner's files on the world PC, or a NAS share mounted there, in any
+layout — each file is classified by its suffix:
+
+| | Files | Words |
+|---|---|---|
+| films | `.mp4 .mkv .mov .avi .webm .m4v` | a subtitle file beside it (`Film.srt`, `Film.en.srt`, `Film.vtt`), else a `Film.transcript.jsonl` sidecar, else a text subtitle stream inside the file |
+| books | `.txt .md .epub` (`.pdf` with `pip install pypdf`) | cut into pages of ~1,600 characters at paragraph and sentence breaks |
+| music | `.mp3 .flac .ogg .opus .wav .m4a .aac` | titled from the tags (`Artist - Title`) |
+
+```bash
+# On the world PC (mount the NAS first if the library is there, e.g. /mnt/nas/library):
+python -m world.library list --root /mnt/nas/library        # what it found, and where each film's words come from
+python -m world.library pending --root /mnt/nas/library     # films with no words yet
+python transcribe.py /mnt/nas/library                         # on the Whisper host: writes Film.transcript.jsonl beside each
+python -m world.server --library /mnt/nas/library             # the reference world, with the library
+python -m world.library serve --root /mnt/nas/library --port 8810   # for the realistic world (docs/realistic-world.md)
+```
+
+Ids are stable (`film-…`, `book-…`, `music-…`, from the file's path in the library).
+Frames are decoded with PyAV and framed exactly as `brain/film/decode.decode_film`
+frames a film (short side scaled, the centre cropped, never squashed; pixel-identical,
+tested), played forward from wherever the film is. The library's HTTP routes (the
+catalogue, frames, dialogue, sound, pages, the files with byte ranges for the page's
+player; under `/library` on the world server) **refuse every client whose address is
+not private, loopback or link-local**, and nothing in the world makes an outbound
+request. Point the world PC at the folder with `--library`; nothing is copied.
+
+### What there is to do
+
+| | Verb | What happens |
+|---|---|---|
+| the television | `watch` `tv` | watches what is on; resumes what is paused; the TV idle, puts on the next film not yet played on it: "you put on *Title*" |
+| | `watch` `tv:<film id>` (or the id alone) | puts on that film — how a being alone chooses (the idle screen shows the library: one `Title [id]` per line) |
+| | `touch` `tv` | its button: play/pause, or on |
+| a book | `read` a book it holds, or one within reach (it takes it) | "you opened *Title* at page N of M" (its bookmark); pages turn by themselves at 220 words a minute (at least 8 s a page): "you turned the page: page 2 of 5"; `read` it again turns at once; "you finished *Title*" |
+| the radio | `listen` `radio` / `radio:<track id>`, or `touch` | on, track after track: "you turned on the radio: *Title*" |
+| the ball | `play` a person, holding it | "you threw the ball to Owner" (5 m/s, ≤ 10 m, not through walls); a visitor facing the thrower with a free hand catches it, a being if it faces the thrower and `play`-ed within 2 s (hands out: "you held out your hands"); else "the ball bounced past you". "you caught the ball: 3 catches in a row" |
+| | `play` the ball on the floor | "you kicked the ball" (rolls up to 1.6 m) |
+| hide-and-find | `play` `hide` (or `hide:<name>`), holding a thing | the nearest other being or visitor seeks: "you are hiding the ball from Ada" / "Owner is hiding the ball from you"; the thing put down is hidden: "Owner hid the ball: find it!"; seen or taken: "you found the ball!" |
+| Lantern Path | `play` `board` (a stone a tick) or `board:N` (1–3) | an original race game on the study desk: one token, 15 stones; each turn moves it 1–3; landing on a stream (5 or 10) sends it back two; exactly on the lantern (15) wins; a tick without a step ends the turn; 40 moves draw |
+| the stove | `cook` with food or ingredients on it | "you started cooking the eggs and the potatoes"; 30 s later one **meal** (energy `min(1, 0.1 + 1.4 × Σ)`, more than raw): "the meal is ready"; a lit stove burns a hand. Raw eggs and potatoes cannot be eaten; Mara restocks them |
+
+The sofa seats three (`Furniture.seats`): its main seat first, then the free place
+beside it, so the owner and the being sit and watch together. People put films on
+(Teo, 17:15) and turn off their own when they leave if no being or visitor is in the
+room, so films happen in its life when the owner is away. Every play, pause, seek,
+stop and choice is in `world.activities.history` and the verb log; game results in
+`world.activities.games`; the god view (`snapshot()["activities"]`) has the players,
+who reads what, the board, the hide-and-find score.
+
+### Media semantics
+
+`Observation.media` is what it takes in from an activity, **egocentric like the rest**:
+
+* **Screen.** A body awake that has the screen in `seen` (field of view, line of sight;
+  a television with something to show glows, so it is seen in the dark), within
+  **7 m**, on its front side (the picture faces north, `Furniture.screen`), takes in
+  `Media(source="screen", title, item, position, duration, text=<subtitle on screen
+  now>, playing, frame, frame_size, shared_with)`. With no film on but films in the
+  library: `item=""`, `text` the menu. Looking away, walking off, sleeping: nothing.
+  `frame` is the film's RGB frame at `position` (rounded to the tick), `frame_size`
+  square: the body's view size if it has eyes, else `World(media_frames=224)`, set per
+  body with `World.set_media(name, size)` (0: none). Over a socket it travels beside
+  the JSON (below).
+* **Its sound.** When a film passes the start of a line, the line is spoken from the
+  screen at loudness 1 (2 if it ends with "!") and heard like any voice (distance,
+  walls, doors; sleepers wake at 0.5): `Heard(speaker="film")`, or `Sound("voice")`
+  too quietly. While it plays, `Sound("film")` (0.3). Seeking skips the lines between.
+* **`shared_with`** (screen): the names (as the observer knows them, else "someone") of
+  others awake within **3 m** of it who are watching the same screen themselves (head
+  within 45° of it, in range, in front).
+* **Book.** While reading: `Media(source="book", title, item, position=page,
+  duration=pages, text=<the page>)` in every observation.
+* **Music.** While the radio plays and it is loud enough to make out where the body is
+  (loudness ≥ 0.12 at source loudness 1): `Media(source="music", title, item, position,
+  duration)`, `shared_with` everyone awake who hears it too; `Sound("music")` (0.4) for
+  all in earshot. Off, within reach and in view: its menu.
+* **Seen.** The television: `state` `lit` (something to show) and `playing`; the stove
+  `lit` while cooking; the radio `lit`/`playing`; the board `stones` (where the token is).
+
+**Over the socket.** A being joins with `"media": <size>` to be given frames; each
+observation message says `"frames": n` and is followed, after the view, by one binary
+frame per `Media` with a `frame_size`, in order (`world.client.attach_frames`). A
+client that does not ask gets the same media without bytes (`frame_size` 0). The owner
+(a visitor) has the remote: `{"type": "screen"|"radio", "op": "play"|"pause"|"resume"|
+"toggle"|"seek"|"skip"|"stop"|"next"|"volume", "item", "seconds"}` (reply
+`{"type": "control", "ok", ...}`) and `{"type": "catalogue"}`; its own media (a page it
+reads) come with each `tick`. The owner's page has the remote, plays the film itself
+(`<video>` from `/library/file/<id>`, kept within a second of the world's position,
+sound optional; the browser plays what it can — H.264/AAC MP4 or WebM — while the
+world's own television decodes anything PyAV can) and the radio, and has buttons for sitting together, throwing, the
+board, hiding, cooking and reading.
+
+### The brain's side
+
+`brain/embodiment/activities.py` (called from `life.Being.perceive`, `Being.send` and
+`life.live_tick`): the film frame goes to vision in place of the rendered view while a
+screen is in front of it (whatever reads `Being.views`, grown or borrowed); each
+activity is a scene token (`film`/`book`/`music`, the title as its name); dialogue is in
+the text stream as `film: …`, a subtitle it read but did not hear as `subtitle: …`, a
+page a few words a tick as `page: …`. What it watched is cut into scenes as `brain/film`
+cuts a film (visual discontinuity and silences; the brain's own surprise too when it is
+passed) and kept as a `FilmMemory` per film, which `FilmQuestioner` answers questions
+about with citations (`mind.films.ask(core, "who said …?")`); every scene and page read
+is an episode for whatever subscribed (`activities.subscribe`). When the motor cortex
+leaves the choice open (`watch tv` on an idle screen, `listen` to a silent radio, `read`
+naming no book), the chooser picks from the menu the screen shows or the books it sees
+by learning progress (`brain/curiosity.py`: never tried first, then what it learns most
+from; what it is bored with it moves on from), and logs it (`chooser.choices`). The
+reward adds learning progress on what it takes in, and a little for company.
 
 ## Contract semantics
 
@@ -270,10 +392,11 @@ from these beliefs.
 
 ## Files
 
-`world/api.py` the contract · `world/world.py` the simulation · `world/place.py` the
+`world/api.py` the contract · `world/world.py` the simulation · `world/activities.py` the
+activities · `world/library.py` the owner's library · `world/place.py` the
 house as data · `world/geometry.py` sight and collision · `world/body.py` marks and
 needs · `world/people.py` people, routines, beliefs · `world/minds.py` how they talk ·
 `world/scenarios.py` the scenarios · `world/eyes.py` the rendered view ·
 `world/server.py`, `world/client.py`, `world/static/index.html` the socket and the
 owner's page · `tests/test_world.py`, `tests/test_world_people.py`,
-`tests/test_world_server.py`, `tests/world_visit.js`.
+`tests/test_world_server.py`, `tests/world_visit.js`, `tests/test_activities.py`.

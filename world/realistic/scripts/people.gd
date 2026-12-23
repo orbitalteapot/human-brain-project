@@ -536,6 +536,11 @@ class Person:
 			"restock":
 				world.restock()
 				return [true, null]
+			"screen":
+				# API 2: put a film on in the living room, or turn off one's own.
+				if world.activities != null:
+					world.activities.person_screen(me, str(step[1]))
+				return [true, null]
 			"tidy":
 				var zone: String = world.layout.zone_at(Vector2(me.x, me.y))
 				for tid in beliefs:

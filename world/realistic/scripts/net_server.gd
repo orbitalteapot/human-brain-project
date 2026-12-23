@@ -20,8 +20,19 @@
 #                transcribed with --asr into speech everyone hears)
 #   being     join with "audio": true -> {"type": "audio", speaker, rate, loudness, bearing} + binary PCM16
 #   admin     {"type": "scenario"|"scenario_result"|"ask"|"advance"|"snapshot"|"set_time"|"log"|
-#             "say_as"|"mark"|"cover_mirror"|"place"|"hello", "id": n, ...} -> a reply of the same type
-#             (for evaluation and the owner; never sent to a being's connection unasked)
+#             "say_as"|"mark"|"cover_mirror"|"place"|"control"|"catalogue"|"hello", "id": n, "token": T, ...}
+#             -> a reply of the same type (for evaluation and the owner; never sent to a being's
+#             connection unasked). Every admin call but "hello" needs the admin token: --admin-token,
+#             or one made at start and written, readable only by the owner, to --admin-token-file
+#             (default world/realistic/.admin-token). A being never needs it.
+#
+# API 2 (activities): a being that joins with "media": <size> is given the film frames of a
+# screen it watches at that size: one binary frame per media entry with a frame_size, after the
+# view, the observation saying how many ("frames": n). A visitor (the owner) has the remote:
+#             -> {"type": "screen"|"radio", "op": play|pause|resume|toggle|seek|skip|stop|next|volume,
+#                 "item", "seconds", "volume"}  <- {"type": "control", "ok", "state"|"error"}
+#             -> {"type": "catalogue"}           <- {"type": "catalogue", "items": [...], "library": url}
+#             and its own media (a page it reads, music it hears) in each "tick".
 extends Node
 
 const C = preload("res://scripts/consts.gd")
@@ -34,6 +45,7 @@ var pace = "realtime"
 var speed = 1.0
 var port = 8800
 var admin_token = ""
+var admin_token_file = ""
 var asr_url = ""
 var _acc = 0.0
 var _capture_queue: Array = []
@@ -48,6 +60,7 @@ class Session:
 	var kind = ""
 	var view = 0
 	var audio = false
+	var media = 0
 	var action = null
 	var waiting = false
 	var input = {"forward": 0.0, "strafe": 0.0, "turn": 0.0}
@@ -67,6 +80,14 @@ func start(the_world, options: Dictionary) -> bool:
 	speed = float(options.get("speed", 1.0))
 	port = int(options.get("port", 8800))
 	admin_token = str(options.get("admin_token", ""))
+	admin_token_file = str(options.get("admin_token_file", ""))
+	if admin_token_file == "":
+		admin_token_file = ProjectSettings.globalize_path("res://.admin-token")
+	if admin_token == "":
+		admin_token = _owner_token(admin_token_file)
+		if admin_token == "":
+			return false
+		print("Admin token (scenarios, time, placing, the remote, snapshots): %s (readable only by you; --admin-token sets one)" % admin_token_file)
 	asr_url = str(options.get("asr", "")).trim_suffix("/")
 	var bind = str(options.get("bind", "*"))
 	var err = server.listen(port, bind)
@@ -84,6 +105,33 @@ func start(the_world, options: Dictionary) -> bool:
 		_status.add_theme_font_size_override("font_size", 14)
 		layer.add_child(_status)
 	return true
+
+
+static func _owner_token(path: String) -> String:
+	# The admin token when none was given: the one in the owner's token file if there is
+	# one, else a new random one written there. The file is made readable and writable by
+	# its owner only (0600) before the token goes into it.
+	var token := ""
+	if FileAccess.file_exists(path):
+		token = FileAccess.get_file_as_string(path).strip_edges()
+	var fresh := token.length() < 32
+	if fresh:
+		token = Crypto.new().generate_random_bytes(24).hex_encode()
+	var f = FileAccess.open(path, FileAccess.WRITE if fresh else FileAccess.READ)
+	if f == null:
+		push_error("cannot write the admin token to %s (error %d)" % [path, FileAccess.get_open_error()])
+		return ""
+	f.close()
+	if OS.get_name() != "Windows":
+		var err = FileAccess.set_unix_permissions(path, FileAccess.UNIX_READ_OWNER | FileAccess.UNIX_WRITE_OWNER)
+		if err != OK:
+			push_error("cannot make %s private (error %d)" % [path, err])
+			return ""
+	if fresh:
+		f = FileAccess.open(path, FileAccess.WRITE)
+		f.store_string(token + "\n")
+		f.close()
+	return token
 
 
 # ----------------------------------------------------------------- the clock --
@@ -160,7 +208,7 @@ func tick() -> void:
 			state = world.snapshot()
 		var obs: Dictionary = world.observe(s.name)
 		_send_text(s, {"type": "tick", "state": state, "you": world.agent(s.name).id, "heard": obs["heard"],
-			"events": obs["events"], "sounds": obs["sounds"]})
+			"events": obs["events"], "sounds": obs["sounds"], "media": obs.get("media", [])})
 
 
 # ----------------------------------------------------------------- sending --
@@ -177,6 +225,10 @@ func _send_observation(s) -> void:
 	if a == null:
 		return
 	var obs: Dictionary = world.observe(s.name)
+	if s.media <= 0:
+		obs["_frames"] = []                  # a client that did not ask for frames gets none
+		for m in obs.get("media", []):
+			m["frame_size"] = 0
 	if runner != null:
 		runner.record(world, s.name, obs)
 	var audio: Array = world.heard_audio.get(a.id, [])
@@ -200,9 +252,13 @@ func _flush_message(s, obs: Dictionary, view: PackedByteArray, audio: Array) -> 
 	var has_view = view.size() > 0
 	if not has_view:
 		obs["view_size"] = 0
-	s.ws.send_text(JSON.stringify({"type": "observation", "observation": obs, "view": has_view}))
+	var frames: Array = obs.get("_frames", [])
+	obs.erase("_frames")
+	s.ws.send_text(JSON.stringify({"type": "observation", "observation": obs, "view": has_view, "frames": frames.size()}))
 	if has_view:
 		s.ws.put_packet(view)
+	for frame in frames:
+		s.ws.put_packet(frame)
 	if s.audio:
 		for item in audio:
 			s.ws.send_text(JSON.stringify({"type": "audio", "speaker": item["speaker"], "rate": item["rate"],
@@ -293,13 +349,16 @@ func _handle(s, m: Dictionary) -> void:
 			s.kind = kind
 			s.view = size if kind == "being" else 0
 			s.audio = bool(m.get("audio", false))
+			s.media = int(m.get("media", 0)) if m.get("media", 0) != null and kind == "being" else 0
 			if kind == "being":
+				world.set_media(name_, s.media)
 				if runner != null:
 					runner.joined(world, name_)
 				_send_observation(s)
 			else:
 				_send_text(s, {"type": "joined", "id": world.agent(name_).id, "map": {"world": "realistic",
-					"bounds": world.layout.bounds}, "tick_seconds": C.TICK_SECONDS})
+					"bounds": world.layout.bounds}, "tick_seconds": C.TICK_SECONDS,
+					"library": world.activities.library.url if world.activities != null else ""})
 		"act":
 			if s.kind != "being" or s.name == "":
 				_send_text(s, {"type": "error", "error": "join first"})
@@ -326,6 +385,21 @@ func _handle(s, m: Dictionary) -> void:
 			var vb = str(m.get("verb", "none"))
 			if s.kind == "visitor" and C.VERBS.has(vb):
 				s.verb = [vb, m.get("target", null)]
+		"screen", "radio":
+			if s.kind != "visitor":
+				_send_text(s, {"type": "error", "error": "the remote is the owner's"})
+				return
+			var pid = str(m.get("player", "tv" if t == "screen" else "radio"))
+			var r = world.activities.control(str(m.get("op", "")), pid, m.get("item", null), m.get("seconds", null),
+				m.get("volume", null), world.agent(s.name))
+			r["type"] = "control"
+			_send_text(s, r)
+		"catalogue":
+			if s.kind == "visitor":
+				_send_text(s, {"type": "catalogue", "items": world.activities.library.items,
+					"library": world.activities.library.url})
+			else:
+				_admin(s, t, m)
 		"pose":
 			if s.kind == "visitor":
 				world.place_visitor(s.name, float(m.get("x", 0.0)), float(m.get("y", 0.0)),
@@ -361,7 +435,7 @@ func _binary(s, packet: PackedByteArray) -> void:
 # ------------------------------------------------------------------- admin --
 func _admin(s, t: String, m: Dictionary) -> void:
 	var reply = {"type": t, "id": m.get("id", null)}
-	if admin_token != "" and str(m.get("token", "")) != admin_token and t != "hello":
+	if t != "hello" and (admin_token == "" or str(m.get("token", "")) != admin_token):
 		reply["type"] = "error"
 		reply["error"] = "this world wants an admin token"
 		_send_text(s, reply)
@@ -423,6 +497,15 @@ func _admin(s, t: String, m: Dictionary) -> void:
 			if who != null:
 				world.place_agent(who.name, float(m.get("x", who.x)), float(m.get("y", who.y)), m.get("heading", null))
 			reply["ok"] = who != null
+		"control":
+			reply.merge(world.activities.control(str(m.get("op", "")), str(m.get("player", "tv")), m.get("item", null),
+				m.get("seconds", null), m.get("volume", null), null), true)
+		"catalogue":
+			var items = []
+			for item in world.activities.library.items:
+				if m.get("of_kind", null) == null or str(item["kind"]) == str(m.get("of_kind")):
+					items.append(item)
+			reply["items"] = items
 		_:
 			reply["type"] = "error"
 			reply["error"] = "unknown message type %s" % t

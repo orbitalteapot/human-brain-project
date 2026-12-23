@@ -20,6 +20,7 @@ const SkyScript = preload("res://scripts/sky.gd")
 const Eyes = preload("res://scripts/eyes.gd")
 const People = preload("res://scripts/people.gd")
 const Minds = preload("res://scripts/minds.gd")
+const Activities = preload("res://scripts/activities.gd")
 
 signal ticked(tick: int)
 
@@ -64,6 +65,7 @@ var driven = false              # the net server is the clock
 var _ray = PhysicsRayQueryParameters3D.new()
 var _things_root: Node3D
 var _bodies_root: Node3D
+var activities = null            # API 2: scripts/activities.gd (the television, books, radio, games, stove)
 
 
 # ------------------------------------------------------------------------- set up --
@@ -111,6 +113,9 @@ func setup(options: Dictionary) -> void:
 		_make_thing(spec)
 	for id in things:
 		_settle_thing(things[id])
+	activities = Activities.new()
+	add_child(activities)
+	activities.setup(self, str(opts.get("library", "")))
 	mind = Minds.make(opts)
 	add_child(mind)
 	if bool(opts.get("people", true)):
@@ -340,6 +345,8 @@ func leave_any(id: String) -> void:
 		_place_on_floor(t, a.x, a.y)
 	for other in agents.values():
 		other.known.erase(a.id)
+	if activities != null:
+		activities.forget(a)
 	if a.eyes != null:
 		a.eyes.queue_free()
 	if a.slot >= 0:
@@ -433,6 +440,8 @@ func _step() -> void:
 		if a.needs != null and a.present:
 			_live(a)
 	_ambient()
+	if activities != null:
+		activities.tick()                # API 2: films, pages, the ball, the stove
 	_deliver()
 	for person in people.values():
 		person.after_tick()
@@ -991,6 +1000,8 @@ func _open_close(a, target, opening: bool) -> void:
 		obj.open = opening
 		_update_thing_visual(obj)
 		_event(a, "you %s the %s" % ["opened" if opening else "closed", obj.kind])
+		if opening and activities != null:
+			activities.opened(a, obj)
 		_noise("lid", obj.x, obj.y, 0.15, "")
 		return
 	if kind == null:
@@ -1122,13 +1133,31 @@ func _rest_on(a, target, posture: String) -> void:
 		return
 	if _refuse_reach(a, kind, obj):
 		return
-	for other in agents.values():
-		if other != a and other.present and other.seat == obj["id"]:
-			_event(a, what(a, other.id) + " is already there")
-			return
 	var spot = obj.get("seat", null) if posture == "sitting" else obj.get("bed", null)
 	if spot == null:
 		spot = obj.get("bed", null)
+	var there = []
+	for other in agents.values():
+		if other != a and other.present and other.seat == obj["id"]:
+			there.append(other)
+	if not there.is_empty():
+		# API 2: a sofa seats more than one ("seats"): the first free place, its main
+		# seat first. Lying down still needs it to oneself.
+		var spots = []
+		if posture == "sitting":
+			spots = [spot] + obj.get("seats", [])
+		var free = null
+		for s2 in spots:
+			var ok = true
+			for o in there:
+				if o.posture != "sitting" or Vector2(o.x - float(s2[0]), o.y - float(s2[1])).length() <= 0.3:
+					ok = false
+			if ok and free == null:
+				free = s2
+		if free == null:
+			_event(a, what(a, there[0].id) + " is already there")
+			return
+		spot = free
 	_seat_on(a, obj, spot, posture)
 	_event(a, "you %s on the %s" % [verb, obj["kind"]])
 
@@ -1208,6 +1237,40 @@ func _do_point(a, target) -> void:
 	_event(a, "you pointed at " + w)
 
 
+# API 2: the activities' verbs (scripts/activities.gd).
+func _do_watch(a, target) -> void:
+	_activity("watch", a, target)
+
+
+func _do_read(a, target) -> void:
+	_activity("read", a, target)
+
+
+func _do_play(a, target) -> void:
+	_activity("play", a, target)
+
+
+func _do_listen(a, target) -> void:
+	_activity("listen", a, target)
+
+
+func _do_cook(a, target) -> void:
+	_activity("cook", a, target)
+
+
+func _activity(verb: String, a, target) -> void:
+	if activities == null:
+		_event(a, "there is nothing to %s here" % verb)
+		return
+	activities.call(verb, a, target)
+
+
+func set_media(name_: String, size: int) -> void:
+	var a = agent(name_)
+	if a != null and activities != null:
+		activities.frame_sizes[a.id] = maxi(size, 0)
+
+
 func _do_wave(a, target) -> void:
 	_gesture(a, "wave", target)
 	_event(a, "you waved")
@@ -1252,6 +1315,8 @@ func _do_touch(a, target) -> void:
 		if obj.controller != null:
 			obj.controller.touched_by(a)
 		return
+	if activities != null and activities.touch(a, kind, obj):
+		return                           # API 2: the television, the radio, the stove
 	if kind == "thing":
 		_reach_anim(a, thing_position(obj))
 		if obj.light > 0.0:
@@ -1480,7 +1545,7 @@ func set_fire(lit: bool, hearth: String = "hearth") -> void:
 func restock() -> Array:
 	var made = []
 	for spec in layout.things:
-		if float(spec.get("food", 0.0)) > 0.0 and not things.has(spec["id"]):
+		if (float(spec.get("food", 0.0)) > 0.0 or float(spec.get("ingredient", 0.0)) > 0.0) and not things.has(spec["id"]):
 			var t = _make_thing(spec)
 			_settle_thing(t)
 			made.append(spec["id"])
@@ -1704,17 +1769,22 @@ func _targets() -> Array:
 			state["lit"] = t.lit
 		if t.kind == "cup":
 			state["full"] = t.full
+		if activities != null:
+			state.merge(activities.thing_state(t), true)
 		targets.append({"id": t.id, "kind": t.kind, "obj": t, "points": [Vector3(p.x, p.y, p.z + t.size * 0.5)],
 			"size": t.size, "color": t.color, "state": state, "rids": [] as Array[RID], "glow": t.light > 0.0 and t.lit,
 			"agent": null, "flat": false})
 	for fid in layout.furniture_order:
 		var f: Dictionary = furniture[fid]
 		var st = {"lit": bool(f.get("lit", false))} if bool(f.get("fire", false)) else {}
+		var glow: bool = bool(f.get("fire", false)) and bool(f.get("lit", false))
+		if activities != null:
+			st.merge(activities.furniture_state(fid), true)
+			glow = glow or activities.glows(fid)
 		targets.append({"id": fid, "kind": f["kind"], "obj": f,
 			"points": [Vector3(f["center"].x, f["center"].y, float(f["top"]) * 0.9), Vector3(f["center"].x, f["center"].y, float(f["top"]) * 0.5)],
 			"size": float(f["size"]), "color": C.color_of(f.get("color", [0.5, 0.5, 0.5])), "state": st,
-			"rids": _rids_of("furniture", fid), "glow": bool(f.get("fire", false)) and bool(f.get("lit", false)),
-			"agent": null, "flat": false})
+			"rids": _rids_of("furniture", fid), "glow": glow, "agent": null, "flat": false})
 	for did in doors:
 		var d: Dictionary = doors[did]
 		var m: Vector2 = (d["a"] + d["b"]) * 0.5
@@ -1965,7 +2035,12 @@ func observe(name_: String) -> Dictionary:
 		"pain": C.r4(n.pain if n != null else 0.0), "asleep": a.asleep, "marks": a.felt.duplicate(),
 	}
 	var obs = {"agent": a.name, "tick": tick, "clock": C.r4(clock()), "day": day(), "seen": seen,
-		"heard": a.heard, "sounds": a.sounds.values(), "body": body, "events": a.events, "view_size": 0}
+		"heard": a.heard, "sounds": a.sounds.values(), "body": body, "events": a.events, "view_size": 0,
+		"media": [], "_frames": []}
+	if activities != null:
+		var taken: Array = activities.media(a, seen)
+		obs["media"] = taken[0]
+		obs["_frames"] = taken[1]          # film frames, sent as bytes beside the JSON (net_server)
 	a.heard = []
 	a.sounds = {}
 	a.events = []
@@ -2076,7 +2151,8 @@ func snapshot() -> Dictionary:
 		if t.node != null and t.held_by == null and not things.has(str(t.on)):
 			var q: Quaternion = (t.node as Node3D).global_transform.basis.get_rotation_quaternion()
 			rot = [C.r4(q.x), C.r4(q.y), C.r4(q.z), C.r4(q.w)]
-		thing_list.append({"id": t.id, "kind": t.kind, "x": C.r4(p.x), "y": C.r4(p.y), "z": C.r4(p.z), "q": rot,
+		thing_list.append({"id": t.id, "kind": t.kind, "title": t.title, "size": t.size, "color": [t.color.r, t.color.g, t.color.b],
+			"x": C.r4(p.x), "y": C.r4(p.y), "z": C.r4(p.z), "q": rot,
 			"on": t.on, "held_by": t.held_by, "open": t.open, "lit": t.lit, "full": t.full, "hidden": hidden})
 	var door_list = {}
 	for d in doors:
@@ -2093,4 +2169,5 @@ func snapshot() -> Dictionary:
 		speech.append({"tick": s[0], "speaker": s[1], "text": s[2]})
 	return {"tick": tick, "clock": C.r4(clock()), "day": day(), "day_of_year": day_of_year(), "sun": C.r4(sun()),
 		"raining": raining(), "agents": list, "things": thing_list, "doors": door_list, "mirrors": mirror_list,
-		"fires": fires, "speech": speech, "lockstep": lockstep}
+		"fires": fires, "speech": speech, "lockstep": lockstep,
+		"activities": activities.snapshot() if activities != null else null}

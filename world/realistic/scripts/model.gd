@@ -152,6 +152,7 @@ class Thing:
 	var title = ""
 	var home = ""
 	var full = false
+	var ingredient = 0.0           # energy once cooked (API 2: the stove)
 	var model = ""
 	var node = null                # RigidBody3D (server) or Node3D (visit client)
 	var x = 0.0                   # last known plan position (kept current by the world)
@@ -176,6 +177,7 @@ class Thing:
 		t.lit = bool(spec.get("lit", false))
 		t.title = spec.get("title", "")
 		t.home = spec.get("home", "")
+		t.ingredient = float(spec.get("ingredient", 0.0))
 		t.model = spec.get("model", "")
 		var at = spec.get("at", [0.0, 0.0])
 		t.x = float(at[0])

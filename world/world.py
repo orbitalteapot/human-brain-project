@@ -95,12 +95,13 @@ class Thing:
     title: str = ""
     home: str = ""
     full: bool = False                       # a cup with water in it
+    ingredient: float = 0.0                  # energy once cooked (API 2)
 
     @staticmethod
     def from_spec(spec: ThingSpec, z: float) -> "Thing":
         return Thing(spec.id, spec.kind, spec.at[0], spec.at[1], z, spec.size, spec.color, spec.on,
                      None, spec.movable, spec.food, spec.container, spec.lid, spec.open, spec.label,
-                     spec.light, spec.lit, spec.title, spec.home)
+                     spec.light, spec.lit, spec.title, spec.home, ingredient=spec.ingredient)
 
 
 @dataclass
@@ -207,12 +208,18 @@ class World(WorldClient):
     weather: rain some days (sound, less light, colder outside).
     mind: how people talk (``minds.TemplateMind`` by default; ``minds.LLMMind`` or a
         callable for open conversation).
+    library: the owner's films, books and music (``world.library.Library``) for the
+        television, the shelf and the radio (API 2, ``world/activities.py``).
+    activities: the API 2 activities (television, books, radio, games, stove).
+    media_frames: the size of the film frames a being without eyes is given while it
+        watches (a being with eyes gets them at its view size; 0: none).
     """
 
     def __init__(self, seed: int = 0, clock: str = "sim", start: str = "07:00", day: int = 1,
                  people=True, place: Optional[Place] = None, eyes: bool = False,
                  view_size: int = 224, reveal_reflections: bool = True, weather: bool = False,
-                 now: Optional[Callable[[], dt.datetime]] = None, mind=None):
+                 now: Optional[Callable[[], dt.datetime]] = None, mind=None, library=None,
+                 activities: bool = True, media_frames: int = 224):
         if clock not in ("sim", "real"):
             raise ValueError("clock is 'sim' or 'real'")
         self.seed = seed
@@ -235,6 +242,11 @@ class World(WorldClient):
         self.things: Dict[str, Thing] = {}
         for spec in self.place.things:
             self.things[spec.id] = Thing.from_spec(spec, self._support_z(spec.on))
+        # API 2: activities (world/activities.py) — before the people, who know the shelf.
+        self.activities = None
+        if activities:
+            from .activities import Activities
+            self.activities = Activities(self, library, media_frames)
         self.agents: Dict[str, Agent] = {}
         self.names: Dict[str, str] = {}
         self._next_id = 1
@@ -444,6 +456,8 @@ class World(WorldClient):
         if name not in self.names:
             return
         agent = self.agents.pop(self.names.pop(name))
+        if self.activities is not None:
+            self.activities.forget(agent)
         if agent.holding:
             self._place_on_floor(self.things[agent.holding], agent.x, agent.y)
         for other in self.agents.values():
@@ -479,6 +493,8 @@ class World(WorldClient):
             if agent.needs is not None and agent.present:
                 self._live(agent)
         self._ambient()
+        if self.activities is not None:
+            self.activities.tick()                   # API 2: films, pages, the ball, the stove
         self._deliver()
         for person in self.people.values():
             person.after_tick()
@@ -850,6 +866,8 @@ class World(WorldClient):
                 return
             obj.open = opening
             self._event(agent, f"you {'opened' if opening else 'closed'} the {obj.kind}")
+            if opening and self.activities is not None:
+                self.activities.opened(agent, obj)
             self._noises.append(Noise("lid", obj.x, obj.y, 0.15, ""))
             return
         if kind is None:
@@ -954,13 +972,21 @@ class World(WorldClient):
             return
         if self._refuse_reach(agent, kind, obj):
             return
-        for other in self.agents.values():
-            if other is not agent and other.present and other.seat == obj.id:
-                self._event(agent, f"{self._what(agent, other.id)} is already there")
-                return
         spot = obj.seat if posture == "sitting" and obj.seat else obj.bed
         if posture == "sitting" and obj.seat is None:
             spot = obj.bed
+        there = [other for other in self.agents.values()
+                 if other is not agent and other.present and other.seat == obj.id]
+        if there:
+            # API 2: a sofa seats more than one (``Furniture.seats``): the first free place,
+            # its main seat first. Lying down still needs it to oneself.
+            spots = [spot] + list(obj.seats) if posture == "sitting" else []
+            free = [s for s in spots if all(o.posture == "sitting" and math.hypot(o.x - s[0], o.y - s[1]) > 0.3
+                                            for o in there)]
+            if not free:
+                self._event(agent, f"{self._what(agent, there[0].id)} is already there")
+                return
+            spot = free[0]
         self._seat_on(agent, obj, spot, posture)
         self._event(agent, f"you {verb} on the {obj.kind}")
 
@@ -1016,6 +1042,28 @@ class World(WorldClient):
             self._what(agent, obj.id) if kind == "agent" else f"the {getattr(obj, 'kind', kind)}")
         self._event(agent, f"you pointed at {what}")
 
+    # API 2: the activities' verbs (world/activities.py).
+    def _do_watch(self, agent: Agent, target: Optional[str]) -> None:
+        self._activity("watch", agent, target)
+
+    def _do_read(self, agent: Agent, target: Optional[str]) -> None:
+        self._activity("read", agent, target)
+
+    def _do_play(self, agent: Agent, target: Optional[str]) -> None:
+        self._activity("play", agent, target)
+
+    def _do_listen(self, agent: Agent, target: Optional[str]) -> None:
+        self._activity("listen", agent, target)
+
+    def _do_cook(self, agent: Agent, target: Optional[str]) -> None:
+        self._activity("cook", agent, target)
+
+    def _activity(self, verb: str, agent: Agent, target: Optional[str]) -> None:
+        if self.activities is None:
+            self._event(agent, f"there is nothing to {verb} here")
+            return
+        getattr(self.activities, verb)(agent, target)
+
     def _do_wave(self, agent: Agent, target: Optional[str]) -> None:
         self._gesture(agent, "wave", target)
         self._event(agent, "you waved")
@@ -1051,6 +1099,8 @@ class World(WorldClient):
             if obj.controller is not None:
                 obj.controller.touched_by(agent)
             return
+        if self.activities is not None and self.activities.touch(agent, kind, obj):
+            return                                   # API 2: the television, the radio, the stove
         if kind == "thing" and obj.light > 0:
             obj.lit = not obj.lit
             self._event(agent, f"the {obj.kind} turned {'on' if obj.lit else 'off'}")
@@ -1208,7 +1258,7 @@ class World(WorldClient):
         """Put back any food that was eaten (someone brought more)."""
         made = []
         for spec in self.place.things:
-            if spec.food > 0 and spec.id not in self.things:
+            if (spec.food > 0 or spec.ingredient > 0) and spec.id not in self.things:
                 self.things[spec.id] = Thing.from_spec(spec, self._support_z(spec.on))
                 made.append(spec.id)
         return made
@@ -1307,6 +1357,8 @@ class World(WorldClient):
                 state["lit"] = thing.lit
             if thing.kind == "cup":
                 state["full"] = thing.full
+            if self.activities is not None:
+                state.update(self.activities.thing_state(thing))
             targets.append(dict(id=thing.id, kind=thing.kind, obj=thing, points=[(x, y, z + thing.size / 2.0)],
                                 size=thing.size, color=thing.color, state=state, ignore=(-1, -1),
                                 glow=thing.light > 0 and thing.lit, agent=None))
@@ -1314,10 +1366,14 @@ class World(WorldClient):
             cx, cy = furn.center
             boxes = (self._box_index[furn.id] + [-1, -1])[:2]
             state = {"lit": furn.lit} if furn.fire else {}
+            glow = furn.fire and furn.lit
+            if self.activities is not None:
+                state.update(self.activities.furniture_state(furn))
+                glow = glow or self.activities.glows(furn)
             targets.append(dict(id=furn.id, kind=furn.kind, obj=furn,
                                 points=[(cx, cy, furn.top * 0.9), (cx, cy, furn.top * 0.5)],
                                 size=furn.size, color=furn.color, state=state,
-                                ignore=tuple(boxes), glow=furn.fire and furn.lit, agent=None))
+                                ignore=tuple(boxes), glow=glow, agent=None))
         for door in self.doors.values():
             mx, my = self._mid(door)
             targets.append(dict(id=door.id, kind="door", obj=door, points=[(mx, my, 1.0)], size=2.1,
@@ -1523,9 +1579,10 @@ class World(WorldClient):
         if agent.view_size and agent.present:
             view = self.render(agent, agent.view_size)
             size = agent.view_size
+        media = self.activities.media(agent, seen) if self.activities is not None else []
         obs = Observation(agent=agent.name, tick=self.tick, clock=_r(self.clock), day=self.day, seen=seen,
                           heard=agent.heard, sounds=list(agent.sounds.values()), body=body,
-                          events=agent.events, view=view, view_size=size)
+                          events=agent.events, view=view, view_size=size, media=media)
         agent.heard, agent.sounds, agent.events, agent.felt = [], {}, [], []
         return obs
 
@@ -1539,6 +1596,11 @@ class World(WorldClient):
     def set_view(self, name: str, size: int = 224) -> None:
         """Give (size > 0) or take away (0) one body's rendered view."""
         self.agent(name).view_size = size
+
+    def set_media(self, name: str, size: int = 224) -> None:
+        """The size of the film frames this body is given while it watches (0: none)."""
+        if self.activities is not None:
+            self.activities.set_frame_size(self.agent(name), size)
 
     # ---------------------------------------------------------------- god view --
     def snapshot(self) -> Dict[str, object]:
@@ -1578,6 +1640,7 @@ class World(WorldClient):
             "mirrors": [{"id": m.id, "covered": m.covered} for m in self.mirrors.values()],
             "fire": any(f.lit for f in self.furniture.values() if f.fire),
             "speech": [{"tick": t, "speaker": s, "text": x} for t, s, x in list(self.transcript)[-30:]],
+            "activities": self.activities.snapshot() if self.activities is not None else None,
         }
 
 

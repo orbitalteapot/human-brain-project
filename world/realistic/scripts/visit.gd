@@ -17,6 +17,7 @@ const Humanoid = preload("res://scripts/humanoid.gd")
 const SkyScript = preload("res://scripts/sky.gd")
 const Eyes = preload("res://scripts/eyes.gd")
 const M = preload("res://scripts/model.gd")
+const VisitMedia = preload("res://scripts/visit_media.gd")
 
 var ws := WebSocketPeer.new()
 var url := ""
@@ -51,6 +52,7 @@ var _talking := false
 var _tts_voices: Dictionary = {}
 var _said_test := false
 var xr := false
+var media_view                       # API 2: the film, the radio, a book's page, the remote (visit_media.gd)
 
 
 func start(address: String, options: Dictionary) -> void:
@@ -77,6 +79,9 @@ func start(address: String, options: Dictionary) -> void:
 	sky.update(12.0, 172, false)
 	_make_player()
 	_make_ui()
+	media_view = VisitMedia.new()
+	add_child(media_view)
+	media_view.setup(self, options)
 	if options.has("vr"):
 		_start_vr()
 	if options.has("mic"):
@@ -271,18 +276,22 @@ func _handle(m: Dictionary) -> void:
 		"joined":
 			my_id = str(m.get("id", ""))
 			_log("[i]you are in the world as %s[/i]" % my_name)
+			media_view.joined(m)
 			if args.has("say") and not _said_test:
 				_said_test = true
 				_send({"type": "say", "text": str(args["say"])})
 		"tick":
 			state = m.get("state", {})
 			_apply_state()
+			media_view.on_tick(m)
 			for h in m.get("heard", []):
 				_on_heard(h)
 			for e in m.get("events", []):
 				_log("[color=#9ab]%s[/color]" % e)
 		"error":
 			_log("[color=red]%s[/color]" % m.get("error", "error"))
+		"control":
+			media_view.on_message(m)
 
 
 func _on_heard(h: Dictionary) -> void:
@@ -492,6 +501,10 @@ func _holding() -> String:
 
 func _use(target: String) -> void:
 	# The obvious verb for what is aimed at.
+	var special = media_view.use(target, _holding())
+	if special != null:
+		_verb(special[0], special[1])
+		return
 	if target == "":
 		if _holding() != "":
 			_verb("drop", null)
@@ -543,6 +556,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	elif event is InputEventKey and event.pressed and not event.echo:
 		if chat_edit.has_focus():
+			return
+		if media_view.key(event.keycode):
 			return
 		match event.keycode:
 			KEY_ENTER, KEY_KP_ENTER:
@@ -627,7 +642,9 @@ func _make_ui() -> void:
 	help.position = Vector2(12, 40)
 	help.add_theme_constant_override("outline_size", 4)
 	help.text = ("WASD walk, Shift hurry, mouse look, Tab first/third person\nEnter talk, E use (pick up/put/open/" +
-		"close/sit), F touch, G point, H wave\nZ sit, X lie down, C stand up, V hold to speak (--mic), Esc free the mouse, F1 help")
+		"close/sit), F touch, G point, H wave\nZ sit, X lie down, C stand up, V hold to speak (--mic), Esc free the mouse, F1 help" +
+		"\nT films, 1-9 put one on, Space pause/play, [ ] back/forward 10 s, Backspace stop, M radio, R read the book in hand" +
+		"\nE on the television: watch; the stove: cook; the board: move; a person, ball in hand: throw")
 	layer.add_child(help)
 	if DisplayServer.get_name() != "headless":
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED

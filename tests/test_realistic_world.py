@@ -144,7 +144,7 @@ def test_observation_tolerates_newer_fields():
 
 
 def test_join_act_leave_round_trip(fake):
-    world = RealisticWorld(fake.url, timeout=5)
+    world = RealisticWorld(fake.url, admin_token="", timeout=5)
     obs = world.join("Ada")
     assert isinstance(obs, Observation) and obs.agent == "Ada"
     assert obs.seen[0].id == "cup" and obs.seen[0].state == {"on": "counter"}
@@ -160,7 +160,7 @@ def test_join_act_leave_round_trip(fake):
 
 
 def test_view_bytes_arrive_with_their_observation(fake):
-    world = RealisticWorld(fake.url, view_size=224, timeout=5)
+    world = RealisticWorld(fake.url, admin_token="", view_size=224, timeout=5)
     obs = world.join("Ada")
     assert obs.view is not None and len(obs.view) == VIEW and obs.view_size == 224
     obs = world.act("Ada", Action(turn=1.0))
@@ -170,7 +170,7 @@ def test_view_bytes_arrive_with_their_observation(fake):
 
 def test_audio_extension_is_opt_in(fake):
     fake.audio = True
-    world = RealisticWorld(fake.url, timeout=5, audio=True)
+    world = RealisticWorld(fake.url, admin_token="", timeout=5, audio=True)
     obs = world.join("Ada")
     assert obs.agent == "Ada" and fake.joins[0][3] is True
     meta, pcm = world.audio["Ada"][0]
@@ -179,7 +179,7 @@ def test_audio_extension_is_opt_in(fake):
 
 
 def test_reconnects_and_takes_the_body_back(fake):
-    world = RealisticWorld(fake.url, timeout=5, backoff=0.05)
+    world = RealisticWorld(fake.url, admin_token="", timeout=5, backoff=0.05)
     world.join("Ada")
     fake.drop_acts = 1
     obs = world.act("Ada", Action(forward=0.5))
@@ -191,7 +191,7 @@ def test_reconnects_and_takes_the_body_back(fake):
 
 def test_a_silent_world_times_out(fake):
     fake.stall = True
-    world = RealisticWorld(fake.url, timeout=0.5, reconnect=False)
+    world = RealisticWorld(fake.url, admin_token="", timeout=0.5, reconnect=False)
     world.join("Ada")
     started = time.monotonic()
     with pytest.raises(TimeoutError):
@@ -201,7 +201,7 @@ def test_a_silent_world_times_out(fake):
 
 
 def test_errors_and_bad_verbs(fake):
-    world = RealisticWorld(fake.url, timeout=5)
+    world = RealisticWorld(fake.url, admin_token="", timeout=5)
     world.join("Ada")
     with pytest.raises(ValueError):
         world.act("Ada", Action(verb="fly"))
@@ -209,7 +209,7 @@ def test_errors_and_bad_verbs(fake):
 
 
 def test_admin_calls_use_their_own_connection(fake):
-    world = RealisticWorld(fake.url, timeout=5)
+    world = RealisticWorld(fake.url, admin_token="", timeout=5)
     assert world.hello()["world"] == "fake"
     assert world.scenario("false_belief", fast=True) == {"name": "false_belief", "options": {"fast": True}}
     assert world.ask("Mara", "Where is the ball?").endswith("basket.")
@@ -267,7 +267,8 @@ def test_people_data_is_consistent():
     people = _people()
     plans = people["plans"]
     kinds = {"arrive", "leave", "goto", "fetch", "put", "say", "wait", "stand", "sit", "fire", "unlock", "lock",
-             "shut", "restock", "tidy", "put_away", "drop", "face", "verb", "look", "open", "close", "fidget"}
+             "shut", "restock", "tidy", "put_away", "drop", "face", "verb", "look", "open", "close", "fidget",
+             "screen"}
     for person in people["household"]:
         assert person["name"] in ("Mara", "Teo", "Ilse")
         hours = [h for h, _ in person["schedule"]]
@@ -348,27 +349,39 @@ needs_godot = pytest.mark.skipif(GODOT is None, reason="no Godot 4.3+ binary (se
 
 
 class GodotWorld:
+    """A Godot world on a free port. Admin calls need its token: written (0600) to
+    ``token_file`` at start (``.token``); ``client()`` is a RealisticWorld that has it."""
+
     def __init__(self, extra=(), render=False):
         self.port = _free_port()
+        self.token_file = Path(os.environ.get("TMPDIR", "/tmp")) / f"godot-world-{self.port}.token"
+        if self.token_file.exists():
+            self.token_file.unlink()
         command = [GODOT, "--path", str(PROJECT)]
         if render:
             command = ["xvfb-run", "-a", "-s", "-screen 0 1280x720x24"] + command + ["--rendering-driver", "opengl3"]
         else:
             command.insert(1, "--headless")
         command += ["--", "--server", "--clock", "sim", "--start", "09:00", "--pace", "lockstep",
-                    "--port", str(self.port), "--quit-after", "600", *extra]
+                    "--port", str(self.port), "--quit-after", "600", "--admin-token-file", str(self.token_file), *extra]
         self.log = open(Path(os.environ.get("TMPDIR", "/tmp")) / f"godot-world-{self.port}.log", "w+")
-        self.process = subprocess.Popen(command, stdout=self.log, stderr=subprocess.STDOUT)
+        # Its own process group: xvfb-run does not pass a terminate on to Godot, so close()
+        # stops the whole group rather than leave a rendering Godot behind.
+        self.process = subprocess.Popen(command, stdout=self.log, stderr=subprocess.STDOUT, start_new_session=True)
         deadline = time.monotonic() + 90
         while time.monotonic() < deadline:
             if self.process.poll() is not None:
                 raise RuntimeError("the Godot world exited: " + self.output())
             try:
                 with socket.create_connection(("127.0.0.1", self.port), timeout=0.5):
+                    self.token = self.token_file.read_text().strip()
                     return
             except OSError:
                 time.sleep(0.2)
         raise RuntimeError("the Godot world did not start: " + self.output())
+
+    def client(self, **options) -> RealisticWorld:
+        return RealisticWorld(self.url, admin_token=self.token, **options)
 
     @property
     def url(self) -> str:
@@ -380,11 +393,20 @@ class GodotWorld:
         return self.log.read()
 
     def close(self) -> None:
-        self.process.terminate()
-        try:
-            self.process.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            self.process.kill()
+        if self.token_file.exists():
+            self.token_file.unlink()
+        import signal
+
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            try:
+                os.killpg(self.process.pid, sig)
+            except (ProcessLookupError, PermissionError):
+                break
+            try:
+                self.process.wait(timeout=10)
+                break
+            except subprocess.TimeoutExpired:
+                continue
         self.log.close()
 
 
@@ -420,12 +442,12 @@ def test_godot_plain_protocol_round_trip(godot_world):
         ws.send(json.dumps({"type": "leave"}))
         with pytest.raises(websockets.exceptions.ConnectionClosed):
             ws.recv(timeout=10)                                 # the world closes after a leave
-    assert "Plain" not in [a["name"] for a in RealisticWorld(godot_world.url, timeout=30).snapshot()["agents"]]
+    assert "Plain" not in [a["name"] for a in godot_world.client(timeout=30).snapshot()["agents"]]
 
 
 @needs_godot
 def test_godot_walk_bump_and_pick_up_the_cup(godot_world):
-    world = RealisticWorld(godot_world.url, timeout=60)
+    world = godot_world.client(timeout=60)
     obs = world.join("Ada")
     start = obs.body.position
     for _ in range(5):
@@ -451,7 +473,7 @@ def test_godot_walk_bump_and_pick_up_the_cup(godot_world):
 
 @needs_godot
 def test_godot_false_belief_from_the_peoples_own_beliefs(godot_world):
-    world = RealisticWorld(godot_world.url, timeout=120)
+    world = godot_world.client(timeout=120)
     world.join("Ada")
     world.scenario("false_belief")
     for _ in range(200):
@@ -470,7 +492,7 @@ def test_godot_false_belief_from_the_peoples_own_beliefs(godot_world):
 
 @needs_godot
 def test_godot_a_person_answers_the_being_aloud(godot_world):
-    world = RealisticWorld(godot_world.url, timeout=60)
+    world = godot_world.client(timeout=60)
     world.join("Ada")
     world.scenario("unexpected_contents")
     world.place("Ada", 9.2, 2.0, 0.0)
@@ -487,7 +509,7 @@ def test_godot_a_person_answers_the_being_aloud(godot_world):
 
 @needs_godot
 def test_godot_mirror_shows_itself_and_its_mark(godot_world):
-    world = RealisticWorld(godot_world.url, timeout=60)
+    world = godot_world.client(timeout=60)
     world.join("Ada")
     world.scenario("mirror_mark", mirror="present", mark="visible", reveal_reflections=True, minutes=5)
     world.place("Ada", 6.0, 6.6, 1.5708)                                          # facing the hall mirror
@@ -518,7 +540,7 @@ def test_godot_renders_the_beings_eyes():
     np = pytest.importorskip("numpy")
     server = GodotWorld(render=True)
     try:
-        world = RealisticWorld(server.url, view_size=224, timeout=120)
+        world = server.client(view_size=224, timeout=120)
         obs = world.join("Ada")
         assert obs.view is not None and len(obs.view) == VIEW and obs.view_size == 224
         world.place("Ada", 6.0, 5.6, 1.5708)                                      # the hall, facing the mirror

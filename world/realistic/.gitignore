@@ -4,3 +4,6 @@
 *.uid
 # Downloaded engine binaries (get_godot.py)
 bin/
+
+# The admin token the world writes for its owner (net_server.gd); never commit it
+.admin-token
