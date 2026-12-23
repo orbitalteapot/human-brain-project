@@ -32,7 +32,7 @@ than six — which is what keeps the integration reviewable.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Dict, Optional, Tuple
+from typing import Callable, Dict, Optional, Tuple
 
 import torch
 import torch.nn as nn
@@ -46,6 +46,11 @@ from .interoception import (
     InteroceptiveState,
 )
 from .metacognition import Metacognition, confidence_loss, error_forecast_loss
+
+# The running scales that say what a surprise or a setback is *for this being*. They are
+# kept in float32 whatever dtype the rest of the module is cast to; see
+# ``SelfSystem._apply`` for why and ``tests/test_selfhood_precision.py`` for the proof.
+RUNNING_SCALES = ("rpe_scale", "surprise_mean", "surprise_var")
 
 
 @dataclass
@@ -92,10 +97,55 @@ class SelfSystem(nn.Module):
 
         # Running scales for the affect anchor. Buffers, so they are saved with the
         # weights: how big a surprise or a setback is *for this being* is learned over
-        # its life and belongs to it, not to a constant in this file.
-        self.register_buffer("rpe_scale", torch.tensor(0.05))
-        self.register_buffer("surprise_mean", torch.tensor(0.0))
-        self.register_buffer("surprise_var", torch.tensor(1.0))
+        # its life and belongs to it, not to a constant in this file. Always float32,
+        # even when every weight around them is bf16 (``_apply`` below).
+        self.register_buffer("rpe_scale", torch.tensor(0.05, dtype=torch.float32))
+        self.register_buffer("surprise_mean", torch.tensor(0.0, dtype=torch.float32))
+        self.register_buffer("surprise_var", torch.tensor(1.0, dtype=torch.float32))
+
+    # ------------------------------------------------------------- precision
+    def _apply(self, fn: Callable[[torch.Tensor], torch.Tensor], recurse: bool = True):
+        """Move with the module, but never leave float32.
+
+        The trainer casts the whole brain with ``model.to(dtype=bfloat16)``, and a
+        plain buffer is cast with it. These three are exponential moving averages at
+        rate 0.01, and bf16 keeps 8 bits of mantissa: near a surprise level of 3 its
+        step is 1/64, so the increment each update adds is mostly rounded away and
+        the estimate stalls well short of the truth. Over 3000 updates of surprise
+        ~3.0 +/- 0.3 and a progress error of 0.002, float32 reaches surprise_mean 2.999
+        and rpe_scale 0.0020 (arousal 0.50 at the mean surprise, as it should be);
+        bf16 stalls near 2.69 and 0.0045, and the mean surprise then reads as arousal
+        0.69. Valence and arousal are defined against these numbers, so in bf16 the
+        being would feel persistently surprised by its own ordinary day.
+
+        Restoring from the tensor held *before* the cast, rather than re-floating the
+        cast result, means a ``.to(bfloat16)`` costs these values nothing at all — not
+        even one rounding. Device moves (``.to(device)``, ``.cuda()``, ``to_empty``)
+        still apply, because the result's device is what is kept. They stay registered
+        buffers, so ``state_dict`` saves them and ``load_state_dict`` restores them.
+        """
+        before = {name: self._buffers[name] for name in RUNNING_SCALES}
+        super()._apply(fn, recurse)
+        for name, original in before.items():
+            moved = self._buffers[name]
+            if original is not None and moved is not None and moved.dtype != torch.float32:
+                self._buffers[name] = original.to(device=moved.device, dtype=torch.float32)
+        return self
+
+    def _load_from_state_dict(self, *args, **kwargs) -> None:
+        """Load the scales, then make sure they are still float32.
+
+        A normal load copies into the existing float32 buffer, so a checkpoint written
+        before this fix — when the scales were saved as bf16 — loads into float32 (with
+        the rounding the old run already suffered, which cannot be undone). The guard
+        is for ``load_state_dict(..., assign=True)``, which replaces the buffer with
+        the checkpoint's own tensor and would otherwise bring bf16 straight back.
+        """
+        super()._load_from_state_dict(*args, **kwargs)
+        for name in RUNNING_SCALES:
+            value = self._buffers.get(name)
+            if value is not None and value.dtype != torch.float32:
+                self._buffers[name] = value.float()
 
     @property
     def num_tokens(self) -> int:
@@ -223,17 +273,28 @@ class SelfSystem(nn.Module):
         is negative; surprise relative to this being's own history is arousing. The
         running scales update only while training, so a conversation cannot slowly
         recalibrate what counts as a setback.
+
+        All of it is float32 — the input is floated and autocast is switched off — and
+        so are the returned targets, whatever the module's dtype. That is what both
+        callers expect: ``observe`` casts them to the activation dtype for the
+        appraisal, and ``affect_anchor_loss`` scores them in float32. Computing a target
+        in bf16 would put back exactly the rounding the float32 buffers exist to avoid.
         """
-        rpe = progress - expected
-        if self.training:
-            self.rpe_scale.mul_(0.99).add_(0.01 * abs(rpe)).clamp_(min=1e-4)
-            level = float(surprise.mean())
-            delta = level - float(self.surprise_mean)
-            self.surprise_mean.add_(0.01 * delta)
-            self.surprise_var.mul_(0.99).add_(0.01 * delta * delta).clamp_(min=1e-6)
-        valence = torch.full_like(surprise, rpe).div(2.0 * float(self.rpe_scale)).tanh()
-        z = (surprise - self.surprise_mean) / self.surprise_var.sqrt()
-        return {"valence": valence, "arousal": torch.sigmoid(z)}
+        rpe = float(progress) - float(expected)
+        surprise = surprise.detach().float()
+        with torch.autocast(device_type=surprise.device.type, enabled=False):
+            if self.training:
+                self.rpe_scale.mul_(0.99).add_(0.01 * abs(rpe)).clamp_(min=1e-4)
+                level = float(surprise.mean())
+                delta = level - float(self.surprise_mean)
+                self.surprise_mean.add_(0.01 * delta)
+                self.surprise_var.mul_(0.99).add_(0.01 * delta * delta).clamp_(min=1e-6)
+            scale = self.rpe_scale.to(surprise.device, torch.float32)
+            mean = self.surprise_mean.to(surprise.device, torch.float32)
+            var = self.surprise_var.to(surprise.device, torch.float32)
+            valence = torch.full_like(surprise, rpe).div(2.0 * scale).tanh()
+            z = (surprise - mean) / var.sqrt()
+            return {"valence": valence, "arousal": torch.sigmoid(z)}
 
     # ------------------------------------------------------------------- losses
     def losses(
