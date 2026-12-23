@@ -20,6 +20,12 @@ Three things are built on these:
                        the self's ``Advisors`` keeps a standing per brain.
                        ``aux_consultants`` lists every aux brain on a connected device
                        (``talk.py --aux``, ``chat.py --aux``, ``live.py --aux``).
+``Nerves``             the one-way feed from the coordinator to the self's body schema
+                       (``brain/selfhood/body.py``): reads ``status()`` and updates the
+                       ``Body``; the self holds only ``Body.view()``. ``embody`` builds
+                       one for a conversation — starting the coordinator when devices
+                       are enrolled, so a device the owner adds joins the body with no
+                       flag.
 
 **Identity.** The model's tokenizer is loaded here (no weights): the brain's ids are
 checked against it exactly as against a local teacher's, and every request carries its
@@ -601,3 +607,109 @@ def remote_instrument(spec: str, **options) -> Optional[_Remote]:
     print(f"  {spec}: " + (f"hosted on {', '.join(hosts)}" if hosts else
                            "no device hosting it is connected yet"))
     return instrument
+
+
+# ------------------------------------------------------------------- the body
+def local_capabilities() -> Optional[dict]:
+    """This machine measured the way an enrolled device measures itself (the device
+    layer's own probe), or None where that cannot run — the body then measures this
+    machine itself (``brain.selfhood.body.probe_here``)."""
+    try:
+        from .distributed.capabilities import probe
+
+        return probe()
+    except Exception:
+        return None
+
+
+class Nerves:
+    """What this process's coordinator sees of the owner's devices, carried one way into
+    the self's body schema.
+
+    The owner's code, not the self's: it holds the coordinator and the ``Body``, reads
+    ``status()`` every ``interval`` seconds on a daemon thread, and calls
+    ``Body.update``. The self is given ``body.view()`` — read-only, and with no way back
+    to the coordinator — so knowing its body gives it no power over any part of it.
+    ``refresh()`` does one update now (and returns its events).
+    """
+
+    def __init__(self, body=None, coordinator=None, *, interval: float = 0.5,
+                 log: Optional[Callable[[str], None]] = None):
+        from .selfhood.body import Body
+
+        self.body = body if body is not None else Body(local=local_capabilities())
+        self._coordinator = coordinator
+        self.interval = float(interval)
+        self.log = log
+        self._stop = threading.Event()
+        self._thread: Optional[threading.Thread] = None
+
+    @property
+    def fed(self) -> bool:
+        """Whether a coordinator feeds this body (else it is this machine alone)."""
+        return self._coordinator is not None
+
+    def refresh(self) -> list:
+        if self._coordinator is None:
+            return []
+        try:
+            rows = self._coordinator.status()
+        except Exception:                   # a coordinator stopping: keep the last body
+            return []
+        events = self.body.update(rows)
+        if self.log is not None:
+            for event in events:
+                self.log(f"  [body] {event.text}")
+        return events
+
+    def _run(self) -> None:
+        while not self._stop.wait(self.interval):
+            self.refresh()
+
+    def start(self) -> "Nerves":
+        if self._coordinator is not None and self._thread is None:
+            self._thread = threading.Thread(target=self._run, name="body-nerves",
+                                            daemon=True)
+            self._thread.start()
+        return self
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=2)
+
+
+def embody(coordinator=None, *, interval: float = 0.5,
+           log: Callable[[str], None] = print) -> Nerves:
+    """The self's body schema for a conversation, kept current: this machine, and the
+    owner's enrolled devices as this process's coordinator sees them.
+
+    The coordinator is the one already in use — set with ``use``, or started for
+    ``--aux`` or a ``remote:`` instrument — and if there is none while devices are
+    enrolled in ``~/.brain/devices.json``, one is started here: that is what makes a
+    device the owner adds part of the body, and its aux brain a consultant, with no flag
+    and no restart. With nothing enrolled, or the port held by another process (a
+    training run with a remote teacher), the body is this machine alone, and that is
+    said."""
+    if coordinator is None:
+        with _LOCK:
+            coordinator = _COORDINATOR
+    if coordinator is None:
+        try:
+            from .distributed.devices import Registry
+
+            enrolled = [d for d in Registry().devices() if not d.revoked]
+        except Exception:
+            enrolled = []
+        if enrolled:
+            try:
+                coordinator = shared_coordinator()
+            except Exception as error:
+                log(f"Body: this machine alone — the coordinator for {len(enrolled)} "
+                    f"enrolled device(s) could not start ({type(error).__name__}: "
+                    f"{error}).")
+    nerves = Nerves(coordinator=coordinator, interval=interval)
+    if nerves.fed:
+        nerves.refresh()
+        nerves.start()
+    return nerves

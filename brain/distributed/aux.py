@@ -27,10 +27,16 @@ larger answer is refused, not truncated).
 * llama.cpp ``llama-server``: ``POST /completion`` ``{"prompt", "n_predict",
   "temperature", "top_p", "stop"}`` → ``{"content"}``; ``GET /health`` (200 when the
   model is loaded); ``GET /props`` (``model_path``, or the older
-  ``default_generation_settings.model``) for which model it serves.
+  ``default_generation_settings.model``) for which model it serves; ``GET /v1/models``
+  (``data[0].meta.n_params``) for its size, where the server reports it.
 * Ollama: ``POST /api/generate`` ``{"model", "prompt", "stream": false, "options":
   {"num_predict", "temperature", "top_p", "stop", "num_thread"}}`` → ``{"response"}``;
-  ``GET /api/tags`` for the models it has pulled (health: the named model is there).
+  ``GET /api/tags`` for the models it has pulled (health: the named model is there;
+  size: its ``details.parameter_size``, e.g. ``"1.5B"``).
+
+The size is what the server says, or nothing: it is never read off a model's name.
+The self uses it as one part of an innate prior over its advisors
+(``brain/selfhood/body.py``).
 
 llama.cpp's thread count is fixed when the owner starts ``llama-server`` (``-t``), so
 the worker's CPU share cannot be applied per request there; Ollama is sent
@@ -271,12 +277,15 @@ class AuxBrain:
             raise AuxUnavailable(f"{where} answered {type(value).__name__}, not an object")
         return value
 
-    def _note(self, healthy: bool, detail: str, model: Optional[str] = None) -> None:
+    def _note(self, healthy: bool, detail: str, model: Optional[str] = None,
+              parameters: Optional[int] = None) -> None:
         with self._lock:
             self._state["healthy"] = healthy
             self._state["detail"] = detail[:200]
             if model:
                 self._state["model"] = model[:200]
+            if parameters:
+                self._state["parameters"] = int(parameters)
             self._state["checked"] = round(time.time(), 1)
 
     # ---------------------------------------------------------- completion
@@ -348,7 +357,18 @@ class AuxBrain:
                     pass
                 if isinstance(model, str) and model:
                     model = model.replace("\\", "/").rsplit("/", 1)[-1]
-                self._note(True, "ok", model if isinstance(model, str) else None)
+                parameters = None
+                try:
+                    listed = self._request("GET", "/v1/models", timeout=self.health_timeout)
+                    entries = listed.get("data") or []
+                    meta = (entries[0] or {}).get("meta") if entries and \
+                        isinstance(entries[0], dict) else None
+                    if isinstance(meta, dict):
+                        parameters = _count(meta.get("n_params"))
+                except AuxUnavailable:
+                    pass
+                self._note(True, "ok", model if isinstance(model, str) else None,
+                           parameters)
             else:
                 tags = self._request("GET", "/api/tags", timeout=self.health_timeout)
                 pulled = {}
@@ -366,7 +386,8 @@ class AuxBrain:
                     size = details.get("parameter_size")
                     quant = details.get("quantization_level")
                     extra = " ".join(str(x) for x in (size, quant) if x)
-                    self._note(True, "ok", wanted + (f" ({extra})" if extra else ""))
+                    self._note(True, "ok", wanted + (f" ({extra})" if extra else ""),
+                               parameter_count(size))
         except AuxUnavailable as error:
             self._note(False, str(error))
         return self.describe()
@@ -375,7 +396,29 @@ class AuxBrain:
         with self._lock:
             state = dict(self._state)
         return {"name": self.name, "backend": self.backend, "model": state.get("model"),
-                "healthy": state.get("healthy"), "detail": state.get("detail")}
+                "healthy": state.get("healthy"), "detail": state.get("detail"),
+                "parameters": state.get("parameters")}
+
+
+_SIZE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*([KMBT])\s*$", re.IGNORECASE)
+
+
+def parameter_count(text) -> Optional[int]:
+    """Ollama's ``parameter_size`` (``"1.5B"``, ``"494.03M"``) as a number, or None."""
+    if not isinstance(text, str):
+        return None
+    match = _SIZE.match(text)
+    if not match:
+        return None
+    scale = {"K": 1e3, "M": 1e6, "B": 1e9, "T": 1e12}[match.group(2).upper()]
+    return _count(float(match.group(1)) * scale)
+
+
+def _count(value) -> Optional[int]:
+    """A plausible parameter count (1M to 10T), or None."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value != value:
+        return None
+    return int(value) if 1e6 <= value <= 1e13 else None
 
 
 def _interruptible(call: Callable[[], dict], cancel: Optional[threading.Event],

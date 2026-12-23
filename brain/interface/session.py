@@ -26,6 +26,7 @@ from ..data.tokenizer import ByteTokenizer, tokenizer_for
 from ..memory.episodic import familiarity
 from ..memory import EntityStore, EpisodicStore, EventSegmenter, MindState
 from ..periphery.ear import build_ear
+from ..selfhood.interoception import widen
 
 
 class InteractionSession:
@@ -75,6 +76,9 @@ class InteractionSession:
         self._predicted_next: Optional[torch.Tensor] = None
         self.goal_stream: Optional[str] = None
         self.last_understanding: Optional[float] = None
+        # The body schema (read-only), when the Mind has one: each moment perceives how
+        # much of the body is usable. Without one the body reads whole, as in training.
+        self.body = None
 
         self.frames: Deque[np.ndarray] = deque(maxlen=cfg.video_frames)
         self.audio: Deque[np.ndarray] = deque(maxlen=8)
@@ -156,8 +160,10 @@ class InteractionSession:
             # How it was a moment ago, perceived now — exactly as in training. Without
             # this the self channel that training spends its effort on is dormant in
             # every conversation, and the being talks without access to its own state.
+            # A state saved before channels were appended is widened with their
+            # neutral values.
             interoception=(
-                self.state.interoception.to(self.device, dtype)
+                widen(self.state.interoception).to(self.device, dtype)
                 if self.state.interoception is not None else None
             ),
             decode_visual=False,
@@ -222,6 +228,7 @@ class InteractionSession:
             drives=self.state.drives,
             age_fraction=min(self.state.age_years / max(self.cfg.years, 1e-9), 1.0),
             boundary=False,
+            embodiment=self.body.channels() if self.body is not None else None,
         )
         self.state.interoception = self.self_observation["tensor"].detach().cpu()
 

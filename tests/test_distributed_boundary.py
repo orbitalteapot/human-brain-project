@@ -238,3 +238,66 @@ def test_an_aux_brain_offers_the_self_text_completion_only():
     assert aux.LOOPBACK_NAMES == ("127.0.0.1", "::1", "localhost")
     source = inspect.getsource(aux)
     assert "ProxyHandler({})" in source and "_NoRedirect" in source
+
+
+def test_the_self_knows_its_body_and_cannot_reach_it():
+    """The body schema (``brain/selfhood/body.py``) gives the self its parts and what
+    each can do; it gives it no way to enroll, revoke, start or command one. Sound
+    because: the schema imports neither the device layer nor its adapter (the importer
+    check above still finds ``brain/remote.py`` alone); what the self holds is a
+    ``BodyView`` whose every public member reads, and which refuses assignment; the
+    owner's ``Nerves`` keep the coordinator to themselves and the body holds none; and
+    the Mind and the session call nothing on the body but the view's readers."""
+    from brain.remote import Nerves
+    from brain.selfhood.body import Body, BodyView
+
+    for path in (ROOT / "brain" / "selfhood" / "body.py",):
+        for module in _imports(path, "brain.selfhood"):
+            assert not module.startswith(("brain.distributed", "brain.remote")), module
+
+    readers = {"version", "parts", "part", "channels", "offered", "offer", "usable",
+               "prior", "events_since", "recent_events", "describe", "snapshot"}
+    public = {name for name in dir(BodyView) if not name.startswith("_")}
+    assert public == readers
+    assert not public & {"update", "coordinator", "submit", "pair", "revoke", "enroll",
+                         "start", "stop", "cancel", "use", "register", "command", "view"}
+
+    class Coordinator:
+        """Stands in for the owner's coordinator: Nerves only read its status."""
+
+        def status(self):
+            return [{"name": "phone", "connected": True, "available": True,
+                     "capabilities": {"cpu_cores": 8}, "limits": {}, "kinds": []}]
+
+    coordinator = Coordinator()
+    nerves = Nerves(Body(local={"cpu_cores": 4}), coordinator=coordinator)
+    nerves.refresh()
+    assert nerves.body.part("phone") is not None
+    assert "coordinator" not in {n for n in dir(Nerves) if not n.startswith("_")}
+    assert not any(value is coordinator for value in vars(nerves.body).values())
+    view = nerves.body.view()
+    for name in ("update", "parts", "_coordinator"):
+        try:
+            setattr(view, name, None)
+        except AttributeError:
+            continue
+        raise AssertionError(f"the view let {name} be assigned")
+    assert not hasattr(view, "update") and not hasattr(view, "__dict__")
+
+    # What the Mind and the session do with a body: read it through the view, only.
+    def calls_on_body(path: Path):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+                owner = node.func.value
+                if (isinstance(owner, ast.Attribute) and owner.attr == "body") or \
+                        (isinstance(owner, ast.Name) and owner.id in ("body", "view")):
+                    yield node.func.attr
+
+    for path in (ROOT / "brain" / "agency" / "mind.py",
+                 ROOT / "brain" / "interface" / "session.py"):
+        used = set(calls_on_body(path))
+        assert used and used <= readers, (path.name, used - readers)
+    # The assembly turns the owner's Body into the view it hands the Mind, and reads.
+    used = set(calls_on_body(ROOT / "brain" / "agency" / "build.py"))
+    assert "view" in used and used <= readers | {"view"}, used

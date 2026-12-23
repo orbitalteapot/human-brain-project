@@ -94,6 +94,13 @@
   .node:focus circle.body, .node:hover circle.body { stroke: var(--text-primary); stroke-width: 1.5; }
   .bar:hover path, .bar:focus path { filter: brightness(1.15); }
   .notice { color: var(--text-secondary); margin: 40px auto; text-align: center; max-width: 520px; }
+  .parts { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+  .part { border: 1px solid var(--grid); border-radius: 10px; padding: 10px 12px; min-width: 0; }
+  .part .head { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+  .part .head strong { overflow-wrap: anywhere; }
+  .part .compute { color: var(--text-secondary); font-size: 12px; margin-top: 4px; overflow-wrap: anywhere; }
+  .part .chips { margin-top: 8px; }
+  .events { margin-top: 12px; font-size: 12px; }
 </style>
 </head>
 <body>
@@ -169,11 +176,18 @@
       <div id="memory"></div>
     </section>
 
-    <section class="card c3" aria-labelledby="h-devices">
-      <h2 id="h-devices">Devices and tools</h2>
-      <p class="sub">Devices you enrolled, and tools it wrote that wait for you.</p>
-      <div id="devices"></div>
-      <div id="tools" style="margin-top:12px"></div>
+    <section class="card c3" aria-labelledby="h-tools">
+      <h2 id="h-tools">Tools it wrote</h2>
+      <p class="sub">They wait for you; nothing it writes runs until you approve it.</p>
+      <div id="tools"></div>
+    </section>
+
+    <section class="card c12" aria-labelledby="h-body">
+      <h2 id="h-body">Body</h2>
+      <p class="sub">The parts it is made of — this machine and the devices you enrolled — what each offers it, and whether it can use each now. Measured, never read off a name. It knows them; it cannot enroll, start or command any of them.</p>
+      <div class="sub" id="body-summary"></div>
+      <div class="parts" id="parts"></div>
+      <div class="events" id="body-events"></div>
     </section>
 
     <section class="card c12" id="table-view" hidden aria-labelledby="h-numbers">
@@ -469,33 +483,89 @@ function drawMemory(memory) {
   }
 }
 
-// ---------------------------------------------------------------- devices, tools
+// ---------------------------------------------------------------- the body, tools
 const STATUS = {
-  connected: { icon: "●", color: "--good", label: "connected" },
-  waiting: { icon: "◐", color: "--warning", label: "waiting" },
-  offline: { icon: "○", color: "--text-secondary", label: "offline" },
-  revoked: { icon: "✕", color: "--critical", label: "revoked" },
+  available: { icon: "●", color: "--good", label: "available" },
+  unavailable: { icon: "◐", color: "--warning", label: "unavailable" },
+  offline: { icon: "○", color: "--text-secondary", label: "not connected" },
 };
-function drawDevices(devices) {
-  const box = $("devices"); clear(box);
-  if (!devices || !devices.devices.length) {
-    box.appendChild(html("div", "No enrolled devices. Pair one with: python -m brain.distributed pair --name NAME", "empty"));
+function gib(bytes) {
+  if (!bytes) return "";
+  const g = bytes / 1073741824;
+  return (g >= 10 ? g.toFixed(0) : g.toFixed(1)) + " GiB";
+}
+function statusBadge(part) {
+  const key = !part.connected ? "offline" : part.usable ? "available" : "unavailable";
+  const s = STATUS[key];
+  const st = html("span", "", "status");
+  const icon = html("span", s.icon, "icon"); icon.style.color = css(s.color);
+  st.appendChild(icon);
+  // The label is the state as measured, e.g. "unavailable: on battery".
+  st.appendChild(document.createTextNode(" " + (key === "unavailable" ? part.state : s.label)));
+  return st;
+}
+function offerText(o) {
+  if (o.role === "aux") {
+    const about = [o.backend, o.model].filter(Boolean);
+    if (o.parameters) about.push((o.parameters >= 1e9 ? (o.parameters / 1e9).toFixed(1) + "B" : Math.round(o.parameters / 1e6) + "M") + " parameters");
+    about.push(o.healthy === true ? "answering" : o.healthy === false ? "not answering" : "not checked yet");
+    return `aux brain ${o.name} · ${about.join(" · ")}`;
+  }
+  if (o.role === "model") {
+    const uses = o.uses || [];
+    const said = uses.length > 1 ? uses.slice(0, -1).join(", ") + " or " + uses[uses.length - 1] : uses.join("");
+    return `model ${o.model}` + (said ? ` · as ${said}` : "");
+  }
+  return o.name;
+}
+function drawBody(body, choosing) {
+  const box = $("parts"); clear(box);
+  const events = $("body-events"); clear(events);
+  const summary = $("body-summary");
+  if (!body) {
+    summary.textContent = "";
+    box.appendChild(html("div", "No body schema here. Enroll a device with: python -m brain.distributed pair --name NAME — it joins the body when its worker connects.", "empty"));
     return;
   }
-  for (const d of devices.devices) {
-    const key = d.revoked ? "revoked" : !d.connected ? "offline" : d.reason ? "waiting" : "connected";
-    const s = STATUS[key];
+  const parts = body.parts || [];
+  const usable = parts.filter((p) => p.usable).length;
+  const ch = body.channels || {};
+  summary.textContent = `${parts.length} part${parts.length === 1 ? "" : "s"} · ${usable} usable now · parts ${Math.round((ch.parts_available ?? 1) * 100)}% · compute ${Math.round((ch.compute_available ?? 1) * 100)}%`;
+  const innate = (choosing && choosing.innate) || {};
+  const held = new Set((choosing && choosing.consultants) || []);
+  const askable = new Set((choosing && choosing.consultable) || []);
+  for (const part of parts) {
+    const tile = html("div", "", "part");
+    const head = html("div", "", "head");
+    head.appendChild(statusBadge(part));
+    head.appendChild(html("strong", part.local ? "this machine" : part.name));
+    head.appendChild(html("span", part.local ? "runs me" : part.kind, "badge"));
+    tile.appendChild(head);
+    const compute = [];
+    if (part.cores) compute.push(`${part.cores} cores` + (!part.local && part.cpu_share < 1 ? ` (${Math.round(part.cpu_share * 100)}% lent)` : ""));
+    if (part.memory) compute.push(`${gib(part.memory)} memory`);
+    for (const g of part.gpus || []) compute.push(g.name + (g.memory ? ` ${gib(g.memory)}` : ""));
+    if (part.battery && part.battery.present) compute.push(`battery ${part.battery.percent ?? "?"}%${part.battery.charging ? ", charging" : part.battery.charging === false ? ", not charging" : ""}`);
+    if (compute.length) tile.appendChild(html("div", compute.join(" · "), "compute"));
+    const chips = html("div", "", "chips");
+    for (const o of part.offers || []) {
+      let text = offerText(o);
+      if (innate[o.name]) text += ` · prior ${fmt(innate[o.name].score, 2)}`;
+      if ((o.role === "aux" || o.role === "model") && held.has(o.name)) text += askable.has(o.name) ? " · it can ask this now" : " · known, not usable now";
+      const chip = html("span", text, "chip");
+      if (innate[o.name] && innate[o.name].basis) chip.title = `innate prior from: ${innate[o.name].basis}`;
+      chips.appendChild(chip);
+    }
+    if ((part.current || []).length) chips.appendChild(html("span", "doing " + [...new Set(part.current)].join(", "), "chip"));
+    if (chips.childNodes.length) tile.appendChild(chips);
+    box.appendChild(tile);
+  }
+  for (const e of (body.events || []).slice(-5).reverse()) {
     const r = html("div", "", "row");
-    const st = html("span", "", "status");
-    const icon = html("span", s.icon, "icon"); icon.style.color = css(s.color);
-    st.appendChild(icon); st.appendChild(document.createTextNode(" " + s.label));
-    r.appendChild(st);
-    const name = html("span", d.name + (d.gpu ? ` · ${d.gpu}` : ""), "name");
-    r.appendChild(name);
-    const work = (d.current || []).length ? (d.current || []).map((c) => c.kind || c).join(", ") : (d.reason || "");
-    if (work) r.appendChild(html("span", work, "badge"));
-    r.appendChild(html("span", `${d.done}✓ ${d.failed}✗`, "num"));
-    box.appendChild(r);
+    const when = new Date(e.time * 1000);
+    r.appendChild(html("span", when.toLocaleTimeString(), "badge"));
+    r.appendChild(html("span", e.text, "name"));
+    events.appendChild(r);
   }
 }
 async function decide(path, body) {
@@ -553,6 +623,13 @@ function drawTables(snap) {
     for (const [who, ds] of Object.entries(snap.choosing.advisors || {}))
       for (const [d, s] of Object.entries(ds)) rows.push([`${who} · ${d} (${s.asked}×)`, signed(s.gain)]);
     if (rows.length) table("Advisors: mean effect on confidence", rows);
+    const priors = Object.entries(snap.choosing.innate || {}).map(([who, p]) => [`${who}${p.basis ? " (" + p.basis + ")" : ""}`, fmt(p.score, 3)]);
+    if (priors.length) table("Advisors: innate prior (0–1)", priors);
+  }
+  if (snap.body) {
+    const ch = snap.body.channels || {};
+    table("Body", [["parts available", fmt(ch.parts_available, 3)], ["compute available", fmt(ch.compute_available, 3)],
+      ...(snap.body.parts || []).map((p) => [p.local ? "this machine" : `${p.name} (${p.kind})`, p.state])]);
   }
 }
 
@@ -563,7 +640,7 @@ function draw(snap) {
   const m = snap.memory;
   $("meta").textContent = m ? `age ${fmt(m.age_years, 2)} years · ${m.episodes} episodes remembered` : "";
   drawBrain(snap); drawSelf(snap.self); drawChoosing(snap.choosing); drawAdvisors(snap.choosing);
-  drawGoal(snap.choosing, snap.self); drawDialogue(m); drawMemory(m); drawDevices(snap.devices); drawTools(snap.tools);
+  drawGoal(snap.choosing, snap.self); drawDialogue(m); drawMemory(m); drawBody(snap.body, snap.choosing); drawTools(snap.tools);
   if (!$("table-view").hidden) drawTables(snap);
 }
 async function refresh() {

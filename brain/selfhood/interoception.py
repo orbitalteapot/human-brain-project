@@ -58,9 +58,19 @@ CHANNELS: Sequence[str] = (
     "sleep_pressure",
     "time_since_boundary",   # how long since an episode closed, log-compressed
     "age_fraction",          # where it is in its development
+    # Embodiment (``brain/selfhood/body.py``): how much of the body it knows it can use
+    # right now. 1.0 is whole — every part it knows is there and usable — which is
+    # also what a brain on one machine always reads, and what training feeds.
+    "parts_available",       # usable parts over known parts
+    "compute_available",     # usable cores and GPU memory over known ones
 )
 
 CHANNEL_INDEX: Dict[str, int] = {name: i for i, name in enumerate(CHANNELS)}
+
+#: Channels that are 1.0 when nothing is known to be missing: what training feeds them
+#: (a trained brain has only ever perceived itself whole) and what an older carried
+#: state is widened with. Every other channel's neutral value is its dataclass default.
+WHOLE = ("parts_available", "compute_available")
 
 
 @dataclass
@@ -88,6 +98,8 @@ class InteroceptiveState:
     sleep_pressure: float = 0.0
     time_since_boundary: float = 0.0
     age_fraction: float = 0.0
+    parts_available: float = 1.0
+    compute_available: float = 1.0
 
     def to_tensor(
         self, batch: int = 1, device: Optional[torch.device] = None,
@@ -133,7 +145,43 @@ class InteroceptiveState:
         parts.append(f"valence {self.valence:+.2f}, arousal {self.arousal:.2f}")
         if self.sleep_pressure > 0.7:
             parts.append("tired")
+        if self.parts_available < 1.0 or self.compute_available < 1.0:
+            # Said only when something is missing: whole is the unremarkable case.
+            parts.append(f"part of its body unavailable (parts {self.parts_available:.2f}, "
+                         f"compute {self.compute_available:.2f})")
         return "; ".join(parts)
+
+
+def widen(state: torch.Tensor) -> torch.Tensor:
+    """A carried interoceptive state from before channels were appended, made current.
+
+    Channels are append-only, so an older state's columns are this one's first columns;
+    each missing channel is filled with its neutral value (1.0 for ``WHOLE``, the
+    dataclass default otherwise). A state that is already current is returned as is.
+    Wider than current is an error: it was written by a newer channel list.
+    """
+    width = state.shape[-1]
+    if width == len(CHANNELS):
+        return state
+    if width > len(CHANNELS):
+        raise ValueError(f"interoceptive state has {width} channels; this brain knows "
+                         f"{len(CHANNELS)} — it was written by a newer one")
+    neutral = InteroceptiveState().to_tensor(1, state.device, state.dtype)[0]
+    grown = neutral.expand(*state.shape[:-1], len(CHANNELS)).clone()
+    grown[..., :width] = state
+    return grown
+
+
+def _grown_linear(inputs: int, appended: int, dim: int) -> nn.Linear:
+    """``nn.Linear(inputs, dim)`` whose last ``appended`` input columns are zero, and
+    whose other weights are drawn exactly as ``nn.Linear(inputs - appended, dim)``'s
+    would be (same fan-in, same random draws)."""
+    layer = nn.Linear(inputs - appended, dim)
+    if appended:
+        weight = layer.weight.detach()
+        layer.weight = nn.Parameter(torch.cat([weight, weight.new_zeros(dim, appended)], 1))
+        layer.in_features = inputs
+    return layer
 
 
 class InteroceptiveEncoder(nn.Module):
@@ -148,13 +196,23 @@ class InteroceptiveEncoder(nn.Module):
     """
 
     # Which channels form each token. Grouped by what a question would ask about.
+    # Each group's list is append-only too: a checkpoint's projection columns are
+    # indexed by it, and ``brain.checkpoint.migrate_interoception`` grows an older
+    # projection by zero columns for the channels appended since. Embodiment joined
+    # "condition" — how tired, how old, how much of its body it has — rather than
+    # becoming a sixth token, so the workspace keeps its shape.
     GROUPS: Dict[str, Sequence[str]] = {
         "certainty": ("confidence", "memory_margin", "progress_error"),
         "novelty": ("surprise", "surprise_trend", "familiarity", "time_since_boundary"),
         "progress": ("learning_progress", "expected_progress", "curiosity_drive", "boredom_drive"),
         "affect": ("valence", "arousal", "control"),
-        "condition": ("sleep_pressure", "age_fraction"),
+        "condition": ("sleep_pressure", "age_fraction", "parts_available", "compute_available"),
     }
+    # How many channels each group gained after brains had been trained on it. Their
+    # input columns start at zero — in a new brain exactly as in a migrated one — and
+    # everything else is initialized as before, with the same random draws, so adding
+    # a channel changes no existing weight of any brain, new or old.
+    APPENDED: Dict[str, int] = {"condition": 2}
 
     def __init__(self, dim: int, dropout: float = 0.0):
         super().__init__()
@@ -162,7 +220,8 @@ class InteroceptiveEncoder(nn.Module):
         self.projections = nn.ModuleDict(
             {
                 name: nn.Sequential(
-                    nn.Linear(len(channels), dim), nn.GELU(), nn.Linear(dim, dim)
+                    _grown_linear(len(channels), self.APPENDED.get(name, 0), dim),
+                    nn.GELU(), nn.Linear(dim, dim),
                 )
                 for name, channels in self.GROUPS.items()
             }
@@ -246,8 +305,15 @@ class InteroceptiveMonitor:
         drives: Optional[Sequence[float]] = None,
         age_fraction: float = 0.0,
         boundary: bool = False,
+        embodiment: Optional[Dict[str, float]] = None,
     ) -> InteroceptiveState:
-        """Record one moment and return the state the workspace will perceive."""
+        """Record one moment and return the state the workspace will perceive.
+
+        ``embodiment`` is the body schema's reading this moment (``Body.channels``:
+        ``parts_available``, ``compute_available``), given in conversation. Training
+        gives none and the channels read whole (1.0): a training run is one body that
+        does not change under it, and a checkpoint trained so loads and runs unchanged.
+        """
         self.steps += 1
         self.since_boundary = 0 if boundary else self.since_boundary + 1
 
@@ -279,6 +345,7 @@ class InteroceptiveMonitor:
             sleep_pressure=float(drive_values[2]),
             time_since_boundary=float(math.tanh(self.since_boundary / 32.0)),
             age_fraction=float(age_fraction),
+            **_embodied(embodiment),
         )
 
     def state(self) -> Dict[str, object]:
@@ -297,3 +364,17 @@ class InteroceptiveMonitor:
         self._second = dict(state.get("second", {}))
         self._previous_surprise = state.get("previous_surprise")
         self.since_boundary = int(state.get("since_boundary", 0))
+
+
+def _embodied(embodiment: Optional[Dict[str, float]]) -> Dict[str, float]:
+    """The embodiment channels from a body reading, each clamped to [0, 1]; whole when
+    there is no reading."""
+    out = {}
+    for name in WHOLE:
+        value = (embodiment or {}).get(name, 1.0)
+        try:
+            value = float(value)
+        except (TypeError, ValueError):
+            value = 1.0
+        out[name] = min(max(value if value == value else 1.0, 0.0), 1.0)
+    return out

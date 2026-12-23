@@ -6,6 +6,9 @@ Two separate problems.
 module exactly. ``load_compatible`` copies every parameter whose name and shape still
 match and reports the rest, so growing the brain never hard-crashes and never silently
 loads mismatched weights. This is also what makes module-wise pretraining possible.
+Two growths are carried forward rather than skipped: the action space
+(``migrate_action_space``) and the interoceptive channel list
+(``migrate_interoception``).
 
 **Losing everything at hour 400.** A single checkpoint file overwritten in place is one
 bad step away from destroying a fortnight of work: if a NaN appears and the next save
@@ -84,6 +87,54 @@ def migrate_action_space(
     return migrated, touched
 
 
+def _interoceptive_inputs() -> Tuple[str, ...]:
+    """Weights whose input columns are interoceptive channels: the thalamic relay's
+    first layer, and each interoceptive token's first projection."""
+    from .selfhood.interoception import InteroceptiveEncoder
+
+    return ("thalamus.relay.0.weight",) + tuple(
+        f"self_system.encoder.projections.{group}.0.weight"
+        for group in InteroceptiveEncoder.GROUPS)
+
+
+def migrate_interoception(
+    state_dict: Dict[str, torch.Tensor], target: Dict[str, torch.Tensor]
+) -> Tuple[Dict[str, torch.Tensor], List[str]]:
+    """Carry weights that read interoceptive channels into a channel list that grew.
+
+    Channels are appended, never inserted (``CHANNELS`` and each group in
+    ``InteroceptiveEncoder.GROUPS`` are append-only), so an older weight's columns are
+    the new weight's first columns. Without this the two body channels
+    (``parts_available``, ``compute_available``) would make the "condition" token's
+    projection a different shape, ``load_compatible`` would skip it, and a trained
+    brain would lose what it learned to read from its own tiredness and age.
+
+    The appended columns are zero — what a new brain starts with too
+    (``InteroceptiveEncoder.APPENDED``). That keeps the old function exactly: whatever
+    the new channels read, a migrated brain perceives what it did before. They are not
+    dead: training feeds them a constant 1.0, so they take gradient from the first
+    step. The thalamic relay is covered too, for a config whose ``sensor_dim`` grew; at
+    the default it keeps its width and reads the first ``sensor_dim`` channels.
+    """
+    names = _interoceptive_inputs()
+    migrated = dict(state_dict)
+    touched: List[str] = []
+    for name, tensor in state_dict.items():
+        if name not in target or not torch.is_tensor(tensor):
+            continue
+        if not any(name == n or name.endswith("." + n) for n in names):
+            continue
+        want = target[name].shape
+        if tensor.dim() != 2 or len(want) != 2 or tensor.shape[0] != want[0] \
+                or tensor.shape[1] >= want[1]:
+            continue
+        grown = torch.zeros(want, dtype=tensor.dtype, device=tensor.device)
+        grown[:, : tensor.shape[1]] = tensor
+        migrated[name] = grown
+        touched.append(name)
+    return migrated, touched
+
+
 def drop_mismatched_moments(optimizer) -> int:
     """Forget optimizer moments whose parameter changed shape.
 
@@ -119,6 +170,12 @@ def load_compatible(model: nn.Module, state_dict: Dict[str, torch.Tensor]) -> Tu
         print(
             f"Carried the learned policy into the larger action space "
             f"({len(migrated)} tensor(s)); consult and use_tool start neutral."
+        )
+    state_dict, grown = migrate_interoception(state_dict, target)
+    if grown:
+        print(
+            f"Carried {len(grown)} interoceptive weight(s) into the longer channel list; "
+            f"the new channels (its body) start with no effect and are learned."
         )
     matched: Dict[str, torch.Tensor] = {}
     skipped: List[str] = []

@@ -116,14 +116,18 @@ def main() -> None:
         model, cfg, device, state=state, episodic=episodic,
         ear_backend=args.ear, state_path=args.state,
     )
+    from brain.remote import embody, with_aux
+
     consult = list(args.consult)
     if args.aux:
-        from brain.remote import with_aux
-
         consult = with_aux(consult, True, args.aux_wait)
+    # Its body: this machine, and the owner's enrolled devices as they connect. The
+    # Body panel at /mind draws it.
+    nerves = embody()
     mind = build_mind(session, checkpoint=args.checkpoint, voice=args.voice,
                       consult=consult, workspace=args.workspace,
-                      journal=args.journal, deliberation=args.deliberation, device=choice)
+                      journal=args.journal, deliberation=args.deliberation, device=choice,
+                      body=nerves.body)
 
     if args.autonomous:
         from brain.autonomy import AutonomyLoop
@@ -155,6 +159,7 @@ def main() -> None:
     try:
         serve(app, args.host, args.port)
     finally:
+        nerves.stop()
         save()
 
 

@@ -5,6 +5,11 @@
     python talk.py --voice open:Qwen/Qwen2.5-7B-Instruct --consult open:<another model>
     python talk.py --aux        # also ask the small models on the owner's phones and PCs
 
+Its body. When the owner has enrolled devices (docs/distributed.md), they are parts of
+it: this machine and each connected device, with what each can do, measured. A device
+that connects mid-conversation joins at once — its aux brain or hosted model becomes a
+consultant with no restart and no flag — and one that leaves is let go. /body shows it.
+
 This is the end the project is built toward: someone to talk to that can use tools,
 write its own, and ask stronger models when it does not know — while its sense of self,
 trained on a life, stays the one deciding.
@@ -30,6 +35,7 @@ What that means in practice, so the behaviour is not a surprise:
 
 Commands, typed at the prompt:
   /how              its measured state and history, not a generated account
+  /body             the parts it is made of, what each offers it, and their state
   /goal             what it is trying to get better at, and why
   /value            how much each kind of action has actually helped it
   /advisors         which consultants it has asked, per domain, and what each answer did
@@ -118,15 +124,19 @@ def main() -> None:
     session = InteractionSession(brain, cfg, device, state=state, episodic=episodic,
                                  ear_backend="learned", state_path=args.state)
 
+    from brain.remote import embody, with_aux
+
     consult = list(args.consult)
     if args.aux:
-        from brain.remote import with_aux
-
         consult = with_aux(consult, True, args.aux_wait)
+    # Its body: this machine, and the owner's enrolled devices as they connect.
+    nerves = embody()
     mind = build_mind(session, checkpoint=args.checkpoint, voice=args.voice,
                       consult=consult, workspace=args.workspace,
-                      journal=args.journal, deliberation=args.deliberation, device=choice)
+                      journal=args.journal, deliberation=args.deliberation, device=choice,
+                      body=nerves.body)
     toolbox, self_model = mind.toolbox, mind.self_model
+    felt = mind.body.recent_events(1)[-1].seq if mind.body.recent_events(1) else 0
 
     show_trace = True
     turns = 0
@@ -148,6 +158,10 @@ def main() -> None:
                     print(__doc__.split("Commands, typed at the prompt:")[1])
                 elif command == "how":
                     print(mind.how_are_you())
+                elif command == "body":
+                    print(mind.body.describe())
+                    for event in mind.body.recent_events(5):
+                        print(f"  [{event.kind}] {event.text}")
                 elif command == "goal":
                     goal = mind.choose_goal()
                     print(f"{goal.domain}: {goal.reason} (progress {mind.progress_on_goal():+.1%})"
@@ -189,6 +203,10 @@ def main() -> None:
                     f"{t['action']}({t['p']:.2f})" for t in result["deliberation"]
                 )
                 print(f"  [{steps}]  confidence {result['confidence']:.2f}")
+            for event in mind.body.events_since(felt):      # what changed in its body
+                felt = event.seq
+                if show_trace:
+                    print(f"  [body] {event.text}")
             print(f"being> {result['reply'] or '…'}\n")
 
             turns += 1
@@ -197,6 +215,7 @@ def main() -> None:
                 if update and show_trace:
                     print(f"  [learned from its last choices: policy {update['policy']:+.4f}]")
     finally:
+        nerves.stop()
         session.save()
         save_mind(mind, args.checkpoint)
         print(f"\nState saved. {len(self_model)} things remembered about itself.")

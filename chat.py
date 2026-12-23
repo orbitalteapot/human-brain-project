@@ -100,21 +100,25 @@ def main() -> None:
         ear_backend="learned", state_path=args.state,
     )
     session.configure(sample_replies=args.sample, reply_max_bytes=args.max_len)
+    from brain.remote import embody, with_aux
+
     consult = list(args.consult)
     if args.aux:
-        from brain.remote import with_aux
-
         consult = with_aux(consult, True, args.aux_wait)
+    # Its body: this machine, and the owner's enrolled devices as they connect.
+    nerves = embody()
     mind = build_mind(session, checkpoint=args.checkpoint, voice=args.voice,
                       consult=consult, workspace=args.workspace,
-                      journal=args.journal, deliberation=args.deliberation, device=choice)
+                      journal=args.journal, deliberation=args.deliberation, device=choice,
+                      body=nerves.body)
 
     if state.transcript:
         print(f"Resuming — {len(state.transcript)} turns remembered.")
         for turn in state.recent_dialogue(4):
             print(f"  {turn.speaker}> {turn.text[:70]}")
 
-    print("\nTalk to it. 'recall' to see what it remembers, 'quit' to leave.\n")
+    print("\nTalk to it. 'recall' to see what it remembers, 'body' what it is made of, "
+          "'quit' to leave.\n")
     turns = 0
     try:
         while True:
@@ -124,6 +128,9 @@ def main() -> None:
                 break
             if not message or message.lower() in {"quit", "exit"}:
                 break
+            if message.lower() == "body":
+                print(mind.body.describe())
+                continue
             if message.lower() == "recall":
                 for episode in session.recall(message) or []:
                     print(f"  · {episode['text'][:70]!r} (age {episode['age_years']:.2f}y)")
@@ -147,6 +154,7 @@ def main() -> None:
                 if update and args.trace:
                     print(f"  [learned from its last choices: policy {update['policy']:+.4f}]")
     finally:
+        nerves.stop()
         session.save()
         save_mind(mind, args.checkpoint)
         print("\nbye — state saved.")
