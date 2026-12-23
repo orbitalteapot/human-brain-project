@@ -1,4 +1,164 @@
-# 🧠 Human Brain Project — a mind that watches a film and tells you what happened
+# 🧠 Human Brain Project — a self that develops, and borrows language
+
+A brain trained on what one person saw and heard across a life, with no motor function
+— vision and hearing in, text out — and a **self** that is measured rather than
+narrated: interoception, affect, confidence in its own answers, a sense of what its
+actions change, and a memory of who it has been.
+
+From the first training step it learns language from an open-weights model, the way a
+child is spoken to from birth. At the end you talk to it, and the self — not the
+borrowed model — decides what happens in each turn: look again, ask you something,
+consult a model, use a tool, recall, or answer. What it learns while talking is kept,
+and it sleeps on what it was told.
+
+```
+you> what is the capital of norway?
+  [consult(0.41) → report(0.38)]  confidence 0.47 → 0.71
+being> I didn't know, so I asked. Oslo.
+```
+
+*(The format of a turn, not output from a trained brain: no full run has happened
+yet.)*
+
+---
+
+## What it is
+
+```mermaid
+flowchart LR
+    L[A life: video + audio<br/>+ transcripts] --> S[Senses<br/>vision · hearing]
+    B[Books, speech] --> S
+    S --> W[Workspace]
+    W --> SELF[Self<br/>interoception · affect<br/>metacognition · agency]
+    SELF --> P{Policy<br/>basal ganglia}
+    T[Teacher LLM<br/>frozen] -. distils language .-> W
+    P -->|consult| C[Borrowed models]
+    P -->|use_tool| TL[Tools<br/>sandboxed, human-approved]
+    P -->|ask · recall · report| U[You]
+    C -->|told| J[(Journal +<br/>episodic memory)]
+    J -->|sleep| W
+```
+
+**The self is master; models are instruments.** An ordinary agent puts a large model at
+the centre of a loop and hands it tools. Here the policy is the centre, and consulting a
+model is one of seven things it can choose. Knowledge enters a turn only through a
+`consult` or `use_tool` the policy chose, and every instrument call is logged with the
+action that caused it, so this is checked from records rather than asserted
+(`selfcheck.py`, "who decides"). When a voice model words a reply, it is handed what
+the self decided to say and told to add nothing.
+
+The policy learns which instruments are worth picking up from what they actually did to
+it. Measured on a small brain: where consulting raised its confidence, P(consult) went
+0.21 → 0.999. Where it didn't help, it went 0.23 → 0.003. Training masks these two
+actions, because no instrument exists there to have done anything. They are learned
+only in conversation, and kept across sessions (`<checkpoint>.mind.pt`).
+
+**It wants to get better.** Its self-model knows, from scored outcomes only, which
+thing it is worst at: how much of what it hears it would have said itself, and whether
+its tool calls worked. That becomes its standing goal. Progress on it is rewarded, and
+it is part of what its affect appraises.
+
+**Its affect has a fixed meaning.** Valence is anchored to progress against
+expectation, and arousal to surprise against its own history, following predictive
+accounts of emotion (Joffily & Coricelli 2013; Van de Cruys 2017). Before the anchor,
+valence was a readout whose sign nothing determined: +0.02 whether things were going
+well or badly. After it: +0.74 when it improved faster than expected, −0.84 on a
+plateau after expecting progress. Whether anything is *felt* is not something this, or
+anything, can establish. What is established is that these states mean something
+specific, change what it does, and are measured.
+
+**It sleeps.** What it is told in conversation goes to episodic memory, marked as told
+rather than seen, and to a journal. `/sleep` (or `sleep.py`) trains on that journal
+mixed with ordinary reading. It measures whether it learned what it was told, and
+whether it forgot anything else. It undoes the sleep if it forgot more than 2%.
+
+---
+
+## Start here
+
+```bash
+# 0. Check the machine, with the teacher the run will have.
+python scripts/preflight.py --preset spark
+
+# 1. Corpora: books and speech are fetched; the life is yours.
+python scripts/fetch_corpora.py --root corpora --all
+python scripts/transcode_life.py /path/to/life --out corpora/video --height 128
+python scripts/index_corpus.py corpora/video --write-config checkpoints/brain.pt --years 30
+
+# 2. Live it. The pipeline picks the teacher for the machine, cuts its vocabulary to
+#    your corpus, measures the largest brain that fits *with* the teacher resident,
+#    then trains. --plan shows all of that without running anything.
+python run_pipeline.py --preset spark --days 60 --plan
+python run_pipeline.py --preset spark --days 60
+
+# 3. Talk to it, and ask whether it is coming to know itself.
+python talk.py --voice open:Qwen/Qwen3.5-9B --consult open:Qwen/Qwen3.5-9B
+python selfcheck.py --checkpoint checkpoints/brain.pt
+```
+
+In conversation: `/how` shows its measured state, `/goal` what it is working on, and
+`/value` how much each kind of action has helped it. `/pending` and
+`/show NAME` list the tools it wrote and their exact source. `/approve NAME
+[network]` lets one run. `/sleep` consolidates what it was told.
+
+---
+
+## Language from day one
+
+A life recording teaches perception magnificently and language barely at all. Thirty
+years at 16 hours a day is 316M visual windows. The text it comes with is about 6.4B
+word-equivalent tokens of pre-1928 fiction, against the ~79B a 3.9B model wants. So the
+*shape* of language is borrowed: a frozen teacher model's next-token distribution is
+distilled into the brain's own language path from step 0. Reading still waits for
+school; being spoken to does not.
+
+- **One vocabulary for life.** The brain adopts the teacher's tokenizer, and it can
+  never change. The recommended teachers (Qwen3.5 / 3.6 / 3.8 / Qwen4) share one
+  248,320-entry vocabulary, so the teacher can be upgraded over the years without
+  breaking distillation. The check compares vocabulary *identity*, not size.
+- **Trimmed to the corpus.** At width 2816 that vocabulary would make ~700M parameters,
+  18% of the brain, a lexicon of tokens it will rarely meet. `scripts/build_vocabulary.py`
+  keeps the tokens your corpus uses and spells any other along its BPE merges. That is
+  lossless, and distillation runs over the kept tokens.
+- **At full size without running out of memory.** Logits are produced a chunk at a time
+  under activation checkpointing. The teacher sends its top-64 tokens per position,
+  which at full width equals the exact KL.
+- **Does it work?** On a small brain, with teaching on, the KL to the teacher fell
+  6.41 → 3.89 in 25 steps. Reading the same text alone moved it *away*, 6.41 → 9.32.
+
+| Machine | Teacher (default) | Resident |
+|---|---|---|
+| DGX Spark, 128 GB | `Qwen/Qwen3.5-9B`, bf16 | ~20 GB |
+| 32 GB card | `Qwen/Qwen3.5-4B`, 4-bit | ~3.5 GB |
+| 16 GB card | `Qwen/Qwen3.5-2B`, bf16 | ~4.5 GB |
+
+These ids come from the Qwen release notes. Hugging Face was unreachable from where this
+was written, so confirm them on first download. If 4-bit cannot load, the loader falls
+back to 8-bit, then bf16, and says so at each step. bitsandbytes ≥ 0.49 ships aarch64
+builds for GB10. It leaves fused MoE experts unquantized, so MoE teachers do not shrink
+under 4-bit.
+
+---
+
+## Tools it writes
+
+It can write tools as well as use them. **Nothing it writes runs until a person
+approves it.** Approval is recorded in a hash manifest that only `approve()` writes, so
+no text the model produces can approve itself. Changing an approved file afterwards
+voids the approval. Approved tools run in a separate process with:
+
+- a timeout, its own working directory, and memory and file-size limits;
+- JSON in and out;
+- no network unless you granted it when approving, using an empty network namespace
+  where the kernel allows one.
+
+**This is not a security boundary.** The tool runs as your user and can reach anything
+your user can by absolute path. Run the whole thing as a user that owns nothing you
+would miss.
+
+---
+
+## Watching a film
 
 Point it at a two-hour film. It watches the whole thing, cuts it into scenes, writes
 down what happens in each one, and then answers questions about it — citing the
@@ -16,7 +176,7 @@ starts at 6 GB, and a 128 GB Grace Blackwell desktop trains a 3.9B version of it
 
 ---
 
-## Why this shape
+### Why this shape
 
 A two-hour film sampled at one frame per second is 7,200 frames. A vision tower emits
 about 200 tokens per frame, so the naive encoding is **1.4 million tokens** — three
@@ -59,7 +219,7 @@ expensive was paid for by someone else, and the part that has to be yours is che
 
 ---
 
-## Start here
+### Your first film
 
 ```bash
 pip install -r requirements.txt
@@ -87,7 +247,7 @@ goes, so an interrupted run is not a lost one.
 
 ---
 
-## Choosing a core
+### Choosing a core
 
 Answering questions is *inference*, and inference is cheap. The budget on a 16 GB card:
 
@@ -109,7 +269,7 @@ longer context on a smaller one.
 --core scratch:1b --tokenizer tok.json                  # every weight yours
 ```
 
-### On borrowing weights
+#### On borrowing weights
 
 The project began on the principle that nothing is pretrained. That principle produces
 an interesting artifact and it does not produce a system that can watch a film and
@@ -387,10 +547,14 @@ pass of 1.97M steps, and a Spark holding maybe 25% MFU on a bandwidth-bound mach
 | 12 months | 9.9e20 | 2.9B | 42B — 10.6 per parameter |
 | 24 months | 2.0e21 | 4.1B | 83B — 21 per parameter |
 
-Chinchilla wants about **79B tokens** for a model this size. So `--preset spark` is
-sized for a run of roughly **two years**, and is over-sized for anything shorter — at
-six months a 2B brain would learn more than this one. Drop to `--preset 32gb` scaled up,
-or accept that the first year is under-trained.
+Chinchilla wants about **79B tokens** for a model this size, so by that measure
+`--preset spark` is sized for a run of roughly **two years**. Started at full size, as
+this one is, the first year is under-trained by that yardstick. Two things soften it.
+Chinchilla counts tokens with one-hot targets, and distillation gives every token the
+teacher's whole distribution, which is worth more per token; how much more is not
+measured here. And a full-size brain is one that never has to be grown mid-life: a run
+cannot change its width without starting over. These figures exclude the teacher's
+forward passes.
 
 **What should work, and work well.** Object perception and slot separation: 316M windows
 of one home is an enormous amount of visual data for a 112×112 model, and this is the
@@ -399,34 +563,38 @@ identity head and the invariance objective — the faces recur tens of thousands
 Episodic recall, which you can read back in plain text. Word-to-object grounding for
 concrete, frequently-named things. Confidence that predicts its own errors above chance.
 
-**What will be poor.** Language. The context is **256 bytes — about 57 words** — and
-byte-level, and the text corpus is 29 GB of pre-1928 fiction, about 6.4B
-word-equivalent tokens against the 79B this model wants. One pass reads the whole
-corpus 1.1 times, so more passes mean re-reading rather than new material. Expect
-grammatical fragments and recognisable phrasing, not conversation. World knowledge will
-be that one life plus Victorian novels, which is a narrow and peculiar education.
+**What the teacher changes.** The brain's own language is no longer learned from bytes
+of Victorian fiction alone. Every text token now carries the teacher's whole
+distribution rather than one correct answer, and in the teacher's vocabulary the same
+256-token context holds about 190 words instead of 57. The cost is a teacher forward
+pass per text token: about 16 GFLOP for a 9B teacher against about 24 to train a 4B
+brain on that token, so text steps take roughly 1.7× as long. Expect its *own* voice to
+be far beyond byte-level fragments — and still well below the teacher's. It is a
+3.9B-parameter brain that spends most of its capacity seeing and hearing.
 
-**What will not happen.** You will not get someone to talk to. The strongest honest
-claim available after a full run is a system with good perception of one environment,
-real episodic memory of it, grounded words for the things in it, and a calibrated sense
-of its own uncertainty.
+**What you will talk to.** A self whose perception, memory, state and choices are its
+own, speaking through a borrowed voice. Fluency comes from the voice model, and new
+knowledge from what it decides to consult. What comes from thirty years of the life is
+what it saw, who it knows, what happened, how sure it is, and whether it thinks asking
+is worth it. `/how` shows which is which, from measurements.
 
-### The gap that scale does not close
+**What will not happen.** It will not be a person. It will not know the world beyond
+that one life, its books, and what it has asked. None of this establishes experience.
+
+### The gap that scale does not close — and what now narrows it
 
 A child does not learn language from 175,000 hours of *watching*. They learn from being
-spoken to, corrected, and attended to jointly — interactive, social, feedback-driven
-exchange. This architecture is passive self-supervised prediction throughout: it learns
-to predict the next moment of a recording, and nothing in the training loop ever answers
-it.
+spoken to, corrected, and attended to jointly. The training loop here is still passive
+prediction: it learns to predict the next moment of a recording. The teacher speaking
+from day one narrows that gap for language, and is the largest change since the first
+version, but it is still being shown, not answered.
 
-The curriculum reproduces the *schedule* of development and not its *mechanism*. That
-is the reason thirty years of recording will not produce what thirty years of childhood
-does, and no amount of compute or footage changes it. The inquiry cortex generates
-questions about what it cannot resolve, and during training nobody replies.
-
-Closing that gap means a loop where its questions get answered — a person, or another
-model, in the training loop rather than only at the interface. That is a different
-project from this one, and it is the one worth doing next.
+**Conversation is where it gets answered.** Its questions go to you, or to a model it
+chooses to consult. What it is told is kept as told. `/sleep` consolidates that into its
+weights, and undoes itself if it made it forget. Over months of conversation that is a
+loop with correction in it — at conversational speed, not at training speed. Making
+that loop run *inside* training, with a teacher answering the inquiry cortex's questions
+as they arise, is the next step, and is not built.
 
 ---
 
