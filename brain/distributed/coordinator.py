@@ -1,0 +1,830 @@
+"""The coordinator: accepts enrolled workers, leases them tasks, and keeps the books.
+
+    coordinator = Coordinator(Registry()).start()
+    future = coordinator.submit("vocab_count", params, body)
+    result = future.result()          # TaskResult: meta, body, sha256, device, verified
+
+**Who connects.** Workers connect out to it; it listens on one TCP port and broadcasts
+its beacon, and that is all it sends unprompted. Every connection must complete the
+TLS-PSK handshake under an enrolled, unrevoked device's secret, then say ``hello`` as
+that same device. ``revoke`` (here or from the CLI in another process — the registry
+file is re-read when it changes) refuses new handshakes at once and drops a live
+connection within one scheduler tick.
+
+**Leases.** A task is leased to one worker that can run it — its kinds, capabilities and
+owner's limits, its availability right now, and a free slot. The lease lives as long as
+the worker heartbeats. When a worker vanishes (connection lost, or silent for
+``lease_timeout``) its tasks go back in the queue and are offered to *other* devices
+first; a task that has failed or vanished ``max_attempts`` times is failed for good, so
+one poisoned input cannot crash every device in turn. Errors a handler marks permanent
+(bad parameters, a path outside the shared folder) fail at once: any device would
+refuse them the same way.
+
+**Stragglers.** Once a kind has ``min_samples`` completed durations, a task running
+longer than twice their 90th percentile is leased to a second device as well. The first
+good result wins and the other lease is cancelled.
+
+**Checks.** Every frame's body is checked against its sha256 on arrival (``transport``).
+For deterministic kinds a sample (``verify_fraction``) is run again on a second device
+and the two digests compared; a disagreement is recorded against both devices, shown in
+``status()``, and reported on the result (``verified = False``). When no second capable
+device is connected the result is returned unverified (``verified = None``) rather than
+held hostage.
+
+**Status.** ``status()`` is a row per enrolled device: connection, capabilities,
+limits, current tasks, throughput, link speed, failures, disagreements, revocation. The
+coordinator also writes it to ``status.json`` beside the registry so ``python -m
+brain.distributed status`` can show it from another terminal.
+"""
+
+from __future__ import annotations
+
+import collections
+import concurrent.futures
+import hashlib
+import itertools
+import json
+import os
+import random
+import secrets
+import socket
+import ssl
+import tempfile
+import threading
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
+
+from . import DEFAULT_BEACON_PORT, DEFAULT_PORT, PROTOCOL_VERSION
+from . import tasks as task_registry
+from .devices import Device, Registry
+from .discovery import BeaconBroadcaster
+from .limits import Limits
+from .transport import (
+    DEFAULT_MAX_BODY, MAX_HEADER, Connection, ProtocolError, accept, require_psk,
+)
+
+
+class RemoteTaskError(Exception):
+    def __init__(self, task_id: str, kind: str, errors: Sequence[Tuple[str, str]]):
+        self.task_id = task_id
+        self.kind = kind
+        self.errors = list(errors)
+        detail = "; ".join(f"{device}: {error}" for device, error in self.errors[-3:])
+        super().__init__(f"{kind} {task_id} failed: {detail or 'no worker could run it'}")
+
+
+@dataclass
+class TaskResult:
+    id: str
+    kind: str
+    meta: dict
+    body: bytes
+    sha256: str
+    device: str                       # the device's name
+    seconds: float
+    attempts: int
+    verified: Optional[bool] = None   # True agreed, False disagreed, None not checked
+    checked_by: Optional[str] = None
+    disagreement: Optional[dict] = None
+
+
+@dataclass
+class _Job:
+    id: str
+    kind: str
+    params: dict
+    body: bytes
+    needs: dict
+    deterministic: bool
+    future: concurrent.futures.Future
+    created: float
+    verify: bool
+    leases: Dict[str, float] = field(default_factory=dict)          # device id -> start
+    failures: List[Tuple[str, str]] = field(default_factory=list)
+    tried: Set[str] = field(default_factory=set)                    # failed there
+    avoid: Dict[str, float] = field(default_factory=dict)           # vanished / declined
+    declined: Dict[str, float] = field(default_factory=dict)
+    attempts: int = 0
+    speculated: bool = False
+    first: Optional[TaskResult] = None                              # awaiting a check
+    first_device: Optional[str] = None
+    done: bool = False
+
+    @property
+    def wanted(self) -> int:
+        if self.done:
+            return 0
+        if self.first is not None:
+            return 1                     # one lease on a second device, to compare
+        return 2 if self.speculated else 1
+
+
+class _Session:
+    def __init__(self, device: Device, connection: Connection, hello: dict):
+        self.device = device
+        self.connection = connection
+        self.capabilities: dict = dict(hello.get("capabilities") or {})
+        self.limits = Limits.from_json(hello.get("limits") or {})
+        self.kinds: Dict[str, dict] = dict(hello.get("kinds") or {})
+        self.available = bool(hello.get("available", True))
+        self.reason: Optional[str] = hello.get("reason")
+        self.battery = self.capabilities.get("battery")
+        self.connected_at = time.time()
+        self.last_seen = time.monotonic()
+        self.last_assigned = 0.0
+        self.running: Set[str] = set()
+        self.closing = False
+
+
+def _percentile(values: Sequence[float], q: float) -> float:
+    ordered = sorted(values)
+    if not ordered:
+        return float("inf")
+    rank = q * (len(ordered) - 1)
+    low = int(rank)
+    high = min(low + 1, len(ordered) - 1)
+    return ordered[low] + (ordered[high] - ordered[low]) * (rank - low)
+
+
+class Coordinator:
+    def __init__(
+        self,
+        registry: Registry,
+        *,
+        host: str = "0.0.0.0",
+        port: int = DEFAULT_PORT,
+        beacon: bool = True,
+        beacon_port: int = DEFAULT_BEACON_PORT,
+        beacon_interval: float = 5.0,
+        beacon_targets: Optional[Sequence[Tuple[str, int]]] = None,
+        advertise_host: str = "",
+        heartbeat: float = 2.0,
+        lease_timeout: float = 10.0,
+        hello_timeout: float = 10.0,
+        max_attempts: int = 5,
+        verify_fraction: float = 0.05,
+        straggler_factor: float = 2.0,
+        min_samples: int = 5,
+        max_body: int = DEFAULT_MAX_BODY,
+        max_handshakes: int = 64,
+        status_path: Optional[Path] = None,
+        seed: Optional[int] = None,
+        tick: float = 0.1,
+    ):
+        require_psk()
+        self.registry = registry
+        self.host = host
+        self.port = port
+        self.beacon_enabled = beacon
+        self.beacon_port = beacon_port
+        self.beacon_interval = beacon_interval
+        self.beacon_targets = beacon_targets
+        self.advertise_host = advertise_host
+        self.heartbeat = heartbeat
+        self.lease_timeout = lease_timeout
+        self.hello_timeout = hello_timeout
+        self.max_attempts = max_attempts
+        self.verify_fraction = verify_fraction
+        self.straggler_factor = straggler_factor
+        self.min_samples = min_samples
+        self.max_body = max_body
+        self.status_path = (Path(status_path) if status_path is not None
+                            else registry.path.with_name("status.json"))
+        self.tick = tick
+        self._rng = random.Random(seed)
+
+        self._lock = threading.RLock()
+        self._wake = threading.Event()
+        self._stop = threading.Event()
+        self._handshakes = threading.BoundedSemaphore(max_handshakes)
+        self._threads: List[threading.Thread] = []
+        self._server: Optional[socket.socket] = None
+        self._beacon: Optional[BeaconBroadcaster] = None
+        self.sessions: Dict[str, _Session] = {}
+        self.jobs: Dict[str, _Job] = {}
+        self.durations: Dict[str, List[float]] = {}
+        self.stats: Dict[str, Dict[str, Any]] = {}
+        self.disagreements: List[dict] = []
+        self.refused = 0
+        self.errors: List[str] = []
+        self._deferred: List[tuple] = []
+        #: The last few hundred scheduling events, for the owner and for debugging:
+        #: (time, event, device, task, detail).
+        self.events: "collections.deque" = collections.deque(maxlen=500)
+        self._counter = itertools.count(1)
+
+    # --------------------------------------------------------------- lifecycle
+    @property
+    def address(self) -> Tuple[str, int]:
+        if self._server is None:
+            return (self.host, self.port)
+        return self._server.getsockname()[:2]
+
+    def start(self) -> "Coordinator":
+        self._server = socket.create_server((self.host, self.port), reuse_port=False)
+        self._server.settimeout(0.5)
+        self.port = self._server.getsockname()[1]
+        for target, name in ((self._accept_loop, "coordinator-accept"),
+                             (self._schedule_loop, "coordinator-schedule")):
+            thread = threading.Thread(target=target, name=name, daemon=True)
+            thread.start()
+            self._threads.append(thread)
+        if self.beacon_enabled:
+            self._beacon = BeaconBroadcaster(
+                self.registry.beacon_key, self.port, port=self.beacon_port,
+                interval=self.beacon_interval, host=self.advertise_host,
+                targets=self.beacon_targets).start()
+        return self
+
+    def stop(self) -> None:
+        self._stop.set()
+        self._wake.set()
+        if self._beacon is not None:
+            self._beacon.stop()
+        if self._server is not None:
+            try:
+                self._server.close()
+            except OSError:
+                pass
+        with self._lock:
+            sessions = list(self.sessions.values())
+            jobs = list(self.jobs.values())
+        for session in sessions:
+            session.connection.close()
+        for job in jobs:
+            if not job.future.done():
+                job.future.set_exception(RuntimeError("coordinator stopped"))
+        for thread in self._threads:
+            thread.join(timeout=2)
+
+    def __enter__(self):
+        return self.start()
+
+    def __exit__(self, *_):
+        self.stop()
+
+    # ------------------------------------------------------------------ submit
+    def submit(self, kind: str, params: Optional[dict] = None, body: bytes = b"",
+               needs: Optional[dict] = None, *, verify: Optional[bool] = None
+               ) -> concurrent.futures.Future:
+        """Queue a task. Unknown kinds are refused here, before anything is sent."""
+        spec = task_registry.get(kind)       # raises Invalid for an unknown kind
+        params = dict(params or {})
+        if len(json.dumps(params)) > MAX_HEADER // 2:     # must travel in a frame header
+            raise ValueError("params are too large for a frame header; ship data as body")
+        body = bytes(body or b"")
+        if len(body) > self.max_body:
+            raise ValueError(f"body of {len(body):,} bytes exceeds {self.max_body:,}")
+        job_needs = {**spec.needs, **(needs or {})}
+        if params.get("path") is not None:
+            job_needs["shared_folder"] = True
+        if verify is None:
+            verify = spec.deterministic and self._rng.random() < self.verify_fraction
+        job = _Job(
+            id=f"t{next(self._counter)}-{secrets.token_hex(4)}", kind=kind, params=params,
+            body=body, needs=job_needs, deterministic=spec.deterministic,
+            future=concurrent.futures.Future(), created=time.monotonic(),
+            verify=bool(verify and spec.deterministic),
+        )
+        job.future.task_id = job.id  # type: ignore[attr-defined]
+        with self._lock:
+            self.jobs[job.id] = job
+        self._wake.set()
+        return job.future
+
+    def cancel(self, task_id: str) -> bool:
+        with self._lock:
+            job = self.jobs.get(task_id)
+            if job is None or job.done:
+                return False
+            job.done = True
+            leases = list(job.leases)
+            for device_id in leases:
+                self._release(device_id, task_id)
+            self.jobs.pop(task_id, None)
+        job.future.cancel()
+        self._send_cancels(task_id, leases)
+        return True
+
+    def revoke(self, name_or_id: str) -> Device:
+        device = self.registry.revoke(name_or_id)
+        self._drop_revoked()
+        return device
+
+    # ---------------------------------------------------------------- accepting
+    def _accept_loop(self) -> None:
+        while not self._stop.is_set():
+            try:
+                raw, _ = self._server.accept()
+            except (socket.timeout, TimeoutError):
+                continue
+            except OSError:
+                if self._stop.is_set():
+                    return
+                time.sleep(0.1)
+                continue
+            if not self._handshakes.acquire(blocking=False):
+                raw.close()              # too many half-open connections: shed load
+                continue
+            threading.Thread(target=self._handle, args=(raw,), daemon=True,
+                             name="coordinator-session").start()
+
+    def _handle(self, raw: socket.socket) -> None:
+        try:
+            try:
+                connection, identity = accept(raw, self.registry.key_for,
+                                              timeout=self.hello_timeout,
+                                              max_body=self.max_body)
+            except (OSError, ssl.SSLError):
+                with self._lock:
+                    self.refused += 1
+                return
+            try:
+                header, _ = connection.recv(timeout=self.hello_timeout)
+            except (OSError, ProtocolError, ValueError):
+                connection.close()
+                return
+            device = self.registry.get(identity)
+            if (header.get("type") != "hello" or header.get("device") != identity
+                    or device is None or device.revoked
+                    or header.get("version") != PROTOCOL_VERSION):
+                connection.close()
+                return
+            try:
+                session = _Session(device, connection, header)
+            except (TypeError, ValueError, AttributeError) as error:
+                with self._lock:
+                    self._stats(device.id)["last_error"] = f"bad hello: {error}"[:300]
+                connection.close()
+                return
+        finally:
+            self._handshakes.release()
+        with self._lock:
+            self._event("hello", device.name, "", connection.peer)
+            old = self.sessions.get(device.id)
+            self.sessions[device.id] = session
+            stats = self._stats(device.id)
+            stats["connections"] += 1
+            stats["address"] = connection.peer
+        if old is not None:
+            self._drop(old, "replaced by a new connection")
+        self._wake.set()
+        self._read(session)
+
+    def _stats(self, device_id: str) -> Dict[str, Any]:
+        return self.stats.setdefault(device_id, {
+            "done": 0, "failed": 0, "declined": 0, "vanished": 0, "disagreements": 0,
+            "busy_seconds": 0.0, "bytes_in": 0, "bytes_out": 0, "connections": 0,
+            "address": None, "link_bytes": 0, "link_seconds": 0.0, "last_error": None,
+        })
+
+    def _read(self, session: _Session) -> None:
+        connection = session.connection
+        reason = "connection closed"
+        try:
+            while not self._stop.is_set() and not connection.closed:
+                header, body = connection.recv(timeout=self.lease_timeout)
+                session.last_seen = time.monotonic()
+                kind = header.get("type")
+                if kind == "heartbeat":
+                    with self._lock:
+                        was = session.available
+                        session.available = bool(header.get("available", True))
+                        session.reason = header.get("reason")
+                        session.battery = header.get("battery", session.battery)
+                    if session.available and not was:
+                        self._wake.set()
+                elif kind == "result":
+                    timing = dict(connection.timing)
+                    self._on_result(session, header, body, timing)
+        except (socket.timeout, TimeoutError):
+            reason = f"silent for {self.lease_timeout:.0f} s"
+        except ProtocolError as error:
+            reason = f"protocol error: {error}"
+            with self._lock:
+                self._stats(session.device.id)["last_error"] = reason
+        except (OSError, ValueError) as error:
+            reason = f"connection lost: {error}"
+        finally:
+            self._drop(session, reason)
+
+    # ------------------------------------------------------------------ results
+    def _on_result(self, session: _Session, header: dict, body: bytes,
+                   timing: dict) -> None:
+        device_id = session.device.id
+        task_id = str(header.get("id", ""))
+        cancels: List[Tuple[str, List[str]]] = []
+        with self._lock:
+            self._event("result", session.device.name, task_id, ",".join(
+                k for k in ("ok", "declined", "cancelled", "permanent") if header.get(k))
+                + (f" {header.get('error')}"[:200] if header.get("error") else ""))
+            stats = self._stats(device_id)
+            job = self.jobs.get(task_id)
+            if job is None or task_id not in session.running:
+                session.running.discard(task_id)
+                return                   # late: cancelled, or another device won
+            session.running.discard(task_id)
+            started = job.leases.pop(device_id, time.monotonic())
+            seconds = time.monotonic() - started
+            stats["busy_seconds"] += seconds
+            if timing.get("bytes", 0) >= 64 * 1024 and timing.get("seconds", 0) > 0:
+                stats["link_bytes"] += timing["bytes"]
+                stats["link_seconds"] += timing["seconds"]
+            if header.get("ok"):
+                stats["done"] += 1
+                stats["bytes_in"] += len(body)
+                stats["bytes_out"] += len(job.body)
+                self.durations.setdefault(job.kind, []).append(seconds)
+                del self.durations[job.kind][:-1000]
+                result = TaskResult(
+                    id=job.id, kind=job.kind, meta=dict(header.get("meta") or {}),
+                    body=body, sha256=hashlib.sha256(body).hexdigest(),
+                    device=session.device.name, seconds=seconds, attempts=job.attempts)
+                if job.first is not None:
+                    # The second opinion on a deterministic task.
+                    first = job.first
+                    first.checked_by = session.device.name
+                    first.verified = first.sha256 == result.sha256
+                    if not first.verified:
+                        self._disagree(job, first, result, job.first_device, device_id)
+                    self._finish(job, first)
+                elif job.verify:
+                    # Keep the result and ask a second device. A duplicate already
+                    # running elsewhere (a straggler re-run) is that second opinion.
+                    job.first, job.first_device = result, device_id
+                    job.speculated = False
+                    if not job.leases and not self._could_check(job):
+                        self._finish(job, result)
+                else:
+                    self._finish(job, result)
+                    if job.leases:
+                        cancels.append((job.id, list(job.leases)))
+                        for other in job.leases:
+                            self._release(other, job.id)
+                        job.leases.clear()
+            elif header.get("cancelled"):
+                pass
+            elif header.get("declined"):
+                stats["declined"] += 1
+                job.avoid[device_id] = job.declined[device_id] = time.monotonic()
+                # Believe the refusal until the worker's next heartbeat says otherwise,
+                # so a paused worker is not offered the same task every tick.
+                session.available = False
+                session.reason = str(header.get("error") or "declined")
+            else:
+                error = str(header.get("error") or "failed")[:1000]
+                stats["failed"] += 1
+                stats["last_error"] = error
+                job.failures.append((session.device.name, error))
+                job.tried.add(device_id)
+                if job.first is not None:
+                    # The checker failed, not the task: return the first result as is.
+                    self._finish(job, job.first)
+                elif header.get("permanent"):
+                    self._fail(job)
+                elif len(job.failures) >= self.max_attempts and not job.leases:
+                    self._fail(job)
+        self._flush()
+        for task_id, devices in cancels:
+            self._send_cancels(task_id, devices)
+        self._wake.set()
+
+    def _disagree(self, job: _Job, first: TaskResult, second: TaskResult,
+                  first_device: Optional[str], second_device: str) -> None:
+        record = {
+            "task": job.id, "kind": job.kind, "time": time.time(),
+            first.device: first.sha256, second.device: second.sha256,
+        }
+        first.disagreement = record
+        self.disagreements.append(record)
+        for device_id in (first_device, second_device):
+            if device_id:
+                self._stats(device_id)["disagreements"] += 1
+
+    def _event(self, event: str, device: str = "", task: str = "", detail: str = "") -> None:
+        self.events.append((round(time.time(), 3), event, device, task, detail))
+
+    def _finish(self, job: _Job, result: TaskResult) -> None:
+        """Mark done; the future is resolved by ``_flush`` once the lock is released, so
+        a caller's done-callback never runs while the coordinator holds its lock."""
+        self._event("done", result.device, job.id,
+                    f"verified={result.verified} attempts={job.attempts}")
+        job.done = True
+        result.attempts = job.attempts
+        self.jobs.pop(job.id, None)
+        self._deferred.append((job.future, result, None))
+
+    def _fail(self, job: _Job) -> None:
+        self._event("failed", "", job.id, f"attempts={job.attempts}")
+        job.done = True
+        self.jobs.pop(job.id, None)
+        self._deferred.append(
+            (job.future, None, RemoteTaskError(job.id, job.kind, job.failures)))
+
+    def _flush(self) -> None:
+        with self._lock:
+            deferred, self._deferred = self._deferred, []
+        for future, result, error in deferred:
+            if future.done():
+                continue
+            try:
+                if error is not None:
+                    future.set_exception(error)
+                else:
+                    future.set_result(result)
+            except concurrent.futures.InvalidStateError:
+                pass       # cancelled by the caller in the meantime
+
+    def _release(self, device_id: str, task_id: str) -> None:
+        session = self.sessions.get(device_id)
+        if session is not None:
+            session.running.discard(task_id)
+
+    def _send_cancels(self, task_id: str, devices: Sequence[str]) -> None:
+        for device_id in devices:
+            with self._lock:
+                session = self.sessions.get(device_id)
+            if session is not None:
+                try:
+                    session.connection.send("cancel", task_id)
+                except (OSError, ValueError):
+                    pass
+
+    # ------------------------------------------------------------------ dropping
+    def _drop(self, session: _Session, reason: str) -> None:
+        session.connection.close()
+        with self._lock:
+            self._event("drop", session.device.name, "", reason[:200])
+            if self.sessions.get(session.device.id) is session:
+                del self.sessions[session.device.id]
+            stats = self._stats(session.device.id)
+            now = time.monotonic()
+            for task_id in list(session.running):
+                job = self.jobs.get(task_id)
+                if job is None or job.done:
+                    continue
+                if job.leases.pop(session.device.id, None) is not None:
+                    stats["vanished"] += 1
+                    job.avoid[session.device.id] = now
+                    job.failures.append((session.device.name, f"vanished: {reason}"))
+                    if job.first is not None and not job.leases:
+                        self._finish(job, job.first)   # the checker vanished
+                    elif len(job.failures) >= self.max_attempts and not job.leases:
+                        self._fail(job)
+            session.running.clear()
+        self._flush()
+        self._wake.set()
+
+    def _drop_revoked(self) -> None:
+        with self._lock:
+            revoked = [s for s in self.sessions.values()
+                       if self.registry.is_revoked(s.device.id)]
+        for session in revoked:
+            try:
+                session.connection.send("bye", reason="revoked")
+            except (OSError, ValueError):
+                pass
+            self._drop(session, "revoked")
+
+    # ---------------------------------------------------------------- scheduling
+    def _schedule_loop(self) -> None:
+        last_beat = last_status = 0.0
+        while not self._stop.is_set():
+            self._wake.wait(self.tick)
+            self._wake.clear()
+            now = time.monotonic()
+            try:
+                self._drop_revoked()
+                self._expire(now)
+                self._prune_cancelled()
+                self._stragglers(now)
+                assigned = self._assign(now)
+                self._flush()
+                for session, job in assigned:
+                    self._send_task(session, job)
+                if now - last_beat >= self.heartbeat:
+                    last_beat = now
+                    self._beat()
+                if now - last_status >= 2.0:
+                    last_status = now
+                    self.write_status()
+            except Exception as error:   # the scheduler must outlive any one bug
+                self.errors.append(f"{type(error).__name__}: {error}")
+                del self.errors[:-100]
+
+    def _expire(self, now: float) -> None:
+        with self._lock:
+            # A large result still arriving counts as alive: its sender cannot heartbeat
+            # until the frame is through, but every chunk is progress.
+            silent = [s for s in self.sessions.values()
+                      if now - max(s.last_seen, s.connection.last_progress)
+                      > self.lease_timeout]
+        for session in silent:
+            self._drop(session, f"silent for {self.lease_timeout:.0f} s")
+
+    def _prune_cancelled(self) -> None:
+        with self._lock:
+            cancelled = [j for j in self.jobs.values() if j.future.cancelled()]
+            for job in cancelled:
+                job.done = True
+                self.jobs.pop(job.id, None)
+                for device_id in job.leases:
+                    self._release(device_id, job.id)
+            pending = [(j.id, list(j.leases)) for j in cancelled if j.leases]
+        for task_id, devices in pending:
+            self._send_cancels(task_id, devices)
+
+    def _stragglers(self, now: float) -> None:
+        with self._lock:
+            for job in self.jobs.values():
+                if job.done or job.speculated or job.first is not None or len(job.leases) != 1:
+                    continue
+                samples = self.durations.get(job.kind, [])
+                if len(samples) < self.min_samples:
+                    continue
+                limit = self.straggler_factor * _percentile(samples, 0.9)
+                started = next(iter(job.leases.values()))
+                if now - started > limit:
+                    job.speculated = True
+
+    def _eligible(self, session: _Session, job: _Job, now: float, strict: bool) -> bool:
+        device_id = session.device.id
+        if session.closing or not session.available:
+            return False
+        if len(session.running) >= session.limits.max_tasks:
+            return False
+        if job.kind not in session.kinds or device_id in job.leases:
+            return False
+        if device_id == job.first_device:
+            return False
+        # Where a task failed or vanished is avoided while any other device can take
+        # it; with no other device it is tried again there, up to max_attempts.
+        if strict and (device_id in job.tried or now - job.avoid.get(
+                device_id, float("-inf")) < 2 * self.lease_timeout):
+            return False
+        if now - job.declined.get(device_id, float("-inf")) < max(self.heartbeat, 1.0):
+            return False
+        return session.limits.admits(job.needs, session.capabilities) is None
+
+    def _could_check(self, job: _Job) -> bool:
+        """Whether any connected device other than the first could run the check."""
+        for session in self.sessions.values():
+            if (session.device.id != job.first_device and job.kind in session.kinds
+                    and session.limits.admits(job.needs, session.capabilities) is None):
+                return True
+        return False
+
+    def _assign(self, now: float) -> List[Tuple[_Session, _Job]]:
+        out = []
+        with self._lock:
+            sessions = list(self.sessions.values())
+            if not sessions:
+                return out
+            for job in sorted(self.jobs.values(), key=lambda j: j.created):
+                if job.done or len(job.leases) >= job.wanted:
+                    continue
+                if job.first is not None and not self._could_check(job):
+                    self._finish(job, job.first)
+                    continue
+                chosen = None
+                for strict in (True, False):
+                    if strict is False and job.leases:
+                        break     # a duplicate goes only to a device not avoided
+                    candidates = [s for s in sessions if self._eligible(s, job, now, strict)]
+                    if candidates:
+                        chosen = min(candidates, key=lambda s: (
+                            len(s.running), s.last_assigned, s.device.name))
+                        break
+                if chosen is None:
+                    continue
+                chosen.running.add(job.id)
+                chosen.last_assigned = now
+                job.leases[chosen.device.id] = now
+                job.attempts += 1
+                self._event("lease", chosen.device.name, job.id,
+                            "check" if job.first is not None else
+                            ("speculative" if len(job.leases) > 1 else ""))
+                out.append((chosen, job))
+        return out
+
+    def _send_task(self, session: _Session, job: _Job) -> None:
+        try:
+            session.connection.send("task", job.id, body=job.body, kind=job.kind,
+                                    params=job.params, needs=job.needs)
+        except (OSError, ValueError, ProtocolError) as error:
+            self._drop(session, f"send failed: {error}")
+
+    def _beat(self) -> None:
+        with self._lock:
+            sessions = list(self.sessions.values())
+        for session in sessions:
+            try:
+                session.connection.send("heartbeat")
+            except (OSError, ValueError):
+                pass
+
+    # -------------------------------------------------------------------- status
+    def status(self) -> List[dict]:
+        rows = []
+        with self._lock:
+            for device in self.registry.devices():
+                session = self.sessions.get(device.id)
+                stats = dict(self._stats(device.id))
+                busy = stats["busy_seconds"]
+                row = {
+                    "name": device.name,
+                    "id": device.id,
+                    "revoked": device.revoked,
+                    "connected": session is not None,
+                    "address": stats["address"],
+                    "available": session.available if session else None,
+                    "reason": session.reason if session else None,
+                    "capabilities": session.capabilities if session else None,
+                    "limits": session.limits.to_json() if session else None,
+                    "kinds": sorted(session.kinds) if session else [],
+                    "current": sorted(
+                        f"{self.jobs[t].kind}:{t}" for t in session.running
+                        if t in self.jobs) if session else [],
+                    "done": stats["done"],
+                    "failed": stats["failed"],
+                    "declined": stats["declined"],
+                    "vanished": stats["vanished"],
+                    "disagreements": stats["disagreements"],
+                    "tasks_per_hour": round(stats["done"] / busy * 3600, 1) if busy else None,
+                    "mb_per_second": (round(stats["bytes_out"] / busy / 1e6, 3)
+                                      if busy else None),
+                    "link_mbit": (round(stats["link_bytes"] * 8 / stats["link_seconds"] / 1e6,
+                                        1) if stats["link_seconds"] else None),
+                    "last_error": stats["last_error"],
+                }
+                rows.append(row)
+        return rows
+
+    def write_status(self) -> Optional[Path]:
+        with self._lock:
+            data = {"time": time.time(), "address": "%s:%s" % self.address,
+                    "queued": sum(1 for j in self.jobs.values() if not j.leases),
+                    "running": sum(len(j.leases) for j in self.jobs.values()),
+                    "refused_handshakes": self.refused,
+                    "disagreements": list(self.disagreements[-20:]),
+                    "events": list(self.events)[-50:],
+                    "devices": self.status()}
+        try:
+            folder = self.status_path.parent
+            folder.mkdir(parents=True, exist_ok=True)
+            handle, temporary = tempfile.mkstemp(prefix=".status.", dir=folder)
+            with os.fdopen(handle, "w", encoding="utf-8") as out:
+                json.dump(data, out, indent=1, default=str)
+            os.replace(temporary, self.status_path)
+            return self.status_path
+        except OSError:
+            return None
+
+
+def format_status(rows: Sequence[dict]) -> str:
+    """The status table for a terminal."""
+    def gib(value):
+        return f"{value / (1 << 30):.0f}G" if value else "?"
+
+    header = ("device", "state", "cores", "ram", "gpu", "ffmpeg", "battery", "current",
+              "done", "fail", "tasks/h", "link", "note")
+    lines = [header]
+    for row in rows:
+        caps = row.get("capabilities") or {}
+        if row.get("revoked"):
+            state = "revoked"
+        elif not row.get("connected"):
+            state = "offline"
+        elif row.get("available"):
+            state = "ready" if not row.get("current") else "busy"
+        else:
+            state = "paused"
+        gpus = caps.get("gpus") or []
+        gpu = ",".join(f"{g.get('name')}" for g in gpus) if gpus else ("-" if caps else "")
+        power = caps.get("battery") or {}
+        if not caps:
+            battery = ""
+        elif power.get("present") is False:
+            battery = "mains"
+        elif power.get("charging") is None:
+            battery = "?"
+        else:
+            battery = f"{power.get('percent', '?')}%{'+' if power.get('charging') else ''}"
+        note = row.get("reason") or row.get("last_error") or ""
+        if row.get("disagreements"):
+            note = f"{row['disagreements']} disagreement(s) " + note
+        lines.append((
+            row["name"], state, str(caps.get("cpu_cores", "")) if caps else "",
+            gib((caps.get("memory") or {}).get("total")) if caps else "", gpu,
+            ("yes" if caps.get("ffmpeg") else "no") if caps else "", battery,
+            ",".join(row.get("current") or []) or "-", str(row.get("done", 0)),
+            str(row.get("failed", 0)),
+            "" if row.get("tasks_per_hour") is None else str(row["tasks_per_hour"]),
+            "" if row.get("link_mbit") is None else f"{row['link_mbit']}Mb/s",
+            note[:60],
+        ))
+    widths = [max(len(str(line[i])) for line in lines) for i in range(len(header))]
+    return "\n".join("  ".join(str(cell).ljust(width) for cell, width in zip(line, widths))
+                     .rstrip() for line in lines)

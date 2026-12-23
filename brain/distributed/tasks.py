@@ -1,0 +1,454 @@
+"""The task kinds a worker will run — a list you can read, not a capability to run code.
+
+A kind is registered with ``@register("name")`` over a handler::
+
+    handler(params, body, workdir, limits) -> (meta, body)
+
+``params`` is a JSON object from the coordinator, ``body`` the shipped bytes, ``workdir``
+a fresh folder the worker deletes afterwards, ``limits`` the worker owner's
+``Limits``. Every handler validates every parameter (unknown ones are refused, numbers
+are range-checked, choices come from fixed lists), never uses a shell, builds external
+commands from a fixed template, and reads files only inside the owner's shared folder —
+resolved, symlinks followed, and checked not to escape it.
+
+There is deliberately no kind that runs caller-supplied code or commands, and
+``register`` refuses names that would suggest one. Adding a kind is a code change on the
+worker's device, made by its owner.
+
+Kinds:
+
+``transcode``    one media file to a short side of 128 px (by default) and 16 kHz mono,
+                 the recipe of ``scripts/transcode_life.py``; from shipped bytes or a
+                 path inside the shared folder.
+``vocab_count``  token counts over shipped text with a shipped ``tokenizer.json``.
+                 Deterministic: the same input gives byte-identical output anywhere,
+                 so the coordinator can cross-check two devices.
+"""
+
+from __future__ import annotations
+
+import contextvars
+import hashlib
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import tempfile
+import threading
+import time
+from collections import OrderedDict
+from dataclasses import dataclass, field
+from pathlib import Path, PurePosixPath, PureWindowsPath
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+
+from .limits import Limits
+
+Handler = Callable[[dict, bytes, Path, Limits], Tuple[dict, bytes]]
+
+#: Set by the worker for the thread running a task; handlers that run a subprocess poll
+#: it and stop the process group when the coordinator cancels.
+CANCEL: contextvars.ContextVar[Optional[threading.Event]] = contextvars.ContextVar(
+    "brain_distributed_cancel", default=None)
+#: Cores on this device, set by the worker so handlers can size thread pools.
+CORES: contextvars.ContextVar[int] = contextvars.ContextVar(
+    "brain_distributed_cores", default=os.cpu_count() or 1)
+
+
+class TaskError(Exception):
+    """A task that cannot be done. ``permanent`` errors (bad parameters, a path outside
+    the shared folder, an unknown kind) would fail on any device, so they are not
+    retried elsewhere."""
+
+    def __init__(self, message: str, *, permanent: bool = False):
+        super().__init__(message)
+        self.permanent = permanent
+
+
+class Invalid(TaskError):
+    def __init__(self, message: str):
+        super().__init__(message, permanent=True)
+
+
+class Cancelled(TaskError):
+    pass
+
+
+@dataclass(frozen=True)
+class TaskKind:
+    name: str
+    handler: Handler
+    deterministic: bool = False
+    needs: Dict[str, Any] = field(default_factory=dict)
+
+
+KINDS: Dict[str, TaskKind] = {}
+
+_KIND_NAME = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
+#: Words that name "run this for me". A kind with one of these names would be a remote
+#: shell by another name, so it cannot be registered at all.
+FORBIDDEN_WORDS = frozenset({
+    "bash", "cmd", "code", "command", "eval", "exec", "execute", "powershell", "py",
+    "python", "run", "script", "sh", "shell", "spawn", "subprocess", "system",
+})
+
+
+def register(kind: str, *, deterministic: bool = False,
+             needs: Optional[Dict[str, Any]] = None,
+             registry: Optional[Dict[str, TaskKind]] = None):
+    """Decorator: add ``handler`` as the implementation of ``kind``."""
+    table = KINDS if registry is None else registry
+    if not _KIND_NAME.match(kind or ""):
+        raise ValueError(f"task kind {kind!r}: lowercase letters, digits and '_'")
+    if set(kind.split("_")) & FORBIDDEN_WORDS:
+        raise ValueError(f"task kind {kind!r} names code execution; there is no such kind")
+    if kind in table:
+        raise ValueError(f"task kind {kind!r} is already registered")
+
+    def wrap(handler: Handler) -> Handler:
+        table[kind] = TaskKind(kind, handler, deterministic, dict(needs or {}))
+        return handler
+
+    return wrap
+
+
+def get(kind: str, registry: Optional[Dict[str, TaskKind]] = None) -> TaskKind:
+    table = KINDS if registry is None else registry
+    if not isinstance(kind, str) or kind not in table:
+        raise Invalid(f"unknown task kind {kind!r}; this worker runs "
+                      f"{', '.join(sorted(table)) or 'nothing'}")
+    return table[kind]
+
+
+def run(kind: str, params: Any, body: bytes, workdir: Path, limits: Limits,
+        registry: Optional[Dict[str, TaskKind]] = None) -> Tuple[dict, bytes]:
+    task = get(kind, registry)
+    if not isinstance(params, dict):
+        raise Invalid("params must be a JSON object")
+    meta, out = task.handler(params, bytes(body or b""), Path(workdir), limits)
+    if not isinstance(meta, dict) or not isinstance(out, (bytes, bytearray)):
+        raise TaskError(f"{kind} handler returned {type(meta).__name__}, "
+                        f"{type(out).__name__}; expected (dict, bytes)")
+    return meta, bytes(out)
+
+
+# -------------------------------------------------------------------- validation
+class Params:
+    """Reads parameters one by one, checking each, and refuses any left unread."""
+
+    def __init__(self, params: dict):
+        self.params = params
+        self.used = set()
+
+    def _take(self, name: str):
+        self.used.add(name)
+        return self.params.get(name)
+
+    def integer(self, name: str, low: int, high: int, default: Optional[int] = None) -> int:
+        value = self._take(name)
+        if value is None:
+            if default is None:
+                raise Invalid(f"{name} is required")
+            return default
+        if not isinstance(value, int) or isinstance(value, bool) or not low <= value <= high:
+            raise Invalid(f"{name} must be an integer from {low} to {high}, not {value!r}")
+        return value
+
+    def choice(self, name: str, options: Sequence, default=None):
+        value = self._take(name)
+        if value is None:
+            return default
+        if isinstance(value, bool) or value not in options:
+            raise Invalid(f"{name} must be one of {list(options)}, not {value!r}")
+        return value
+
+    def text(self, name: str, max_length: int = 4096, pattern: Optional[str] = None,
+             default: Optional[str] = None) -> Optional[str]:
+        value = self._take(name)
+        if value is None:
+            return default
+        if not isinstance(value, str) or not value or len(value) > max_length:
+            raise Invalid(f"{name} must be a non-empty string of at most "
+                          f"{max_length} characters")
+        if "\x00" in value:
+            raise Invalid(f"{name} contains a NUL byte")
+        if pattern is not None and not re.fullmatch(pattern, value):
+            raise Invalid(f"{name} is not in the expected form")
+        return value
+
+    def done(self) -> None:
+        extra = sorted(set(self.params) - self.used)
+        if extra:
+            raise Invalid(f"unknown parameter(s): {', '.join(map(str, extra))}")
+
+
+def shared_path(limits: Limits, relative: str) -> Path:
+    """A file inside the owner's shared folder, or ``Invalid``.
+
+    The path must be relative, must not contain ``..``, and must still be inside the
+    folder after every symlink is resolved — a link inside the folder that points out
+    of it is refused like any other escape.
+    """
+    if not limits.shared_folder:
+        raise Invalid("this worker has no shared folder")
+    if not isinstance(relative, str) or not relative or "\x00" in relative:
+        raise Invalid("path must be a non-empty string")
+    posix, windows = PurePosixPath(relative), PureWindowsPath(relative)
+    if posix.is_absolute() or windows.anchor or windows.drive:
+        raise Invalid(f"path {relative!r} is absolute; paths are relative to the "
+                      f"shared folder")
+    if ".." in posix.parts or ".." in windows.parts:
+        raise Invalid(f"path {relative!r} escapes the shared folder")
+    root = Path(limits.shared_folder).resolve()
+    try:
+        target = (root / relative).resolve(strict=True)
+    except (OSError, RuntimeError):
+        if not (root / relative).resolve().is_relative_to(root):
+            raise Invalid(f"path {relative!r} escapes the shared folder") from None
+        # Not permanent: another device's shared folder may hold it.
+        raise TaskError(f"path {relative!r} does not exist in this shared folder") from None
+    if not target.is_relative_to(root):
+        raise Invalid(f"path {relative!r} escapes the shared folder")
+    if not target.is_file():
+        raise Invalid(f"path {relative!r} is not a file")
+    return target
+
+
+# --------------------------------------------------------------- running commands
+_ENV_KEEP = ("PATH", "LANG", "LC_ALL", "SYSTEMROOT")
+
+
+def run_command(argv: List[str], *, workdir: Path, timeout: float, limits: Limits
+                ) -> Tuple[int, str]:
+    """Run a fixed argv (never through a shell) in its own process group.
+
+    Stops the whole group on timeout or cancel. Returns (returncode, stderr tail).
+    """
+    cancel = CANCEL.get()
+    env = {k: os.environ[k] for k in _ENV_KEEP if k in os.environ}
+    env.update(HOME=str(workdir), TMPDIR=str(workdir))
+    with tempfile.TemporaryFile(dir=workdir) as errors:
+        process = subprocess.Popen(
+            argv, shell=False, cwd=workdir, env=env, stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL, stderr=errors,
+            start_new_session=(os.name == "posix"),
+        )
+        if limits.niceness and hasattr(os, "setpriority"):
+            try:
+                os.setpriority(os.PRIO_PROCESS, process.pid, limits.niceness)
+            except OSError:
+                pass
+        deadline = time.monotonic() + timeout
+        reason = None
+        while process.poll() is None:
+            if cancel is not None and cancel.is_set():
+                reason = "cancelled"
+            elif time.monotonic() > deadline:
+                reason = f"timed out after {timeout:.0f} s"
+            if reason:
+                _stop(process)
+                break
+            time.sleep(0.05)
+        errors.seek(0)
+        tail = errors.read()[-2000:].decode("utf-8", errors="replace").strip()
+    if reason == "cancelled":
+        raise Cancelled("cancelled")
+    if reason:
+        raise TaskError(reason)
+    return process.returncode, tail
+
+
+def _stop(process: subprocess.Popen) -> None:
+    try:
+        if os.name == "posix":
+            os.killpg(process.pid, signal.SIGKILL)
+        else:
+            process.kill()
+    except (ProcessLookupError, PermissionError, OSError):
+        pass
+    try:
+        process.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        pass
+
+
+# ---------------------------------------------------------------------- transcode
+AUDIO_RATES = (8_000, 16_000, 22_050, 24_000, 32_000, 44_100, 48_000)
+PRESETS = ("ultrafast", "superfast", "veryfast", "faster", "fast", "medium")
+
+
+def transcode_command(ffmpeg: str, source: Path, destination: Path, *, height: int,
+                      crf: int, rate: int, audio_kbps: int, preset: str, threads: int,
+                      max_bytes: Optional[int]) -> List[str]:
+    """The ffmpeg argv: ``scripts/transcode_life.py``'s recipe, as a fixed template.
+
+    Only validated numbers and choices are substituted. Input and output are absolute
+    paths under the ``file:`` protocol with ``-protocol_whitelist file``, so a crafted
+    input (an HLS playlist, a concat list) cannot make ffmpeg open a network URL.
+    """
+    for name, value in (("height", height), ("crf", crf), ("rate", rate),
+                        ("audio_kbps", audio_kbps), ("threads", threads)):
+        if not isinstance(value, int) or isinstance(value, bool):
+            raise Invalid(f"{name} must be an integer")
+    if preset not in PRESETS:
+        raise Invalid(f"preset {preset!r}")
+    argv = [
+        ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
+        "-protocol_whitelist", "file",
+        "-i", f"file:{source}",
+        # Scale the SHORT side, whichever it is, and keep the aspect. -2 keeps the other
+        # side even, which H.264 requires.
+        "-vf", f"scale='if(gt(iw,ih),-2,{height})':'if(gt(iw,ih),{height},-2)'",
+        "-c:v", "libx264", "-preset", preset, "-crf", str(crf),
+        "-pix_fmt", "yuv420p",
+        "-c:a", "aac", "-b:a", f"{audio_kbps}k", "-ac", "1", "-ar", str(rate),
+        "-movflags", "+faststart",
+        "-threads", str(threads),
+    ]
+    if max_bytes is not None:
+        argv += ["-fs", str(int(max_bytes))]
+    argv.append(f"file:{destination}")
+    return argv
+
+
+@register("transcode", needs={"ffmpeg": True})
+def transcode(params: dict, body: bytes, workdir: Path, limits: Limits
+              ) -> Tuple[dict, bytes]:
+    p = Params(params)
+    height = p.integer("height", 112, 1080, 128)
+    crf = p.integer("crf", 0, 51, 28)
+    rate = p.choice("rate", AUDIO_RATES, 16_000)
+    audio_kbps = p.integer("audio_kbps", 16, 320, 64)
+    preset = p.choice("preset", PRESETS, "veryfast")
+    timeout = p.integer("timeout", 1, 86_400, 7_200)
+    relative = p.text("path", max_length=4096)
+    p.done()
+
+    ffmpeg = shutil.which("ffmpeg")
+    if ffmpeg is None:
+        raise TaskError("ffmpeg is not installed on this worker", permanent=False)
+    if relative is not None:
+        if body:
+            raise Invalid("give either a path or a body, not both")
+        source = shared_path(limits, relative)
+        size = source.stat().st_size
+    else:
+        if not body:
+            raise Invalid("nothing to transcode: no body and no path")
+        size = len(body)
+        if limits.max_disk is not None and size > limits.max_disk:
+            # Not permanent: another device's owner may allow more.
+            raise TaskError(f"input of {size:,} bytes exceeds this worker's disk limit")
+        free = shutil.disk_usage(workdir).free
+        if free < 2 * size:
+            raise TaskError(f"{free:,} bytes free; need about {2 * size:,}")
+        source = workdir / "input.bin"
+        source.write_bytes(body)
+    budget = None
+    if limits.max_disk is not None:
+        budget = limits.max_disk - (0 if relative is not None else size)
+        if budget <= 0:
+            raise TaskError("no disk left under this worker's limit for the output")
+    destination = workdir / "output.mp4"
+    argv = transcode_command(ffmpeg, source, destination, height=height, crf=crf,
+                             rate=rate, audio_kbps=audio_kbps, preset=preset,
+                             threads=limits.threads(CORES.get()), max_bytes=budget)
+    started = time.monotonic()
+    code, errors = run_command(argv, workdir=workdir, timeout=timeout, limits=limits)
+    if code != 0 or not destination.exists():
+        raise TaskError(f"ffmpeg failed ({code}): {errors[:500] or 'no message'}")
+    out = destination.read_bytes()
+    if not out:
+        raise TaskError("ffmpeg produced an empty file")
+    meta = {"height": height, "rate": rate, "crf": crf, "input_bytes": size,
+            "bytes": len(out), "seconds": round(time.monotonic() - started, 3)}
+    return meta, out
+
+
+# -------------------------------------------------------------------- vocab_count
+_TOKENIZERS: "OrderedDict[str, Any]" = OrderedDict()
+_TOKENIZERS_LOCK = threading.Lock()
+_PIECE_CHARS = 1 << 16
+
+
+def _tokenizer(raw: bytes, digest: str):
+    """Parse a tokenizer.json once per content; the last two are kept."""
+    with _TOKENIZERS_LOCK:
+        if digest in _TOKENIZERS:
+            _TOKENIZERS.move_to_end(digest)
+            return _TOKENIZERS[digest]
+    try:
+        from tokenizers import Tokenizer
+    except ImportError:
+        raise TaskError("the tokenizers package is not installed on this worker") from None
+    try:
+        tokenizer = Tokenizer.from_str(raw.decode("utf-8"))
+    except Exception as error:
+        raise Invalid(f"tokenizer.json does not load: {str(error)[:200]}") from None
+    with _TOKENIZERS_LOCK:
+        _TOKENIZERS[digest] = tokenizer
+        while len(_TOKENIZERS) > 2:
+            _TOKENIZERS.popitem(last=False)
+    return tokenizer
+
+
+def split_pieces(text: str, size: int = _PIECE_CHARS) -> List[str]:
+    """``scripts/build_vocabulary.py``'s cut: after a line break that is followed by
+    visible text, so no pre-tokenizer word (or run of blank lines) is split."""
+    pieces = []
+    start = 0
+    while len(text) - start > size:
+        cut = start + size
+        while cut < len(text) and not (text[cut - 1] == "\n" and not text[cut].isspace()):
+            cut += 1
+        pieces.append(text[start:cut])
+        start = cut
+    if start < len(text):
+        pieces.append(text[start:])
+    return pieces
+
+
+def pack_vocab_count(tokenizer_json: bytes, text: str) -> Tuple[dict, bytes]:
+    """The (params, body) for a ``vocab_count`` task."""
+    tokenizer_json = bytes(tokenizer_json)
+    params = {"tokenizer_bytes": len(tokenizer_json),
+              "tokenizer_sha256": hashlib.sha256(tokenizer_json).hexdigest()}
+    return params, tokenizer_json + text.encode("utf-8")
+
+
+def unpack_counts(body: bytes) -> Dict[int, int]:
+    data = json.loads(body.decode("utf-8"))
+    return {int(i): int(c) for i, c in data["counts"]}
+
+
+@register("vocab_count", deterministic=True, needs={"tokenizers": True})
+def vocab_count(params: dict, body: bytes, workdir: Path, limits: Limits
+                ) -> Tuple[dict, bytes]:
+    if not body:
+        raise Invalid("vocab_count needs a body: tokenizer.json followed by the text")
+    p = Params(params)
+    size = p.integer("tokenizer_bytes", 1, len(body))
+    expected = p.text("tokenizer_sha256", 64, pattern=r"[0-9a-f]{64}")
+    p.done()
+    raw, text_bytes = body[:size], body[size:]
+    digest = hashlib.sha256(raw).hexdigest()
+    if expected is not None and digest != expected:
+        raise Invalid("tokenizer.json does not match its sha256")
+    tokenizer = _tokenizer(raw, digest)
+    text = text_bytes.decode("utf-8", errors="replace")
+    counts: Dict[int, int] = {}
+    pieces = split_pieces(text)
+    cancel = CANCEL.get()
+    for start in range(0, len(pieces), 16):
+        if cancel is not None and cancel.is_set():
+            raise Cancelled("cancelled")
+        for encoding in tokenizer.encode_batch(pieces[start:start + 16]):
+            for token in encoding.ids:
+                counts[token] = counts.get(token, 0) + 1
+    ordered = sorted(counts.items())
+    out = json.dumps({"counts": ordered}, separators=(",", ":")).encode("utf-8")
+    meta = {"tokens": sum(counts.values()), "distinct": len(counts),
+            "vocab_size": tokenizer.get_vocab_size(), "chars": len(text),
+            "tokenizer_sha256": digest}
+    return meta, out
