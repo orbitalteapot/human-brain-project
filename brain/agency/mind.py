@@ -80,6 +80,7 @@ from typing import Callable, Dict, List, Optional, Sequence
 import torch
 
 from ..regions.basal_ganglia import ACTIONS, INSTRUMENTS, policy_loss
+from ..selfhood.interoception import CHANNELS
 from .tools import ToolBox, ToolResult
 
 MAX_LOG = 20_000          # instrument calls kept, and unwritten log rows of each kind
@@ -323,6 +324,11 @@ class Decision:
     probabilities: Dict[str, float] = field(default_factory=dict)
     instrument: str = ""       # which advisor a consult asked
     timestamp: float = field(default_factory=time.time)
+    # What the self measured in itself at the moment of choosing, and what it had just
+    # heard: the awareness measures ask whether the first predicts the choice beyond
+    # what the second (what an observer sees) does.
+    self_state: Dict[str, float] = field(default_factory=dict)
+    heard: str = ""
 
 
 @dataclass
@@ -395,6 +401,7 @@ class Mind:
         self._body_version: Optional[int] = None
         self._body_seen = 0                     # body events already in its autobiography
         self._asked: str = ""
+        self._heard: str = ""
         self._pending_states: List[torch.Tensor] = []
         self._pending_actions: List[int] = []
         self._pending_rewards: List[float] = []
@@ -585,7 +592,15 @@ class Mind:
             "probabilities": {a: round(float(p), 6) for a, p in zip(ACTIONS, probabilities)},
             "state": memory.detach().clone(),
             "temperature": temperature,
+            "self_state": self._self_state(),
         }
+
+    def _self_state(self) -> Dict[str, float]:
+        observation = self.session.self_observation
+        state = observation.get("state") if observation is not None else None
+        if state is None:
+            return {}
+        return {name: round(float(getattr(state, name, 0.0)), 6) for name in CHANNELS}
 
     # ------------------------------------------------------------ measuring
     def _record(self, domain: str, correct: float) -> None:
@@ -606,6 +621,7 @@ class Mind:
         self.embody()
         calls_at_start = self.instruments.calls
         now = time.time()
+        self._heard = heard
         if heard.strip():
             self.session.state.remember_turn(speaker, heard, now, self.session.state.age_years)
         self._perceive(heard)
@@ -890,6 +906,7 @@ class Mind:
             confidence_before=before, confidence_after=after,
             goal=self.goal.domain if self.goal else "", detail=detail[:200], reward=reward,
             probabilities=dict(choice.get("probabilities") or {}), instrument=instrument,
+            self_state=dict(choice.get("self_state") or {}), heard=self._heard[:200],
         )
         self.decisions.append(decision)
         self._unwritten_row("decisions", asdict(decision))
@@ -910,6 +927,7 @@ class Mind:
             confidence_before=confidence, confidence_after=confidence,
             goal=self.goal.domain if self.goal else "",
             probabilities=dict(choice.get("probabilities") or {}),
+            self_state=dict(choice.get("self_state") or {}), heard=self._heard[:200],
         )
         self._unwritten_row("decisions", asdict(decision))
 
