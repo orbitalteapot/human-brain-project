@@ -23,6 +23,15 @@ That closes the loop the whole self-system turns on:
 
 The turn-taking head is gone. Conversational timing is a motor competence, and this
 being has no motor output.
+
+**The policy may be kept at a higher precision than the brain around it.** The Mind
+(``brain/agency/mind.py``) trains this module live, a few small steps per conversation,
+and keeps it in float32 even inside a bf16 brain: an Adam step of about 1e-4 is below
+half a bf16 ulp for any weight larger than about 0.03, so on bf16 weights most live
+updates would round away and the policy would not learn from talking at all.
+``forward`` and ``policy`` therefore cast their input to this module's own parameter
+dtype, so a float32 ganglia runs inside a bf16 ``Brain.encode`` unchanged; its logits
+and value come out in float32.
 """
 
 from __future__ import annotations
@@ -70,11 +79,19 @@ class BasalGanglia(nn.Module):
             nn.Linear(dim, dim // 4), nn.GELU(), nn.Linear(dim // 4, 1)
         )
 
+    @property
+    def dtype(self) -> torch.dtype:
+        """The precision the policy is held at, which may differ from the brain's."""
+        return self.action_head[0].weight.dtype
+
     def forward(self, memory: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
+        # Cast to this module's own precision: the Mind keeps the policy in float32
+        # inside a bf16 brain, and memory arrives in the brain's dtype.
+        memory = memory.to(self.dtype)
         return self.action_head(memory), self.value_head(memory).squeeze(-1)
 
     def policy(self, memory: torch.Tensor, temperature: float = 1.0) -> Dict[str, torch.Tensor]:
-        logits, value = self(memory)
+        logits, value = self(memory.to(self.dtype))
         probabilities = (logits / max(temperature, 1e-6)).softmax(dim=-1)
         return {
             "logits": logits,

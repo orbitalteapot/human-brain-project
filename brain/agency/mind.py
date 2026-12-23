@@ -2,25 +2,42 @@
 
 An ordinary LLM agent puts a large model at the centre of a loop and gives it tools.
 This is built the other way round, because the owner's requirement was that the sense
-of self develops over time and is master over the borrowed models. Mastery here is a
-mechanical property, not a framing:
+of self develops over time and is master over the borrowed models. What that means
+here, exactly:
 
-* **Nothing calls a model unless the self's policy selects it.** Each turn the being
-  perceives what was said, reads its own measured state, and its trained basal ganglia
-  choose among seven epistemic actions. ``consult`` and ``use_tool`` are two of them.
-  Actions that cannot run right now are masked rather than imagined.
+* **Knowledge enters a turn only through a choice of the self's policy.** Each turn the
+  being perceives what was said, reads its own measured state, and its basal ganglia
+  choose among seven epistemic actions; actions that cannot run right now are masked
+  rather than imagined. Two of them pick up an instrument: ``consult`` asks a borrowed
+  model a question, and ``use_tool`` has the voice propose a tool call (or a new tool)
+  that the toolbox then checks and runs. Those are the only two places a borrowed model
+  is asked for anything.
 
-* **Every choice is scored the same way, by what it did to the self.** After each
-  action the being re-perceives and re-measures its confidence. The change is the
-  reward, logged with the action, and ``improve`` trains the policy on those logs with
-  the same advantage-weighted objective the lifespan trainer uses. An instrument that
-  never helps stops being chosen; one that does gets reached for when confidence is low.
+* **The voice expresses; it does not decide what is said.** When a voice is attached it
+  also words every reply and every question the self asks, and that wording is *not* a
+  policy choice: it happens on every turn. What the voice is shown is limited to what
+  the self supplies — its own draft from its language cortex, what it learned *this
+  turn* by consulting or from a tool, its measured state and confidence, and the goal
+  it is pursuing; a question's prompt also quotes the words it did not understand. It
+  is told to express only that and to add no facts. It is not shown the conversation,
+  and there is no open "you: ... / it:" dialogue for it to continue. A prompt cannot
+  force a model to obey; what is enforced is what is put in front of it. With no voice
+  the being answers with the draft itself, in its own (much weaker) words.
 
-* **The voice is borrowed; the state is not.** When an instrument words the reply, the
-  prompt is built from measured quantities — confidence, surprise, affect, the goal it
-  is pursuing, what it just learned — and the being's own confidence is reported from
-  metacognition, never generated. If the instrument is removed, the being still
-  answers, in its own (much weaker) voice.
+* **Every call is on the record.** Each instrument call is logged with its purpose —
+  ``consult`` and ``tool`` bring knowledge in, ``reply`` and ``question`` express — and
+  the action that was running when it was made. "Knowledge comes only from consult and
+  use_tool" is therefore checked from records (``who_decides`` in
+  ``brain/eval/selfhood.py``), not asserted.
+
+* **Every action that runs is scored the same way, by what it did to the self.** After
+  each action the being re-perceives what the action produced and re-measures its
+  confidence. The change is the reward, logged with the action and the policy's full
+  action distribution, and ``improve`` trains the policy on those logs with the same
+  advantage-weighted objective the lifespan trainer uses. ``report`` ends deliberation
+  and runs nothing; it is logged for the measures but not trained on. The policy is
+  kept in float32 even when the brain is bf16, because live steps of about 1e-4 are
+  below half a bf16 ulp for most of its weights and would round away.
 
 **Wanting to improve** is the third piece, and the one the owner put first. It is a
 drive whose satisfaction is measured improvement. The self-model knows, from its own
@@ -32,17 +49,28 @@ error in that domain is falling becomes part of goal congruence, so its affect f
 the same signal: valence is anchored to progress against expectation
 (``affect_anchor_loss``), and a long plateau on something it wants reads as frustration.
 Whether anything is felt is not something this or anything else can establish. What is
-established is that the wanting changes what it does, and can be measured doing so.
+established is that the wanting changes what it does, and can be measured doing so:
+``Mind(..., want=False)`` is the control, which still records the weakest domain as its
+goal but does not pursue it — no goal stream for affect, no goal term in the reward, no
+goal in any prompt.
 
 **Learning from instruments reaches the weights.** What a consulted model says is
 written to episodic memory with its source marked ``told`` — the being knows it heard
 this rather than saw it — and to a learning journal inside the text corpus, so the next
 training run reads it. Asking is how it learns new things; sleep is how they stay.
+
+**The measures read what it writes.** ``write_logs(prefix)`` appends its decisions
+(``report`` included), one competence snapshot per turn and one instrument record per
+turn to ``<prefix>.decisions.jsonl``, ``.competence.jsonl`` and ``.instruments.jsonl`` —
+the files ``selfcheck.py`` reads beside a checkpoint.
 """
 
 from __future__ import annotations
 
+import ast
 import json
+import math
+import operator
 import re
 import time
 from dataclasses import asdict, dataclass, field
@@ -52,19 +80,33 @@ from typing import Callable, Dict, List, Optional, Sequence
 import torch
 
 from ..regions.basal_ganglia import ACTIONS, INSTRUMENTS, policy_loss
-
-MAX_LOG = 20_000          # instrument calls kept
-MAX_DECISIONS = 20_000    # decisions kept across sessions
 from .tools import ToolBox, ToolResult
+
+MAX_LOG = 20_000          # instrument calls kept, and unwritten log rows of each kind
+MAX_DECISIONS = 20_000    # decisions kept across sessions
+
+#: Purposes of an instrument call. Knowledge purposes bring something into the turn and
+#: are licensed only by the matching chosen action; expression purposes word content the
+#: self supplied.
+KNOWLEDGE = {"consult": "consult", "tool": "use_tool"}
+EXPRESSION = ("reply", "question")
 
 
 # ----------------------------------------------------------------- instruments
 class Instruments:
     """The borrowed models the self may pick up. None of them is in charge.
 
-    ``voice`` words replies when present. ``consultants`` are asked when the self
-    decides it needs to learn something; several can be held, and which one is asked
-    is recorded so the self-model can learn which is worth asking.
+    ``consultants`` are asked a question when the policy chooses ``consult``; several
+    can be held, and which one was asked is recorded. ``voice``, when present, proposes
+    a tool call when the policy chooses ``use_tool``, and words every reply and every
+    question from content the self supplies (see the module docstring). With a voice
+    and no consultants, the voice is also the consultant.
+
+    Every call is appended to ``log`` with its ``purpose`` — ``consult`` or ``tool``
+    (knowledge), ``reply`` or ``question`` (expression) — and ``action``, the action
+    the self was carrying out when the call was made (``""`` outside any action, which
+    is where the reply is worded). A knowledge call under any action but its own is a
+    violation, and the record makes it visible.
     """
 
     def __init__(self, voice=None, consultants: Optional[Dict[str, object]] = None):
@@ -72,17 +114,22 @@ class Instruments:
         self.consultants: Dict[str, object] = dict(consultants or {})
         if voice is not None and not self.consultants:
             self.consultants["voice"] = voice
-        # Every call, with the action the self had chosen when it was made. This is
-        # what makes "nothing calls a model unless the self chose to" checkable from
-        # records rather than asserted: a consultation or tool proposal logged under
-        # any action other than consult or use_tool is a violation.
         self.acting: str = ""
         self.log: List[Dict[str, object]] = []
+        # Calls ever made, never trimmed, so a turn can find its own entries in a log
+        # that keeps only the last MAX_LOG.
+        self.calls: int = 0
 
     def _note(self, purpose: str, who: str) -> None:
+        self.calls += 1
         self.log.append({"purpose": purpose, "who": who, "action": self.acting,
                          "time": time.time()})
         del self.log[:-MAX_LOG]
+
+    def since(self, mark: int) -> List[Dict[str, object]]:
+        """The log entries made after ``calls`` was ``mark`` (as many as are kept)."""
+        count = self.calls - mark
+        return list(self.log[-count:]) if count > 0 else []
 
     @property
     def available(self) -> bool:
@@ -104,6 +151,7 @@ class Instruments:
 
     def consult(self, question: str, context: str = "", who: Optional[str] = None,
                 max_new_tokens: int = 160) -> Dict[str, str]:
+        """Ask a consultant. Purpose ``consult``: the Mind calls this only under ``consult``."""
         if not self.consultants:
             return {"who": "", "answer": ""}
         name = who if who in self.consultants else next(iter(self.consultants))
@@ -118,7 +166,10 @@ class Instruments:
                 "answer": self._generate(self.consultants[name], prompt, max_new_tokens)}
 
     def word(self, prompt: str, max_new_tokens: int = 200, purpose: str = "reply") -> str:
-        """The voice wording something. ``purpose`` is reply, question or tool."""
+        """The voice producing text. ``purpose`` is ``reply`` or ``question``
+        (expression) or ``tool`` (a tool-call proposal, only under ``use_tool``)."""
+        if purpose not in EXPRESSION and purpose != "tool":
+            raise ValueError(f"unknown purpose {purpose!r}")
         if self.voice is None:
             return ""
         self._note(purpose, "voice")
@@ -128,7 +179,12 @@ class Instruments:
 # ---------------------------------------------------------------------- records
 @dataclass
 class Decision:
-    """One choice the self made, and what it did to the self."""
+    """One choice the self made, and what it did to the self.
+
+    ``probabilities`` is the policy's whole distribution over ``ACTIONS`` at the moment
+    of choosing (masked actions at 0), so a measure can read how likely each action
+    was, not only which one was drawn.
+    """
 
     action: str
     probability: float
@@ -137,6 +193,7 @@ class Decision:
     goal: str = ""
     detail: str = ""
     reward: float = 0.0
+    probabilities: Dict[str, float] = field(default_factory=dict)
     timestamp: float = field(default_factory=time.time)
 
 
@@ -152,7 +209,14 @@ class Goal:
 
 # ------------------------------------------------------------------------- mind
 class Mind:
-    """A self that decides what to do, including when to use a borrowed model."""
+    """A self that decides what to do, including when to pick up a borrowed model.
+
+    The policy (the brain's basal ganglia, held in float32) chooses each action; a
+    borrowed model is asked for knowledge only under a chosen ``consult`` or
+    ``use_tool``. The voice, if any, words the reply and any question from content the
+    self supplies. ``want`` switches the goal drive: with ``want=False`` the weakest
+    domain is still recorded as the goal, and nothing pursues it.
+    """
 
     def __init__(
         self,
@@ -164,6 +228,7 @@ class Mind:
         max_deliberation: int = 3,
         policy_learning_rate: float = 1e-4,
         explore: bool = True,
+        want: bool = True,
     ):
         from ..selfhood import SelfModel
 
@@ -179,15 +244,25 @@ class Mind:
         self.journal = Path(journal) if journal else None
         self.max_deliberation = max_deliberation
         self.explore = explore
+        self.want = bool(want)
         self.decisions: List[Decision] = []
         self.goal: Optional[Goal] = None
         self._pending_states: List[torch.Tensor] = []
         self._pending_actions: List[int] = []
         self._pending_rewards: List[float] = []
+        # Rows not yet appended to the logs ``write_logs`` keeps.
+        self._unwritten: Dict[str, List[Dict[str, object]]] = {
+            "decisions": [], "competence": [], "instruments": [],
+        }
+        self._calls_accounted = self.instruments.calls
 
         # The policy is the only part that learns live. That matches AWAKE_PLASTIC in
         # brain/autonomy/consolidate.py: what it chooses adapts within a conversation,
-        # what it perceives waits for sleep.
+        # what it perceives waits for sleep. It is held in float32 whatever the brain's
+        # dtype, before the optimizer is made, so the optimizer steps float32 weights:
+        # on bf16 weights an Adam step of ~1e-4 is below half an ulp for any weight
+        # above ~0.03 and rounds away. BasalGanglia casts its input to its own dtype.
+        self.brain.basal_ganglia.float()
         self.optimizer = torch.optim.AdamW(
             self.brain.basal_ganglia.parameters(), lr=policy_learning_rate,
         )
@@ -211,18 +286,21 @@ class Mind:
     def choose_goal(self) -> Optional[Goal]:
         """Pick what to get better at, from its own record of where it fails.
 
-        The weakest domain with enough attempts to be known, and only if it is not
-        already good there. Re-chosen when the current goal is met, so wanting to
-        improve is a standing pursuit rather than a single errand.
+        The weakest domain with enough attempts to be known. Re-chosen every turn, so
+        wanting to improve is a standing pursuit rather than a single errand. With
+        ``want`` off the domain is still recorded as the goal — the control needs to
+        know what it would have pursued — but the session's goal stream is not set, so
+        progress there does not reach its affect.
         """
         weakest = self.self_model.weakest()
         if weakest is None:
             self.goal = None
             return None
         entry = self.self_model.competence[weakest]
-        # Progress on the goal is what the self appraises as going well or badly:
-        # the session adds this stream's learning progress to goal congruence.
-        self.session.goal_stream = f"competence:{weakest}"
+        if self.want:
+            # Progress on the goal is what the self appraises as going well or badly:
+            # the session adds this stream's learning progress to goal congruence.
+            self.session.goal_stream = f"competence:{weakest}"
         if self.goal is None or self.goal.domain != weakest:
             self.goal = Goal(
                 domain=weakest,
@@ -232,6 +310,11 @@ class Mind:
                 accuracy_at_start=entry.accuracy,
             )
         return self.goal
+
+    @property
+    def pursuing(self) -> Optional[Goal]:
+        """The goal it is acting on: the goal, unless the drive is switched off."""
+        return self.goal if self.want else None
 
     def progress_on_goal(self) -> float:
         if self.goal is None:
@@ -275,7 +358,7 @@ class Mind:
         return {
             "action": ACTIONS[index], "index": index,
             "probability": float(probabilities[index]),
-            "probabilities": {a: round(float(p), 3) for a, p in zip(ACTIONS, probabilities)},
+            "probabilities": {a: round(float(p), 6) for a, p in zip(ACTIONS, probabilities)},
             "state": memory.detach().clone(),
             "temperature": temperature,
         }
@@ -295,25 +378,30 @@ class Mind:
     # ------------------------------------------------------------ the turn
     def turn(self, heard: str, speaker: str = "you") -> Dict[str, object]:
         """Hear something, decide what to do about it, and answer."""
+        self._account_for_calls_outside_turns()
+        calls_at_start = self.instruments.calls
         now = time.time()
         if heard.strip():
             self.session.state.remember_turn(speaker, heard, now, self.session.state.age_years)
         self._perceive(heard)
         self.choose_goal()
 
-        learned: List[str] = []
+        learned: List[str] = []          # what consulting brought in, this turn only
+        found: List[str] = []            # what tools returned, this turn only
         question_for_you = ""
         trace: List[Dict[str, object]] = []
+        chosen: List[str] = []
 
         for _ in range(max(self.max_deliberation, 1)):
             choice = self.decide()
             before = self.confidence()
+            chosen.append(choice["action"])
             if choice["action"] == "report":
-                trace.append({"action": "report", "p": choice["probability"]})
+                self._log_report(choice, before)
+                trace.append({"action": "report", "p": round(choice["probability"], 3)})
                 break
 
-            self.instruments.acting = choice["action"]
-            detail = self._act(choice["action"], heard, learned)
+            detail = self._act(choice["action"], heard, learned, found)
             if choice["action"] == "ask":
                 question_for_you = detail
             # Re-perceive what the action produced, so the change in confidence is
@@ -322,171 +410,282 @@ class Mind:
                 self._perceive(detail)
             after = self.confidence()
 
-            reward = (after - before) + 0.5 * self.progress_on_goal()
+            reward = after - before
+            if self.want:
+                reward += 0.5 * self.progress_on_goal()
             self._log(choice, before, after, detail, reward)
             trace.append({"action": choice["action"], "p": round(choice["probability"], 3),
                           "confidence": [round(before, 3), round(after, 3)]})
             if choice["action"] == "ask":
                 break                                   # a question waits for you
 
-        self.instruments.acting = "report"
-        reply = question_for_you or self._reply(heard, learned)
-        self.instruments.acting = ""
+        draft = ""
+        if question_for_you:
+            reply = question_for_you
+        else:
+            draft = self._own_voice(heard)
+            reply = self._reply(heard, learned, found, draft=draft)
         self.session.state.remember_turn("being", reply, time.time(),
                                          self.session.state.age_years)
         self._remember_self(trace)
+        self._close_turn(chosen, calls_at_start)
         return {
             "reply": reply,
+            "draft": draft,
             "how": self.state().describe() if self.state() else "",
             "confidence": round(self.confidence(), 3),
             "goal": asdict(self.goal) if self.goal else None,
+            "wanting": self.want,
             "deliberation": trace,
             "learned": learned,
         }
 
     # -------------------------------------------------------------- actions
-    def _act(self, action: str, heard: str, learned: List[str]) -> str:
-        if action == "consult":
-            topic = heard.strip() or (self.goal.domain if self.goal else "what I am looking at")
-            question = (
-                f"{topic}" if not self.goal
-                else f"{topic}\n(I am trying to get better at {self.goal.domain}.)"
-            )
-            reply = self.instruments.consult(question, context=self._context())
-            if reply["answer"]:
-                learned.append(reply["answer"])
-                self._learn(question, reply["answer"], reply["who"])
-            return reply["answer"]
+    def _act(self, action: str, heard: str, learned: List[str],
+             found: Optional[List[str]] = None) -> str:
+        """Carry out one chosen action. Instrument calls made here are logged under it."""
+        previous = self.instruments.acting
+        self.instruments.acting = action
+        try:
+            if action == "consult":
+                topic = heard.strip() or (self.goal.domain if self.pursuing else "what I am looking at")
+                question = (
+                    f"{topic}" if not self.pursuing
+                    else f"{topic}\n(I am trying to get better at {self.goal.domain}.)"
+                )
+                reply = self.instruments.consult(question, context=self._context())
+                if reply["answer"]:
+                    learned.append(reply["answer"])
+                    self._learn(question, reply["answer"], reply["who"])
+                return reply["answer"]
 
-        if action == "use_tool":
-            return self._use_tool(heard)
+            if action == "use_tool":
+                result = self._use_tool(heard)
+                if found is not None and result:
+                    found.append(result)
+                return result
 
-        if action == "ask":
-            return self._question_for_you(heard)
+            if action == "ask":
+                return self._question_for_you(heard)
 
-        if action == "replay":
-            recalled = self.session.recall(heard or "recent", top_k=3)
-            return " ".join(r.get("text", "") for r in recalled if r.get("text"))
+            if action == "replay":
+                recalled = self.session.recall(heard or "recent", top_k=3)
+                return " ".join(r.get("text", "") for r in recalled if r.get("text"))
 
-        return ""                                      # attend: just look again
+            return ""                                  # attend: just look again
+        finally:
+            self.instruments.acting = previous
 
     def _use_tool(self, heard: str) -> str:
         """Ask the voice to pick a tool call, run it, and return what came back.
 
         The voice proposes; the toolbox decides whether the call is legal; the self
-        decided that a tool was worth trying at all. A malformed proposal is a result,
-        not a crash — reading what went wrong is part of learning to use tools.
+        decided that a tool was worth trying at all. Whatever the voice writes, the
+        result is a string: a malformed proposal or a tool that raises is reported
+        back, never raised — reading what went wrong is part of learning to use tools.
         """
         prompt = (
             "Choose one tool call that would help with the request below, or write a new "
             "tool. Reply with JSON only, one of:\n"
-            '  {"tool": "<name>", "args": {...}}\n'
-            '  {"write_tool": {"name": "...", "description": "...", "source": "def name(...):\\n    ...", "parameters": {"arg": "type"}}}\n'
+            '  {"tool": "<name>", "args": {"<argument>": <value>}}\n'
+            '  {"write_tool": {"name": "...", "description": "...", '
+            '"source": "def name(...):\\n    ...", "parameters": {"<argument>": "<type>"}}}\n'
+            "A tool you write receives its arguments as JSON values and must return "
+            "something JSON can represent. It runs in a sandboxed process with no network "
+            "access (only the person approving it can grant that), and it cannot run at "
+            "all until a person has approved it.\n"
             f"Tools:\n{self.toolbox.catalogue()}\n\nRequest: {heard}\nJSON:"
         )
-        proposal = self.instruments.word(prompt, max_new_tokens=240, purpose="tool")
+        try:
+            proposal = self.instruments.word(prompt, max_new_tokens=240, purpose="tool")
+        except Exception as error:  # noqa: BLE001 — a model failing is a result here
+            return f"[use_tool failed] the voice could not propose a call: {_said(error)}"
         call = _first_json(proposal)
         if call is None:
             return "[use_tool] no usable call was proposed"
         if "write_tool" in call:
-            spec = call["write_tool"] or {}
-            try:
-                self.toolbox.propose(
-                    spec.get("name", ""), spec.get("description", ""),
-                    spec.get("source", ""), **(spec.get("parameters") or {}),
-                )
-                self._record("writing_tools", 1.0)
-                return (f"[wrote tool {spec.get('name')}] waiting for your approval "
-                        f"(/approve {spec.get('name')})")
-            except ValueError as error:
-                self._record("writing_tools", 0.0)
-                return f"[write_tool failed] {error}"
-        result: ToolResult = self.toolbox.call(call.get("tool", ""), **(call.get("args") or {}))
+            return self._write_tool(call["write_tool"])
+        if "tool" in call:
+            return self._call_tool(call["tool"], call.get("args"))
+        return '[use_tool] the proposal had neither "tool" nor "write_tool"'
+
+    def _write_tool(self, spec: object) -> str:
+        problem = _tool_spec_problem(spec)
+        if problem:
+            self._record("writing_tools", 0.0)
+            return f"[write_tool failed] {problem}"
+        name = spec["name"]
+        try:
+            self.toolbox.propose(name, spec["description"], spec["source"],
+                                 **(spec.get("parameters") or {}))
+        except Exception as error:  # noqa: BLE001 — what it wrote is reported back
+            self._record("writing_tools", 0.0)
+            return f"[write_tool failed] {_said(error)}"
+        self._record("writing_tools", 1.0)
+        return f"[wrote tool {name}] waiting for your approval (/approve {name})"
+
+    def _call_tool(self, name: object, args: object) -> str:
+        if not isinstance(name, str) or not name:
+            self._record("using_tools", 0.0)
+            return (f'[use_tool failed] "tool" must be a tool\'s name as text, not '
+                    f"{type(name).__name__}")
+        if args is None:
+            args = {}
+        if not isinstance(args, dict):
+            self._record("using_tools", 0.0)
+            return (f'[{name} failed] "args" must be a JSON object of argument names to '
+                    f"values, not {type(args).__name__}")
+        try:
+            result: ToolResult = self.toolbox.call(name, **args)
+        except Exception as error:  # noqa: BLE001 — ToolBox.call should not raise; if it does
+            self._record("using_tools", 0.0)
+            return f"[{name} failed] {_said(error)}"
         self._record("using_tools", float(result.ok))
         return result.render()
 
     def _question_for_you(self, heard: str) -> str:
-        """What it would ask you. Worded by the voice if there is one."""
-        if self.instruments.voice is not None:
-            text = self.instruments.word(
-                purpose="question", prompt=
-                "A developing mind is unsure about what it was just told and wants to "
-                f"ask one short question to understand it.\nIt was told: {heard}\n"
-                "Its question:", max_new_tokens=48,
-            )
-            if text:
-                return text.split("\n")[0]
-        return f"I'm not sure I understand '{heard[:80]}'. Can you say more?"
+        """What it would ask you. Worded by the voice, from what the self supplies."""
+        fallback = f"I'm not sure I understand '{heard[:80]}'. Can you say more?"
+        if self.instruments.voice is None:
+            return fallback
+        draft = self._own_voice(heard)
+        prompt = (
+            _VOICE_ROLE
+            + "It did not understand what it was told and has decided to ask about it. "
+              "Word one short question asking the person to explain. Ask only about the "
+              "words quoted below; add no facts, guesses or suggested answers of your own.\n\n"
+            + f'What it was told and did not understand: "{heard.strip()[:400]}"\n'
+            + self._self_content(draft, learned=(), found=())
+            + "\nIts question:"
+        )
+        text = self.instruments.word(prompt, max_new_tokens=48, purpose="question")
+        line = _first_turn(text).split("\n")[0].strip()
+        return line or fallback
 
     # --------------------------------------------------------------- replying
     def _context(self) -> str:
         state = self.state()
         return state.describe() if state else ""
 
-    def _reply(self, heard: str, learned: Sequence[str]) -> str:
-        """The voice is borrowed; what it is asked to say comes from the self."""
-        if self.instruments.voice is None:
-            return self._own_voice(heard)
-
+    def _self_content(self, draft: str, learned: Sequence[str], found: Sequence[str]) -> str:
+        """Everything the voice may use: only what the self supplies, labelled."""
         state = self.state()
-        recent = self.session.state.recent_dialogue(6)
-        history = "\n".join(f"{t.speaker}: {t.text}" for t in recent[:-1])
-        prompt = (
-            "You are giving voice to a developing mind. Speak in the first person, as it. "
-            "Say only what its state and memory support; never claim certainty it does "
-            "not have.\n"
-            f"How it is right now (measured): {state.describe() if state else 'unknown'}.\n"
-            f"Its own confidence in understanding this: {self.confidence():.2f}.\n"
-            + (f"What it is trying to get better at: {self.goal.domain} ({self.goal.reason}).\n"
-               if self.goal else "")
-            + (f"What it just learned by asking: {' '.join(learned)[:600]}\n" if learned else "")
-            + (f"Conversation so far:\n{history}\n" if history else "")
-            + f"you: {heard}\nit:"
+        goal = self.pursuing
+        return (
+            f"Its own words (its draft, from its own language cortex): "
+            f"{draft.strip() or '(it produced no words)'}\n"
+            + (f"What it learned this turn by consulting: {' '.join(learned)[:600]}\n"
+               if learned else "")
+            + (f"What its tools returned this turn: {' '.join(found)[:600]}\n"
+               if found else "")
+            + f"How it is (measured): {state.describe() if state else 'unknown'}.\n"
+            + f"Its own confidence in understanding this (measured): {self.confidence():.2f}.\n"
+            + (f"What it is trying to get better at: {goal.domain} ({goal.reason}).\n"
+               if goal else "")
         )
-        text = self.instruments.word(prompt)
-        return text.split("\nyou:")[0].strip() or self._own_voice(heard)
+
+    def _reply_prompt(self, learned: Sequence[str], found: Sequence[str], draft: str) -> str:
+        """The voice's whole input for a reply: the self's content and the instruction.
+
+        Not the conversation, and not what was said to it: the draft is the self's
+        response to that, and anything else the voice could answer from would be the
+        voice speaking for itself.
+        """
+        return (
+            _VOICE_ROLE
+            + "Put what it has to say below into one to three short sentences, in the "
+              "first person, as it. Express only this content. Add no facts, names, "
+              "numbers, examples or opinions that are not below, and do not answer "
+              "anything on your own account. If its own words are unclear, keep what is "
+              "clear and say plainly that it is not sure. Never state more confidence "
+              "than its measured confidence.\n\n"
+            + self._self_content(draft, learned, found)
+            + "\nIts reply, saying only the above:"
+        )
+
+    def _reply(self, heard: str, learned: Sequence[str], found: Sequence[str] = (),
+               draft: Optional[str] = None) -> str:
+        """The voice is borrowed; what it is given to say comes from the self."""
+        if draft is None:
+            draft = self._own_voice(heard)
+        if self.instruments.voice is None:
+            return draft
+        text = self.instruments.word(self._reply_prompt(learned, found, draft),
+                                     purpose="reply")
+        return _first_turn(text).strip() or draft
 
     @torch.no_grad()
     def _own_voice(self, heard: str) -> str:
-        """Its own language cortex, unassisted. Weak, and honestly its own."""
+        """Its own language cortex, unassisted. Weak, and honestly its own.
+
+        Honours the session's ``reply_max_bytes`` and ``sample_replies`` settings, the
+        same ones ``InteractionSession.respond`` uses.
+        """
         outputs = self.session.last_outputs
+        settings = getattr(self.session, "settings", None) or {}
         ids = self.brain.speak(
-            outputs["memory_latent"], max_len=120, greedy=False,
+            outputs["memory_latent"],
+            max_len=int(settings.get("reply_max_bytes", 120)),
+            greedy=not bool(settings.get("sample_replies", True)),
             context=outputs["workspace_tokens"],
         )
         return self.session.tokenizer.decode(ids[0].tolist()).strip()
 
     # --------------------------------------------------------------- learning
     def _log(self, choice, before: float, after: float, detail: str, reward: float) -> None:
-        self.decisions.append(Decision(
+        decision = Decision(
             action=choice["action"], probability=choice["probability"],
             confidence_before=before, confidence_after=after,
             goal=self.goal.domain if self.goal else "", detail=detail[:200], reward=reward,
-        ))
+            probabilities=dict(choice.get("probabilities") or {}),
+        )
+        self.decisions.append(decision)
+        self._unwritten_row("decisions", asdict(decision))
         self._pending_states.append(choice["state"])
         self._pending_actions.append(choice["index"])
         self._pending_rewards.append(reward)
+
+    def _log_report(self, choice, confidence: float) -> None:
+        """A ``report`` choice: logged for the measures, not trained on.
+
+        It ends deliberation and changes nothing, so it has no effect to score. It is
+        kept out of ``decisions`` (the actions that ran, which ``improve`` and
+        ``instrument_value`` read) and written to the decision log, so measures of when
+        an instrument is chosen see every choice the policy made.
+        """
+        decision = Decision(
+            action="report", probability=choice["probability"],
+            confidence_before=confidence, confidence_after=confidence,
+            goal=self.goal.domain if self.goal else "",
+            probabilities=dict(choice.get("probabilities") or {}),
+        )
+        self._unwritten_row("decisions", asdict(decision))
 
     def improve(self, minimum: int = 4) -> Optional[Dict[str, float]]:
         """Train the policy on what its own choices did to it.
 
         The same advantage-weighted objective the lifespan trainer uses, so what the
         being learns about *when to reach for an instrument* in conversation and what
-        it learns in training are one policy, not two.
+        it learns in training are one policy, not two. Steps are taken on float32
+        weights; if something cast the policy back to a lower precision since, it is
+        floated again first.
         """
         if len(self._pending_rewards) < minimum:
             return None
-        self.brain.basal_ganglia.train()
+        ganglia = self.brain.basal_ganglia
+        if any(p.dtype != torch.float32 for p in ganglia.parameters()):
+            ganglia.float()
+        ganglia.train()
         states = torch.cat(self._pending_states, dim=0)
         actions = torch.tensor(self._pending_actions, device=states.device)
         rewards = torch.tensor(self._pending_rewards, device=states.device, dtype=torch.float32)
-        logits, value = self.brain.basal_ganglia(states)
+        logits, value = ganglia(states)
         terms = policy_loss(logits, value, actions, rewards)
         self.optimizer.zero_grad(set_to_none=True)
         terms["total"].backward()
-        torch.nn.utils.clip_grad_norm_(self.brain.basal_ganglia.parameters(), 1.0)
+        torch.nn.utils.clip_grad_norm_(ganglia.parameters(), 1.0)
         self.optimizer.step()
-        self.brain.basal_ganglia.eval()
+        ganglia.eval()
         self._pending_states.clear()
         self._pending_actions.clear()
         self._pending_rewards.clear()
@@ -514,23 +713,107 @@ class Mind:
         if not tried:
             return
         state = self.state()
+        goal = self.pursuing
         progress = self.progress_on_goal()
-        kind = "resolution" if progress > 0.0 else ("plateau" if self.goal else "decision")
+        kind = "resolution" if goal and progress > 0.0 else ("plateau" if goal else "decision")
         self.self_model.remember_self(
             kind=kind,
             text=f"chose {', '.join(tried)}; confidence {self.confidence():.2f}"
-                 + (f"; working on {self.goal.domain}" if self.goal else ""),
+                 + (f"; working on {goal.domain}" if goal else ""),
             state=state, age_years=self.session.state.age_years,
             salience=abs(sum(d.reward for d in self.decisions[-len(tried):])),
         )
+
+    # -------------------------------------------------------------------- logs
+    def _unwritten_row(self, kind: str, row: Dict[str, object]) -> None:
+        rows = self._unwritten[kind]
+        rows.append(row)
+        del rows[:-MAX_LOG]
+
+    def _instrument_record(self, actions: Sequence[str], entries, label: str = ""
+                           ) -> Dict[str, object]:
+        """One turn's calls, in the shape ``who_decides`` reads (``TurnAudit``).
+
+        ``calls`` holds, for each *knowledge* call (purpose consult or tool), the action
+        that was running when it was made — the calls ``who_decides`` licenses against
+        the chosen ``actions``. Expression calls (the reply and questions, worded from
+        what the self supplied) are listed under ``expression`` with their purpose, so
+        they are on the record without being counted as knowledge.
+        """
+        return {
+            "actions": list(actions),
+            "calls": [str(e.get("action", "")) for e in entries
+                      if e.get("purpose") not in EXPRESSION],
+            "expression": [{"purpose": e.get("purpose"), "action": e.get("action", "")}
+                           for e in entries if e.get("purpose") in EXPRESSION],
+            "purposes": [e.get("purpose") for e in entries],
+            "label": label,
+            "timestamp": time.time(),
+        }
+
+    def _account_for_calls_outside_turns(self) -> None:
+        """Calls made since the last turn ended, by code rather than by a turn.
+
+        Nothing in a turn chose them, so they are recorded with no actions — any
+        knowledge call among them reads as unlicensed, which is what it is.
+        """
+        entries = self.instruments.since(self._calls_accounted)
+        self._calls_accounted = self.instruments.calls
+        if entries:
+            self._unwritten_row("instruments",
+                                self._instrument_record([], entries, "outside a turn"))
+
+    def _close_turn(self, chosen: Sequence[str], calls_at_start: int) -> None:
+        from ..eval.selfhood import competence_snapshot
+
+        entries = self.instruments.since(calls_at_start)
+        self._calls_accounted = self.instruments.calls
+        self._unwritten_row("instruments", self._instrument_record(chosen, entries))
+        snapshot = competence_snapshot(self.self_model,
+                                       goal=self.goal.domain if self.goal else "")
+        snapshot["wanting"] = self.want
+        self._unwritten_row("competence", snapshot)
+
+    def write_logs(self, prefix) -> Dict[str, Path]:
+        """Append what the measures read to ``<prefix>.decisions.jsonl``,
+        ``<prefix>.competence.jsonl`` and ``<prefix>.instruments.jsonl``.
+
+        With ``prefix`` a checkpoint path these are the files ``selfcheck.py`` reads
+        beside it. Each row is written once: what was appended is not written again.
+
+        * **decisions** — one ``Decision`` per choice the policy made, ``report``
+          included, each with its full action distribution (``instrument_use``).
+        * **competence** — one ``competence_snapshot`` per turn, with the goal held then
+          (recorded with the drive off too, as the control needs) and ``wanting``
+          (``wanting_to_improve``).
+        * **instruments** — one record per turn in the shape of ``TurnAudit``: the
+          actions chosen, and the action running at each knowledge call, with expression
+          calls listed separately (``who_decides``). Calls made outside any turn get a
+          record of their own with no actions.
+
+        Returns the three paths, whether or not anything new was written to each.
+        """
+        self._account_for_calls_outside_turns()
+        paths: Dict[str, Path] = {}
+        for kind in ("decisions", "competence", "instruments"):
+            path = Path(f"{prefix}.{kind}.jsonl")
+            rows = self._unwritten[kind]
+            if rows:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                with path.open("a", encoding="utf-8") as handle:
+                    for row in rows:
+                        handle.write(json.dumps(row, default=str) + "\n")
+                rows.clear()
+            paths[kind] = path
+        return paths
 
     # ------------------------------------------------------------ persistence
     def save(self, path) -> Path:
         """Keep what it learned while talking, so the self develops across sessions.
 
-        The policy is saved whole, with its optimizer, the decision log, the current
-        goal and the instrument log. Written to a temporary file and renamed, so a
-        crash mid-write leaves the previous version rather than half of this one.
+        The policy is saved whole (float32), with its optimizer, the decision log, the
+        current goal and the instrument log. Written to a temporary file and renamed,
+        so a crash mid-write leaves the previous version rather than half of this one.
         """
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -557,7 +840,9 @@ class Mind:
         (consult, use_tool) are always restored: training masks those actions and never
         moves them, so conversation is their only teacher. The rest of the policy is
         restored only if this file is newer than the brain checkpoint — otherwise a
-        training run has happened since, and its policy is the more recent one.
+        training run has happened since, and its policy is the more recent one. Saved
+        tensors are cast to the policy's own dtype (float32 under a Mind), whatever
+        precision they were saved at.
         """
         path = Path(path)
         if not path.exists():
@@ -572,6 +857,7 @@ class Mind:
         if any(k not in saved or saved[k].shape != v.shape for k, v in current.items()):
             return {"restored": "nothing", "reason": "the policy's shape has changed"}
 
+        self._account_for_calls_outside_turns()
         newer = checkpoint is None or not Path(checkpoint).exists() or (
             payload["saved"] > Path(checkpoint).stat().st_mtime
         )
@@ -591,7 +877,9 @@ class Mind:
                     target[rows] = saved[name][rows].to(target.device, target.dtype)
             restored = "instrument rows (training is newer for the rest)"
 
-        self.decisions = [Decision(**d) for d in payload.get("decisions", [])]
+        known = {f.name for f in Decision.__dataclass_fields__.values()}
+        self.decisions = [Decision(**{k: v for k, v in d.items() if k in known})
+                          for d in payload.get("decisions", [])]
         goal = payload.get("goal")
         self.goal = Goal(**goal) if goal else None
         self.instruments.log = list(payload.get("instrument_log", []))
@@ -604,6 +892,48 @@ class Mind:
             table.setdefault(decision.action, []).append(decision.reward)
         return {a: {"times": len(r), "mean_reward": sum(r) / len(r)}
                 for a, r in table.items()}
+
+
+# ------------------------------------------------------------------ the voice
+_VOICE_ROLE = (
+    "You are the voice of a developing mind. It decides what is said; you only put "
+    "what it supplies into words.\n"
+)
+
+# A line where a model starts writing the next speaker's turn itself.
+_NEXT_SPEAKER = re.compile(
+    r"\n\s*(?:you|it|person|the person|user|human|assistant|the mind)\s*:",
+    re.IGNORECASE,
+)
+
+
+def _first_turn(text: str) -> str:
+    """What a model wrote before it started inventing the next speaker's lines."""
+    return _NEXT_SPEAKER.split(text or "", maxsplit=1)[0]
+
+
+def _said(error: BaseException) -> str:
+    return f"{type(error).__name__}: {error}"
+
+
+def _tool_spec_problem(spec: object) -> Optional[str]:
+    """What is wrong with a ``write_tool`` proposal's shape, or None if nothing is."""
+    if not isinstance(spec, dict):
+        return ('"write_tool" must be a JSON object with name, description, source and '
+                f"parameters, not {type(spec).__name__}")
+    for key in ("name", "description", "source"):
+        if not isinstance(spec.get(key), str):
+            return f'"{key}" must be text, not {type(spec.get(key)).__name__}'
+    parameters = spec.get("parameters")
+    if parameters is None:
+        return None
+    if not isinstance(parameters, dict):
+        return ('"parameters" must be a JSON object of argument names to type names, not '
+                f"{type(parameters).__name__}")
+    for key, kind in parameters.items():
+        if not isinstance(key, str) or not isinstance(kind, str):
+            return f"parameter {key!r} must name its type as text, not {type(kind).__name__}"
+    return None
 
 
 # -------------------------------------------------------------- built-in tools
@@ -621,14 +951,70 @@ def _install_builtin_tools(mind: Mind) -> None:
                 lambda expression: _safe_arithmetic(expression), expression="str")
 
 
-_ARITHMETIC = re.compile(r"^[\d\s\.\+\-\*/\(\)%]+$")
+#: Bounds that keep every evaluation fast: no value may exceed this in magnitude, no
+#: exponent may exceed _MAX_EXPONENT, and the expression is at most _MAX_EXPRESSION
+#: characters (which also bounds how deeply it can nest).
+_MAX_MAGNITUDE = 10 ** 100
+_MAX_EXPONENT = 100
+_MAX_EXPRESSION = 200
+
+_BINARY: Dict[type, Callable] = {
+    ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
+    ast.Div: operator.truediv, ast.FloorDiv: operator.floordiv, ast.Mod: operator.mod,
+    ast.Pow: operator.pow,
+}
+_UNARY: Dict[type, Callable] = {ast.UAdd: operator.pos, ast.USub: operator.neg}
 
 
-def _safe_arithmetic(expression: str) -> float:
-    """Arithmetic only. A calculator that ``eval``s arbitrary text is not a calculator."""
-    if not _ARITHMETIC.match(expression or ""):
-        raise ValueError("only digits, spaces and + - * / % ( ) are allowed")
-    return eval(expression, {"__builtins__": {}}, {})  # noqa: S307 — filtered above
+def _safe_arithmetic(expression: str):
+    """Arithmetic only: numbers, + - * / // % **, unary + and -, and parentheses.
+
+    Parsed, never ``eval``'d, and bounded so that no input can make it slow: every
+    intermediate value must stay within 1e100 in magnitude and every exponent within
+    100, so ``9**9**9**9`` is refused at its first oversized exponent instead of
+    running for ever. Anything else raises ``ValueError``; dividing by zero raises
+    ``ZeroDivisionError``, which the toolbox reports like any failure.
+    """
+    if not isinstance(expression, str):
+        raise ValueError("the expression must be text")
+    text = expression.strip()
+    if not text:
+        raise ValueError("the expression is empty")
+    if len(text) > _MAX_EXPRESSION:
+        raise ValueError(f"the expression is longer than {_MAX_EXPRESSION} characters")
+    try:
+        tree = ast.parse(text, mode="eval")
+    except (SyntaxError, ValueError) as error:
+        raise ValueError(f"not an arithmetic expression: {error}") from None
+    return _evaluate(tree.body)
+
+
+def _evaluate(node: ast.AST):
+    if isinstance(node, ast.Constant) and type(node.value) in (int, float):
+        return _bounded(node.value)
+    if isinstance(node, ast.UnaryOp) and type(node.op) in _UNARY:
+        return _bounded(_UNARY[type(node.op)](_evaluate(node.operand)))
+    if isinstance(node, ast.BinOp) and type(node.op) in _BINARY:
+        left, right = _evaluate(node.left), _evaluate(node.right)
+        if isinstance(node.op, ast.Pow) and abs(right) > _MAX_EXPONENT:
+            raise ValueError(f"exponents above {_MAX_EXPONENT} are not allowed")
+        try:
+            value = _BINARY[type(node.op)](left, right)
+        except OverflowError:
+            raise ValueError("the result is too large") from None
+        return _bounded(value)
+    raise ValueError("only numbers, + - * / // % **, unary + and -, and parentheses "
+                     "are allowed")
+
+
+def _bounded(value):
+    if isinstance(value, complex):
+        raise ValueError("the result is not a real number")
+    if isinstance(value, float) and not math.isfinite(value):
+        raise ValueError("the result is not a finite number")
+    if abs(value) > _MAX_MAGNITUDE:
+        raise ValueError("the result is larger than 1e100")
+    return value
 
 
 def _first_json(text: str) -> Optional[dict]:
