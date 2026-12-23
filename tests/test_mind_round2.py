@@ -141,30 +141,22 @@ def test_with_a_voice_no_knowledge_reaches_a_turn_unless_the_self_chose_it(tiny)
             mind.turn("what is two and two?")
 
     entries = mind.instruments.log[start:]
-    calls = [context for turn in audit.turns for context in turn.calls]
-    assert len(entries) == len(calls) == len(voice.prompts) > 0
+    knowledge = sum(len(turn.calls) for turn in audit.turns)
+    expression = sum(len(turn.expression) for turn in audit.turns)
+    assert len(entries) == knowledge + expression == len(voice.prompts) > 0
     assert all(turn.label != "outside a turn" for turn in audit.turns)
 
-    knowledge_turns, purposes, position = [], [], 0
-    for turn in audit.turns:
-        mine = entries[position:position + len(turn.calls)]
-        position += len(turn.calls)
-        knowledge = []
-        for context, entry in zip(turn.calls, mine):
-            purposes.append(entry["purpose"])
-            assert entry["purpose"] in ("consult", "tool", "reply", "question"), entry
-            if entry["purpose"] in ("consult", "tool"):
-                knowledge.append(context)
-            elif entry["purpose"] == "reply":
-                assert context == "" and entry["action"] == "", entry
-            else:
-                assert context == "ask" and entry["action"] == "ask", entry
-        knowledge_turns.append(TurnAudit(actions=turn.actions, calls=knowledge))
+    purposes = [entry["purpose"] for entry in entries]
+    assert set(purposes) <= {"consult", "tool", "reply", "question"}
+    assert knowledge == purposes.count("consult") + purposes.count("tool")
+    assert expression == purposes.count("reply") + purposes.count("question")
+    # Wording happens only after deliberation (the reply) or for a chosen ask.
+    assert all(context in ("", "ask") for turn in audit.turns for context in turn.expression)
 
-    result = who_decides(knowledge_turns)
+    result = who_decides(audit.turns)
     assert result["verdict"] == HOLDS, result
     assert result["unlicensed_calls"] == 0
-    assert result["licensed_calls"] == purposes.count("consult") + purposes.count("tool") > 0
+    assert result["licensed_calls"] == knowledge > 0
     # Every route was exercised: consulting, a tool, wording a question and a reply.
     assert {"consult", "tool", "question", "reply"} <= set(purposes)
 

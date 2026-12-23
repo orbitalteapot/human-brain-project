@@ -334,17 +334,29 @@ def test_a_model_run_by_code_rather_than_chosen_is_caught(tiny):
 
 def test_every_call_a_voiced_mind_makes_unchosen_is_wording(tiny):
     """The voice words replies without being chosen. The audit counts every one of
-    those calls, and none of them may be a consultation the policy did not choose."""
+    those calls as expression, and none of them may be a consultation the policy did
+    not choose."""
     voice = Model("I think so.")
     mind = _mind(tiny, instruments=Instruments(voice=voice))
     with InstrumentAudit(mind) as audit:
         for _ in range(4):
             mind.turn("is the sky blue?")
     result = who_decides(audit.turns)
-    assert result["calls"] == voice.prompts > 0
-    assert set(result["by_context"]) <= {"wording the reply", "wording a question (ask)"}
-    if result["unlicensed_calls"]:
-        assert result["verdict"] == VIOLATED
+    assert result["calls"] + result["expression_calls"] == voice.prompts > 0
+    assert result["expression_calls"] > 0
+    assert result["unlicensed_calls"] == 0 and result["verdict"] == HOLDS
+
+
+def test_a_model_call_the_mind_never_logged_fails_the_check(tiny):
+    """The audit pairs calls with the Mind's log; a route around the log must only ever
+    fail the check. A voice called directly, with no log entry, is knowledge — and no
+    chosen action licensed it."""
+    voice = Model("anything")
+    mind = _mind(tiny, instruments=Instruments(voice=voice))
+    with InstrumentAudit(mind) as audit:
+        voice.generate_text(input_ids=None, max_new_tokens=1)
+    result = who_decides(audit.turns)
+    assert result["unlicensed_calls"] == 1 and result["verdict"] == VIOLATED
 
 
 # ---------------------------------------------------------------- reporting

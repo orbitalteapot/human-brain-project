@@ -8,9 +8,13 @@ improved — and a borrowed language model is one of seven things that policy ca
 to do.
 
 That is a mechanical claim, not a framing. ``brain/agency/mind.py`` runs the loop, and
-nothing calls a model unless ``BasalGanglia.policy`` selects ``consult``. Whether the
-selection was worth making is scored like every other action, by the learning progress
-that followed, so an instrument that never helps stops being chosen.
+nothing asks a model for knowledge unless ``BasalGanglia.policy`` selects ``consult`` or
+``use_tool``. The voice, when there is one, words every reply — but it is handed only
+what the self decided to say, not the conversation, and told to add nothing. Every
+call is logged with its purpose and checked from records (``who_decides`` in
+``brain/eval/selfhood.py``). Whether a choice was worth making is scored like every
+other action, by what it did to the self, so an instrument that never helps stops being
+chosen.
 """
 
 from .tools import Tool, ToolBox, ToolResult

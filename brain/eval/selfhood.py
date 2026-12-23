@@ -773,27 +773,33 @@ def wanting_to_improve(
 class TurnAudit:
     """One turn: what the policy chose, and every language-model call made in it.
 
-    ``calls`` holds, for each call, the action being carried out when it ran — ``""``
-    when no chosen action was running (the reply is worded after deliberation ends).
+    ``calls`` holds the calls that could bring knowledge into the turn — consulting a
+    model, proposing a tool call, or any call the Mind did not log — each as the action
+    being carried out when it ran (``""`` when none was). ``expression`` holds the calls
+    that only worded what the self supplied (a reply or a question), the same way.
     """
 
     actions: List[str] = field(default_factory=list)
     calls: List[str] = field(default_factory=list)
+    expression: List[str] = field(default_factory=list)
     label: str = ""
 
 
 def who_decides(
     turns: Sequence[object], calls_per_decision: int = 1
 ) -> Dict[str, object]:
-    """Fraction of turns in which a language model ran without the policy choosing it.
+    """Fraction of turns in which knowledge entered without the policy choosing it.
 
-    A call is licensed when it runs while a ``consult`` or ``use_tool`` the policy
-    chose in that turn is being carried out, one call per such decision. Every other
-    call — wording the reply, wording a question after ``ask``, an instrument invoked
-    by code rather than chosen — is unlicensed. The required value is exactly 0; this
-    is a check, not a statistic, and a single unlicensed call fails it.
+    A knowledge call is licensed when it runs while a ``consult`` or ``use_tool`` the
+    policy chose in that turn is being carried out, one call per such decision. Every
+    other knowledge call — an instrument invoked by code rather than chosen, or a call
+    the Mind never logged — is unlicensed. The required value is exactly 0; this is a
+    check, not a statistic, and a single unlicensed call fails it.
 
-    ``by_context`` says where unlicensed calls happened, which is the part to act on.
+    Expression calls — the voice wording a reply or a question from the content the
+    self supplied — are reported as ``expression_calls`` and are not violations: the
+    claim being checked is that knowledge enters only by the self's choice, not that
+    the self has no voice. ``by_context`` says where unlicensed calls happened.
     """
     records = list(turns)
     total = licensed = 0
@@ -822,8 +828,10 @@ def who_decides(
         flagged_turns += flagged
 
     n = len(records)
+    expressed = sum(len(_get(turn, "expression") or []) for turn in records)
     result: Dict[str, object] = {
         "turns": n, "calls": total, "licensed_calls": licensed,
+        "expression_calls": expressed,
         "unlicensed_calls": total - licensed, "by_context": dict(by_context),
         "required": 0.0,
         "unlicensed_turn_fraction": flagged_turns / n if n else 0.0,
@@ -853,6 +861,7 @@ class InstrumentAudit:
 
     def __init__(self, mind):
         self.mind = mind
+        self._logged = len(getattr(mind.instruments, "log", []))
         self.turns: List[TurnAudit] = []
         self._current: Optional[TurnAudit] = None
         self._acting: List[str] = []
@@ -894,12 +903,27 @@ class InstrumentAudit:
 
     def _counted(self, original: Callable) -> Callable:
         def counted(*args, **kwargs):
+            # The context is what the audit itself saw running, not what any log says.
             context = self._acting[-1] if self._acting else ""
+            # The purpose comes from the Mind's own instrument log: the entry it wrote
+            # just before this call. A call with no new entry is one the Mind did not
+            # account for, and is treated as knowledge — so a route around the log can
+            # only ever fail the check, never pass it.
+            log = getattr(self.mind.instruments, "log", [])
+            purpose = "unlogged"
+            if len(log) > self._logged:
+                purpose = str(log[-1].get("purpose", "unlogged"))
+                self._logged = len(log)
+            expressive = purpose in {"reply", "question"}
             if self._current is not None:
-                self._current.calls.append(context)
+                (self._current.expression if expressive else self._current.calls).append(context)
             else:
                 # Not inside a turn, so no decision of the policy's can license it.
-                self.turns.append(TurnAudit(calls=[context], label="outside a turn"))
+                self.turns.append(TurnAudit(
+                    calls=[] if expressive else [context],
+                    expression=[context] if expressive else [],
+                    label="outside a turn",
+                ))
             return original(*args, **kwargs)
         return counted
 
@@ -1033,9 +1057,10 @@ def wanting_lines(results: Dict[str, object]) -> List[str]:
             lines.append(f"Who decides     not enough data ({decides.get('missing', '')})")
         else:
             lines.append(
-                f"Who decides     model ran unchosen in {decides['unlicensed_turn_fraction']:.1%} "
+                f"Who decides     knowledge entered unchosen in {decides['unlicensed_turn_fraction']:.1%} "
                 f"of {decides['turns']} turns (required 0) · {decides['licensed_calls']}/"
-                f"{decides['calls']} calls chosen — {verdict_of(decides)}"
+                f"{decides['calls']} knowledge calls chosen, {decides.get('expression_calls', 0)} "
+                f"wordings of its own content — {verdict_of(decides)}"
             )
             for context, count in sorted(decides["by_context"].items()):
                 lines.append(f"                {count:4d} unchosen: {context}")
