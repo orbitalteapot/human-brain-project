@@ -18,6 +18,9 @@ closes.
    to matter are pruned (``regions/connectome.py``).
 4. **tune** — it trains its core the way it has learned works for it, or grows it
    (``tuning.py``).
+5. **improve** — it reads where it is weakest, chooses how to get better (practise,
+   write a helper, change its code, tune), measures the target against a control, and
+   keeps only what helped (``improve.py``).
 
 **The deadline is hard.** Each phase stops at its budget; the last ``margin`` minutes
 before the window closes are kept for measuring and saving, so a night that started
@@ -40,7 +43,8 @@ from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 DEFAULT_PHASES: Tuple[Tuple[str, float], ...] = (
-    ("consolidate", 0.20), ("practice", 0.30), ("connect", 0.30), ("tune", 0.20))
+    ("consolidate", 0.20), ("practice", 0.25), ("connect", 0.25), ("tune", 0.15),
+    ("improve", 0.15))      # improve: brain/agency/improve.py
 MARGIN_MINUTES = 15.0
 
 

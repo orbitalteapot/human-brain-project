@@ -574,7 +574,8 @@ class Mind:
             "attend": True,
             "ask": True,
             "consult": bool(self.consultable()),
-            "use_tool": len(self.toolbox) > 0 and self.instruments.voice is not None,
+            "use_tool": len(self.toolbox) > 0 and (self.instruments.voice is not None
+                                                   or _improve().has_helpers(self)),  # improve
             "read": False,                    # needs a Library, which the session lacks
             "replay": len(self.session.episodic) > 0,
             "report": True,
@@ -774,6 +775,12 @@ class Mind:
         result is a string: a malformed proposal or a tool that raises is reported
         back, never raised — reading what went wrong is part of learning to use tools.
         """
+        # >>> improve: with no voice to propose a call, the helpers it wrote are asked
+        # directly about what it heard (brain/agency/improve.py)
+        direct = _improve().use_helper(self, heard)
+        if direct is not None:
+            return direct
+        # <<< improve
         prompt = (
             "Choose one tool call that would help with the request below, or write a new "
             "tool. Reply with JSON only, one of:\n"
@@ -1285,6 +1292,13 @@ def _thinking():
     from . import thinking
 
     return thinking
+
+
+def _improve():
+    """``brain/agency/improve.py`` — imported when first needed (it imports practice)."""
+    from . import improve
+
+    return improve
 
 
 #: How much a change in the body matters to its autobiography.

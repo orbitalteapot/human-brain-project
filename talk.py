@@ -51,6 +51,8 @@ Commands, typed at the prompt:
   /connections      the connections it formed between its regions, and what is promising
   /improve [WHY]    it changes its own code, for WHY or for its goal; tested contained, then kept
   /changes          its changes to its own code; /changes show|approve|undo ID
+  /improve-status   what it aimed at to improve itself, which means it chose, what happened,
+                    and what it has learned about which means work for which weakness
   /tools            what it can do
   /pending          tools it wrote that are waiting for you
   /show NAME        read the source of a pending tool before deciding
@@ -257,6 +259,10 @@ def main() -> None:
                     print(describe_connections(brain, args.checkpoint))
                 elif command == "improve":
                     print(mind.write_change(argument))
+                elif command == "improve-status":                  # improve
+                    from brain.agency.improve import status_command
+
+                    print("\n".join(status_command(args.checkpoint, mind)))
                 elif command == "changes":
                     action, _, ident = argument.partition(" ")
                     gate = mind.selfchange
