@@ -1,0 +1,375 @@
+# Placeholder geometry for furniture and things: clean, proportioned, lit like real objects,
+# used whenever a fetched model is missing. Every function returns a Node3D whose origin is
+# the object's footprint centre on the floor (furniture) or its bottom centre (things).
+extends RefCounted
+
+const C = preload("res://scripts/consts.gd")
+
+
+static func mesh(m: Mesh, mat: Material, pos: Vector3, parent: Node3D, rot: Vector3 = Vector3.ZERO) -> MeshInstance3D:
+	var mi = MeshInstance3D.new()
+	mi.mesh = m
+	mi.material_override = mat
+	mi.position = pos
+	mi.rotation = rot
+	parent.add_child(mi)
+	return mi
+
+
+static func box(size: Vector3, mat: Material, pos: Vector3, parent: Node3D) -> MeshInstance3D:
+	var b = BoxMesh.new()
+	b.size = size
+	return mesh(b, mat, pos, parent)
+
+
+static func cyl(radius: float, height: float, mat: Material, pos: Vector3, parent: Node3D,
+		top_radius: float = -1.0, rot: Vector3 = Vector3.ZERO, caps: bool = true) -> MeshInstance3D:
+	var c = CylinderMesh.new()
+	c.bottom_radius = radius
+	c.top_radius = radius if top_radius < 0.0 else top_radius
+	c.height = height
+	c.radial_segments = 24
+	c.cap_top = caps
+	return mesh(c, mat, pos, parent, rot)
+
+
+static func sphere(radius: float, mat: Material, pos: Vector3, parent: Node3D, squash: Vector3 = Vector3.ONE) -> MeshInstance3D:
+	var s = SphereMesh.new()
+	s.radius = radius
+	s.height = radius * 2.0
+	s.radial_segments = 24
+	s.rings = 12
+	var mi = mesh(s, mat, pos, parent)
+	mi.scale = squash
+	return mi
+
+
+# ------------------------------------------------------------------------ furniture --
+static func furniture(furn: Dictionary, assets) -> Node3D:
+	# The visual of a piece of furniture, positioned in Godot space.
+	var root = Node3D.new()
+	root.name = "furn_" + str(furn["id"])
+	var ext: Array = furn["extent"]
+	var centre: Vector2 = furn["center"]
+	root.position = C.p2g(centre.x, centre.y, 0.0)
+	var w = float(ext[2]) - float(ext[0])
+	var d = float(ext[3]) - float(ext[1])
+	var top = float(furn["top"])
+	var model: Node3D = assets.model(str(furn.get("model", "")))
+	if model != null:
+		var holder = Node3D.new()
+		holder.add_child(model)
+		var facing = float(furn.get("facing", -PI / 2.0))
+		# Models face +Z (Godot convention for glTF assets); turn that to the plan facing.
+		holder.rotation.y = C.heading_to_yaw(facing) + PI
+		var size = Vector3(w, top, d)
+		if absf(wrapf(facing, -PI, PI)) < PI / 4.0 or absf(absf(wrapf(facing, -PI, PI)) - PI) < PI / 4.0:
+			size = Vector3(d, top, w)
+		assets.fit(model, size, true)
+		root.add_child(holder)
+		return root
+	var kind = str(furn["kind"])
+	var wood = assets.material("wood")
+	var dark = assets.material("wood_dark")
+	match kind:
+		"bed":
+			_bed(root, furn, w, d, top, assets)
+		"bedside table":
+			box(Vector3(w, top - 0.04, d), wood, Vector3(0, (top - 0.04) * 0.5, 0), root)
+			box(Vector3(w + 0.02, 0.04, d + 0.02), dark, Vector3(0, top - 0.02, 0), root)
+			box(Vector3(w * 0.8, 0.12, 0.01), dark, Vector3(0, top - 0.16, d * 0.5 + 0.005), root)
+		"sofa":
+			_sofa(root, furn, assets)
+		"fire":
+			_hearth(root, w, d, top, assets)
+		"counter", "sink":
+			var cab_h = top - 0.04
+			box(Vector3(w, cab_h, d - 0.04), assets.material("wood"), Vector3(0, cab_h * 0.5, 0.02), root)
+			box(Vector3(w + 0.02, 0.04, d + 0.02), assets.material("countertop"), Vector3(0, top - 0.02, 0), root)
+			var doors = maxi(1, int(round(w / 0.6)))
+			for i in doors:
+				var x = -w * 0.5 + (i + 0.5) * w / doors
+				box(Vector3(w / doors - 0.02, cab_h - 0.12, 0.02), dark, Vector3(x, cab_h * 0.5 + 0.04, d * 0.5 + 0.01), root)
+				box(Vector3(0.1, 0.015, 0.02), assets.material("metal"), Vector3(x, cab_h - 0.12, d * 0.5 + 0.03), root)
+			if kind == "sink":
+				box(Vector3(w * 0.6, 0.012, d * 0.55), assets.plain(Color(0.25, 0.27, 0.3), 0.2, 0.8), Vector3(0, top + 0.001, 0.02), root)
+				var metal = assets.material("metal")
+				cyl(0.015, 0.3, metal, Vector3(0, top + 0.15, -d * 0.35), root)
+				cyl(0.012, 0.18, metal, Vector3(0, top + 0.29, -d * 0.27), root, -1.0, Vector3(PI / 2.0, 0, 0))
+		"table", "desk":
+			box(Vector3(w, 0.04, d), wood, Vector3(0, top - 0.02, 0), root)
+			for sx in [-1.0, 1.0]:
+				for sz in [-1.0, 1.0]:
+					box(Vector3(0.05, top - 0.04, 0.05), wood, Vector3(sx * (w * 0.5 - 0.06), (top - 0.04) * 0.5, sz * (d * 0.5 - 0.06)), root)
+			if kind == "desk":
+				box(Vector3(0.45, 0.5, d - 0.1), wood, Vector3(w * 0.5 - 0.3, top - 0.29, 0), root)
+		"shelf":
+			_shelf(root, w, d, top, assets)
+		"tree":
+			cyl(0.22, 2.4, assets.material("bark"), Vector3(0, 1.2, 0), root, 0.14)
+			var leaves = assets.material("leaves")
+			sphere(1.3, leaves, Vector3(0, 3.0, 0), root, Vector3(1.0, 0.85, 1.0))
+			sphere(0.9, leaves, Vector3(0.7, 2.6, 0.3), root)
+			sphere(0.9, leaves, Vector3(-0.6, 2.7, -0.4), root)
+			sphere(0.8, leaves, Vector3(0.1, 3.6, -0.5), root)
+		"bench":
+			for i in 4:
+				box(Vector3(w, 0.03, d / 4.0 - 0.015), wood, Vector3(0, top - 0.015, -d * 0.5 + (i + 0.5) * d / 4.0), root)
+			for sx in [-1.0, 1.0]:
+				box(Vector3(0.06, top - 0.03, d * 0.9), dark, Vector3(sx * (w * 0.5 - 0.1), (top - 0.03) * 0.5, 0), root)
+		_:
+			box(Vector3(w, top, d), assets.plain(C.color_of(furn.get("color", [0.5, 0.4, 0.3]))), Vector3(0, top * 0.5, 0), root)
+	return root
+
+
+static func _bed(root: Node3D, furn: Dictionary, w: float, d: float, top: float, assets) -> void:
+	var wood = assets.material("wood_dark")
+	var linen = assets.material("linen")
+	box(Vector3(w, 0.28, d), wood, Vector3(0, 0.14, 0), root)
+	box(Vector3(w - 0.06, top - 0.28, d - 0.06), linen, Vector3(0, 0.28 + (top - 0.28) * 0.5, 0), root)
+	# The head end is where a body lying on it has its head.
+	var spot: Array = furn.get("bed", [0, 0, 0, PI])
+	var head = Vector2(cos(float(spot[3])), sin(float(spot[3])))
+	var head_g = Vector3(head.x, 0, -head.y)
+	var along = absf(head.x) > 0.5
+	var length = w if along else d
+	var across = d if along else w
+	var head_pos = head_g * (length * 0.5)
+	var hb = Vector3(0.06, 0.95, across) if along else Vector3(across, 0.95, 0.06)
+	box(hb, wood, head_pos + Vector3(0, 0.475, 0), root)
+	var pillow = Vector3(0.38, 0.12, across * 0.7) if along else Vector3(across * 0.7, 0.12, 0.38)
+	box(pillow, linen, head_pos - head_g * 0.3 + Vector3(0, top + 0.06, 0), root)
+	var blanket_len = length * 0.62
+	var blanket = Vector3(blanket_len, 0.05, across + 0.04) if along else Vector3(across + 0.04, 0.05, blanket_len)
+	box(blanket, assets.material("fabric", Color(0.36, 0.45, 0.62)), -head_g * (length * 0.5 - blanket_len * 0.5) + Vector3(0, top + 0.02, 0), root)
+
+
+static func _sofa(root: Node3D, furn: Dictionary, assets) -> void:
+	var fabric = assets.material("fabric", C.color_of(furn.get("color", [0.62, 0.25, 0.22])))
+	var centre: Vector2 = furn["center"]
+	for b in furn["boxes"]:
+		var bc = Vector2((float(b[0]) + float(b[2])) * 0.5, (float(b[1]) + float(b[3])) * 0.5) - centre
+		var size = Vector3(float(b[2]) - float(b[0]), float(b[4]) - 0.08, float(b[3]) - float(b[1]))
+		box(size, fabric, Vector3(bc.x, 0.08 + size.y * 0.5, -bc.y), root)
+	var ext: Array = furn["extent"]
+	var w = float(ext[2]) - float(ext[0])
+	var d = float(ext[3]) - float(ext[1])
+	for sx in [-1.0, 1.0]:
+		box(Vector3(0.16, 0.62 - 0.08, d), fabric, Vector3(sx * (w * 0.5 - 0.08), 0.08 + 0.27, 0), root)
+	var dark = assets.material("wood_dark")
+	for sx in [-1.0, 1.0]:
+		for sz in [-1.0, 1.0]:
+			cyl(0.025, 0.08, dark, Vector3(sx * (w * 0.5 - 0.1), 0.04, sz * (d * 0.5 - 0.1)), root)
+	for i in 2:
+		var x = -w * 0.25 + i * w * 0.5
+		box(Vector3(w * 0.46, 0.1, 0.7), fabric, Vector3(x, 0.5, 0.02), root)
+
+
+static func _hearth(root: Node3D, w: float, d: float, top: float, assets) -> void:
+	var stone = assets.material("stone")
+	box(Vector3(w, top, d), stone, Vector3(0, top * 0.5, 0), root)
+	# A chimney breast against the wall behind the hearth, with a dark firebox.
+	var back = -w * 0.5 + 0.2
+	box(Vector3(0.4, 2.6 - top, d + 0.3), stone, Vector3(back, top + (2.6 - top) * 0.5, 0), root)
+	box(Vector3(0.02, 0.55, d * 0.6), assets.plain(Color(0.05, 0.04, 0.035), 1.0), Vector3(back + 0.21, top + 0.3, 0), root)
+	box(Vector3(w + 0.1, 0.08, d + 0.4), assets.material("wood_dark"), Vector3(-w * 0.5 + 0.3, 1.25, 0), root)
+	var bark = assets.material("bark")
+	for i in 3:
+		cyl(0.05, 0.4, bark, Vector3(back + 0.35, top + 0.06 + 0.05 * (i % 2), -0.12 + 0.12 * i), root, -1.0,
+			Vector3(PI / 2.0, 0.3 * (i - 1), 0))
+
+
+static func _shelf(root: Node3D, w: float, d: float, top: float, assets) -> void:
+	var wood = assets.material("wood")
+	var thin = 0.03
+	var long_x = w > d
+	var length = w if long_x else d
+	var depth = d if long_x else w
+	for s in [-1.0, 1.0]:
+		var pos = Vector3(s * (length * 0.5 - thin * 0.5), top * 0.5, 0) if long_x else Vector3(0, top * 0.5, s * (length * 0.5 - thin * 0.5))
+		var size = Vector3(thin, top, depth) if long_x else Vector3(depth, top, thin)
+		box(size, wood, pos, root)
+	for i in 4:
+		var y = 0.05 + i * (top - 0.05) / 3.0
+		var size2 = Vector3(length, thin, depth) if long_x else Vector3(depth, thin, length)
+		box(size2, wood, Vector3(0, y, 0), root)
+	var colors = [Color(0.5, 0.15, 0.12), Color(0.15, 0.3, 0.45), Color(0.6, 0.55, 0.3), Color(0.2, 0.35, 0.2)]
+	for row in 3:
+		var y0 = 0.05 + row * (top - 0.05) / 3.0 + thin * 0.5
+		var n = 8
+		for k in n:
+			if row == 2 and k >= 3 and k <= 5:
+				continue                      # space for the book that is a thing
+			var h = 0.2 + 0.05 * ((k * 7 + row * 3) % 3)
+			var along = -length * 0.4 + k * length * 0.8 / n
+			var pos2 = Vector3(0, y0 + h * 0.5, along) if not long_x else Vector3(along, y0 + h * 0.5, 0)
+			var size3 = Vector3(depth * 0.7, h, 0.035) if not long_x else Vector3(0.035, h, depth * 0.7)
+			box(size3, assets.plain(colors[(k + row) % colors.size()], 0.8), pos2, root)
+
+
+# ---------------------------------------------------------------------------- things --
+static func thing(t, assets) -> Node3D:
+	# A thing's visual, origin at its bottom centre. Lamps get a light ("light" child),
+	# boxes a lid ("lid" pivot), cups water ("water").
+	var root = Node3D.new()
+	root.name = "visual"
+	var model: Node3D = assets.model(str(t.model))
+	var col: Color = t.color
+	match str(t.kind):
+		"cup":
+			if model == null:
+				var ceramic = assets.plain(col, 0.25)
+				cyl(0.04, 0.095, ceramic, Vector3(0, 0.0475, 0), root, 0.043, Vector3.ZERO, false)
+				var handle = TorusMesh.new()
+				handle.inner_radius = 0.022
+				handle.outer_radius = 0.03
+				mesh(handle, ceramic, Vector3(0.045, 0.05, 0), root, Vector3(PI / 2.0, 0, 0))
+			var water = cyl(0.038, 0.004, assets.plain(Color(0.45, 0.6, 0.7, 0.8), 0.05), Vector3(0, 0.07, 0), root)
+			water.name = "water"
+			water.visible = false
+		"apple":
+			if model == null:
+				sphere(0.04, assets.plain(col, 0.45), Vector3(0, 0.038, 0), root, Vector3(1.0, 0.92, 1.0))
+				cyl(0.003, 0.02, assets.plain(Color(0.3, 0.2, 0.1)), Vector3(0, 0.08, 0), root)
+		"bread":
+			if model == null:
+				var loaf = CapsuleMesh.new()
+				loaf.radius = 0.06
+				loaf.height = 0.25
+				var mi = mesh(loaf, assets.plain(col, 0.8), Vector3(0, 0.05, 0), root, Vector3(0, 0, PI / 2.0))
+				mi.scale = Vector3(1.0, 1.0, 0.8)
+		"ball":
+			if model == null:
+				sphere(0.11, assets.plain(col, 0.5), Vector3(0, 0.11, 0), root)
+		"book":
+			if model == null:
+				box(Vector3(0.17, 0.035, 0.24), assets.plain(col, 0.6), Vector3(0, 0.0175, 0), root)
+				box(Vector3(0.16, 0.03, 0.235), assets.plain(Color(0.93, 0.9, 0.82), 0.9), Vector3(0.006, 0.0175, 0), root)
+			if str(t.title) != "":
+				var title = Label3D.new()
+				title.text = t.title
+				title.font_size = 18
+				title.pixel_size = 0.0006
+				title.modulate = Color(0.95, 0.9, 0.75)
+				title.position = Vector3(0, 0.0355, 0)
+				title.rotation = Vector3(-PI / 2.0, 0, 0)
+				title.double_sided = false
+				root.add_child(title)
+		"lamp":
+			if model == null:
+				var brass = assets.plain(Color(0.7, 0.55, 0.3), 0.3, 0.9)
+				cyl(0.07, 0.025, brass, Vector3(0, 0.0125, 0), root)
+				cyl(0.01, 0.22, brass, Vector3(0, 0.135, 0), root)
+				var shade_mat = StandardMaterial3D.new()
+				shade_mat.albedo_color = Color(0.95, 0.9, 0.78)
+				shade_mat.roughness = 0.9
+				shade_mat.emission_enabled = true
+				shade_mat.emission = Color(1.0, 0.85, 0.6)
+				shade_mat.emission_energy_multiplier = 0.0
+				var shade = cyl(0.12, 0.14, shade_mat, Vector3(0, 0.28, 0), root, 0.07, Vector3.ZERO, false)
+				shade.name = "shade"
+			var light = OmniLight3D.new()
+			light.name = "light"
+			light.light_color = Color(1.0, 0.82, 0.6)
+			light.light_energy = 1.4
+			light.omni_range = 6.0
+			light.omni_attenuation = 1.2
+			light.shadow_enabled = true
+			light.position = Vector3(0, 0.3, 0)
+			light.visible = false
+			root.add_child(light)
+		"box":
+			var wood = assets.plain(col, 0.6)
+			var bw = 0.2
+			var bh = 0.12
+			var bd = 0.15
+			var wall = 0.01
+			if model == null:
+				box(Vector3(bw, wall, bd), wood, Vector3(0, wall * 0.5, 0), root)
+				box(Vector3(bw, bh, wall), wood, Vector3(0, bh * 0.5, bd * 0.5 - wall * 0.5), root)
+				box(Vector3(bw, bh, wall), wood, Vector3(0, bh * 0.5, -bd * 0.5 + wall * 0.5), root)
+				box(Vector3(wall, bh, bd), wood, Vector3(bw * 0.5 - wall * 0.5, bh * 0.5, 0), root)
+				box(Vector3(wall, bh, bd), wood, Vector3(-bw * 0.5 + wall * 0.5, bh * 0.5, 0), root)
+			var lid = Node3D.new()
+			lid.name = "lid"
+			lid.position = Vector3(0, bh, -bd * 0.5)
+			root.add_child(lid)
+			box(Vector3(bw + 0.006, 0.014, bd + 0.006), wood, Vector3(0, 0.007, bd * 0.5), lid)
+			if str(t.label) != "":
+				var label = Label3D.new()
+				label.text = str(t.label).to_upper()
+				label.font_size = 40
+				label.pixel_size = 0.0012
+				label.outline_size = 0
+				label.modulate = Color(0.95, 0.92, 0.8)
+				label.position = Vector3(0, bh * 0.5, bd * 0.5 + 0.002)
+				root.add_child(label)
+		"buttons":
+			var colours = [Color(0.85, 0.3, 0.6), Color(0.3, 0.5, 0.85), Color(0.95, 0.85, 0.3), Color(0.3, 0.75, 0.4)]
+			for i in 7:
+				var a = i * 2.4
+				cyl(0.012, 0.004, assets.plain(colours[i % colours.size()], 0.4), Vector3(0.025 * cos(a), 0.002 + 0.004 * (i % 3), 0.025 * sin(a)), root)
+		"basket":
+			if model == null:
+				var wicker = assets.plain(col, 0.95)
+				cyl(0.2, 0.25, wicker, Vector3(0, 0.125, 0), root, 0.22, Vector3.ZERO, false)
+				var rim = TorusMesh.new()
+				rim.inner_radius = 0.205
+				rim.outer_radius = 0.235
+				mesh(rim, wicker, Vector3(0, 0.25, 0), root)
+		_:
+			if model == null:
+				box(Vector3(t.size, t.size, t.size), assets.plain(col), Vector3(0, t.size * 0.5, 0), root)
+	if model != null:
+		var holder = Node3D.new()
+		holder.add_child(model)
+		var height = float(t.size)
+		if str(t.kind) == "cup":
+			height = 0.095
+		assets.fit(model, Vector3(t.size * 1.6, height, t.size * 1.6), true)
+		root.add_child(holder)
+	return root
+
+
+static func thing_shape(t) -> Array:
+	# [Shape3D, offset of its centre above the thing's origin]
+	match str(t.kind):
+		"cup":
+			var c = CylinderShape3D.new()
+			c.radius = 0.045
+			c.height = 0.095
+			return [c, 0.0475]
+		"apple":
+			var s = SphereShape3D.new()
+			s.radius = 0.04
+			return [s, 0.04]
+		"ball":
+			var s2 = SphereShape3D.new()
+			s2.radius = 0.11
+			return [s2, 0.11]
+		"bread":
+			var b = BoxShape3D.new()
+			b.size = Vector3(0.36, 0.1, 0.1)
+			return [b, 0.05]
+		"book":
+			var b2 = BoxShape3D.new()
+			b2.size = Vector3(0.17, 0.035, 0.24)
+			return [b2, 0.0175]
+		"lamp":
+			var c2 = CylinderShape3D.new()
+			c2.radius = 0.08
+			c2.height = 0.35
+			return [c2, 0.175]
+		"box":
+			var b3 = BoxShape3D.new()
+			b3.size = Vector3(0.2, 0.13, 0.15)
+			return [b3, 0.065]
+		"basket":
+			var c3 = CylinderShape3D.new()
+			c3.radius = 0.22
+			c3.height = 0.25
+			return [c3, 0.125]
+	var b4 = BoxShape3D.new()
+	var s3 = maxf(float(t.size), 0.03)
+	b4.size = Vector3(s3, s3, s3)
+	return [b4, s3 * 0.5]

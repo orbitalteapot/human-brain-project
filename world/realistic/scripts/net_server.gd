@@ -1,0 +1,477 @@
+# The world over a socket: the reference world's protocol (world/server.py), so a being's
+# body connects to either world unchanged. One WebSocket endpoint (any path; the reference
+# uses /ws), JSON text frames, plus one binary frame with the view after an observation
+# that has one.
+#
+#   being:    -> {"type": "join", "name": "Ada", "kind": "being", "view": 224}
+#             <- {"type": "observation", "observation": {...}, "view": true}  then the RGB bytes
+#             -> {"type": "act", "action": {...}}
+#             <- {"type": "observation", ...}   after the tick that applied the action
+#             -> {"type": "leave"}
+#   visitor:  -> {"type": "join", "name": "Owner", "kind": "visitor"}
+#             <- {"type": "joined", "id": "p5", "map": {...}}
+#             -> {"type": "input", forward, strafe, turn} | {"type": "say", "text"} | {"type": "verb", verb, target}
+#             <- {"type": "tick", "state": {...}, "you": id, "heard": [...], "events": [...]}  every tick
+#
+# Extensions (this world only; a client that does not send them never receives them):
+#   visitor   -> {"type": "pose", x, y, heading, pitch}      the 3D visit client walks its avatar
+#             -> {"type": "audio", "rate": 16000} + binary PCM16 mono, then {"type": "audio_end"}
+#                (the owner's voice: heard as sound by beings that asked for audio, and
+#                transcribed with --asr into speech everyone hears)
+#   being     join with "audio": true -> {"type": "audio", speaker, rate, loudness, bearing} + binary PCM16
+#   admin     {"type": "scenario"|"scenario_result"|"ask"|"advance"|"snapshot"|"set_time"|"log"|
+#             "say_as"|"mark"|"cover_mirror"|"place"|"hello", "id": n, ...} -> a reply of the same type
+#             (for evaluation and the owner; never sent to a being's connection unasked)
+extends Node
+
+const C = preload("res://scripts/consts.gd")
+const Scenarios = preload("res://scripts/scenarios.gd")
+
+var world
+var server = TCPServer.new()
+var sessions: Array = []
+var pace = "realtime"
+var speed = 1.0
+var port = 8800
+var admin_token = ""
+var asr_url = ""
+var _acc = 0.0
+var _capture_queue: Array = []
+var _status: Label
+var runner = null
+var ticks = 0
+
+
+class Session:
+	var ws: WebSocketPeer
+	var name = ""
+	var kind = ""
+	var view = 0
+	var audio = false
+	var action = null
+	var waiting = false
+	var input = {"forward": 0.0, "strafe": 0.0, "turn": 0.0}
+	var say: Array = []
+	var verb = null
+	var outbox: Array = []          # [text or PackedByteArray] waiting behind a view capture
+	var holding_for_view = 0
+	var audio_rate = 16000
+	var audio_buffer = PackedByteArray()
+	var expect_audio = false
+
+
+func start(the_world, options: Dictionary) -> bool:
+	world = the_world
+	world.driven = true
+	pace = "lockstep" if bool(options.get("lockstep", false)) or str(options.get("pace", "")) == "lockstep" else "realtime"
+	speed = float(options.get("speed", 1.0))
+	port = int(options.get("port", 8800))
+	admin_token = str(options.get("admin_token", ""))
+	asr_url = str(options.get("asr", "")).trim_suffix("/")
+	var bind = str(options.get("bind", "*"))
+	var err = server.listen(port, bind)
+	if err != OK:
+		push_error("cannot listen on port %d (error %d)" % [port, err])
+		return false
+	print("The world is listening: beings ws://<this-pc>:%d/ws  (pace %s, clock %s, rendering %s)" % [
+		port, pace, world.clock_mode, "on" if world.eyes_enabled else "off (headless: no views)"])
+	RenderingServer.frame_post_draw.connect(_on_frame_drawn)
+	if DisplayServer.get_name() != "headless":
+		var layer = CanvasLayer.new()
+		add_child(layer)
+		_status = Label.new()
+		_status.position = Vector2(12, 8)
+		_status.add_theme_font_size_override("font_size", 14)
+		layer.add_child(_status)
+	return true
+
+
+# ----------------------------------------------------------------- the clock --
+func _physics_process(delta: float) -> void:
+	_poll()
+	var beings = _connected_beings()
+	if pace == "lockstep" and not beings.is_empty():
+		var all_acted = true
+		for s in beings:
+			if s.action == null:
+				all_acted = false
+		if all_acted:
+			tick()
+		return
+	_acc += delta * speed
+	var steps = 0
+	while _acc >= C.TICK_SECONDS and steps < 20:
+		_acc -= C.TICK_SECONDS
+		tick()
+		steps += 1
+	if steps >= 20:
+		_acc = 0.0
+
+
+func _process(_delta: float) -> void:
+	if _status != null and Engine.get_process_frames() % 15 == 0:
+		var names = []
+		for s in sessions:
+			if s.name != "":
+				names.append("%s (%s)" % [s.name, s.kind])
+		_status.text = "Realistic world  tick %d  day %d  %s  %s\nport %d  pace %s  connected: %s" % [
+			world.tick, world.day(), C.clock_words(world.clock()), "rain" if world.raining() else "",
+			port, pace, ", ".join(names) if not names.is_empty() else "nobody"]
+
+
+func _connected_beings() -> Array:
+	var out = []
+	for s in sessions:
+		if s.kind == "being" and s.name != "" and s.ws.get_ready_state() == WebSocketPeer.STATE_OPEN:
+			out.append(s)
+	return out
+
+
+func tick() -> void:
+	for s in sessions:
+		if s.name == "" or world.agent(s.name) == null:
+			continue
+		if s.kind == "being" and s.action != null:
+			world.set_action(s.name, s.action)
+			s.action = null
+			s.waiting = true
+		elif s.kind == "visitor":
+			var act = {"forward": s.input["forward"], "strafe": s.input["strafe"], "turn": s.input["turn"]}
+			if not s.say.is_empty():
+				act["say"] = s.say.pop_front()
+			if s.verb != null:
+				act["verb"] = s.verb[0]
+				act["target"] = s.verb[1]
+				s.verb = null
+			world.set_action(s.name, act)
+	world.step()
+	ticks += 1
+	if runner != null:
+		runner.update(world)
+	for s in sessions:
+		if s.kind == "being" and s.waiting:
+			s.waiting = false
+			_send_observation(s)
+	var state = null
+	for s in sessions:
+		if s.kind != "visitor" or world.agent(s.name) == null:
+			continue
+		if state == null:
+			state = world.snapshot()
+		var obs: Dictionary = world.observe(s.name)
+		_send_text(s, {"type": "tick", "state": state, "you": world.agent(s.name).id, "heard": obs["heard"],
+			"events": obs["events"], "sounds": obs["sounds"]})
+
+
+# ----------------------------------------------------------------- sending --
+func _send_text(s, message: Dictionary) -> void:
+	var text = JSON.stringify(message)
+	if s.holding_for_view > 0:
+		s.outbox.append(text)
+	elif s.ws.get_ready_state() == WebSocketPeer.STATE_OPEN:
+		s.ws.send_text(text)
+
+
+func _send_observation(s) -> void:
+	var a = world.agent(s.name)
+	if a == null:
+		return
+	var obs: Dictionary = world.observe(s.name)
+	if runner != null:
+		runner.record(world, s.name, obs)
+	var audio: Array = world.heard_audio.get(a.id, [])
+	world.heard_audio.erase(a.id)
+	var wants_view: bool = s.view > 0 and a.view_size > 0
+	if wants_view and a.asleep:
+		obs["view_size"] = a.view_size
+		_flush_message(s, obs, world.dark_view(a), audio)
+	elif wants_view and world.prepare_view(a):
+		obs["view_size"] = a.view_size
+		s.holding_for_view += 1
+		_capture_queue.append({"session": s, "agent": a.id, "obs": obs, "audio": audio,
+			"frame": Engine.get_frames_drawn()})
+	else:
+		_flush_message(s, obs, PackedByteArray(), audio)
+
+
+func _flush_message(s, obs: Dictionary, view: PackedByteArray, audio: Array) -> void:
+	if s.ws.get_ready_state() != WebSocketPeer.STATE_OPEN:
+		return
+	var has_view = view.size() > 0
+	if not has_view:
+		obs["view_size"] = 0
+	s.ws.send_text(JSON.stringify({"type": "observation", "observation": obs, "view": has_view}))
+	if has_view:
+		s.ws.put_packet(view)
+	if s.audio:
+		for item in audio:
+			s.ws.send_text(JSON.stringify({"type": "audio", "speaker": item["speaker"], "rate": item["rate"],
+				"loudness": item["loudness"], "bearing": item["bearing"], "bytes": item["pcm"].size()}))
+			s.ws.put_packet(item["pcm"])
+
+
+func _on_frame_drawn() -> void:
+	if _capture_queue.is_empty():
+		return
+	var now = Engine.get_frames_drawn()
+	var rest = []
+	for item in _capture_queue:
+		if now <= item["frame"]:
+			rest.append(item)
+			continue
+		var s = item["session"]
+		var a = world.agent(item["agent"]) if world.agents.has(item["agent"]) else null
+		var bytes = PackedByteArray()
+		if a != null and a.eyes != null:
+			bytes = a.eyes.capture()
+		s.holding_for_view -= 1
+		_flush_message(s, item["obs"], bytes, item["audio"])
+		if s.holding_for_view <= 0:
+			s.holding_for_view = 0
+			for text in s.outbox:
+				if s.ws.get_ready_state() == WebSocketPeer.STATE_OPEN:
+					s.ws.send_text(text)
+			s.outbox.clear()
+	_capture_queue = rest
+
+
+# --------------------------------------------------------------- receiving --
+func _poll() -> void:
+	while server.is_connection_available():
+		var tcp = server.take_connection()
+		var s = Session.new()
+		s.ws = WebSocketPeer.new()
+		s.ws.inbound_buffer_size = 4 * 1024 * 1024
+		s.ws.outbound_buffer_size = 16 * 1024 * 1024
+		s.ws.max_queued_packets = 4096
+		s.ws.accept_stream(tcp)
+		sessions.append(s)
+	var gone = []
+	for s in sessions:
+		s.ws.poll()
+		var st: int = s.ws.get_ready_state()
+		# Read what arrived even if the peer has closed since (a "leave" then a close).
+		if st != WebSocketPeer.STATE_CONNECTING:
+			while s.ws.get_available_packet_count() > 0:
+				var packet: PackedByteArray = s.ws.get_packet()
+				if s.ws.was_string_packet():
+					var parsed = JSON.parse_string(packet.get_string_from_utf8())
+					if typeof(parsed) == TYPE_DICTIONARY:
+						_handle(s, parsed)
+					else:
+						_send_text(s, {"type": "error", "error": "not a JSON object"})
+				else:
+					_binary(s, packet)
+		if st == WebSocketPeer.STATE_CLOSED:
+			gone.append(s)
+	for s in gone:
+		sessions.erase(s)
+		if s.kind == "visitor" and s.name != "":
+			world.leave(s.name)              # a visitor's avatar leaves with them
+		# a being's body stays: joining again with the same name takes it back
+
+
+func _handle(s, m: Dictionary) -> void:
+	var t = str(m.get("type", ""))
+	match t:
+		"join":
+			var name_ = str(m.get("name", "")).left(40)
+			var kind = str(m.get("kind", "being"))
+			if name_ == "":
+				_send_text(s, {"type": "error", "error": "a body needs a name"})
+				return
+			for other in sessions:
+				if other != s and other.name == name_ and other.ws.get_ready_state() == WebSocketPeer.STATE_OPEN:
+					other.name = ""              # the newer connection takes the body over
+					other.ws.close(1000, "taken over")
+			var size = int(m.get("view", 0)) if m.get("view", 0) != null else 0
+			var r: Dictionary = world.join(name_, kind, size if kind == "being" else 0)
+			if r.has("error"):
+				_send_text(s, {"type": "error", "error": r["error"]})
+				return
+			s.name = name_
+			s.kind = kind
+			s.view = size if kind == "being" else 0
+			s.audio = bool(m.get("audio", false))
+			if kind == "being":
+				if runner != null:
+					runner.joined(world, name_)
+				_send_observation(s)
+			else:
+				_send_text(s, {"type": "joined", "id": world.agent(name_).id, "map": {"world": "realistic",
+					"bounds": world.layout.bounds}, "tick_seconds": C.TICK_SECONDS})
+		"act":
+			if s.kind != "being" or s.name == "":
+				_send_text(s, {"type": "error", "error": "join first"})
+				return
+			var action = m.get("action", {})
+			if typeof(action) != TYPE_DICTIONARY:
+				action = {}
+			var verb = str(action.get("verb", "none"))
+			if action.get("verb", null) == null:
+				verb = "none"
+			if not C.VERBS.has(verb):
+				_send_text(s, {"type": "error", "error": "unknown verb %s" % verb})
+				return
+			s.action = action
+		"input":
+			for axis in ["forward", "strafe", "turn"]:
+				var v = float(m.get(axis, 0.0))
+				s.input[axis] = 0.0 if is_nan(v) else clampf(v, -1.0, 1.0)
+		"say":
+			var text = str(m.get("text", "")).strip_edges().left(300)
+			if s.kind == "visitor" and text != "":
+				s.say.append(text)
+		"verb":
+			var vb = str(m.get("verb", "none"))
+			if s.kind == "visitor" and C.VERBS.has(vb):
+				s.verb = [vb, m.get("target", null)]
+		"pose":
+			if s.kind == "visitor":
+				world.place_visitor(s.name, float(m.get("x", 0.0)), float(m.get("y", 0.0)),
+					float(m.get("heading", 0.0)), float(m.get("pitch", 0.0)))
+		"audio":
+			s.audio_rate = int(m.get("rate", 16000))
+			s.expect_audio = true
+		"audio_end":
+			if s.kind == "visitor" and s.audio_buffer.size() > 0:
+				_transcribe(s.name, s.audio_buffer, s.audio_rate)
+			s.audio_buffer = PackedByteArray()
+		"leave":
+			if s.name != "":
+				world.leave(s.name)
+			s.name = ""
+			s.ws.close(1000, "left")
+		"ping":
+			_send_text(s, {"type": "pong", "id": m.get("id", null)})
+		_:
+			_admin(s, t, m)
+
+
+func _binary(s, packet: PackedByteArray) -> void:
+	if s.kind != "visitor" or not s.expect_audio:
+		return
+	s.expect_audio = false
+	s.audio_buffer.append_array(packet)
+	if s.audio_buffer.size() > 16000 * 2 * 60:
+		s.audio_buffer = s.audio_buffer.slice(s.audio_buffer.size() - 16000 * 2 * 60)
+	world.deliver_audio(s.name, packet, s.audio_rate)
+
+
+# ------------------------------------------------------------------- admin --
+func _admin(s, t: String, m: Dictionary) -> void:
+	var reply = {"type": t, "id": m.get("id", null)}
+	if admin_token != "" and str(m.get("token", "")) != admin_token and t != "hello":
+		reply["type"] = "error"
+		reply["error"] = "this world wants an admin token"
+		_send_text(s, reply)
+		return
+	match t:
+		"hello":
+			reply["world"] = "realistic"
+			reply["protocol"] = C.PROTOCOL
+			reply["api"] = C.API_VERSION
+			reply["tick_seconds"] = C.TICK_SECONDS
+			reply["pace"] = pace
+			reply["rendering"] = world.eyes_enabled
+			reply["scenarios"] = Scenarios.NAMES
+			reply["engine"] = Engine.get_version_info().get("string", "")
+		"scenario":
+			var options = m.get("options", {})
+			if typeof(options) != TYPE_DICTIONARY:
+				options = {}
+			var r = Scenarios.start(world, str(m.get("name", "")), options)
+			if r is Dictionary:
+				reply["result"] = r
+			else:
+				runner = r
+				reply["result"] = runner.result
+		"scenario_result":
+			reply["result"] = runner.result if runner != null else {}
+			reply["done"] = runner.done if runner != null else true
+		"ask":
+			reply["text"] = world.ask(str(m.get("person", "")), str(m.get("question", "")), str(m.get("asker", "")))
+		"advance":
+			var n = int(round(float(m.get("seconds", 0.0)) / C.TICK_SECONDS))
+			for i in clampi(n, 0, 200000):
+				world.step()
+				if runner != null:
+					runner.update(world)
+			reply["tick"] = world.tick
+		"snapshot":
+			reply["state"] = world.snapshot()
+		"set_time":
+			world.set_time(float(m.get("hours", 7.0)), int(m.get("day", -1)))
+			reply["clock"] = world.clock()
+		"log":
+			var since = int(m.get("since", 0))
+			var out = []
+			for e in world.log_entries:
+				if e[0] >= since:
+					out.append(e)
+			reply["entries"] = out.slice(maxi(0, out.size() - 5000))
+		"say_as":
+			reply["ok"] = world.say(str(m.get("name", "")), str(m.get("text", "")))
+		"mark":
+			reply["ok"] = world.mark(str(m.get("name", "")), str(m.get("text", "red spot")), str(m.get("place", "forehead")),
+				bool(m.get("visible", true))) != null
+		"cover_mirror":
+			world.cover_mirror(bool(m.get("covered", true)))
+			reply["ok"] = true
+		"place":
+			var who = world.agent(str(m.get("name", "")))
+			if who != null:
+				world.place_agent(who.name, float(m.get("x", who.x)), float(m.get("y", who.y)), m.get("heading", null))
+			reply["ok"] = who != null
+		_:
+			reply["type"] = "error"
+			reply["error"] = "unknown message type %s" % t
+	_send_text(s, reply)
+
+
+# -------------------------------------------------------------- the owner's voice --
+static func wav(pcm: PackedByteArray, rate: int) -> PackedByteArray:
+	var b = StreamPeerBuffer.new()
+	b.big_endian = false
+	b.put_data("RIFF".to_ascii_buffer())
+	b.put_u32(36 + pcm.size())
+	b.put_data("WAVEfmt ".to_ascii_buffer())
+	b.put_u32(16)
+	b.put_u16(1)
+	b.put_u16(1)
+	b.put_u32(rate)
+	b.put_u32(rate * 2)
+	b.put_u16(2)
+	b.put_u16(16)
+	b.put_data("data".to_ascii_buffer())
+	b.put_u32(pcm.size())
+	b.put_data(pcm)
+	return b.data_array
+
+
+func _transcribe(speaker: String, pcm: PackedByteArray, rate: int) -> void:
+	# An OpenAI-compatible transcription endpoint (faster-whisper-server, whisper.cpp
+	# server, speaches, ...): the words become speech in the world, heard like any voice.
+	if asr_url == "":
+		return
+	var boundary = "----hbp%d" % Time.get_ticks_usec()
+	var body = PackedByteArray()
+	body.append_array(("--%s\r\nContent-Disposition: form-data; name=\"file\"; filename=\"speech.wav\"\r\nContent-Type: audio/wav\r\n\r\n" % boundary).to_utf8_buffer())
+	body.append_array(wav(pcm, rate))
+	body.append_array(("\r\n--%s\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nwhisper-1\r\n--%s--\r\n" % [boundary, boundary]).to_utf8_buffer())
+	var http = HTTPRequest.new()
+	http.timeout = 30.0
+	add_child(http)
+	http.request_completed.connect(func(result: int, code: int, _h, data: PackedByteArray):
+		if result == HTTPRequest.RESULT_SUCCESS and code >= 200 and code < 300:
+			var parsed = JSON.parse_string(data.get_string_from_utf8())
+			var text = ""
+			if typeof(parsed) == TYPE_DICTIONARY:
+				text = str(parsed.get("text", "")).strip_edges()
+			if text != "":
+				for s in sessions:
+					if s.name == speaker:
+						s.say.append(text.left(300))
+		http.queue_free())
+	http.request_raw(asr_url + "/audio/transcriptions", ["Content-Type: multipart/form-data; boundary=" + boundary],
+		HTTPClient.METHOD_POST, body)

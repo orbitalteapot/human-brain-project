@@ -1,0 +1,738 @@
+# The owner's visit: walk around the house as a person others see and hear, and talk.
+# It connects to the world server as a visitor (the same socket the beings use), builds
+# the same house locally, and mirrors everyone and everything from the server's ticks.
+#
+#   WASD walk, Shift hurry, mouse look, Tab first/third person, Enter talk (type, Enter),
+#   E use what you look at (pick up / put / open / close / sit), F touch, G point, H wave,
+#   Z sit, X lie down, C stand up, V hold to speak (with --mic), F1 help, Esc free the mouse.
+# Options: --name Owner  --mic  --tts  --vr (start Godot with --xr-mode on)  --say "text"
+extends Node3D
+
+const C = preload("res://scripts/consts.gd")
+const Layout = preload("res://scripts/layout.gd")
+const Builder = preload("res://scripts/builder.gd")
+const Assets = preload("res://scripts/assets.gd")
+const Props = preload("res://scripts/props.gd")
+const Humanoid = preload("res://scripts/humanoid.gd")
+const SkyScript = preload("res://scripts/sky.gd")
+const Eyes = preload("res://scripts/eyes.gd")
+const M = preload("res://scripts/model.gd")
+
+var ws := WebSocketPeer.new()
+var url := ""
+var my_name := "Owner"
+var my_id := ""
+var joined := false
+var args: Dictionary = {}
+var layout
+var assets
+var builder
+var sky
+var player: CharacterBody3D
+var avatar                         # my own Humanoid (seen by others the same way)
+var cam: Camera3D
+var yaw := PI / 2.0                # plan heading
+var pitch := 0.0
+var third_person := false
+var others: Dictionary = {}        # agent id -> Humanoid
+var thing_nodes: Dictionary = {}   # thing id -> Node3D
+var state: Dictionary = {}
+var server_pose := {}
+var chat_log: RichTextLabel
+var chat_edit: LineEdit
+var status: Label
+var help: Label
+var hint: Label
+var _pose_timer := 0.0
+var _reconnect_timer := 0.0
+var _mic_bus := -1
+var _capture: AudioEffectCapture
+var _talking := false
+var _tts_voices: Dictionary = {}
+var _said_test := false
+var xr := false
+
+
+func start(address: String, options: Dictionary) -> void:
+	args = options
+	my_name = str(options.get("name", "Owner"))
+	url = address if address.begins_with("ws") else "ws://" + address
+	if url.count(":") < 2:
+		url += ":%d" % C.DEFAULT_PORT
+	if not url.ends_with("/ws"):
+		url += "/ws"
+	var quality := str(options.get("quality", "high"))
+	layout = Layout.new()
+	layout.load_file()
+	assets = Assets.new()
+	assets.setup(str(options.get("assets", ProjectSettings.globalize_path("res://assets"))),
+		not options.has("placeholders"), quality == "high" or quality == "ultra")
+	builder = Builder.new()
+	builder.build(self, layout, assets, quality != "low")
+	sky = SkyScript.new()
+	add_child(sky)
+	sky.setup(assets, quality, str(options.get("sun", "reference")), float(options.get("latitude", 59.9)),
+		float(options.get("longitude", 10.7)))
+	sky.builder = builder
+	sky.update(12.0, 172, false)
+	_make_player()
+	_make_ui()
+	if options.has("vr"):
+		_start_vr()
+	if options.has("mic"):
+		_start_mic()
+	_connect()
+
+
+func _connect() -> void:
+	ws = WebSocketPeer.new()
+	ws.inbound_buffer_size = 8 * 1024 * 1024
+	ws.outbound_buffer_size = 4 * 1024 * 1024
+	var err := ws.connect_to_url(url)
+	joined = false
+	_log("[i]connecting to %s ...[/i]" % url if err == OK else "[color=red]cannot connect to %s[/color]" % url)
+
+
+func _send(message: Dictionary) -> void:
+	if ws.get_ready_state() == WebSocketPeer.STATE_OPEN:
+		ws.send_text(JSON.stringify(message))
+
+
+func _exit_tree() -> void:
+	if assets != null:
+		assets.free_all()
+
+
+# --------------------------------------------------------------------- the body --
+func _make_player() -> void:
+	player = CharacterBody3D.new()
+	player.name = "you"
+	player.collision_layer = 0
+	player.collision_mask = C.L_WORLD | C.L_GLASS | C.L_BODIES
+	player.motion_mode = CharacterBody3D.MOTION_MODE_FLOATING
+	var cs := CollisionShape3D.new()
+	var cap := CapsuleShape3D.new()
+	cap.radius = C.BODY_RADIUS
+	cap.height = 1.69
+	cs.shape = cap
+	cs.position = Vector3(0, 0.04 + cap.height * 0.5, 0)
+	player.add_child(cs)
+	add_child(player)
+	var spawn: Array = layout.spawn.get("visitor", [6.0, -2.0, PI / 2.0])
+	player.global_position = C.p2g(float(spawn[0]), float(spawn[1]), 0.0)
+	yaw = float(spawn[2])
+	if options_pos():
+		pass
+	avatar = Humanoid.new()
+	avatar.setup("me", my_name, "visitor", 1.75, Color(0.75, 0.3, 0.3), 0, assets, "visitor")
+	avatar.smooth_motion = false
+	avatar.set_collision_enabled(false)
+	add_child(avatar)
+	cam = Camera3D.new()
+	cam.fov = 75.0
+	cam.near = 0.05
+	cam.far = 400.0
+	add_child(cam)
+	cam.current = true
+	for id in builder.mirrors:
+		var mv = Eyes.MirrorView.new()
+		add_child(mv)
+		mv.setup(builder.mirrors[id], cam, 0, Vector2i(640, 360), sky.reflection_environment(), false, true)
+	_apply_camera_mask()
+
+
+func options_pos() -> bool:
+	# --at x,y,heading[,pitch]: start somewhere else (screenshots, tests).
+	if not args.has("at"):
+		return false
+	var v := str(args["at"]).split(",")
+	player.global_position = C.p2g(float(v[0]), float(v[1]), 0.0)
+	yaw = float(v[2]) if v.size() > 2 else yaw
+	pitch = float(v[3]) if v.size() > 3 else pitch
+	return true
+
+
+func _apply_camera_mask() -> void:
+	var mask = Eyes.eye_mask(0)
+	if third_person:
+		mask |= C.bit(C.V_HEAD_BASE)
+	cam.cull_mask = mask
+
+
+func _seated() -> bool:
+	return not server_pose.is_empty() and str(server_pose.get("posture", "standing")) != "standing"
+
+
+func _physics_process(delta: float) -> void:
+	_poll()
+	if _seated():
+		# On furniture (or fallen): the world placed the body; follow it.
+		player.global_position = C.p2g(float(server_pose["x"]), float(server_pose["y"]), float(server_pose.get("z", 0.0)))
+		yaw = float(server_pose["heading"]) if not xr else yaw
+	elif not chat_edit.has_focus():
+		var f := 0.0
+		var s := 0.0
+		if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
+			f += 1.0
+		if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
+			f -= 1.0
+		if Input.is_key_pressed(KEY_A):
+			s += 1.0
+		if Input.is_key_pressed(KEY_D):
+			s -= 1.0
+		if Input.is_key_pressed(KEY_LEFT):
+			yaw += 1.8 * delta
+		if Input.is_key_pressed(KEY_RIGHT):
+			yaw -= 1.8 * delta
+		if xr:
+			var stick := _xr_stick("left")
+			f += stick.y
+			s -= stick.x
+		var speed := 2.4 if Input.is_key_pressed(KEY_SHIFT) else C.WALK_SPEED
+		var dir := Vector2(cos(yaw) * f - sin(yaw) * s, sin(yaw) * f + cos(yaw) * s)
+		if dir.length() > 1.0:
+			dir = dir.normalized()
+		player.velocity = Vector3(dir.x, 0, -dir.y) * speed
+		player.move_and_slide()
+		player.global_position.y = 0.0
+	var p := C.g2p(player.global_position)
+	avatar.place(p.x, p.y, p.z, yaw, true)
+	avatar.posture = str(server_pose.get("posture", "standing"))
+	avatar.speed = player.velocity.length() if not _seated() else 0.0
+	avatar.gaze = Vector2(0.0, pitch)
+	avatar.visible = third_person or xr
+	_place_camera()
+	_pose_timer += delta
+	if _pose_timer >= 0.1 and joined:
+		_pose_timer = 0.0
+		_send({"type": "pose", "x": p.x, "y": p.y, "heading": C.wrap(yaw), "pitch": pitch})
+	_update_hint()
+	if _talking and _capture != null:
+		_stream_mic()
+
+
+func _place_camera() -> void:
+	if xr:
+		return
+	var eye := player.global_position + Vector3(0, _eye_height(), 0)
+	var basis := Basis.from_euler(Vector3(pitch, C.heading_to_yaw(yaw), 0))
+	if third_person:
+		var back := basis.z * 2.6 + Vector3(0, 0.5, 0)
+		var target := eye + back
+		var space := get_world_3d().direct_space_state
+		var q := PhysicsRayQueryParameters3D.create(eye, target, C.L_WORLD)
+		var hit := space.intersect_ray(q)
+		if not hit.is_empty():
+			target = hit["position"] + (eye - target).normalized() * 0.2
+		cam.global_transform = Transform3D(basis, target)
+	else:
+		var flat := Vector3(-basis.z.x, 0, -basis.z.z).normalized()
+		cam.global_transform = Transform3D(basis, eye + flat * 0.1)
+
+
+func _eye_height() -> float:
+	match str(server_pose.get("posture", "standing")):
+		"sitting":
+			return 0.42 * 1.75
+		"lying":
+			return 0.15
+		"fallen":
+			return 0.2
+	return 1.65
+
+
+# ------------------------------------------------------------------- the server --
+func _poll() -> void:
+	ws.poll()
+	var st := ws.get_ready_state()
+	if st == WebSocketPeer.STATE_OPEN:
+		if not joined:
+			_send({"type": "join", "name": my_name, "kind": "visitor"})
+			joined = true
+		while ws.get_available_packet_count() > 0:
+			var packet := ws.get_packet()
+			if not ws.was_string_packet():
+				continue
+			var m = JSON.parse_string(packet.get_string_from_utf8())
+			if typeof(m) == TYPE_DICTIONARY:
+				_handle(m)
+	elif st == WebSocketPeer.STATE_CLOSED:
+		if joined:
+			_log("[color=orange]the world went away; reconnecting[/color]")
+		joined = false
+		_reconnect_timer += get_physics_process_delta_time()
+		if _reconnect_timer > 2.0:
+			_reconnect_timer = 0.0
+			_connect()
+
+
+func _handle(m: Dictionary) -> void:
+	match str(m.get("type", "")):
+		"joined":
+			my_id = str(m.get("id", ""))
+			_log("[i]you are in the world as %s[/i]" % my_name)
+			if args.has("say") and not _said_test:
+				_said_test = true
+				_send({"type": "say", "text": str(args["say"])})
+		"tick":
+			state = m.get("state", {})
+			_apply_state()
+			for h in m.get("heard", []):
+				_on_heard(h)
+			for e in m.get("events", []):
+				_log("[color=#9ab]%s[/color]" % e)
+		"error":
+			_log("[color=red]%s[/color]" % m.get("error", "error"))
+
+
+func _on_heard(h: Dictionary) -> void:
+	var who := str(h.get("speaker", ""))
+	if who == "":
+		who = "someone"
+	var text := str(h.get("text", ""))
+	if bool(h.get("own", false)):
+		_log("[b]you[/b]: " + text)
+		return
+	_log("[b]%s[/b]: %s" % [who, text])
+	if args.has("tts") and DisplayServer.tts_is_speaking() == false:
+		var voices := DisplayServer.tts_get_voices_for_language(OS.get_locale_language())
+		if voices.is_empty():
+			voices = DisplayServer.tts_get_voices_for_language("en")
+		if not voices.is_empty():
+			if not _tts_voices.has(who):
+				_tts_voices[who] = voices[_tts_voices.size() % voices.size()]
+			DisplayServer.tts_speak(text, _tts_voices[who], int(clampf(float(h.get("loudness", 1.0)), 0.2, 1.0) * 100))
+
+
+func _apply_state() -> void:
+	sky.update(float(state.get("clock", 12.0)), int(state.get("day_of_year", 172)), bool(state.get("raining", false)))
+	for id in state.get("doors", {}):
+		var open: bool = state["doors"][id]["open"]
+		if builder.doors.has(id) and bool(builder.doors[id].get("is_open", not open)) != open:
+			builder.doors[id]["is_open"] = open
+			builder.set_door(id, open, true)
+	for id in state.get("mirrors", {}):
+		builder.set_mirror_covered(id, bool(state["mirrors"][id]["covered"]))
+	for id in state.get("fires", {}):
+		builder.set_fire(id, bool(state["fires"][id]))
+	var seen_agents := {}
+	for a in state.get("agents", []):
+		var id := str(a["id"])
+		seen_agents[id] = true
+		if id == my_id:
+			server_pose = a
+			var marks: Array = a.get("marks", [])
+			avatar.set_marks(marks)
+			continue
+		var h = others.get(id, null)
+		if h == null:
+			h = Humanoid.new()
+			var col: Array = a.get("color", [0.5, 0.5, 0.5])
+			var figure: String = a["name"] if a["kind"] == "person" and a["name"] != "Lumen" else ("being" if a["kind"] == "being" or a["name"] == "Lumen" else "visitor")
+			h.setup(id, a["name"], a["kind"], float(a.get("height", 1.7)), Color(col[0], col[1], col[2]), -1, assets, figure)
+			h.smooth_motion = true
+			add_child(h)
+			h.place(float(a["x"]), float(a["y"]), float(a.get("z", 0.0)), float(a["heading"]), true)
+			others[id] = h
+		h.visible = bool(a.get("present", true))
+		h.set_collision_enabled(h.visible and str(a.get("posture", "standing")) == "standing")
+		h.place(float(a["x"]), float(a["y"]), float(a.get("z", 0.0)), float(a["heading"]))
+		h.posture = str(a.get("posture", "standing"))
+		h.speed = float(a.get("speed", 0.0))
+		var g: Array = a.get("gaze", [0.0, 0.0])
+		h.gaze = Vector2(float(g[0]), float(g[1]))
+		h.asleep = bool(a.get("asleep", false))
+		h.gesture = str(a.get("gesture", ""))
+		h.gesture_point = _point_of(a.get("gesture_at", null))
+		var r = a.get("reach", null)
+		h.reach_point = C.p2g(float(r[0]), float(r[1]), float(r[2])) if r is Array else null
+		h.touch_place = str(a.get("touch_place", ""))
+		h.hold_point = null
+		if a.get("holding", null) != null:
+			var eye := 1.7 - 0.1
+			match h.posture:
+				"sitting":
+					eye = float(a.get("z", 0.0)) + 0.42 * h.height
+				"lying":
+					eye = float(a.get("z", 0.0)) + 0.15
+			var hd := float(a["heading"])
+			h.hold_point = C.p2g(float(a["x"]) + 0.45 * cos(hd), float(a["y"]) + 0.45 * sin(hd), maxf(eye - 0.35, 0.1))
+		h.set_marks(a.get("marks", []))
+	for id in others.keys():
+		if not seen_agents.has(id):
+			others[id].queue_free()
+			others.erase(id)
+	var seen_things := {}
+	for t in state.get("things", []):
+		var id := str(t["id"])
+		seen_things[id] = true
+		var node = thing_nodes.get(id, null)
+		if node == null:
+			var spec := {}
+			for s in layout.things:
+				if s["id"] == id:
+					spec = s
+			if spec.is_empty():
+				spec = {"id": id, "kind": t["kind"], "size": 0.1, "color": [0.6, 0.6, 0.6]}
+			var thing = M.Thing.from_spec(spec)
+			node = Node3D.new()
+			node.name = "thing_" + id
+			node.add_child(Props.thing(thing, assets))
+			add_child(node)
+			thing_nodes[id] = node
+		var q: Array = t.get("q", [0, 0, 0, 1])
+		var target := Transform3D(Basis(Quaternion(float(q[0]), float(q[1]), float(q[2]), float(q[3]))),
+			C.p2g(float(t["x"]), float(t["y"]), float(t["z"])))
+		node.global_transform = node.global_transform.interpolate_with(target, 0.6) if node.visible else target
+		node.visible = not bool(t.get("hidden", false))
+		var visual: Node3D = node.get_node("visual")
+		var light = visual.get_node_or_null("light")
+		if light != null:
+			light.visible = bool(t.get("lit", false))
+		var shade = visual.get_node_or_null("shade")
+		if shade != null and shade.material_override is StandardMaterial3D:
+			shade.material_override.emission_energy_multiplier = 2.5 if bool(t.get("lit", false)) else 0.0
+		var lid = visual.get_node_or_null("lid")
+		if lid != null:
+			lid.rotation.x = -1.9 if bool(t.get("open", true)) else 0.0
+		var water = visual.get_node_or_null("water")
+		if water != null:
+			water.visible = bool(t.get("full", false))
+	for id in thing_nodes.keys():
+		if not seen_things.has(id):
+			thing_nodes[id].queue_free()
+			thing_nodes.erase(id)
+	status.text = "%s   day %d   %s%s" % [C.clock_words(float(state.get("clock", 0.0))), int(state.get("day", 1)),
+		str(_zone_of_me()), "   (raining)" if bool(state.get("raining", false)) else ""]
+
+
+func _zone_of_me() -> String:
+	var p := C.g2p(player.global_position)
+	return layout.zone_at(Vector2(p.x, p.y))
+
+
+func _point_of(id):
+	if id == null:
+		return null
+	var p = _plan_point(str(id))
+	return C.p2g(p.x, p.y, p.z) if p != null else null
+
+
+func _plan_point(id: String):
+	for t in state.get("things", []):
+		if t["id"] == id:
+			return Vector3(float(t["x"]), float(t["y"]), float(t["z"]) + 0.05)
+	for a in state.get("agents", []):
+		if a["id"] == id:
+			return Vector3(float(a["x"]), float(a["y"]), 1.3)
+	if layout.furniture.has(id):
+		var f: Dictionary = layout.furniture[id]
+		return Vector3(f["center"].x, f["center"].y, float(f["top"]) * 0.9)
+	if layout.doors.has(id):
+		var d: Dictionary = layout.doors[id]
+		var m: Vector2 = (d["a"] + d["b"]) * 0.5
+		return Vector3(m.x, m.y, 1.0)
+	if layout.mirrors.has(id):
+		var mr: Dictionary = layout.mirrors[id]
+		var m2: Vector2 = (mr["a"] + mr["b"]) * 0.5
+		return Vector3(m2.x, m2.y, 1.1)
+	return null
+
+
+# ---------------------------------------------------------------------- doing --
+func _aimed() -> String:
+	# What the crosshair is on: the nearest candidate within 3 m and 12 degrees.
+	var eye := cam.global_position
+	var fwd := -cam.global_transform.basis.z
+	var best := ""
+	var best_angle := deg_to_rad(12.0)
+	var ids := []
+	for t in state.get("things", []):
+		if not bool(t.get("hidden", false)) and t.get("held_by", null) != my_id:
+			ids.append(str(t["id"]))
+	for a in state.get("agents", []):
+		if str(a["id"]) != my_id and bool(a.get("present", true)):
+			ids.append(str(a["id"]))
+	ids.append_array(layout.furniture.keys())
+	ids.append_array(layout.doors.keys())
+	ids.append_array(layout.mirrors.keys())
+	for id in ids:
+		var p = _plan_point(id)
+		if p == null:
+			continue
+		var g := C.p2g(p.x, p.y, p.z)
+		var to := g - eye
+		if to.length() > 3.0 or to.length() < 0.05:
+			continue
+		var angle := fwd.angle_to(to)
+		if angle < best_angle:
+			best_angle = angle
+			best = id
+	return best
+
+
+func _name_of(id: String) -> String:
+	for a in state.get("agents", []):
+		if a["id"] == id:
+			return str(a["name"])
+	for t in state.get("things", []):
+		if t["id"] == id:
+			return "the " + str(t["kind"])
+	if layout.furniture.has(id):
+		return "the " + str(layout.furniture[id]["kind"])
+	if layout.doors.has(id):
+		return "the door"
+	return "the " + id
+
+
+func _holding() -> String:
+	var h = server_pose.get("holding", null)
+	return str(h) if h != null else ""
+
+
+func _use(target: String) -> void:
+	# The obvious verb for what is aimed at.
+	if target == "":
+		if _holding() != "":
+			_verb("drop", null)
+		return
+	if _holding() != "" and target != _holding():
+		_verb("put", target)
+		return
+	if layout.doors.has(target):
+		_verb("close" if bool(state.get("doors", {}).get(target, {}).get("open", false)) else "open", target)
+		return
+	for t in state.get("things", []):
+		if t["id"] == target:
+			if t["kind"] == "box":
+				_verb("close" if bool(t.get("open", false)) else "open", target)
+			elif t["kind"] == "lamp":
+				_verb("touch", target)
+			elif _holding() == "":
+				_verb("grab", target)
+			return
+	if layout.furniture.has(target):
+		var f: Dictionary = layout.furniture[target]
+		if f.get("bed", null) != null and f["kind"] == "bed":
+			_verb("lie", target)
+		elif f.get("seat", null) != null:
+			_verb("sit", target)
+		elif bool(f.get("drink", false)):
+			_verb("drink", target)
+		else:
+			_verb("touch", target)
+		return
+	_verb("touch", target)
+
+
+func _verb(verb: String, target) -> void:
+	_send({"type": "verb", "verb": verb, "target": target})
+
+
+func _update_hint() -> void:
+	var t := _aimed()
+	hint.text = ("E: %s" % _name_of(t)) if t != "" else ""
+
+
+# --------------------------------------------------------------------- input --
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		yaw -= event.relative.x * 0.0025
+		pitch = clampf(pitch - event.relative.y * 0.0025, -1.2, 1.2)
+	elif event is InputEventMouseButton and event.pressed and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	elif event is InputEventKey and event.pressed and not event.echo:
+		if chat_edit.has_focus():
+			return
+		match event.keycode:
+			KEY_ENTER, KEY_KP_ENTER:
+				chat_edit.visible = true
+				chat_edit.grab_focus()
+			KEY_ESCAPE:
+				Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+			KEY_TAB:
+				third_person = not third_person
+				_apply_camera_mask()
+			KEY_E:
+				_use(_aimed())
+			KEY_F:
+				var t := _aimed()
+				_verb("touch", t if t != "" else "self")
+			KEY_G:
+				_verb("point", _aimed())
+			KEY_H:
+				_verb("wave", null)
+			KEY_Z:
+				var ts := _aimed()
+				_verb("sit", ts if layout.furniture.has(ts) else null)
+			KEY_X:
+				var tl := _aimed()
+				_verb("lie", tl if layout.furniture.has(tl) else null)
+			KEY_C:
+				_verb("stand", null)
+			KEY_F1:
+				help.visible = not help.visible
+			KEY_V:
+				_begin_talk()
+	elif event is InputEventKey and not event.pressed and event.keycode == KEY_V:
+		_end_talk()
+
+
+func _on_chat(text: String) -> void:
+	text = text.strip_edges()
+	if text != "":
+		_send({"type": "say", "text": text})
+	chat_edit.text = ""
+	chat_edit.release_focus()
+	chat_edit.visible = false
+
+
+# ------------------------------------------------------------------------ ui --
+func _make_ui() -> void:
+	var layer := CanvasLayer.new()
+	add_child(layer)
+	var cross := Label.new()
+	cross.text = "+"
+	cross.set_anchors_preset(Control.PRESET_CENTER)
+	cross.add_theme_font_size_override("font_size", 20)
+	layer.add_child(cross)
+	chat_log = RichTextLabel.new()
+	chat_log.bbcode_enabled = true
+	chat_log.scroll_following = true
+	chat_log.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	chat_log.position = Vector2(12, -260)
+	chat_log.size = Vector2(560, 210)
+	chat_log.add_theme_color_override("default_color", Color(1, 1, 1))
+	chat_log.add_theme_constant_override("outline_size", 4)
+	chat_log.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))
+	layer.add_child(chat_log)
+	chat_edit = LineEdit.new()
+	chat_edit.placeholder_text = "Say something (Enter)"
+	chat_edit.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	chat_edit.position = Vector2(12, -42)
+	chat_edit.size = Vector2(560, 32)
+	chat_edit.visible = false
+	chat_edit.text_submitted.connect(_on_chat)
+	layer.add_child(chat_edit)
+	status = Label.new()
+	status.position = Vector2(12, 8)
+	status.add_theme_constant_override("outline_size", 4)
+	layer.add_child(status)
+	hint = Label.new()
+	hint.set_anchors_preset(Control.PRESET_CENTER)
+	hint.position += Vector2(16, 18)
+	hint.add_theme_constant_override("outline_size", 4)
+	layer.add_child(hint)
+	help = Label.new()
+	help.position = Vector2(12, 40)
+	help.add_theme_constant_override("outline_size", 4)
+	help.text = ("WASD walk, Shift hurry, mouse look, Tab first/third person\nEnter talk, E use (pick up/put/open/" +
+		"close/sit), F touch, G point, H wave\nZ sit, X lie down, C stand up, V hold to speak (--mic), Esc free the mouse, F1 help")
+	layer.add_child(help)
+	if DisplayServer.get_name() != "headless":
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+func _log(text: String) -> void:
+	if chat_log != null:
+		chat_log.append_text(text + "\n")
+	print(text.replace("[b]", "").replace("[/b]", "").replace("[i]", "").replace("[/i]", ""))
+
+
+# ------------------------------------------------------------- the owner's voice --
+func _start_mic() -> void:
+	_mic_bus = AudioServer.bus_count
+	AudioServer.add_bus(_mic_bus)
+	AudioServer.set_bus_name(_mic_bus, "Mic")
+	AudioServer.set_bus_mute(_mic_bus, true)
+	_capture = AudioEffectCapture.new()
+	AudioServer.add_bus_effect(_mic_bus, _capture)
+	var player_node := AudioStreamPlayer.new()
+	player_node.stream = AudioStreamMicrophone.new()
+	player_node.bus = "Mic"
+	add_child(player_node)
+	player_node.play()
+	_log("[i]microphone ready: hold V to speak[/i]")
+
+
+func _begin_talk() -> void:
+	if _capture == null:
+		return
+	_capture.clear_buffer()
+	_talking = true
+
+
+func _end_talk() -> void:
+	if not _talking:
+		return
+	_stream_mic()
+	_talking = false
+	_send({"type": "audio_end"})
+
+
+func _stream_mic() -> void:
+	var frames := _capture.get_frames_available()
+	if frames <= 0:
+		return
+	var data := _capture.get_buffer(frames)
+	var rate := int(AudioServer.get_mix_rate())
+	var step := float(rate) / 16000.0
+	var pcm := PackedByteArray()
+	var n := int(data.size() / step)
+	pcm.resize(n * 2)
+	for i in n:
+		var v: Vector2 = data[int(i * step)]
+		var s := clampi(int((v.x + v.y) * 0.5 * 32767.0), -32768, 32767)
+		pcm.encode_s16(i * 2, s)
+	_send({"type": "audio", "rate": 16000})
+	if ws.get_ready_state() == WebSocketPeer.STATE_OPEN:
+		ws.put_packet(pcm)
+
+
+# ------------------------------------------------------------------------- VR --
+func _start_vr() -> void:
+	var iface := XRServer.find_interface("OpenXR")
+	if iface == null or not iface.is_initialized():
+		_log("[color=orange]OpenXR is not running: start Godot with --xr-mode on and a headset connected[/color]")
+		return
+	get_viewport().use_xr = true
+	var origin := XROrigin3D.new()
+	add_child(origin)
+	var xcam := XRCamera3D.new()
+	origin.add_child(xcam)
+	for hand in ["left", "right"]:
+		var ctl := XRController3D.new()
+		ctl.name = hand
+		ctl.tracker = "%s_hand" % hand
+		origin.add_child(ctl)
+	cam = xcam
+	xr = true
+	set_meta("xr_origin", origin)
+	_log("[i]VR: left stick walks, right trigger uses what you look at[/i]")
+
+
+func _xr_stick(hand: String) -> Vector2:
+	if not has_meta("xr_origin"):
+		return Vector2.ZERO
+	var ctl = (get_meta("xr_origin") as Node).get_node_or_null(hand)
+	return ctl.get_vector2("primary") if ctl != null else Vector2.ZERO
+
+
+func _process(_delta: float) -> void:
+	builder.flicker(Time.get_ticks_msec() / 1000.0)
+	if args.has("screenshot") and not has_meta("shot") and Time.get_ticks_msec() > 1000.0 * float(args.get("screenshot_after", 6.0)):
+		set_meta("shot", true)
+		await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_png(str(args["screenshot"]))
+		_log("[i]saved %s[/i]" % args["screenshot"])
+	if xr and has_meta("xr_origin"):
+		var origin: XROrigin3D = get_meta("xr_origin")
+		origin.global_position = player.global_position
+		var ctl = origin.get_node_or_null("right")
+		if ctl != null and ctl.is_button_pressed("trigger_click") and not has_meta("trigger_down"):
+			set_meta("trigger_down", true)
+			_use(_aimed())
+		elif ctl != null and not ctl.is_button_pressed("trigger_click"):
+			remove_meta("trigger_down")
+		var fwd := -cam.global_transform.basis.z
+		yaw = atan2(-fwd.z, fwd.x)

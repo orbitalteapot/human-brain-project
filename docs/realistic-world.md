@@ -1,0 +1,333 @@
+# The realistic world
+
+A 3D house and garden the being lives in, made in **Godot 4** (MIT) and run on a separate
+PC with an RTX-class GPU. The brain on the DGX Spark connects to it over the network. You
+can visit it as a person, walk around, and talk to the being and the people who live
+there.
+
+It is the same place as the fast reference world (`world/world.py`), with the same
+rooms, ids and spots, the same household (Mara, Teo, Ilse), the same senses and needs,
+and the same socket protocol. A being's body therefore connects to either world
+unchanged, and what it learns in one carries over to the other. The difference is that
+here the place has real geometry, physics, light and a rendered first-person view. The
+place, the people and every piece of geometry are original to this project.
+
+```
+world/realistic/            the Godot project (runs from this folder; no export step)
+  project.godot             Forward+ renderer, Jolt physics, OpenXR-ready
+  data/house.json           the place as data: walls with gaps, doors, mirror, zones, furniture, things, waypoints
+  data/people.json          the household, its routines and plans, optional per-person model endpoints
+  scripts/world.gd          the logic: tick, verbs, movement, needs, hearing, sight, mirrors, observations
+  scripts/people.gd         people: routines, beliefs (first and second order), walking, fetching, tidying
+  scripts/minds.gd          how people talk: templates from beliefs, or an OpenAI-compatible model
+  scripts/scenarios.gd      false belief, unexpected contents, second order, mirror mark, look-alike
+  scripts/net_server.gd     the WebSocket server (the reference protocol, plus extensions)
+  scripts/visit.gd          the owner's visit client (desktop, mic, text-to-speech, VR)
+  scripts/humanoid.gd       bodies: CharacterBody3D, a posed figure, two-bone IK, marks
+  scripts/eyes.gd           a being's eyes (224x224 RGB) and planar mirror reflections
+  scripts/builder.gd, props.gd, sky.gd, assets.gd, layout.gd, model.gd, consts.gd, main.gd
+  fetch_assets.py           downloads CC0 materials, skies and models on the world PC
+  get_godot.py              downloads the official Godot build on the world PC (SHA-512 checked)
+world/realistic_client.py   RealisticWorld: the WorldClient contract over the socket (reconnects, timeouts)
+tests/test_realistic_world.py
+```
+
+## The world PC
+
+| | Minimum | Recommended |
+|---|---|---|
+| GPU | NVIDIA RTX 2060 / 3050 (6 GB), Vulkan 1.2 | RTX 3070 / 4070 or better (12 GB+) |
+| VRAM | 6 GB at `--quality medium`, 1K textures | 12 GB at `--quality high` (2K textures, SDFGI); 16 GB for `ultra` with 4K textures |
+| CPU / RAM | 4 cores, 16 GB | 6+ cores, 32 GB |
+| OS | Windows 10/11 or Linux (Ubuntu 22.04+), a current NVIDIA driver | the same |
+| Disk | 1 GB (placeholders) | 3 to 6 GB with 2K assets |
+| Network | wired gigabit to the Spark | the same, with port 8800/TCP open on the world PC |
+
+Each being with eyes adds a 224×224 render per tick: 5 frames per second, about 0.75 MB/s
+on the wire, plus one reflection render while a mirror is in its view. This is a small
+load next to the owner's own view. The owner's view at 1440p with SDFGI is the main GPU
+cost; with VR, the headset's two eyes are.
+
+## Install
+
+1. **Godot 4.4 or newer** (4.3 runs too, with Godot Physics instead of Jolt). On the world
+   PC:
+
+   ```bash
+   python world/realistic/get_godot.py          # latest stable, this OS, into world/realistic/bin/
+   python world/realistic/get_godot.py --print  # where it is
+   ```
+
+   Or download the standard (not .NET) build from <https://godotengine.org/download>. On
+   Ubuntu 25.10 and newer, `sudo apt install godot` (4.4.1) works as well. **No export
+   templates are needed**: the world runs from the project folder, and every asset is
+   loaded at run time, so there is no editor import step either.
+2. **Assets** (optional, recommended):
+
+   ```bash
+   python world/realistic/fetch_assets.py                 # 2K CC0 materials, night sky, furniture and props
+   python world/realistic/fetch_assets.py --res 4k        # sharper, needs more VRAM
+   python world/realistic/fetch_assets.py --dry-run       # what it would fetch
+   python world/realistic/fetch_assets.py --humans mpfb   # how to make realistic CC0 people (below)
+   python world/realistic/fetch_assets.py --humans rocketbox   # MIT-licensed people, if reachable
+   python world/realistic/fetch_assets.py --scan          # register files you put in assets/ yourself
+   ```
+
+   Everything goes to `world/realistic/assets/`, which git ignores, together with
+   `manifest.json` (what the world loads) and `LICENSES.md` (the source and licence of
+   every file). The script tries the asset ids it knows first, then searches the source's
+   API by keyword. A download that fails leaves the clean placeholder for that role, so a
+   partial fetch still runs. Rerunning the script skips files that are already there.
+3. **Python side**: `pip install websockets` (already in `requirements.txt`).
+
+### Realistic people
+
+The figures are posed by the world's own joints. Every limb of the mannequin drives the
+matching bone of a skinned figure by direction, so any humanoid rig with recognisable bone
+names works: MPFB "game engine", Mixamo-style, Rocketbox `Bip01`, or Godot's humanoid
+profile. Put each figure in `assets/humans/<name>.glb`. The names are `being`, `visitor`,
+`Mara`, `Teo`, `Ilse` and `default`. The look-alike scenario uses `being` for the twin.
+Then run `--scan`.
+
+* **MakeHuman / MPFB2 for Blender (CC0), the best free source.** MakeHuman's official
+  assets are CC0, so a figure made from them is yours to use and share. The software is
+  AGPL/GPL, which does not cover what you export. `fetch_assets.py --humans mpfb` prints
+  the steps: Blender with MPFB2, a figure per person, a "game engine" rig, then export
+  to glTF.
+* **Microsoft Rocketbox (MIT).** 115 rigged, textured avatars on GitHub. The FBX files load
+  at run time (Godot 4.3+). Their textures sit in the repository's `Textures` folders. If
+  the figure looks grey, copy those textures next to the FBX.
+* **Mixamo**: a character or animation from your own Adobe account works for your own
+  use. Adobe's terms do not allow redistributing them, so the script never downloads
+  them. Keep them out of git; the folder's `.gitignore` already does this.
+
+Without figures, everyone is a jointed mannequin with skin, hair, clothes, eyes and a
+nose. It walks, sits, lies, reaches, points, waves and touches its face.
+
+## Run the world
+
+```bash
+GODOT=world/realistic/bin/Godot_v4.x-stable_linux.x86_64      # or godot / Godot.exe
+$GODOT --path world/realistic -- --server                      # real clock, real time, port 8800
+$GODOT --path world/realistic -- --server --pace lockstep --clock sim --start 07:00   # as fast as the beings act
+$GODOT --headless --path world/realistic -- --server           # no GPU: logic only, no views (see below)
+```
+
+Server options (after `--`):
+
+| Option | Meaning |
+|---|---|
+| `--port 8800`, `--bind ADDR` | where it listens (WebSocket; any path, the reference uses `/ws`) |
+| `--clock real` (default) / `sim` | `real`: the world's time of day is this PC's local clock (night is the being's real night); `sim`: from `--start HH:MM` on `--day N` |
+| `--pace realtime` (default) / `lockstep` | `realtime`: a tick every 0.2 s (`--speed X` faster); `lockstep`: a tick as soon as every connected being has acted |
+| `--quality low\|medium\|high\|ultra` | `high`: SDFGI, SSAO, SSIL, reflection probes, 4-split sun shadows; `ultra`: also SSR and volumetric fog |
+| `--sun reference` (default) / `solar --latitude L --longitude L` | the reference world's day curve, or the real sun for a place and date (short winter days in the north) |
+| `--hide-reflections` | reflections carry no `reflection` flag and opaque ids, so the being has to tell itself from others |
+| `--no-people`, `--weather`, `--seed N` | an empty house; rain on some days; seeded chance |
+| `--mind http://host:port/v1 --mind-model NAME [--mind-key-env VAR]` | people talk through an OpenAI-compatible model (llama.cpp server, Ollama, vLLM, LM Studio); a person can have their own endpoint in `data/people.json` |
+| `--asr http://host:port/v1` | turns the owner's microphone speech into words (OpenAI-compatible `/audio/transcriptions`: faster-whisper-server, speaches, whisper.cpp server) |
+| `--scenario NAME --scenario-options JSON` | start a scenario |
+| `--placeholders`, `--assets DIR`, `--no-view` | ignore fetched assets; use another folder; never render eyes |
+| `--admin-token T` | admin messages must carry this token (see below) |
+
+**The being's eyes need a GPU display.** `--headless` runs the whole world, including
+people, physics, sight, hearing and scenarios, but renders nothing, so observations come
+without `view`. On Windows, run the server as a normal window: a small, unminimised
+window is enough, and it shows a status line. On a Linux server without a monitor, start
+an X session on the NVIDIA GPU (`nvidia-xconfig --allow-empty-initial-configuration
+--virtual=1920x1080`, or a dummy HDMI plug) and run with `DISPLAY` set. Xvfb works too,
+but renders on the CPU with `--rendering-driver opengl3`. That is how the tests here run.
+
+## Connect the brain
+
+The server speaks the reference world's protocol, so either client works:
+
+```python
+from world.realistic_client import RealisticWorld      # this world's adapter: reconnects, timeouts
+world = RealisticWorld("ws://worldpc:8800/ws", view_size=224)
+obs = world.join("Ada")                                # Observation; obs.view = 224*224*3 RGB bytes
+obs = world.act("Ada", Action(forward=1.0, look=(0.1, 0.0)))
+world.leave("Ada")
+
+from world.client import RemoteWorld                    # the reference world's client, unchanged
+world = RemoteWorld("ws://worldpc:8800/ws", view_size=224)
+```
+
+`--world ws://worldpc:8800` means one of these: the adapter accepts `worldpc`,
+`worldpc:8800` or the full URL. If the connection drops or the server goes silent past
+`timeout`, the adapter reconnects and joins again with the same name, then sends the
+request again. The world keeps a being's body while it is away, so the body asleep in bed
+is still there. Before the connection is closed, `leave` waits for the world to close it
+(see "Differences" below).
+
+## Visit as the owner
+
+```bash
+$GODOT --path world/realistic -- --visit worldpc:8800 --name Owner          # from any PC (desktop)
+$GODOT --path world/realistic -- --visit worldpc:8800 --mic --tts           # speak and listen
+$GODOT --xr-mode on --path world/realistic -- --visit worldpc:8800 --vr     # a PC VR headset via OpenXR
+$GODOT --path world/realistic -- --local                                    # server and visitor in one window
+```
+
+You are a person in the house. The being and the people see you, hear you and can be
+bumped into, given things and touched. The household knows your name. The client walks
+your body with the same collisions, sends its pose ten times a second, and shows everyone
+and everything as the server's ticks describe them.
+
+* **Keys**: WASD walk, Shift hurry, mouse look, Tab first/third person, Enter talk,
+  E use what you look at (pick up, put, open, close, sit, lie, drink), F touch, G point,
+  H wave, Z sit, X lie down, C stand up, V hold to speak (`--mic`), F1 help, Esc frees the
+  mouse.
+* **Talking**: typed lines are spoken aloud in the world. Anyone within earshot hears
+  them as `Heard(speaker="Owner")`, attenuated by distance and walls. With `--mic`, your
+  voice goes to the world as sound. A being that joined with `audio: true` receives it
+  as PCM next to its observation. With `--asr`, your voice also becomes words everyone
+  hears. With `--tts`, people's and the being's lines are spoken by the operating
+  system's voices.
+* **VR**: OpenXR via SteamVR, Oculus/Meta or WMR runtimes. Start Godot with
+  `--xr-mode on`. The left stick walks, the right trigger uses what you look at, and
+  you talk with `--mic`.
+
+## Scenarios
+
+They are the reference world's scenarios (`world/scenarios.py`), with the same set-ups,
+lines, probes and measures. Here they play live. People act in world time, and the being
+watches or acts on its own connection. A beat ends when the people it scripted are done.
+
+| Name | What happens | What comes back |
+|---|---|---|
+| `false_belief` | Teo puts his ball in the basket and goes to the kitchen; Mara moves it to the box; Teo comes back for it | probes (false belief, reality, memory), what Teo and Mara say, where Teo looked first, whether he found it |
+| `unexpected_contents` | a tin labelled "tea" holds buttons; Mara opens it; Ilse, who never looked, arrives | probes, Ilse: "Tea, I think", Mara: "Buttons" |
+| `second_order` | Mara leaves the ball in the basket and goes out; Teo hides it in the box, his back to the window Mara watches through | probes (second order, first order, perception), answers |
+| `mirror_mark` | a red spot (`mark=visible`) or a felt-only one (`sham`) is put on the sleeping being's forehead; in the morning it stands in the hall, the mirror `present` or `covered` | saw_self, saw_mark, self_touches, mark_touches, touches_after_mark, mirror_touches, first_mark_tick |
+| `lookalike` | "Lumen", dressed exactly like the being, fidgets beside the mirror; the mark is on the being (`self`), on Lumen (`other`) or on no one | contingency of the reflection and of the look-alike, both_seen, touches, which id is "you" |
+| `day`, `night`, `empty` | the household's ordinary day; late evening; nobody home | |
+
+`mirror_mark` and `lookalike` hide reflections by default (`reveal_reflections: false`),
+as the reference world does. Run a scenario from the command line (`--scenario
+mirror_mark --scenario-options '{"mirror": "covered"}'`) or from Python:
+
+```python
+world.scenario("false_belief")                  # the evaluator's connection, not the being's
+... the being lives ...
+result = world.scenario_result()                # probes, answers, truth, measures, transcript, done
+world.ask("Mara", "Where does Teo think the ball is?")   # a person's answer, from their beliefs
+```
+
+A scenario on a real-clock world switches it to simulated time (`keep_clock: true` keeps
+the clock).
+
+## The protocol
+
+The protocol uses JSON text frames over a WebSocket. An observation that has a view is
+followed by one binary frame of `view_size × view_size × 3` RGB bytes, top row first.
+
+```
+being    -> {"type": "join", "name": "Ada", "kind": "being", "view": 224}
+         <- {"type": "observation", "observation": {...Observation.to_dict()...}, "view": true}  + RGB bytes
+         -> {"type": "act", "action": {...Action.to_dict()...}}
+         <- {"type": "observation", ...}             after the tick that applied the action
+         -> {"type": "leave"}                        (the world then closes the connection)
+         <- {"type": "error", "error": "unknown verb fly"}
+visitor  -> {"type": "join", "name": "Owner", "kind": "visitor"}
+         <- {"type": "joined", "id": "p5", "map": {...}}
+         -> {"type": "input", "forward", "strafe", "turn"} | {"type": "say", "text"} | {"type": "verb", "verb", "target"}
+         <- {"type": "tick", "state": {...}, "you": "p5", "heard": [...], "events": [...], "sounds": [...]}   every tick
+```
+
+Extensions (this world only; a client that does not use them never sees them):
+
+* visitor `{"type": "pose", "x", "y", "heading", "pitch"}`: the 3D client walks its avatar.
+  `{"type": "audio", "rate": 16000}` + a binary PCM16 frame, then `{"type": "audio_end"}`:
+  the owner's voice.
+* being `join` with `"audio": true`: before each observation, `{"type": "audio",
+  "speaker", "rate", "loudness", "bearing", "bytes"}` + PCM16 frames of the owner's
+  voice as this body heard it (loudness after distance and walls).
+* admin (any connection; with `--admin-token`, a `"token"`): `hello`, `scenario`,
+  `scenario_result`, `ask`, `advance` (step the world N seconds now), `snapshot` (the god
+  view, never sent to a being), `set_time`, `log` (every verb with its first event),
+  `say_as`, `mark`, `cover_mirror`, `place`. Each reply echoes the request's `id`.
+
+## What a being can sense
+
+The contract and its meanings are the reference world's (see `docs/world.md`, "Contract
+semantics"). This includes the frame, tick order, eye heights, Seen geometry, the 90°
+field of view, 25 m sight, light ≥ 0.05, labels within 2.5 m, opaque body ids and names
+only once introduced. It also includes mirrors as mirrored images with the light's path
+length, marks seen within 3 m on the side facing the eye and felt only by `touch`,
+hearing by distance and walls, the needs, and the verbs with their wording. What differs
+is how it is computed. Sight is ray casts against the real collision geometry. Hearing
+is a ray through the walls, doors, windows and fences. Bodies are CharacterBody3D
+capsules that slide along what they hit.
+
+## Differences from the reference world
+
+* **Walls have thickness** (0.15 m, centred on the reference wall lines). Rooms are about
+  7.5 cm smaller on each side. The mirror's glass is 8.7 cm in front of the wall line,
+  so path lengths in the mirror are about 0.17 m shorter. Things and furniture stand
+  where the reference puts them.
+* **Real collisions**: every piece of furniture blocks (the reference ignores pieces under
+  0.3 m). A small thing on the floor in the way is pushed along: "you kicked the ball" /
+  "you nudged the cup". Free things are rigid bodies, so a kicked ball rolls (in real
+  time).
+* **The owner** walks by pose from the 3D client, not by `input` axes. Both are accepted.
+* **Scenarios** play live and return results through `scenario_result`. They do not run
+  a built-in watcher policy, because the being is whatever is connected. With nobody
+  connected, the being's body stands where the scenario put it.
+* **`leave` then an immediate close.** The reference client sends `leave` and closes at
+  once. Godot's WebSocket can see the close before the `leave` and then treats it as a
+  dropped connection, so the body stays in the world. `RealisticWorld.leave` waits for
+  the world to close the connection, which is always reliable.
+* **The sun**: `--sun solar` gives real day lengths. The default reproduces the reference
+  curve, so light, warmth and sight agree with it.
+
+## Licences
+
+| What | Licence | Where |
+|---|---|---|
+| Godot Engine (and Jolt Physics, built into Godot 4.4+) | MIT | godotengine.org/license, github.com/jrouwe/JoltPhysics |
+| Godot's default UI font (Open Sans, bundled with the engine) | SIL Open Font License 1.1 | |
+| This project's scripts, data, shaders and placeholder geometry | the repository's licence | this repository |
+| Poly Haven textures, HDRIs and models | CC0 1.0 | polyhaven.com/license (API: api.polyhaven.com; send a descriptive User-Agent) |
+| ambientCG materials | CC0 1.0 | ambientcg.com (API v2: ambientcg.com/api/v2/full_json) |
+| MakeHuman / MPFB2 official assets (and figures made from them) | CC0 1.0 (the software: AGPL / GPL) | makehumancommunity.org |
+| Microsoft Rocketbox avatars (optional) | MIT | github.com/microsoft/Microsoft-Rocketbox |
+| Mixamo characters and animations (optional, yours) | Adobe terms: your own use, not redistributable | never fetched or committed |
+
+The licences of the fetched files are written beside them in
+`world/realistic/assets/LICENSES.md`. Nothing fetched is ever committed. These licence
+terms were recorded from the sources' published terms when this was written; the fetch
+script prints each source's licence page so you can check them on the day you fetch.
+
+## What realism to expect
+
+On an RTX world PC with the fetched assets at `--quality high`, you get:
+
+* photoscanned PBR surfaces on floors, walls, roof, wood, fabric, stone and grass;
+* a physical sky with the sun and moon moving with the clock, stars at night and
+  auto-exposure;
+* real-time global illumination (SDFGI) and soft shadows: daylight through the windows,
+  the fire flickering on the walls, a lamp lighting the bedroom at night.
+
+That is the look of a good modern indie game, not film. CC0 furniture models replace the
+placeholder blocks, scaled into the same footprints, so physics and sight do not change.
+
+People are MPFB or Rocketbox figures posed procedurally. The poses are walking, sitting,
+lying, reaching with IK, pointing, waving, touching the face and turning the head to
+look. They read as people but move more stiffly than motion capture. There is no cloth
+or hair simulation, no facial expression and no lip sync. Speech is text, spoken aloud
+by the operating system's voices with `--tts`. Sounds are events, not audio, apart from
+the owner's voice.
+
+The being sees 224×224 frames rendered with the same engine and light, including itself
+in the mirror. Its own head is hidden from its own eyes but not from the mirror, so it
+can see the mark on its forehead only in the glass.
+
+**What was run where this was built**: Godot 4.4.1 (the Ubuntu archive build), headless,
+and under Xvfb with the OpenGL compatibility renderer on the CPU (llvmpipe). The tests
+cover the whole protocol, the logic, the people and their beliefs, the scenarios, the
+mirror and the rendered eyes, including the mirror reflection, a fetched-style material
+and model replacing their placeholders, the visit client hearing and being heard, and
+the local mode. The Forward+ look (SDFGI, SSR, volumetric fog, auto-exposure),
+real fetched assets, rigged human figures, VR, the microphone, text-to-speech and GPU
+performance can only be seen on the world PC.

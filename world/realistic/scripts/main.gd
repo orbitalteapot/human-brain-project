@@ -1,0 +1,124 @@
+# Entry point. Arguments come after "--":
+#
+#   godot --path world/realistic -- --server [--port 8800] [--clock real|sim] [--pace realtime|lockstep]
+#   godot --path world/realistic -- --visit worldpc:8800 [--name Owner] [--vr] [--mic] [--tts]
+#   godot --path world/realistic -- --local            (server and visit client in one window)
+#
+# Server options: --bind ADDR --start HH:MM --day N --speed X --seed N --no-people --weather
+#   --hide-reflections --quality low|medium|high|ultra --placeholders --assets DIR --no-view
+#   --sun reference|solar --latitude L --longitude L --mind URL --mind-model NAME --mind-key-env VAR
+#   --asr URL --scenario NAME --scenario-options JSON --admin-token TOKEN --quit-after SECONDS
+extends Node3D
+
+const C = preload("res://scripts/consts.gd")
+const World = preload("res://scripts/world.gd")
+const NetServer = preload("res://scripts/net_server.gd")
+const Scenarios = preload("res://scripts/scenarios.gd")
+
+var args: Dictionary = {}
+var world
+var net
+var _quit_at = -1.0
+
+
+static func parse(argv: PackedStringArray) -> Dictionary:
+	var out = {}
+	var i = 0
+	while i < argv.size():
+		var a: String = argv[i]
+		if a.begins_with("--"):
+			var key = a.substr(2).replace("-", "_")
+			var value: Variant = true
+			if key.find("=") >= 0:
+				value = key.split("=", true, 1)[1]
+				key = key.split("=", true, 1)[0]
+			elif i + 1 < argv.size() and not argv[i + 1].begins_with("--"):
+				value = argv[i + 1]
+				i += 1
+			out[key] = value
+		i += 1
+	return out
+
+
+func _ready() -> void:
+	args = parse(OS.get_cmdline_user_args())
+	if args.has("quit_after"):
+		_quit_at = float(args["quit_after"])
+	if args.has("visit"):
+		var Visit = load("res://scripts/visit.gd")
+		var v = Visit.new()
+		add_child(v)
+		v.start(str(args["visit"]), args)
+		return
+	var opts = {
+		"clock": str(args.get("clock", "real")),
+		"start": str(args.get("start", "07:00")),
+		"day": int(args.get("day", 1)),
+		"speed": float(args.get("speed", 1.0)),
+		"seed": int(args.get("seed", 0)),
+		"people": not args.has("no_people"),
+		"weather": args.has("weather"),
+		"reveal_reflections": not args.has("hide_reflections"),
+		"quality": str(args.get("quality", "high")),
+		"placeholders": args.has("placeholders"),
+		"no_view": args.has("no_view"),
+		"sun": str(args.get("sun", "reference")),
+		"latitude": float(args.get("latitude", 59.9)),
+		"longitude": float(args.get("longitude", 10.7)),
+		"mind": str(args.get("mind", "template")),
+		"mind_model": str(args.get("mind_model", "local")),
+		"mind_key_env": str(args.get("mind_key_env", "")),
+		"lockstep": str(args.get("pace", "realtime")) == "lockstep" or args.has("lockstep"),
+		"smooth": args.has("local"),
+	}
+	if args.has("assets"):
+		opts["assets_dir"] = str(args["assets"])
+	world = World.new()
+	add_child(world)
+	world.lockstep = opts["lockstep"]
+	world.setup(opts)
+	net = NetServer.new()
+	net.name = "Net"
+	add_child(net)
+	var ok: bool = net.start(world, {"port": int(args.get("port", C.DEFAULT_PORT)), "bind": str(args.get("bind", "*")),
+		"pace": "lockstep" if opts["lockstep"] else "realtime", "speed": opts["speed"],
+		"admin_token": str(args.get("admin_token", "")), "asr": str(args.get("asr", ""))})
+	if not ok:
+		get_tree().quit(2)
+		return
+	if args.has("scenario"):
+		var options = {}
+		if args.has("scenario_options"):
+			var parsed = JSON.parse_string(str(args["scenario_options"]))
+			if typeof(parsed) == TYPE_DICTIONARY:
+				options = parsed
+		var r = Scenarios.start(world, str(args["scenario"]), options)
+		if r is Dictionary:
+			print("scenario: ", JSON.stringify(r))
+		else:
+			net.runner = r
+			print("scenario %s started" % args["scenario"])
+	if args.has("local"):
+		# The owner's view in its own 3D world (the client builds its own copy of the house
+		# and mirrors the server, exactly as it would from another PC).
+		var container = SubViewportContainer.new()
+		container.stretch = true
+		container.set_anchors_preset(Control.PRESET_FULL_RECT)
+		var sv = SubViewport.new()
+		sv.own_world_3d = true
+		sv.audio_listener_enable_3d = true
+		container.add_child(sv)
+		add_child(container)
+		var Visit = load("res://scripts/visit.gd")
+		var v = Visit.new()
+		sv.add_child(v)
+		v.start("127.0.0.1:%d" % int(args.get("port", C.DEFAULT_PORT)), args)
+		get_viewport().disable_3d = true
+	elif DisplayServer.get_name() != "headless":
+		get_viewport().disable_3d = not args.has("spectate")
+	print("ready")
+
+
+func _process(_delta: float) -> void:
+	if _quit_at > 0.0 and Time.get_ticks_msec() / 1000.0 > _quit_at:
+		get_tree().quit(0)

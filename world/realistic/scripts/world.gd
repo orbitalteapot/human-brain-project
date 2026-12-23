@@ -1,0 +1,2096 @@
+# The realistic world's logic: one tick every TICK_SECONDS of world time. In a tick, in
+# this order (the reference world's order):
+#   1. the clock moves on;  2. people decide;  3. every present body's action is applied
+#   (verb, words, gaze, turn, walk with collisions);  4. needs, lights, fire;
+#   5. sounds and speech travel to every listener (walls attenuate);  6. people look.
+# Observations are built from the state after the tick plus everything heard, sounded and
+# felt since that body's last observation, so a being that thinks slowly misses no words.
+# Bodies are CharacterBody3D humanoids colliding with the real geometry; sight is computed
+# with ray casts against it (and through mirrors); hearing with rays through partitions.
+extends Node3D
+
+const C = preload("res://scripts/consts.gd")
+const M = preload("res://scripts/model.gd")
+const Layout = preload("res://scripts/layout.gd")
+const Builder = preload("res://scripts/builder.gd")
+const Assets = preload("res://scripts/assets.gd")
+const Props = preload("res://scripts/props.gd")
+const Humanoid = preload("res://scripts/humanoid.gd")
+const SkyScript = preload("res://scripts/sky.gd")
+const Eyes = preload("res://scripts/eyes.gd")
+const People = preload("res://scripts/people.gd")
+const Minds = preload("res://scripts/minds.gd")
+
+signal ticked(tick: int)
+
+var opts: Dictionary = {}
+var layout
+var assets
+var builder
+var sky
+var mind
+var tick = 0
+var clock_mode = "sim"
+var sim_seconds = 7.0 * 3600.0
+var real_start_day = 0
+var speed = 1.0
+var seed_value = 0
+var rng = RandomNumberGenerator.new()
+var reveal_reflections = true
+var weather = false
+var eyes_enabled = true
+var can_render = false
+var smooth = false
+
+var agents: Dictionary = {}      # id -> M.Agent (insertion order = join order)
+var names: Dictionary = {}       # name -> id
+var things: Dictionary = {}      # id -> M.Thing
+var furniture: Dictionary = {}
+var doors: Dictionary = {}
+var mirrors: Dictionary = {}
+var windows: Dictionary = {}
+var people: Dictionary = {}      # agent id -> Person
+var log_entries: Array = []      # [tick, agent id, verb, target, result]
+var transcript: Array = []       # [tick, speaker name, text]
+var heard_audio: Dictionary = {} # agent id -> [ {speaker, rate, loudness, bearing, pcm} ]
+var _speech: Array = []
+var _noises: Array = []
+var _next_id = 1
+var _slots_used: Dictionary = {}
+var _acc = 0.0
+var paused = false
+var lockstep = false
+var driven = false              # the net server is the clock
+var _ray = PhysicsRayQueryParameters3D.new()
+var _things_root: Node3D
+var _bodies_root: Node3D
+
+
+# ------------------------------------------------------------------------- set up --
+func setup(options: Dictionary) -> void:
+	opts = options
+	name = "World"
+	seed_value = int(opts.get("seed", 0))
+	rng.seed = seed_value
+	clock_mode = str(opts.get("clock", "sim"))
+	speed = float(opts.get("speed", 1.0))
+	lockstep = bool(opts.get("lockstep", false))
+	reveal_reflections = bool(opts.get("reveal_reflections", true))
+	weather = bool(opts.get("weather", false))
+	smooth = bool(opts.get("smooth", false))
+	var start = str(opts.get("start", "07:00")).split(":")
+	sim_seconds = (int(opts.get("day", 1)) - 1) * 86400.0 + int(start[0]) * 3600.0 + (int(start[1]) if start.size() > 1 else 0) * 60.0
+	real_start_day = int(Time.get_unix_time_from_system() / 86400.0)
+	can_render = DisplayServer.get_name() != "headless"
+	eyes_enabled = can_render and not bool(opts.get("no_view", false))
+	layout = Layout.new()
+	layout.load_file()
+	furniture = layout.furniture
+	doors = layout.doors
+	mirrors = layout.mirrors
+	windows = layout.windows
+	assets = Assets.new()
+	var quality = str(opts.get("quality", "high"))
+	assets.setup(str(opts.get("assets_dir", ProjectSettings.globalize_path("res://assets"))),
+		not bool(opts.get("placeholders", false)), quality == "high" or quality == "ultra")
+	builder = Builder.new()
+	builder.build(self, layout, assets, can_render and quality != "low")
+	sky = SkyScript.new()
+	sky.name = "Sky"
+	add_child(sky)
+	sky.setup(assets, quality, str(opts.get("sun", "reference")), float(opts.get("latitude", 59.9)),
+		float(opts.get("longitude", 10.7)))
+	sky.builder = builder
+	_things_root = Node3D.new()
+	_things_root.name = "Things"
+	add_child(_things_root)
+	_bodies_root = Node3D.new()
+	_bodies_root.name = "Bodies"
+	add_child(_bodies_root)
+	for spec in layout.things:
+		_make_thing(spec)
+	for id in things:
+		_settle_thing(things[id])
+	mind = Minds.make(opts)
+	add_child(mind)
+	if bool(opts.get("people", true)):
+		for character in People.household():
+			var agent = _spawn(character["name"], "person", float(character["height"]), C.color_of(character["color"]))
+			var person = People.Person.new(self, agent, character, rng.randi() % (1 << 30))
+			agent.controller = person
+			people[agent.id] = person
+		for person in people.values():
+			person.settle()
+	sky.update(clock(), day_of_year(), raining())
+	for line in assets.log_lines:
+		print(line)
+
+
+func _make_thing(spec: Dictionary):
+	var t = M.Thing.from_spec(spec)
+	var body = RigidBody3D.new()
+	body.name = "thing_" + t.id
+	body.set_meta("id", t.id)
+	body.set_meta("kind", "thing")
+	body.mass = 0.3
+	body.linear_damp = 0.4
+	body.angular_damp = 0.8
+	body.continuous_cd = true
+	var shape_info: Array = Props.thing_shape(t)
+	var cs = CollisionShape3D.new()
+	cs.shape = shape_info[0]
+	cs.position = Vector3(0, float(shape_info[1]), 0)
+	cs.name = "shape"
+	body.add_child(cs)
+	body.set_meta("offset", float(shape_info[1]))
+	body.add_child(Props.thing(t, assets))
+	_things_root.add_child(body)
+	t.node = body
+	things[t.id] = t
+	return t
+
+
+func _settle_thing(t) -> void:
+	# Put a thing where its spec says, resting on its support.
+	if t.on in things:
+		_put_in_node(t, things[t.on])
+	else:
+		var z = 0.0
+		if t.on in furniture:
+			var f: Dictionary = furniture[t.on]
+			z = float(f.get("surface", f["top"]))
+		_rest_at(t, t.x, t.y, z)
+	_update_thing_visual(t)
+
+
+func _exit_tree() -> void:
+	if assets != null:
+		assets.free_all()
+
+
+# ------------------------------------------------------------------------ the clock --
+func seconds() -> float:
+	if clock_mode == "real":
+		var now = Time.get_datetime_dict_from_system()
+		var unix = Time.get_unix_time_from_system()
+		var bias: float = float(Time.get_time_zone_from_system().get("bias", 0)) * 60.0
+		var local_day = int((unix + bias) / 86400.0)
+		return (local_day - real_start_day) * 86400.0 + now["hour"] * 3600.0 + now["minute"] * 60.0 + now["second"]
+	return sim_seconds
+
+
+func clock() -> float:
+	return fposmod(seconds(), 86400.0) / 3600.0
+
+
+func day() -> int:
+	return int(floor(seconds() / 86400.0)) + 1
+
+
+func day_of_year() -> int:
+	if clock_mode == "real":
+		var d = Time.get_date_dict_from_system()
+		var start = Time.get_unix_time_from_datetime_dict({"year": d["year"], "month": 1, "day": 1})
+		var today = Time.get_unix_time_from_datetime_dict(d)
+		return int((today - start) / 86400) + 1
+	return 172 + day()                 # simulated days start at midsummer, like long light days
+
+
+func set_time(hours: float, the_day: int = -1) -> void:
+	if clock_mode == "real":
+		push_warning("a real clock cannot be set")
+		return
+	var d = day() if the_day < 0 else the_day
+	sim_seconds = (d - 1) * 86400.0 + hours * 3600.0
+	if sky != null:
+		sky.update(clock(), day_of_year(), raining())
+
+
+func sun() -> float:
+	return sky.light_level(clock(), day_of_year()) if sky != null else SkyScript.reference_level(clock())
+
+
+func raining() -> bool:
+	if not weather:
+		return false
+	var r = RandomNumberGenerator.new()
+	r.seed = seed_value * 7919 + day()
+	if r.randf() > 0.3:
+		return false
+	var start = r.randf_range(8.0, 18.0)
+	return clock() >= start and clock() < start + 2.0
+
+
+# ------------------------------------------------------------------------- agents --
+func _alloc_slot() -> int:
+	for k in C.MAX_VIEW_SLOTS:
+		if not _slots_used.has(k):
+			_slots_used[k] = true
+			return k
+	return -1
+
+
+func _spawn(name_: String, kind: String, height: float = 1.7, color: Color = Color(0.2, 0.45, 0.75), at = null,
+		figure_override: String = ""):
+	var a = M.Agent.new()
+	a.id = "p%d" % _next_id
+	_next_id += 1
+	a.name = name_
+	a.kind = kind
+	a.height = height
+	a.color = color
+	var spawn: Array = layout.spawn.get(kind, layout.spawn["being"])
+	if at != null:
+		spawn = at
+	a.heading = float(spawn[2])
+	if kind == "being":
+		a.needs = M.Needs.new()
+		a.slot = _alloc_slot()
+	var body = Humanoid.new()
+	var figure = name_ if kind == "person" else ("being" if kind == "being" else "visitor")
+	if figure_override != "":
+		figure = figure_override
+	body.setup(a.id, name_, kind, height, color, a.slot, assets, figure)
+	body.smooth_motion = smooth
+	_bodies_root.add_child(body)
+	a.body = body
+	agents[a.id] = a
+	names[name_] = a.id
+	var p = free_spot(float(spawn[0]), float(spawn[1]), a.id)
+	a.x = p.x
+	a.y = p.y
+	_sync_body(a, true)
+	# Who knows whose name (as in the reference world).
+	for other in agents.values():
+		if other == a:
+			continue
+		if kind == "visitor" or other.kind == "visitor":
+			other.known[a.id] = true
+			a.known[other.id] = true
+		if other.kind == "person" and (kind == "person" or kind == "being"):
+			other.known[a.id] = true
+		if kind == "person" and (other.kind == "person" or other.kind == "being"):
+			a.known[other.id] = true
+	a.known[a.id] = true
+	return a
+
+
+func agent(name_or_id: String):
+	if agents.has(name_or_id):
+		return agents[name_or_id]
+	if names.has(name_or_id):
+		return agents[names[name_or_id]]
+	return null
+
+
+func join(name_: String, kind: String = "being", view_size: int = 0) -> Dictionary:
+	if kind != "being" and kind != "visitor":
+		return {"error": "a body joins as a 'being' or a 'visitor'"}
+	var a = agent(name_)
+	if a == null:
+		a = _spawn(name_, kind, 1.7 if kind == "being" else 1.75,
+			Color(0.2, 0.45, 0.75) if kind == "being" else Color(0.75, 0.3, 0.3))
+	elif a.kind == "person":
+		return {"error": "%s is one of the people of the house" % name_}
+	a.present = true
+	_set_body_present(a, true)
+	if kind == "being" and view_size > 0:
+		a.view_size = view_size
+		if eyes_enabled and a.eyes == null and a.slot >= 0:
+			var e = Eyes.new()
+			add_child(e)
+			e.setup(a.slot, view_size, builder, sky.reflection_environment())
+			a.eyes = e
+	return {"agent": a}
+
+
+func place_visitor(name_: String, x: float, y: float, heading: float, pitch: float) -> void:
+	# The owner's avatar moves where the 3D visit client walked it (that client collides
+	# with the same geometry); the server only refuses a spot inside something solid.
+	var a = agent(name_)
+	if a == null or a.kind != "visitor" or a.seat != null or a.posture != "standing":
+		return
+	var step = Vector2(x - a.x, y - a.y).length()
+	if step < 3.0 and body_fits(x, y, a.radius * 0.8, a.id):
+		a.x = x
+		a.y = y
+	elif step >= 3.0:
+		var p = free_spot(x, y, a.id)
+		a.x = p.x
+		a.y = p.y
+	a.heading = C.wrap(heading)
+	a.gaze_pitch = clampf(pitch, -C.GAZE_PITCH_LIMIT, C.GAZE_PITCH_LIMIT)
+	a.pose_speed = step / C.TICK_SECONDS
+
+
+func leave(name_: String) -> void:
+	var a = agent(name_)
+	if a == null or a.kind == "person":
+		return
+	leave_any(a.id)
+
+
+func leave_any(id: String) -> void:
+	var a = agents.get(id, null)
+	if a == null:
+		return
+	if a.holding != null and things.has(a.holding):
+		var t = things[a.holding]
+		a.holding = null
+		_place_on_floor(t, a.x, a.y)
+	for other in agents.values():
+		other.known.erase(a.id)
+	if a.eyes != null:
+		a.eyes.queue_free()
+	if a.slot >= 0:
+		_slots_used.erase(a.slot)
+	a.body.queue_free()
+	agents.erase(a.id)
+	names.erase(a.name)
+
+
+func set_action(name_: String, action: Dictionary) -> String:
+	var a = agent(name_)
+	if a == null:
+		return "no one called %s is in the world" % name_
+	var verb = str(action.get("verb", "none"))
+	if verb == "" or verb == "null":
+		verb = "none"
+	if not C.VERBS.has(verb):
+		return "unknown verb %s; one of %s" % [verb, str(C.VERBS)]
+	a.action = action
+	return ""
+
+
+func _set_body_present(a, present: bool) -> void:
+	a.present = present
+	if a.body != null:
+		a.body.visible = present
+		a.body.set_collision_enabled(present and a.seat == null)
+
+
+func _sync_body(a, snap: bool = false) -> void:
+	var body = a.body
+	if body == null:
+		return
+	body.place(a.x, a.y, a.seat_z, a.heading, snap or not smooth)
+	body.posture = a.posture
+	body.speed = a.speed
+	body.gaze = Vector2(a.gaze_yaw, a.gaze_pitch)
+	body.asleep = a.asleep
+	body.gesture = a.gesture
+	body.gesture_point = null
+	if a.gesture_target != null:
+		var p = _target_point(a, str(a.gesture_target))
+		if p != null:
+			body.gesture_point = C.p2g(p.x, p.y, p.z)
+	body.reach_point = null
+	if a.reach_until >= tick and a.reach_point != null:
+		body.reach_point = C.p2g(a.reach_point.x, a.reach_point.y, a.reach_point.z)
+	body.touch_place = a.touch_place if a.reach_until >= tick else ""
+	var hp = a.hand()
+	body.hold_point = C.p2g(hp.x, hp.y, hp.z) if a.holding != null else null
+	var marks = []
+	for m in a.marks:
+		marks.append({"text": m.text, "place": m.place, "visible": m.visible})
+	body.set_marks(marks)
+	body.set_collision_enabled(a.present and a.seat == null and a.posture != "fallen")
+
+
+# ---------------------------------------------------------------------- the tick --
+func _physics_process(delta: float) -> void:
+	builder.flicker(Time.get_ticks_msec() / 1000.0)
+	if paused or driven:
+		_hold_things()
+		return
+	_acc += delta * speed
+	var steps = 0
+	while _acc >= C.TICK_SECONDS and steps < 50:
+		_acc -= C.TICK_SECONDS
+		step()
+		steps += 1
+	_hold_things()
+
+
+func step(count: int = 1) -> void:
+	for _i in count:
+		_step()
+
+
+func _step() -> void:
+	tick += 1
+	if clock_mode == "sim":
+		sim_seconds += C.TICK_SECONDS
+	for person in people.values():
+		person.agent.action = person.decide()
+	for a in agents.values():
+		a.contacts = []
+		if a.present:
+			var action: Dictionary = a.action
+			a.action = {}
+			_apply(a, action)
+	for a in agents.values():
+		if a.needs != null and a.present:
+			_live(a)
+	_ambient()
+	_deliver()
+	for person in people.values():
+		person.after_tick()
+	for a in agents.values():
+		if a.gesture != "" and tick > a.gesture_until:
+			a.gesture = ""
+			a.gesture_target = null
+		if a.reach_until < tick:
+			a.touch_place = ""
+		_sync_body(a)
+	for t in things.values():
+		_update_thing_visual(t)
+	sky.update(clock(), day_of_year(), raining())
+	if tick % 5 == 0:
+		for fid in furniture:
+			if bool(furniture[fid].get("fire", false)):
+				builder.set_fire(fid, bool(furniture[fid].get("lit", false)))
+	ticked.emit(tick)
+
+
+func _event(a, text: String) -> void:
+	a.events.append(text)
+
+
+func _apply(a, action: Dictionary) -> void:
+	var verb = str(action.get("verb", "none"))
+	if verb == "null" or verb == "":
+		verb = "none"
+	var target = action.get("target", null)
+	if target != null:
+		target = str(target)
+	if a.asleep:
+		if verb == "wake":
+			_wake(a, "you woke up")
+			_log(a, "wake", null, "ok")
+		return
+	if verb != "none":
+		_verb(a, verb, target)
+	var say = action.get("say", null)
+	if say != null and str(say) != "":
+		_say(a, str(say))
+	var look = action.get("look", [0.0, 0.0])
+	if look is Array and look.size() >= 2:
+		a.gaze_yaw = clampf(a.gaze_yaw + float(look[0]), -C.GAZE_YAW_LIMIT, C.GAZE_YAW_LIMIT)
+		a.gaze_pitch = clampf(a.gaze_pitch + float(look[1]), -C.GAZE_PITCH_LIMIT, C.GAZE_PITCH_LIMIT)
+	var turn = clampf(float(action.get("turn", 0.0)), -1.0, 1.0)
+	var forward = clampf(float(action.get("forward", 0.0)), -1.0, 1.0)
+	var strafe = clampf(float(action.get("strafe", 0.0)), -1.0, 1.0)
+	if (a.posture == "standing" or a.posture == "sitting") and turn != 0.0:
+		if a.posture == "standing" or a.seat == null:
+			a.heading = C.wrap(a.heading + turn * C.TURN_RATE * C.TICK_SECONDS)
+	a.speed = 0.0
+	if a.kind == "visitor" and a.pose_speed > 0.0:
+		a.speed = minf(a.pose_speed, 3.0)          # walked by the owner's 3D client
+		a.pose_speed = 0.0
+	if forward != 0.0 or strafe != 0.0:
+		if a.posture == "standing":
+			_move(a, forward, strafe)
+		elif tick - a.last_refusal > 25:
+			a.last_refusal = tick
+			_event(a, ("you cannot walk while %s; stand up first" % a.posture) if a.posture != "fallen"
+				else "you are on the ground; stand up first")
+	else:
+		a.bumping = null
+
+
+func _move(a, forward: float, strafe: float) -> void:
+	var v_forward = forward * (C.WALK_SPEED if forward >= 0.0 else C.BACK_SPEED)
+	var v_strafe = strafe * C.STRAFE_SPEED
+	var scale = 1.0
+	if a.needs != null:
+		if a.needs.rest < 0.1 or a.needs.energy < 0.05:
+			scale *= 0.5
+		if a.needs.pain > 0.6:
+			scale *= 0.6
+	var h: float = a.heading
+	var dx = (cos(h) * v_forward - sin(h) * v_strafe) * scale * C.TICK_SECONDS
+	var dy = (sin(h) * v_forward + cos(h) * v_strafe) * scale * C.TICK_SECONDS
+	var intended = Vector2(dx, dy).length()
+	if intended <= 0.0:
+		return
+	var body: CharacterBody3D = a.body
+	body.global_position = C.p2g(a.x, a.y, a.seat_z)
+	var x0: float = a.x
+	var y0: float = a.y
+	var motion = Vector3(dx, 0.0, -dy)
+	var hit = null
+	for _i in 3:
+		var col = body.move_and_collide(motion, false, 0.001, true)
+		if col == null:
+			break
+		if hit == null:
+			hit = col.get_collider()
+		var n = col.get_normal()
+		n.y = 0.0
+		motion = col.get_remainder()
+		if n.length() > 0.001:
+			motion = motion.slide(n.normalized())
+		motion.y = 0.0
+		if motion.length() < 0.0005:
+			break
+	var gp = body.global_position
+	a.x = gp.x
+	a.y = -gp.z
+	var moved = Vector2(a.x - x0, a.y - y0).length()
+	a.speed = moved / C.TICK_SECONDS
+	var attempted = intended / C.TICK_SECONDS
+	_nudge_things(a, Vector2(dx, dy).normalized())
+	if hit != null and moved < 0.5 * intended and attempted > 0.2:
+		var tag = _tag_of(hit)
+		a.contacts.append(tag)
+		if a.bumping != tag:
+			a.bumping = tag
+			_bump(a, tag, attempted)
+	else:
+		a.bumping = null
+
+
+func _tag_of(collider) -> String:
+	if collider != null and collider is Object and collider.has_meta("id"):
+		return str(collider.get_meta("id"))
+	return "wall"
+
+
+func _kind_of_tag(tag: String) -> String:
+	if furniture.has(tag):
+		return str(furniture[tag]["kind"])
+	if doors.has(tag):
+		return "door"
+	if windows.has(tag):
+		return "window"
+	if tag.begins_with("fence"):
+		return "fence"
+	if tag == "scenery":
+		return "tree"
+	return "wall"
+
+
+func what(observer, tag: String) -> String:
+	if agents.has(tag):
+		return agents[tag].name if observer.known.has(tag) else "someone"
+	return "the " + _kind_of_tag(tag)
+
+
+func _bump(a, tag: String, spd: float) -> void:
+	_event(a, "you bumped into " + what(a, tag))
+	_noise("bump", a.x, a.y, 0.3, a.id)
+	if a.needs != null:
+		a.needs.hurt(0.05 + 0.15 * minf(spd / C.WALK_SPEED, 1.0))
+	if agents.has(tag):
+		var other = agents[tag]
+		other.events.append(what(other, a.id) + " bumped into you")
+	if spd >= C.FALL_SPEED and a.kind == "being" and rng.randf() < C.FALL_CHANCE:
+		a.posture = "fallen"
+		a.seat = null
+		a.seat_z = 0.0
+		_event(a, "you fell down")
+		_noise("thud", a.x, a.y, 0.6, "")
+		if a.needs != null:
+			a.needs.hurt(0.35)
+		if a.holding != null:
+			var t = things[a.holding]
+			var hp = a.hand()
+			_place_on_floor(t, hp.x, hp.y)
+			a.holding = null
+			_event(a, "you dropped the " + t.kind)
+
+
+func _nudge_things(a, dir: Vector2) -> void:
+	# Small things on the floor in the way are pushed along (a ball rolls away).
+	for t in things.values():
+		if t.held_by != null or str(t.on) != "floor" or t.kind == "basket":
+			continue
+		var p = thing_position(t)
+		var d = Vector2(p.x - a.x, p.y - a.y)
+		var reach: float = a.radius + t.size * 0.5
+		if d.length() >= reach or d.dot(dir) <= 0.0:
+			continue
+		var push = dir * (reach + 0.08 - d.dot(dir))
+		var np = Vector2(p.x, p.y) + push
+		if not segment_hits(Vector2(p.x, p.y), np, 0.1, C.L_PARTITIONS | C.L_WORLD).is_empty():
+			continue
+		_rest_at(t, np.x, np.y, 0.0)
+		if t.kind == "ball" and not lockstep:
+			var body: RigidBody3D = t.node
+			body.linear_velocity = Vector3(dir.x, 0.0, -dir.y) * 2.0
+		_event(a, ("you kicked the " if t.kind == "ball" else "you nudged the ") + t.kind)
+		_noise("thud" if t.kind != "ball" else "bounce", np.x, np.y, 0.25, "")
+
+
+# ------------------------------------------------------------------- resolution --
+func resolve(a, target) -> Array:
+	# [kind, object]: thing, furniture, door, window, mirror, agent, self
+	if target == null:
+		return [null, null]
+	var t = str(target)
+	if t == "self" or t.begins_with("self:") or t == a.id or t == a.name:
+		return ["self", a]
+	if things.has(t):
+		var th = things[t]
+		if things.has(str(th.on)) and not things[str(th.on)].open:
+			return [null, null]
+		return ["thing", th]
+	if furniture.has(t):
+		return ["furniture", furniture[t]]
+	if doors.has(t):
+		return ["door", doors[t]]
+	if windows.has(t):
+		return ["window", windows[t]]
+	if mirrors.has(t):
+		return ["mirror", mirrors[t]]
+	if agents.has(t) and agents[t].present:
+		return ["agent", agents[t]]
+	if names.has(t) and agents[names[t]].present:
+		return ["agent", agents[names[t]]]
+	return [null, null]
+
+
+func thing_position(t) -> Vector3:
+	if t.held_by != null and agents.has(t.held_by):
+		return agents[t.held_by].hand()
+	if things.has(str(t.on)):
+		var cp = thing_position(things[str(t.on)])
+		return Vector3(cp.x, cp.y, cp.z + 0.03)
+	return Vector3(t.x, t.y, t.z)
+
+
+func _obj_point(kind: String, obj) -> Vector2:
+	match kind:
+		"thing":
+			var p = thing_position(obj)
+			return Vector2(p.x, p.y)
+		"furniture":
+			return obj["center"]
+		"door", "window", "mirror":
+			return (obj["a"] + obj["b"]) * 0.5
+		"agent":
+			return Vector2(obj.x, obj.y)
+	return Vector2.ZERO
+
+
+func reach(a, kind: String, obj) -> Vector2:
+	# (distance from the body's centre, angle from straight ahead) to an object.
+	var p = Vector2(a.x, a.y)
+	var distance = 0.0
+	var aim = Vector2.ZERO
+	match kind:
+		"thing":
+			var tp = thing_position(obj)
+			distance = maxf(0.0, Vector2(tp.x, tp.y).distance_to(p) - obj.size * 0.5)
+			aim = Vector2(tp.x, tp.y)
+		"furniture":
+			distance = INF
+			var ext: Array = obj["extent"]
+			for b in obj["boxes"]:
+				distance = minf(distance, C.point_rect_distance(p, float(b[0]), float(b[1]), float(b[2]), float(b[3])))
+			aim = Vector2(clampf(p.x, float(ext[0]), float(ext[2])), clampf(p.y, float(ext[1]), float(ext[3])))
+		"door", "window", "mirror":
+			distance = C.point_segment_distance(p, obj["a"], obj["b"])
+			aim = (obj["a"] + obj["b"]) * 0.5
+		"agent":
+			distance = maxf(0.0, Vector2(obj.x, obj.y).distance_to(p) - obj.radius)
+			aim = Vector2(obj.x, obj.y)
+		_:
+			return Vector2.ZERO
+	if distance < 1e-6:
+		return Vector2(distance, 0.0)
+	return Vector2(distance, absf(C.wrap((aim - p).angle() - a.heading)))
+
+
+func within_reach(a, kind: String, obj) -> bool:
+	if kind == "thing" and obj.held_by == a.id:
+		return true
+	var r = reach(a, kind, obj)
+	return r.x <= C.REACH and r.y <= C.REACH_ANGLE
+
+
+func _nearest(a, test: Callable):
+	var best = null
+	var best_d = INF
+	for t in things.values():
+		if t.held_by == a.id or not test.call("thing", t):
+			continue
+		if resolve(a, t.id)[0] == null or not within_reach(a, "thing", t):
+			continue
+		var r = reach(a, "thing", t)
+		if r.y > deg_to_rad(60.0):
+			continue
+		if r.x < best_d:
+			best = t.id
+			best_d = r.x
+	for group in [["furniture", furniture], ["door", doors]]:
+		for obj in group[1].values():
+			if not test.call(group[0], obj) or not within_reach(a, group[0], obj):
+				continue
+			var r2 = reach(a, group[0], obj)
+			if r2.y > deg_to_rad(60.0):
+				continue
+			if r2.x < best_d:
+				best = obj["id"]
+				best_d = r2.x
+	return best
+
+
+# ------------------------------------------------------------------------- verbs --
+func _log(a, verb: String, target, result: String) -> void:
+	log_entries.append([tick, a.id, verb, target, result])
+	if log_entries.size() > 200000:
+		log_entries = log_entries.slice(100000)
+
+
+func _verb(a, verb: String, target) -> void:
+	var before: int = a.events.size()
+	if has_method("_do_" + verb):
+		call("_do_" + verb, a, target)
+	var result: String = a.events[before] if a.events.size() > before else ""
+	_log(a, verb, target, result)
+
+
+func _reach_anim(a, point) -> void:
+	if point != null:
+		a.reach_point = point
+		a.reach_until = tick + 3
+
+
+func _refuse_reach(a, kind, obj) -> bool:
+	if kind == null:
+		_event(a, "you reach for nothing")
+		return true
+	if not within_reach(a, kind, obj):
+		_event(a, "it is too far to reach")
+		return true
+	return false
+
+
+func _do_grab(a, target) -> void:
+	if a.holding != null:
+		_event(a, "your hand is full")
+		return
+	if target == null:
+		target = _nearest(a, func(k, o): return k == "thing" and o.movable and o.held_by == null)
+		if target == null:
+			_event(a, "there is nothing here to pick up")
+			return
+	var r = resolve(a, target)
+	var kind = r[0]
+	var obj = r[1]
+	if kind in ["furniture", "door", "window", "mirror"]:
+		_event(a, "you cannot lift the " + str(obj.get("kind", kind)))
+		return
+	if kind == "agent" or kind == "self":
+		_event(a, "you cannot pick that up")
+		return
+	if _refuse_reach(a, kind, obj):
+		return
+	if obj.held_by != null and obj.held_by != a.id:
+		_event(a, "%s is holding the %s" % [what(a, obj.held_by), obj.kind])
+		return
+	if not obj.movable:
+		_event(a, "you cannot lift the " + obj.kind)
+		return
+	_reach_anim(a, thing_position(obj))
+	obj.held_by = a.id
+	obj.on = null
+	a.holding = obj.id
+	_update_thing_visual(obj)
+	_event(a, "you picked up the " + obj.kind)
+
+
+func _place_on_floor(t, x: float, y: float) -> void:
+	if not body_fits(x, y, 0.06, ""):
+		var p = free_spot(x, y, "", 0.08)
+		x = p.x
+		y = p.y
+	t.held_by = null
+	t.on = "floor"
+	_rest_at(t, x, y, 0.0)
+
+
+func _rest_at(t, x: float, y: float, z: float) -> void:
+	t.x = x
+	t.y = y
+	t.z = z
+	var body: RigidBody3D = t.node
+	if body != null:
+		body.freeze = false
+		body.collision_layer = C.L_THINGS
+		body.collision_mask = C.L_WORLD | C.L_THINGS | C.L_GLASS
+		body.global_transform = Transform3D(Basis.IDENTITY, C.p2g(x, y, z + 0.002))
+		body.linear_velocity = Vector3.ZERO
+		body.angular_velocity = Vector3.ZERO
+		body.visible = true
+		body.sleeping = true if lockstep else false
+
+
+func _do_drop(a, _target) -> void:
+	if a.holding == null:
+		_event(a, "you are not holding anything")
+		return
+	var t = things[a.holding]
+	var hp = a.hand()
+	var hx: float = hp.x
+	var hy: float = hp.y
+	if not segment_hits(Vector2(a.x, a.y), Vector2(hx, hy), 0.5, C.L_PARTITIONS).is_empty():
+		hx = a.x
+		hy = a.y
+	a.holding = null
+	_place_on_floor(t, hx, hy)
+	_event(a, "you dropped the " + t.kind)
+	_noise("thud", hx, hy, 0.35 if t.kind != "ball" else 0.45, "")
+
+
+func put_on(t, furn: Dictionary, near: Vector2) -> void:
+	var best = furn["boxes"][0]
+	var surface = furn.get("surface", null)
+	for b in furn["boxes"]:
+		var area = (float(b[2]) - float(b[0])) * (float(b[3]) - float(b[1]))
+		var best_area = (float(best[2]) - float(best[0])) * (float(best[3]) - float(best[1]))
+		var match_b = surface != null and is_equal_approx(float(b[4]), float(surface))
+		var match_best = surface != null and is_equal_approx(float(best[4]), float(surface))
+		if (match_b and not match_best) or (match_b == match_best and area > best_area):
+			best = b
+	var x0 = float(best[0])
+	var y0 = float(best[1])
+	var x1 = float(best[2])
+	var y1 = float(best[3])
+	var mx = minf(0.12, (x1 - x0) * 0.5)
+	var my = minf(0.12, (y1 - y0) * 0.5)
+	var z = float(surface) if surface != null else float(best[4])
+	t.held_by = null
+	t.on = furn["id"]
+	_rest_at(t, clampf(near.x, x0 + mx, x1 - mx), clampf(near.y, y0 + my, y1 - my), z)
+
+
+func put_in(t, container) -> void:
+	t.held_by = null
+	t.on = container.id
+	_put_in_node(t, container)
+
+
+func _put_in_node(t, container) -> void:
+	var cp = thing_position(container)
+	t.x = cp.x
+	t.y = cp.y
+	t.z = cp.z + 0.03
+	var body: RigidBody3D = t.node
+	if body != null:
+		body.freeze = true
+		body.collision_layer = 0
+		body.collision_mask = 0
+
+
+func _do_put(a, target) -> void:
+	if a.holding == null:
+		_event(a, "you are not holding anything")
+		return
+	if target == null or target == "floor":
+		_do_drop(a, null)
+		return
+	var t = things[a.holding]
+	var r = resolve(a, target)
+	var kind = r[0]
+	var obj = r[1]
+	if kind == "self" or (kind == "thing" and obj.id == t.id):
+		_event(a, "you are already holding it")
+		return
+	if _refuse_reach(a, kind, obj):
+		return
+	if kind == "agent":
+		if obj.holding != null or obj.asleep:
+			_event(a, what(a, obj.id) + " cannot take it")
+			return
+		t.held_by = obj.id
+		t.on = null
+		obj.holding = t.id
+		a.holding = null
+		_event(a, "you gave the %s to %s" % [t.kind, what(a, obj.id)])
+		obj.events.append("%s gave you the %s" % [what(obj, a.id), t.kind])
+		return
+	if kind == "thing":
+		if not obj.container:
+			_event(a, "you cannot put things in the " + obj.kind)
+			return
+		if not obj.open:
+			_event(a, "the %s is closed" % obj.kind)
+			return
+		if obj.held_by != null and obj.held_by != a.id:
+			_event(a, "%s is holding the %s" % [what(a, obj.held_by), obj.kind])
+			return
+		_reach_anim(a, thing_position(obj))
+		a.holding = null
+		put_in(t, obj)
+		_event(a, "you put the %s in the %s" % [t.kind, obj.kind])
+		return
+	if kind == "furniture" and obj.get("surface", null) != null:
+		a.holding = null
+		put_on(t, obj, Vector2(a.x, a.y))
+		_reach_anim(a, Vector3(t.x, t.y, t.z + 0.05))
+		if bool(obj.get("drink", false)) and t.kind == "cup":
+			t.full = true
+			_event(a, "you put the cup in the %s and it filled with water" % obj["kind"])
+			_noise("water", t.x, t.y, 0.3, "")
+		else:
+			_event(a, "you put the %s on the %s" % [t.kind, obj["kind"]])
+		return
+	var nm = obj.get("kind", kind) if obj is Dictionary else kind
+	_event(a, "you cannot put things on the " + str(nm))
+
+
+func _do_open(a, target) -> void:
+	_open_close(a, target, true)
+
+
+func _do_close(a, target) -> void:
+	_open_close(a, target, false)
+
+
+func _open_close(a, target, opening: bool) -> void:
+	var word = "open" if opening else "close"
+	if target == null:
+		target = _nearest(a, func(k, o): return k == "door" or (k == "thing" and o.lid))
+		if target == null:
+			_event(a, "there is nothing here to " + word)
+			return
+	var r = resolve(a, target)
+	var kind = r[0]
+	var obj = r[1]
+	if kind == "door":
+		if _refuse_reach(a, kind, obj):
+			return
+		if bool(obj["open"]) == opening:
+			_event(a, "the door is already " + ("open" if opening else "closed"))
+			return
+		var mid: Vector2 = (obj["a"] + obj["b"]) * 0.5
+		if opening and bool(obj["locked"]):
+			_event(a, "the door is locked")
+			_noise("rattle", mid.x, mid.y, 0.3, "")
+			return
+		if not opening:
+			for other in agents.values():
+				if other.present and C.point_segment_distance(Vector2(other.x, other.y), obj["a"], obj["b"]) < other.radius:
+					_event(a, "something is in the way of the door")
+					return
+		_reach_anim(a, Vector3(mid.x, mid.y, 1.0))
+		set_door(obj["id"], opening)
+		_event(a, "you %s the door" % ("opened" if opening else "closed"))
+		_noise("door", mid.x, mid.y, 0.5, "")
+		return
+	if kind == "thing" and obj.lid:
+		if _refuse_reach(a, kind, obj):
+			return
+		if obj.open == opening:
+			_event(a, "the %s is already %s" % [obj.kind, "open" if opening else "closed"])
+			return
+		_reach_anim(a, thing_position(obj))
+		obj.open = opening
+		_update_thing_visual(obj)
+		_event(a, "you %s the %s" % ["opened" if opening else "closed", obj.kind])
+		_noise("lid", obj.x, obj.y, 0.15, "")
+		return
+	if kind == null:
+		_event(a, "you reach for nothing")
+		return
+	_event(a, "you cannot %s that" % word)
+
+
+func set_door(id: String, open: bool) -> void:
+	if not doors.has(id):
+		return
+	doors[id]["open"] = open
+	builder.set_door(id, open, smooth)
+
+
+func _do_eat(a, target) -> void:
+	if target == null:
+		target = a.holding if a.holding != null else _nearest(a, func(k, o): return k == "thing" and o.food > 0.0)
+		if target == null:
+			_event(a, "there is nothing here to eat")
+			return
+	var r = resolve(a, target)
+	var kind = r[0]
+	var obj = r[1]
+	if kind != "thing":
+		_event(a, "you cannot eat that" if kind != null else "you reach for nothing")
+		return
+	if _refuse_reach(a, kind, obj):
+		return
+	if obj.food <= 0.0:
+		_event(a, "you cannot eat the " + obj.kind)
+		return
+	if obj.held_by != null and obj.held_by != a.id:
+		_event(a, "%s is holding the %s" % [what(a, obj.held_by), obj.kind])
+		return
+	if a.needs != null and a.needs.energy >= 0.97:
+		_event(a, "you are full")
+		return
+	if a.holding == obj.id:
+		a.holding = null
+	_remove_thing(obj)
+	if a.needs != null:
+		a.needs.energy = minf(1.0, a.needs.energy + obj.food)
+	_event(a, "you ate the " + obj.kind)
+	_noise("crunch", a.x, a.y, 0.2, "")
+
+
+func _remove_thing(t) -> void:
+	things.erase(t.id)
+	if t.node != null:
+		t.node.queue_free()
+		t.node = null
+
+
+func _do_drink(a, target) -> void:
+	if target == null:
+		if a.holding != null and things[a.holding].kind == "cup":
+			target = a.holding
+		else:
+			target = _nearest(a, func(k, o): return (k == "furniture" and bool(o.get("drink", false))) or (k == "thing" and o.kind == "cup"))
+		if target == null:
+			_event(a, "there is nothing here to drink")
+			return
+	var r = resolve(a, target)
+	var kind = r[0]
+	var obj = r[1]
+	if kind == null:
+		_event(a, "you reach for nothing")
+		return
+	if _refuse_reach(a, kind, obj):
+		return
+	if kind == "furniture" and bool(obj.get("drink", false)):
+		_event(a, "you drank water from the tap")
+	elif kind == "thing" and obj.kind == "cup":
+		if not obj.full:
+			_event(a, "the cup is empty")
+			return
+		obj.full = false
+		_update_thing_visual(obj)
+		_event(a, "you drank the water")
+	else:
+		_event(a, "there is nothing to drink there")
+		return
+	if a.needs != null:
+		a.needs.energy = minf(1.0, a.needs.energy + 0.02)
+	_noise("water", a.x, a.y, 0.2, "")
+
+
+func _seat_on(a, furn: Dictionary, spot: Array, posture: String) -> void:
+	a.x = float(spot[0])
+	a.y = float(spot[1])
+	a.seat_z = float(spot[2])
+	a.heading = float(spot[3])
+	a.seat = furn["id"]
+	a.posture = posture
+
+
+func _do_sit(a, target) -> void:
+	_rest_on(a, target, "sitting")
+
+
+func _do_lie(a, target) -> void:
+	_rest_on(a, target, "lying")
+
+
+func _rest_on(a, target, posture: String) -> void:
+	var verb = "sat down" if posture == "sitting" else "lay down"
+	if a.posture == posture and (target == null or target == a.seat):
+		_event(a, "you are already " + posture)
+		return
+	if target == null or target == "floor":
+		if a.seat != null:
+			_stand_up(a)
+		a.posture = posture
+		a.seat = null
+		a.seat_z = 0.0
+		_event(a, "you %s on the floor" % verb)
+		return
+	var r = resolve(a, target)
+	var kind = r[0]
+	var obj = r[1]
+	if kind != "furniture" or (posture == "sitting" and obj.get("seat", null) == null and obj.get("bed", null) == null) \
+			or (posture == "lying" and obj.get("bed", null) == null):
+		if kind == null:
+			_event(a, "you reach for nothing")
+		else:
+			var nm = obj.get("kind", "that") if obj is Dictionary else "that"
+			_event(a, "you cannot %s on the %s" % ["sit" if posture == "sitting" else "lie", nm])
+		return
+	if _refuse_reach(a, kind, obj):
+		return
+	for other in agents.values():
+		if other != a and other.present and other.seat == obj["id"]:
+			_event(a, what(a, other.id) + " is already there")
+			return
+	var spot = obj.get("seat", null) if posture == "sitting" else obj.get("bed", null)
+	if spot == null:
+		spot = obj.get("bed", null)
+	_seat_on(a, obj, spot, posture)
+	_event(a, "you %s on the %s" % [verb, obj["kind"]])
+
+
+func _stand_up(a) -> void:
+	if a.seat != null and furniture.has(a.seat):
+		var furn: Dictionary = furniture[a.seat]
+		var ap = furn.get("approach", null)
+		var p = free_spot(float(ap[0]) if ap != null else a.x, float(ap[1]) if ap != null else a.y, a.id)
+		a.x = p.x
+		a.y = p.y
+	a.seat = null
+	a.seat_z = 0.0
+	a.posture = "standing"
+
+
+func _do_stand(a, _target) -> void:
+	if a.posture == "standing":
+		_event(a, "you are already standing")
+		return
+	_stand_up(a)
+	var p = free_spot(a.x, a.y, a.id)
+	a.x = p.x
+	a.y = p.y
+	_event(a, "you stood up")
+
+
+func _do_sleep(a, _target) -> void:
+	if a.posture == "standing":
+		_event(a, "you cannot sleep standing up")
+		return
+	if a.needs != null and a.needs.rest >= 0.95:
+		_event(a, "you are not sleepy")
+		return
+	_fall_asleep(a, "you fell asleep")
+
+
+func _fall_asleep(a, text: String) -> void:
+	a.asleep = true
+	a.gesture = ""
+	a.gaze_yaw = 0.0
+	a.gaze_pitch = 0.0
+	_event(a, text)
+
+
+func _wake(a, text: String) -> void:
+	if a.asleep:
+		a.asleep = false
+		_event(a, text)
+
+
+func _do_wake(a, _target) -> void:
+	_event(a, "you are already awake")
+
+
+func _gesture(a, name_: String, target) -> void:
+	a.gesture = name_
+	a.gesture_target = target
+	a.gesture_until = tick + C.GESTURE_TICKS
+
+
+func _do_point(a, target) -> void:
+	var r = resolve(a, target)
+	var kind = r[0]
+	var obj = r[1]
+	if kind == null:
+		_gesture(a, "point", null)
+		_event(a, "you pointed")
+		return
+	_gesture(a, "point", target)
+	var w = "yourself"
+	if kind == "agent":
+		w = what(a, obj.id)
+	elif kind != "self":
+		var k = obj.kind if kind == "thing" else (obj.get("kind", kind) if kind == "furniture" else kind)
+		w = "the " + str(k)
+	_event(a, "you pointed at " + w)
+
+
+func _do_wave(a, target) -> void:
+	_gesture(a, "wave", target)
+	_event(a, "you waved")
+
+
+func _do_touch(a, target) -> void:
+	if target == null:
+		_event(a, "you touched nothing")
+		return
+	var r = resolve(a, target)
+	var kind = r[0]
+	var obj = r[1]
+	if kind == "self":
+		var place = ""
+		if str(target).begins_with("self:"):
+			place = str(target).split(":", true, 1)[1]
+		var places: Array = [place] if place != "" else C.FACE_PLACES
+		var felt = []
+		for m in a.marks:
+			if places.has(m.place):
+				felt.append(m.describe())
+		a.felt = felt
+		_event(a, "you touched " + (("your " + place) if place != "" else "your face"))
+		for text in felt:
+			_event(a, "you feel something: " + text)
+		a.contacts.append(a.id)
+		a.touch_place = place if place != "" else "forehead"
+		a.reach_until = tick + 5
+		return
+	if kind == null:
+		_event(a, "you reach for nothing")
+		return
+	if _refuse_reach(a, kind, obj):
+		return
+	a.contacts.append(obj.id if kind in ["thing", "agent"] else obj["id"])
+	if kind == "agent":
+		_reach_anim(a, Vector3(obj.x, obj.y, obj.eye_z() - 0.5))
+		_event(a, "you touched " + what(a, obj.id))
+		obj.events.append(what(obj, a.id) + " touched you")
+		if obj.asleep:
+			_wake(obj, "you woke up: someone touched you")
+		if obj.controller != null:
+			obj.controller.touched_by(a)
+		return
+	if kind == "thing":
+		_reach_anim(a, thing_position(obj))
+		if obj.light > 0.0:
+			obj.lit = not obj.lit
+			_update_thing_visual(obj)
+			_event(a, "the %s turned %s" % [obj.kind, "on" if obj.lit else "off"])
+			_noise("click", obj.x, obj.y, 0.1, "")
+			return
+		_event(a, "you touched the " + obj.kind)
+		return
+	if kind == "furniture" and bool(obj.get("fire", false)):
+		if bool(obj.get("lit", false)):
+			if a.needs != null:
+				a.needs.hurt(0.5)
+			_event(a, "you burned your hand on the fire")
+		else:
+			_event(a, "the ashes are cold")
+		return
+	if kind == "mirror":
+		var mid: Vector2 = (obj["a"] + obj["b"]) * 0.5
+		_reach_anim(a, Vector3(mid.x, mid.y, 1.3))
+		_event(a, "you touched the mirror: it is cold and smooth")
+		return
+	_event(a, "you touched the " + str(obj.get("kind", kind) if obj is Dictionary else kind))
+
+
+# ------------------------------------------------------------------------- speech --
+func _say(a, text: String) -> void:
+	var cleaned = " ".join(text.split(" ", false)).strip_edges().left(500)
+	if cleaned == "":
+		return
+	var loudness = 2.0 if cleaned.ends_with("!") else 1.0
+	_speech.append({"speaker": a.id, "text": cleaned, "x": a.x, "y": a.y, "loudness": loudness})
+	a.speaking_until = tick + maxi(2, int(cleaned.split(" ", false).size() / 2.5 / C.TICK_SECONDS))
+	transcript.append([tick, a.name, cleaned])
+	if transcript.size() > 200:
+		transcript.pop_front()
+
+
+func say(name_: String, text: String) -> bool:
+	var a = agent(name_)
+	if a == null:
+		return false
+	_say(a, text)
+	return true
+
+
+func _noise(kind: String, x: float, y: float, loudness: float, source: String) -> void:
+	_noises.append({"kind": kind, "x": x, "y": y, "loudness": loudness, "source": source})
+
+
+func segment_hits(a2: Vector2, b2: Vector2, z: float, mask: int) -> Array:
+	# Every collider a straight line at height z crosses, in order: [{id, kind}].
+	var space = get_world_3d().direct_space_state
+	var out = []
+	var exclude: Array[RID] = []
+	var from = C.p2g(a2.x, a2.y, z)
+	var to = C.p2g(b2.x, b2.y, z)
+	for _i in 12:
+		_ray.from = from
+		_ray.to = to
+		_ray.collision_mask = mask
+		_ray.exclude = exclude
+		_ray.collide_with_areas = false
+		var hit = space.intersect_ray(_ray)
+		if hit.is_empty():
+			break
+		var col = hit["collider"]
+		out.append({"id": _tag_of(col), "kind": str(col.get_meta("kind", "wall")) if col.has_meta("kind") else "wall"})
+		exclude.append(hit["rid"])
+	return out
+
+
+func loudness(x0: float, y0: float, x1: float, y1: float, source: float) -> float:
+	var distance = Vector2(x1 - x0, y1 - y0).length()
+	var level = source / (1.0 + distance)
+	if level < C.SOUND_LOUDNESS:
+		return level
+	for hit in segment_hits(Vector2(x0, y0), Vector2(x1, y1), 1.0, C.L_PARTITIONS):
+		var k: String = hit["kind"]
+		level *= float(C.ATTENUATION.get(k, 0.25))
+	return level
+
+
+func _bearing(listener, x: float, y: float) -> float:
+	return C.wrap(atan2(y - listener.y, x - listener.x) - listener.heading - listener.gaze_yaw)
+
+
+func _ambient() -> void:
+	for a in agents.values():
+		if a.present and a.speed > 0.3 and a.posture == "standing":
+			_noise("footsteps", a.x, a.y, 0.25 * a.speed / C.WALK_SPEED, a.id)
+	for fid in furniture:
+		var f: Dictionary = furniture[fid]
+		if bool(f.get("fire", false)) and bool(f.get("lit", false)):
+			_noise("crackle", f["center"].x, f["center"].y, 0.25, fid)
+	if raining():
+		for a in agents.values():
+			if a.present:
+				var outdoors: bool = not layout.is_indoor(Vector2(a.x, a.y))
+				a.sounds["rain|"] = {"kind": "rain", "bearing": 0.0, "distance": 0.0, "loudness": 0.6 if outdoors else 0.15}
+
+
+static func introduces(text: String, name_: String) -> bool:
+	var lowered = " " + text.to_lower().replace(",", " ").replace(".", " ").replace("!", " ") + " "
+	var who = name_.to_lower()
+	for lead in ["i'm", "i am", "name is", "call me", "it's", "this is"]:
+		if lowered.find(" %s %s " % [lead, who]) >= 0:
+			return true
+	return false
+
+
+func _deliver() -> void:
+	var listeners = []
+	for a in agents.values():
+		if a.present:
+			listeners.append(a)
+	for n in _noises:
+		for l in listeners:
+			if l.id == n["source"] and n["kind"] == "footsteps":
+				continue
+			var level = loudness(n["x"], n["y"], l.x, l.y, n["loudness"])
+			if level < C.SOUND_LOUDNESS:
+				continue
+			if l.asleep:
+				if level >= C.WAKE_LOUDNESS:
+					_wake(l, "you woke up: a %s woke you" % n["kind"])
+				else:
+					continue
+			var distance = Vector2(n["x"] - l.x, n["y"] - l.y).length()
+			var bearing = _bearing(l, n["x"], n["y"]) if distance > 1e-6 else 0.0
+			var key = "%s|%s" % [n["kind"], n["source"] if n["source"] != "" else "%.1f,%.1f" % [n["x"], n["y"]]]
+			l.sounds[key] = {"kind": n["kind"], "bearing": C.r4(bearing), "distance": C.r4(distance), "loudness": C.r4(level)}
+	for s in _speech:
+		var speaker = agents.get(s["speaker"], null)
+		for l in listeners:
+			if l.id == s["speaker"]:
+				l.heard.append({"speaker": l.name, "text": s["text"], "bearing": 0.0, "distance": 0.0, "loudness": 1.0, "own": true})
+				continue
+			var level = loudness(s["x"], s["y"], l.x, l.y, s["loudness"])
+			if level < C.SOUND_LOUDNESS:
+				continue
+			if l.asleep:
+				if level >= C.WAKE_LOUDNESS:
+					_wake(l, "you woke up: a voice woke you")
+				else:
+					continue
+			var distance = Vector2(s["x"] - l.x, s["y"] - l.y).length()
+			var bearing = _bearing(l, s["x"], s["y"]) if distance > 1e-6 else 0.0
+			if level >= C.WORDS_LOUDNESS:
+				if speaker != null and introduces(s["text"], speaker.name):
+					l.known[speaker.id] = true
+				var who: String = speaker.name if speaker != null and l.known.has(speaker.id) else ""
+				l.heard.append({"speaker": who, "text": s["text"], "bearing": C.r4(bearing), "distance": C.r4(distance),
+					"loudness": C.r4(level), "own": false})
+				if l.controller != null and speaker != null:
+					l.controller.hear(speaker, s["text"], level)
+			else:
+				l.sounds["voice|" + str(s["speaker"])] = {"kind": "voice", "bearing": C.r4(bearing), "distance": C.r4(distance), "loudness": C.r4(level)}
+	_noises.clear()
+	_speech.clear()
+
+
+func deliver_audio(speaker_name: String, pcm: PackedByteArray, rate: int) -> void:
+	# The owner's voice as sound: every being in earshot hears it, attenuated by distance
+	# and walls (an extension beside the contract's Heard text; see the protocol doc).
+	var s = agent(speaker_name)
+	if s == null:
+		return
+	for l in agents.values():
+		if not l.present or l.kind != "being" or l.id == s.id:
+			continue
+		var level = loudness(s.x, s.y, l.x, l.y, 1.0)
+		if level < C.SOUND_LOUDNESS or (l.asleep and level < C.WAKE_LOUDNESS):
+			continue
+		var bearing = _bearing(l, s.x, s.y)
+		heard_audio.get_or_add(l.id, []).append({"speaker": speaker_name if l.known.has(s.id) else "",
+			"rate": rate, "loudness": C.r4(level), "bearing": C.r4(bearing), "pcm": pcm})
+
+
+# ------------------------------------------------------------------------ needs --
+func surroundings(x: float, y: float) -> float:
+	var level = 0.0
+	var s = sun()
+	var p = Vector2(x, y)
+	if layout.is_indoor(p):
+		level = 0.42 + 0.08 * s
+	else:
+		level = 0.18 + 0.32 * s + (0.05 * s if not raining() else -0.1)
+	var zone: String = layout.zone_at(p)
+	for fid in furniture:
+		var f: Dictionary = furniture[fid]
+		if bool(f.get("fire", false)) and bool(f.get("lit", false)) and layout.zone_at(f["center"]) == zone:
+			level += 0.35 * maxf(0.0, 1.0 - p.distance_to(f["center"]) / 3.0)
+	return level
+
+
+func _live(a) -> void:
+	var n = a.needs
+	var in_bed: bool = a.seat != null and furniture.has(a.seat) and str(furniture[a.seat]["kind"]) == "bed"
+	n.update(C.TICK_SECONDS, a.asleep, a.posture, in_bed, a.speed, surroundings(a.x, a.y))
+	if not a.asleep:
+		if n.rest <= 0.0:
+			if a.posture == "standing":
+				a.posture = "lying"
+			_fall_asleep(a, "you were too tired to stay awake and fell asleep")
+		elif n.health < 0.1:
+			a.posture = "fallen"
+			a.seat = null
+			a.seat_z = 0.0
+			_fall_asleep(a, "you fainted")
+	else:
+		if n.rest >= 1.0 and sun() > 0.3 and n.health >= 0.1:
+			_wake(a, "you woke up rested")
+		elif n.pain >= 0.4:
+			_wake(a, "you woke up in pain")
+
+
+# ---------------------------------------------------------------------- the world --
+func set_fire(lit: bool, hearth: String = "hearth") -> void:
+	if furniture.has(hearth):
+		furniture[hearth]["lit"] = lit
+		builder.set_fire(hearth, lit)
+
+
+func restock() -> Array:
+	var made = []
+	for spec in layout.things:
+		if float(spec.get("food", 0.0)) > 0.0 and not things.has(spec["id"]):
+			var t = _make_thing(spec)
+			_settle_thing(t)
+			made.append(spec["id"])
+	return made
+
+
+func mark(name_: String, text: String = "red spot", place: String = "forehead", visible: bool = true):
+	var a = agent(name_)
+	if a == null:
+		return null
+	var m = M.Mark.new(text, place, visible)
+	a.marks.append(m)
+	_sync_body(a)
+	return m
+
+
+func clear_marks(name_: String) -> void:
+	var a = agent(name_)
+	if a != null:
+		a.marks.clear()
+		_sync_body(a)
+
+
+func cover_mirror(covered: bool = true, mirror_id: String = "mirror") -> void:
+	if mirrors.has(mirror_id):
+		mirrors[mirror_id]["covered"] = covered
+		builder.set_mirror_covered(mirror_id, covered)
+
+
+func move_thing(thing_id: String, to: String, at = null) -> void:
+	if not things.has(thing_id):
+		return
+	var t = things[thing_id]
+	if t.held_by != null and agents.has(t.held_by):
+		agents[t.held_by].holding = null
+	t.held_by = null
+	if furniture.has(to):
+		var f: Dictionary = furniture[to]
+		put_on(t, f, at if at != null else f["center"])
+	elif things.has(to):
+		put_in(t, things[to])
+	else:
+		var p: Vector2 = at if at != null else Vector2(t.x, t.y)
+		_place_on_floor(t, p.x, p.y)
+	_update_thing_visual(t)
+
+
+func place_agent(name_: String, x: float, y: float, heading = null) -> void:
+	var a = agent(name_)
+	if a == null:
+		return
+	a.seat = null
+	a.seat_z = 0.0
+	a.posture = "standing"
+	var p = free_spot(x, y, a.id)
+	a.x = p.x
+	a.y = p.y
+	if heading != null:
+		a.heading = C.wrap(float(heading))
+	_sync_body(a, true)
+
+
+func lay_in_bed(name_: String, asleep: bool = true, bed: String = "bed") -> void:
+	var a = agent(name_)
+	if a == null or not furniture.has(bed):
+		return
+	_seat_on(a, furniture[bed], furniture[bed]["bed"], "lying")
+	a.asleep = asleep
+	_sync_body(a, true)
+
+
+func ask(person_name: String, question: String, asker_name: String = "") -> String:
+	var a = agent(person_name)
+	if a == null or a.controller == null:
+		return ""
+	return mind.answer(a.controller, agent(asker_name) if asker_name != "" else null, question)
+
+
+# ------------------------------------------------------------------------ space --
+func body_fits(x: float, y: float, radius: float, ignore: String) -> bool:
+	var space = get_world_3d().direct_space_state
+	var shape = CapsuleShape3D.new()
+	shape.radius = radius
+	shape.height = maxf(1.5, radius * 2.0 + 0.01)
+	var q = PhysicsShapeQueryParameters3D.new()
+	q.shape = shape
+	q.transform = Transform3D(Basis.IDENTITY, C.p2g(x, y, 0.05 + shape.height * 0.5))
+	q.collision_mask = C.L_WORLD | C.L_GLASS | C.L_BODIES
+	var exclude: Array[RID] = []
+	if ignore != "" and agents.has(ignore) and agents[ignore].body != null:
+		exclude.append(agents[ignore].body.get_rid())
+	q.exclude = exclude
+	return space.intersect_shape(q, 1).is_empty()
+
+
+func free_spot(x: float, y: float, ignore: String = "", radius: float = C.BODY_RADIUS) -> Vector2:
+	if body_fits(x, y, radius, ignore):
+		return Vector2(x, y)
+	for ring in range(1, 30):
+		var r = 0.15 * ring
+		for k in 12:
+			var ang = k * PI / 6.0
+			var px = x + r * cos(ang)
+			var py = y + r * sin(ang)
+			if body_fits(px, py, radius, ignore):
+				return Vector2(px, py)
+	return Vector2(x, y)
+
+
+func line_clear(p0: Vector3, p1: Vector3, through: Array, observer_id: String) -> bool:
+	# A 3D line of sight against walls, doors and furniture (``through``: furniture or
+	# things the line may end in, such as the table a thing was believed to be on).
+	var excl: Array[RID] = []
+	if agents.has(observer_id):
+		excl.append_array(_rids_of("agent", observer_id))
+	for id in through:
+		excl.append_array(_rids_of("furniture", str(id)))
+	_ray.from = C.p2g(p0.x, p0.y, p0.z)
+	_ray.to = C.p2g(p1.x, p1.y, p1.z)
+	_ray.collision_mask = C.L_WORLD
+	_ray.exclude = excl
+	return get_world_3d().direct_space_state.intersect_ray(_ray).is_empty()
+
+
+func path_clear(x0: float, y0: float, x1: float, y1: float, radius: float, ignore: String) -> bool:
+	# Whether a body could walk straight from one point to the other (doors allowed).
+	for hit in segment_hits(Vector2(x0, y0), Vector2(x1, y1), 1.0, C.L_PARTITIONS):
+		if hit["kind"] != "door":
+			return false
+	var space = get_world_3d().direct_space_state
+	var shape = CapsuleShape3D.new()
+	shape.radius = radius
+	shape.height = 1.4
+	var q = PhysicsShapeQueryParameters3D.new()
+	q.shape = shape
+	q.collision_mask = C.L_WORLD | C.L_GLASS
+	var steps = maxi(1, int(Vector2(x1 - x0, y1 - y0).length() / 0.2))
+	for i in range(1, steps):
+		var t = float(i) / steps
+		q.transform = Transform3D(Basis.IDENTITY, C.p2g(lerpf(x0, x1, t), lerpf(y0, y1, t), 0.08 + 0.7))
+		for r in space.intersect_shape(q, 4):
+			var col = r["collider"]
+			if col != null and str(col.get_meta("kind", "")) != "door":
+				return false
+	return true
+
+
+# --------------------------------------------------------------------- the senses --
+func light_at(x: float, y: float, _z: float = 1.0) -> float:
+	var p = Vector2(x, y)
+	var zone_name: String = layout.zone_at(p)
+	var z: Dictionary = layout.zone(zone_name)
+	var s = sun()
+	var level = 0.0
+	if z.is_empty() or not bool(z.get("indoor", false)):
+		level = 0.06 + 0.94 * s
+	else:
+		level = float(z.get("daylight", 0.7)) * s
+	for t in things.values():
+		if t.light > 0.0 and t.lit:
+			var tp = thing_position(t)
+			var d = Vector2(tp.x, tp.y).distance_to(p)
+			if layout.zone_at(Vector2(tp.x, tp.y)) == zone_name or d < 1.5:
+				level += t.light * maxf(0.0, 1.0 - d / 5.0)
+	for fid in furniture:
+		var f: Dictionary = furniture[fid]
+		if bool(f.get("fire", false)) and bool(f.get("lit", false)) and layout.zone_at(f["center"]) == zone_name:
+			level += 0.6 * maxf(0.0, 1.0 - p.distance_to(f["center"]) / 5.0)
+	return level
+
+
+func _target_point(_observer, id: String):
+	if things.has(id):
+		var p = thing_position(things[id])
+		return Vector3(p.x, p.y, p.z + things[id].size * 0.5)
+	if furniture.has(id):
+		return Vector3(furniture[id]["center"].x, furniture[id]["center"].y, float(furniture[id]["top"]) * 0.9)
+	if agents.has(id):
+		return Vector3(agents[id].x, agents[id].y, agents[id].eye_z() - 0.3)
+	for group in [doors, windows, mirrors]:
+		if group.has(id):
+			var m: Vector2 = (group[id]["a"] + group[id]["b"]) * 0.5
+			return Vector3(m.x, m.y, 1.0)
+	return null
+
+
+func _rids_of(kind: String, id: String) -> Array[RID]:
+	var out: Array[RID] = []
+	match kind:
+		"furniture":
+			var n = builder.root.get_node_or_null("furniture_" + id)
+			if n != null:
+				out.append(n.get_rid())
+		"door":
+			if builder.doors.has(id):
+				out.append(builder.doors[id]["body"].get_rid())
+		"window":
+			pass
+		"agent":
+			if agents.has(id) and agents[id].body != null:
+				out.append(agents[id].body.get_rid())
+	return out
+
+
+func _targets() -> Array:
+	var targets = []
+	for t in things.values():
+		if things.has(str(t.on)) and not things[str(t.on)].open:
+			continue
+		var p = thing_position(t)
+		var state = {}
+		if t.held_by != null:
+			state["held_by"] = t.held_by
+		elif things.has(str(t.on)):
+			state["in"] = t.on
+		elif t.on != null:
+			state["on"] = t.on
+		if t.lid:
+			state["open"] = t.open
+		if t.light > 0.0:
+			state["lit"] = t.lit
+		if t.kind == "cup":
+			state["full"] = t.full
+		targets.append({"id": t.id, "kind": t.kind, "obj": t, "points": [Vector3(p.x, p.y, p.z + t.size * 0.5)],
+			"size": t.size, "color": t.color, "state": state, "rids": [] as Array[RID], "glow": t.light > 0.0 and t.lit,
+			"agent": null, "flat": false})
+	for fid in layout.furniture_order:
+		var f: Dictionary = furniture[fid]
+		var st = {"lit": bool(f.get("lit", false))} if bool(f.get("fire", false)) else {}
+		targets.append({"id": fid, "kind": f["kind"], "obj": f,
+			"points": [Vector3(f["center"].x, f["center"].y, float(f["top"]) * 0.9), Vector3(f["center"].x, f["center"].y, float(f["top"]) * 0.5)],
+			"size": float(f["size"]), "color": C.color_of(f.get("color", [0.5, 0.5, 0.5])), "state": st,
+			"rids": _rids_of("furniture", fid), "glow": bool(f.get("fire", false)) and bool(f.get("lit", false)),
+			"agent": null, "flat": false})
+	for did in doors:
+		var d: Dictionary = doors[did]
+		var m: Vector2 = (d["a"] + d["b"]) * 0.5
+		targets.append({"id": did, "kind": "door", "obj": d, "points": [Vector3(m.x, m.y, 1.0)], "size": 2.1,
+			"color": d["color"], "state": {"open": bool(d["open"])}, "rids": _rids_of("door", did), "glow": false,
+			"agent": null, "flat": true})
+	for wid in windows:
+		var w: Dictionary = windows[wid]
+		var m2: Vector2 = (w["a"] + w["b"]) * 0.5
+		targets.append({"id": wid, "kind": "window", "obj": w, "points": [Vector3(m2.x, m2.y, 1.5)], "size": 2.0,
+			"color": Color(0.7, 0.85, 0.95), "state": {}, "rids": [] as Array[RID], "glow": false, "agent": null, "flat": true})
+	for mid in mirrors:
+		var mr: Dictionary = mirrors[mid]
+		var glass := _mirror_plane(mr)
+		var m3: Vector2 = (glass[0] + glass[1]) * 0.5
+		targets.append({"id": mid, "kind": "mirror", "obj": mr, "points": [Vector3(m3.x, m3.y, 0.5 * (mr["z0"] + mr["z1"]))],
+			"size": float(mr["z1"]) - float(mr["z0"]), "color": Color(0.8, 0.85, 0.9), "state": {"covered": bool(mr["covered"])},
+			"rids": [] as Array[RID], "glow": false, "agent": null, "flat": true})
+	for o in agents.values():
+		if not o.present:
+			continue
+		targets.append({"id": o.id, "kind": "person", "obj": o, "points": o.points(), "size": o.height, "color": o.color,
+			"state": null, "rids": _rids_of("agent", o.id), "glow": false, "agent": o, "flat": false})
+	return targets
+
+
+func _person_state(other, facing: float) -> Dictionary:
+	var state = {"posture": other.posture, "facing": C.r4(facing), "moving": C.r4(other.speed)}
+	if other.holding != null:
+		state["holding"] = things[other.holding].kind if things.has(other.holding) else other.holding
+	if other.gesture != "":
+		state["gesture"] = other.gesture
+		if other.gesture_target != null:
+			state["gesture_at"] = other.gesture_target
+	if other.speaking_until >= tick:
+		state["speaking"] = true
+	if other.asleep:
+		state["asleep"] = true
+	return state
+
+
+func _marks_seen(other, facing: float, distance: float) -> Array:
+	if distance > C.MARK_SIGHT:
+		return []
+	var front = absf(facing) < PI / 2.0
+	var out = []
+	for m in other.marks:
+		if m.visible and m.front() == front:
+			out.append(m.describe())
+	return out
+
+
+func alias(mirror_id: String, thing_id: String) -> String:
+	return "x" + ("%d:%s:%s" % [seed_value, mirror_id, thing_id]).sha1_text().left(8)
+
+
+func _mirror_plane(mr: Dictionary) -> Array:
+	# The glass: [a, b, front] in plan, a little in front of the wall line.
+	var off: float = layout.wall_thickness * 0.5 + 0.012
+	var front: Vector2 = mr["front"]
+	return [mr["a"] + front * off, mr["b"] + front * off, front]
+
+
+func perceive(observer, fov: float = C.FIELD_OF_VIEW, vfov: float = -1.0, with_mirrors: bool = true) -> Array:
+	if observer.asleep or not observer.present:
+		return []
+	if vfov < 0.0:
+		vfov = fov
+	var ex: float = observer.x
+	var ey: float = observer.y
+	var ez: float = observer.eye_z()
+	var yaw: float = observer.heading + observer.gaze_yaw
+	var pitch: float = observer.gaze_pitch
+	var half_h = fov * 0.5
+	var half_v = vfov * 0.5
+	var space = get_world_3d().direct_space_state
+	var own_rids = _rids_of("agent", observer.id)
+	var targets = _targets()
+	var candidates = []   # [target, geometry Vector3(bearing, elevation, distance), rays, mirror]
+
+	var in_view = func(px: float, py: float, pz: float):
+		var dx = px - ex
+		var dy = py - ey
+		var dz = pz - ez
+		var horizontal = sqrt(dx * dx + dy * dy)
+		var distance = sqrt(horizontal * horizontal + dz * dz)
+		if distance > C.MAX_SIGHT or distance < 1e-6:
+			return null
+		var bearing = C.wrap(atan2(dy, dx) - yaw)
+		var elevation = atan2(dz, horizontal) - pitch
+		if absf(bearing) > half_h or absf(elevation) > half_v:
+			return null
+		return Vector3(bearing, elevation, distance)
+
+	for target in targets:
+		if target["agent"] == observer:
+			continue
+		for point in target["points"]:
+			var px: float = point.x
+			var py: float = point.y
+			var pz: float = point.z
+			if target["flat"]:
+				var d = Vector2(ex - px, ey - py).length()
+				if d < 1e-6:
+					d = 1.0
+				px += 0.05 * (ex - px) / d
+				py += 0.05 * (ey - py) / d
+			var geometry = in_view.call(px, py, pz)
+			if geometry == null:
+				continue
+			candidates.append([target, geometry, [[Vector3(ex, ey, ez), Vector3(px, py, pz), target["rids"]]], null])
+			if target["points"].size() == 1:
+				break
+	if with_mirrors:
+		for mid in mirrors:
+			var mr: Dictionary = mirrors[mid]
+			if bool(mr["covered"]):
+				continue
+			var plane = _mirror_plane(mr)
+			var ma: Vector2 = plane[0]
+			var mb: Vector2 = plane[1]
+			var n: Vector2 = plane[2]
+			var eye_side = (ex - ma.x) * n.x + (ey - ma.y) * n.y
+			if eye_side <= 0.02:
+				continue
+			var length2 = ma.distance_squared_to(mb)
+			for target in targets:
+				if target["obj"] is Dictionary and target["obj"].get("id", "") == mid:
+					continue
+				for point in target["points"]:
+					var px: float = point.x
+					var py: float = point.y
+					var pz: float = point.z
+					var side_t = (px - ma.x) * n.x + (py - ma.y) * n.y
+					if side_t <= 0.01:
+						continue
+					var vx = px - 2.0 * side_t * n.x
+					var vy = py - 2.0 * side_t * n.y
+					var s = eye_side / (eye_side + side_t)
+					var hx = ex + s * (vx - ex)
+					var hy = ey + s * (vy - ey)
+					var hz = ez + s * (pz - ez)
+					var u = ((hx - ma.x) * (mb.x - ma.x) + (hy - ma.y) * (mb.y - ma.y)) / length2
+					if u < 0.0 or u > 1.0 or hz < float(mr["z0"]) or hz > float(mr["z1"]):
+						continue
+					var geometry = in_view.call(vx, vy, pz)
+					if geometry == null:
+						continue
+					var h2 = Vector3(hx + 0.01 * n.x, hy + 0.01 * n.y, hz)
+					var rays = [[Vector3(ex, ey, ez), h2, [] as Array[RID]], [h2, Vector3(px, py, pz), target["rids"]]]
+					candidates.append([target, geometry, rays, mr])
+					if target["points"].size() == 1:
+						break
+	var seen = {}
+	for c in candidates:
+		var target: Dictionary = c[0]
+		var geometry: Vector3 = c[1]
+		var mirror = c[3]
+		var reflection = mirror != null
+		var key = "%s|%s" % [target["id"], reflection]
+		if seen.has(key):
+			continue
+		var blocked = false
+		for ray in c[2]:
+			var excl: Array[RID] = []
+			excl.append_array(own_rids)
+			excl.append_array(ray[2])
+			_ray.from = C.p2g(ray[0].x, ray[0].y, ray[0].z)
+			_ray.to = C.p2g(ray[1].x, ray[1].y, ray[1].z)
+			_ray.collision_mask = C.L_WORLD
+			_ray.exclude = excl
+			if not space.intersect_ray(_ray).is_empty():
+				blocked = true
+				break
+		if blocked:
+			continue
+		var endp: Vector3 = c[2][c[2].size() - 1][1]
+		if not target["glow"] and light_at(endp.x, endp.y, endp.z) < C.MIN_LIGHT:
+			continue
+		var seen_id: String = target["id"]
+		var name_ = ""
+		var marks = []
+		var state
+		var other = target["agent"]
+		var distance: float = geometry.z
+		if other != null:
+			var facing = 0.0
+			if reflection:
+				var plane2 = _mirror_plane(mirror)
+				var ma2: Vector2 = plane2[0]
+				var n2: Vector2 = plane2[2]
+				var side_t2: float = (other.x - ma2.x) * n2.x + (other.y - ma2.y) * n2.y
+				var vx2: float = other.x - 2.0 * side_t2 * n2.x
+				var vy2: float = other.y - 2.0 * side_t2 * n2.y
+				var fwd = Vector2(cos(other.heading), sin(other.heading))
+				var rf = fwd - 2.0 * fwd.dot(n2) * n2
+				facing = C.wrap(rf.angle() - atan2(ey - vy2, ex - vx2))
+			else:
+				facing = C.wrap(other.heading - atan2(ey - other.y, ex - other.x))
+			state = _person_state(other, facing)
+			marks = _marks_seen(other, facing, distance)
+			if observer.known.has(other.id) and (reveal_reflections or not reflection):
+				name_ = other.name
+		else:
+			state = target["state"].duplicate()
+			var obj = target["obj"]
+			if obj is Object:
+				if (target["kind"] == "box" or obj.label != "") and distance <= C.LABEL_SIGHT and obj.label != "":
+					state["label"] = obj.label
+				if obj.title != "" and distance <= C.TITLE_SIGHT:
+					state["title"] = obj.title
+		if reflection and not reveal_reflections:
+			seen_id = alias(mirror["id"], target["id"])
+			for kn in ["held_by", "in", "on", "gesture_at"]:
+				if state.has(kn) and state[kn] is String:
+					state[kn] = alias(mirror["id"], state[kn])
+		var col: Color = target["color"]
+		seen[key] = {"id": seen_id, "kind": target["kind"], "name": name_, "bearing": C.r4(geometry.x),
+			"elevation": C.r4(geometry.y), "distance": C.r4(distance), "size": C.r4(float(target["size"])),
+			"color": [C.r4(col.r), C.r4(col.g), C.r4(col.b)], "state": state,
+			"reflection": reflection and reveal_reflections, "marks": marks}
+	var out: Array = seen.values()
+	out.sort_custom(func(p, q): return p["distance"] < q["distance"] or (p["distance"] == q["distance"] and p["id"] < q["id"]))
+	return out
+
+
+func observe(name_: String) -> Dictionary:
+	# The contract's Observation as a plain dict (without the view bytes).
+	var a = agent(name_)
+	if a == null:
+		return {}
+	var seen = perceive(a) if a.present else []
+	var n = a.needs
+	var touching = []
+	if a.holding != null:
+		touching.append(a.holding)
+	if a.seat != null:
+		touching.append(a.seat)
+	for c in a.contacts:
+		if not touching.has(c):
+			touching.append(c)
+	var body = {
+		"position": [C.r4(a.x), C.r4(a.y), C.r4(a.base_z())], "heading": C.r4(C.wrap(a.heading)),
+		"gaze": [C.r4(a.gaze_yaw), C.r4(a.gaze_pitch)], "posture": a.posture, "speed": C.r4(a.speed),
+		"holding": a.holding, "touching": touching,
+		"energy": C.r4(n.energy if n != null else 1.0), "rest": C.r4(n.rest if n != null else 1.0),
+		"health": C.r4(n.health if n != null else 1.0), "warmth": C.r4(n.warmth if n != null else 0.5),
+		"pain": C.r4(n.pain if n != null else 0.0), "asleep": a.asleep, "marks": a.felt.duplicate(),
+	}
+	var obs = {"agent": a.name, "tick": tick, "clock": C.r4(clock()), "day": day(), "seen": seen,
+		"heard": a.heard, "sounds": a.sounds.values(), "body": body, "events": a.events, "view_size": 0}
+	a.heard = []
+	a.sounds = {}
+	a.events = []
+	a.felt = []
+	return obs
+
+
+func dark_view(a) -> PackedByteArray:
+	# Eyes shut: light through the eyelids, a dim warm red.
+	var l = clampf(light_at(a.x, a.y), 0.0, 1.0)
+	var px = PackedByteArray([int(60 * l), int(18 * l), int(12 * l)])
+	var out = PackedByteArray()
+	out.resize(a.view_size * a.view_size * 3)
+	for i in a.view_size * a.view_size:
+		out[i * 3] = px[0]
+		out[i * 3 + 1] = px[1]
+		out[i * 3 + 2] = px[2]
+	return out
+
+
+func prepare_view(a) -> bool:
+	# Aim this being's eyes and ask for one frame; read it after the next frame is drawn.
+	if a.eyes == null or a.view_size <= 0 or a.asleep:
+		return false
+	var body = a.body
+	a.eyes.aim(body.eye_transform(a.gaze_yaw, a.gaze_pitch, a.eye_z() - a.base_z()))
+	a.eyes.request()
+	return true
+
+
+# ------------------------------------------------------------------- what is seen --
+func _hold_things() -> void:
+	for t in things.values():
+		if t.held_by != null and agents.has(t.held_by) and t.node != null:
+			var a = agents[t.held_by]
+			var hp = a.hand()
+			if smooth and a.body != null:
+				t.node.global_transform = Transform3D(Basis(Vector3.UP, a.body.rotation.y), a.body.hand_position() - Vector3(0, 0.03, 0))
+			else:
+				t.node.global_transform = Transform3D(Basis(Vector3.UP, C.heading_to_yaw(a.heading)), C.p2g(hp.x, hp.y, hp.z - 0.03))
+		elif t.node != null and t.held_by == null and not things.has(str(t.on)):
+			var body: RigidBody3D = t.node
+			if not body.freeze:
+				var off: float = body.get_meta("offset", 0.0)
+				var shape: Node3D = body.get_node("shape")
+				var p: Vector3 = shape.global_position - Vector3(0, off, 0)
+				t.x = p.x
+				t.y = -p.z
+				t.z = maxf(p.y, 0.0)
+
+
+func _update_thing_visual(t) -> void:
+	var body: RigidBody3D = t.node
+	if body == null:
+		return
+	if t.held_by != null:
+		body.freeze = true
+		body.collision_layer = 0
+		body.collision_mask = 0
+	elif things.has(str(t.on)):
+		_put_in_node(t, things[str(t.on)])
+		var p = thing_position(t)
+		var k = hash(t.id) % 5
+		body.global_transform = Transform3D(Basis.IDENTITY, C.p2g(p.x + 0.02 * (k - 2), p.y, p.z))
+	var visual: Node3D = body.get_node_or_null("visual")
+	if visual == null:
+		return
+	var light = visual.get_node_or_null("light")
+	if light != null:
+		light.visible = t.lit
+	var shade = visual.get_node_or_null("shade")
+	if shade != null and shade.material_override is StandardMaterial3D:
+		shade.material_override.emission_energy_multiplier = 2.5 if t.lit else 0.0
+	var lid = visual.get_node_or_null("lid")
+	if lid != null:
+		lid.rotation.x = -1.9 if t.open else 0.0
+	var water = visual.get_node_or_null("water")
+	if water != null:
+		water.visible = t.full
+
+
+# ---------------------------------------------------------------------- god view --
+func snapshot() -> Dictionary:
+	# Everything, for the owner's client, the admin and tests; never sent to a being.
+	var list = []
+	for a in agents.values():
+		var marks = []
+		for m in a.marks:
+			marks.append({"text": m.text, "place": m.place, "visible": m.visible})
+		var entry = {"id": a.id, "name": a.name, "kind": a.kind, "present": a.present, "x": C.r4(a.x), "y": C.r4(a.y),
+			"z": C.r4(a.base_z()), "heading": C.r4(a.heading), "gaze": [C.r4(a.gaze_yaw), C.r4(a.gaze_pitch)],
+			"posture": a.posture, "asleep": a.asleep, "speed": C.r4(a.speed), "height": a.height,
+			"color": [a.color.r, a.color.g, a.color.b], "holding": a.holding, "zone": layout.zone_at(Vector2(a.x, a.y)),
+			"marks": marks, "gesture": a.gesture, "gesture_at": a.gesture_target, "speaking": a.speaking_until >= tick,
+			"touch_place": a.touch_place, "reach": [a.reach_point.x, a.reach_point.y, a.reach_point.z]
+				if a.reach_point != null and a.reach_until >= tick else null}
+		if a.needs != null:
+			entry["needs"] = {"energy": C.r4(a.needs.energy), "rest": C.r4(a.needs.rest), "health": C.r4(a.needs.health),
+				"warmth": C.r4(a.needs.warmth), "pain": C.r4(a.needs.pain)}
+		if a.controller != null:
+			entry["doing"] = a.controller.doing
+		list.append(entry)
+	var thing_list = []
+	for t in things.values():
+		var p = thing_position(t)
+		var hidden: bool = things.has(str(t.on)) and not things[str(t.on)].open
+		var rot = [0.0, 0.0, 0.0, 1.0]
+		if t.node != null and t.held_by == null and not things.has(str(t.on)):
+			var q: Quaternion = (t.node as Node3D).global_transform.basis.get_rotation_quaternion()
+			rot = [C.r4(q.x), C.r4(q.y), C.r4(q.z), C.r4(q.w)]
+		thing_list.append({"id": t.id, "kind": t.kind, "x": C.r4(p.x), "y": C.r4(p.y), "z": C.r4(p.z), "q": rot,
+			"on": t.on, "held_by": t.held_by, "open": t.open, "lit": t.lit, "full": t.full, "hidden": hidden})
+	var door_list = {}
+	for d in doors:
+		door_list[d] = {"open": bool(doors[d]["open"]), "locked": bool(doors[d]["locked"])}
+	var mirror_list = {}
+	for m in mirrors:
+		mirror_list[m] = {"covered": bool(mirrors[m]["covered"])}
+	var fires = {}
+	for fid in furniture:
+		if bool(furniture[fid].get("fire", false)):
+			fires[fid] = bool(furniture[fid].get("lit", false))
+	var speech = []
+	for s in transcript.slice(maxi(0, transcript.size() - 30)):
+		speech.append({"tick": s[0], "speaker": s[1], "text": s[2]})
+	return {"tick": tick, "clock": C.r4(clock()), "day": day(), "day_of_year": day_of_year(), "sun": C.r4(sun()),
+		"raining": raining(), "agents": list, "things": thing_list, "doors": door_list, "mirrors": mirror_list,
+		"fires": fires, "speech": speech, "lockstep": lockstep}

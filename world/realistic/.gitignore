@@ -1,0 +1,6 @@
+# Godot's import cache and editor state
+.godot/
+*.import
+*.uid
+# Downloaded engine binaries (get_godot.py)
+bin/

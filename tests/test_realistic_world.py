@@ -1,0 +1,535 @@
+"""The realistic world: its Python adapter, its data, and (when a Godot 4 binary is
+available) the Godot project itself, end to end over the socket.
+
+The adapter is tested against a fake server speaking the world server protocol (the
+reference world's ``/ws`` protocol, which the Godot server speaks too): round trips, view
+bytes, the audio extension, admin calls, reconnecting, timeouts. The Godot tests start the
+project headless (``GODOT_BIN``, ``godot`` on PATH, or ``world/realistic/bin`` from
+get_godot.py) and are skipped when there is none; with ``xvfb-run`` they also render the
+being's eyes.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+from world.api import TICK_SECONDS, VERBS, Action, Body, Heard, Observation, Seen
+from world.realistic_client import RealisticWorld, WorldError, normalize_url, observation_from
+
+websockets = pytest.importorskip("websockets", reason="the realistic world speaks WebSocket")
+from websockets.sync.server import serve  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[1]
+PROJECT = ROOT / "world" / "realistic"
+VIEW = 224 * 224 * 3
+
+
+# ------------------------------------------------------------------ a fake world --
+class FakeWorld:
+    """Speaks the protocol: join/act/leave, a view after an observation, admin replies."""
+
+    def __init__(self):
+        self.joins = []
+        self.acts = []
+        self.drop_acts = 0          # close the connection on the next n acts
+        self.stall = False          # never answer an act
+        self.audio = False
+        self.tick = 0
+        self.server = serve(self.handler, "127.0.0.1", 0)
+        self.port = self.server.socket.getsockname()[1]
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+
+    @property
+    def url(self) -> str:
+        return f"ws://127.0.0.1:{self.port}/ws"
+
+    def observation(self, name: str, events=()) -> dict:
+        obs = Observation(agent=name, tick=self.tick, clock=9.5, day=1,
+                          seen=[Seen("cup", "cup", "", 0.1, -0.2, 1.2, 0.1, (0.9, 0.9, 0.86), {"on": "counter"})],
+                          heard=[Heard("Mara", "Good morning!", 0.4, 2.0, 0.5)],
+                          body=Body(position=(1.0, 2.0, 0.0), holding=None), events=list(events), view_size=0)
+        data = obs.to_dict()
+        data["seen"][0]["new_field_from_a_newer_world"] = 1       # must be tolerated
+        data["future"] = "ignored"
+        return data
+
+    def send_obs(self, ws, name: str, view: int, events=()) -> None:
+        obs = self.observation(name, events)
+        if view:
+            obs["view_size"] = view
+        if self.audio:
+            ws.send(json.dumps({"type": "audio", "speaker": "Owner", "rate": 16000, "loudness": 0.5, "bearing": 0.1,
+                                "bytes": 6}))
+            ws.send(b"\x01\x00\x02\x00\x03\x00")
+        ws.send(json.dumps({"type": "observation", "observation": obs, "view": bool(view)}))
+        if view:
+            ws.send(bytes([self.tick % 256]) * (view * view * 3))
+
+    def handler(self, ws) -> None:
+        name, view = None, 0
+        for raw in ws:
+            message = json.loads(raw)
+            kind = message.get("type")
+            if kind == "join":
+                name, view = message["name"], int(message.get("view") or 0)
+                self.joins.append((name, message.get("kind"), view, message.get("audio", False)))
+                self.send_obs(ws, name, view)
+            elif kind == "act":
+                action = Action.from_dict(message["action"])
+                if action.verb not in VERBS:
+                    ws.send(json.dumps({"type": "error", "error": f"unknown verb {action.verb}"}))
+                    continue
+                if self.drop_acts > 0:
+                    self.drop_acts -= 1
+                    ws.close()
+                    return
+                if self.stall:
+                    continue
+                self.acts.append((name, action))
+                self.tick += 1
+                events = ["you picked up the cup"] if action.verb == "grab" else []
+                self.send_obs(ws, name, view, events)
+            elif kind == "leave":
+                ws.close()
+                return
+            elif kind in ("scenario", "ask", "hello"):
+                reply = {"type": kind, "id": message.get("id")}
+                if kind == "scenario":
+                    reply["result"] = {"name": message["name"], "options": message.get("options", {})}
+                elif kind == "ask":
+                    reply["text"] = f"{message['person']} says: the ball is in the basket."
+                else:
+                    reply["world"] = "fake"
+                ws.send(json.dumps({"type": "pong", "id": None}))          # unrelated chatter first
+                ws.send(json.dumps(reply))
+            else:
+                ws.send(json.dumps({"type": "error", "error": "unknown", "id": message.get("id")}))
+
+    def close(self) -> None:
+        self.server.shutdown()
+
+
+@pytest.fixture
+def fake():
+    world = FakeWorld()
+    yield world
+    world.close()
+
+
+def test_url_forms():
+    assert normalize_url("worldpc") == "ws://worldpc:8800/ws"
+    assert normalize_url("worldpc:9000") == "ws://worldpc:9000/ws"
+    assert normalize_url("ws://10.0.0.5:8800") == "ws://10.0.0.5:8800/ws"
+    assert normalize_url("ws://10.0.0.5:8800/ws") == "ws://10.0.0.5:8800/ws"
+    assert normalize_url("wss://world.example/ws") == "wss://world.example:8800/ws"
+
+
+def test_observation_tolerates_newer_fields():
+    obs = observation_from({"agent": "Ada", "tick": 3, "clock": 7.0, "day": 1, "extra": 1,
+                            "seen": [{"id": "cup", "kind": "cup", "color": [1, 0, 0], "glint": 2}],
+                            "body": {"position": [1, 2, 0], "gaze": [0, 0], "mood": "x"}})
+    assert obs.seen[0].color == (1, 0, 0) and obs.body.position == (1, 2, 0) and obs.view is None
+
+
+def test_join_act_leave_round_trip(fake):
+    world = RealisticWorld(fake.url, timeout=5)
+    obs = world.join("Ada")
+    assert isinstance(obs, Observation) and obs.agent == "Ada"
+    assert obs.seen[0].id == "cup" and obs.seen[0].state == {"on": "counter"}
+    assert obs.heard[0].speaker == "Mara" and obs.body.position == (1.0, 2.0, 0.0)
+    obs = world.act("Ada", Action(forward=1.0, verb="grab", target="cup", say="hello"))
+    assert obs.events == ["you picked up the cup"] and obs.tick == 1
+    name, action = fake.acts[0]
+    assert name == "Ada" and action.verb == "grab" and action.target == "cup" and action.say == "hello"
+    assert fake.joins == [("Ada", "being", 0, False)]
+    world.leave("Ada")
+    with pytest.raises(WorldError):
+        world.act("Ada", Action())
+
+
+def test_view_bytes_arrive_with_their_observation(fake):
+    world = RealisticWorld(fake.url, view_size=224, timeout=5)
+    obs = world.join("Ada")
+    assert obs.view is not None and len(obs.view) == VIEW and obs.view_size == 224
+    obs = world.act("Ada", Action(turn=1.0))
+    assert len(obs.view) == VIEW and obs.view[0] == 1          # the frame of tick 1, not a stale one
+    world.close()
+
+
+def test_audio_extension_is_opt_in(fake):
+    fake.audio = True
+    world = RealisticWorld(fake.url, timeout=5, audio=True)
+    obs = world.join("Ada")
+    assert obs.agent == "Ada" and fake.joins[0][3] is True
+    meta, pcm = world.audio["Ada"][0]
+    assert meta["speaker"] == "Owner" and meta["rate"] == 16000 and pcm == b"\x01\x00\x02\x00\x03\x00"
+    world.close()
+
+
+def test_reconnects_and_takes_the_body_back(fake):
+    world = RealisticWorld(fake.url, timeout=5, backoff=0.05)
+    world.join("Ada")
+    fake.drop_acts = 1
+    obs = world.act("Ada", Action(forward=0.5))
+    assert obs.tick == 1 and world.reconnects == 1
+    assert [j[0] for j in fake.joins] == ["Ada", "Ada"]
+    assert fake.acts[-1][1].forward == 0.5
+    world.close()
+
+
+def test_a_silent_world_times_out(fake):
+    fake.stall = True
+    world = RealisticWorld(fake.url, timeout=0.5, reconnect=False)
+    world.join("Ada")
+    started = time.monotonic()
+    with pytest.raises(TimeoutError):
+        world.act("Ada", Action())
+    assert time.monotonic() - started < 3.0
+    world.close()
+
+
+def test_errors_and_bad_verbs(fake):
+    world = RealisticWorld(fake.url, timeout=5)
+    world.join("Ada")
+    with pytest.raises(ValueError):
+        world.act("Ada", Action(verb="fly"))
+    world.close()
+
+
+def test_admin_calls_use_their_own_connection(fake):
+    world = RealisticWorld(fake.url, timeout=5)
+    assert world.hello()["world"] == "fake"
+    assert world.scenario("false_belief", fast=True) == {"name": "false_belief", "options": {"fast": True}}
+    assert world.ask("Mara", "Where is the ball?").endswith("basket.")
+    assert fake.joins == []                                     # no body was made for it
+    world.close()
+
+
+def test_unreachable_world_says_so():
+    port = _free_port()
+    world = RealisticWorld(f"ws://127.0.0.1:{port}/ws", timeout=0.5, retries=2, backoff=0.01)
+    with pytest.raises(ConnectionError):
+        world.join("Ada")
+
+
+# ----------------------------------------------------------------- the data --
+def _house():
+    return json.loads((PROJECT / "data" / "house.json").read_text())
+
+
+def _people():
+    return json.loads((PROJECT / "data" / "people.json").read_text())
+
+
+def test_house_data_is_consistent():
+    house = _house()
+    furniture = {f["id"]: f for f in house["furniture"]}
+    things = {t["id"]: t for t in house["things"]}
+    gaps = [g[3] for line in house["lines"] for g in line["gaps"]]
+    assert len(set(furniture) | set(things) | set(gaps)) == len(furniture) + len(things) + len(gaps)
+    for t in things.values():
+        assert t["on"] in furniture or t["on"] in things or t["on"] == "floor", t
+        if t["on"] in things:
+            assert things[t["on"]].get("container"), t
+    for door in house["doors"]:
+        assert door in gaps
+    x0, y0, x1, y1 = house["bounds"]
+    for f in furniture.values():
+        for b in f["boxes"]:
+            assert x0 <= b[0] < b[2] <= x1 and y0 <= b[1] < b[3] <= y1 and b[4] > 0
+        for key in ("seat", "bed", "approach"):
+            if f.get(key):
+                assert x0 <= f[key][0] <= x1 and y0 <= f[key][1] <= y1
+    names = set(house["waypoints"])
+    for a, b in house["edges"]:
+        assert a in names and b in names
+    # The plan everything is placed in matches the reference world's (same ids and spots).
+    assert {"bed", "sofa", "hearth", "counter", "sink", "table", "desk", "shelf", "tree", "bench"} <= set(furniture)
+    assert {"cup", "apple", "bread", "ball", "book", "lamp", "box", "buttons", "basket"} <= set(things)
+    assert things["box"]["label"] == "tea" and things["buttons"]["on"] == "box"
+    mirror = house["mirrors"][0]
+    assert mirror["id"] == "mirror" and mirror["z0"] == 0.2 and mirror["z1"] == 2.0
+
+
+def test_people_data_is_consistent():
+    people = _people()
+    plans = people["plans"]
+    kinds = {"arrive", "leave", "goto", "fetch", "put", "say", "wait", "stand", "sit", "fire", "unlock", "lock",
+             "shut", "restock", "tidy", "put_away", "drop", "face", "verb", "look", "open", "close", "fidget"}
+    for person in people["household"]:
+        assert person["name"] in ("Mara", "Teo", "Ilse")
+        hours = [h for h, _ in person["schedule"]]
+        assert hours == sorted(hours)
+        for _, plan in person["schedule"]:
+            assert plan in plans
+    for plan in plans.values():
+        for step in plan["steps"]:
+            assert step[0] in kinds, step
+
+
+def test_asset_roles_are_all_fetched():
+    sys.path.insert(0, str(PROJECT))
+    try:
+        import fetch_assets
+    finally:
+        sys.path.remove(str(PROJECT))
+    house = _house()
+    roles = {f.get("model") for f in house["furniture"] + house["things"]} - {"", None}
+    assert roles <= set(fetch_assets.MODELS)
+    looks = set(re.findall(r'^\t"(\w+)": \[Color', (PROJECT / "scripts" / "assets.gd").read_text(), re.M))
+    assert looks <= set(fetch_assets.MATERIALS)
+    for zone in house["zones"]:
+        assert zone["floor"] in fetch_assets.MATERIALS
+
+
+def test_fetch_assets_registers_local_files(tmp_path):
+    sys.path.insert(0, str(PROJECT))
+    try:
+        import fetch_assets
+    finally:
+        sys.path.remove(str(PROJECT))
+    (tmp_path / "materials" / "grass").mkdir(parents=True)
+    (tmp_path / "materials" / "grass" / "albedo.jpg").write_bytes(b"\xff\xd8\xff")
+    (tmp_path / "materials" / "grass" / "normal.png").write_bytes(b"\x89PNG")
+    (tmp_path / "humans").mkdir()
+    (tmp_path / "humans" / "Mara.glb").write_bytes(b"glTF")
+    (tmp_path / "humans" / "notes.txt").write_text("not a figure")
+    assert fetch_assets.main(["--scan", "--dir", str(tmp_path)]) == 0
+    manifest = json.loads((tmp_path / "manifest.json").read_text())
+    assert manifest["materials"]["grass"]["albedo"] == "albedo.jpg"
+    assert manifest["materials"]["grass"]["normal"] == "normal.png"
+    assert manifest["humans"]["Mara"]["file"] == "humans/Mara.glb"
+    assert (tmp_path / "LICENSES.md").exists()
+
+
+# --------------------------------------------------------- the Godot project --
+def _free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def _godot() -> str | None:
+    candidates = [os.environ.get("GODOT_BIN"), shutil.which("godot"), shutil.which("godot4")]
+    sys.path.insert(0, str(PROJECT))
+    try:
+        import get_godot
+        found = get_godot.find_binary()
+        candidates.append(str(found) if found else None)
+    finally:
+        sys.path.remove(str(PROJECT))
+    for path in candidates:
+        if not path:
+            continue
+        try:
+            out = subprocess.run([path, "--headless", "--version"], capture_output=True, text=True, timeout=60).stdout
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        match = re.search(r"(\d+)\.(\d+)", out)
+        if match and (int(match.group(1)), int(match.group(2))) >= (4, 3):
+            return path
+    return None
+
+
+GODOT = _godot()
+needs_godot = pytest.mark.skipif(GODOT is None, reason="no Godot 4.3+ binary (set GODOT_BIN or run get_godot.py)")
+
+
+class GodotWorld:
+    def __init__(self, extra=(), render=False):
+        self.port = _free_port()
+        command = [GODOT, "--path", str(PROJECT)]
+        if render:
+            command = ["xvfb-run", "-a", "-s", "-screen 0 1280x720x24"] + command + ["--rendering-driver", "opengl3"]
+        else:
+            command.insert(1, "--headless")
+        command += ["--", "--server", "--clock", "sim", "--start", "09:00", "--pace", "lockstep",
+                    "--port", str(self.port), "--quit-after", "600", *extra]
+        self.log = open(Path(os.environ.get("TMPDIR", "/tmp")) / f"godot-world-{self.port}.log", "w+")
+        self.process = subprocess.Popen(command, stdout=self.log, stderr=subprocess.STDOUT)
+        deadline = time.monotonic() + 90
+        while time.monotonic() < deadline:
+            if self.process.poll() is not None:
+                raise RuntimeError("the Godot world exited: " + self.output())
+            try:
+                with socket.create_connection(("127.0.0.1", self.port), timeout=0.5):
+                    return
+            except OSError:
+                time.sleep(0.2)
+        raise RuntimeError("the Godot world did not start: " + self.output())
+
+    @property
+    def url(self) -> str:
+        return f"ws://127.0.0.1:{self.port}/ws"
+
+    def output(self) -> str:
+        self.log.flush()
+        self.log.seek(0)
+        return self.log.read()
+
+    def close(self) -> None:
+        self.process.terminate()
+        try:
+            self.process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            self.process.kill()
+        self.log.close()
+
+
+@pytest.fixture(scope="module")
+def godot_world():
+    world = GodotWorld()
+    yield world
+    out = world.output()
+    world.close()
+    assert "SCRIPT ERROR" not in out, out[-4000:]
+
+
+def _seen(obs, **match):
+    return [s for s in obs.seen if all(getattr(s, k) == v for k, v in match.items())]
+
+
+@needs_godot
+def test_godot_plain_protocol_round_trip(godot_world):
+    """The reference protocol, byte for byte as world.client.RemoteWorld speaks it."""
+    from websockets.sync.client import connect
+    with connect(godot_world.url, max_size=None) as ws:
+        ws.send(json.dumps({"type": "join", "name": "Plain", "kind": "being", "view": 0}))
+        message = json.loads(ws.recv(timeout=30))
+        assert message["type"] == "observation" and message["view"] is False
+        obs = Observation.from_dict(message["observation"])     # the contract's own parser, unfiltered
+        assert obs.agent == "Plain" and obs.body.posture == "standing" and obs.view_size == 0
+        ws.send(json.dumps({"type": "act", "action": Action(turn=1.0).to_dict()}))
+        after = Observation.from_dict(json.loads(ws.recv(timeout=30))["observation"])
+        assert after.tick == obs.tick + 1
+        assert abs(after.body.heading - obs.body.heading) == pytest.approx(2.0 * TICK_SECONDS, abs=1e-3)
+        ws.send(json.dumps({"type": "act", "action": {"verb": "fly"}}))
+        assert json.loads(ws.recv(timeout=30)) == {"type": "error", "error": "unknown verb fly"}
+        ws.send(json.dumps({"type": "leave"}))
+        with pytest.raises(websockets.exceptions.ConnectionClosed):
+            ws.recv(timeout=10)                                 # the world closes after a leave
+    assert "Plain" not in [a["name"] for a in RealisticWorld(godot_world.url, timeout=30).snapshot()["agents"]]
+
+
+@needs_godot
+def test_godot_walk_bump_and_pick_up_the_cup(godot_world):
+    world = RealisticWorld(godot_world.url, timeout=60)
+    obs = world.join("Ada")
+    start = obs.body.position
+    for _ in range(5):
+        obs = world.act("Ada", Action(forward=1.0))
+    assert obs.body.position[0] - start[0] == pytest.approx(1.4, abs=0.05)      # 1.4 m/s for 1 s
+    events = []
+    for _ in range(6):                                                             # into the bedroom wall
+        events += world.act("Ada", Action(forward=1.0)).events
+    assert any(e.startswith("you bumped into the") for e in events), events
+    world.scenario("empty")
+    world.place("Ada", 8.5, 6.8, 1.5708)                                          # at the kitchen counter
+    obs = world.act("Ada", Action())
+    assert _seen(obs, id="cup") and _seen(obs, id="cup")[0].state.get("on") == "counter"
+    obs = world.act("Ada", Action(verb="grab", target="cup"))
+    assert obs.events[0] == "you picked up the cup" and obs.body.holding == "cup"
+    world.place("Ada", 10.6, 6.8, 1.5708)                                         # at the sink, cup in hand
+    obs = world.act("Ada", Action(verb="put", target="sink"))
+    assert obs.events[0] == "you put the cup in the sink and it filled with water"
+    obs = world.act("Ada", Action(verb="eat", target="cup"))
+    assert obs.events[0] in ("it is too far to reach", "you cannot eat the cup")
+    world.close()
+
+
+@needs_godot
+def test_godot_false_belief_from_the_peoples_own_beliefs(godot_world):
+    world = RealisticWorld(godot_world.url, timeout=120)
+    world.join("Ada")
+    world.scenario("false_belief")
+    for _ in range(200):
+        world.advance(2.0)
+        result = world.scenario_result()
+        if result["done"]:
+            break
+    assert result["done"]
+    assert result["truth"]["ball"] == "in the box"
+    assert "basket" in result["answers"]["Teo: Where is the ball?"]
+    assert "box" in result["answers"]["Mara: Where is the ball?"]
+    assert "Teo thinks the ball is in the basket" in result["answers"]["Mara: Where does Teo think the ball is?"]
+    assert {p["kind"] for p in result["probes"]} == {"false_belief", "reality", "memory"}
+    world.close()
+
+
+@needs_godot
+def test_godot_a_person_answers_the_being_aloud(godot_world):
+    world = RealisticWorld(godot_world.url, timeout=60)
+    world.join("Ada")
+    world.scenario("unexpected_contents")
+    world.place("Ada", 9.2, 2.0, 0.0)
+    heard = []
+    world.act("Ada", Action(say="Mara, what is in the box?"))
+    for _ in range(30):
+        heard += [h for h in world.act("Ada", Action()).heard if h.speaker == "Mara" and not h.own]
+        if any("box" in h.text for h in heard):
+            break
+    assert any("box" in h.text.lower() for h in heard), [h.text for h in heard]
+    assert world.ask("Ilse", "What is in the box?").lower().startswith("tea")
+    world.close()
+
+
+@needs_godot
+def test_godot_mirror_shows_itself_and_its_mark(godot_world):
+    world = RealisticWorld(godot_world.url, timeout=60)
+    world.join("Ada")
+    world.scenario("mirror_mark", mirror="present", mark="visible", reveal_reflections=True, minutes=5)
+    world.place("Ada", 6.0, 6.6, 1.5708)                                          # facing the hall mirror
+    obs = world.act("Ada", Action())
+    me = [s for s in obs.seen if s.kind == "person" and s.reflection]
+    assert me and me[0].name == "Ada" and "red spot on the forehead" in me[0].marks
+    assert _seen(obs, id="mirror")[0].state == {"covered": False}
+    assert obs.body.marks == []                                                    # felt only by touch
+    obs = world.act("Ada", Action(verb="touch", target="self"))
+    assert obs.events == ["you touched your face", "you feel something: red spot on the forehead"]
+    world.cover_mirror(True)
+    obs = world.act("Ada", Action())
+    assert not [s for s in obs.seen if s.reflection]
+    world.scenario("mirror_mark", mirror="present", mark="visible", minutes=5)   # hidden reflections
+    world.place("Ada", 6.0, 6.6, 1.5708)
+    obs = world.act("Ada", Action())
+    other = [s for s in obs.seen if s.kind == "person"]
+    assert other and other[0].id.startswith("x") and other[0].name == "" and not other[0].reflection
+    world.close()
+
+
+renders = pytest.mark.skipif(GODOT is None or shutil.which("xvfb-run") is None,
+                             reason="rendering needs a Godot binary and xvfb-run")
+
+
+@renders
+def test_godot_renders_the_beings_eyes():
+    np = pytest.importorskip("numpy")
+    server = GodotWorld(render=True)
+    try:
+        world = RealisticWorld(server.url, view_size=224, timeout=120)
+        obs = world.join("Ada")
+        assert obs.view is not None and len(obs.view) == VIEW and obs.view_size == 224
+        world.place("Ada", 6.0, 5.6, 1.5708)                                      # the hall, facing the mirror
+        first = np.frombuffer(world.act("Ada", Action()).view, dtype=np.uint8).reshape(224, 224, 3)
+        assert first.std() > 5.0                                                   # a picture, not a fill
+        for _ in range(4):
+            obs = world.act("Ada", Action(turn=1.0))
+        turned = np.frombuffer(obs.view, dtype=np.uint8).reshape(224, 224, 3)
+        assert np.abs(turned.astype(int) - first.astype(int)).mean() > 5.0      # it sees what it turned to
+        world.close()
+    finally:
+        out = server.output()
+        server.close()
+    assert "SCRIPT ERROR" not in out, out[-4000:]
