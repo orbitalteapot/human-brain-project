@@ -3,6 +3,7 @@
     python talk.py
     python talk.py --voice open:Qwen/Qwen2.5-7B-Instruct
     python talk.py --voice open:Qwen/Qwen2.5-7B-Instruct --consult open:<another model>
+    python talk.py --aux        # also ask the small models on the owner's phones and PCs
 
 This is the end the project is built toward: someone to talk to that can use tools,
 write its own, and ask stronger models when it does not know — while its sense of self,
@@ -73,7 +74,14 @@ def main() -> None:
                         help="the ordinary text /sleep replays beside the journal")
     parser.add_argument("--voice", default="", help="open:<model> that words its replies")
     parser.add_argument("--consult", action="append", default=[],
-                        help="open:<model> it may ask; repeatable")
+                        help="open:<model>, remote:<device|auto>:<model> or "
+                             "remote:<device>:aux:<NAME> it may ask; repeatable")
+    parser.add_argument("--aux", action="store_true",
+                        help="also offer every aux brain (a small model on an enrolled "
+                             "phone or PC, docs/distributed.md) whose device is "
+                             "connected, as a consultant named <device>/<NAME>")
+    parser.add_argument("--aux-wait", type=float, default=10.0, metavar="SECONDS",
+                        help="how long --aux waits for enrolled devices to connect")
     parser.add_argument("--device", default="auto")
     parser.add_argument("--deliberation", type=int, default=3,
                         help="actions it may take before answering")
@@ -110,8 +118,13 @@ def main() -> None:
     session = InteractionSession(brain, cfg, device, state=state, episodic=episodic,
                                  ear_backend="learned", state_path=args.state)
 
+    consult = list(args.consult)
+    if args.aux:
+        from brain.remote import with_aux
+
+        consult = with_aux(consult, True, args.aux_wait)
     mind = build_mind(session, checkpoint=args.checkpoint, voice=args.voice,
-                      consult=args.consult, workspace=args.workspace,
+                      consult=consult, workspace=args.workspace,
                       journal=args.journal, deliberation=args.deliberation, device=choice)
     toolbox, self_model = mind.toolbox, mind.self_model
 

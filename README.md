@@ -96,6 +96,14 @@ python talk.py --voice open:Qwen/Qwen3.5-9B --consult open:Qwen/Qwen3.5-9B
 python selfcheck.py --checkpoint checkpoints/brain.pt
 ```
 
+**Aux brains.** Phones and CPU-only PCs can run small models (llama.cpp under Termux,
+Ollama) and lend them as extra consultants: enroll the device, start its worker with
+`--aux NAME=llamacpp:http://127.0.0.1:8080` (loopback only), then `python talk.py
+--aux` (or `chat.py` / `live.py`) offers every one whose device is connected, as
+`<device>/<NAME>`. They are weak and hallucinate; the self learns which ones help from
+what their answers do to its confidence (`/advisors`). See
+[docs/distributed.md](docs/distributed.md).
+
 In conversation: `/how` shows its measured state, `/goal` what it is working on, and
 `/value` how much each kind of action has helped it. `/pending` and
 `/show NAME` list the tools it wrote and their exact source. `/approve NAME

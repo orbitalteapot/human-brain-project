@@ -113,7 +113,8 @@ def test_the_distributed_layer_imports_only_the_standard_library_and_itself():
 
 
 def test_no_task_kind_runs_supplied_code_or_commands():
-    assert set(tasks.KINDS) == {"transcode", "vocab_count", "teacher_targets", "generate"}
+    assert set(tasks.KINDS) == {"transcode", "vocab_count", "teacher_targets", "generate",
+                                "complete"}
     for name, kind in tasks.KINDS.items():
         assert not set(name.split("_")) & tasks.FORBIDDEN_WORDS
         source = inspect.getsource(kind.handler)
@@ -204,3 +205,36 @@ def test_the_agency_reaches_remote_models_only_through_one_owner_named_adapter()
     assert not public & {"submit", "coordinator", "pair", "revoke", "use", "register"}
     source = inspect.getsource(RemoteModel.__init__)
     assert "self._coordinator =" in source and "self.coordinator =" not in source
+
+
+def test_an_aux_brain_offers_the_self_text_completion_only():
+    """``remote:<device>:aux:<NAME>`` gives the self a ``RemoteAuxBrain``: it completes a
+    text prompt on the one aux brain of the one device the owner named. Not ids, not a
+    tokenizer, not other work, not a choice of device; and the URL of the server is not
+    something it can name — the task carries the aux brain's name, which the worker's
+    owner declared, and the worker accepts only loopback URLs for it."""
+    from brain.remote import RemoteAuxBrain, RemoteModel
+
+    public = {name for name in dir(RemoteAuxBrain) if not name.startswith("_")}
+    assert "complete" in public
+    assert not public & {"submit", "coordinator", "pair", "revoke", "use", "register",
+                         "generate_text", "request_text", "tokenizer", "capable", "wait",
+                         "cancel", "url", "address"}
+    assert not issubclass(RemoteAuxBrain, RemoteModel)
+    source = inspect.getsource(RemoteAuxBrain.__init__)
+    assert "self._coordinator =" in source and "self.coordinator =" not in source
+    # It asks for one kind of work, with its own aux brain's name and nothing else.
+    complete = inspect.getsource(RemoteAuxBrain.complete)
+    assert complete.count("self._submit(") == 1 and '"complete"' in complete
+    assert '"aux": self.aux' in complete
+
+    # On the worker: the kind's parameters name no URL, host or path, and its relay
+    # refuses anything but this device's loopback address.
+    handler = inspect.getsource(tasks.KINDS["complete"].handler)
+    for word in ("url", "host", "path", "port"):
+        assert f'p.text("{word}"' not in handler
+    from brain.distributed import aux
+
+    assert aux.LOOPBACK_NAMES == ("127.0.0.1", "::1", "localhost")
+    source = inspect.getsource(aux)
+    assert "ProxyHandler({})" in source and "_NoRedirect" in source

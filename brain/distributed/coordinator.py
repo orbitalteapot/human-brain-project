@@ -40,7 +40,8 @@ devices offer the kind, so a caller with many items (a corpus script) hands out 
 as many as can start, and ``withdraw(task_id)`` takes back one no device has started.
 
 **Model hosts are kept for their models.** A model task (``teacher_targets``,
-``generate``: any kind that needs ``hosting``) is waited on — a training step stands
+``generate``: any kind that needs ``hosting``; and ``complete``, an aux brain the self
+is waiting to hear from) is waited on — a training step stands
 still for its targets — while every other kind is bulk work that can go anywhere. So a
 device that can host models is *reserved* while
 
@@ -56,6 +57,10 @@ device. And when a model task arrives for a host whose every slot is taken by bu
 work, one bulk task there is cancelled and queued again (``preempt`` in the events;
 it is not counted as a failure) and the model task gets the slot as soon as the worker
 confirms it stopped. Model tasks are also considered before any other kind.
+
+**Aux brains.** ``aux_brains()`` lists the small models connected devices serve for
+``complete`` (each device's owner declared them; ``aux.py``): device, name, backend,
+model and health — what ``brain.remote`` offers the self as consultants.
 
 **Status.** ``status()`` is a row per enrolled device: connection, capabilities,
 limits, current tasks, throughput, link speed, failures, disagreements, revocation. The
@@ -90,6 +95,11 @@ from .limits import Limits
 from .transport import (
     DEFAULT_MAX_BODY, MAX_HEADER, Connection, ProtocolError, accept, require_psk,
 )
+
+
+def _waited_on(needs: dict) -> bool:
+    """A model task: a hosted model, or an aux brain — something a caller waits for."""
+    return bool(needs.get("hosting") or needs.get("aux"))
 
 
 class RemoteTaskError(Exception):
@@ -167,8 +177,7 @@ class _Session:
         self.preempting: Set[str] = set()
         self.closing = False
         self.hosts_models = any(
-            bool(((info or {}).get("needs") or {}).get("hosting"))
-            for info in self.kinds.values())
+            _waited_on((info or {}).get("needs") or {}) for info in self.kinds.values())
 
 
 def _percentile(values: Sequence[float], q: float) -> float:
@@ -325,7 +334,7 @@ class Coordinator:
             body=body, needs=job_needs, deterministic=spec.deterministic,
             future=concurrent.futures.Future(), created=time.monotonic(),
             verify=bool(verify and spec.deterministic),
-            model=bool(job_needs.get("hosting")),
+            model=_waited_on(job_needs),
         )
         job.future.task_id = job.id  # type: ignore[attr-defined]
         with self._lock:
@@ -448,6 +457,8 @@ class Coordinator:
                         session.available = bool(header.get("available", True))
                         session.reason = header.get("reason")
                         session.battery = header.get("battery", session.battery)
+                        if isinstance(header.get("aux"), list):
+                            session.capabilities["aux"] = header["aux"]
                     if session.available and not was:
                         self._wake.set()
                 elif kind == "result":
@@ -734,6 +745,25 @@ class Coordinator:
                 and self._placed(s, wanted)
                 and s.limits.admits(wanted, s.capabilities) is None)
 
+    def aux_brains(self) -> List[dict]:
+        """Every aux brain a connected device offers: ``device``, ``name``, ``backend``,
+        ``model`` (as its server says), ``healthy`` and ``detail``. Only names the
+        device's own limits declare, on a device that runs ``complete``."""
+        out = []
+        with self._lock:
+            for session in self.sessions.values():
+                if session.closing or "complete" not in session.kinds:
+                    continue
+                for entry in session.capabilities.get("aux") or []:
+                    if not isinstance(entry, dict) or entry.get("name") not in \
+                            session.limits.aux:
+                        continue
+                    out.append({"device": session.device.name,
+                                **{key: entry.get(key) for key in
+                                   ("name", "backend", "model", "healthy", "detail")},
+                                "available": session.available})
+        return sorted(out, key=lambda e: (e["device"], str(e["name"])))
+
     def capacity(self, kind: str, params: Optional[dict] = None,
                  needs: Optional[dict] = None) -> int:
         """Task slots that connected, available devices offer this kind right now
@@ -747,7 +777,7 @@ class Coordinator:
         wanted = {**spec.needs_of(params), **(needs or {})}
         if params.get("path") is not None:
             wanted["shared_folder"] = True
-        model = bool(wanted.get("hosting"))
+        model = _waited_on(wanted)
         now = time.monotonic()
         with self._lock:
             waiting = self._waiting_models()
@@ -1007,6 +1037,11 @@ def format_status(rows: Sequence[dict]) -> str:
         else:
             battery = f"{power.get('percent', '?')}%{'+' if power.get('charging') else ''}"
         note = row.get("reason") or row.get("last_error") or ""
+        aux = [a for a in caps.get("aux") or [] if isinstance(a, dict)]
+        if aux and row.get("connected"):
+            health = {True: "ok", False: "down", None: "?"}
+            note = "aux " + ",".join(f"{a.get('name')}({health.get(a.get('healthy'), '?')})"
+                                     for a in aux) + " " + note
         if row.get("reserved") and row.get("connected"):
             note = f"kept for models ({row['reserved']}) " + note
         if row.get("disagreements"):

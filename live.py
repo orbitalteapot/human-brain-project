@@ -9,6 +9,7 @@ resumes the conversation rather than starting a new one.
     python live.py --autonomous --library ~/documents
     python live.py --ear learned                      # its own ear only
     python live.py --voice open:Qwen/Qwen2.5-7B-Instruct --consult open:<another model>
+    python live.py --aux        # also ask the small models on the owner's phones and PCs
 
 Replaces embody.py. There is no body to drive and no voice to drive it with; what is
 left is a mind that watches, listens, and writes back.
@@ -59,7 +60,14 @@ def main() -> None:
                         help="what it learns by asking, for the next training run to read")
     parser.add_argument("--voice", default="", help="open:<model> that words its replies")
     parser.add_argument("--consult", action="append", default=[],
-                        help="open:<model> it may ask; repeatable")
+                        help="open:<model>, remote:<device|auto>:<model> or "
+                             "remote:<device>:aux:<NAME> it may ask; repeatable")
+    parser.add_argument("--aux", action="store_true",
+                        help="also offer every aux brain (a small model on an enrolled "
+                             "phone or PC, docs/distributed.md) whose device is "
+                             "connected, as a consultant named <device>/<NAME>")
+    parser.add_argument("--aux-wait", type=float, default=10.0, metavar="SECONDS",
+                        help="how long --aux waits for enrolled devices to connect")
     parser.add_argument("--deliberation", type=int, default=3,
                         help="actions it may take before answering")
     parser.add_argument("--learn-every", type=int, default=4,
@@ -108,8 +116,13 @@ def main() -> None:
         model, cfg, device, state=state, episodic=episodic,
         ear_backend=args.ear, state_path=args.state,
     )
+    consult = list(args.consult)
+    if args.aux:
+        from brain.remote import with_aux
+
+        consult = with_aux(consult, True, args.aux_wait)
     mind = build_mind(session, checkpoint=args.checkpoint, voice=args.voice,
-                      consult=args.consult, workspace=args.workspace,
+                      consult=consult, workspace=args.workspace,
                       journal=args.journal, deliberation=args.deliberation, device=choice)
 
     if args.autonomous:

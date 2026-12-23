@@ -6,9 +6,10 @@ and prints a join code; the owner starts a worker on that device with the code. 
 worker finds the coordinator by its authenticated UDP beacon (or ``--coordinator
 host:port``), connects *out* over TLS with a pre-shared key, says what it has and what
 its owner allows, and then runs registered task kinds only — ``transcode``,
-``vocab_count``, and, where its owner named a model to host, ``teacher_targets`` and
-``generate`` — with validated parameters, no shell, and no path outside its shared
-folder. Nothing scans the network or installs itself anywhere, and nothing under
+``vocab_count``, where its owner named a model to host, ``teacher_targets`` and
+``generate``, and where its owner declared an aux brain (a small model served on the
+device by llama.cpp or Ollama), ``complete`` — with validated parameters, no shell,
+and no path outside its shared folder. Nothing scans the network or installs itself anywhere, and nothing under
 ``brain/agency/`` imports this package (a test enforces it).
 
 Modules:
@@ -21,6 +22,8 @@ Modules:
                   which models it may host
 ``tasks``         the registry of task kinds and their handlers
 ``models``        hosting a language model: the cache, the arithmetic, the wire format
+``aux``           aux brains: relaying text to llama.cpp or Ollama on the device's
+                  loopback address, bounded
 ``worker``        the process that runs on each device
 ``coordinator``   leases, retries, stragglers, cross-checks, status, and keeping a
                   model's host for its model

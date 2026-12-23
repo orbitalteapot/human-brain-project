@@ -29,13 +29,18 @@ Kinds:
                  shipped student ids (the brain's teacher, run on another machine).
 ``generate``     text from a hosted language model, for a prompt shipped as ids
                  (a voice or consultant for ``Instruments``).
+``complete``     text from an aux brain — a small model the worker's owner runs on the
+                 device under llama.cpp or Ollama and declared with ``--aux NAME=...``
+                 (``aux.py``). Text in, text out; the task names the aux brain, never a
+                 URL, and the server is on this device's loopback address only.
 
 The last two run only where the owner listed the model by name (``--models``) and the
 device can host one (torch and the brain package are installed); a GPU is used only if
 the owner also allowed GPU work. The model is loaded once and kept (``models.py``).
 What a kind needs is declared statically (``needs``) and, for these two, also derived
 from the parameters (``needs_for``: which model, whether a GPU was demanded), and the
-worker derives it itself rather than trusting the coordinator's copy.
+worker derives it itself rather than trusting the coordinator's copy. ``complete`` runs
+only where the owner declared the aux brain it names (``needs_for``: which one).
 """
 
 from __future__ import annotations
@@ -71,6 +76,9 @@ CORES: contextvars.ContextVar[int] = contextvars.ContextVar(
 #: a model is loaded once per worker and kept between tasks.
 MODELS: contextvars.ContextVar[Optional[Any]] = contextvars.ContextVar(
     "brain_distributed_models", default=None)
+#: The worker's declared aux brains (``aux.AuxBrains``), set for the thread running a task.
+AUX: contextvars.ContextVar[Optional[Any]] = contextvars.ContextVar(
+    "brain_distributed_aux", default=None)
 
 
 class TaskError(Exception):
@@ -209,6 +217,17 @@ class Params:
         for item in value:
             if not isinstance(item, int) or isinstance(item, bool) or not low <= item <= high:
                 raise Invalid(f"{name} must hold integers from {low} to {high}")
+        return list(value)
+
+    def texts(self, name: str, max_items: int, max_length: int) -> List[str]:
+        value = self._take(name)
+        if value is None:
+            return []
+        if not isinstance(value, list) or len(value) > max_items or not all(
+                isinstance(item, str) and item and len(item) <= max_length
+                and "\x00" not in item for item in value):
+            raise Invalid(f"{name} must be a list of at most {max_items} non-empty strings "
+                          f"of at most {max_length} characters")
         return list(value)
 
     def flag(self, name: str, default: bool = False) -> bool:
@@ -659,3 +678,51 @@ def generate(params: dict, body: bytes, workdir: Path, limits: Limits
     return models.serve_generate(hosted, body, rows, length, fingerprint,
                                  max_new_tokens=max_new_tokens, greedy=greedy,
                                  temperature=temperature, top_p=top_p)
+
+
+# --------------------------------------------------------------- aux brains
+# A small model the device's owner runs there (llama.cpp, Ollama) and declared by name
+# (``--aux NAME=...``). The relay, its loopback check and its bounds are in ``aux.py``.
+_AUX_NAME = r"[A-Za-z0-9][A-Za-z0-9._-]{0,31}"
+
+
+def _aux_needs(params: dict) -> Dict[str, Any]:
+    name = params.get("aux")
+    return {"aux": name} if isinstance(name, str) and name else {}
+
+
+@register("complete", needs={"aux": True}, needs_for=_aux_needs)
+def complete(params: dict, body: bytes, workdir: Path, limits: Limits
+             ) -> Tuple[dict, bytes]:
+    """A prompt as UTF-8 in the body, the aux brain's continuation as UTF-8 out."""
+    from . import aux
+
+    p = Params(params)
+    name = p.text("aux", 32, pattern=_AUX_NAME)
+    max_new_tokens = p.integer("max_new_tokens", 1, 4096, 128)
+    temperature = p.number("temperature", 0.0, 2.0, 0.4)
+    top_p = p.number("top_p", 0.0, 1.0, 0.9)
+    stop = p.texts("stop", aux.MAX_STOPS, 64)
+    p.done()
+    if name is None:
+        raise Invalid("aux (the name of an aux brain this worker's owner declared) is "
+                      "required")
+    if name not in limits.aux:
+        raise Invalid(f"no aux brain named {name!r} on this worker")
+    brains = AUX.get()
+    if brains is None or name not in brains:
+        raise Invalid(f"no aux brain named {name!r} on this worker")
+    if not body:
+        raise Invalid("complete needs a prompt as its body")
+    brain = brains.get(name)
+    if len(body) > brain.max_prompt_bytes:
+        raise Invalid(f"prompt of {len(body):,} bytes exceeds this aux brain's "
+                      f"{brain.max_prompt_bytes:,}")
+    try:
+        prompt = body.decode("utf-8")
+    except UnicodeDecodeError:
+        raise Invalid("the prompt is not UTF-8") from None
+    text, meta = brain.complete(prompt, max_new_tokens=max_new_tokens,
+                                temperature=temperature, top_p=top_p, stop=stop,
+                                threads=limits.threads(CORES.get()), cancel=CANCEL.get())
+    return meta, text.encode("utf-8")

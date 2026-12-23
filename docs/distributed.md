@@ -33,10 +33,20 @@ transcoding.
 | DGX Spark | trains the brain; coordinates | — |
 | 32 GB GPU PC | **hosts the teacher** (Qwen3.5-9B bf16, ~20 GB). Top-64 targets are 15.7 MB per text step (0.13 s on 1 GbE). Run alongside training, text steps go ~42 s → ~24 s (1.77×) and ~20 GB is freed on the Spark. Also voice and consult models, and transcription | hold a full-size brain replica: training state alone is ~29 GB before activations |
 | 16 GB GPU PC | transcription, a small consult model, evaluation | the same |
-| CPU-only PC | transcoding and decoding, vocabulary counting, indexing | GPU work |
-| Android phone (Termux) | light CPU tasks, while charging only (vocabulary counting, short transcodes) | sustained work: it throttles and drains |
+| CPU-only PC | transcoding and decoding, vocabulary counting, indexing; **an aux brain**: a 1–8B model in Q4 under Ollama or llama.cpp (~1–5 GB RAM; a few to ~15 tokens/s on 4–8 cores) | GPU work |
+| Android phone (Termux) | light CPU tasks, while charging only (vocabulary counting, short transcodes); **an aux brain**: a 0.5–3B model in Q4 under llama.cpp (~0.4–2 GB RAM; a few to ~10 tokens/s), charging-only by default | sustained work: it throttles and drains; PyTorch, so no `teacher_targets` / `generate` |
 | iPhone | nothing: iOS does not allow a background Python worker | — |
 | Router | the network itself | compute: weak CPU, little RAM, usually no Python |
+
+**Phones and CPU-only PCs as aux brains.** A phone cannot run the brain's model code,
+but it can run a small quantized model: llama.cpp builds under Termux, and a 0.5–3B
+model in Q4 fits in 0.4–2 GB. Ollama does the same on a PC without a GPU. Such a
+model is far weaker than the 9B teacher and hallucinates more — confidently, about
+facts it does not have. Nothing here grades it by size: the self consults it like any
+other consultant and keeps, per aux brain and per domain, the mean change its answers
+made to its own confidence (`Advisors`), so one that does not help stops being asked.
+On a phone the worker is charging-only by default, so an aux brain there answers while
+the phone is plugged in and is quietly silent otherwise. Section *Aux brains* below.
 
 **Transcoding is limited by storage, not by cores.** Decoding the archive is 51 days on
 the Spark's 20 cores, or 19.6 days with 32 more cores. But moving the archive once takes
@@ -93,7 +103,10 @@ capability), ffmpeg present, free disk, platform and architecture, Python versio
 battery and charging state (Android), and link bandwidth measured by the coordinator.
 
 **Limits (set by the worker's owner):** maximum CPU fraction, GPU allowed, active hours,
-charging-only, maximum disk, a shared folder, and model hosting allowed.
+charging-only, maximum disk, a shared folder, model hosting allowed, and the aux brains
+declared (`--aux`; their names are the allow-list for `complete`). Capabilities then
+also list each aux brain: name, backend, the model its server says it serves, and
+whether it answered (checked at `hello`, and updated by each request in heartbeats).
 
 ## Tasks
 
@@ -118,17 +131,23 @@ to escape it.
 - **`generate`**: a voice or consult model, for `Instruments`. Prompt ids in (same
   `tokenizer` check), `{"texts": [...]}` out; `max_new_tokens`, `greedy`,
   `temperature`, `top_p` range-checked.
+- **`complete`**: an aux brain's continuation of a text prompt. Params: `aux` (the
+  name its owner declared), `max_new_tokens`, `temperature`, `top_p`, `stop` (up to 4
+  strings); body: the prompt as UTF-8; result: the text as UTF-8, with the backend, the
+  model and whether `max_new_tokens` was cut in `meta`. No tokenizer at either end.
+  Runs only for an aux brain its owner declared on that worker (*Aux brains*, below).
 
-Both run only where the worker's owner named the model (`--models`, exact string), on a
-device that can host one (torch and the brain package importable — a phone running the
-folder alone never offers them), and on the GPU only if the owner also gave `--gpu`
-(`device: gpu` is declined otherwise; `auto` falls back to the CPU). The worker derives
-these needs from the parameters itself (`TaskKind.needs_for`) rather than trusting the
-coordinator's copy. The model is built through the same `brain.teacher.build_named_core`
-a local teacher uses and kept in a per-worker cache (name, quantization, placement;
-the last two) for the life of the worker process — across reconnects, because loading
-a 9B model costs minutes. `scratch:<preset>:<seed>[:<tokenizer.json>]` names a seeded
-scratch core, which is how the tests run a teacher with no download.
+`teacher_targets` and `generate` run only where the worker's owner named the model
+(`--models`, exact string), on a device that can host one (torch and the brain package
+importable — a phone running the folder alone never offers them), and on the GPU only if
+the owner also gave `--gpu` (`device: gpu` is declined otherwise; `auto` falls back to
+the CPU). The worker derives these needs from the parameters itself
+(`TaskKind.needs_for`) rather than trusting the coordinator's copy. The model is built
+through the same `brain.teacher.build_named_core` a local teacher uses and kept in a
+per-worker cache (name, quantization, placement; the last two) for the life of the
+worker process — across reconnects, because loading a 9B model costs minutes.
+`scratch:<preset>:<seed>[:<tokenizer.json>]` names a seeded scratch core, which is how
+the tests run a teacher with no download.
 
 ## Scheduling
 
@@ -141,7 +160,7 @@ scratch core, which is how the tests run a teacher with no download.
 - `status` shows each device, its capabilities, its current task, its throughput, and
   its failures.
 - **A device hosting a model is kept for it.** A model task (`teacher_targets`,
-  `generate`) is waited on — a training step stands still for its targets, up to 120 s —
+  `generate`, and `complete` — the self waits for an aux brain's answer) is waited on — a training step stands still for its targets, up to 120 s —
   while `transcode` and `vocab_count` are bulk work that can go anywhere. A device that
   can host models is *reserved* while it is running a model task, while a model task it
   could run is waiting, and for `model_reserve` seconds (default 300) after it was last
@@ -219,6 +238,65 @@ the agency loads neither (a test checks); and the object the self holds can gene
 text with the owner's model on the owner's device and nothing else — no `submit`, no
 device choice, no enrollment. Code the being writes never runs in that process at all.
 
+### Aux brains
+
+On the phone or PC, as its owner, with llama.cpp or Ollama already serving a small
+model on that device:
+
+    # Termux on a phone: llama.cpp's server on loopback, then the worker
+    llama-server -m qwen2.5-1.5b-instruct-q4_k_m.gguf --host 127.0.0.1 --port 8080 -t 4 &
+    python -m distributed worker --join CODE --aux qwen=llamacpp:http://127.0.0.1:8080
+    # a CPU-only PC with Ollama (default address http://127.0.0.1:11434)
+    python -m brain.distributed worker --join CODE --aux small=ollama:qwen2.5:1.5b
+
+`--aux NAME=llamacpp:http://127.0.0.1:PORT` or `--aux NAME=ollama:MODEL[@URL]`,
+repeatable (at most 8). The worker relays `complete` tasks to that server with the
+standard library's `urllib` — nothing else is installed on the phone.
+
+- **Loopback only.** The URL must be plain `http://` to `127.0.0.1`, `::1` or
+  `localhost`, with no path, user or query; the host is resolved when the worker starts,
+  every address it resolves to must be loopback, and requests go to that address. A
+  URL that is anything else stops the worker from starting (exit status 2). Requests
+  ignore `http_proxy` and refuse redirects. A worker can never become a relay to
+  another machine or to the internet.
+- **The name is the allow-list.** A `complete` task names an aux brain, never a URL:
+  the coordinator cannot point a worker anywhere its owner did not. A name the owner did
+  not declare is declined by the worker (and never scheduled there). The registry's
+  rule against kinds named for code execution stands.
+- **Bounded.** `--aux-timeout` (default 120 s) per answer, at most 32 KiB of prompt,
+  `--aux-max-tokens` (default 512; a larger request is cut to it and says so), and at
+  most 1 MiB of server response (a larger one is refused, not truncated). A server
+  that is down, slow, or answers nonsense fails the task at once and for good — no
+  other device has that aux brain — and the self hears an empty answer.
+- **The owner's limits hold** as for every kind: charging-only (the default on
+  Android), active hours, and the CPU share — sent to Ollama as `num_thread`; for
+  llama.cpp the thread count is the `-t` the owner starts `llama-server` with. A device
+  that consults an aux brain is kept for it like a model host (*Scheduling*).
+- **The shapes** are llama.cpp's `POST /completion` `{"prompt", "n_predict",
+  "temperature", "top_p", "stop"}` → `{"content"}`, `GET /health`, `GET /props`
+  (`model_path`), and Ollama's `POST /api/generate` `{"model", "prompt", "stream":
+  false, "options": {"num_predict", "temperature", "top_p", "stop", "num_thread"}}` →
+  `{"response"}`, `GET /api/tags`. They follow the servers' documentation and are
+  tested against fakes on 127.0.0.1, not against the real servers. llama.cpp's
+  `/completion` takes the prompt raw (no chat template); Ollama applies the model's
+  template.
+
+**For the self.** `remote:<device>:aux:<NAME>` names one aux brain (`--consult` or
+`--voice` in `talk.py`, `chat.py`, `live.py`; there is no `auto`, since an aux brain
+belongs to its device). `--aux` offers every aux brain on a connected device: the
+entry point starts the coordinator, waits up to `--aux-wait` seconds (default 10) for
+the enrolled devices to connect, and adds each aux brain they advertise as a
+consultant. Each is known to the self as `<device>/<NAME>` — however it was named on
+the command line — so `Advisors` keeps one standing per brain, `Decision.instrument`
+records which was asked, and `/advisors` shows what each one's answers did. What the
+self holds is a `RemoteAuxBrain` (`brain/remote.py`): `complete(prompt,
+max_new_tokens=, temperature=, top_p=)`, text in and text out, on that one aux brain of
+that one device — no other work, no tokenizer, no choice of device. While its device is
+away (switched off, out of its hours, unplugged where it works only while charging)
+it answers `""` at once, or within `grace` (2 s) of the device vanishing mid-answer,
+and says so once; the self learns that asking it did not help. When the device is back
+it answers again, and that is said once.
+
 ### Corpus scripts
 
 Both start a coordinator in the script's own process, from `~/.brain/devices.json` on
@@ -275,6 +353,11 @@ Transcoding is not a pipeline stage: the owner runs `transcode_life.py` on the
 originals first, and the pipeline reads `corpora/video` (said in `--help` and `--plan`).
 
 ### Not yet verified on the real machines
+
+Aux brains: the llama.cpp and Ollama request and response shapes were written from
+their documentation and tested only against fakes; not run against a real
+`llama-server` or Ollama, not on a phone under Termux, and the model sizes and speeds in
+the device table are typical figures, not measured here.
 
 Everything above runs in the tests on 127.0.0.1 with scratch cores. Not measured: the
 9B teacher's forward time on the 32 GB card (the 1.77x assumes it is under the Spark's
