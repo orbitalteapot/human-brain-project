@@ -22,6 +22,23 @@ yet.)*
 
 ---
 
+![How the brain works](docs/how-it-works.png)
+
+## Watching it live
+
+`python live.py` (or the web server any interface starts) serves **`/mind`**: the
+regions lit by their measured activity, the self's affect and confidence over recent
+moments, what the policy weighed and chose, what each advisor's answers did to its
+confidence, its goal, the conversation, its memories marked *told* or *seen*, your
+enrolled devices, and the tools it wrote waiting for you to approve. Every value on it
+is a measurement; a region that does not run in conversation is drawn hollow, not as
+zero. "Show the numbers" gives the same values as a table.
+
+![The live view](docs/mind-live.png)
+
+*(A small untrained brain, so its own words are still noise — the page shows that
+rather than hiding it.)*
+
 ## What it is
 
 ```mermaid
