@@ -30,13 +30,32 @@ def resolve_device(choice: str = "auto") -> torch.device:
     return torch.device(choice)
 
 
-def load_config(checkpoint: Optional[Path], overrides, preset: Optional[str] = None) -> Config:
+def _override_keys(overrides) -> set:
+    return {str(o).split("=", 1)[0].strip() for o in (overrides or [])}
+
+
+def load_config(
+    checkpoint: Optional[Path],
+    overrides,
+    preset: Optional[str] = None,
+    teacher: Optional[str] = None,
+    vocabulary: Optional[Path] = None,
+) -> Config:
     """Rebuild the architecture a checkpoint was trained with, then apply preset and --set.
 
     A stored sidecar always wins over a preset: resizing a model mid-run would make every
-    saved tensor the wrong shape. Explicit --set wins over both.
+    saved tensor the wrong shape. Explicit --set wins over both — except the tokenizer,
+    which is fixed for the brain's life (see below).
+
+    ``teacher`` (``auto`` | ``none`` | a model name) applies to a NEW run only: ``auto``
+    takes the per-machine recommendation in ``brain/teachers.py`` when a preset names the
+    machine, and sets the brain's tokenizer to the teacher's — the trimmed ``vocabulary``
+    if that file exists, the full one otherwise. Explicit ``--set teacher=`` or
+    ``--set tokenizer=`` win over it. ``None`` (the conversation entry points) leaves
+    the teacher alone.
     """
     stored = read_config_sidecar(checkpoint) if checkpoint and checkpoint.exists() else None
+    keys = _override_keys(overrides)
     if stored is not None:
         print(f"Resuming architecture from {checkpoint}.config.json")
         if preset:
@@ -47,17 +66,61 @@ def load_config(checkpoint: Optional[Path], overrides, preset: Optional[str] = N
             # The one shape change that is carried forward rather than refused — see
             # brain/checkpoint.py:migrate_action_space.
             stored = replace(stored, action_dim=len(ACTIONS))
-        return apply_overrides(stored, overrides)
+        cfg = apply_overrides(stored, overrides)
+        if cfg.tokenizer != stored.tokenizer:
+            # The language heads are vocab x model_dim. A different vocabulary makes them
+            # a different shape, load_compatible skips them with one line in the log, and
+            # the brain silently loses its entire lexicon. Refused, loudly.
+            raise SystemExit(
+                f"This brain's vocabulary is {stored.tokenizer!r} and is fixed for its "
+                f"life; --set tokenizer={cfg.tokenizer!r} would discard everything its "
+                f"language path has learned. Start a new run for a new vocabulary."
+            )
+        if teacher and teacher.lower() not in {"auto"} and "teacher" not in keys:
+            from .teachers import choose_teacher
+
+            choice = choose_teacher(preset, teacher)
+            cfg = replace(cfg, teacher=choice.name if choice else "",
+                          teacher_quantize=choice.quantize if choice else cfg.teacher_quantize)
+            if choice is not None and f"hf:{choice.name}" != cfg.tokenizer \
+                    and not cfg.tokenizer.startswith("sub:"):
+                print(f"!! {choice.name} must share this brain's vocabulary "
+                      f"({cfg.tokenizer}); if it does not, distillation stays off.")
+        return cfg
 
     cfg = Config()
     if preset:
         cfg = apply_preset(cfg, preset)
         print(f"Preset {preset}: {PRESETS[preset]['note']}")
-    return apply_overrides(cfg, overrides)
+    cfg = apply_overrides(cfg, overrides)
+
+    if teacher is not None and "teacher" not in keys:
+        from .teachers import choose_teacher, describe
+
+        if teacher.strip().lower() == "auto" and not preset:
+            choice = None
+            print("Teacher: none (name a preset, or --teacher <model>, to learn language "
+                  "from a teacher from day one)")
+        else:
+            choice = choose_teacher(preset, teacher)
+            print(f"Teacher: {describe(choice)}")
+        if choice is not None:
+            trimmed = str(vocabulary) if vocabulary and Path(vocabulary).exists() else None
+            cfg = replace(cfg, teacher=choice.name, teacher_quantize=choice.quantize)
+            if "tokenizer" not in keys:
+                cfg = replace(cfg, tokenizer=choice.tokenizer(trimmed))
+                print(f"  vocabulary for life: {cfg.tokenizer}"
+                      + ("" if trimmed else "  (run scripts/build_vocabulary.py first to "
+                         "cut it to your corpus)"))
+    return cfg
 
 
 def common_arguments(parser: argparse.ArgumentParser, checkpoint: str) -> argparse.ArgumentParser:
     parser.add_argument("--checkpoint", type=Path, default=Path(checkpoint))
+    parser.add_argument("--teacher", default="auto",
+                        help="auto (per preset) | none | a model name; new runs only")
+    parser.add_argument("--vocabulary", type=Path, default=Path("checkpoints/vocabulary.json"),
+                        help="trimmed teacher vocabulary from scripts/build_vocabulary.py")
     parser.add_argument("--batch-size", type=int, default=4)
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--max-steps", type=int, default=0, help="0 runs until stopped")

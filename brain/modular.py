@@ -40,7 +40,8 @@ def run_module(
     force_gates: Optional[Dict[str, float]] = None,
 ) -> None:
     """Train one module to its gate, then save a checkpoint the lifecycle can merge."""
-    cfg = load_config(args.checkpoint, args.set, getattr(args, 'preset', None))
+    cfg = load_config(args.checkpoint, args.set, getattr(args, 'preset', None),
+                      teacher=args.teacher, vocabulary=args.vocabulary)
     device = resolve_device(args.device)
 
     curriculum = Curriculum(cfg)

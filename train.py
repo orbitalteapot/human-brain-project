@@ -77,7 +77,8 @@ def main() -> None:
     common_arguments(parser, "checkpoints/brain.pt")
     args = parser.parse_args()
 
-    cfg = load_config(args.checkpoint, args.set, getattr(args, 'preset', None))
+    cfg = load_config(args.checkpoint, args.set, getattr(args, 'preset', None),
+                      teacher=args.teacher, vocabulary=args.vocabulary)
     device = resolve_device(args.device)
 
     curriculum = Curriculum(cfg)

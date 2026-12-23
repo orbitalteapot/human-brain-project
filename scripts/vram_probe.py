@@ -402,7 +402,7 @@ def require_teacher(teacher: LanguageTeacher, cfg: Config, vocab: int) -> None:
             f"so the run you asked for cannot be measured.\nFix the load, or probe a run "
             f"without a teacher by adding --set teacher="
         )
-    if not teacher.agrees_with(vocab):
+    if not teacher.agrees_with(tokenizer_for(cfg)):
         raise SystemExit(
             f"\nThe teacher's vocabulary is {teacher.vocab_size()} tokens and the brain's "
             f"is {vocab}; the trainer would turn distillation off.\n"

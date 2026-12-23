@@ -267,6 +267,23 @@ def teacher_tokenizer_problem(teacher: str, tokenizer: str) -> Optional[str]:
     tokenizer = (tokenizer or "byte").strip()
     if tokenizer == f"hf:{teacher}":
         return None
+    if tokenizer.startswith("sub:"):
+        # A vocabulary cut from the teacher's (scripts/build_vocabulary.py) shares its
+        # token space by a recorded map. It must have been cut from *this* teacher.
+        import json
+        from pathlib import Path
+
+        path = tokenizer[4:]
+        try:
+            recorded = json.loads(Path(path).read_text()).get("teacher", "")
+        except (OSError, ValueError) as error:
+            return f"the vocabulary {path} cannot be read ({error})"
+        if recorded == f"hf:{teacher}":
+            return None
+        return (
+            f"the vocabulary {path} was cut from {recorded!r}, not hf:{teacher}; "
+            f"rebuild it from the teacher with scripts/build_vocabulary.py"
+        )
     return (
         f"tokenizer is {tokenizer!r} but the teacher is {teacher!r}; only hf:{teacher} "
         f"guarantees the shared vocabulary distillation needs, and without one the "

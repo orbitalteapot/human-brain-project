@@ -56,7 +56,8 @@ PYTHON = sys.executable
 STAGES = [
     ("preflight", 0.0, "Check the GPU, disk, and corpora before committing"),
     ("corpora", 0.0, "Fetch Gutenberg and LibriSpeech; check your footage is there"),
-    ("probe", 0.0, "Measure the largest brain that fits"),
+    ("vocabulary", 0.0, "Cut the teacher's vocabulary to the tokens the corpus uses"),
+    ("probe", 0.0, "Measure the largest brain that fits — the run that will actually train"),
     ("reading", 0.26, "Reading and writing — the critical path"),
     ("vision", 0.21, "Seeing and object separation — the critical path"),
     ("merge", 0.0, "Assemble the trained organs into one brain"),
@@ -297,14 +298,40 @@ class Pipeline:
         self.state = PipelineState.load(self.state_path)
         self.budget = {name: share * args.days * 24 for name, share, _ in STAGES}
 
-    # ------------------------------------------------------------------ stages
-    def _common(self, budget: float) -> List[str]:
-        overrides = sum((["--set", o] for o in (self.args.set or [])), [])
-        if self.args.preset:
-            overrides = ["--preset", self.args.preset] + overrides
+        # Chosen once, for every stage: the teacher's tokenizer becomes the brain's
+        # vocabulary for life, so the organs trained separately and the brain they are
+        # merged into must all be built in the same token space.
+        from brain.teachers import choose_teacher
+
+        flag = getattr(args, "teacher", "auto") or "auto"
+        self.teacher = None if (flag == "auto" and not args.preset) else choose_teacher(args.preset, flag)
+        vocabulary = getattr(args, "vocabulary", None)
+        if vocabulary is None:
+            self.vocabulary = self.checkpoints / "vocabulary.json"
+        elif str(vocabulary).strip().lower() == "none":
+            self.vocabulary = None                      # the full vocabulary, chosen deliberately
+        else:
+            self.vocabulary = Path(vocabulary)
+
+    def teacher_overrides(self) -> List[str]:
+        """``--set`` lines that pin the teacher and vocabulary for every stage."""
+        if self.teacher is None:
+            return ["--set", "teacher="]
+        trimmed = str(self.vocabulary) if self.vocabulary and self.vocabulary.exists() else None
+        return ["--set", f"teacher={self.teacher.name}",
+                "--set", f"teacher_quantize={self.teacher.quantize}",
+                "--set", f"tokenizer={self.teacher.tokenizer(trimmed)}"]
+
+    def user_overrides(self) -> List[str]:
+        overrides = ["--preset", self.args.preset] if self.args.preset else []
+        overrides += sum((["--set", o] for o in (self.args.set or [])), [])
         if self.args.gpu_decode:
             overrides += ["--set", "gpu_decode=true"]
-        return overrides + [
+        return overrides + self.teacher_overrides()
+
+    # ------------------------------------------------------------------ stages
+    def _common(self, budget: float) -> List[str]:
+        return self.user_overrides() + [
             "--workers", str(self.args.workers),
             "--batch-size", str(self.args.batch_size),
             "--device", self.args.device,
@@ -326,6 +353,8 @@ class Pipeline:
                    "--device", self.args.device, "--days", str(self.args.days)]
         if self.args.preset:
             command += ["--preset", self.args.preset]
+        command += sum((["--set", o] for o in (self.args.set or [])), [])
+        command += self.teacher_overrides()
         if self.args.gpu_decode:
             command += ["--gpu-decode"]
         if self.args.modern_text:
@@ -406,6 +435,42 @@ class Pipeline:
             print(f"  {job.corpus} could not be fetched (exit {code}) — continuing without it")
         return 0
 
+    def vocabulary_command(self) -> Optional[List[object]]:
+        """The command that cuts the teacher's vocabulary, or None if nothing to cut."""
+        if self.teacher is None or self.vocabulary is None:
+            return None
+        roots = [r for r in (self.corpora / "text", self.corpora / "video") if r.exists()]
+        if not roots:
+            return None
+        return [PYTHON, "scripts/build_vocabulary.py", *roots,
+                "--teacher", f"hf:{self.teacher.name}", "--out", self.vocabulary]
+
+    def stage_vocabulary(self, budget: float) -> int:
+        """Cut the teacher's vocabulary to what this corpus uses — before anything trains.
+
+        The vocabulary is fixed for the brain's life, so this runs before the probe and
+        every training stage, and a failure stops the pipeline rather than letting the
+        run start in the full 248k-token vocabulary it could never leave. Pass
+        ``--vocabulary none`` to choose the full vocabulary deliberately.
+        """
+        if self.vocabulary is not None and self.vocabulary.exists():
+            print(f"  {self.vocabulary} exists — keeping it (the vocabulary is for life)")
+            return 0
+        command = self.vocabulary_command()
+        if command is None:
+            print("  no teacher, or no corpus to count — nothing to cut")
+            return 0
+        code = run(command, self.logs / "vocabulary.log")
+        if code != 0:
+            print(f"  could not build the vocabulary (see {self.logs / 'vocabulary.log'}).\n"
+                  f"  Fix it, or pass --vocabulary none to use the teacher's full vocabulary.")
+        return code
+
+    def probe_command(self) -> List[object]:
+        """The probe measures the run that will train: same preset, overrides, teacher."""
+        return [PYTHON, "scripts/vram_probe.py", "--write",
+                "--out", self.checkpoints / "brain.pt.config.json", *self.user_overrides()]
+
     def stage_probe(self, budget: float) -> int:
         """Advisory, not required.
 
@@ -413,11 +478,7 @@ class Pipeline:
         measure — no GPU yet, a driver mismatch — is not a reason to refuse to start a
         two-week run; the shipped defaults are workable and the user can re-probe later.
         """
-        code = run(
-            [PYTHON, "scripts/vram_probe.py", "--write",
-             "--out", self.checkpoints / "brain.pt.config.json"],
-            self.logs / "probe.log",
-        )
+        code = run(self.probe_command(), self.logs / "probe.log")
         if code != 0:
             print(
                 "  probe did not complete — continuing with the configured defaults.\n"
@@ -594,6 +655,11 @@ class Pipeline:
             print(f"{name:<12} {hours:>8.1f}h  {description}{gate}")
         print("-" * 68)
         print(f"{'total':<12} {sum(self.budget.values()):>8.1f}h")
+        from brain.teachers import describe
+
+        print(f"\nteacher     {describe(self.teacher)}")
+        if self.teacher is not None:
+            print(f"vocabulary  {self.vocabulary or 'the teacher’s full vocabulary'} — fixed for life")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -630,6 +696,11 @@ def build_parser() -> argparse.ArgumentParser:
                         help="how many FineWeb-Edu shards, ~2.2 GiB each (default 2)")
     parser.add_argument("--allow-no-video", action="store_true",
                         help="start without footage: reading only, no vision or grounding")
+    parser.add_argument("--teacher", default="auto",
+                        help="auto (per preset) | none | a model name — chosen once, for life")
+    parser.add_argument("--vocabulary", default=None,
+                        help="trimmed vocabulary path (default checkpoints/vocabulary.json); "
+                             "'none' keeps the teacher's full vocabulary")
     parser.add_argument("--set", action="append", metavar="field=value",
                         help="override any Config field, passed to every trainer")
     parser.add_argument("--status", action="store_true", help="report progress and exit")
