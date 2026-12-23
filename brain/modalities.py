@@ -163,6 +163,7 @@ def change_modalities(payload: dict, cfg, model_keys: Iterable[str],
     out = dict(payload)
     model = payload.get("model", {}) or {}
     out["model"] = {k: v for k, v in model.items() if k in keys}
+    remapped = remap_stream_rows(out["model"], was, now)
     dropped = sorted(set(model) - keys)
     target = payload.get("target")
     if isinstance(target, dict):
@@ -187,12 +188,55 @@ def change_modalities(payload: dict, cfg, model_keys: Iterable[str],
             f"It LOSES {text(lost)}: its weights are dropped "
             f"({', '.join(sorted(_regions_of(dropped)))}; {len(dropped)} tensors), "
             f"and so are their EMA copy and optimizer moments.")
+    if remapped:
+        lines.append("Its sense that something is off keeps what it learned for the streams "
+                     "it still has; a stream it gained starts with no say, and one it lost "
+                     "is forgotten (that layer's optimizer statistics restart).")
     lines.append("Everything else — the workspace, memory, the self, choosing, "
                  "prediction, drives, reading and writing — is kept exactly as it was, "
                  "with its optimizer moments.")
     log(" ".join(lines))
     out["modalities_changed"] = (was, now)
     return out
+
+
+#: Tensors with one row per stream entering the workspace (after a leading "nothing"
+#: row): the introspective head's output layer.
+STREAM_ROWS = ("self_system.introspection.head.2.weight", "self_system.introspection.head.2.bias")
+
+
+def remap_stream_rows(state: dict, was: Sequence[str], now: Sequence[str]) -> List[str]:
+    """Carry per-stream rows across a change of senses, by stream name.
+
+    The introspective head answers "nothing is off" or "this stream is". A brain that
+    gains a sense gets a row for its stream with zero weight — no say until it learns —
+    and a bias at the mean of the other streams', so nothing it reported before shifts;
+    a brain that loses one drops that row. Every other row is kept exactly.
+    """
+    from types import SimpleNamespace
+
+    import torch
+
+    from .eval.perturbation import streams_of
+
+    old = ["nothing", *streams_of(SimpleNamespace(modalities=tuple(was)))]
+    new = ["nothing", *streams_of(SimpleNamespace(modalities=tuple(now)))]
+    if old == new:
+        return []
+    changed = []
+    for key in STREAM_ROWS:
+        tensor = state.get(key)
+        if tensor is None or tensor.shape[0] != len(old):
+            continue
+        rows = torch.zeros((len(new),) + tuple(tensor.shape[1:]), dtype=tensor.dtype)
+        for index, name in enumerate(new):
+            if name in old:
+                rows[index] = tensor[old.index(name)]
+            elif key.endswith("bias") and len(old) > 1:
+                rows[index] = tensor[1:].float().mean().to(tensor.dtype)
+        state[key] = rows
+        changed.append(key)
+    return changed
 
 
 # ------------------------------------------------------------------ inquiry

@@ -535,15 +535,40 @@ control. None of them can say whether anything is experienced, and none claims t
 
 | Test | Passes when | Control |
 |---|---|---|
-| **Injection** | Something planted in one stream (noise, amplification, a real percept from another moment) is detected from its self-state alone, **on kinds of injection and moments the reader never saw**, and the stream is named | The same moment lived twice from an identical snapshot; shuffled-label readers |
+| **Injection** | Something planted in one stream (noise, amplification, a real percept from another moment) is detected from its self-state alone, **on kinds of injection and moments the reader never saw**, and the stream is named. A brain trained to notice some kinds is judged only on the kinds it never met; on the others it is a trained detector, reported as one | The same moment lived twice from an identical snapshot; shuffled-label readers; trained and never-met kinds reported apart |
 | **Privileged self-knowledge** | Its self-state predicts its next choice better than everything a watcher sees: recent words, last action, position in the turn, elapsed time | Shuffled self-states; at least 100 decisions |
 | **Self-recognition** | Its own drafts are more predictable to it than other people's words (necessary, never sufficient) | Shuffled labels |
 | **Attribution** | Cued by a question, memory returns who told it | Base rate of the commonest source |
 
 Baseline on an untrained and on a briefly trained brain: planted perturbations do
 reach the self-state, while detection on unseen kinds, naming the stream and
-privileged self-knowledge are all at chance. Training for introspection comes next.
+privileged self-knowledge are all at chance.
 `selfcheck.py` reads privileged self-knowledge from the decision log without a GPU.
+
+**Training for introspection** ([docs/introspection.md](docs/introspection.md)). On
+`introspection_rate` (15%) of training moments one stream entering the workspace is
+perturbed — noise or amplification, never a real percept from another moment, which is
+the kind the test holds out. A small head reads the core's state after the moment and
+learns whether something was off and where; its loss reaches the core, and its
+probability is felt as a new interoceptive channel, `disturbance`, carried into the next
+moment and read by the battery with everything else. The battery reports the kinds a
+brain was trained on apart — "a trained detector, not introspection" — and gives its
+verdict on the kinds it never met. An older checkpoint loads and perceives exactly as
+before; with the rate at 0 the head still learns, from clean moments.
+
+Measured on tiny CPU brains, 800 steps, two seeds, with and without it
+(`scripts/measure_introspection.py`): **not shown to generalise.** Detecting the kind
+it never met passed in one seed of each configuration (AUROC 0.65–0.66 and 0.59–0.61,
+p = 0.024, the floor of 40 shuffles) and failed in the other (0.62, p ~ 0.2; 0.41,
+below chance); brains trained with it off never passed (0.44–0.50). The trained
+detector itself is weak at this size — in training the head found the trained kinds at
+AUROC 0.51–0.59 at the defaults and 0.75–0.76 with noise alone, stronger and without
+dropout — because a pre-norm workspace barely registers a stream turned up, and dropout
+and sense masks bury the rest. And the new channel is not calibrated across the move
+from training to conversation: a trained brain's head reads ~0.95–1.0 on every
+conversational moment, so it says something feels off all the time. Every number, the
+controls, the diagnostics that shaped the design, and what only a real run can show:
+[docs/introspection.md](docs/introspection.md).
 
 ---
 

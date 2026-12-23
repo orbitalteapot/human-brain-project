@@ -8,7 +8,9 @@ match and reports the rest, so growing the brain never hard-crashes and never si
 loads mismatched weights. This is also what makes module-wise pretraining possible.
 Two growths are carried forward rather than skipped: the action space
 (``migrate_action_space``) and the interoceptive channel list
-(``migrate_interoception``).
+(``migrate_interoception``). Parameters added since a checkpoint was written
+(``ADDED_SINCE``) start fresh without costing every other parameter its optimizer
+moments (``layout_before``).
 
 **Losing everything at hour 400.** A single checkpoint file overwritten in place is one
 bad step away from destroying a fortnight of work: if a NaN appears and the next save
@@ -105,16 +107,19 @@ def migrate_interoception(
     Channels are appended, never inserted (``CHANNELS`` and each group in
     ``InteroceptiveEncoder.GROUPS`` are append-only), so an older weight's columns are
     the new weight's first columns. Without this the two body channels
-    (``parts_available``, ``compute_available``) would make the "condition" token's
-    projection a different shape, ``load_compatible`` would skip it, and a trained
-    brain would lose what it learned to read from its own tiredness and age.
+    (``parts_available``, ``compute_available``) and the sense of disturbance
+    (``disturbance``) would make the "condition" token's projection a different shape,
+    ``load_compatible`` would skip it, and a trained brain would lose what it learned to
+    read from its own tiredness and age.
 
     The appended columns are zero — what a new brain starts with too
     (``InteroceptiveEncoder.APPENDED``). That keeps the old function exactly: whatever
     the new channels read, a migrated brain perceives what it did before. They are not
-    dead: training feeds them a constant 1.0, so they take gradient from the first
-    step. The thalamic relay is covered too, for a config whose ``sensor_dim`` grew; at
-    the default it keeps its width and reads the first ``sensor_dim`` channels.
+    dead: training feeds the body channels a constant 1.0 and the disturbance channel
+    the introspective head's probability, never exactly zero, so they take gradient
+    from the first step. The thalamic relay is covered too, for a config whose
+    ``sensor_dim`` grew; at the default it keeps its width and reads the first
+    ``sensor_dim`` channels.
     """
     names = _interoceptive_inputs()
     migrated = dict(state_dict)
@@ -133,6 +138,24 @@ def migrate_interoception(
         migrated[name] = grown
         touched.append(name)
     return migrated, touched
+
+
+#: Parameters added to the brain after checkpoints had been written, by name prefix. A
+#: checkpoint from before has no optimizer moments for them, so each group of its
+#: optimizer state is shorter than the optimizer's and cannot be loaded by position.
+#: ``layout_before`` re-lays it by name without them: they start fresh, as a new
+#: parameter should, and every other parameter keeps its own moments.
+ADDED_SINCE = ("self_system.introspection.",)
+
+
+def layout_before(names: List[List[str]], saved_model: Dict[str, torch.Tensor]) -> List[List[str]]:
+    """Optimizer groups by parameter name (``names``) as a checkpoint whose model is
+    ``saved_model`` laid them out: the parameters of ``ADDED_SINCE`` it does not have
+    are left out. For a checkpoint that has them all, ``names`` unchanged."""
+    def kept(name: str) -> bool:
+        return not (name.startswith(ADDED_SINCE) and name not in saved_model)
+
+    return [[name for name in group if kept(name)] for group in names]
 
 
 def drop_mismatched_moments(optimizer) -> int:
@@ -180,7 +203,7 @@ def load_compatible(model: nn.Module, state_dict: Dict[str, torch.Tensor]) -> Tu
     if grown:
         print(
             f"Carried {len(grown)} interoceptive weight(s) into the longer channel list; "
-            f"the new channels (its body) start with no effect and are learned."
+            f"the new channels start with no effect and are learned."
         )
     matched: Dict[str, torch.Tensor] = {}
     skipped: List[str] = []

@@ -63,6 +63,12 @@ CHANNELS: Sequence[str] = (
     # also what a brain on one machine always reads, and what training feeds.
     "parts_available",       # usable parts over known parts
     "compute_available",     # usable cores and GPU memory over known ones
+    # Introspection (``brain/selfhood/introspection.py``): its own learned sense that
+    # something is off in how this moment was processed — the probability, read from
+    # its state after the moment, that a stream entering its workspace was disturbed.
+    # Not measured like the rest: it is a head's output, and whether it means anything
+    # is exactly what the injection test in ``brain/eval/awareness.py`` measures.
+    "disturbance",
 )
 
 CHANNEL_INDEX: Dict[str, int] = {name: i for i, name in enumerate(CHANNELS)}
@@ -100,6 +106,7 @@ class InteroceptiveState:
     age_fraction: float = 0.0
     parts_available: float = 1.0
     compute_available: float = 1.0
+    disturbance: float = 0.0
 
     def to_tensor(
         self, batch: int = 1, device: Optional[torch.device] = None,
@@ -149,6 +156,10 @@ class InteroceptiveState:
             # Said only when something is missing: whole is the unremarkable case.
             parts.append(f"part of its body unavailable (parts {self.parts_available:.2f}, "
                          f"compute {self.compute_available:.2f})")
+        if self.disturbance >= 0.5:
+            # Said only when it is more likely than not: a sense that something in
+            # how this moment was processed is off.
+            parts.append(f"something in its processing feels off ({self.disturbance:.2f})")
         return "; ".join(parts)
 
 
@@ -200,19 +211,21 @@ class InteroceptiveEncoder(nn.Module):
     # indexed by it, and ``brain.checkpoint.migrate_interoception`` grows an older
     # projection by zero columns for the channels appended since. Embodiment joined
     # "condition" — how tired, how old, how much of its body it has — rather than
-    # becoming a sixth token, so the workspace keeps its shape.
+    # becoming a sixth token, so the workspace keeps its shape. So did the sense that
+    # its processing is disturbed: the condition its processing is in.
     GROUPS: Dict[str, Sequence[str]] = {
         "certainty": ("confidence", "memory_margin", "progress_error"),
         "novelty": ("surprise", "surprise_trend", "familiarity", "time_since_boundary"),
         "progress": ("learning_progress", "expected_progress", "curiosity_drive", "boredom_drive"),
         "affect": ("valence", "arousal", "control"),
-        "condition": ("sleep_pressure", "age_fraction", "parts_available", "compute_available"),
+        "condition": ("sleep_pressure", "age_fraction", "parts_available", "compute_available",
+                      "disturbance"),
     }
     # How many channels each group gained after brains had been trained on it. Their
     # input columns start at zero — in a new brain exactly as in a migrated one — and
     # everything else is initialized as before, with the same random draws, so adding
     # a channel changes no existing weight of any brain, new or old.
-    APPENDED: Dict[str, int] = {"condition": 2}
+    APPENDED: Dict[str, int] = {"condition": 3}
 
     def __init__(self, dim: int, dropout: float = 0.0):
         super().__init__()
@@ -306,6 +319,7 @@ class InteroceptiveMonitor:
         age_fraction: float = 0.0,
         boundary: bool = False,
         embodiment: Optional[Dict[str, float]] = None,
+        disturbance: float = 0.0,
     ) -> InteroceptiveState:
         """Record one moment and return the state the workspace will perceive.
 
@@ -313,6 +327,9 @@ class InteroceptiveMonitor:
         ``parts_available``, ``compute_available``), given in conversation. Training
         gives none and the channels read whole (1.0): a training run is one body that
         does not change under it, and a checkpoint trained so loads and runs unchanged.
+
+        ``disturbance`` is the introspective head's probability that this moment's
+        processing was disturbed (``SelfSystem.observe``), clamped to [0, 1].
         """
         self.steps += 1
         self.since_boundary = 0 if boundary else self.since_boundary + 1
@@ -346,6 +363,7 @@ class InteroceptiveMonitor:
             time_since_boundary=float(math.tanh(self.since_boundary / 32.0)),
             age_fraction=float(age_fraction),
             **_embodied(embodiment),
+            disturbance=_unit(disturbance),
         )
 
     def state(self) -> Dict[str, object]:
@@ -364,6 +382,15 @@ class InteroceptiveMonitor:
         self._second = dict(state.get("second", {}))
         self._previous_surprise = state.get("previous_surprise")
         self.since_boundary = int(state.get("since_boundary", 0))
+
+
+def _unit(value: float) -> float:
+    """A probability as a channel: clamped to [0, 1], 0 when it is not a number."""
+    try:
+        value = float(value)
+    except (TypeError, ValueError):
+        return 0.0
+    return min(max(value, 0.0), 1.0) if value == value else 0.0
 
 
 def _embodied(embodiment: Optional[Dict[str, float]]) -> Dict[str, float]:

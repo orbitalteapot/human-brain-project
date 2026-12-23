@@ -353,7 +353,21 @@ def test_a_brain_trained_without_vision_can_gain_it(tmp_path, video_file, text_d
     assert "GAINS vision" in told and "built fresh" in told and "kept exactly" in told
     old = dict(before.model.named_parameters())
     new = dict(after.model.named_parameters())
+    from brain.eval.perturbation import streams_of
+    from brain.modalities import STREAM_ROWS
+
     for name in _core_names(before):
+        if name in STREAM_ROWS:
+            # One row per stream: the rows it had are carried by name; vision's is new
+            # with no say (zero weight), and this layer's optimizer statistics restart.
+            was = ["nothing", *streams_of(heard)]
+            now = ["nothing", *streams_of(whole)]
+            for row, stream in enumerate(now):
+                if stream in was:
+                    assert torch.equal(new[name][row], old[name][was.index(stream)]), (name, stream)
+                elif name.endswith("weight"):
+                    assert torch.equal(new[name][row], torch.zeros_like(new[name][row]))
+            continue
         assert torch.equal(old[name], new[name]), name
         mine, theirs = _moments(before, name), _moments(after, name)
         if mine:
@@ -383,7 +397,16 @@ def test_a_brain_can_lose_a_sense_and_keep_its_core(tmp_path, video_file, text_d
     told = capsys.readouterr().out
     assert "LOSES hearing and vision" in told and "dropped" in told
     old, new = dict(before.model.named_parameters()), dict(after.model.named_parameters())
+    from brain.eval.perturbation import streams_of
+    from brain.modalities import STREAM_ROWS
+
     for name in new:
+        if name in STREAM_ROWS:
+            # The rows for the streams it kept are carried by name; the lost ones go.
+            was, now = ["nothing", *streams_of(whole)], ["nothing", *streams_of(reading)]
+            for row, stream in enumerate(now):
+                assert torch.equal(new[name][row], old[name][was.index(stream)]), (name, stream)
+            continue
         assert torch.equal(old[name], new[name]), name
         mine, theirs = _moments(before, name), _moments(after, name)
         if mine:

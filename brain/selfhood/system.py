@@ -40,11 +40,13 @@ import torch.nn as nn
 from .affect import AffectCore, affect_anchor_loss, appraisal_forecast_loss, prosody_loss
 from .agency import AgencyModel, agency_loss, realized_control
 from .interoception import (
+    CHANNEL_INDEX,
     CHANNELS,
     InteroceptiveEncoder,
     InteroceptiveMonitor,
     InteroceptiveState,
 )
+from .introspection import Introspection, introspection_loss
 from .metacognition import Metacognition, confidence_loss, error_forecast_loss
 
 # The running scales that say what a surprise or a setback is *for this being*. They are
@@ -70,6 +72,10 @@ class SelfWeights:
     appraisal_forecast: float = 0.05
     agency: float = 0.10
     affect_anchor: float = 0.05
+    # The sense that its processing was disturbed. Unlike the others it is meant to
+    # shape the representation a little — its loss reaches the core so the core comes
+    # to hold that something was off — so it is weighted like confidence, not lower.
+    introspection: float = 0.10
 
 
 class SelfSystem(nn.Module):
@@ -84,6 +90,7 @@ class SelfSystem(nn.Module):
         weights: Optional[SelfWeights] = None,
         prosody: bool = True,
         gain: bool = True,
+        streams: int = 4,
     ):
         super().__init__()
         self.weights = weights or SelfWeights()
@@ -92,6 +99,13 @@ class SelfSystem(nn.Module):
                                  prosody=prosody, gain=gain)
         self.metacognition = Metacognition(memory_dim=memory_dim)
         self.agency = AgencyModel(memory_dim=memory_dim, action_dim=action_dim)
+        # Drawn from its own generator, seeded from the brain's seed without consuming a
+        # draw, so every other module of a new brain starts exactly as it did before this
+        # head existed (``tests/test_introspection.py``).
+        with torch.random.fork_rng(devices=[]):
+            torch.manual_seed((torch.initial_seed() + 0x1D) % 2**63)
+            self.introspection = Introspection(memory_dim=memory_dim, workspace_dim=model_dim,
+                                               streams=streams)
 
         # Running, non-parametric state. Not nn.Module members: they hold Python
         # floats and belong with the mind state rather than the weights.
@@ -191,6 +205,8 @@ class SelfSystem(nn.Module):
         age_fraction: float = 0.0,
         boundary: bool = False,
         embodiment: Optional[Dict[str, float]] = None,
+        workspace: Optional[torch.Tensor] = None,
+        introspect_from: Optional[torch.Tensor] = None,
     ) -> Dict[str, object]:
         """One full pass of the self-loop.
 
@@ -198,6 +214,19 @@ class SelfSystem(nn.Module):
         :class:`InteroceptiveState` for logging and self-report, and the three causal
         modulations affect produces. ``embodiment`` is the body schema's reading
         (conversation only; training leaves it out and the body reads whole).
+
+        ``workspace`` is the workspace's summary of this moment (``encode``'s
+        ``"workspace"``), which the introspective head reads beside memory; only that
+        head reads it. ``introspect_from`` is the same memory with its graph, for that
+        head alone. Training passes ``memory`` detached — the other heads read a state
+        other losses shape — and the undetached memory and workspace here, because the
+        introspection loss is meant to reach the core. Without it the head reads
+        ``memory``.
+
+        The ``disturbance`` channel is per row in the returned ``tensor`` (each row of a
+        batch perceives its own sense of disturbance next moment, since moments are
+        perturbed row by row); every other channel is the batch's, as before. The
+        :class:`InteroceptiveState` holds its batch mean.
         """
         batch = memory.shape[0]
         device = memory.device
@@ -238,6 +267,11 @@ class SelfSystem(nn.Module):
         if drives is not None:
             drive_values = drives.detach().float().reshape(batch, -1)[0].tolist()
 
+        # Whether something is off: read from the core's state after the moment.
+        introspection = self.introspection(
+            memory if introspect_from is None else introspect_from, workspace)
+        disturbance = introspection["disturbance"].detach().float().reshape(-1)
+
         state = self.monitor.observe(
             surprise=float(normalized_surprise.mean()),
             learning_progress=learning_progress,
@@ -252,15 +286,21 @@ class SelfSystem(nn.Module):
             age_fraction=age_fraction,
             boundary=boundary,
             embodiment=embodiment,
+            disturbance=float(disturbance.mean()),
         )
+        tensor = state.to_tensor(batch, device, memory.dtype)
+        if disturbance.numel() == batch:
+            tensor[:, CHANNEL_INDEX["disturbance"]] = disturbance.clamp(0.0, 1.0).to(
+                device, memory.dtype)
 
         previous, self._last_appraisal = self._last_appraisal, affect["appraisal"].detach()
         return {
             "state": state,
-            "tensor": state.to_tensor(batch, device, memory.dtype),
+            "tensor": tensor,
             "affect": affect,
             "agency": agency,
             "metacognition": meta,
+            "introspection": introspection,
             "previous_appraisal": previous,
             "affect_targets": targets,
             # The three causal outlets, named so a caller cannot use them by accident.
@@ -314,12 +354,19 @@ class SelfSystem(nn.Module):
         mel_mask: Optional[torch.Tensor] = None,
         speech_present: Optional[torch.Tensor] = None,
         prosody: Optional[torch.Tensor] = None,
+        perturbed: Optional[torch.Tensor] = None,
+        perturbed_stream: Optional[torch.Tensor] = None,
     ) -> Tuple[torch.Tensor, Dict[str, float]]:
         """Every self-objective that has a label available this step.
 
         Each is skipped rather than faked when its label is absent — a silent corpus
         has no prosody, and a step with nothing checkable has no correctness. Returning
         a zero for a missing label would train the head toward the mean of nothing.
+
+        ``perturbed`` / ``perturbed_stream`` are introspection's labels: which rows of
+        this moment had a stream disturbed, and which (``brain/eval/perturbation.py``).
+        Training always gives them — all False when nothing was planted, so the head
+        learns from clean moments too.
         """
         device = observation["affect"]["valence"].device
         total = torch.zeros((), device=device)
@@ -362,6 +409,15 @@ class SelfSystem(nn.Module):
             value = affect_anchor_loss(observation["affect"], targets)
             total = total + self.weights.affect_anchor * value
             metrics["self_affect_anchor"] = float(value.detach())
+
+        introspection = observation.get("introspection")
+        if introspection is not None and perturbed is not None:
+            stream = perturbed_stream if perturbed_stream is not None else \
+                torch.zeros_like(perturbed, dtype=torch.long)
+            value = introspection_loss(introspection, perturbed, stream)
+            total = total + self.weights.introspection * value
+            metrics["self_introspection"] = float(value.detach())
+            metrics["self_disturbance"] = float(introspection["disturbance"].detach().float().mean())
 
         if actual_next_memory is not None:
             value = agency_loss(observation["agency"], actual_next_memory)
