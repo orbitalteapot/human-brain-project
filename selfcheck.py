@@ -18,6 +18,16 @@ long run is a real finding — report it rather than waiting for it to change.
 **What has it lived?** The autobiography and the capability model: what it found
 confusing, what resolved, what it is good and bad at, and whether it knows which.
 
+**Do its wanting and feeling do what the code says they do?** Four checks, each beside
+a control: valence tracks progress against expectation and arousal tracks surprise;
+``consult`` is chosen when unsure and raises confidence more than ``attend``; competence
+rises more where it is trying than where it is not; and no language model runs unless
+the policy chose ``consult`` or ``use_tool``. Affect is read from the states its
+autobiography logged. The other three need logs a live conversation would write beside
+the checkpoint (``<checkpoint>.decisions.jsonl``, ``.competence.jsonl``,
+``.instruments.jsonl``, or the paths given); when one is absent this says so and what
+it would take, rather than estimate it from something else.
+
 What this does *not* do is score self-reports. That needs the being generating
 statements about itself while its state is measured alongside — ``report_validity`` in
 ``brain/eval/selfhood.py`` — and it needs a core good enough to write sentences. The
@@ -29,10 +39,21 @@ from __future__ import annotations
 import argparse
 import sys
 from pathlib import Path
+from typing import Optional
 
 import torch
 
-from brain.eval.selfhood import metacognition_scores
+from brain.eval.selfhood import (
+    HOLDS,
+    INSUFFICIENT,
+    affect_meaning,
+    instrument_use,
+    load_records,
+    metacognition_scores,
+    wanting_lines,
+    wanting_to_improve,
+    who_decides,
+)
 from brain.selfhood import CorrectnessLog, SelfModel
 
 
@@ -42,6 +63,59 @@ def load_state(checkpoint: Path) -> dict:
     return torch.load(checkpoint, map_location="cpu", weights_only=False)
 
 
+def log_path(checkpoint: Path, given: Optional[Path], suffix: str) -> Path:
+    """An explicit path, or the conventional one beside the checkpoint."""
+    return given if given is not None else checkpoint.with_suffix(checkpoint.suffix + suffix)
+
+
+def decides_and_feels(life: SelfModel, decisions: Path, competence: Path,
+                      audit: Path, control: Optional[Path]) -> None:
+    """The four measures of the deciding self, each only where its log exists."""
+    print("\nWhat its wanting and feeling do")
+
+    states = [episode.state for episode in life.autobiography if episode.state]
+    if states:
+        affect = affect_meaning(states)
+        for line in wanting_lines({"affect_meaning": affect}):
+            print(line)
+        print(f"                from the {len(states)} states its autobiography logged — "
+              "moments it chose to remember, not every step")
+    else:
+        print("Affect meaning  no self-states logged yet — each self-episode records the")
+        print("                state it was in, and none has been written with one.")
+
+    if decisions.exists():
+        for line in wanting_lines({"instrument_use": instrument_use(load_records(decisions))}):
+            print(line)
+    else:
+        print(f"Instruments     no decision log at {decisions}.")
+        print("                The Mind keeps its choices in Mind.decisions, in memory only;")
+        print("                nothing writes them out, so when it consults cannot be read here.")
+
+    if competence.exists():
+        snapshots = load_records(competence)
+        controls = load_records(control) if control is not None and control.exists() else None
+        for line in wanting_lines({"wanting": wanting_to_improve(snapshots, controls)}):
+            print(line)
+    else:
+        print(f"Wanting         no competence snapshots at {competence}.")
+        print("                Competence is kept as running totals and the goal is not logged")
+        print("                over time, so whether it improves more where it is trying is")
+        print("                not recorded — it is not estimated from anything else.")
+
+    if audit.exists():
+        result = who_decides(load_records(audit))
+        for line in wanting_lines({"who_decides": result}):
+            print(line)
+        if result["verdict"] not in (INSUFFICIENT, HOLDS):
+            print("                A model ran without the self choosing it: the claim that the")
+            print("                self decides when a model runs does not hold for these calls.")
+    else:
+        print(f"Who decides     no instrument audit at {audit}.")
+        print("                Nothing counts language-model calls per turn during a conversation;")
+        print("                InstrumentAudit in brain/eval/selfhood.py does, around a live Mind.")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -49,6 +123,14 @@ def main() -> None:
     parser.add_argument("--checkpoint", type=Path, default=Path("checkpoints/brain.pt"))
     parser.add_argument("--history", action="store_true", help="show the trajectory")
     parser.add_argument("--episodes", type=int, default=8, help="self-episodes to print")
+    parser.add_argument("--decisions", type=Path, default=None,
+                        help="the Mind's decision log, JSON lines (default: beside the checkpoint)")
+    parser.add_argument("--competence", type=Path, default=None,
+                        help="competence snapshots with the goal held at each, JSON lines")
+    parser.add_argument("--competence-control", type=Path, default=None,
+                        help="the same from a run with the goal drive ablated")
+    parser.add_argument("--audit", type=Path, default=None,
+                        help="language-model calls per turn, from InstrumentAudit, JSON lines")
     args = parser.parse_args()
 
     payload = load_state(args.checkpoint)
@@ -114,6 +196,14 @@ def main() -> None:
                     if k not in ("timestamp", "age_years") and isinstance(v, (int, float))
                 )
                 print(f"    age {row.get('age_years', 0):5.2f}y  {values}")
+
+    decides_and_feels(
+        life,
+        log_path(args.checkpoint, args.decisions, ".decisions.jsonl"),
+        log_path(args.checkpoint, args.competence, ".competence.jsonl"),
+        log_path(args.checkpoint, args.audit, ".instruments.jsonl"),
+        args.competence_control,
+    )
 
     print(
         "\nWhat this cannot tell you: whether anything it does constitutes experience.\n"
