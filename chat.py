@@ -6,10 +6,14 @@ answers. The conversation persists to the same mind-state file, so this and the 
 interface are two doors into one mind rather than two separate sessions.
 
     python chat.py
-    python chat.py --sample --max-len 120
+    python chat.py --voice open:Qwen/Qwen2.5-7B-Instruct --trace
 
-Replies are only coherent once reading has been trained (train_reading.py). Before
-that it babbles, honestly and visibly.
+Each turn goes through the self, as in talk.py: its policy decides whether to look
+again, ask, consult a model, use a tool, recall or answer, and is trained on what those
+choices did to its confidence. With ``--voice`` a borrowed model words the reply from
+its measured state; without one it answers in its own words, which are only coherent
+once reading has been trained (train_reading.py). Before that it babbles, honestly and
+visibly. Tools it writes wait for approval in talk.py.
 """
 
 from __future__ import annotations
@@ -24,6 +28,7 @@ from pathlib import Path
 import torch
 
 from brain import Brain
+from brain.agency.build import build_mind, save_mind
 from brain.checkpoint import load_compatible
 from brain.cli import load_config, resolve_device
 from brain.runlock import choose_device, explain
@@ -36,8 +41,25 @@ def main() -> None:
     parser.add_argument("--checkpoint", type=Path, default=Path("checkpoints/brain.pt"))
     parser.add_argument("--state", type=Path, default=Path("checkpoints/mind.state"))
     parser.add_argument("--device", default="auto", help="auto/cuda/cpu")
-    parser.add_argument("--max-len", type=int, default=80, help="max reply length in bytes")
-    parser.add_argument("--sample", action="store_true", help="sample replies instead of greedy")
+    # Session settings. Replies now come from the self, and its own voice (used when
+    # there is no --voice) currently samples up to 120 bytes whatever these say.
+    parser.add_argument("--max-len", type=int, default=80,
+                        help="session reply length in bytes; the self's own voice uses 120")
+    parser.add_argument("--sample", action="store_true",
+                        help="session sampling; the self's own voice always samples")
+    parser.add_argument("--workspace", type=Path, default=Path("workspace"),
+                        help="where tools it writes are kept")
+    parser.add_argument("--journal", type=Path, default=Path("corpora/text/learned/journal.txt"),
+                        help="what it learns by asking, for the next training run to read")
+    parser.add_argument("--voice", default="", help="open:<model> that words its replies")
+    parser.add_argument("--consult", action="append", default=[],
+                        help="open:<model> it may ask; repeatable")
+    parser.add_argument("--deliberation", type=int, default=3,
+                        help="actions it may take before answering")
+    parser.add_argument("--learn-every", type=int, default=4,
+                        help="turns between policy updates")
+    parser.add_argument("--trace", action="store_true",
+                        help="show what it chose each turn and its confidence")
     parser.add_argument("--preset", default=None)
     parser.add_argument("--set", action="append", metavar="field=value")
     args = parser.parse_args()
@@ -70,6 +92,9 @@ def main() -> None:
         ear_backend="learned", state_path=args.state,
     )
     session.configure(sample_replies=args.sample, reply_max_bytes=args.max_len)
+    mind = build_mind(session, checkpoint=args.checkpoint, voice=args.voice,
+                      consult=args.consult, workspace=args.workspace,
+                      journal=args.journal, deliberation=args.deliberation, device=choice)
 
     if state.transcript:
         print(f"Resuming — {len(state.transcript)} turns remembered.")
@@ -77,6 +102,7 @@ def main() -> None:
             print(f"  {turn.speaker}> {turn.text[:70]}")
 
     print("\nTalk to it. 'recall' to see what it remembers, 'quit' to leave.\n")
+    turns = 0
     try:
         while True:
             try:
@@ -90,10 +116,26 @@ def main() -> None:
                     print(f"  · {episode['text'][:70]!r} (age {episode['age_years']:.2f}y)")
                 continue
 
-            result = session.respond(message)
+            try:
+                result = mind.turn(message)
+            except Exception as error:              # report it; keep the conversation
+                print(f"  [that turn failed: {type(error).__name__}: {error}]\n")
+                continue
+            if args.trace and result["deliberation"]:
+                steps = " → ".join(
+                    f"{t['action']}({t['p']:.2f})" for t in result["deliberation"]
+                )
+                print(f"  [{steps}]  confidence {result['confidence']:.2f}")
             print(f"being> {result['reply'] or '…'}\n")
+
+            turns += 1
+            if turns % max(args.learn_every, 1) == 0:
+                update = mind.improve()
+                if update and args.trace:
+                    print(f"  [learned from its last choices: policy {update['policy']:+.4f}]")
     finally:
         session.save()
+        save_mind(mind, args.checkpoint)
         print("\nbye — state saved.")
 
 

@@ -9,6 +9,23 @@ and hear the being develop rather than reading numbers off a terminal.
 The publish path always holds only the most recent frame. A browser that cannot keep up
 gets stale frames dropped rather than backing up the training loop behind it — the one
 property of the original visualization server worth carrying over verbatim.
+
+**With a Mind attached, the self decides here too.** Without one, every turn went
+straight to ``InteractionSession.respond``: the being answered, but its policy chose
+nothing and a borrowed voice could never be reached for. Given a ``Mind``, a turn goes
+through ``Mind.turn`` — the same loop ``talk.py`` runs — and the reply carries what it
+chose, its measured confidence, its goal and how it is. Without one, the app behaves
+exactly as it always did.
+
+Tools the being writes wait for a person, and a person approves them here with a JSON
+``POST``. Approval is deliberately not offered over the websocket: browsers apply no
+same-origin rule to websockets, so any page open in the same browser could connect and
+send ``approve``. A cross-site ``POST`` with a JSON content type is stopped by the
+browser's preflight, and the endpoint refuses any other content type.
+
+For the same reason, once a Mind is attached a conversation is refused from a page on
+another origin. Without a Mind that was harmless; with one, a turn can consult a model,
+write to the journal the next training run reads, and run tools a person approved.
 """
 
 from __future__ import annotations
@@ -20,7 +37,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import numpy as np
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 
 # Imported at module scope, not inside create_app: this file uses postponed annotation
@@ -98,12 +115,80 @@ class Broadcast:
         return self.version, self.frame
 
 
-def create_app(session=None, dashboard: Optional[Broadcast] = None, mode: str = "live"):
-    """Build the FastAPI app. ``session`` is an InteractionSession in live mode."""
+def create_app(
+    session=None,
+    dashboard: Optional[Broadcast] = None,
+    mode: str = "live",
+    mind=None,
+    checkpoint: Optional[Path] = None,
+    learn_every: int = 4,
+):
+    """Build the FastAPI app. ``session`` is an InteractionSession in live mode.
+
+    ``mind`` is a ``brain.agency.Mind`` built on that session (``build_mind``); with it,
+    turns are the self's to decide and the policy is trained every ``learn_every``
+    turns, as in ``talk.py``. ``checkpoint`` is where its self-model is kept, so a
+    browser closing saves it as well as the conversation.
+    """
+    if mind is not None:
+        if session is None:
+            session = mind.session
+        elif mind.session is not session:
+            raise ValueError("the mind must be built on the session it is served with")
     app = FastAPI(title="Human Brain Project")
     app.state.session = session
     app.state.dashboard = dashboard or Broadcast()
     app.state.mode = mode
+    app.state.mind = mind
+    app.state.turns = 0
+
+    # Every handler that touches the session or the mind is `async def` on purpose:
+    # they run one at a time on the event loop. A plain `def` would be sent to a thread
+    # pool, and two turns could then interleave inside one hippocampal trace.
+    def take_turn(text: str) -> Dict[str, Any]:
+        """One turn, decided by the self when there is one."""
+        if mind is None:
+            result = session.respond(text)
+            return {
+                "type": "reply",
+                "heard": result["heard"],
+                "reply": result["reply"],
+                "affect": result["affect"],
+            }
+        try:
+            result = mind.turn(text)
+        except Exception as error:                  # a turn failing must not end the talk
+            return {"type": "reply", "heard": text,
+                    "reply": f"[that turn failed: {type(error).__name__}: {error}]",
+                    "affect": [0.0, 0.0, 0.0], "error": f"{type(error).__name__}: {error}"}
+        state = mind.state()
+        payload = {
+            "type": "reply",
+            "heard": text,
+            "reply": result["reply"],
+            "affect": [
+                state.valence if state else 0.0,
+                state.arousal if state else 0.0,
+                state.control if state else 0.0,
+            ],
+            "deliberation": result["deliberation"],
+            "confidence": result["confidence"],
+            "goal": result["goal"],
+            "how": result["how"],
+            "learned": result["learned"],
+            "pending_tools": sorted(mind.toolbox.pending),
+        }
+        app.state.turns += 1
+        if app.state.turns % max(learn_every, 1) == 0:
+            payload["policy_update"] = mind.improve()
+        return payload
+
+    def save() -> None:
+        session.save()
+        if mind is not None and checkpoint is not None:
+            from ..agency.build import save_mind
+
+            save_mind(mind, checkpoint)
 
     @app.get("/", response_class=HTMLResponse)
     async def index() -> str:
@@ -169,6 +254,58 @@ def create_app(session=None, dashboard: Optional[Broadcast] = None, mode: str = 
             session.learn_name(str(payload.get("name", "")), payload.get("slot"))
         )
 
+    @app.post("/api/say")
+    async def say(payload: Dict[str, Any], request: Request) -> JSONResponse:
+        """Take a turn over HTTP — the same reply the websocket sends."""
+        if session is None:
+            return JSONResponse({"error": "no live session"}, status_code=400)
+        if mind is not None and not _same_origin(request.headers):
+            return JSONResponse({"error": "conversation is taken only from this page"},
+                                status_code=403)
+        return JSONResponse(take_turn(str(payload.get("text", ""))))
+
+    @app.get("/api/tools")
+    async def tools() -> JSONResponse:
+        """What it can do, and what it wrote that is waiting — source included."""
+        if mind is None:
+            return JSONResponse({"error": "no mind attached"}, status_code=404)
+        return JSONResponse({
+            "tools": [mind.toolbox.tools[name].signature() for name in sorted(mind.toolbox.tools)],
+            "pending": [
+                {"name": tool.name, "description": tool.description,
+                 "parameters": tool.parameters, "source": tool.source}
+                for tool in sorted(mind.toolbox.pending.values(), key=lambda t: t.name)
+            ],
+        })
+
+    @app.post("/api/tools/approve")
+    async def approve(request: Request) -> JSONResponse:
+        """A person lets a tool it wrote run. Nothing else calls this."""
+        refused = await _refuse_unless_json(request, mind)
+        if refused is not None:
+            return refused
+        name = str((await request.json()).get("name", ""))
+        try:
+            mind.toolbox.approve(name)
+        except (KeyError, ValueError) as error:
+            return JSONResponse({"approved": False, "name": name, "error": str(error)},
+                                status_code=400)
+        mind.toolbox.save_authored()
+        return JSONResponse({"approved": True, "name": name})
+
+    @app.post("/api/tools/reject")
+    async def reject(request: Request) -> JSONResponse:
+        """A person discards a tool it wrote."""
+        refused = await _refuse_unless_json(request, mind)
+        if refused is not None:
+            return refused
+        name = str((await request.json()).get("name", ""))
+        if name not in mind.toolbox.pending:
+            return JSONResponse({"rejected": False, "name": name,
+                                 "error": f"no pending tool named {name!r}"}, status_code=400)
+        mind.toolbox.reject(name)
+        return JSONResponse({"rejected": True, "name": name})
+
     @app.get("/events")
     async def events() -> StreamingResponse:
         """Server-sent stream of training/brain frames."""
@@ -188,6 +325,9 @@ def create_app(session=None, dashboard: Optional[Broadcast] = None, mode: str = 
     @app.websocket("/live")
     async def live(socket: WebSocket) -> None:
         """Camera frames and microphone audio up; text and activity down."""
+        if mind is not None and not _same_origin(socket.headers):
+            await socket.close(code=1008)                # policy violation
+            return
         await socket.accept()
         if session is None:
             await socket.send_json({"error": "no live session"})
@@ -207,14 +347,14 @@ def create_app(session=None, dashboard: Optional[Broadcast] = None, mode: str = 
                     )
                     session.listen(chunk, int(message.get("sample_rate", 16_000)))
                 elif kind == "say":
-                    await _reply(socket, session, str(message.get("text", "")))
+                    await socket.send_json(take_turn(str(message.get("text", ""))))
                 elif kind == "listen":
                     # The *user* has finished talking; transcribe what came in. This is
                     # the ear, not a mouth — nothing about it produces sound.
                     heard = session.transcribe()
                     if heard.get("text", "").strip():
                         await socket.send_json({"type": "heard", **heard})
-                        await _reply(socket, session, heard["text"])
+                        await socket.send_json(take_turn(heard["text"]))
                     else:
                         await socket.send_json({"type": "heard", "text": "", **heard})
                 elif kind == "settings":
@@ -224,20 +364,43 @@ def create_app(session=None, dashboard: Optional[Broadcast] = None, mode: str = 
                 elif kind == "status":
                     await socket.send_json({"type": "status", **session.summary()})
         except WebSocketDisconnect:
-            session.save()
+            save()
 
     return app
 
 
-async def _reply(socket, session, text: str) -> None:
-    result = session.respond(text)
-    payload = {
-        "type": "reply",
-        "heard": result["heard"],
-        "reply": result["reply"],
-        "affect": result["affect"],
-    }
-    await socket.send_json(payload)
+def _same_origin(headers) -> bool:
+    """Whether a browser request came from a page this server served.
+
+    Browsers always send ``Origin`` on websocket handshakes and cross-site ``POST``s; a
+    request without one did not come from another site's page.
+    """
+    origin = headers.get("origin")
+    return not origin or origin.split("://", 1)[-1] == headers.get("host", "")
+
+
+async def _refuse_unless_json(request: Request, mind) -> Optional[JSONResponse]:
+    """Why a tool decision is not accepted, or None if it may go ahead.
+
+    The content type is checked here rather than left to FastAPI, which parses a body
+    with *no* content type as JSON — and a cross-site request can be sent without one.
+    """
+    if mind is None:
+        return JSONResponse({"error": "no mind attached"}, status_code=404)
+    kind = request.headers.get("content-type", "").split(";")[0].strip().lower()
+    if kind != "application/json":
+        return JSONResponse({"error": "send the decision as application/json"},
+                            status_code=415)
+    if not _same_origin(request.headers):
+        return JSONResponse({"error": "tool decisions are taken only from this page"},
+                            status_code=403)
+    try:
+        body = await request.json()
+    except ValueError:
+        return JSONResponse({"error": "the body is not JSON"}, status_code=400)
+    if not isinstance(body, dict):
+        return JSONResponse({"error": 'send {"name": "<tool>"}'}, status_code=400)
+    return None
 
 
 def _decode_frame(message: Dict[str, Any]) -> np.ndarray:
