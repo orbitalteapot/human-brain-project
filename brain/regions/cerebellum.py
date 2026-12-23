@@ -28,6 +28,21 @@ class Cerebellum(nn.Module):
         dim = cfg.model_dim
         self.horizon = cfg.slot_prediction_horizon
 
+        # Depth before the prediction (``cfg.cerebellum_layers``): residual blocks over
+        # the memory state. Zero blocks is the original two-layer predictor, so a brain
+        # built before this keeps every tensor; with borrowed senses the preset spends
+        # some of what the senses freed on a deeper forward model.
+        hidden = cfg.memory_dim * max(int(getattr(cfg, "cerebellum_expansion", 4)), 1)
+        self.forward_model = nn.ModuleList(
+            nn.Sequential(nn.LayerNorm(cfg.memory_dim), nn.Linear(cfg.memory_dim, hidden),
+                          nn.GELU(), nn.Linear(hidden, cfg.memory_dim))
+            for _ in range(int(getattr(cfg, "cerebellum_layers", 0)))
+        )
+        for block in self.forward_model:
+            # Each block starts as the identity, so depth cannot destabilise the
+            # predictor it is added in front of.
+            nn.init.zeros_(block[-1].weight)
+            nn.init.zeros_(block[-1].bias)
         self.passive_world_model = nn.Sequential(
             nn.Linear(cfg.memory_dim, cfg.memory_dim),
             nn.GELU(),
@@ -40,8 +55,13 @@ class Cerebellum(nn.Module):
             for _ in range(self.horizon)
         )
 
+    def _deliberate(self, memory: torch.Tensor) -> torch.Tensor:
+        for block in self.forward_model:
+            memory = memory + block(memory)
+        return memory
+
     def predict_next_passive(self, memory: torch.Tensor) -> torch.Tensor:
-        return self.passive_world_model(memory)
+        return self.passive_world_model(self._deliberate(memory))
 
     def predict_slots(self, slots: torch.Tensor, steps: int = 1) -> torch.Tensor:
         """Predict slot state ``steps`` windows ahead (1-indexed)."""
@@ -58,7 +78,7 @@ class Cerebellum(nn.Module):
         states = []
         current = memory
         for _ in range(steps):
-            predicted = self.passive_world_model(current)
+            predicted = self.predict_next_passive(current)
             states.append(predicted)
             current = torch.cat(
                 [predicted, current[..., predicted.shape[-1] :]], dim=-1

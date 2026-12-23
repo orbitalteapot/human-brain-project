@@ -24,6 +24,13 @@ spectral-centroid contour the affect system is grounded in) without.
 **Local objectives** are the ones a sense can score without the core: vision's pixel
 reconstruction, decoder-mask entropy and slot usage, and identity invariance; hearing's
 masked-mel reconstruction (and, on the speech corpus, CTC — ``speech_objectives``).
+
+**Borrowed senses** (``cfg.senses == "pretrained"``, ``borrowed.py``) hand the core the
+same token sets. Their local objectives differ only where the frozen encoder changed
+what there is to learn: vision rebuilds the frozen patch *features* from its slots
+instead of pixels (``features``, beside the same mask entropy, slot usage and identity),
+and hearing rebuilds the frozen features of masked positions (``audio_recon``, the light
+acoustic objective) and spells characters by CTC over upsampled positions.
 """
 
 from __future__ import annotations
@@ -63,6 +70,21 @@ LOCAL_WEIGHTS = {
              "identity": "identity_weight"},
     HEARING: {"audio_recon": "audio_reconstruction_weight"},
 }
+
+
+#: The same, for borrowed senses.
+BORROWED_WEIGHTS = {
+    VISION: {"features": "feature_reconstruction_weight",
+             "mask_entropy": "mask_entropy_weight",
+             "slot_usage": "slot_usage_weight",
+             "identity": "identity_weight"},
+    HEARING: {"audio_recon": "audio_reconstruction_weight"},
+}
+
+
+def weights(cfg) -> Dict[str, Dict[str, str]]:
+    """The local objectives' weights for the configured senses."""
+    return BORROWED_WEIGHTS if getattr(cfg, "senses", "grown") == "pretrained" else LOCAL_WEIGHTS
 
 
 def canonical(name: str) -> str:
@@ -116,7 +138,9 @@ def hearing_tokens(acoustic: Dict[str, torch.Tensor]) -> Dict[str, Optional[torc
     from ..selfhood.affect import prosody_targets
 
     with torch.no_grad():
-        prosody = prosody_targets(acoustic["mel"], acoustic.get("mel_mask"))
+        # A borrowed ear given features without the waveform has no mel to measure.
+        prosody = (None if acoustic.get("mel") is None
+                   else prosody_targets(acoustic["mel"], acoustic.get("mel_mask")))
     return {
         "latent": acoustic["latent"],
         "frames": acoustic["frames"],
@@ -133,6 +157,43 @@ def hearing_objectives(mel_reconstruction: torch.Tensor, mel: torch.Tensor,
                        mel_mask: torch.Tensor) -> Dict[str, torch.Tensor]:
     """Hearing's own objective during a media window: rebuild the masked mel frames."""
     return {"audio_recon": masked_mel_loss(mel_reconstruction, mel, mel_mask)}
+
+
+def borrowed_vision_objectives(reconstruction: torch.Tensor, target: torch.Tensor,
+                               decoder_masks: torch.Tensor, identity: torch.Tensor,
+                               ) -> Dict[str, torch.Tensor]:
+    """Borrowed vision's objectives for one window: rebuild the frozen features (not
+    pixels) from the slots — DINOSAUR — with the same mask and identity terms."""
+    entropy, usage = object_mask_regularization(decoder_masks)
+    return {
+        "features": F.mse_loss(reconstruction.float(), target.float()),
+        "mask_entropy": entropy,
+        "slot_usage": usage,
+        "identity": identity_invariance_loss(identity),
+    }
+
+
+def borrowed_hearing_objectives(acoustic: Dict[str, torch.Tensor]) -> Dict[str, torch.Tensor]:
+    """Borrowed hearing's objective during a media window: rebuild the frozen features
+    of the masked positions."""
+    from .borrowed import masked_feature_loss
+
+    return {"audio_recon": masked_feature_loss(
+        acoustic["feature_reconstruction"], acoustic["feature_target"],
+        acoustic["feature_mask"], acoustic.get("padding_mask"))}
+
+
+def borrowed_speech_objectives(cortex, encoded: Dict[str, torch.Tensor], text: torch.Tensor,
+                               audio_lengths: torch.Tensor, text_lengths: torch.Tensor,
+                               ) -> Dict[str, torch.Tensor]:
+    """A speech step's terms for borrowed hearing: CTC over the upsampled positions and
+    the masked-feature objective."""
+    log_probs = cortex.log_probs(encoded["frames"])
+    input_lengths = torch.tensor(
+        [cortex.ctc_frames_for(int(n)) for n in audio_lengths], device=log_probs.device,
+    ).clamp(max=log_probs.shape[1])
+    return {"ctc": ctc_loss(log_probs, text, input_lengths, text_lengths),
+            **borrowed_hearing_objectives(encoded)}
 
 
 def objectives(region: str, output: Dict[str, torch.Tensor],

@@ -19,6 +19,17 @@ self stream carries the interoceptive channels *grouped*, as several tokens atte
 can address separately — "how certain am I" apart from "is this new". The relay carries
 the same state pooled into one vector on the fast path, which is what a relay is: the
 undifferentiated arrival, ahead of the cortical elaboration.
+
+**Attention, when the senses are borrowed.** A grown sense perceives in the context the
+rest of the brain holds: the memory a moment ago, the narrative, and the gain affect
+puts on perception modulate its encoder from the first layer (``TopDownModulation``).
+A frozen encoder cannot be modulated — it computes the same function whatever the being
+is looking for. So with ``senses="pretrained"`` the top-down context moves here, to the
+relay every sense passes through on its way to the workspace: one gain and shift per
+sense on the tokens it hands the workspace (vision's slots, hearing's frames). The
+context is the same one, so the affect gain head keeps its outlet, trained by whether
+attending that way helped — on this machine, where the borrowed senses' trainable
+parts always run.
 """
 
 from __future__ import annotations
@@ -29,6 +40,7 @@ import torch
 import torch.nn as nn
 
 from ..config import Config
+from .modulation import TopDownModulation
 
 
 class Thalamus(nn.Module):
@@ -41,6 +53,21 @@ class Thalamus(nn.Module):
         self.relay = nn.Sequential(
             nn.Linear(cfg.sensor_dim, dim), nn.GELU(), nn.LayerNorm(dim)
         )
+        if getattr(cfg, "senses", "grown") == "pretrained":
+            # Identity at first (zero-initialised), as the grown senses' modulation is.
+            self.vision_gain = TopDownModulation(dim)
+            self.hearing_gain = TopDownModulation(dim)
+
+    def attend(self, seen: dict, heard: dict, context: Optional[torch.Tensor]):
+        """The borrowed senses' tokens as the workspace receives them: each sense's
+        slots / frames under a gain and shift set by the top-down ``context``. The
+        senses' own token sets are left as they were (what the world was, for the
+        objectives that score it); only what enters the workspace is attended."""
+        if context is None or not hasattr(self, "vision_gain"):
+            return seen, heard
+        seen = dict(seen, slots_last=self.vision_gain(seen["slots_last"], context))
+        heard = dict(heard, frames=self.hearing_gain(heard["frames"], context))
+        return seen, heard
 
     def forward(self, sensors: torch.Tensor) -> torch.Tensor:
         """``sensors`` is ``[B, sensor_dim]`` of measured interoceptive channels.

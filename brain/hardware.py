@@ -289,3 +289,52 @@ def teacher_tokenizer_problem(teacher: str, tokenizer: str) -> Optional[str]:
         f"guarantees the shared vocabulary distillation needs, and without one the "
         f"trainer turns distillation off and the resident teacher teaches nothing"
     )
+
+
+# ------------------------------------------------------- a run's memory, estimated
+#: Measured per-window activation memory at width 1152 in bf16 with gradient
+#: checkpointing, scaling as width**0.6 (the presets in ``brain/config.py``). Measured
+#: on grown senses, so for borrowed ones — no frame encoder over 196 patches a frame —
+#: it is an upper bound; ``scripts/vram_probe.py`` measures the real figure.
+ACTIVATION_PER_WINDOW = 161e6
+
+
+def training_memory(cfg, batch: int, eight_bit: bool = True, encoders_here: bool = False,
+                    teacher_gb: float = 0.0, feature_depth: int = 4) -> dict:
+    """What one training run holds on the coordinator, in GB, by part.
+
+    Parameters are counted on the meta device (no memory). ``encoders_here``: the owner
+    let this machine run the frozen encoders (``--encode-on-coordinator``); otherwise
+    they are on the feature hosts and cost nothing here but the features in flight.
+    """
+    import torch
+
+    from .brain import TARGET_MODULES, Brain
+    from .memory import NarrativeCortex
+
+    with torch.device("meta"), torch.random.fork_rng(devices=[]):
+        brain = Brain(cfg)
+        narrative = NarrativeCortex(cfg)
+    unique = {id(p): p for p in list(brain.parameters()) + list(narrative.parameters())}
+    trainable = sum(p.numel() for p in unique.values() if p.requires_grad)
+    mirrored = sum(p.numel() for name in TARGET_MODULES
+                   for p in {id(q): q for q in getattr(brain, name).parameters()}.values())
+    weights = 2.0 if cfg.param_dtype == "bf16" else 4.0
+    state = trainable * (2 * weights + (2.0 if eight_bit else 8.0)) + mirrored * 2.0
+    windows = batch * cfg.sequence_length
+    activations = ACTIVATION_PER_WINDOW * (cfg.model_dim / 1152) ** 0.6 * windows
+    episodic = cfg.episodic_capacity * (cfg.model_dim + cfg.identity_dim) * 2.0
+    out = {"trainable": trainable, "state_gb": state / 1e9,
+           "activations_gb": activations / 1e9, "episodic_gb": episodic / 1e9}
+    if getattr(cfg, "senses", "grown") == "pretrained":
+        from .regions.frozen import feature_bytes, spec_parameters, specs_for
+
+        specs = specs_for(cfg)
+        per_window = sum(feature_bytes(spec, cfg) for spec in specs.values())
+        out["features_gb"] = per_window * windows * (feature_depth + 1) / 1e9
+        out["frozen_parameters"] = sum(spec_parameters(s) or 0 for s in specs.values())
+        out["encoders_gb"] = (out["frozen_parameters"] * 2.0 / 1e9) if encoders_here else 0.0
+    out["teacher_gb"] = float(teacher_gb)
+    out["total_gb"] = sum(v for k, v in out.items() if k.endswith("_gb"))
+    return out
+

@@ -52,6 +52,15 @@ there, chosen by a flag:
                         byte crosses the network, which then bounds the whole run, and
                         it says so with the numbers before starting.
 
+**224p for borrowed senses** (``--resolution 224``). The presets from 16 GB up read the
+life through DINOv2, which looks at 224x224 (``senses=pretrained``); at 112 it would be
+interpolating up from a quarter of the pixels it was trained on. ``--resolution 224``
+keeps a 256-pixel short side for the same crop margin as 128 gives 112. The archive
+grows less than the pixel count does — H.264 at a fixed quality spends roughly
+pixels^0.75 — so ``archive_estimate``: ~80 MB per hour at 128p (14 TB for 175,000
+hours), ~200 MB per hour at 256p (~35 TB), audio included. The feature hosts each read
+their own copy, so it is that size on every host that serves vision.
+
 This is lossy and it does not touch the originals. Keep them.
 """
 
@@ -78,6 +87,21 @@ TRANSCRIPT_SUFFIXES = (".transcript.jsonl", ".jsonl")
 
 # docs/distributed.md: the 1080p archive, and what moving it once takes per link.
 ARCHIVE_BYTES = 350e12
+
+#: The short side kept for each resolution the senses read: the loader centre-crops
+#: to the resolution, and the margin is what makes the crop a crop.
+RESOLUTIONS = {112: 128, 224: 256}
+#: The life as the docs measure it, and what an hour of it is at 128p (14 TB in all).
+LIFE_HOURS = 175_000
+AUDIO_BYTES_PER_HOUR = 32_000 / 8 * 3600          # 16 kHz mono AAC at ~32 kbit/s
+VIDEO_BYTES_PER_HOUR_128 = 14e12 / LIFE_HOURS - AUDIO_BYTES_PER_HOUR
+
+
+def archive_estimate(height: int, hours: float = LIFE_HOURS) -> float:
+    """Bytes of an archive transcoded to a ``height`` short side: video scaling as
+    pixels**0.75 at a fixed CRF from the measured 128p figure, plus the audio."""
+    video = VIDEO_BYTES_PER_HOUR_128 * ((height / 128) ** 2) ** 0.75
+    return hours * (video + AUDIO_BYTES_PER_HOUR)
 LINKS = (("1 GbE", 125e6), ("10 GbE", 1.25e9), ("Wi-Fi", 40e6))
 #: Shipped bytes held for devices at once (each in flight until its result is back).
 MAX_INFLIGHT_BYTES = 2 << 30
@@ -463,8 +487,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("corpus", type=Path)
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--height", type=int, default=128,
-                        help="short side in pixels (the loader crops to 112)")
+    parser.add_argument("--height", type=int, default=None,
+                        help="short side in pixels (default: from --resolution)")
+    parser.add_argument("--resolution", type=int, default=112, choices=sorted(RESOLUTIONS),
+                        help="what the senses read: 112 (grown vision) or 224 (DINOv2, "
+                             "borrowed senses); sets the short side to 128 or 256")
     parser.add_argument("--crf", type=int, default=28, help="H.264 quality, lower is better")
     parser.add_argument("--rate", type=int, default=16_000, help="audio sample rate")
     parser.add_argument("--workers", type=int, default=8,
@@ -492,6 +519,11 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Optional[Sequence[str]] = None, *, coordinator=None) -> int:
     args = build_parser().parse_args(argv)
 
+    if args.height is None:
+        args.height = RESOLUTIONS[args.resolution]
+    if args.height < args.resolution:
+        raise SystemExit(
+            f"--height {args.height} is below the {args.resolution} the loader crops to.")
     if not ffmpeg_available():
         raise SystemExit("ffmpeg is not on PATH; install it (apt install ffmpeg).")
     if args.height < 112:
@@ -518,6 +550,9 @@ def main(argv: Optional[Sequence[str]] = None, *, coordinator=None) -> int:
 
     source_bytes = sum(f.stat().st_size for f in files if f.exists())
     print(f"{len(files):,} files · {source_bytes/1e12:.2f} TB · -> {args.out} at {args.height}p")
+    print(f"  at {args.height}p an hour of the life is ~{archive_estimate(args.height, 1) / 1e6:.0f} MB; "
+          f"the {LIFE_HOURS:,}-hour life would be ~{archive_estimate(args.height) / 1e12:.0f} TB "
+          f"(~{archive_estimate(128) / 1e12:.0f} TB at 128p)")
     if args.distributed:
         if args.shared_root is not None:
             print(f"  distributed: workers read from the shared folder {args.shared_root} "

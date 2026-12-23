@@ -346,7 +346,8 @@ class Pipeline:
             "--log-every", "50",
             "--viz", "--port", str(self.args.port), "--host", self.args.host,
             "--max-steps", "0",
-        ]
+        ] + (["--encode-on-coordinator"] if getattr(self.args, "encode_on_coordinator", False)
+             else [])
 
     def stage_preflight(self, budget: float) -> int:
         """Fail here rather than four hours in.
@@ -366,6 +367,8 @@ class Pipeline:
             command += ["--gpu-decode"]
         if self.args.modern_text:
             command += ["--modern-text"]
+        if getattr(self.args, "encode_on_coordinator", False):
+            command += ["--encode-on-coordinator"]
 
         code = run(command, self.logs / "preflight.log")
         print((self.logs / "preflight.log").read_text().split("Preflight")[-1].strip()[:2000])
@@ -698,6 +701,9 @@ def build_parser() -> argparse.ArgumentParser:
                              "Whisper covers hearing in the meantime")
     parser.add_argument("--preset", default=None,
                         help="size the brain for your card: 16gb / 24gb / 32gb / cpu")
+    parser.add_argument("--encode-on-coordinator", action="store_true",
+                        help="borrowed senses: let this machine run DINOv2/Whisper (one "
+                             "machine). Off: they run on feature hosts only")
     parser.add_argument("--gpu-decode", action="store_true",
                         help="decode video on NVDEC; pair with few --workers")
     parser.add_argument("--skip-fetch", action="store_true",

@@ -116,12 +116,18 @@ class TrainingPublisher:
         vision: Dict[str, Any] = {}
         if video is not None:
             vision["input"] = _to_rgb_bytes(video[0, 0])
-        if "visual_reconstruction" in outputs:
+        borrowed = getattr(self.cfg, "senses", "grown") == "pretrained"
+        side = self.cfg.patches_per_side
+        if borrowed:
+            # Borrowed vision rebuilds frozen features, not pixels: there is no picture
+            # of its reconstruction, but its slots' ownership of the patch grid is one.
+            from ..regions.frozen import grid_side, specs_for
+
+            side = grid_side(specs_for(self.cfg)["vision"])
+        elif "visual_reconstruction" in outputs:
             vision["reconstruction"] = _to_rgb_bytes(outputs["visual_reconstruction"][0, 0])
         if "decoder_masks" in outputs:
-            vision["slots"] = slot_overlay(
-                outputs["decoder_masks"][0, 0], self.cfg.image_size, self.cfg.patches_per_side
-            )
+            vision["slots"] = slot_overlay(outputs["decoder_masks"][0, 0], self.cfg.image_size, side)
         return vision
 
     def _audio(self, outputs, vocoder) -> Dict[str, Any]:

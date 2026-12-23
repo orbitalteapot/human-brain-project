@@ -213,7 +213,8 @@ def test_no_parameter_is_dead_in_a_subword_brain(trainer, subword, video_file, t
                              collate_fn=SpeechCorpusDataset.collate),
     }
     model = trainer.model
-    reached = {name: False for name, _ in model.named_parameters()}
+    assert all(p.requires_grad for p in model.parameters()), "a grown brain has nothing frozen"
+    reached = {name: False for name, p in model.named_parameters() if p.requires_grad}
     for _ in range(3):
         for source, loader in loaders.items():
             model.zero_grad(set_to_none=True)

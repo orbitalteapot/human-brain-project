@@ -164,7 +164,7 @@ def hardware_decoder(enabled: bool):
 
 
 def decode_media_windows(
-    path: Union[str, Path], cfg: Config
+    path: Union[str, Path], cfg: Config, frames: bool = True
 ) -> Iterator[Dict[str, object]]:
     """Yield consecutive perceptual windows from one media file, in order.
 
@@ -179,7 +179,7 @@ def decode_media_windows(
     """
     if getattr(cfg, "gpu_decode", False) and hardware_decoder(True) is not None:
         produced = False
-        for window in _decode(path, cfg, hardware_decoder(True)):
+        for window in _decode(path, cfg, hardware_decoder(True), frames):
             produced = True
             yield window
         if produced:
@@ -189,10 +189,14 @@ def decode_media_windows(
             f"GPU decode produced nothing for {Path(path).name} — the NVDEC path is not "
             f"working (driver?). Falling back to CPU decoding for the rest of this run."
         )
-    yield from _decode(path, cfg, None)
+    yield from _decode(path, cfg, None, frames)
 
 
-def _decode(path: Union[str, Path], cfg: Config, accelerator) -> Iterator[Dict[str, object]]:
+def _decode(path: Union[str, Path], cfg: Config, accelerator,
+            keep_frames: bool = True) -> Iterator[Dict[str, object]]:
+    """``keep_frames=False``: every frame is still decoded — window boundaries are the
+    same whatever is kept — but none is converted, cropped or kept. The coordinator of a
+    run with borrowed senses on feature hosts needs no pixels: the hosts read them."""
     import av  # lazy: only video training needs a decoder
 
     path = Path(path)
@@ -235,7 +239,8 @@ def _decode(path: Union[str, Path], cfg: Config, accelerator) -> Iterator[Dict[s
             audio, present = _fit_audio(chunks, cfg.audio_samples)
             text = _text_for_window(segments, start, start + span)
             return {
-                "video": _resample_frames(frames, cfg.video_frames, size),
+                "video": (_resample_frames(frames, cfg.video_frames, size) if keep_frames
+                          else np.zeros((0,), dtype=np.float32)),
                 "audio": audio,
                 "text": text,
                 "audio_present": present,
@@ -258,7 +263,9 @@ def _decode(path: Union[str, Path], cfg: Config, accelerator) -> Iterator[Dict[s
                 frames, chunks = [], []
                 window_index = index
 
-            if isinstance(frame, av.VideoFrame):
+            if isinstance(frame, av.VideoFrame) and not keep_frames:
+                frames.append(None)
+            elif isinstance(frame, av.VideoFrame):
                 rgb = frame.reformat(
                     width=scaled[0], height=scaled[1], format="rgb24"
                 ).to_ndarray()
@@ -292,8 +299,12 @@ class MediaWindowDataset(IterableDataset):
         cfg: Config,
         sequence_length: int = 8,
         repeat: bool = True,
+        frames: bool = True,
     ):
+        """``frames=False``: windows without pixels (``video`` is empty) — for a
+        coordinator whose borrowed senses' features come from feature hosts."""
         super().__init__()
+        self.frames = frames
         if sequence_length < 1:
             raise ValueError("sequence_length must be positive")
         self.root = Path(root)
@@ -339,7 +350,7 @@ class MediaWindowDataset(IterableDataset):
                 stream = f"{path}#{viewing}"
                 pending: List[Dict[str, object]] = []
                 chunk = 0
-                for window in decode_media_windows(path, self.cfg):
+                for window in decode_media_windows(path, self.cfg, frames=self.frames):
                     pending.append(window)
                     if len(pending) == self.sequence_length:
                         yield self._collate(pending, path, stream, chunk)

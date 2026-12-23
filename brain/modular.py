@@ -61,11 +61,26 @@ def run_module(
         frozen = sum(p.numel() for p in model.parameters() if not p.requires_grad)
         print(f"Training {name}: {active/1e6:.1f}M active, {frozen/1e6:.1f}M frozen")
 
+    # Borrowed senses: their frozen encoders on the feature hosts (or here only with
+    # --encode-on-coordinator). Reading alone needs neither.
+    features = feature_server = None
+    if cfg.senses == "pretrained" and source != "text":
+        from .regionparallel.launch import start_features
+
+        corpus = getattr(args, "corpus", None)
+        features, feature_server = start_features(
+            args, cfg, device, corpus if source == "media" else None,
+            raw_only=source != "media")
+
     trainer = LifespanTrainer(
-        model, cfg, device, total_steps=args.max_steps or 100_000, curriculum=curriculum
+        model, cfg, device, total_steps=args.max_steps or 100_000, curriculum=curriculum,
+        features=features,
     )
+    trainer.feature_depth = getattr(args, "feature_depth", trainer.feature_depth)
     if args.checkpoint.exists():
         trainer.load(args.checkpoint)
+    else:
+        trainer.begin_life()          # a new brain: reading starts from the teacher's lexicon
 
     loader = loader_factory(cfg)
     publisher = None
@@ -139,6 +154,10 @@ def run_module(
     finally:
         release(args.checkpoint.parent)
         trainer.save(args.checkpoint)
+        if getattr(features, "pool", None) is not None:
+            features.pool.stop()
+        if feature_server is not None:
+            feature_server.stop()
         print(
             f"[{name}] saved {args.checkpoint} at step {trainer.steps} "
             f"after {(time.time() - started)/3600:.2f}h."

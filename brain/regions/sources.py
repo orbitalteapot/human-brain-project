@@ -1,0 +1,259 @@
+"""Where a borrowed sense's frozen features come from.
+
+The owner's rule: nothing that is not trained runs on the coordinator. DINOv2 and
+Whisper run on the feature hosts, and the coordinator holds only their specs and their
+weights' fingerprints. Two sources implement that, with one interface the trainer, the
+conversation and ``Brain.encode`` call:
+
+``HostFeatures``   the feature hosts (``brain.regionparallel.features.FeaturePool``):
+                   media windows by id, read from each host's own corpus copy;
+                   raw input (a camera, a microphone, an utterance) sent as it is.
+                   In training, with no host serving an encoder, the step **pauses**
+                   and says so once; it resumes when one joins. In conversation the
+                   sense is simply unavailable, and the being is told so.
+``LocalFeatures``  this machine runs the encoders — only when its owner passed
+                   ``--encode-on-coordinator`` (a single-machine setup). It is the only
+                   place on the coordinator a frozen encoder is ever built.
+
+``encode(modality, raw, long=False, wait=False)`` is what ``Brain.encode`` / ``hear`` call
+for raw input; ``submit(batch)`` / ``collect(ticket)`` / ``media(batch)`` give a media
+batch's features as ``{"vision": {"patches", "cls"}, "hearing": {"frames"}}`` with
+``[B, L, ...]`` tensors; ``digests()`` / ``expect(digests)`` carry the encoders'
+fingerprints between a checkpoint and the hosts.
+"""
+
+from __future__ import annotations
+
+import time
+from typing import Callable, Dict, List, Optional
+
+import torch
+
+from . import frozen
+
+Features = Dict[str, Dict[str, torch.Tensor]]
+
+
+def describe_choice(encode_here: bool, hosts: bool) -> str:
+    """Where a run's frozen encoders run, in one line — what preflight and train say."""
+    if encode_here and hosts:
+        return ("feature hosts, and this machine when none serves an encoder "
+                "(--encode-on-coordinator)")
+    if encode_here:
+        return "this machine (--encode-on-coordinator): DINOv2 and Whisper run beside the core"
+    return ("feature hosts only: with none serving an encoder training pauses until one "
+            "does; this machine never runs a frozen encoder")
+
+
+class LocalFeatures:
+    """The frozen encoders on this machine — the owner's explicit choice only."""
+
+    where = "this machine"
+
+    def __init__(self, specs: Dict[str, dict], device="cpu", chunk: int = 32):
+        self.specs = dict(specs)
+        self.device = torch.device(device)
+        self.chunk = max(1, int(chunk))
+        self.encoders: Dict[str, object] = {}
+
+    def encoder(self, modality: str):
+        if modality not in self.encoders:
+            self.encoders[modality] = frozen.build_encoder(self.specs[modality], self.device)
+        return self.encoders[modality]
+
+    def available(self, modality: str) -> bool:
+        return modality in self.specs
+
+    def encode(self, modality: str, raw: torch.Tensor, long: bool = False,
+               wait: bool = False) -> Optional[Dict[str, torch.Tensor]]:
+        encoder = self.encoder(modality)
+        if modality == frozen.HEARING and long:
+            out = encoder.long(raw.reshape(-1, raw.shape[-1]))
+        else:
+            out = encoder.features(raw)
+        # A copy outside inference mode, on the caller's device: trainable layers take
+        # it as input and autograd may keep it.
+        return {k: v.to(raw.device).clone() for k, v in out.items()}
+
+    def media(self, batch: dict) -> Features:
+        """A media batch's features, ``[B, L, ...]``, encoded here in chunks of windows."""
+        out: Features = {}
+        for modality, key in ((frozen.VISION, "video"), (frozen.HEARING, "audio")):
+            if modality not in self.specs:
+                continue
+            raw = batch[key]
+            rows, length = raw.shape[:2]
+            flat = raw.reshape(rows * length, *raw.shape[2:])
+            encoder = self.encoder(modality)
+            parts = [encoder.features(flat[i:i + self.chunk].to(self.device))
+                     for i in range(0, flat.shape[0], self.chunk)]
+            out[modality] = {name: torch.cat([p[name] for p in parts]).reshape(
+                rows, length, *parts[0][name].shape[1:]) for name in parts[0]}
+        return out
+
+    def submit(self, batch: dict):
+        return None              # nothing to prefetch: encoded when collected
+
+    def collect(self, ticket) -> Features:
+        raise RuntimeError("LocalFeatures has no tickets")
+
+    def digests(self) -> Dict[str, str]:
+        return {name: encoder.digest() for name, encoder in self.encoders.items()}
+
+    def expect(self, digests: Dict[str, str], log: Callable[[str], None] = print) -> None:
+        for name, digest in (digests or {}).items():
+            if not digest or name not in self.specs:
+                continue
+            own = self.encoder(name).digest()
+            if own != digest:
+                log(f"!! The {name} encoder here ({own}) is not the one this brain grew up "
+                    f"with ({digest}): its senses would see another world.")
+
+    def describe(self) -> str:
+        return describe_choice(True, False)
+
+
+class HostFeatures:
+    """The feature hosts, through a ``FeaturePool``; this machine encodes nothing."""
+
+    where = "feature hosts"
+
+    def __init__(self, pool, log: Callable[[str], None] = print, pause_after: float = 2.0):
+        self.pool = pool
+        self.log = log
+        self.pause_after = pause_after
+        self.paused: Optional[float] = None
+        self.pauses = 0
+
+    @property
+    def specs(self) -> Dict[str, dict]:
+        return self.pool.specs
+
+    def available(self, modality: str) -> bool:
+        return self.pool.serving(modality)
+
+    # ------------------------------------------------------------- training
+    def _waiting(self, what: str):
+        """Pause (said once), and resume (said once), around a wait for features."""
+        missing = self.pool.missing()
+        if self.paused is None:
+            self.paused = time.monotonic()
+            self.pauses += 1
+            here = getattr(self.pool, "local_device", None)
+            missing = [m for m in missing if not here] or [
+                name for name in self.pool.specs if not any(
+                    name in w.encoders for w in self.pool.workers.values()
+                    if w.ready and not w.gone)]
+            reason = (f"no connected host serves {', '.join(missing)}" if missing
+                      else "the feature hosts are behind")
+            then = ("this machine encodes them after a short wait (--encode-on-coordinator)"
+                    if here else "it resumes as soon as a host serves it (this machine does "
+                    "not run frozen encoders without --encode-on-coordinator)")
+            self.log(f"!! Training paused: {reason}. Waiting for {what}; {then}.")
+
+    def _resumed(self) -> None:
+        if self.paused is not None:
+            self.log(f"Training resumed: features arrived after "
+                     f"{time.monotonic() - self.paused:.0f} s.")
+            self.paused = None
+
+    def submit(self, batch: dict):
+        return self.pool.submit(batch)
+
+    def collect(self, ticket) -> Features:
+        try:
+            out = self.pool.collect(ticket, timeout=self.pause_after)
+        except TimeoutError:
+            self._waiting("this step's features")
+            out = self.pool.collect(ticket)
+        self._resumed()
+        return out
+
+    def media(self, batch: dict) -> Features:
+        return self.collect(self.submit(batch))
+
+    def encode(self, modality: str, raw: torch.Tensor, long: bool = False,
+               wait: bool = False) -> Optional[Dict[str, torch.Tensor]]:
+        """Raw input's features from a host. ``wait=False`` (conversation): None at
+        once when no host serves the sense now. ``wait=True`` (training): pause."""
+        tensor = raw.detach()
+        if modality == frozen.HEARING:
+            tensor = tensor.reshape(-1, tensor.shape[-1])
+        tensor = tensor.to(torch.float16 if modality == frozen.VISION else torch.float32)
+        if not wait:
+            try:
+                out = self.pool.raw(modality, tensor, wait=False, timeout=30.0)
+            except (TimeoutError, Exception):      # a host that left mid-request
+                return None
+        else:
+            try:
+                out = self.pool.raw(modality, tensor, timeout=self.pause_after)
+            except TimeoutError:
+                self._waiting(f"{modality} features")
+                out = self.pool.raw(modality, tensor)
+            self._resumed()
+        if out is None:
+            return None
+        if modality == frozen.HEARING and not long:
+            # A window's worth: the same positions a media window has.
+            out = {"frames": out["frames"][:, : frozen.frames_per_window(self.specs[modality])]}
+        return {k: v.to(raw.device) for k, v in out.items()}
+
+    def digests(self) -> Dict[str, str]:
+        return dict(self.pool.reference)
+
+    def expect(self, digests: Dict[str, str], log: Callable[[str], None] = print) -> None:
+        """The fingerprints this brain's senses were trained with: a host whose weights
+        differ is refused from now on."""
+        for name, digest in (digests or {}).items():
+            if not digest:
+                continue
+            held = self.pool.reference.get(name)
+            if held is not None and held != digest:
+                log(f"!! The hosts' {name} encoder ({held}) is not the one this brain grew "
+                    f"up with ({digest}); hosts with those weights are refused.")
+                self.pool.reference[name] = digest
+            else:
+                self.pool.reference.setdefault(name, digest)
+
+    def describe(self) -> str:
+        return describe_choice(bool(getattr(self.pool, "local_device", None)), True)
+
+    def lines(self) -> List[str]:
+        return self.pool.describe()
+
+
+def to_device(features: Optional[Features], device, dtype) -> Optional[Features]:
+    if features is None:
+        return None
+    return {modality: {name: value.to(device=device, dtype=dtype, non_blocking=True)
+                       for name, value in parts.items()}
+            for modality, parts in features.items()}
+
+
+def window(features: Optional[Features], index: int) -> Optional[Features]:
+    """One window of a media batch's features: ``[B, L, ...]`` → ``[B, ...]``."""
+    if features is None:
+        return None
+    return {modality: {name: value[:, index] for name, value in parts.items()}
+            for modality, parts in features.items()}
+
+
+def synthetic_features(cfg, rows: int, length: int,
+                       generator: Optional[torch.Generator] = None) -> Features:
+    """Features of the right shape and kind (fp16, unit scale) for a media batch,
+    without an encoder: what ``scripts/vram_probe.py`` measures the coordinator with
+    (the encoders are on the hosts, so their memory is not this machine's)."""
+    specs = frozen.specs_for(cfg)
+    vision, hearing = specs[frozen.VISION], specs[frozen.HEARING]
+    side, width = frozen.grid_side(vision), frozen.feature_width(vision)
+    frames = cfg.video_frames
+
+    def draw(*shape):
+        return torch.randn(*shape, generator=generator).to(torch.float16)
+
+    return {frozen.VISION: {"patches": draw(rows, length, frames, side * side, width),
+                            "cls": draw(rows, length, frames, width)},
+            frozen.HEARING: {"frames": draw(rows, length, frozen.frames_per_window(hearing),
+                                            frozen.feature_width(hearing))}}
+

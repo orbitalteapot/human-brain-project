@@ -24,10 +24,17 @@ own copy of the corpus, and returns their features in fp16. Frames never cross.
 * **A host's encoder must be the same function as everyone's.** Each reports its
   weights' fingerprint; a host that differs from the reference is not used.
 * **Never a step without a sense.** If no host serves an encoder, the pool says so once
-  and waits — or, with ``local_device``, encodes here after ``fallback_after`` seconds.
+  and waits — training pauses until one joins. Only with ``local_device`` (the owner's
+  ``--encode-on-coordinator``) does the coordinator encode a shard itself, after
+  ``fallback_after`` seconds; otherwise it never builds a frozen encoder.
+* **Raw input** — a live camera's frames, a microphone's sound, a speech-corpus
+  utterance the coordinator's loader decoded — goes to a serving host as it is
+  (``raw``) and comes back as features, the same function as a window from a host's
+  own corpus copy.
 
-``encode(window_ids) -> features`` is the interface the brain's senses will call;
-``metrics()`` reports bytes, waits, and each host's share.
+``encode(window_ids) -> features`` is the interface the brain's senses call (the trainer
+through ``brain/regions/sources.py``); ``metrics()`` reports bytes, waits, and each
+host's share.
 """
 
 from __future__ import annotations
@@ -79,6 +86,7 @@ class Shard:
     avoid: set = field(default_factory=set)  # hosts that refused it
     sent: Dict[str, float] = field(default_factory=dict)
     queued_at: float = 0.0
+    payload: Optional[Tuple[list, bytes]] = None   # raw input, packed: not a corpus read
     done: bool = False
     result: Optional[Dict[str, torch.Tensor]] = None
     error: Optional[str] = None
@@ -264,6 +272,45 @@ class FeaturePool:
     def encode(self, ids: Sequence[Sequence[WindowId]], timeout: Optional[float] = None):
         """``encode(window_ids) -> features``: what a sense asks for, synchronously."""
         return self.collect(self.submit_ids(ids), timeout)
+
+    def serving(self, encoder: str) -> bool:
+        """Whether a connected host serves ``encoder`` now (or this machine may)."""
+        with self._lock:
+            return bool(self.local_device) or any(
+                encoder in w.encoders for w in self.workers.values()
+                if w.ready and not w.gone and w.session.lost is None)
+
+    def missing(self) -> List[str]:
+        """The encoders no connected host serves now."""
+        return [name for name in self.specs if not self.serving(name)]
+
+    def raw(self, encoder: str, tensor: torch.Tensor, timeout: Optional[float] = None,
+            wait: bool = True) -> Optional[Dict[str, torch.Tensor]]:
+        """Features of raw input (``[N, ...]`` frames or samples) from a serving host.
+
+        ``wait=False``: None at once when no host serves the encoder now — a
+        conversation is told its sense is unavailable rather than kept waiting."""
+        if not wait and not self.serving(encoder):
+            return None
+        ticket = Ticket(key=next(self._tickets), rows=1, length=1)
+        shard = Shard(id=f"r{next(self._ids)}", encoder=encoder, path="", bytes=0, start=0,
+                      count=int(tensor.shape[0]), ticket=ticket, slot=(0, 0),
+                      queued_at=time.monotonic(),
+                      payload=wire.pack({"input": tensor.detach().cpu()}))
+        ticket.shards.append(shard)
+        with self._lock:
+            self.shards[shard.id] = shard
+            self.pending.append(shard)
+        self._wake.set()
+        finished = ticket.done.wait(timeout)
+        with self._lock:
+            self.shards.pop(shard.id, None)
+        if not finished:
+            shard.done = True
+            raise TimeoutError(f"no {encoder} features for raw input in {timeout} s")
+        if ticket.failed:
+            raise RegionError(ticket.failed)
+        return shard.result
 
     def stream(self, batches: Iterable[dict], depth: int = 4
                ) -> Iterator[Tuple[dict, Dict[str, Dict[str, torch.Tensor]], dict]]:
@@ -501,14 +548,19 @@ class FeaturePool:
 
     def _send(self, worker: _Worker, shard: Shard) -> bool:
         try:
-            worker.session.send("encode", key=shard.id, encoder=shard.encoder,
-                                path=shard.path, bytes=shard.bytes, start=shard.start,
-                                count=shard.count)
+            if shard.payload is not None:
+                meta, data = shard.payload
+                worker.session.send("encode_raw", data, key=shard.id, encoder=shard.encoder,
+                                    tensors=meta)
+            else:
+                worker.session.send("encode", key=shard.id, encoder=shard.encoder,
+                                    path=shard.path, bytes=shard.bytes, start=shard.start,
+                                    count=shard.count)
         except (OSError, ValueError):
             return False
         shard.sent[worker.name] = time.monotonic()
         worker.in_flight[shard.id] = shard
-        shard.ticket.bytes_out += 200
+        shard.ticket.bytes_out += 200 + (len(shard.payload[1]) if shard.payload else 0)
         return True
 
     def _stragglers(self, live: List[_Worker], now: float) -> None:
@@ -553,9 +605,12 @@ class FeaturePool:
                     local["encoders"][shard.encoder] = build_encoder(
                         self.specs[shard.encoder], self.local_device)
                 encoder = local["encoders"][shard.encoder]
-                windows = local["reader"].read(shard.path, shard.bytes, shard.start,
-                                               shard.count, encoder.modality)
-                shard.result = encoder(windows)
+                if shard.payload is not None:
+                    shard.result = encoder.raw(wire.unpack(*shard.payload)["input"])
+                else:
+                    windows = local["reader"].read(shard.path, shard.bytes, shard.start,
+                                                   shard.count, encoder.modality)
+                    shard.result = encoder(windows)
             with self._lock:
                 self.local_shards += 1
             self._finish(shard, HERE, 0)

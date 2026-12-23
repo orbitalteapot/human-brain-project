@@ -16,9 +16,50 @@ import torch
 PARAM_DTYPES = {"fp32": torch.float32, "bf16": torch.bfloat16}
 
 
+SENSES = ("grown", "pretrained")
+
+
 @dataclass
 class Config:
-    # Raw visual stream. No pretrained detector, classifier, or visual backbone is used.
+    # Where seeing and hearing come from.
+    #
+    #   grown        the senses are grown from the life like everything else: vision
+    #                from RGB pixels, hearing from the waveform, every weight trained.
+    #   pretrained   the senses are borrowed instruments: frozen DINOv2 (vision) and
+    #                Whisper's encoder (hearing) run on the feature hosts — never on
+    #                the coordinator — and only what sits above them is trained here:
+    #                slot attention over the patch features, temporal integration and
+    #                identity; a projector, a small transformer and the character CTC
+    #                head over Whisper's positions. The core grows into what that frees.
+    #
+    # The self, and everything coupled to it every moment, is grown from the life in
+    # both. See docs/region-parallel.md, "Borrowed senses".
+    senses: str = "grown"
+    # The frozen encoders (``senses="pretrained"``): a model name, ``stand-in[:width
+    # [:seed]]`` for a small randomly initialised one (tests, dry runs), or a JSON spec.
+    vision_encoder: str = "facebook/dinov2-base"
+    hearing_encoder: str = "openai/whisper-large-v3-turbo"
+    # DINOv2's 16x16 patch grid at 224 px, average-pooled 2x2: 64 tokens a frame.
+    vision_pool: int = 2
+    # Whisper's 50 positions a second, pooled 4x: 12.5 a second, 25 per window.
+    hearing_pool: int = 4
+    # Depth of the trainable transformer over Whisper's positions.
+    borrowed_hearing_layers: int = 4
+    # Character distributions per hearing position for CTC: 12.5 positions a second is
+    # fewer than the ~15 characters a second of speech, which CTC cannot align, so each
+    # position spells ``ctc_upsample`` characters (50 a second at 4).
+    ctc_upsample: int = 4
+    # Borrowed vision is trained by rebuilding the frozen features from its slots
+    # (DINOSAUR): this weights that objective, as pixel_reconstruction_weight weights
+    # the pixels of grown vision.
+    feature_reconstruction_weight: float = 1.0
+    # Reading: initialise the shared lexicon from the teacher's input embeddings (when
+    # its vocabulary is the brain's). The rows stay trainable — the being's own from
+    # then on — and nothing of the teacher is kept on the coordinator.
+    lexicon_from_teacher: bool = True
+
+    # Raw visual stream. No pretrained detector, classifier, or visual backbone is used
+    # by grown senses; borrowed senses read frames at this size through DINOv2.
     image_size: int = 112
     patch_size: int = 8
     video_frames: int = 8
@@ -124,6 +165,11 @@ class Config:
     text_encoder_layers: int = 6         # language cortex (comprehension)
     language_production_layers: int = 8  # Broca's area (text generation)
     narrative_layers: int = 2            # slow timescale over events
+    # The cerebellum's world model: residual blocks over the memory state before the
+    # prediction of the next workspace (0 keeps the single two-layer predictor), and
+    # their hidden width as a multiple of memory_dim.
+    cerebellum_layers: int = 0
+    cerebellum_expansion: int = 4
 
     # Global workspace token budget. The workspace attends over real structure —
     # individual objects, audio frames, words — rather than one pooled vector per
@@ -233,10 +279,19 @@ class Config:
             raise ValueError("decode_frames must be between 1 and video_frames")
         if self.sequence_length < 1:
             raise ValueError("sequence_length must be positive")
+        if self.senses not in SENSES:
+            raise ValueError(f"senses must be one of {SENSES}, not {self.senses!r}")
+        if self.ctc_upsample < 1 or self.vision_pool < 1 or self.hearing_pool < 1:
+            raise ValueError("ctc_upsample, vision_pool and hearing_pool must be positive")
         if self.teacher_max_gb < 0:
             # Caught here rather than at load time, which is after the brain is built:
             # a typo should not cost the minutes it takes to get there.
             raise ValueError("teacher_max_gb must be 0 (no cap) or positive")
+
+    @property
+    def borrowed_senses(self) -> bool:
+        """Whether seeing and hearing are frozen pretrained encoders (on feature hosts)."""
+        return self.senses == "pretrained"
 
     @property
     def torch_dtype(self) -> torch.dtype:
@@ -311,6 +366,14 @@ class Config:
 # bytes per parameter instead of 7.4. On aarch64, where a bitsandbytes wheel may simply
 # not exist, that fallback pushes the 8, 16, 24 and 32 GB entries past their card. The
 # trainer now says which backend it got and what it costs; believe it over this table.
+
+#: What the presets from 16 GB up share: borrowed senses — frozen DINOv2 ViT-B/14 and
+#: Whisper large-v3-turbo's encoder on the feature hosts, read at 224 px. Their notes'
+#: memory (``brain.hardware.training_memory``: state, activations, the full episodic
+#: bank, features in flight) is an upper bound: the per-window activation figure was
+#: measured on grown senses, whose frame encoder borrowed vision does not have.
+BORROWED = {"senses": "pretrained", "image_size": 224}
+
 PRESETS = {
     # Small cards. Shallower as well as narrower: at a few hundred million parameters
     # the depth of the full stack buys less than the experience per step it costs.
@@ -339,20 +402,35 @@ PRESETS = {
         "batch_size": 2,
         "note": "548M · ~8.5 GB of 12 · 32 windows/step",
     },
+    # Borrowed senses from here up (BORROWED, above): the frozen encoders run on the
+    # feature hosts, the card holds only what is trained, and the depth the senses
+    # gave back goes to the workspace.
     "16gb": {
-        "config": {"model_dim": 1152, "memory_dim": 1536, "sequence_length": 16, "episodic_capacity": 250000},
+        "config": {"model_dim": 1152, "memory_dim": 1536, "sequence_length": 16,
+                   "episodic_capacity": 250000, **BORROWED, "transformer_layers": 12,
+                   "temporal_encoder_layers": 2, "borrowed_hearing_layers": 3,
+                   "cerebellum_layers": 1},
         "batch_size": 3,
-        "note": "688M · ~12.3 GB of 16 · 48 windows/step",
+        "note": "0.64B trainable (DINOv2-B + Whisper-turbo frozen, on feature hosts) · "
+                "<=13 GB of 16 · 48 windows/step",
     },
     "24gb": {
-        "config": {"model_dim": 1408, "memory_dim": 1920, "sequence_length": 16, "episodic_capacity": 400000},
+        "config": {"model_dim": 1408, "memory_dim": 1920, "sequence_length": 16,
+                   "episodic_capacity": 400000, **BORROWED, "transformer_layers": 13,
+                   "temporal_encoder_layers": 2, "borrowed_hearing_layers": 3,
+                   "cerebellum_layers": 1},
         "batch_size": 4,
-        "note": "1.02B · ~18.4 GB of 24 · 64 windows/step",
+        "note": "0.98B trainable (DINOv2-B + Whisper-turbo frozen, on feature hosts) · "
+                "<=20 GB of 24 · 64 windows/step",
     },
     "32gb": {
-        "config": {"model_dim": 1664, "memory_dim": 2176, "sequence_length": 16, "episodic_capacity": 400000},
+        "config": {"model_dim": 1664, "memory_dim": 2176, "sequence_length": 16,
+                   "episodic_capacity": 400000, **BORROWED, "transformer_layers": 14,
+                   "temporal_encoder_layers": 2, "borrowed_hearing_layers": 3,
+                   "cerebellum_layers": 1, "narrative_layers": 3},
         "batch_size": 5,
-        "note": "1.41B · ~25.4 GB of 32 · 80 windows/step · the discrete-card default",
+        "note": "1.43B trainable (DINOv2-B + Whisper-turbo frozen, on feature hosts) · "
+                "<=28 GB of 32 · 80 windows/step · the discrete-card default",
     },
     # A big-memory, modest-bandwidth machine: Grace Blackwell desktops (DGX Spark and
     # relatives) with 128 GB of coherent LPDDR5X. Four times a 32 GB card's memory at
@@ -369,10 +447,23 @@ PRESETS = {
     # system, the page cache and twenty cores of video decoding, so this is nothing
     # like the one gigabyte of allocator slack a discrete card needs. It is also the
     # only entry in this table where the fp32 optimizer fallback still fits (92 GB).
+    #
+    # With borrowed senses (the owner's decision) the Spark holds only what is trained:
+    # DINOv2 and Whisper run on the feature hosts, and vision's 1.1B trainable
+    # parameters and 72% of the forward compute leave this machine. What they gave
+    # back is spent on the core: a 24-layer workspace (from 7), a cerebellum with two
+    # residual blocks before its prediction (264M, from 88M) and a four-layer
+    # narrative. The width drops to 2560 so the whole stays ~4.2B trainable
+    # parameters: per-region table and memory in docs/region-parallel.md.
     "spark": {
-        "config": {"model_dim": 2816, "memory_dim": 3776, "sequence_length": 16, "episodic_capacity": 1000000},
+        "config": {"model_dim": 2560, "memory_dim": 3456, "sequence_length": 16,
+                   "episodic_capacity": 1000000, **BORROWED, "transformer_layers": 24,
+                   "temporal_encoder_layers": 2, "borrowed_hearing_layers": 3,
+                   "cerebellum_layers": 2, "narrative_layers": 4},
         "batch_size": 10,
-        "note": "3.94B · ~70 GB of 128 · 160 windows/step (320s of continuous experience)",
+        "note": "4.20B trainable, all of it core but ~0.5B of sense above frozen DINOv2-B "
+                "and Whisper-turbo (on feature hosts) · <=78 GB of 128 · 160 windows/step "
+                "(320s of continuous experience)",
     },
     "cpu": {
         "config": {

@@ -260,6 +260,8 @@ class RegionHost:
                     self._serve(connection, header)
                 elif kind == "encode":
                     self._queue_encode(connection, header)
+                elif kind == "encode_raw":
+                    self._encode_raw(connection, header, body)
                 elif kind == "begin":
                     state = _Step(active=True)
                     self._begin(header)
@@ -419,6 +421,27 @@ class RegionHost:
             self._feature_reader.read, str(header["path"]), int(header["bytes"]),
             int(header["start"]), int(header["count"]), encoder.modality)
         self._encodes.append((header, encoder, reading))
+
+    def _encode_raw(self, connection, header: dict, body: bytes) -> None:
+        """Input the coordinator sent itself — a live camera's frames, a microphone's
+        sound, an utterance of the speech corpus — encoded at once: the coordinator
+        never runs a frozen encoder, so its senses' raw input comes here."""
+        name = str(header.get("encoder"))
+        encoder = self.encoders.get(name)
+        if encoder is None:
+            connection.send("shard_error", "", key=header.get("key"),
+                            message=f"this host does not serve {name}")
+            return
+        try:
+            given = wire.unpack(header.get("tensors") or [], body)
+            features = encoder.raw(given["input"])
+        except Exception as error:
+            connection.send("shard_error", "", key=header.get("key"),
+                            message=f"{type(error).__name__}: {error}"[:500])
+            return
+        meta, data = wire.pack(features)
+        connection.send("features", "", body=data, key=header.get("key"), tensors=meta)
+        self.encoded += 1
 
     def _encode_next(self, connection) -> None:
         header, encoder, reading = self._encodes.popleft()
