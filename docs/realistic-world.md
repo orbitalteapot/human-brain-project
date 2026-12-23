@@ -124,7 +124,8 @@ Server options (after `--`):
 | `--sun reference` (default) / `solar --latitude L --longitude L` | the reference world's day curve, or the real sun for a place and date (short winter days in the north) |
 | `--hide-reflections` | reflections carry no `reflection` flag and opaque ids, so the being has to tell itself from others |
 | `--no-people`, `--weather`, `--seed N` | an empty house; rain on some days; seeded chance |
-| `--mind http://host:port/v1 --mind-model NAME [--mind-key-env VAR]` | people talk through an OpenAI-compatible model (llama.cpp server, Ollama, vLLM, LM Studio); a person can have their own endpoint in `data/people.json` |
+| `--minds PATH` | the people's models, configured in one place: `world/minds.json` (read by default when it exists; copy `world/minds.example.json`) — an OpenAI-compatible endpoint per person on a phone or small PC, probed at start; a person whose model does not answer, or whose endpoint is not on the home network, talks with templates (`world/people_minds.py`) |
+| `--mind http://host:port/v1 --mind-model NAME [--mind-key-env VAR]` | people talk through an OpenAI-compatible model (llama.cpp server, Ollama, vLLM, LM Studio) where `world/minds.json` names none; a person can have their own endpoint in `data/people.json` |
 | `--asr http://host:port/v1` | turns the owner's microphone speech into words (OpenAI-compatible `/audio/transcriptions`: faster-whisper-server, speaches, whisper.cpp server) |
 | `--scenario NAME --scenario-options JSON` | start a scenario |
 | `--placeholders`, `--assets DIR`, `--no-view` | ignore fetched assets; use another folder; never render eyes |
@@ -243,10 +244,42 @@ Extensions (this world only; a client that does not use them never sees them):
 * being `join` with `"audio": true`: before each observation, `{"type": "audio",
   "speaker", "rate", "loudness", "bearing", "bytes"}` + PCM16 frames of the owner's
   voice as this body heard it (loudness after distance and walls).
+* being `join` with `"unnamed": true`: a being with no name yet (its `name` is a handle the
+  people never call it by); `{"type": "rename", "name": "Nova"}` → `{"type": "renamed",
+  "name": "Nova"}` once its owner has named it: everyone in the house knows it by that
+  name, and it joins again as that.
 * admin (any connection; with `--admin-token`, a `"token"`): `hello`, `scenario`,
-  `scenario_result`, `ask`, `advance` (step the world N seconds now), `snapshot` (the god
-  view, never sent to a being), `set_time`, `log` (every verb with its first event),
-  `say_as`, `mark`, `cover_mirror`, `place`. Each reply echoes the request's `id`.
+  `scenario_result` (with `so_far`: what a running scenario has counted), `ask`, `advance`
+  (step the world N seconds now), `snapshot` (the god view, never sent to a being),
+  `set_time`, `log` (every verb with its first event), `say_as`, `mark`, `cover_mirror`,
+  `place`, `needs` (set a being's needs, for tests and evaluation). Each reply echoes the
+  request's `id`.
+
+## The life over the network
+
+`live_in_world.py --world ws://worldpc:8800` (and `run_life.py` after its infancy) lives
+here through `RealisticWorld`: every tick it perceives the observation (and, with vision,
+the rendered view: to the feature hosts as raw frames with borrowed senses), the motor
+cortex acts, the owner's words are answered through the Mind and said aloud, and at
+01:00 it goes to bed and the night runs. `brain/embodiment/realistic.py`'s `MirrorRooms`
+runs this world's own `mirror_mark` scenario on the living body for the embodied mark
+test (`mark_test(..., rooms=MirrorRooms(world, being))`).
+
+Measured here (4-core CPU container; Godot 4.4.1; a tiny brain; lockstep; 200 ticks after
+20 warm-up ticks; `--no-mind`), per tick, the brain's part and the world's (`act` until the
+observation after the world's step, including the render):
+
+| | ticks/s | per tick | world | brain |
+|---|---|---|---|---|
+| headless (no view) | 17.1 | 58 ms | 16 ms | 43 ms |
+| rendered 64×64 view, Xvfb + llvmpipe (software GL) | 2.7 | 376 ms | 261 ms | 115 ms |
+| rendered 224×224 view (a brain seeing at 224), Xvfb + llvmpipe | 1.6 | 642 ms | 484 ms | 158 ms |
+
+The rendered rows are CPU software rendering sharing four cores with the brain (which is
+why the brain's own time rises too); on the world PC's GPU a 224×224 view takes a few
+milliseconds. Real time needs 5 ticks a second (200 ms a tick, the world's `TICK_SECONDS`);
+the Spark's brain per tick is the figure to measure on the first day (`/latency` at the
+life's terminal prints it).
 
 ## What a being can sense
 

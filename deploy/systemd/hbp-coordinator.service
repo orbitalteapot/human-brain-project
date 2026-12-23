@@ -1,0 +1,15 @@
+# The device coordinator (DGX Spark): enrolled devices connect here (teacher host, aux brains).
+[Unit]
+Description=Human Brain Project: device coordinator
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/human-brain-project
+ExecStart=%h/human-brain-project/.venv/bin/python -m brain.distributed coordinator
+Restart=always
+RestartSec=15
+
+[Install]
+WantedBy=default.target

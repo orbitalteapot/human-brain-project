@@ -857,6 +857,8 @@ class LifespanTrainer:
         given = batch.get("features") if isinstance(batch, dict) else None
         ticket = batch.pop("feature_ticket", None) if isinstance(batch, dict) else None
         source = self._require_features()
+        if given is None and isinstance(batch, dict) and batch.get("world") is not None:
+            given = self._world_features(source, batch)                  # embodiment
         if given is None:
             given = source.collect(ticket) if ticket is not None else source.media(batch)
         record = getattr(source, "digests", None)
@@ -864,6 +866,27 @@ class LifespanTrainer:
             for name, digest in record().items():
                 self._sense_digests.setdefault(name, digest)
         return sources.to_device(given, self.device, self.cfg.torch_dtype)
+
+    def _world_features(self, source, batch: Dict[str, object], chunk: int = 64):
+        """>>> embodiment: a stretch lived in a world (a day relived at night) names no
+        corpus window a host could read: its frames — and its sound — go to the feature
+        hosts as raw input, as a camera's do, and come back as features ``[B, L, ...]``.
+        Never encoded here unless the owner's ``--encode-on-coordinator`` made the
+        source this machine. (A stretch lived accelerated carries its features already:
+        ``Life`` keeps those it perceived with.)"""
+        out: Dict[str, Dict[str, torch.Tensor]] = {}
+        for modality, key, wanted in (("vision", "video", self.sees), ("hearing", "audio", self.hears)):
+            raw = batch.get(key) if wanted else None
+            if raw is None or not torch.is_tensor(raw) or raw.numel() == 0:
+                continue
+            rows, length = raw.shape[:2]
+            flat = raw.reshape(rows * length, *raw.shape[2:])
+            parts = [source.encode(modality, flat[i:i + chunk], wait=True)
+                     for i in range(0, flat.shape[0], chunk)]
+            out[modality] = {name: torch.cat([p[name] for p in parts]).reshape(
+                rows, length, *parts[0][name].shape[1:]) for name in parts[0]}
+        return out
+    # <<< embodiment
 
     def senses_record(self) -> dict:
         """What a checkpoint keeps of the senses: which kind, and for borrowed ones the

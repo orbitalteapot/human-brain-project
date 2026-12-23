@@ -22,6 +22,11 @@ steps as soon as every connected being has acted: accelerated life over a socket
 being whose connection drops without ``leave`` keeps its body in the world (asleep in
 bed overnight, say); joining again with the same name takes it back.
 
+A being with no name yet joins with ``"unnamed": true`` (its ``name`` is then only a
+handle no one in the house calls it by) and, once its owner gives it a name, sends
+``{"type": "rename", "name": "Nova"}`` (<- ``{"type": "renamed", "name": "Nova"}``): it
+is called that from then on, and joins again as that.
+
 A visitor (the owner's page)::
 
     -> {"type": "join", "name": "Owner", "kind": "visitor"}
@@ -174,7 +179,7 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
                     name = str(message["name"])[:40]
                     kind = message.get("kind", "being")
                     async with hub.lock:
-                        world.join(name, kind)
+                        world.join(name, kind, unnamed=bool(message.get("unnamed")) and kind == "being")
                         if kind == "being":
                             size = int(message.get("view") or 0)
                             world.set_view(name, size)
@@ -207,6 +212,18 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
                     verb = message.get("verb", "none")
                     if verb in VERBS:
                         hub.visitors[name]["verb"] = (verb, message.get("target"))
+                elif kind_of == "rename" and name in hub.beings:
+                    # The being was given a name: it is that from now on (and joins as it).
+                    new = str(message.get("name", "")).strip()[:40]
+                    try:
+                        async with hub.lock:
+                            world.rename(name, new)
+                    except (KeyError, ValueError) as error:
+                        await ws.send_text(json.dumps({"type": "error", "error": str(error)}))
+                        continue
+                    hub.beings[new] = hub.beings.pop(name)
+                    name = new
+                    await ws.send_text(json.dumps({"type": "renamed", "name": new}))
                 elif kind_of == "leave":
                     async with hub.lock:
                         world.leave(name)
@@ -241,11 +258,17 @@ def main() -> None:
                         help="reflections look like any other body (no reflection flag, own ids)")
     parser.add_argument("--llm", default=None, help="OpenAI-compatible chat URL for people's open talk")
     parser.add_argument("--llm-model", default="local")
+    parser.add_argument("--minds", default=None,
+                        help="the people's minds, one model per person (world/minds.json, read "
+                             "by default when it exists; templates where none answers)")
     args = parser.parse_args()
     mind = None
     if args.llm:
         from .minds import LLMMind
         mind = LLMMind(url=args.llm, model=args.llm_model)
+    else:
+        from .people_minds import for_world
+        mind = for_world(args.minds)
     world = World(seed=args.seed, clock=args.clock, start=args.start, people=not args.no_people,
                   weather=args.weather, reveal_reflections=not args.hide_reflections, mind=mind)
     import uvicorn

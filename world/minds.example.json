@@ -1,0 +1,12 @@
+{
+  "about": "Which small model each person of the house talks through: an OpenAI-compatible base URL (llama.cpp llama-server on a phone, Ollama or LM Studio on a PC), or \"\" for templates. Copy to world/minds.json (git-ignored) and fill in your machines. A person without an entry uses 'default'. Unreachable endpoints fall back to templates and are tried again every retry_seconds. Facts (where things are, what is in a box, who someone is) always come from the person's own beliefs, never from the model.",
+  "default": {"url": "", "model": "local"},
+  "people": {
+    "Mara": {"url": "http://192.168.1.31:8080/v1", "model": "qwen3-1.7b"},
+    "Teo":  {"url": "http://192.168.1.32:8080/v1", "model": "qwen3-0.6b"},
+    "Ilse": {"url": "http://192.168.1.40:11434/v1", "model": "qwen3:1.7b"}
+  },
+  "timeout": 12,
+  "max_tokens": 90,
+  "retry_seconds": 300
+}

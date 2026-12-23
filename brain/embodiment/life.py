@@ -119,7 +119,9 @@ def words(model, outputs, tokenizer, max_len: int = 24) -> str:
     """What it says, in its own words (Broca's area), from this moment's state."""
     ids = model.speak(outputs.get("production_state", outputs["memory_latent"]), max_len=max_len,
                       greedy=False, context=outputs["workspace_tokens"])
-    text = tokenizer.decode(ids[0].tolist()).strip()
+    text = tokenizer.decode(ids[0].tolist())
+    # Said aloud: words, not bytes — a young brain's speech can decode to any character.
+    text = " ".join("".join(c if c.isprintable() else " " for c in text).split())
     return text or "ah"
 
 
@@ -292,6 +294,7 @@ class TickRecord:
     world: Optional[Dict[str, torch.Tensor]] = None
     text: Optional[torch.Tensor] = None
     video: Optional[torch.Tensor] = None
+    frame: Optional[torch.Tensor] = None      # the newest frame, bytes (Recorder)
 
 
 def live_tick(being: Being, moment: Moment, sent: Action, chosen: Dict[str, torch.Tensor],
@@ -388,9 +391,18 @@ class Recorder:
         self.lived = 0                     # stretches closed today
         self.days = 0
         self.rng = random.Random(seed)
+        # >>> sight: each tick keeps only its newest frame, as bytes; a stretch keeps the
+        # frames that came just before it, so every tick's window of ``video_frames``
+        # frames can be rebuilt when the night trains on it. (A window per tick in
+        # float would be video_frames x 4 times the memory: ~96 GB for a day at 224 px.)
+        self._before: List[torch.Tensor] = []
+        self._leads: Dict[int, List[torch.Tensor]] = {}
+        # <<< sight
 
     def add(self, tick: TickRecord, world: Dict[str, torch.Tensor], text: torch.Tensor,
-            video: Optional[torch.Tensor] = None) -> None:
+            video: Optional[torch.Tensor] = None, frame: Optional[torch.Tensor] = None) -> None:
+        """``video``: the tick's whole window ``[T, 3, H, W]``; or ``frame``: only its newest
+        frame ``[3, H, W]`` (in [0, 1] or bytes), the window rebuilt when it is trained."""
         tick.world = {k: v.detach().cpu() for k, v in world.items()}
         tick.text, tick.video = text.detach().cpu(), None if video is None else video.cpu()
         tick.change = torch.as_tensor(tick.change, dtype=torch.float32)
@@ -400,8 +412,30 @@ class Recorder:
             self.lived += 1
             self.open = []
             if len(self.stretches) * self.length > self.limit:
-                self.stretches.pop(self.rng.randrange(len(self.stretches)))
+                dropped = self.stretches.pop(self.rng.randrange(len(self.stretches)))
+                self._leads.pop(dropped[0], None)
+        if frame is not None:                      # >>> sight
+            if not self.open:
+                self._leads[self.lived] = list(self._before)
+            frame = frame.detach().cpu()
+            if frame.dtype != torch.uint8:
+                frame = (frame.float().clamp(0, 1) * 255).round().to(torch.uint8)
+            tick.frame = frame
+            keep = max(int(self.cfg.video_frames) - 1, 0)
+            self._before = (self._before + [frame])[-keep:] if keep else []
         self.open.append(tick)
+
+    def _windows(self, index: int, ticks: List[TickRecord]) -> None:
+        """Rebuild each tick's window of frames (float, [T, 3, H, W]) from the bytes kept."""
+        count = max(int(self.cfg.video_frames), 1)
+        frames = list(self._leads.get(index, [])) + [t.frame for t in ticks]
+        lead = len(frames) - len(ticks)
+        for n, tick in enumerate(ticks):
+            window = frames[max(0, lead + n - count + 1): lead + n + 1]
+            out = torch.zeros(count, *window[-1].shape)
+            for k, image in enumerate(window):
+                out[count - len(window) + k] = image.float() / 255.0
+            tick.video = out
 
     def __len__(self) -> int:
         return len(self.stretches) * self.length + len(self.open)
@@ -417,13 +451,21 @@ class Recorder:
         parts = [kept[r * per:(r + 1) * per] for r in range(rows)]
         for k in range(per):
             group = [part[k] for part in parts]
+            framed = [(index, ticks) for index, ticks, _ in group
+                      if ticks and getattr(ticks[0], "frame", None) is not None]
+            for index, ticks in framed:                         # >>> sight
+                self._windows(index, ticks)
             yield collate([ticks for _, ticks, _ in group],
                           torch.tensor([value for _, _, value in group]), self.cfg, self.pad_id,
                           streams=[f"day:{self.name}#{self.days}/{r}" for r in range(rows)],
                           chunks=[index for index, _, _ in group], names=[self.name] * rows)
+            for _, ticks in framed:                             # the floats only for this batch
+                for tick in ticks:
+                    tick.video = None
 
     def clear(self) -> None:
         self.stretches, self.open = [], []
+        self._before, self._leads = [], {}
         self.lived = 0
         self.days += 1
 
@@ -476,6 +518,21 @@ class Life:
                              interoception=trainer._self_state(batch, cfg.torch_dtype),
                              gate=gate, previous=previous)
 
+    def _features(self, inputs) -> Optional[Dict[str, Dict[str, torch.Tensor]]]:
+        """Borrowed senses: this moment's frames (and sound) as the frozen encoders' features,
+        from the feature hosts (``--encode-on-coordinator``: this machine). Lived to be
+        learned from, so it waits for them; they are kept for the training step, which
+        then encodes nothing again."""
+        source = getattr(self.trainer, "sense_features", None)
+        if not getattr(self.trainer, "borrowed", False) or source is None:
+            return None
+        out = {}
+        if inputs.get("video") is not None:
+            out["vision"] = source.encode("vision", inputs["video"], wait=True)
+        if inputs.get("audio") is not None:
+            out["hearing"] = source.encode("hearing", inputs["audio"], wait=True)
+        return out or None
+
     def _start(self):
         """Each being's memory and narrative where its life's last stretch left them."""
         trainer, cfg, device = self.trainer, self.cfg, self.device
@@ -504,6 +561,9 @@ class Life:
         for _ in range(length):
             moments = [b.perceive(cfg) for b in self.beings]
             inputs, world, tokens = self._inputs(moments, memory, narrative, drives, previous)
+            features = self._features(inputs)                      # borrowed senses
+            if features is not None:
+                inputs["features"] = features
             outputs = model.encode(**inputs)
             memory, previous = outputs["memory"], outputs.get("sources")
             drives = (drives + 0.01 * outputs["drive_delta"].float()).clamp(0.0, 1.0)
@@ -511,7 +571,10 @@ class Life:
                                      say_max=self.say_max)
             steps.append({"records": self._live(moments, actions, chosen, guidance, outputs),
                           "world": {k: v.cpu() for k, v in world.items()}, "text": tokens.cpu(),
-                          "video": inputs["video"].cpu() if inputs["video"] is not None else None})
+                          "video": inputs["video"].cpu() if inputs["video"] is not None else None,
+                          "features": None if features is None else {
+                              m: {k: v.cpu() for k, v in part.items()}
+                              for m, part in features.items()}})
         # The critic's value where the stretch ends: the return's bootstrap. Perceived
         # without being remembered as perceived, so the next stretch's first moment
         # still sees how things moved since the last tick.
@@ -519,6 +582,9 @@ class Life:
         moments = [b.perceiver.moment(b.observation, b.last_action, b.last_kind, b.last_agency)
                    for b in self.beings]
         inputs, _, _ = self._inputs(moments, memory, narrative, drives, previous)
+        features = self._features(inputs)
+        if features is not None:
+            inputs["features"] = features
         bootstrap = model.motor_cortex(model.encode(**inputs))["value"].float().cpu()
         for being, last in zip(self.beings, saved):
             being.perceiver._last = last
@@ -555,10 +621,18 @@ class Life:
                 ticks[row][t].world = {k: v[row] for k, v in step["world"].items()}
                 ticks[row][t].text = step["text"][row]
                 ticks[row][t].video = None if step["video"] is None else step["video"][row]
-        return collate(ticks, bootstrap, self.cfg, self.trainer.tokenizer.pad_id,
-                       streams=[b.stream for b in self.beings],
-                       chunks=[b.chunk for b in self.beings],
-                       names=[b.name for b in self.beings], guidance=guidance)
+        batch = collate(ticks, bootstrap, self.cfg, self.trainer.tokenizer.pad_id,
+                        streams=[b.stream for b in self.beings],
+                        chunks=[b.chunk for b in self.beings],
+                        names=[b.name for b in self.beings], guidance=guidance)
+        if steps and steps[0].get("features"):
+            # Borrowed senses: the features it perceived with, [B, L, ...], for the step.
+            batch["features"] = {
+                modality: {key: torch.stack([step["features"][modality][key] for step in steps],
+                                            dim=1)
+                           for key in steps[0]["features"][modality]}
+                for modality in steps[0]["features"]}
+        return batch
 
     # ---------------------------------------------------------------- learning
     def step(self) -> Dict[str, float]:

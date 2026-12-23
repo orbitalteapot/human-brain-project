@@ -18,7 +18,8 @@ request is sent once more. ``timeout`` bounds every wait.
 The realistic world's extensions (ignored by the reference server, never sent to a being's
 own connection) are reached through a separate admin connection: ``hello``, ``scenario``,
 ``scenario_result``, ``ask``, ``advance``, ``snapshot``, ``set_time``, ``log``, ``say_as``,
-``mark``, ``cover_mirror``, ``place``. ``audio=True`` asks for the owner's voice as sound: PCM16
+``mark``, ``cover_mirror``, ``place``, ``needs``. A being with no name yet joins with
+``unnamed=True`` and is given one with ``rename``. ``audio=True`` asks for the owner's voice as sound: PCM16
 chunks heard by a body arrive in ``world.audio[name]`` as ``(meta, bytes)``.
 
 Protocol (JSON text frames; one binary frame with the view after an observation that has one)::
@@ -91,6 +92,7 @@ class RealisticWorld(WorldClient):
         self.admin_token = admin_token
         self._sockets: Dict[str, Any] = {}
         self._kinds: Dict[str, str] = {}
+        self._unnamed: set = set()            # joined by a handle: it has no name yet
         self._admin = None
         self._ids = itertools.count(1)
         self.audio: Dict[str, List[Tuple[Dict[str, Any], bytes]]] = {}
@@ -118,7 +120,7 @@ class RealisticWorld(WorldClient):
             raw = socket.recv(timeout=self.timeout)
             if isinstance(raw, (bytes, bytearray)):
                 continue                                   # a stray binary frame: not ours to read
-            message = json.loads(raw)
+            message = json.loads(raw, strict=False)
             kind = message.get("type")
             if kind == "error":
                 raise WorldError(message.get("error", "error"))
@@ -141,6 +143,8 @@ class RealisticWorld(WorldClient):
         message = {"type": "join", "name": name, "kind": kind, "view": self.view_size}
         if self.want_audio:
             message["audio"] = True
+        if name in self._unnamed:
+            message["unnamed"] = True
         return json.dumps(message)
 
     def _rejoin(self, name: str, again: bool = True) -> Observation:
@@ -178,10 +182,16 @@ class RealisticWorld(WorldClient):
             return self._receive(name)
 
     # --------------------------------------------------------- WorldClient --
-    def join(self, name: str, kind: str = "being") -> Observation:
+    def join(self, name: str, kind: str = "being", unnamed: bool = False) -> Observation:
+        """``unnamed``: a being with no name yet joins by a handle no one calls it by;
+        ``rename`` gives it its name once it has one."""
         if name in self._sockets:
             self.disconnect(name)
         self._kinds[name] = kind
+        if unnamed and kind == "being":
+            self._unnamed.add(name)
+        else:
+            self._unnamed.discard(name)
         if not self.reconnect:
             socket = self._connect()
             self._sockets[name] = socket
@@ -196,9 +206,33 @@ class RealisticWorld(WorldClient):
             raise WorldError(f"{name} has not joined")
         return self._request(name, json.dumps({"type": "act", "action": action.to_dict()}))
 
+    def rename(self, name: str, new: str) -> None:
+        """It was given a name: the world calls it ``new`` from now on, the people use
+        it, and a reconnection joins as ``new`` (the world re-keys the same body)."""
+        socket = self._sockets.get(name)
+        if socket is None:
+            raise WorldError(f"{name} has not joined")
+        socket.send(json.dumps({"type": "rename", "name": new}))
+        deadline = time.monotonic() + self.timeout
+        while True:
+            raw = socket.recv(timeout=max(0.01, deadline - time.monotonic()))
+            if isinstance(raw, (bytes, bytearray)):
+                continue
+            message = json.loads(raw, strict=False)
+            if message.get("type") == "error":
+                raise WorldError(message.get("error", "error"))
+            if message.get("type") == "renamed":
+                break
+        self._sockets[new] = self._sockets.pop(name)
+        self._kinds[new] = self._kinds.pop(name, "being")
+        self._unnamed.discard(name)
+        if name in self.audio:
+            self.audio[new] = self.audio.pop(name)
+
     def leave(self, name: str) -> None:
         socket = self._sockets.pop(name, None)
         self._kinds.pop(name, None)
+        self._unnamed.discard(name)
         if socket is None:
             return
         try:
@@ -242,7 +276,7 @@ class RealisticWorld(WorldClient):
                     raw = self._admin.recv(timeout=max(0.01, deadline - time.monotonic()))
                     if isinstance(raw, (bytes, bytearray)):
                         continue
-                    reply = json.loads(raw)
+                    reply = json.loads(raw, strict=False)
                     if reply.get("type") == "error" and reply.get("id") in (None, message["id"]):
                         raise WorldError(reply.get("error", "error"))
                     if reply.get("id") == message["id"]:
@@ -265,7 +299,8 @@ class RealisticWorld(WorldClient):
 
     def scenario_result(self) -> Dict[str, Any]:
         reply = self._call("scenario_result")
-        return {**reply.get("result", {}), "done": reply.get("done", True)}
+        return {**reply.get("result", {}), "done": reply.get("done", True),
+                "so_far": reply.get("so_far", {})}
 
     def ask(self, person: str, question: str, asker: str = "") -> str:
         return self._call("ask", person=person, question=question, asker=asker)["text"]
@@ -293,6 +328,29 @@ class RealisticWorld(WorldClient):
 
     def place(self, name: str, x: float, y: float, heading: Optional[float] = None) -> bool:
         return bool(self._call("place", name=name, x=x, y=y, heading=heading)["ok"])
+
+    def needs(self, name: str, **values: float) -> Dict[str, float]:
+        """Set a being's needs (``energy``, ``rest``, ``health``, ``warmth``, ``pain``) —
+        for tests and evaluation; returns them as they now are."""
+        return dict(self._call("needs", name=name, values=values).get("needs", {}))
+
+
+#: Where an owner may keep the world's admin token for the brain's side (``--admin-token``
+#: on the world server; the life reads it with ``--admin-token-file`` or this variable).
+TOKEN_ENV = "HBP_WORLD_ADMIN_TOKEN"
+
+
+def admin_token_from(token: str = "", path=None) -> str:
+    """The admin token: given, else read from ``path`` (an owner-only file), else from
+    ``$HBP_WORLD_ADMIN_TOKEN``; "" if none."""
+    import os
+    from pathlib import Path
+
+    if token:
+        return token.strip()
+    if path:
+        return Path(path).expanduser().read_text(encoding="utf-8").strip()
+    return os.environ.get(TOKEN_ENV, "").strip()
 
 
 def open_world(url: str, **options) -> RealisticWorld:

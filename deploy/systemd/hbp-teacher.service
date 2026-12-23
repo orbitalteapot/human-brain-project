@@ -1,0 +1,17 @@
+# The teacher host (GPU PC): Qwen3.5-9B in 4-bit, serving the Spark's distillation targets
+# (and its distilled reasoning at night). JOIN_CODE in ~/.config/hbp/teacher.env.
+[Unit]
+Description=Human Brain Project: teacher host
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/human-brain-project
+EnvironmentFile=%h/.config/hbp/teacher.env
+ExecStart=%h/human-brain-project/.venv/bin/python -m brain.distributed worker --join ${JOIN_CODE} --gpu --models Qwen/Qwen3.5-9B --cpu 0.5
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=default.target

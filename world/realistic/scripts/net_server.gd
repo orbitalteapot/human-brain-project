@@ -19,8 +19,10 @@
 #                (the owner's voice: heard as sound by beings that asked for audio, and
 #                transcribed with --asr into speech everyone hears)
 #   being     join with "audio": true -> {"type": "audio", speaker, rate, loudness, bearing} + binary PCM16
+#             join with "unnamed": true: a being with no name yet (its name is a handle no one calls it by)
+#             -> {"type": "rename", "name": "Nova"} <- {"type": "renamed", "name": "Nova"}: it was given a name
 #   admin     {"type": "scenario"|"scenario_result"|"ask"|"advance"|"snapshot"|"set_time"|"log"|
-#             "say_as"|"mark"|"cover_mirror"|"place"|"hello", "id": n, ...} -> a reply of the same type
+#             "say_as"|"mark"|"cover_mirror"|"place"|"needs"|"hello", "id": n, ...} -> a reply of the same type
 #             (for evaluation and the owner; never sent to a being's connection unasked)
 extends Node
 
@@ -285,7 +287,7 @@ func _handle(s, m: Dictionary) -> void:
 					other.name = ""              # the newer connection takes the body over
 					other.ws.close(1000, "taken over")
 			var size = int(m.get("view", 0)) if m.get("view", 0) != null else 0
-			var r: Dictionary = world.join(name_, kind, size if kind == "being" else 0)
+			var r: Dictionary = world.join(name_, kind, size if kind == "being" else 0, bool(m.get("unnamed", false)))
 			if r.has("error"):
 				_send_text(s, {"type": "error", "error": r["error"]})
 				return
@@ -314,6 +316,18 @@ func _handle(s, m: Dictionary) -> void:
 				_send_text(s, {"type": "error", "error": "unknown verb %s" % verb})
 				return
 			s.action = action
+		"rename":
+			# The being was given a name: it is that from now on (and joins again as that).
+			if s.kind != "being" or s.name == "":
+				_send_text(s, {"type": "error", "error": "join first"})
+				return
+			var new_name = str(m.get("name", "")).strip_edges().left(40)
+			var refused: String = world.rename(s.name, new_name)
+			if refused != "":
+				_send_text(s, {"type": "error", "error": refused})
+				return
+			s.name = new_name
+			_send_text(s, {"type": "renamed", "name": new_name})
 		"input":
 			for axis in ["forward", "strafe", "turn"]:
 				var v = float(m.get(axis, 0.0))
@@ -389,6 +403,8 @@ func _admin(s, t: String, m: Dictionary) -> void:
 		"scenario_result":
 			reply["result"] = runner.result if runner != null else {}
 			reply["done"] = runner.done if runner != null else true
+			# What the scenario has counted so far (its measures are set when it ends).
+			reply["so_far"] = runner.m.duplicate() if runner != null else {}
 		"ask":
 			reply["text"] = world.ask(str(m.get("person", "")), str(m.get("question", "")), str(m.get("asker", "")))
 		"advance":
@@ -418,6 +434,9 @@ func _admin(s, t: String, m: Dictionary) -> void:
 		"cover_mirror":
 			world.cover_mirror(bool(m.get("covered", true)))
 			reply["ok"] = true
+		"needs":
+			var values = m.get("values", {})
+			reply["needs"] = world.set_needs(str(m.get("name", "")), values if typeof(values) == TYPE_DICTIONARY else {})
 		"place":
 			var who = world.agent(str(m.get("name", "")))
 			if who != null:

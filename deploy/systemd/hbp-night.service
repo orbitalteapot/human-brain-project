@@ -1,0 +1,12 @@
+# The night for a brain that talks (talk.py) but does not live in a world. While the life
+# runs (hbp-life.service) its night is inside it, and this does nothing.
+[Unit]
+Description=Human Brain Project: the night (night.py, 01:00-05:00)
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/human-brain-project
+EnvironmentFile=%h/.config/hbp/life.env
+ExecCondition=/bin/sh -c '! systemctl --user is-active --quiet hbp-life.service'
+ExecStart=%h/human-brain-project/.venv/bin/python night.py $NIGHT_ARGS
+TimeoutStartSec=5h

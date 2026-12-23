@@ -51,13 +51,31 @@ def approach(seen: Seen, near: float = REACH) -> Action:
     return Action(forward=forward, turn=turn, target=seen.id)
 
 
+def ahead(obs: Observation) -> tuple:
+    """A look that brings the gaze back toward straight ahead (half the way, at most
+    ``MAX_LOOK`` a tick): going somewhere, it looks where it goes — and turning its body
+    toward what it sees then also points its feet at it."""
+    yaw, pitch = (tuple(obs.body.gaze) + (0.0, 0.0))[:2]
+    clamp = lambda v: max(min(-0.5 * float(v), MAX_LOOK), -MAX_LOOK)   # noqa: E731
+    return (clamp(yaw), clamp(pitch))
+
+
 def guide(obs: Observation, night: bool = False, rng: Optional[random.Random] = None) -> Action:
     """The caregiver's action for this moment."""
+    action = _guide(obs, night, rng)
+    if action.verb == "none" and (action.forward or action.target) and action.look == (0.0, 0.0):
+        action.look = ahead(obs)
+    return action
+
+
+def _guide(obs: Observation, night: bool = False, rng: Optional[random.Random] = None) -> Action:
     rng = rng or random
     body = obs.body
-    if body.asleep:
-        return Action(verb="wake") if not night and body.rest > 0.95 else Action()
     need = needs(body)
+    if body.asleep:
+        # By day it is woken once rested — or to be fed, when hunger cannot wait.
+        return Action(verb="wake") if not night and (body.rest > 0.95 or need["hunger"] > 0.6) \
+            else Action()
     goals = []
     if night or need["fatigue"] > 0.7:
         goals.append((BED, "sleep", 1.2, need["fatigue"] + (1.0 if night else 0.0)))

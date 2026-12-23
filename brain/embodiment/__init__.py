@@ -15,7 +15,10 @@ the brain's side of it:
 ``fake_world`` a small room to test all of it against, implementing ``WorldClient``
 ``reference``  the reference world (``world.World``) as rooms: a kitchen to learn to eat
                in, and its own mirror mark scenario
-``night``      going to bed at night and the night's phases, in the world
+``night``      going to bed at night and the night's phases, in the world (or compressed)
+``identity``   its name: none until ``--name`` or its owner gives it one in the world
+``growing``    growing up: accelerated days in the reference house, then real time
+``realistic``  the realistic (Godot) world as rooms for the embodied measures
 
 The motor cortex itself is a region: ``brain/regions/motor_cortex.py``.
 """

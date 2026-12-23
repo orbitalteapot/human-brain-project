@@ -25,6 +25,15 @@ the day relived, then consolidation, practice, new connections and tuning
 runs the embodied self-awareness measures; ``/how`` how it is; anything else is said to
 it (in the fake world, by its person).
 
+**Its name.** None is written into it: ``--name`` gives one; without, it has no name
+yet and lives under a handle no one calls it by, until its owner (``--owner``, the
+visitor's name in the world) says "your name is ..." where it can hear — it keeps that
+(``brain/embodiment/identity.py``). **Sight** from a rendered world goes, with borrowed
+senses, to the feature hosts as raw frames (``--feature-hosts``; this machine encodes
+only with ``--encode-on-coordinator``). ``--night-minutes`` compresses a night into that
+many real minutes (an accelerated day's night; tests). ``run_life.py`` grows it up:
+accelerated days in the fast reference world, then real time in the realistic one.
+
 **Accelerated** (``--accelerated STEPS``): ``--beings`` headless worlds, one being each,
 living ``sequence_length`` ticks then learning from them, step after step, with a
 caregiver guiding it early in life (``--guidance``). Saved every ``--save-every`` steps.
@@ -70,12 +79,15 @@ def world_factory(spec: str, cfg, seed: int = 0, realtime: bool = False
         return lambda i: _construct(World, seed=seed + i, clock="real" if realtime else "sim",
                                     eyes=renders, view_size=max(cfg.image_size, 64))
     try:
-        from world.client import RemoteWorld  # a world served elsewhere
+        # A world served elsewhere — the realistic world (Godot) or the reference server,
+        # which speak one protocol. Its client reconnects and takes the body back.
+        from world.realistic_client import RealisticWorld
     except ImportError as error:
-        raise SystemExit(f"--world {spec}: no world.client.RemoteWorld to reach it ({error}); "
+        raise SystemExit(f"--world {spec}: no world.realistic_client to reach it ({error}); "
                          f"use --world fake or --world inprocess") from error
-    return lambda i: _construct(RemoteWorld, url=spec,
-                                view_size=max(cfg.image_size, 64) if renders else 0)
+    return lambda i: _construct(RealisticWorld, url=spec,
+                                view_size=max(cfg.image_size, 64) if renders else 0,
+                                audio="hearing" in cfg.modalities, timeout=120.0)
 
 
 def _construct(kind, **options):
@@ -105,6 +117,23 @@ def embodied_config(args):
     return cfg
 
 
+def feature_source(args, cfg, device):
+    """Borrowed senses (``senses=pretrained``): where the frozen encoders run — the feature
+    hosts, as raw frames and sound (a world's view is a camera); this machine only with
+    ``--encode-on-coordinator``. None for grown senses, or for a brain made without sight
+    and hearing."""
+    from brain import modalities
+
+    if getattr(cfg, "senses", "grown") != "pretrained" or not modalities.senses(cfg):
+        return None
+    from brain.regionparallel.launch import start_features
+
+    source, server = start_features(args, cfg, device, None, raw_only=True)
+    if server is not None:
+        args._feature_server = server            # kept open while it lives
+    return source
+
+
 # ------------------------------------------------------------------ accelerated
 def accelerated(args, cfg, device) -> int:
     from brain import Brain
@@ -114,15 +143,18 @@ def accelerated(args, cfg, device) -> int:
 
     args.checkpoint.parent.mkdir(parents=True, exist_ok=True)
     trainer = LifespanTrainer(Brain(cfg), cfg, device, total_steps=args.total_steps,
-                              curriculum=Curriculum(cfg))
+                              curriculum=Curriculum(cfg), features=feature_source(args, cfg, device))
     if args.checkpoint.exists():
         trainer.load(args.checkpoint)
     else:
         trainer.begin_life()
     make = world_factory(args.world, cfg, args.seed)
     guidance = fading(args.guidance, args.guidance_years) if args.guidance > 0 else 0.0
+    from brain.embodiment.identity import Identity
+
+    called = Identity.load(args.checkpoint, getattr(args, "name", None)).world_name
     life = Life(trainer, [make(i) for i in range(args.beings)],
-                names=[f"{args.name}-{i}" for i in range(args.beings)], guidance=guidance)
+                names=[f"{called}-{i}" for i in range(args.beings)], guidance=guidance)
     began = time.monotonic()
     for step in range(1, args.accelerated + 1):
         metrics = life.step()
@@ -162,6 +194,16 @@ class Living:
             print(f"Loaded {loaded} tensors from {args.checkpoint} ({len(missing)} new).")
         model.eval()
         self.model = model
+        # >>> life: its name (none written in: --name, or given by its owner in the world),
+        # and its senses' frozen encoders on the feature hosts (borrowed senses)
+        from brain.embodiment.identity import Identity
+
+        self.identity = Identity.load(args.checkpoint, getattr(args, "name", None))
+        self.owner = getattr(args, "owner", "Owner") or "Owner"
+        self.features = getattr(args, "features", None) or feature_source(args, cfg, device)
+        if self.features is not None:
+            model.feature_source = self.features
+        # <<< life
         state = MindState.load_or_new(args.state, device)
         episodes = args.state.with_suffix(".episodes")
         episodic = EpisodicStore.load(episodes) if episodes.exists() else None
@@ -184,22 +226,87 @@ class Living:
                     return turn(*a, **k)
             self.mind.turn = locked
         self.world = world_factory(args.world, cfg, args.seed, realtime=not args.fast)(0)
+        if hasattr(self.world, "admin_token"):                         # life: admin messages
+            from world.realistic_client import admin_token_from
+
+            self.world.admin_token = admin_token_from(getattr(args, "admin_token", "") or "",
+                                                      getattr(args, "admin_token_file", None))
         # A world served elsewhere paces the ticks itself (act waits for its step).
         self.paced = args.world not in ("fake", "inprocess")
-        self.being = Being(args.name, self.world, perceiver=Perceiver(cfg.scene_objects))
-        self.being.join(args.kind)
-        self.body.inhabit(args.world, args.name)
-        self.recorder = Recorder(cfg, self.session.tokenizer.pad_id, args.name)
+        # >>> life: it joins as its name, or by a handle no one calls it by while it has none
+        called = self.identity.world_name
+        self.being = Being(called, self.world, perceiver=Perceiver(cfg.scene_objects))
+        self.being.observation = self._join(args.kind)
+        self.body.inhabit(args.world, self.identity.name or "someone with no name yet")
+        print(self.identity.describe())
+        self.recorder = Recorder(cfg, self.session.tokenizer.pad_id, called)
         self.night = self._night()
         self.events: list = []
         self.running = True
+        self.guidance = float(getattr(args, "live_guidance", 0.0) or 0.0)
+        import random as _random
+
+        self.rng = _random.Random(getattr(args, "seed", 0))
+        self.timing = {"ticks": 0, "seconds": 0.0, "world_seconds": 0.0, "brain_seconds": 0.0}
+        self.replies: list = []                   # (tick, heard, speaker, reply)
+        self.nights: list = []                    # NightReport of each night lived
+        # <<< life
+
+    # >>> life ------------------------------------------------------- joining, naming
+    def _join(self, kind: str = "being"):
+        """Join the world as its name — or, with none yet, by its handle, marked unnamed
+        so that no one there calls it by it (worlds that know the extension)."""
+        import inspect
+
+        join = self.world.join
+        try:
+            takes = "unnamed" in inspect.signature(join).parameters
+        except (TypeError, ValueError):
+            takes = False
+        if takes and not self.identity.named:
+            return join(self.being.name, kind, unnamed=True)
+        return join(self.being.name, kind)
+
+    def named(self, name: str, given_by: str) -> None:
+        """Its owner gave it a name: it keeps it — here, in its autobiography, in what it
+        was told (the night consolidates it), and in the world, which calls it so."""
+        from brain.embodiment.identity import remember_naming
+
+        previous = self.identity.name
+        naming = self.identity.give(name, given_by)
+        self_model = self.mind.self_model if self.mind is not None else None
+        remember_naming(self_model, naming, self.args.journal,
+                        age_years=float(self.session.state.age_years), previous=previous)
+        rename = getattr(self.world, "rename", None)
+        if callable(rename):
+            try:
+                rename(self.being.name, name)
+            except Exception as error:  # noqa: BLE001 — it keeps its name whatever the world says
+                print(f"[name] the world did not take the name: {error}")
+            else:
+                self.being.name = name
+        else:
+            self.being.name = name
+        self.recorder.name = name
+        self.body.inhabit(self.args.world, name)
+        print(f"[name] {given_by} named it {name}." + (f" (It was {previous}.)" if previous else ""))
+    # <<< life
 
     # --------------------------------------------------------------- the night
     def _night(self):
         from brain.agency.night import Window
         from brain.embodiment.night import Night
 
-        return Night(Window.parse(self.args.window), self._phases, after=self._woke)
+        from brain.embodiment.night import EMBODIED_PHASES
+        from brain.agency.night import DEFAULT_PHASES
+
+        order = EMBODIED_PHASES
+        schedule = getattr(self.args, "grow_schedule", None)            # life: growing up
+        if schedule is not None and schedule.growing and schedule.grow_when == "night":
+            order = (("relive", 0.15), ("grow", 0.35)) + tuple(
+                (name, share * 0.5) for name, share in DEFAULT_PHASES)
+        return Night(Window.parse(self.args.window), self._phases, after=self._woke, order=order,
+                     compress_to=float(getattr(self.args, "night_minutes", 0) or 0))  # life
 
     def _phases(self) -> Dict[str, object]:
         """The night's phases on a trainer holding this brain's current weights."""
@@ -215,7 +322,7 @@ class Living:
         self.save()
         args, cfg = self.args, self.cfg
         trainer = LifespanTrainer(Brain(cfg), cfg, self.device, total_steps=args.total_steps,
-                                  curriculum=Curriculum(cfg))
+                                  curriculum=Curriculum(cfg), features=self.features)  # life
         if args.checkpoint.exists():
             trainer.load(args.checkpoint)
         with self.lock:
@@ -224,18 +331,33 @@ class Living:
         phases = {"relive": relive_phase(trainer, self.recorder)}
         corpus = text_root(args.corpora) if args.corpora.exists() else None
         if corpus is not None:
+            from brain.agency.build import load_tuner
+
             journal = args.journal
             common = dict(batch_size=4, max_forgetting=0.02)
             began = tonight(journal)
+            # >>> life: what it learned about training itself carries from night to night
+            self.tuner = Tuner()
+            load_tuner(self.tuner, args.checkpoint)
+            # <<< life
             phases["consolidate"] = consolidate_phase(trainer, journal, corpus, None,
                                                       trainer.self_model, **common)
             phases["practice"] = practice_phase(trainer, journal, corpus, None, trainer.self_model,
                                                 state=args.state, logs=args.checkpoint, **common)
-            phases["tune"] = tune_phase(trainer, journal, corpus, Tuner(), None,
+            phases["tune"] = tune_phase(trainer, journal, corpus, self.tuner, None,
                                         trainer.self_model, since=began, **common)
             connect = connect_phase(trainer, journal, corpus, since=began, **common)
             if connect is not None:
                 phases["connect"] = connect
+        # >>> life: growing up at night — accelerated days in the reference house
+        schedule = getattr(args, "grow_schedule", None)
+        if schedule is not None and schedule.growing and schedule.grow_when == "night":
+            from brain.embodiment.growing import grow_phase, reference_worlds
+
+            phases["grow"] = grow_phase(
+                trainer, schedule, lambda: reference_worlds(cfg, getattr(args, "beings", 4), args.seed),
+                schedule.fading(getattr(args, "guidance", 0.8)))
+        # <<< life
         return phases
 
     def _woke(self, report) -> None:
@@ -246,9 +368,16 @@ class Living:
         trainer = getattr(self, "trainer", None)
         if trainer is None:
             return
+        self.nights.append(report)                                      # life
         remember_night(trainer.self_model, report)
         if self.mind is not None:                # the self it talks as knows it slept
             remember_night(self.mind.self_model, report)
+        if getattr(self, "tuner", None) is not None:                    # life
+            from brain.agency.build import save_tuner
+
+            save_tuner(self.tuner, self.args.checkpoint)
+            if self.mind is not None:
+                self.mind.tuner.load_state(self.tuner.state())
         if report.changed:
             saved = trainer.save(self.args.checkpoint)
             print(f"[night] saved: {saved.get('saved')}")
@@ -264,10 +393,13 @@ class Living:
 
         being, session, cfg = self.being, self.session, self.cfg
         obs = being.observation
+        began = time.perf_counter()                                     # life: latency
+        world_before = self.timing["world_seconds"]
         override = self.night.tick(obs)
         if override is not None:
-            being.send(override, "none")
+            self._send(override, "none")
             self._status(obs, override, asleep=self.night.state != "awake")
+            self._timed(began, world_before)
             return
         with self.lock:
             moment = being.perceive(cfg)
@@ -279,31 +411,105 @@ class Living:
             if "vision" in cfg.modalities and being.views:
                 frame = (being.views[-1].permute(1, 2, 0).clamp(0, 1) * 255).byte().cpu().numpy()
                 session.see(frame)
+            self._hear_sound()                                          # life: the owner's voice
             spoken = [h for h in obs.heard if h.text and not h.own]
             reply = None
             if spoken:
-                said = spoken[-1]
+                # Its owner's words before anyone else's (the household chatters too).
+                said = next((h for h in reversed(spoken) if h.speaker == self.owner), spoken[-1])
+                # >>> life: only its owner names it; it keeps the name it is given
+                given = self.identity.hear(said.text, said.speaker, self.owner)
+                if given:
+                    self.named(given, said.speaker)
+                # <<< life
                 if self.mind is not None:
                     reply = self.mind.turn(said.text, said.speaker or "someone")["reply"]
                 else:
                     reply = session.respond(said.text, said.speaker or "someone")["reply"]
+                self.replies.append((obs.tick, said.text, said.speaker, reply))
             else:
                 session.perceive(moment.heard_text)
             outputs = session.last_outputs
             actions, chosen = decide(self.model, outputs, [moment], session.tokenizer,
                                      greedy=False, say_max=24)
             action = actions[0]
+            # >>> life: early in life a caregiver's hand may guide (``--live-guidance``)
+            led, guided = None, False
+            if self.guidance > 0.0:
+                from brain.embodiment import caregiver
+
+                led = caregiver.guide(obs, rng=self.rng)
+                guided = led is not None and self.rng.random() < self.guidance
+            sent = led if guided else action
             if reply:
-                action.say = reply[:200]
-            feel = sent_and_felt(self.model, outputs, [moment], [action])
-            record = live_tick(being, moment, action, {k: v[0] for k, v in chosen.items()})
+                sent.say = " ".join("".join(c if c.isprintable() else " " for c in reply)
+                                    .split())[:200] or None
+            # <<< life
+            feel = sent_and_felt(self.model, outputs, [moment], [sent])
+            record = self._live_tick(moment, sent, {k: v[0] for k, v in chosen.items()},
+                                     led=led, guided=guided)
             feel([being], [record])
             tokens = session.tokenizer.encode(moment.heard_text)
             self.recorder.add(record, {k: v[0] for k, v in world.items()}, tokens,
-                              being.video(cfg) if "vision" in cfg.modalities else None)
+                              frame=being.views[-1] if "vision" in cfg.modalities
+                              and being.views else None)
             needs = dict(zip(NEEDS, world["needs"][0].tolist()))
-            self._status(being.observation, action, value=float(chosen["value"][0]),
+            self._status(being.observation, sent, value=float(chosen["value"][0]),
                          needs=needs)
+        self._timed(began, world_before)
+
+    # >>> life -------------------------------------------------- acting, timing, sound
+    def _send(self, action, kind: str):
+        began = time.perf_counter()
+        try:
+            return self.being.send(action, kind)
+        finally:
+            self.timing["world_seconds"] += time.perf_counter() - began
+
+    def _live_tick(self, moment, sent, chosen, led=None, guided: bool = False):
+        from brain.embodiment.life import live_tick
+
+        began = time.perf_counter()
+        try:
+            return live_tick(self.being, moment, sent, chosen, led=led, guided=guided)
+        finally:
+            self.timing["world_seconds"] += time.perf_counter() - began
+
+    def _timed(self, began: float, world_before: float) -> None:
+        spent = time.perf_counter() - began
+        world = self.timing["world_seconds"] - world_before
+        self.timing["ticks"] += 1
+        self.timing["seconds"] += spent
+        self.timing["brain_seconds"] += max(spent - world, 0.0)
+
+    def latency(self) -> Dict[str, float]:
+        """Per tick, measured: the whole tick, the world's part (``act`` until the next
+        observation, which a lockstep world returns after its step) and the brain's."""
+        t = self.timing
+        n = max(t["ticks"], 1)
+        return {"ticks": t["ticks"], "ticks_per_second": t["ticks"] / max(t["seconds"], 1e-9),
+                "tick_ms": 1000 * t["seconds"] / n, "world_ms": 1000 * t["world_seconds"] / n,
+                "brain_ms": 1000 * t["brain_seconds"] / n}
+
+    def _hear_sound(self) -> None:
+        """The owner's voice as sound (a world that sends it, to a brain that hears):
+        PCM16 the world delivered with this observation goes to its ear."""
+        if "hearing" not in self.cfg.modalities:
+            return
+        chunks = getattr(self.world, "audio", {}).pop(self.being.name, None)
+        if not chunks:
+            return
+        import numpy as np
+
+        for meta, pcm in chunks:
+            samples = np.frombuffer(pcm[: len(pcm) // 2 * 2], dtype="<i2").astype(np.float32) / 32768.0
+            rate = int(meta.get("rate", self.cfg.sample_rate) or self.cfg.sample_rate)
+            if rate != self.cfg.sample_rate and samples.size:
+                index = np.linspace(0, samples.size - 1, int(samples.size * self.cfg.sample_rate / rate))
+                samples = np.interp(index, np.arange(samples.size), samples).astype(np.float32)
+            self.session.listen(samples * float(meta.get("loudness", 1.0) or 1.0),
+                                self.cfg.sample_rate)
+    # <<< life
 
     def _status(self, obs, action, asleep: bool = False, value: float = float("nan"),
                 needs: Optional[dict] = None) -> None:
@@ -313,7 +519,8 @@ class Living:
         self.events = (self.events + list(obs.events))[-12:]
         hours = obs.clock % 24.0
         self.session.embodied = {
-            "name": self.args.name, "world": self.args.world, "asleep": bool(obs.body.asleep),
+            "name": self.identity.name or "(no name yet)", "world": self.args.world,
+            "asleep": bool(obs.body.asleep),
             "night": self.night.state, "clock": f"{int(hours):02d}:{int(hours % 1 * 60):02d}",
             "action": {"forward": action.forward, "strafe": action.strafe, "turn": action.turn,
                        "look": list(action.look), "verb": action.verb, "target": action.target,
@@ -333,6 +540,14 @@ class Living:
             if not self.args.fast and not self.paced:
                 time.sleep(max(TICK_SECONDS - (time.monotonic() - began), 0.0))
 
+    def until(self, predicate, ticks: int) -> int:                     # life: tests, scripts
+        """Live until ``predicate(self)`` holds or ``ticks`` have passed; the ticks lived."""
+        for count in range(1, ticks + 1):
+            self.tick()
+            if predicate(self):
+                return count
+        return ticks
+
     def command(self, line: str) -> None:
         line = line.strip()
         if not line:
@@ -350,6 +565,10 @@ class Living:
                 self.model.eval()
         elif line == "/how":
             print(self.mind.how_are_you() if self.mind is not None else self.body.describe())
+        elif line == "/name":                                           # life
+            print(self.identity.describe())
+        elif line == "/latency":                                        # life
+            print(", ".join(f"{k} {v:.1f}" for k, v in self.latency().items()))
         else:
             from brain.embodiment.fake_world import FakeWorld
 
@@ -362,16 +581,25 @@ class Living:
     def save(self) -> None:
         with self.lock:
             self.session.save()
+            self.identity.save()                                        # life
             if self.mind is not None:
                 from brain.agency.build import save_mind
 
                 save_mind(self.mind, self.args.checkpoint)
 
+    def close(self) -> None:                                            # life
+        """Leave the world (the body goes) and stop the feature port it opened."""
+        try:
+            self.world.leave(self.being.name)
+        finally:
+            server = getattr(self.args, "_feature_server", None)
+            if server is not None:
+                server.stop()
 
-def main(argv: Optional[Sequence[str]] = None) -> int:
+
+def build_parser() -> argparse.ArgumentParser:
+    """Every option ``live_in_world.py`` takes (``run_life.py`` takes them too)."""
     from brain import modalities
-    from brain.cli import resolve_device
-    from brain.runlock import choose_device
 
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -379,9 +607,23 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                         help="fake | inprocess | the address a world is served at")
     parser.add_argument("--checkpoint", type=Path, default=Path("checkpoints/brain.pt"))
     parser.add_argument("--state", type=Path, default=Path("checkpoints/world.state"))
-    parser.add_argument("--name", default="Kit", help="its name in the world")
+    parser.add_argument("--name", default=None,
+                        help="give it a name (default: it has none until its owner gives it "
+                             "one in the world: \"your name is ...\"); kept beside the "
+                             "checkpoint")
+    parser.add_argument("--owner", default="Owner",
+                        help="the owner's name in the world (the visitor who may name it)")
     parser.add_argument("--kind", default="being")
     parser.add_argument("--window", default="01:00-05:00", help="its night, local time")
+    parser.add_argument("--night-minutes", type=float, default=0.0,
+                        help="compress a night into this many real minutes (0: the window)")
+    parser.add_argument("--live-guidance", type=float, default=0.0,
+                        help="in real time, how often a caregiver's hand guides it (0..1)")
+    parser.add_argument("--admin-token", default="",
+                        help="the realistic world's admin token (scenarios, measures); or "
+                             "--admin-token-file, or $HBP_WORLD_ADMIN_TOKEN")
+    parser.add_argument("--admin-token-file", type=Path, default=None,
+                        help="an owner-only file holding the world's admin token")
     parser.add_argument("--corpora", type=Path, default=Path("corpora"))
     parser.add_argument("--journal", type=Path, default=Path("corpora/text/learned/journal.txt"))
     parser.add_argument("--workspace", type=Path, default=Path("workspace"))
@@ -406,8 +648,17 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--preset", default=None)
     parser.add_argument("--set", action="append", metavar="field=value")
     modalities.add_argument(parser)
-    args = parser.parse_args(argv)
+    from brain.regionparallel.launch import add_feature_arguments
 
+    add_feature_arguments(parser)                                       # life: borrowed senses
+    return parser
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    from brain.cli import resolve_device
+    from brain.runlock import choose_device
+
+    args = build_parser().parse_args(argv)
     cfg = embodied_config(args)
     choice, _ = choose_device(args.device, args.checkpoint.parent)
     device = resolve_device(choice)
@@ -436,7 +687,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         pass
     finally:
         living.save()
-        living.world.leave(args.name)
+        living.close()
     return 0
 
 

@@ -99,6 +99,29 @@ whether it forgot anything else. It undoes the sleep if it forgot more than 2%.
 
 ---
 
+## One life: grown up, then lived in a world you can visit
+
+**[docs/setup.md](docs/setup.md)** sets it all up, machine by machine, with the first-day
+checklist: the brain on the DGX Spark, the realistic house on the world PC, its senses'
+frozen encoders and its teacher on a GPU PC, the people's small models on phones — all on
+the home network, nothing on the internet.
+
+```bash
+python system_check.py --role spark --world ws://worldpc:8800 --preset spark-donor \
+    --modalities text,hearing,scene                    # green/red, with the fix for each red
+python run_life.py --world ws://worldpc:8800 --checkpoint checkpoints/life.pt \
+    --preset spark-donor --modalities text,hearing,scene --corpora corpora --port 8080
+```
+
+Its infancy (days 0-2) is lived accelerated in the fast reference house — the same rooms,
+ids and people — with a caregiver's hand that fades; then it moves into the realistic world
+in real time, where you visit it and talk to it, and it sleeps 01:00-05:00 every night (the
+day relived, consolidated, practised, connected, tuned). It has no name until you give it
+one there ("your name is ..."). `tests/test_life_in_godot.py` runs that life end to end in
+the Godot world.
+
+![The owner's view in the realistic world (placeholder geometry)](docs/life-owner-view.png)
+
 ## Start here
 
 ```bash

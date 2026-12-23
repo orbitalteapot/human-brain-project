@@ -358,7 +358,10 @@ class GodotWorld:
         command += ["--", "--server", "--clock", "sim", "--start", "09:00", "--pace", "lockstep",
                     "--port", str(self.port), "--quit-after", "600", *extra]
         self.log = open(Path(os.environ.get("TMPDIR", "/tmp")) / f"godot-world-{self.port}.log", "w+")
-        self.process = subprocess.Popen(command, stdout=self.log, stderr=subprocess.STDOUT)
+        # Its own process group: under xvfb-run the world is a grandchild, and closing the
+        # world must stop it (and Xvfb), not only the xvfb-run script.
+        self.process = subprocess.Popen(command, stdout=self.log, stderr=subprocess.STDOUT,
+                                        start_new_session=True)
         deadline = time.monotonic() + 90
         while time.monotonic() < deadline:
             if self.process.poll() is not None:
@@ -380,11 +383,21 @@ class GodotWorld:
         return self.log.read()
 
     def close(self) -> None:
-        self.process.terminate()
+        import signal
+
+        def signal_group(sig) -> None:
+            try:
+                os.killpg(self.process.pid, sig)
+            except (ProcessLookupError, PermissionError):
+                pass
+
+        signal_group(signal.SIGTERM)
         try:
             self.process.wait(timeout=10)
         except subprocess.TimeoutExpired:
-            self.process.kill()
+            signal_group(signal.SIGKILL)
+            self.process.wait(timeout=10)
+        signal_group(signal.SIGKILL)          # anything of the group still there (Xvfb, Godot)
         self.log.close()
 
 

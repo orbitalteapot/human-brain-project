@@ -44,6 +44,7 @@ var smooth = false
 
 var agents: Dictionary = {}      # id -> M.Agent (insertion order = join order)
 var names: Dictionary = {}       # name -> id
+var unnamed: Dictionary = {}     # being ids with no name yet (joined by a handle)
 var things: Dictionary = {}      # id -> M.Thing
 var furniture: Dictionary = {}
 var doors: Dictionary = {}
@@ -231,7 +232,7 @@ func _alloc_slot() -> int:
 
 
 func _spawn(name_: String, kind: String, height: float = 1.7, color: Color = Color(0.2, 0.45, 0.75), at = null,
-		figure_override: String = ""):
+		figure_override: String = "", no_name: bool = false):
 	var a = M.Agent.new()
 	a.id = "p%d" % _next_id
 	_next_id += 1
@@ -267,11 +268,14 @@ func _spawn(name_: String, kind: String, height: float = 1.7, color: Color = Col
 		if kind == "visitor" or other.kind == "visitor":
 			other.known[a.id] = true
 			a.known[other.id] = true
-		if other.kind == "person" and (kind == "person" or kind == "being"):
+		# A being with no name yet is known to no one by its join handle (rename gives it one).
+		if other.kind == "person" and (kind == "person" or kind == "being") and not no_name:
 			other.known[a.id] = true
-		if kind == "person" and (other.kind == "person" or other.kind == "being"):
+		if kind == "person" and (other.kind == "person" or other.kind == "being") and not unnamed.has(other.id):
 			a.known[other.id] = true
 	a.known[a.id] = true
+	if no_name:
+		unnamed[a.id] = true
 	return a
 
 
@@ -283,13 +287,14 @@ func agent(name_or_id: String):
 	return null
 
 
-func join(name_: String, kind: String = "being", view_size: int = 0) -> Dictionary:
+func join(name_: String, kind: String = "being", view_size: int = 0, no_name: bool = false) -> Dictionary:
 	if kind != "being" and kind != "visitor":
 		return {"error": "a body joins as a 'being' or a 'visitor'"}
 	var a = agent(name_)
 	if a == null:
 		a = _spawn(name_, kind, 1.7 if kind == "being" else 1.75,
-			Color(0.2, 0.45, 0.75) if kind == "being" else Color(0.75, 0.3, 0.3))
+			Color(0.2, 0.45, 0.75) if kind == "being" else Color(0.75, 0.3, 0.3), null, "",
+			no_name and kind == "being")
 	elif a.kind == "person":
 		return {"error": "%s is one of the people of the house" % name_}
 	a.present = true
@@ -302,6 +307,43 @@ func join(name_: String, kind: String = "being", view_size: int = 0) -> Dictiona
 			e.setup(a.slot, view_size, builder, sky.reflection_environment())
 			a.eyes = e
 	return {"agent": a}
+
+
+func rename(name_: String, new_name: String) -> String:
+	# A being is given a name (by its owner): it is that in the world from now on, everyone
+	# here knows it by it, and a body joining as new_name takes this one back. "" or an error.
+	var a = agent(name_)
+	new_name = new_name.strip_edges().left(40)
+	if a == null:
+		return "no one called %s is in the world" % name_
+	if a.kind != "being":
+		return "only a being is given a name"
+	if new_name == "":
+		return "a name cannot be empty"
+	if new_name != a.name and names.has(new_name):
+		return "someone called %s is already in the world" % new_name
+	names.erase(a.name)
+	a.name = new_name
+	names[new_name] = a.id
+	unnamed.erase(a.id)
+	if a.body != null and a.body.has_method("set_label"):
+		a.body.set_label(new_name)
+	for other in agents.values():
+		if other.kind == "person" or other.kind == "visitor":
+			other.known[a.id] = true
+	return ""
+
+
+func set_needs(name_: String, values: Dictionary) -> Dictionary:
+	# Evaluation and tests: put a being's needs where a test wants them (hungry, tired, ...).
+	var a = agent(name_)
+	if a == null or a.needs == null:
+		return {}
+	for key in ["energy", "rest", "health", "warmth", "pain"]:
+		if values.has(key):
+			a.needs.set(key, clampf(float(values[key]), 0.0, 1.0))
+	return {"energy": a.needs.energy, "rest": a.needs.rest, "health": a.needs.health,
+		"warmth": a.needs.warmth, "pain": a.needs.pain}
 
 
 func place_visitor(name_: String, x: float, y: float, heading: float, pitch: float) -> void:
@@ -340,6 +382,7 @@ func leave_any(id: String) -> void:
 		_place_on_floor(t, a.x, a.y)
 	for other in agents.values():
 		other.known.erase(a.id)
+	unnamed.erase(a.id)
 	if a.eyes != null:
 		a.eyes.queue_free()
 	if a.slot >= 0:
@@ -1280,7 +1323,11 @@ func _do_touch(a, target) -> void:
 
 # ------------------------------------------------------------------------- speech --
 func _say(a, text: String) -> void:
-	var cleaned = " ".join(text.split(" ", false)).strip_edges().left(500)
+	# Speech is words: control characters (a young being's babble can hold any byte) go.
+	var printable = ""
+	for ch in text:
+		printable += ch if ch.unicode_at(0) >= 32 and ch.unicode_at(0) != 127 else " "
+	var cleaned = " ".join(printable.split(" ", false)).strip_edges().left(500)
 	if cleaned == "":
 		return
 	var loudness = 2.0 if cleaned.ends_with("!") else 1.0

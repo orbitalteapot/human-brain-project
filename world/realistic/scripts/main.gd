@@ -6,7 +6,8 @@
 #
 # Server options: --bind ADDR --start HH:MM --day N --speed X --seed N --no-people --weather
 #   --hide-reflections --quality low|medium|high|ultra --placeholders --assets DIR --no-view
-#   --sun reference|solar --latitude L --longitude L --mind URL --mind-model NAME --mind-key-env VAR
+#   --sun reference|solar --latitude L --longitude L --minds PATH (default ../minds.json: the people's
+#   models, one place) --mind URL --mind-model NAME --mind-key-env VAR
 #   --asr URL --scenario NAME --scenario-options JSON --admin-token TOKEN --quit-after SECONDS
 extends Node3D
 
@@ -68,6 +69,7 @@ func _ready() -> void:
 		"mind": str(args.get("mind", "template")),
 		"mind_model": str(args.get("mind_model", "local")),
 		"mind_key_env": str(args.get("mind_key_env", "")),
+		"minds": str(args.get("minds", "")),
 		"lockstep": str(args.get("pace", "realtime")) == "lockstep" or args.has("lockstep"),
 		"smooth": args.has("local"),
 	}
