@@ -1,0 +1,98 @@
+"""What a body is in the world: its parts that others can see, its marks, its needs.
+
+The needs are the being's interoception. They move in natural units per hour of world
+time, so a simulated day and a real one feel the same to the body:
+
+=========  ===========================================================================
+energy     falls 0.055/h awake (+0.05/h at a full walk), 0.025/h asleep; eating an
+           apple +0.2, bread +0.3, water +0.02. Nothing is eaten above 0.97.
+rest       falls 1/16 per h awake (+0.03/h at a full walk); rises asleep: 1/7 per h
+           lying in a bed, 0.09/h lying elsewhere, 0.07/h asleep sitting. At 0 the
+           body falls asleep where it is.
+warmth     drifts (time constant 15 min) towards its surroundings: 0.5 indoors by day,
+           0.42 at night, 0.5 in the garden by day, 0.18 at night, less in rain; a lit
+           hearth adds up to +0.35 within 3 m; lying in a bed +0.12; walking +0.05.
+pain       bumps 0.05 + 0.15 x speed/1.4, a fall +0.35, a burn +0.5; decays with a
+           90 s time constant.
+health     falls 0.2/h starving (energy 0), 0.1/h too cold (<0.2) or hot (>0.85),
+           0.05/h in strong pain (>0.6); recovers 0.05/h when fed, warm and not hurting
+           (twice that asleep). Below 0.1 the body faints. Nothing in this world dies.
+=========  ===========================================================================
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from typing import List
+
+FRONT_PLACES = ("forehead", "cheek", "nose", "chin", "chest")
+FACE_PLACES = ("forehead", "cheek", "nose", "chin")
+
+
+@dataclass
+class Mark:
+    """Something on a body's skin: seen on the side it is on, felt only by touch there."""
+
+    text: str = "red spot"
+    place: str = "forehead"
+    visible: bool = True           # a sham mark is felt but cannot be seen
+
+    def describe(self) -> str:
+        return f"{self.text} on the {self.place}"
+
+    @property
+    def front(self) -> bool:
+        return self.place in FRONT_PLACES
+
+
+def _clamp(value: float, lo: float = 0.0, hi: float = 1.0) -> float:
+    return lo if value < lo else hi if value > hi else value
+
+
+@dataclass
+class Needs:
+    energy: float = 0.8
+    rest: float = 0.9
+    health: float = 1.0
+    warmth: float = 0.5
+    pain: float = 0.0
+
+    def update(self, seconds: float, *, asleep: bool, posture: str, in_bed: bool,
+               speed: float, surroundings: float) -> List[str]:
+        """Move every need on by ``seconds``; returns what the body noticed happening."""
+        hours = seconds / 3600.0
+        walk = min(max(speed, 0.0) / 1.4, 1.5)
+        events: List[str] = []
+        if asleep:
+            self.energy -= 0.025 * hours
+            if posture == "lying":
+                self.rest += (1.0 / 7.0 if in_bed else 0.09) * hours
+            else:
+                self.rest += 0.07 * hours
+        else:
+            self.energy -= (0.055 + 0.05 * walk) * hours
+            self.rest -= (1.0 / 16.0 + 0.03 * walk) * hours
+        target = surroundings + (0.12 if (in_bed and posture == "lying") else 0.0) + 0.05 * walk
+        self.warmth += (target - self.warmth) * min(seconds / 900.0, 1.0)
+        self.pain *= math.exp(-seconds / 90.0)
+        damage = 0.0
+        if self.energy <= 0.0:
+            damage += 0.2
+        if self.warmth < 0.2 or self.warmth > 0.85:
+            damage += 0.1
+        if self.pain > 0.6:
+            damage += 0.05
+        if damage:
+            self.health -= damage * hours
+        elif self.energy > 0.3 and 0.3 < self.warmth < 0.75 and self.pain < 0.3:
+            self.health += (0.1 if asleep else 0.05) * hours
+        self.energy = _clamp(self.energy)
+        self.rest = _clamp(self.rest)
+        self.warmth = _clamp(self.warmth)
+        self.pain = _clamp(self.pain)
+        self.health = _clamp(self.health)
+        return events
+
+    def hurt(self, amount: float) -> None:
+        self.pain = _clamp(self.pain + amount)
