@@ -40,6 +40,10 @@ Commands, typed at the prompt:
   /value            how much each kind of action has actually helped it
   /advisors         which consultants it has asked, per domain, and what each answer did
   /aware            the self-awareness tests, each against a control (takes a minute)
+  /practice [N]     N checkable questions (default 20), answered by its own likelihood;
+                    per-family accuracy and whether its confidence knows when it is right
+  /selfother        who said it, how it knows, what others believe — on structures it never
+                    practised, each against controls (the evidence), beside what it practised
   /tune [MINUTES]   it chooses how to train its core (or to grow it), measured and undone if it harms
   /tuning           what each way of training has done for it
   /improve [WHY]    it changes its own code, for WHY or for its goal; tested contained, then kept
@@ -265,6 +269,18 @@ def main() -> None:
 
                     print("Planting perturbations in moments of this conversation and measuring...")
                     for line in awareness_lines(run_battery(mind)):
+                        print(line)
+                elif command == "practice":
+                    from brain.agency.practice import practice_command
+
+                    for line in practice_command(mind, int(argument) if argument.isdigit() else 20,
+                                                 corpus=args.corpora, logs=args.checkpoint):
+                        print(line)
+                elif command == "selfother":
+                    from brain.eval.selfother import selfother_command
+
+                    print("Asking it questions it never practised, from where it is now...")
+                    for line in selfother_command(mind, corpus=args.corpora, logs=args.checkpoint):
                         print(line)
                 elif command in {"tools", "pending", "show", "approve", "reject"}:
                     print(tool_command(toolbox, command, argument))

@@ -12,7 +12,9 @@ import datetime as dt
 
 import pytest
 
-from brain.agency.night import NightReport, Window, remember_night, run_night
+from brain.agency.night import DEFAULT_PHASES, NightReport, Window, remember_night, run_night
+
+PHASES = ("consolidate", "practice", "connect", "tune")
 
 
 class Clock:
@@ -44,15 +46,24 @@ def test_the_window_crosses_midnight_and_parses():
         Window.parse("1am-5am")
 
 
+def test_the_phases_and_their_shares():
+    assert tuple(name for name, _ in DEFAULT_PHASES) == PHASES
+    assert dict(DEFAULT_PHASES) == pytest.approx(
+        {"consolidate": 0.20, "practice": 0.30, "connect": 0.30, "tune": 0.20})
+    assert sum(share for _, share in DEFAULT_PHASES) == pytest.approx(1.0)
+
+
 def test_a_full_night_shares_the_time_and_ends_before_morning():
     clock = Clock(dt.datetime(2026, 3, 1, 1, 0))
     seen = {}
-    phases = {n: _phase(clock, n, seen=seen) for n in ("consolidate", "connect", "tune")}
+    phases = {n: _phase(clock, n, seen=seen) for n in PHASES}
     report = run_night(phases, Window(), clock=clock, log=lambda *_: None)
-    assert [p["phase"] for p in report.phases] == ["consolidate", "connect", "tune"]
+    assert [p["phase"] for p in report.phases] == list(PHASES)
     total = sum(seen.values())
     assert total == pytest.approx(240 - 15, abs=0.01)          # four hours minus the margin
-    assert seen["connect"] == pytest.approx(total * 0.45, abs=0.5)
+    assert seen["practice"] == pytest.approx(total * 0.30, abs=0.5)
+    assert seen["connect"] == pytest.approx(total * 0.30, abs=0.5)
+    assert seen["consolidate"] == pytest.approx(total * 0.20, abs=0.5)
     assert clock.now <= dt.datetime(2026, 3, 1, 4, 45)
     assert report.changed and report.began == "01:00"
     assert "connect done" in report.describe()
@@ -61,7 +72,7 @@ def test_a_full_night_shares_the_time_and_ends_before_morning():
 def test_a_late_start_still_finishes_in_time():
     clock = Clock(dt.datetime(2026, 3, 1, 4, 30))
     seen = {}
-    phases = {n: _phase(clock, n, seen=seen) for n in ("consolidate", "connect", "tune")}
+    phases = {n: _phase(clock, n, seen=seen) for n in PHASES}
     report = run_night(phases, Window(), clock=clock, log=lambda *_: None)
     assert clock.now <= dt.datetime(2026, 3, 1, 4, 45)
     assert sum(seen.values()) <= 15.01
@@ -70,26 +81,27 @@ def test_a_late_start_still_finishes_in_time():
 def test_a_phase_that_overruns_leaves_the_rest_less_not_the_morning():
     clock = Clock(dt.datetime(2026, 3, 1, 1, 0))
     seen = {}
-    phases = {"consolidate": _phase(clock, "consolidate", used=3.0, seen=seen),   # 3x its share
-              "connect": _phase(clock, "connect", seen=seen), "tune": _phase(clock, "tune", seen=seen)}
+    phases = {n: _phase(clock, n, seen=seen) for n in PHASES}
+    phases["consolidate"] = _phase(clock, "consolidate", used=3.0, seen=seen)   # 3x its share
     run_night(phases, Window(), clock=clock, log=lambda *_: None)
-    assert seen["connect"] < 225 * 0.45 / 2                 # the rest shrank to fit
+    assert seen["practice"] < 225 * 0.30 * 0.6               # the rest shrank to fit
+    assert seen["connect"] < 225 * 0.30 * 0.6
     assert clock.now <= dt.datetime(2026, 3, 1, 4, 45)
 
     clock = Clock(dt.datetime(2026, 3, 1, 1, 0))             # one that eats the whole night
-    phases = {"consolidate": _phase(clock, "consolidate", used=4.0),
-              "connect": _phase(clock, "connect"), "tune": _phase(clock, "tune")}
+    phases = {n: _phase(clock, n) for n in PHASES}
+    phases["consolidate"] = _phase(clock, "consolidate", used=5.0)
     report = run_night(phases, Window(), clock=clock, log=lambda *_: None)
-    assert [p["summary"].startswith("skipped") for p in report.phases[1:]] == [True, True]
+    assert [p["summary"].startswith("skipped") for p in report.phases[1:]] == [True, True, True]
 
 
 def test_a_failing_phase_does_not_cost_the_rest_of_the_night():
     clock = Clock(dt.datetime(2026, 3, 1, 1, 0))
-    phases = {"consolidate": _phase(clock, "consolidate", fail=True),
-              "connect": _phase(clock, "connect"), "tune": _phase(clock, "tune")}
+    phases = {n: _phase(clock, n) for n in PHASES}
+    phases["consolidate"] = _phase(clock, "consolidate", fail=True)
     report = run_night(phases, Window(), clock=clock, log=lambda *_: None)
     assert report.phases[0]["summary"].startswith("failed: RuntimeError")
-    assert report.phases[1]["summary"] == "connect done"
+    assert [p["summary"] for p in report.phases[1:]] == ["practice done", "connect done", "tune done"]
 
 
 def test_it_does_not_sleep_in_the_day_and_says_what_is_missing():
