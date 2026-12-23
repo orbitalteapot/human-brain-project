@@ -222,6 +222,18 @@ class Living:
             trainer.model.load_state_dict(self.model.state_dict(), strict=False)
         self.trainer = trainer
         phases = {"relive": relive_phase(trainer, self.recorder)}
+        # >>> life memory: the day's diary entry, first thing at night (brain/memory/diary.py)
+        life = getattr(self.session, "life", None)
+        if life is not None:
+            from brain.memory.diary import diary_phase, own_speech
+
+            life.diary_prefix = args.checkpoint
+            voice = (self.mind.instruments if self.mind is not None
+                     and self.mind.instruments.voice is not None else None)
+            phases["diary"] = diary_phase(
+                life, args.checkpoint, lock=self.lock, speak=own_speech(self.session, self.lock),
+                voice=(lambda prompt: voice.word(prompt, purpose="reply")) if voice else None)
+        # <<< life memory
         corpus = text_root(args.corpora) if args.corpora.exists() else None
         if corpus is not None:
             journal = args.journal
@@ -264,6 +276,9 @@ class Living:
 
         being, session, cfg = self.being, self.session, self.cfg
         obs = being.observation
+        if getattr(session, "life", None) is not None:      # life memory: what it lived, kept
+            with self.lock:
+                session.life.observe(obs)
         override = self.night.tick(obs)
         if override is not None:
             being.send(override, "none")

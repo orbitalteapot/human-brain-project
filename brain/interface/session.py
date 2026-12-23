@@ -25,6 +25,7 @@ from ..config import Config
 from ..curiosity import Curiosity
 from ..data.tokenizer import ByteTokenizer, tokenizer_for
 from ..memory.episodic import familiarity
+from ..memory.recollection import on_heard, on_said                       # life memory
 from ..memory import EntityStore, EpisodicStore, EventSegmenter, MindState
 from ..periphery.ear import build_ear
 from ..selfhood.interoception import widen
@@ -54,6 +55,14 @@ class InteractionSession:
         # Who and what it knows, accumulated across every encounter.
         self.entities = EntityStore(cfg.identity_dim)
         self.state_path = Path(state_path) if state_path else None
+        # >>> life memory: who it knows and everything it lived, kept beside the mind
+        # state for good (``brain/memory/recollection.py``). None without a state path.
+        self.life = None
+        if self.state_path is not None:
+            from ..memory.recollection import beside
+
+            self.life = beside(self.state_path)
+        # <<< life memory
         self.tokenizer = tokenizer_for(cfg)
         self.segmenter = EventSegmenter(
             percentile=cfg.event_boundary_percentile, min_windows=cfg.event_min_windows
@@ -164,6 +173,7 @@ class InteractionSession:
         dtype = self.cfg.torch_dtype
         tokens = self.tokenizer.encode(text).unsqueeze(0).to(self.device)
         batch = 1
+        remembered = self._remembered()                                    # life memory
 
         outputs = self.model.encode(
             video=self._video_tensor().to(dtype) if self.sees else None,
@@ -197,11 +207,14 @@ class InteractionSession:
             mask_audio=False,
             previous=self.state.sources,                         # connectome
             **({"world": self.world} if self.world is not None else {}),   # embodiment
+            **({"remembered": remembered} if remembered is not None else {}),  # life memory
         )
         self.state.memory = outputs["memory"]
         self.state.sources = outputs.get("sources")              # connectome
         self.state.steps += 1
         self.last_outputs = outputs
+        if self.life is not None:                                          # life memory
+            self.life.perceived(self, outputs)
         self._report_senses(outputs)
 
         # Surprise is how wrong the LAST moment's prediction was about THIS one — what
@@ -278,6 +291,18 @@ class InteractionSession:
             )
         return outputs
 
+    # >>> life memory
+    def _remembered(self) -> Optional[torch.Tensor]:
+        """The life memory's tokens for this moment, if the brain takes them."""
+        if self.life is None:
+            return None
+        if not hasattr(self, "_takes_remembered"):
+            import inspect
+
+            self._takes_remembered = "remembered" in inspect.signature(self.model.encode).parameters
+        return self.life.workspace(self) if self._takes_remembered else None
+    # <<< life memory
+
     #: A borrowed sense by its modality, in the words the body schema uses.
     SENSE_WORDS = {"vision": "sight", "hearing": "hearing"}
 
@@ -310,6 +335,7 @@ class InteractionSession:
         now = time.time()
         if heard.strip():
             self.state.remember_turn(speaker, heard, now, self.state.age_years)
+            on_heard(self, speaker, heard)                                 # life memory
 
         outputs = self.perceive(heard)
         reply_ids = self.model.speak(
@@ -322,6 +348,7 @@ class InteractionSession:
         )
         reply = self.tokenizer.decode(reply_ids[0].tolist()).strip()
         self.state.remember_turn("being", reply, time.time(), self.state.age_years)
+        on_said(self, reply)                                               # life memory
 
         state = self.self_observation["state"] if self.self_observation else None
         result: Dict[str, object] = {
@@ -408,6 +435,15 @@ class InteractionSession:
         This is what lets it quote what you said last week rather than merely behave as
         though it remembered.
         """
+        # >>> life memory: by meaning, words, time, place and person, exact quotes
+        if self.life is not None:
+            found = self.life.recall(query, top_k)
+            if found:
+                return [{"text": self.life.describe_row(row), "quote": row.get("text", ""),
+                         "who": row.get("name", ""), "when": row.get("when", ""),
+                         "age_years": self.state.age_years, "salience": row.get("score", 0.0),
+                         "source": f"lifelog:{row.get('k', '')}"} for row in found]
+        # <<< life memory
         if not len(self.episodic) or self.last_outputs is None:
             return []
         episodes = self.episodic.search(self.last_outputs["memory_latent"][0], top_k)
@@ -439,6 +475,8 @@ class InteractionSession:
             self.episodic.save(self.state_path.with_suffix(".episodes"))
         if len(self.entities):
             self.entities.save(self.state_path.with_suffix(".entities"))
+        if self.life is not None:                                          # life memory
+            self.life.save()
 
     def summary(self) -> Dict[str, object]:
         return {

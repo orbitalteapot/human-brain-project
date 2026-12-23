@@ -115,6 +115,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     connect = connect_phase(trainer, journal, corpus, since=began, **common)
     if connect is not None:
         phases["connect"] = connect
+    # >>> life memory: the day's diary entry, written first (brain/memory/diary.py)
+    from brain.memory.diary import diary_phase
+    from brain.memory.recollection import beside
+
+    life = beside(args.state)
+    life.diary_prefix = args.checkpoint
+    phases["diary"] = diary_phase(life, args.checkpoint)
+    # <<< life memory
 
     if device.type == "cuda":
         acquire(args.checkpoint.parent, stage="night", device=str(device),

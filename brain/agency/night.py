@@ -42,6 +42,9 @@ from typing import Callable, Dict, List, Optional, Sequence, Tuple
 DEFAULT_PHASES: Tuple[Tuple[str, float], ...] = (
     ("consolidate", 0.20), ("practice", 0.30), ("connect", 0.30), ("tune", 0.20))
 MARGIN_MINUTES = 15.0
+#: Short phases run first when a caller provides them, outside the default order: the
+#: diary is written about the day before the night changes anything (brain/memory/diary.py).
+EARLY_PHASES: Tuple[Tuple[str, float], ...] = (("diary", 0.02),)
 
 
 @dataclass(frozen=True)
@@ -114,6 +117,7 @@ def run_night(phases: Dict[str, Phase], window: Window, *,
     taking its time budget in minutes; a name without one is skipped and says why."""
     began = clock()
     report = NightReport(window=str(window), began=began.strftime("%H:%M"))
+    order = [p for p in EARLY_PHASES if p[0] in phases and p[0] not in dict(order)] + list(order)
     if not window.contains(began):
         report.ended = began.strftime("%H:%M")
         report.phases.append({"phase": "night", "minutes": 0.0,

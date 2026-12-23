@@ -1,0 +1,629 @@
+"""People: who it has met, recognised again from the second meeting on, for good.
+
+Recognising someone is *retrieval*, not training. The first time it meets a person it
+keeps a record — what their voice sounds like, what they look like, the name once
+told, what they said about themselves and who they are to others — and the next time
+they appear it looks them up: nearest neighbour against every person's stored views,
+with a threshold calibrated on the people it has actually met. Nothing waits for sleep;
+the second meeting is recognised the moment it starts.
+
+**Cues.** A person is matched on whatever this moment offers, each cue scored against
+that person's stored *exemplars* (several views kept apart, not averaged: a voice tired
+and rested, a face in two lights):
+
+* ``voice`` — the sound of their speech (``brain/memory/voice.py``), from a microphone;
+* ``world`` — how their body looks in the world (``Seen``: colour, height, marks);
+* ``face:<width>`` — a camera's view of them, in whatever stable feature space the
+  caller supplies;
+* ``name`` — a name heard or told: the world names a speaker once introduced, and
+  everyone knows a visitor (the owner) by name; a matching name is strong evidence, a
+  different name strong evidence against;
+* ``track`` — the world's opaque id for a body (``p1``, ``p2`` ...), stable while that
+  body exists: the same id in the same run is the same person (following someone with
+  your eyes), never a claim across runs.
+
+Each similarity becomes evidence ``(s - threshold) / width`` (clipped), the evidence
+adds across cues, and the best person with positive total is who this is — when only a
+voice or a look decides, by a clear margin (``MARGIN``) over the next best, because a
+wrong name is worse than "not sure who you are"; otherwise it is someone new, and a
+record is made — one meeting is enough. A record made in doubt is folded into the right
+one when the person says their name (``introduce``).
+
+**Calibration**, per cue: every confirmed recognition (confirmed by a name or a track,
+or by strong evidence) records how similar the new view was to that person's stored
+views (genuine) and to everyone else's (impostor). The threshold is the one that
+minimises misses plus three times false matches on those records — wrongly merging two
+people is worse than meeting someone twice — blended with a prior until there are
+enough. It changes with every meeting.
+
+**What a person's record holds**: name and aliases, whether this is its person (the
+owner, "the one who made me", enrolled before birth by ``scripts/enrol_owner.py``),
+first met, last seen, meetings (a gap of ``MEETING_GAP`` seconds starts a new one),
+utterances, facts they told it about themselves (verbatim, with when), relationships
+("my sister Ilse"), and a vector in the brain's own memory space — the hippocampal
+summary of moments with them — which is what reaches the workspace as their token.
+
+Errors are measured, not assumed (``brain/eval/memory.py``): hits after one meeting,
+false matches against sound-alikes and strangers, wrongly merged and wrongly split
+people.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+import re
+import time
+from collections import deque
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Deque, Dict, List, Optional, Sequence, Tuple, Union
+
+import numpy as np
+
+from . import voice as voices
+
+MEETING_GAP = 600.0              # seconds unseen and unheard before a new meeting begins
+EXEMPLARS = 16                   # views kept per person per cue
+NAME_EVIDENCE = 8.0
+TRACK_EVIDENCE = 6.0
+CLIP = 4.0
+#: With only voice or looks to go on, the best match must beat the next by this much
+#: evidence, or it is "not sure who" — a wrong name is worse than asking.
+MARGIN = 1.5
+#: Per cue: prior threshold, width (similarity units per unit of evidence).
+PRIORS: Dict[str, Tuple[float, float]] = {
+    "voice": (0.40, 0.10),
+    "world": (0.80, 0.08),
+    "face": (0.75, 0.08),
+}
+
+RELATIONS = ("sister", "brother", "mother", "mum", "mom", "father", "dad", "son", "daughter",
+             "wife", "husband", "partner", "girlfriend", "boyfriend", "friend", "boss",
+             "grandmother", "grandma", "grandfather", "grandpa", "aunt", "uncle", "cousin",
+             "neighbour", "neighbor", "colleague", "child", "baby", "cat", "dog")
+NOT_NAMES = frozenset("""sorry fine good here back home not sure okay ok glad happy tired hungry
+so just going the a an in on at very really still also only afraid busy ready done late
+cold hot sad well alright right new old from with your yours""".split())
+_NAME = r"([A-Z][a-zA-Z'\-]+)"
+INTRODUCTIONS = re.compile(r"\b(?:i'm|i am|my name is|my name's|call me|this is|it's)\s+" + _NAME,
+                           re.IGNORECASE)
+RELATION_MINE = re.compile(r"\bmy\s+(" + "|".join(RELATIONS) + r")(?:'s name is|'s called|,)?\s+"
+                           r"(?:is\s+(?:called\s+)?)?" + _NAME, re.IGNORECASE)
+RELATION_THEIRS = re.compile(_NAME + r"\s+is\s+my\s+(" + "|".join(RELATIONS) + r")\b",
+                             re.IGNORECASE)
+FIRST_PERSON = re.compile(r"^\s*(?:i|i'm|i've|i'd|i'll|my|mine|we|we're|our)\b", re.IGNORECASE)
+
+
+def space_of(cue: str) -> str:
+    """The calibration family of a cue: ``face:512`` calibrates as ``face``."""
+    return cue.split(":", 1)[0]
+
+
+def similarities(cue: str, query: np.ndarray, bank: np.ndarray) -> np.ndarray:
+    """Similarity of ``query`` to each stored view of one cue."""
+    if len(bank) == 0:
+        return np.zeros(0, dtype=np.float32)
+    if cue == "voice":
+        return voices.similarities(query, bank)
+    if cue == "world":
+        # Colour channels in 0..1, height in metres/2, marks: a few percent apart is
+        # the same look; a different shirt or a head shorter is not.
+        difference = np.asarray(bank, np.float32) - np.asarray(query, np.float32)[None, :]
+        return np.exp(-(difference * difference).sum(axis=1) / 0.02)
+    query = np.asarray(query, np.float32)
+    bank = np.asarray(bank, np.float32)
+    norms = np.linalg.norm(bank, axis=1) * max(float(np.linalg.norm(query)), 1e-9)
+    return (bank @ query) / np.maximum(norms, 1e-9)
+
+
+def appearance(seen) -> np.ndarray:
+    """How a body looks in the world, from a ``Seen``: its colour, height, marks."""
+    color = list(getattr(seen, "color", (0.5, 0.5, 0.5)))[:3]
+    size = float(getattr(seen, "size", 0.0) or 0.0)
+    marks = 1.0 if getattr(seen, "marks", None) else 0.0
+    return np.asarray(color + [size / 2.0, 0.1 * marks], dtype=np.float32)
+
+
+def introduced_name(text: str) -> str:
+    """The name a speaker gives for themselves in ``text`` ("I'm Mara"), or ""."""
+    for match in INTRODUCTIONS.finditer(text):
+        name = match.group(1).strip("'-")
+        if name.lower() not in NOT_NAMES and name[:1].isupper():
+            return name
+    return ""
+
+
+def relationships_in(text: str) -> List[Tuple[str, str]]:
+    """``(relation, name)`` pairs the speaker states about themselves."""
+    found = []
+    for match in RELATION_MINE.finditer(text):
+        if match.group(2)[:1].isupper() and match.group(2).lower() not in NOT_NAMES:
+            found.append((match.group(1).lower(), match.group(2)))
+    for match in RELATION_THEIRS.finditer(text):
+        if match.group(1)[:1].isupper() and match.group(1).lower() not in NOT_NAMES:
+            found.append((match.group(2).lower(), match.group(1)))
+    return found
+
+
+def self_statements(text: str) -> List[str]:
+    """The sentences of ``text`` in which the speaker says something about themselves."""
+    sentences = re.split(r"(?<=[.!?])\s+", text.strip())
+    return [s.strip() for s in sentences if s.strip() and FIRST_PERSON.match(s)
+            and not s.strip().endswith("?")]
+
+
+# ------------------------------------------------------------------ calibration
+class Calibration:
+    """A cue's same-person threshold, learned from the people it has met."""
+
+    def __init__(self, prior: float, width: float, keep: int = 400):
+        self.prior, self.width = float(prior), float(width)
+        self.genuine: Deque[float] = deque(maxlen=keep)
+        self.impostor: Deque[float] = deque(maxlen=keep)
+        self._threshold: Optional[float] = None
+        self.frozen = False                       # the no-update control
+
+    def record(self, genuine: Sequence[float] = (), impostor: Sequence[float] = ()) -> None:
+        if self.frozen:
+            return
+        self.genuine.extend(float(g) for g in genuine)
+        self.impostor.extend(float(i) for i in impostor)
+        self._threshold = None
+
+    @property
+    def threshold(self) -> float:
+        if self._threshold is None:
+            self._threshold = self._fit()
+        return self._threshold
+
+    def _fit(self) -> float:
+        g, i = np.asarray(self.genuine), np.asarray(self.impostor)
+        n = min(len(g), len(i))
+        if n < 3:
+            return self.prior
+        candidates = np.unique(np.concatenate([g, i, [self.prior]]))
+        miss = (g[None, :] < candidates[:, None]).mean(axis=1)
+        false = (i[None, :] >= candidates[:, None]).mean(axis=1)
+        cost = miss + 3.0 * false
+        best = candidates[np.flatnonzero(cost == cost.min())]
+        fitted = float(best.mean())
+        share = n / (n + 10.0)
+        return share * fitted + (1.0 - share) * self.prior
+
+    def evidence(self, similarity: float) -> float:
+        return float(np.clip((similarity - self.threshold) / self.width, -CLIP, CLIP))
+
+    def state(self) -> Dict[str, object]:
+        return {"prior": self.prior, "width": self.width, "genuine": list(self.genuine),
+                "impostor": list(self.impostor), "frozen": self.frozen}
+
+    @classmethod
+    def from_state(cls, state: Dict[str, object]) -> "Calibration":
+        made = cls(float(state["prior"]), float(state["width"]))
+        made.genuine.extend(state.get("genuine", []))
+        made.impostor.extend(state.get("impostor", []))
+        made.frozen = bool(state.get("frozen", False))
+        return made
+
+
+# ------------------------------------------------------------------ a person
+@dataclass
+class Person:
+    pid: str
+    name: str = ""
+    aliases: List[str] = field(default_factory=list)
+    owner: bool = False
+    relation_to_me: str = ""
+    first_met: float = 0.0
+    last_seen: float = 0.0
+    meetings: int = 0
+    utterances: int = 0
+    facts: List[Dict[str, object]] = field(default_factory=list)
+    relationships: Dict[str, str] = field(default_factory=dict)
+    tracks: List[str] = field(default_factory=list)
+    places: List[str] = field(default_factory=list)
+    meeting_started: float = 0.0
+    previous_meeting: Tuple[float, float] = (0.0, 0.0)   # (start, end) of the one before
+
+    def called(self, name: str) -> bool:
+        lowered = name.strip().lower()
+        return bool(lowered) and (lowered == self.name.lower()
+                                  or lowered in (a.lower() for a in self.aliases))
+
+    @property
+    def label(self) -> str:
+        return self.name or f"someone I met ({self.pid})"
+
+    def familiarity(self) -> float:
+        """How familiar, 0..1: grows with meetings and words exchanged. Its person is
+        familiar from birth, the way a newborn knows its mother's voice."""
+        grown = 1.0 - math.exp(-(self.meetings + 0.1 * self.utterances) / 4.0)
+        return max(grown, 0.8) if self.owner else grown
+
+
+@dataclass
+class Recognition:
+    person: Optional[Person]
+    evidence: float = 0.0
+    new: bool = False
+    cues: Dict[str, float] = field(default_factory=dict)        # cue -> similarity
+    runner_up: Optional[str] = None
+    margin: float = float("inf")
+
+    @property
+    def confidence(self) -> float:
+        return 1.0 / (1.0 + math.exp(-self.evidence))
+
+    @property
+    def familiarity(self) -> float:
+        return self.person.familiarity() if self.person is not None else 0.0
+
+
+# ------------------------------------------------------------------ the memory
+class PeopleMemory:
+    """Everyone it has met. See the module docstring."""
+
+    def __init__(self, root: Optional[Union[str, Path]] = None):
+        self.root = Path(root) if root is not None else None
+        self.people: Dict[str, Person] = {}
+        self.banks: Dict[str, Dict[str, np.ndarray]] = {}       # pid -> cue -> [n, d]
+        self.vectors: Dict[str, np.ndarray] = {}                # pid -> model-space vector
+        self.calibration: Dict[str, Calibration] = {
+            space: Calibration(*prior) for space, prior in PRIORS.items()}
+        self.created = 0
+        self.margin = MARGIN
+
+    # ----------------------------------------------------------------- lookup
+    def __len__(self) -> int:
+        return len(self.people)
+
+    def __iter__(self):
+        return iter(self.people.values())
+
+    @property
+    def owner(self) -> Optional[Person]:
+        return next((p for p in self.people.values() if p.owner), None)
+
+    def by_name(self, name: str) -> Optional[Person]:
+        return next((p for p in self.people.values() if p.called(name)), None)
+
+    def by_track(self, track: str) -> Optional[Person]:
+        return next((p for p in self.people.values() if track in p.tracks), None)
+
+    def calibration_for(self, cue: str) -> Calibration:
+        space = space_of(cue)
+        if space not in self.calibration:
+            self.calibration[space] = Calibration(*PRIORS.get(space, (0.75, 0.08)))
+        return self.calibration[space]
+
+    def _cue_scores(self, pid: str, cues: Dict[str, np.ndarray]) -> Dict[str, float]:
+        scores = {}
+        bank = self.banks.get(pid, {})
+        for cue, query in cues.items():
+            stored = bank.get(cue)
+            if query is not None and stored is not None and len(stored):
+                scores[cue] = float(similarities(cue, query, stored).max())
+        return scores
+
+    def identify(self, cues: Optional[Dict[str, np.ndarray]] = None, name: str = "",
+                 track: str = "", exclude: Sequence[str] = ()) -> Recognition:
+        """Who is this? The best-supported known person, or nobody (``person`` None)."""
+        cues = {k: v for k, v in (cues or {}).items() if v is not None}
+        ranked: List[Tuple[float, str, Dict[str, float]]] = []
+        for pid, person in self.people.items():
+            if pid in exclude:
+                continue
+            scores = self._cue_scores(pid, cues)
+            total = sum(self.calibration_for(c).evidence(s) for c, s in scores.items())
+            if name:
+                if person.called(name):
+                    total += NAME_EVIDENCE
+                elif person.name:
+                    total -= NAME_EVIDENCE
+            if track:
+                if track in person.tracks:
+                    total += TRACK_EVIDENCE
+                elif any(t.rsplit(":", 1)[0] == track.rsplit(":", 1)[0] for t in person.tracks):
+                    total -= TRACK_EVIDENCE            # this run, a different body
+            informative = bool(scores) or bool(name and person.name) or bool(track)
+            if informative:
+                ranked.append((total, pid, scores))
+        ranked.sort(key=lambda r: -r[0])
+        if not ranked or ranked[0][0] < 0.0:
+            best_scores = ranked[0][2] if ranked else {}
+            return Recognition(None, ranked[0][0] if ranked else 0.0, cues=best_scores,
+                               runner_up=ranked[0][1] if ranked else None)
+        total, pid, scores = ranked[0]
+        margin = total - ranked[1][0] if len(ranked) > 1 else float("inf")
+        if not (name or track) and margin < self.margin:
+            # Only how they sound or look decides, and someone else fits nearly as well:
+            # not sure who this is. Calling them by someone else's name would be worse.
+            return Recognition(None, total, cues=scores, runner_up=pid, margin=margin)
+        return Recognition(self.people[pid], total, cues=scores,
+                           runner_up=ranked[1][1] if len(ranked) > 1 else None, margin=margin)
+
+    # ----------------------------------------------------------------- meeting
+    def perceive(self, cues: Optional[Dict[str, np.ndarray]] = None, name: str = "",
+                 track: str = "", when: Optional[float] = None, place: str = "",
+                 create: bool = True) -> Recognition:
+        """Someone is here: recognise them, or meet them for the first time. Either way
+        the record learns from this view (one-shot)."""
+        when = time.time() if when is None else float(when)
+        cues = {k: v for k, v in (cues or {}).items() if v is not None}
+        found = self.identify(cues, name=name, track=track)
+        if found.person is None:
+            if not create or not (cues or name or track):
+                return found
+            person = self._new(when, name)
+            self._learn(person, cues, track, confirmed=False)
+            self._seen(person, when, place)
+            return Recognition(person, 0.0, new=True, cues=found.cues)
+        person = found.person
+        confirmed = bool(name and person.called(name)) or bool(track and track in person.tracks) \
+            or (found.evidence >= 3.0 and found.margin >= 2.0)
+        self._calibrate(person.pid, cues, confirmed)
+        if name and not person.name:
+            self.introduce(person.pid, name)
+            person = self.people.get(person.pid) or self.by_name(name)
+        # A view joins what it knows of them only when the match is sure: one mistaken
+        # match must not make the next mistake easier.
+        self._learn(person, cues if confirmed else {}, track, confirmed=confirmed)
+        self._seen(person, when, place)
+        found.person = person
+        return found
+
+    def _new(self, when: float, name: str = "") -> Person:
+        self.created += 1
+        pid = f"P{self.created:04d}"
+        while pid in self.people:
+            self.created += 1
+            pid = f"P{self.created:04d}"
+        person = Person(pid=pid, name=name.strip(), first_met=when, last_seen=when,
+                        meetings=0, meeting_started=when)
+        self.people[pid] = person
+        self.banks[pid] = {}
+        return person
+
+    def _seen(self, person: Person, when: float, place: str = "") -> None:
+        if person.meetings == 0 or when - person.last_seen > MEETING_GAP:
+            if person.meetings:
+                person.previous_meeting = (person.meeting_started, person.last_seen)
+            person.meetings += 1
+            person.meeting_started = when
+        person.last_seen = max(person.last_seen, when)
+        if place and (not person.places or person.places[-1] != place):
+            person.places = (person.places + [place])[-8:]
+
+    def _calibrate(self, pid: str, cues: Dict[str, np.ndarray], confirmed: bool) -> None:
+        if not confirmed:
+            return
+        for cue, query in cues.items():
+            own = self.banks.get(pid, {}).get(cue)
+            if own is None or not len(own):
+                continue
+            genuine = float(similarities(cue, query, own).max())
+            impostor = [float(similarities(cue, query, bank[cue]).max())
+                        for other, bank in self.banks.items()
+                        if other != pid and cue in bank and len(bank[cue])]
+            self.calibration_for(cue).record([genuine], impostor)
+
+    def _learn(self, person: Person, cues: Dict[str, np.ndarray], track: str,
+               confirmed: bool) -> None:
+        bank = self.banks.setdefault(person.pid, {})
+        for cue, query in cues.items():
+            query = np.asarray(query, dtype=np.float32).reshape(1, -1)
+            stored = bank.get(cue)
+            if stored is None or not len(stored):
+                bank[cue] = query
+                continue
+            if stored.shape[1] != query.shape[1]:
+                continue
+            if float(similarities(cue, query[0], stored).max()) > 0.995:
+                continue                                  # the same view again
+            if len(stored) < EXEMPLARS:
+                bank[cue] = np.concatenate([stored, query])
+            else:                                         # keep the views spread out
+                crowd = np.array([similarities(cue, row, np.delete(stored, i, 0)).max()
+                                  for i, row in enumerate(stored)])
+                stored = stored.copy()
+                stored[int(crowd.argmax())] = query[0]
+                bank[cue] = stored
+        if track and track not in person.tracks:
+            # One body per run: a new id in this run replaces the old one.
+            run = track.rsplit(":", 1)[0]
+            person.tracks = [t for t in person.tracks if t.rsplit(":", 1)[0] != run][-15:] + [track]
+
+    # ----------------------------------------------------------------- what they say
+    def introduce(self, pid: str, name: str) -> Person:
+        """``pid`` is called ``name``. If someone already has that name and nothing
+        says they are a different person, the two records were one person met twice
+        before the name was known: they are merged."""
+        person = self.people[pid]
+        name = name.strip()
+        other = self.by_name(name)
+        if other is not None and other.pid != pid:
+            scores = self._cue_scores(other.pid, {c: b[-1] for c, b in self.banks.get(pid, {}).items()})
+            against = sum(self.calibration_for(c).evidence(s) for c, s in scores.items())
+            if against > -2.0:
+                return self.merge(other.pid, pid)
+        if not person.name:
+            person.name = name
+        elif not person.called(name):
+            person.aliases = (person.aliases + [name])[-8:]
+        return person
+
+    def merge(self, keep: str, into_keep: str) -> Person:
+        """Fold record ``into_keep`` into ``keep``."""
+        a, b = self.people[keep], self.people.pop(into_keep)
+        a.aliases = list(dict.fromkeys(a.aliases + ([b.name] if b.name and not a.called(b.name) else []) + b.aliases))
+        a.first_met = min(a.first_met, b.first_met)
+        a.last_seen = max(a.last_seen, b.last_seen)
+        a.meetings += b.meetings
+        a.utterances += b.utterances
+        a.facts = sorted(a.facts + b.facts, key=lambda f: f.get("t", 0.0))
+        a.relationships.update(b.relationships)
+        a.tracks = list(dict.fromkeys(a.tracks + b.tracks))[-16:]
+        a.owner = a.owner or b.owner
+        a.relation_to_me = a.relation_to_me or b.relation_to_me
+        bank_b = self.banks.pop(into_keep, {})
+        bank_a = self.banks.setdefault(keep, {})
+        for cue, rows in bank_b.items():
+            stored = bank_a.get(cue)
+            bank_a[cue] = rows[-EXEMPLARS:] if stored is None else np.concatenate([stored, rows])[-EXEMPLARS:]
+        if into_keep in self.vectors:
+            vector = self.vectors.pop(into_keep)
+            self.vectors[keep] = vector if keep not in self.vectors else 0.5 * (self.vectors[keep] + vector)
+        return a
+
+    def heard(self, pid: str, text: str, when: Optional[float] = None,
+              row: Optional[int] = None) -> Dict[str, object]:
+        """``pid`` said ``text``: keep what they told about themselves."""
+        person = self.people.get(pid)
+        if person is None:
+            return {}
+        when = time.time() if when is None else float(when)
+        person.utterances += 1
+        learned: Dict[str, object] = {}
+        name = introduced_name(text)
+        if name and not person.called(name):
+            person = self.introduce(pid, name)
+            learned["name"] = name
+        for relation, other in relationships_in(text):
+            person.relationships[relation] = other
+            learned.setdefault("relationships", []).append((relation, other))
+        for sentence in self_statements(text):
+            fact = {"text": sentence, "t": when}
+            if row is not None:
+                fact["row"] = row
+            person.facts = (person.facts + [fact])[-500:]
+            learned.setdefault("facts", []).append(sentence)
+        return learned
+
+    def remember_vector(self, pid: str, vector: np.ndarray, rate: float = 0.2) -> None:
+        """Blend a moment with them (a hippocampal summary) into their token."""
+        vector = np.asarray(vector, dtype=np.float32).reshape(-1)
+        old = self.vectors.get(pid)
+        if old is None or old.shape != vector.shape:
+            self.vectors[pid] = vector
+        else:
+            self.vectors[pid] = (1.0 - rate) * old + rate * vector
+
+    # ----------------------------------------------------------------- birth
+    def enrol_owner(self, name: str, voice_samples: Sequence[Tuple[np.ndarray, int]] = (),
+                    avatar: str = "", appearance_vector: Optional[np.ndarray] = None,
+                    when: Optional[float] = None, chunk_seconds: float = 2.5) -> Person:
+        """Its person, known before it is born: their name, their voice from a sample
+        (cut into utterance-length pieces, each kept as a view), their avatar's name in
+        the world. Marked as the one who made it."""
+        when = time.time() if when is None else float(when)
+        person = self.by_name(name) or self.owner
+        if person is None:
+            person = self._new(when, name)
+            person.last_seen = 0.0                    # known, and not yet met
+        person.name = person.name or name.strip()
+        person.owner = True
+        person.relation_to_me = "the one who made me"
+        if avatar and not person.called(avatar):
+            person.aliases = (person.aliases + [avatar])[-8:]
+        for waveform, rate in voice_samples:
+            audio = voices.resample(np.asarray(waveform, np.float32), int(rate))
+            step = int(chunk_seconds * voices.RATE)
+            pieces = [audio[i:i + step] for i in range(0, max(len(audio) - step // 2, 1), step)]
+            for piece in pieces or [audio]:
+                signature = voices.signature(piece, voices.RATE)
+                if signature is not None:
+                    self._learn(person, {"voice": signature}, "", confirmed=True)
+        if appearance_vector is not None:
+            self._learn(person, {"world": np.asarray(appearance_vector, np.float32)}, "", True)
+        for other in self.people.values():
+            if other.pid != person.pid:
+                other.owner = False
+        return person
+
+    # ----------------------------------------------------------------- telling
+    def describe(self, person: Person, now: Optional[float] = None) -> str:
+        now = time.time() if now is None else now
+        parts = [person.label]
+        if person.owner:
+            parts.append("my person, the one who made me")
+        if person.meetings:
+            parts.append(f"met {person.meetings} time{'s' if person.meetings != 1 else ''}")
+        if person.last_seen:
+            parts.append(f"last seen {ago(now - person.last_seen)}")
+        if person.relationships:
+            parts.append(", ".join(f"{r}: {n}" for r, n in sorted(person.relationships.items())))
+        return "; ".join(parts)
+
+    def summary(self) -> Dict[str, object]:
+        return {
+            "people": len(self.people),
+            "named": sum(1 for p in self.people.values() if p.name),
+            "owner": self.owner.name if self.owner else "",
+            "thresholds": {k: round(c.threshold, 3) for k, c in self.calibration.items()},
+            "calibrated_on": {k: [len(c.genuine), len(c.impostor)] for k, c in self.calibration.items()},
+        }
+
+    # ----------------------------------------------------------------- disk
+    def save(self, root: Optional[Union[str, Path]] = None) -> None:
+        root = Path(root) if root is not None else self.root
+        if root is None:
+            return
+        root.mkdir(parents=True, exist_ok=True)
+        records = {"version": 1, "created": self.created,
+                   "people": [asdict(p) for p in self.people.values()],
+                   "calibration": {k: c.state() for k, c in self.calibration.items()}}
+        arrays = {f"{pid}/{cue}": rows for pid, bank in self.banks.items()
+                  for cue, rows in bank.items()}
+        arrays.update({f"{pid}/vector:": v for pid, v in self.vectors.items()})
+        _atomic(root / "people.json", json.dumps(records, indent=1).encode("utf-8"))
+        temporary = root / "views.tmp.npz"
+        np.savez(temporary, **{k.replace("/", "__"): v for k, v in arrays.items()})
+        os.replace(temporary, root / "views.npz")
+
+    @classmethod
+    def load(cls, root: Union[str, Path]) -> "PeopleMemory":
+        root = Path(root)
+        memory = cls(root)
+        index = root / "people.json"
+        if not index.exists():
+            return memory
+        records = json.loads(index.read_text())
+        memory.created = int(records.get("created", 0))
+        for record in records.get("people", []):
+            record["previous_meeting"] = tuple(record.get("previous_meeting", (0.0, 0.0)))
+            known = {f for f in Person.__dataclass_fields__}
+            person = Person(**{k: v for k, v in record.items() if k in known})
+            memory.people[person.pid] = person
+            memory.banks[person.pid] = {}
+        for space, state in records.get("calibration", {}).items():
+            memory.calibration[space] = Calibration.from_state(state)
+        views = root / "views.npz"
+        if views.exists():
+            with np.load(views) as arrays:
+                for key in arrays.files:
+                    pid, cue = key.split("__", 1)
+                    if pid not in memory.people:
+                        continue
+                    if cue == "vector:":
+                        memory.vectors[pid] = arrays[key]
+                    else:
+                        memory.banks[pid][cue] = arrays[key]
+        return memory
+
+
+def _atomic(path: Path, data: bytes) -> None:
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_bytes(data)
+    os.replace(temporary, path)
+
+
+def ago(seconds: float) -> str:
+    seconds = max(0.0, float(seconds))
+    for unit, size in (("year", 365.2425 * 86400), ("month", 30.44 * 86400), ("week", 7 * 86400),
+                       ("day", 86400), ("hour", 3600), ("minute", 60)):
+        if seconds >= size:
+            count = int(seconds // size)
+            return f"{count} {unit}{'s' if count != 1 else ''} ago"
+    return "just now"

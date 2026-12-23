@@ -57,6 +57,12 @@ Commands, typed at the prompt:
   /approve NAME     let a tool it wrote run
   /reject NAME      discard it
   /trace on|off     show or hide each turn's deliberation
+  /memory [full]    what it remembers (lifelog, people), then the memory battery on a
+                    simulated life: forgetting curve, who said what, where things are,
+                    recognising people — each against controls
+  /people           who it knows: its person first, meetings, last seen, what they told it
+  /diary [write]    its diary (written each night from its lifelog, every claim checked);
+                    write: today's entry now
   /sleep [minutes]  consolidate what it was told into its weights (default 20), then
                     carry on; kept and saved only if it did not forget
   /quit
@@ -158,6 +164,8 @@ def main() -> None:
                                    identity_dim=cfg.identity_dim))
     session = InteractionSession(brain, cfg, device, state=state, episodic=episodic,
                                  ear_backend="learned", state_path=args.state)
+    if session.life is not None:                    # life memory: its diary is kept beside it
+        session.life.diary_prefix = args.checkpoint
 
     from brain.remote import embody, with_aux
 
@@ -299,6 +307,15 @@ def main() -> None:
                     print(tool_command(toolbox, command, argument))
                 elif command == "trace":
                     show_trace = argument != "off"
+                elif command in {"memory", "people", "diary"}:              # life memory
+                    from brain.eval.memory import diary_command, memory_command, people_command
+
+                    life = session.life
+                    voice = (None if mind.instruments.voice is None else
+                             lambda prompt: mind.instruments.word(prompt, purpose="reply"))
+                    print("\n".join(memory_command(life, argument) if command == "memory" else
+                                    people_command(life) if command == "people" else
+                                    diary_command(life, args.checkpoint, argument, voice)))
                 elif command == "sleep":
                     try:
                         report = sleep_live(
