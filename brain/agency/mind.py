@@ -136,6 +136,12 @@ class Instruments:
         return bool(self.consultants)
 
     def _generate(self, model, prompt: str, max_new_tokens: int) -> str:
+        # A text-native model — a small model served by llama.cpp or Ollama on a phone
+        # or a CPU-only PC — tokenizes for itself; it is handed the prompt as text.
+        complete = getattr(model, "complete", None)
+        if callable(complete):
+            return str(complete(prompt, max_new_tokens=max_new_tokens,
+                                temperature=0.4, top_p=0.9) or "").strip()
         tokenizer = model.tokenizer
         ids = tokenizer.encode(prompt)
         if not isinstance(ids, torch.Tensor):
@@ -176,6 +182,79 @@ class Instruments:
         return self._generate(self.voice, prompt, max_new_tokens)
 
 
+# --------------------------------------------------------------------- advisors
+@dataclass
+class Standing:
+    """What the self has learned about one advisor in one domain."""
+
+    asked: int = 0
+    gain: float = 0.0          # running mean of the confidence change asking it caused
+
+
+class Advisors:
+    """Which of its consultants the self asks — learned, not configured.
+
+    Several small models can be held as consultants: aux brains on phones and spare
+    PCs, a larger model on a GPU box. ``consult`` used to ask whichever was listed
+    first. Now the self keeps, per advisor and per domain it is working on, the running
+    mean of what asking that advisor did to its confidence — the same signal that
+    decides whether consulting is worth it at all — and chooses among them:
+
+    * an advisor never asked in this domain is tried first (in a fixed order), because
+      a standing of zero asks is no standing;
+    * after that, a softmax over standings at the exploration temperature the self's
+      affect sets, so a frustrated or curious self spreads its asking and a settled one
+      goes to the advisor that has helped. With ``explore`` off it takes the best.
+
+    It learns only from asking. An advisor that is never consulted keeps no standing
+    and cannot be judged, which is honest: nothing here grades a model by its size.
+    """
+
+    def __init__(self):
+        self.table: Dict[str, Dict[str, Standing]] = {}
+
+    def standing(self, who: str, domain: str) -> Standing:
+        return self.table.get(who, {}).get(domain, Standing())
+
+    def choose(self, names: Sequence[str], domain: str, temperature: float = 1.0,
+               explore: bool = True, generator: Optional[torch.Generator] = None) -> str:
+        names = list(names)
+        if not names:
+            return ""
+        for name in names:
+            if self.standing(name, domain).asked == 0:
+                return name
+        gains = torch.tensor([self.standing(n, domain).gain for n in names])
+        if not explore:
+            return names[int(gains.argmax())]
+        scale = max(float(gains.abs().max()), 1e-3)
+        weights = (gains / scale / max(temperature, 0.05)).softmax(dim=0)
+        return names[int(torch.multinomial(weights, 1, generator=generator))]
+
+    def credit(self, who: str, domain: str, gain: float) -> None:
+        entry = self.table.setdefault(who, {}).setdefault(domain, Standing())
+        entry.asked += 1
+        entry.gain += (float(gain) - entry.gain) / entry.asked
+
+    def describe(self) -> str:
+        if not self.table:
+            return "It has not consulted anyone yet."
+        lines = []
+        for who in sorted(self.table):
+            for domain, entry in sorted(self.table[who].items()):
+                lines.append(f"  {who:30s} {domain:20s} asked {entry.asked:3d}x, "
+                             f"mean effect on confidence {entry.gain:+.4f}")
+        return "\n".join(lines)
+
+    def state(self) -> Dict[str, Dict[str, Dict[str, float]]]:
+        return {who: {d: asdict(e) for d, e in domains.items()}
+                for who, domains in self.table.items()}
+
+    def load_state(self, state) -> None:
+        self.table = {who: {d: Standing(**e) for d, e in domains.items()}
+                      for who, domains in (state or {}).items()}
+
+
 # ---------------------------------------------------------------------- records
 @dataclass
 class Decision:
@@ -194,6 +273,7 @@ class Decision:
     detail: str = ""
     reward: float = 0.0
     probabilities: Dict[str, float] = field(default_factory=dict)
+    instrument: str = ""       # which advisor a consult asked
     timestamp: float = field(default_factory=time.time)
 
 
@@ -247,6 +327,8 @@ class Mind:
         self.want = bool(want)
         self.decisions: List[Decision] = []
         self.goal: Optional[Goal] = None
+        self.advisors = Advisors()
+        self._asked: str = ""
         self._pending_states: List[torch.Tensor] = []
         self._pending_actions: List[int] = []
         self._pending_rewards: List[float] = []
@@ -413,7 +495,12 @@ class Mind:
             reward = after - before
             if self.want:
                 reward += 0.5 * self.progress_on_goal()
-            self._log(choice, before, after, detail, reward)
+            asked, self._asked = self._asked, ""
+            if choice["action"] == "consult" and asked:
+                # The advisor is judged by what its answer did to the self's
+                # confidence — not by the goal term, which no single answer earns.
+                self.advisors.credit(asked, self._advice_domain(), after - before)
+            self._log(choice, before, after, detail, reward, instrument=asked)
             trace.append({"action": choice["action"], "p": round(choice["probability"], 3),
                           "confidence": [round(before, 3), round(after, 3)]})
             if choice["action"] == "ask":
@@ -453,7 +540,17 @@ class Mind:
                     f"{topic}" if not self.pursuing
                     else f"{topic}\n(I am trying to get better at {self.goal.domain}.)"
                 )
-                reply = self.instruments.consult(question, context=self._context())
+                observation = self.session.self_observation
+                temperature = (
+                    float(observation["temperature"].detach().float().mean().clamp(0.25, 4.0))
+                    if observation is not None else 1.0
+                )
+                who = self.advisors.choose(
+                    list(self.instruments.consultants), self._advice_domain(),
+                    temperature=temperature, explore=self.explore,
+                )
+                reply = self.instruments.consult(question, context=self._context(), who=who)
+                self._asked = reply["who"]
                 if reply["answer"]:
                     learned.append(reply["answer"])
                     self._learn(question, reply["answer"], reply["who"])
@@ -632,12 +729,17 @@ class Mind:
         return self.session.tokenizer.decode(ids[0].tolist()).strip()
 
     # --------------------------------------------------------------- learning
-    def _log(self, choice, before: float, after: float, detail: str, reward: float) -> None:
+    def _advice_domain(self) -> str:
+        """What an advisor's help is judged against: the goal it is pursuing, if any."""
+        return self.goal.domain if self.pursuing else "general"
+
+    def _log(self, choice, before: float, after: float, detail: str, reward: float,
+             instrument: str = "") -> None:
         decision = Decision(
             action=choice["action"], probability=choice["probability"],
             confidence_before=before, confidence_after=after,
             goal=self.goal.domain if self.goal else "", detail=detail[:200], reward=reward,
-            probabilities=dict(choice.get("probabilities") or {}),
+            probabilities=dict(choice.get("probabilities") or {}), instrument=instrument,
         )
         self.decisions.append(decision)
         self._unwritten_row("decisions", asdict(decision))
@@ -827,6 +929,7 @@ class Mind:
             "decisions": [asdict(d) for d in self.decisions[-MAX_DECISIONS:]],
             "goal": asdict(self.goal) if self.goal else None,
             "instrument_log": self.instruments.log[-MAX_LOG:],
+            "advisors": self.advisors.state(),
         }
         partial = path.with_suffix(path.suffix + ".partial")
         torch.save(payload, partial)
@@ -883,6 +986,7 @@ class Mind:
         goal = payload.get("goal")
         self.goal = Goal(**goal) if goal else None
         self.instruments.log = list(payload.get("instrument_log", []))
+        self.advisors.load_state(payload.get("advisors", {}))
         return {"restored": restored, "decisions": len(self.decisions)}
 
     def instrument_value(self) -> Dict[str, Dict[str, float]]:

@@ -31,6 +31,7 @@ Commands, typed at the prompt:
   /how              its measured state and history, not a generated account
   /goal             what it is trying to get better at, and why
   /value            how much each kind of action has actually helped it
+  /advisors         which consultants it has asked, per domain, and what each answer did
   /tools            what it can do
   /pending          tools it wrote that are waiting for you
   /show NAME        read the source of a pending tool before deciding
@@ -142,6 +143,8 @@ def main() -> None:
                     for action, row in sorted(mind.instrument_value().items()):
                         print(f"  {action:9s} chosen {row['times']:3d}x, "
                               f"mean effect on confidence {row['mean_reward']:+.4f}")
+                elif command == "advisors":
+                    print(mind.advisors.describe())
                 elif command in {"tools", "pending", "show", "approve", "reject"}:
                     print(tool_command(toolbox, command, argument))
                 elif command == "trace":
