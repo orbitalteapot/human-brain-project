@@ -11,8 +11,16 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import sys
 from pathlib import Path
+
+# No test may reach the network: a model or tokenizer named by the hub must come from
+# the local cache or not at all, so a test never downloads, never calls out, and never
+# depends on a host being reachable — here or on the owner's machines.
+os.environ.setdefault("HF_HUB_OFFLINE", "1")
+os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
+os.environ.setdefault("HF_DATASETS_OFFLINE", "1")
 
 import numpy as np
 import pytest
