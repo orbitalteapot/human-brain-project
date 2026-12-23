@@ -110,6 +110,19 @@ class MediaReader:
             self._decoders.popitem(last=False)
         return out
 
+    def read(self, relative: str, size: int, start: int, count: int,
+             modality: str) -> torch.Tensor:
+        """``count`` consecutive windows of one file from ``start``: ``[count, ...]``."""
+        path = _resolve(self.root, str(relative))
+        if not path.exists():
+            raise RegionError(f"{relative} is not in this device's corpus copy")
+        actual = os.path.getsize(path)
+        if int(size) != actual:
+            raise RegionError(f"{relative} here is {actual:,} bytes, the coordinator's is "
+                              f"{int(size):,}: not the same file")
+        windows = self._windows(path, int(start), int(count))
+        return torch.from_numpy(np.stack([w[modality] for w in windows]))
+
     def load(self, samples: List[dict], length: int, modality: str) -> torch.Tensor:
         """``[B, length, ...]``: ``video`` frames or ``audio`` samples per window."""
         rows = []

@@ -1,0 +1,578 @@
+"""Frozen sense encoders served by many hosts: sharded, prefetched, re-sharded.
+
+With the senses frozen (``encoders.py``), the network carries no gradient for them at
+all. A host is a forward-only, stateless feature server: it is told which encoders to
+serve, and then which windows to encode — each *shard* is one run of consecutive
+windows of one file (a batch row's ``sequence_length`` windows) — reads them from its
+own copy of the corpus, and returns their features in fp16. Frames never cross.
+
+``FeaturePool`` is the coordinator's side:
+
+* **Any host that can hold an encoder serves it** — GPU or CPU (slower). Each host
+  measured its own throughput when it started; the pool keeps a number of shards in
+  flight on each host proportional to it (``slots``), and once a host has returned
+  shards, to the rate it actually delivered windows at. Fast hosts pull more.
+* **Prefetch.** ``submit(batch)`` returns at once; ``stream(batches, depth)`` keeps
+  ``depth`` batches submitted ahead of the one being trained on. A frozen encoder has
+  no staleness, so its features can be computed as far ahead as memory allows, and the
+  trainer waits only when the hosts together are slower than the step.
+* **Hosts join and leave mid-run, and only throughput changes.** A host that connects
+  is told to serve and starts taking shards; one that vanishes has its shards handed to
+  the others (``resharded``); a shard running far longer than shards usually take is
+  also sent to an idle host and the first answer wins; a host whose copy of a file
+  differs is refused that shard and another host takes it.
+* **A host's encoder must be the same function as everyone's.** Each reports its
+  weights' fingerprint; a host that differs from the reference is not used.
+* **Never a step without a sense.** If no host serves an encoder, the pool says so once
+  and waits — or, with ``local_device``, encodes here after ``fallback_after`` seconds.
+
+``encode(window_ids) -> features`` is the interface the brain's senses will call;
+``metrics()`` reports bytes, waits, and each host's share.
+"""
+
+from __future__ import annotations
+
+import itertools
+import statistics
+import threading
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable, Dict, Iterable, Iterator, List, Optional, Sequence, Tuple
+
+import torch
+
+from . import wire
+from .corpus import media_samples
+from .encoders import build_encoder, key as spec_key, spec_parameters
+from .runner import RegionError
+
+GIB = float(1 << 30)
+HERE = "this machine"
+
+
+@dataclass(frozen=True)
+class WindowId:
+    path: str          # relative to the media root
+    bytes: int         # the file's size: a different file under the same name is refused
+    index: int         # window index within the file
+
+
+def window_ids(batch: dict, root, length: Optional[int] = None) -> List[List[WindowId]]:
+    """A media batch's windows, ``[rows][length]``."""
+    length = int(length or batch["text"].shape[1])
+    return [[WindowId(s["path"], s["bytes"], s["chunk"] * length + i) for i in range(length)]
+            for s in media_samples(batch, root)]
+
+
+@dataclass
+class Shard:
+    id: str
+    encoder: str
+    path: str
+    bytes: int
+    start: int
+    count: int
+    ticket: "Ticket"
+    slot: Tuple[int, int]                    # (row, first column) in the ticket
+    attempts: int = 0
+    avoid: set = field(default_factory=set)  # hosts that refused it
+    sent: Dict[str, float] = field(default_factory=dict)
+    queued_at: float = 0.0
+    done: bool = False
+    result: Optional[Dict[str, torch.Tensor]] = None
+    error: Optional[str] = None
+
+
+@dataclass
+class Ticket:
+    """One batch's features, coming."""
+
+    key: int
+    rows: int
+    length: int
+    shards: List[Shard] = field(default_factory=list)
+    created: float = field(default_factory=time.perf_counter)
+    finished: Optional[float] = None
+    done: threading.Event = field(default_factory=threading.Event)
+    bytes_in: int = 0
+    bytes_out: int = 0
+    waited: float = 0.0
+    hosts: Dict[str, int] = field(default_factory=dict)
+
+    @property
+    def failed(self) -> Optional[str]:
+        return next((s.error for s in self.shards if s.error), None)
+
+
+class _Worker:
+    def __init__(self, session, prior: float):
+        self.session = session
+        self.name = session.name
+        self.prior = max(float(prior or 0.0), 1e-3)      # TFLOPS it measured
+        self.encoders: Dict[str, str] = {}               # encoder -> digest
+        self.ready = False
+        self.in_flight: Dict[str, Shard] = {}
+        self.windows = 0
+        self.seconds = 0.0
+        self.shards = 0
+        self.slots = 1
+        self.gone = False
+
+    @property
+    def rate(self) -> float:
+        """Windows per second it delivered, once it has; its measured TFLOPS before."""
+        return self.windows / self.seconds if self.shards >= 2 and self.seconds > 0 else None
+
+    def weight(self, rates_known: bool) -> float:
+        return (self.rate or 0.0) if rates_known else self.prior
+
+
+def can_hold(capabilities: dict, spec: dict) -> Tuple[bool, str]:
+    """Whether a host can hold an encoder: its largest GPU in fp16, else half its RAM
+    in fp32 (on the CPU, slower). A stand-in is small enough for anything."""
+    parameters = spec_parameters(spec)
+    gpus = [g.get("memory") or 0 for g in capabilities.get("gpus") or [] if isinstance(g, dict)]
+    if parameters is None:
+        return True, "a small stand-in"
+    if gpus and max(gpus) > 0:
+        need = parameters * 2 * 1.5 + 0.5 * GIB
+        return (max(gpus) >= need,
+                f"needs ~{need / GIB:.1f} GiB in fp16; its GPU has {max(gpus) / GIB:.0f} GiB")
+    memory = (capabilities.get("memory") or {}).get("total") or 0
+    need = parameters * 4 * 1.5 + 0.5 * GIB
+    return (memory * 0.5 >= need,
+            f"no GPU: needs ~{need / GIB:.1f} GiB of RAM in fp32, has {memory / GIB:.0f} GiB")
+
+
+class FeaturePool:
+    def __init__(self, server, specs: Dict[str, dict], media_root, cfg, *,
+                 slots_per_host: int = 2, straggler: float = 4.0, max_attempts: int = 4,
+                 local_device: Optional[str] = None, fallback_after: float = 30.0,
+                 reference_digests: Optional[Dict[str, str]] = None,
+                 devices: Optional[Sequence[str]] = None,
+                 log: Callable[[str], None] = print, tick: float = 0.02):
+        self.server = server
+        self.cfg = cfg
+        self.specs = dict(specs)
+        self.media_root = Path(media_root)
+        self.slots_per_host = max(1, int(slots_per_host))
+        self.straggler = straggler
+        self.max_attempts = max_attempts
+        self.local_device = local_device
+        self.fallback_after = fallback_after
+        self.reference = dict(reference_digests or {})
+        self.devices = set(devices) if devices else None
+        self.log = log
+        self.tick = tick
+        self.workers: Dict[str, _Worker] = {}
+        self.refused: Dict[str, str] = {}
+        self.pending: List[Shard] = []
+        self.shards: Dict[str, Shard] = {}
+        self.resharded = 0
+        self.duplicated = 0
+        self.local_shards = 0
+        self._said: set = set()
+        self._ids = itertools.count(1)
+        self._tickets = itertools.count(1)
+        self._lock = threading.RLock()
+        self._wake = threading.Event()
+        self._stop = threading.Event()
+        self._local = None
+        self._here = threading.Lock()
+        self._thread: Optional[threading.Thread] = None
+
+    # ---------------------------------------------------------------- running
+    def start(self) -> "FeaturePool":
+        self._thread = threading.Thread(target=self._loop, name="feature-pool", daemon=True)
+        self._thread.start()
+        return self
+
+    def stop(self) -> None:
+        self._stop.set()
+        self._wake.set()
+        if self._thread is not None:
+            self._thread.join(timeout=5)
+        with self._lock:
+            for worker in self.workers.values():
+                worker.session.listener = None
+                worker.session.claimed = None
+
+    def __enter__(self):
+        return self.start()
+
+    def __exit__(self, *_):
+        self.stop()
+
+    def _say_once(self, key: str, text: str) -> None:
+        if key not in self._said:
+            self._said.add(key)
+            self.log(text)
+
+    # ---------------------------------------------------------------- the work
+    def submit(self, batch: dict, length: Optional[int] = None) -> Ticket:
+        """Queue every window of a media batch, for every encoder; returns at once."""
+        return self.submit_ids(window_ids(batch, self.media_root, length))
+
+    def submit_ids(self, ids: Sequence[Sequence[WindowId]]) -> Ticket:
+        rows = len(ids)
+        length = max((len(r) for r in ids), default=0)
+        ticket = Ticket(key=next(self._tickets), rows=rows, length=length)
+        now = time.monotonic()
+        for row, windows in enumerate(ids):
+            for start, run in _runs(windows):
+                for encoder in self.specs:
+                    shard = Shard(id=f"s{next(self._ids)}", encoder=encoder,
+                                  path=run[0].path, bytes=run[0].bytes, start=run[0].index,
+                                  count=len(run), ticket=ticket, slot=(row, start),
+                                  queued_at=now)
+                    ticket.shards.append(shard)
+        with self._lock:
+            for shard in ticket.shards:
+                self.shards[shard.id] = shard
+                self.pending.append(shard)
+        self._wake.set()
+        return ticket
+
+    def collect(self, ticket: Ticket, timeout: Optional[float] = None) -> Dict[str, Dict[str, torch.Tensor]]:
+        """The ticket's features — ``{encoder: {name: [rows, length, ...]}}`` — waiting
+        for them if they are not here yet (the wait is recorded on the ticket)."""
+        started = time.perf_counter()
+        finished = ticket.done.wait(timeout)
+        ticket.waited += time.perf_counter() - started
+        if not finished:
+            raise TimeoutError(f"features for batch {ticket.key} not ready in {timeout} s")
+        if ticket.failed:
+            raise RegionError(ticket.failed)
+        out: Dict[str, Dict[str, torch.Tensor]] = {}
+        for encoder in self.specs:
+            parts = [s for s in ticket.shards if s.encoder == encoder]
+            names = parts[0].result.keys() if parts else ()
+            for name in names:
+                example = parts[0].result[name]
+                grid = torch.zeros(ticket.rows, ticket.length, *example.shape[1:],
+                                   dtype=example.dtype)
+                for shard in parts:
+                    row, column = shard.slot
+                    grid[row, column:column + shard.count] = shard.result[name]
+                out.setdefault(encoder, {})[name] = grid
+        with self._lock:
+            for shard in ticket.shards:
+                self.shards.pop(shard.id, None)
+        return out
+
+    def encode(self, ids: Sequence[Sequence[WindowId]], timeout: Optional[float] = None):
+        """``encode(window_ids) -> features``: what a sense asks for, synchronously."""
+        return self.collect(self.submit_ids(ids), timeout)
+
+    def stream(self, batches: Iterable[dict], depth: int = 4
+               ) -> Iterator[Tuple[dict, Dict[str, Dict[str, torch.Tensor]], dict]]:
+        """``(batch, features, report)``, with ``depth`` batches submitted ahead of the
+        one yielded: the hosts encode while the trainer trains."""
+        queue: List[Tuple[dict, Ticket]] = []
+        iterator = iter(batches)
+        exhausted = False
+        while True:
+            while not exhausted and len(queue) <= depth:
+                try:
+                    batch = next(iterator)
+                except StopIteration:
+                    exhausted = True
+                    break
+                queue.append((batch, self.submit(batch)))
+            if not queue:
+                return
+            batch, ticket = queue.pop(0)
+            features = self.collect(ticket)
+            yield batch, features, self.report(ticket)
+
+    def report(self, ticket: Ticket) -> dict:
+        return {"feature_wait": round(ticket.waited, 4),
+                "feature_bytes_in": ticket.bytes_in,
+                "feature_bytes_out": ticket.bytes_out,
+                "feature_latency": round((ticket.finished or time.perf_counter())
+                                         - ticket.created, 4),
+                "feature_hosts": dict(ticket.hosts)}
+
+    def metrics(self) -> dict:
+        with self._lock:
+            live = [w for w in self.workers.values() if not w.gone and w.ready]
+            return {
+                "hosts": {w.name: {"encoders": sorted(w.encoders), "shards": w.shards,
+                                   "windows_per_s": round(w.rate, 3) if w.rate else None,
+                                   "tflops": w.prior, "slots": w.slots,
+                                   "in_flight": len(w.in_flight)} for w in live},
+                "pending": len(self.pending), "resharded": self.resharded,
+                "duplicated": self.duplicated, "local_shards": self.local_shards,
+                "refused": dict(self.refused),
+            }
+
+    def describe(self) -> List[str]:
+        """Who serves what, and each one's share of the shards in flight, with why."""
+        info = self.metrics()["hosts"]
+        total = sum(h["slots"] for h in info.values()) or 1
+        lines = ["Feature servers (frozen encoders; shards in flight proportional to "
+                 "measured throughput):"]
+        for name, host in sorted(info.items()):
+            speed = (f"{host['windows_per_s']} windows/s delivered" if host["windows_per_s"]
+                     else f"{host['tflops']} TFLOPS measured")
+            lines.append(f"  {name}: {', '.join(host['encoders'])} · {speed} · "
+                         f"{host['slots'] / total:.0%} of slots")
+        for name, why in sorted(self.refused.items()):
+            lines.append(f"  {name}: not used — {why}")
+        return lines
+
+    # --------------------------------------------------------------- scheduler
+    def _loop(self) -> None:
+        while not self._stop.is_set():
+            self._wake.wait(self.tick)
+            self._wake.clear()
+            try:
+                self._discover()
+                self._dispatch()
+            except Exception as error:          # never let the scheduler die silently
+                self._say_once(f"error:{error}", f"!! feature pool: {type(error).__name__}: "
+                                                 f"{error}")
+
+    def _discover(self) -> None:
+        with self.server._cond:
+            sessions = list(self.server.sessions.values())
+        for session in sessions:
+            if session.lost is not None or session.name in self.workers \
+                    and not self.workers[session.name].gone:
+                continue
+            if self.devices is not None and session.name not in self.devices:
+                continue
+            if session.claimed is not None and not session.claimed.startswith("features"):
+                continue
+            serve = {}
+            for encoder, spec in self.specs.items():
+                fits, why = can_hold(session.capabilities, spec)
+                if fits:
+                    serve[encoder] = spec
+                else:
+                    self.refused[f"{session.name}/{encoder}"] = why
+            if not serve:
+                continue
+            tflops = ((session.capabilities.get("throughput") or {}).get("tflops")) or 0.0
+            worker = _Worker(session, tflops)
+            session.claimed = "features"
+            session.listening = ("serving", "features", "shard_error")
+            session.listener = lambda header, body, w=worker: self._heard(w, header, body)
+            with self._lock:
+                self.workers[session.name] = worker
+            from dataclasses import asdict
+
+            try:
+                session.send("serve", encoders=serve, cfg=asdict(self.cfg))
+            except (OSError, ValueError):
+                self._lost(worker, "could not be told what to serve")
+
+    def _heard(self, worker: _Worker, header: Optional[dict], body: bytes) -> None:
+        if header is None:
+            self._lost(worker, body or "connection lost")
+            return
+        kind = header.get("type")
+        if kind == "serving":
+            digests = header.get("encoders") or {}
+            accepted = {}
+            for encoder, digest in digests.items():
+                reference = self.reference.setdefault(encoder, digest)
+                if digest == reference:
+                    accepted[encoder] = digest
+                else:
+                    self.refused[f"{worker.name}/{encoder}"] = (
+                        f"its {encoder} encoder's weights differ from the other hosts' "
+                        f"({digest} ≠ {reference})")
+                    self.log(f"!! {worker.name}: {self.refused[f'{worker.name}/{encoder}']}; "
+                             f"not used for {encoder}")
+            for encoder, reason in (header.get("failed") or {}).items():
+                self.refused[f"{worker.name}/{encoder}"] = str(reason)[:200]
+            with self._lock:
+                worker.encoders = accepted
+                worker.ready = bool(accepted)
+            if accepted:
+                self.log(f"  {worker.name} serves {', '.join(sorted(accepted))} "
+                         f"({worker.prior} TFLOPS measured)")
+        elif kind == "features":
+            self._delivered(worker, header, body)
+        elif kind == "shard_error":
+            with self._lock:
+                shard = self.shards.get(str(header.get("key")))
+                worker.in_flight.pop(str(header.get("key")), None)
+                if shard is not None and not shard.done:
+                    shard.sent.pop(worker.name, None)
+                    shard.avoid.add(worker.name)
+                    shard.attempts += 1
+                    message = str(header.get("message"))[:500]
+                    if shard.attempts >= self.max_attempts:
+                        self._fail(shard, f"{shard.path}: {message}")
+                    elif not shard.sent:
+                        self.pending.insert(0, shard)
+                    self._say_once(f"refused:{worker.name}:{shard.path}",
+                                   f"  {worker.name} cannot encode {shard.path} "
+                                   f"({message}); another host will")
+        self._wake.set()
+
+    def _delivered(self, worker: _Worker, header: dict, body: bytes) -> None:
+        now = time.monotonic()
+        with self._lock:
+            shard_id = str(header.get("key"))
+            shard = self.shards.get(shard_id)
+            worker.in_flight.pop(shard_id, None)
+            if shard is None or shard.done:
+                return                                   # a duplicate that lost
+            sent = shard.sent.pop(worker.name, now)
+            worker.windows += shard.count
+            worker.seconds += max(now - sent, 1e-6)
+            worker.shards += 1
+            for other in list(shard.sent):               # the other copy is moot
+                if other in self.workers:
+                    self.workers[other].in_flight.pop(shard_id, None)
+            shard.sent.clear()
+        shard.result = wire.unpack(header.get("tensors") or [], body)
+        self._finish(shard, worker.name, len(body))
+
+    def _finish(self, shard: Shard, host: str, nbytes: int) -> None:
+        ticket = shard.ticket
+        with self._lock:
+            shard.done = True
+            ticket.bytes_in += nbytes
+            ticket.hosts[host] = ticket.hosts.get(host, 0) + 1
+            if all(s.done for s in ticket.shards):
+                ticket.finished = time.perf_counter()
+                ticket.done.set()
+
+    def _fail(self, shard: Shard, error: str) -> None:
+        shard.error = error
+        shard.done = True
+        if all(s.done for s in shard.ticket.shards):
+            shard.ticket.done.set()
+
+    def _lost(self, worker: _Worker, reason: str) -> None:
+        with self._lock:
+            if worker.gone:
+                return
+            worker.gone = True
+            worker.ready = False
+            back = []
+            for shard in worker.in_flight.values():
+                shard.sent.pop(worker.name, None)
+                if not shard.done and not shard.sent:
+                    back.append(shard)
+            worker.in_flight.clear()
+            self.pending[:0] = back
+            self.resharded += len(back)
+        self.log(f"  {worker.name} left ({reason}); {len(back)} shard(s) go to the others")
+        self._wake.set()
+
+    def _slots(self, live: List[_Worker]) -> None:
+        known = all(w.rate for w in live)
+        total = sum(w.weight(known) for w in live) or 1.0
+        budget = self.slots_per_host * len(live)
+        for worker in live:
+            worker.slots = max(1, round(budget * worker.weight(known) / total))
+
+    def _dispatch(self) -> None:
+        now = time.monotonic()
+        with self._lock:
+            live = [w for w in self.workers.values() if w.ready and not w.gone
+                    and w.session.lost is None]
+            self._slots(live)
+            known = all(w.rate for w in live)
+            remaining = []
+            for shard in self.pending:
+                if shard.done or HERE in shard.sent:
+                    continue
+                able = [w for w in live if shard.encoder in w.encoders
+                        and w.name not in shard.avoid]
+                free = [w for w in able if len(w.in_flight) < w.slots]
+                if not free:
+                    remaining.append(shard)
+                    if not able:
+                        self._no_host(shard, now)
+                    continue
+                # The host that would finish it soonest, by what it has queued.
+                best = min(free, key=lambda w: (len(w.in_flight) + 1) / w.weight(known))
+                if not self._send(best, shard):
+                    remaining.append(shard)
+            self.pending = remaining
+            self._stragglers(live, now)
+
+    def _send(self, worker: _Worker, shard: Shard) -> bool:
+        try:
+            worker.session.send("encode", key=shard.id, encoder=shard.encoder,
+                                path=shard.path, bytes=shard.bytes, start=shard.start,
+                                count=shard.count)
+        except (OSError, ValueError):
+            return False
+        shard.sent[worker.name] = time.monotonic()
+        worker.in_flight[shard.id] = shard
+        shard.ticket.bytes_out += 200
+        return True
+
+    def _stragglers(self, live: List[_Worker], now: float) -> None:
+        times = [w.seconds / w.shards for w in live if w.shards]
+        if not times:
+            return
+        typical = statistics.median(times)
+        idle = [w for w in live if not w.in_flight]
+        for worker in live:
+            for shard in list(worker.in_flight.values()):
+                if not idle or shard.done or len(shard.sent) > 1:
+                    continue
+                if now - shard.sent.get(worker.name, now) > self.straggler * typical + 1.0:
+                    helper = next((w for w in idle if shard.encoder in w.encoders
+                                   and w.name not in shard.avoid), None)
+                    if helper is not None and self._send(helper, shard):
+                        idle.remove(helper)
+                        self.duplicated += 1
+
+    def _no_host(self, shard: Shard, now: float) -> None:
+        self._say_once(f"none:{shard.encoder}",
+                       f"!! No connected host serves the {shard.encoder} encoder; its "
+                       f"features wait for one" + (f" (or are encoded here after "
+                       f"{self.fallback_after:.0f} s)" if self.local_device else "") + ".")
+        if self.local_device and now - shard.queued_at >= self.fallback_after:
+            shard.sent[HERE] = now
+            self._say_once(f"here:{shard.encoder}",
+                           f"  encoding {shard.encoder} on this machine until a host serves it")
+            threading.Thread(target=self._encode_here, args=(shard,), daemon=True).start()
+
+    def _encode_here(self, shard: Shard) -> None:
+        """The coordinator encodes a shard itself — only when no host serves it."""
+        from .corpus import MediaReader
+
+        try:
+            with self._here:
+                if self._local is None:
+                    self._local = {"encoders": {}, "reader": MediaReader(self.media_root,
+                                                                         self.cfg)}
+                local = self._local
+                if shard.encoder not in local["encoders"]:
+                    local["encoders"][shard.encoder] = build_encoder(
+                        self.specs[shard.encoder], self.local_device)
+                encoder = local["encoders"][shard.encoder]
+                windows = local["reader"].read(shard.path, shard.bytes, shard.start,
+                                               shard.count, encoder.modality)
+                shard.result = encoder(windows)
+            with self._lock:
+                self.local_shards += 1
+            self._finish(shard, HERE, 0)
+        except Exception as error:
+            self._fail(shard, f"encoding {shard.path} here failed: {error}")
+
+
+def _runs(windows: Sequence[WindowId]) -> List[Tuple[int, List[WindowId]]]:
+    """Consecutive windows of one file, as (column, windows) runs."""
+    runs: List[Tuple[int, List[WindowId]]] = []
+    for column, window in enumerate(windows):
+        if runs:
+            start, run = runs[-1]
+            last = run[-1]
+            if window.path == last.path and window.bytes == last.bytes \
+                    and window.index == last.index + 1:
+                run.append(window)
+                continue
+        runs.append((column, [window]))
+    return runs

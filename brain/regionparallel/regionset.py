@@ -148,6 +148,7 @@ class RegionSet:
             raise RegionError(f"{where} did not connect as a region host within "
                               f"{self.connect_timeout:.0f} s")
         self._check_corpora(region, session)
+        session.claimed = f"region:{region}"
         handle = RemoteRegion(session, region, self.device,
                               answer_timeout=self.answer_timeout,
                               recompute=self.recompute.get(region, False))

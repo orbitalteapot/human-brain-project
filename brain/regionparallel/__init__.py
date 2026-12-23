@@ -1,6 +1,15 @@
-"""Region-parallel training: the senses trained on other machines, the core here.
+"""Senses on other machines, the core here — frozen encoders served by many hosts, or
+trainable senses trained apart.
 
-The design and what was measured are in ``docs/region-parallel.md``. In one paragraph:
+The design and what was measured are in ``docs/region-parallel.md``.
+
+**Frozen encoders (the primary path).** The senses are frozen pretrained encoders
+(DINOv2, Whisper's encoder: ``encoders``). Any number of region hosts serve them as
+forward-only feature servers; ``features.FeaturePool`` shards each batch's windows over
+them in proportion to measured throughput, prefetches ahead, re-shards when a host
+leaves and takes one that joins. No gradient crosses the network.
+
+**Trainable senses.** In one paragraph:
 the coordinator (``train.py --split``) keeps the core — workspace, memory, self,
 choosing, prediction, drives, thalamus, brainstem, association, curiosity, reading,
 speaking — and each sense placed elsewhere (vision, hearing) runs in a region host on
@@ -23,6 +32,8 @@ Modules:
 ``host``        ``RegionHost``: the process on the device
 ``placement``   ``plan_placement(body, cfg)``: which sense goes where, and why
 ``assemble``    one ``brain.pt`` from the parts, and back
+``encoders``    frozen DINOv2 / Whisper encoders from a spec (pretrained or stand-in)
+``features``    ``FeaturePool``: shards, prefetch, re-sharding, ``encode(window_ids)``
 ``launch``      ``train.py --split`` / ``scripts/preflight.py --split``
 
 Owner's tooling only. The being cannot place, start or command a region: nothing under

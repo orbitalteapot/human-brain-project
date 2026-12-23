@@ -133,7 +133,13 @@ leaves is let go, both are remembered in its autobiography, and how much of its 
 can use is two of its interoceptive channels. It knows its body; it cannot enroll,
 start or command any part of it. `/body` shows it.
 
-**One brain across several machines.** `train.py --split` keeps the core (workspace,
+**One brain across several machines.** With the senses as frozen pretrained encoders
+(DINOv2 for vision, Whisper's encoder for hearing), any number of the owner's machines —
+small GPUs, or CPUs, slower — serve them as feature servers: `python -m
+brain.regionparallel host --join CODE --media <its copy of the corpus>` on each, and the
+coordinator's `FeaturePool` shards every batch's windows over them in proportion to
+their measured throughput, prefetches ahead, and re-shards when one leaves or joins.
+For a sense that trains away from the coordinator, `train.py --split` keeps the core (workspace,
 memory, self, choosing, reading, speaking, …) on the training machine and trains vision
 and hearing on the owner's enrolled GPU machines, each running `python -m
 brain.regionparallel host --join CODE --media <its copy of the corpus>`. Placement is

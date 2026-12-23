@@ -171,6 +171,12 @@ class HostSession:
         self._blobs: Dict[str, wire.BlobAssembler] = {}
         self._cond = threading.Condition()
         self.lost: Optional[str] = None
+        #: Who uses this host: a ``RegionSet`` (a trainable sense) or a feature pool.
+        self.claimed: Optional[str] = None
+        #: Frames of these types go to ``listener(header, body)`` instead of the
+        #: mailbox; ``listener(None, reason)`` when the session is lost.
+        self.listener: Optional[Callable] = None
+        self.listening: tuple = ()
         self.reader = threading.Thread(target=self._read, name=f"region-{self.name}",
                                        daemon=True)
         self.reader.start()
@@ -198,6 +204,10 @@ class HostSession:
                     del self._blobs[name]
                     header = {**assembler.fields, "type": "blob", "id": name, "key": name}
                     body = data
+                listener = self.listener
+                if listener is not None and kind in self.listening:
+                    listener(header, body)
+                    continue
                 key = header.get("key")
                 if isinstance(key, list):
                     key = tuple(key)
@@ -214,6 +224,11 @@ class HostSession:
             with self._cond:
                 self.lost = self.lost or reason
                 self._cond.notify_all()
+            if self.listener is not None:
+                try:
+                    self.listener(None, self.lost)
+                except Exception:
+                    pass
 
     def wait(self, kind: str, key=None, timeout: Optional[float] = None
              ) -> Tuple[dict, bytes]:

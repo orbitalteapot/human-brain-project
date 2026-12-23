@@ -9,7 +9,10 @@ coordinator's region port over TLS-PSK as that device (``brain/distributed``'s
 transport; it accepts no connections), says what the device has — cores, memory,
 GPUs, and a throughput it measures on its own GPU (or CPU) at start — and which corpora
 it holds, and then does only what ``RegionRunner`` does: train the sense it is assigned,
-reading that sense's frames from its own copy for the windows each step names.
+reading that sense's frames from its own copy for the windows each step names — or,
+as a feature server (``features.py``), serve the frozen encoders it is told to, encoding
+the shards of windows it is sent and returning their features: forward only, stateless,
+any number of hosts at once.
 
 A dropped connection is retried with backoff; the sense it holds is kept across the
 reconnect, and its hello says at which step, so a coordinator still at that step
@@ -30,7 +33,7 @@ import random
 import threading
 import time
 from pathlib import Path
-from typing import Callable, Optional, Tuple, Union
+from typing import Callable, Dict, Optional, Tuple, Union
 
 import torch
 
@@ -108,6 +111,13 @@ class RegionHost:
         self._reading = concurrent.futures.ThreadPoolExecutor(1, "region-read")
         self._read_ahead: "collections.OrderedDict[str, concurrent.futures.Future]" = \
             collections.OrderedDict()
+        # Feature serving (frozen encoders, forward only): the encoders this host was
+        # told to serve, and the shards waiting, each with its windows being read.
+        self.encoders: Dict[str, object] = {}
+        self._built: Dict[str, object] = {}
+        self._encodes: "collections.deque" = collections.deque()
+        self._feature_reader: Optional[MediaReader] = None
+        self.encoded = 0
         self._stop = threading.Event()
         self.connection = None
         self.connected = threading.Event()
@@ -176,6 +186,7 @@ class RegionHost:
 
     def _session(self, connection) -> None:
         self.connection = connection
+        self._encodes.clear()          # shards of a lost session are re-sharded there
         connection.send("region_hello", "", device=self.join.device_id, version=PROTOCOL,
                         capabilities=self.capabilities, held=self._held(),
                         corpora=describe_corpus(self.media, self.speech))
@@ -207,9 +218,11 @@ class RegionHost:
             idle_work = runner is not None and state.active and runner.pending_targets
             started = time.perf_counter()
             try:
-                item = inbox.get(timeout=0 if idle_work else 0.5)
+                item = inbox.get(timeout=0 if (idle_work or self._encodes) else 0.5)
             except queue.Empty:
-                if idle_work:
+                if self._encodes:
+                    self._encode_next(connection)
+                elif idle_work:
                     self._send_target(connection, runner, runner.pending_targets[0], state)
                 elif state.active:
                     state.waited += time.perf_counter() - started
@@ -243,6 +256,10 @@ class RegionHost:
                                     region=self.runner.region)
                 elif kind == "prefetch":
                     self._prefetch(header)
+                elif kind == "serve":
+                    self._serve(connection, header)
+                elif kind == "encode":
+                    self._queue_encode(connection, header)
                 elif kind == "begin":
                     state = _Step(active=True)
                     self._begin(header)
@@ -361,6 +378,62 @@ class RegionHost:
         squared = result.pop("squared_norm")
         meta, data = wire.pack(result)
         connection.send("speech_done", "", body=data, tensors=meta, squared_norm=squared)
+
+    # ------------------------------------------------------ feature serving
+    def _serve(self, connection, header: dict) -> None:
+        """Build (or keep) the frozen encoders the coordinator asks for; say each one's
+        weights' fingerprint, or why it could not be built."""
+        from .encoders import build_encoder, key
+
+        cfg = _config(header.get("cfg") or {})
+        if self.media is not None:
+            self._feature_reader = MediaReader(self.media, cfg)
+        served, failed = {}, {}
+        self.encoders = {}
+        for name, spec in (header.get("encoders") or {}).items():
+            try:
+                encoder = self._built.get(key(spec))
+                if encoder is None:
+                    encoder = build_encoder(spec, self.device)
+                    self._built[key(spec)] = encoder
+                self.encoders[name] = encoder
+                served[name] = encoder.digest()
+            except Exception as error:      # a missing model, no memory: say so
+                failed[name] = f"{type(error).__name__}: {error}"[:300]
+        if self._feature_reader is None:
+            failed = {**failed, **{n: "no media corpus (--media)" for n in served}}
+            served = {}
+            self.encoders = {}
+        connection.send("serving", "", encoders=served, failed=failed)
+        self.log(f"region host: serving {', '.join(sorted(served)) or 'nothing'} on "
+                 f"{self.device}" + (f" (failed: {failed})" if failed else ""))
+
+    def _queue_encode(self, connection, header: dict) -> None:
+        name = str(header.get("encoder"))
+        encoder = self.encoders.get(name)
+        if encoder is None:
+            connection.send("shard_error", "", key=header.get("key"),
+                            message=f"this host does not serve {name}")
+            return
+        reading = self._reading.submit(
+            self._feature_reader.read, str(header["path"]), int(header["bytes"]),
+            int(header["start"]), int(header["count"]), encoder.modality)
+        self._encodes.append((header, encoder, reading))
+
+    def _encode_next(self, connection) -> None:
+        header, encoder, reading = self._encodes.popleft()
+        try:
+            features = encoder(reading.result())
+        except RegionError as error:
+            connection.send("shard_error", "", key=header.get("key"), message=str(error))
+            return
+        except Exception as error:
+            connection.send("shard_error", "", key=header.get("key"),
+                            message=f"{type(error).__name__}: {error}"[:500])
+            return
+        meta, data = wire.pack(features)
+        connection.send("features", "", body=data, key=header.get("key"), tensors=meta)
+        self.encoded += 1
 
     def _save(self, connection, steps: int) -> None:
         runner = self._require()

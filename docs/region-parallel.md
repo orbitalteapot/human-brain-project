@@ -2,10 +2,91 @@
 
 The owner's proposal: give the core — workspace, memory, self, choosing — the whole
 DGX Spark, and run the other regions on other machines. It was measured first, because
-whether it pays depends on where the weight and the work actually are; it is now built
-(`brain/regionparallel/`, `train.py --split`), held equal to the one-machine step by
-tests, and measured on localhost. What is left to verify on the real machines is listed
-at the end.
+whether it pays depends on where the weight and the work actually are, and then built
+twice over:
+
+1. **Frozen sense encoders on many small GPUs — the primary path.** The owner's decision:
+   vision becomes DINOv2 ViT-B/14 and hearing the encoder of Whisper large-v3-turbo,
+   frozen; everything trainable stays on the Spark. A frozen encoder is a pure function
+   of a window, so any number of hosts serve it, sharded by window id, ahead of time,
+   with no gradient crossing the network (`brain/regionparallel/features.py`,
+   `encoders.py`). Below: *Frozen encoders served by many hosts*.
+2. **Trainable senses on another machine** (`train.py --split`): a sense with its own
+   optimizer on a host, gradients exchanged per window, held equal to the one-machine
+   step by tests. Still the path for any region that trains away from the coordinator.
+   Below from *Where the brain is heavy*.
+
+## Frozen encoders served by many hosts
+
+A host is a forward-only, stateless feature server. Its owner starts it once
+(`python -m brain.regionparallel host --join CODE --media <its copy of the corpus>`,
+GPU or CPU); it connects out to the coordinator's TLS-PSK region port as that enrolled
+device and measures its own throughput. The coordinator's `FeaturePool`:
+
+* tells it which encoders to serve — each built from a small spec on the host (the
+  pretrained weights from its own Hugging Face cache; in tests, small randomly
+  initialised `transformers` Dinov2/Whisper models built from configs). Every host
+  reports its weights' fingerprint, and a host whose encoder is a different function is
+  not used for it;
+* only gives an encoder to a host that can hold it (its GPU in fp16, else half its RAM
+  in fp32 on the CPU — slower, still useful);
+* cuts each batch into **shards** — one batch row's consecutive windows of one file,
+  per encoder — and keeps shards in flight on each host **in proportion to its measured
+  throughput** (the TFLOPS it measured at start, then the windows per second it actually
+  delivered), sending each shard to the host that would finish it soonest;
+* **prefetches**: `stream(batches, depth)` keeps `depth` batches submitted ahead of
+  the one being trained on. A frozen encoder has no staleness, so features can be made
+  well ahead and the trainer waits only when the hosts together are slower than a step;
+* **re-shards**: a host that vanishes has its shards handed to the others; one that
+  joins mid-run is told to serve and starts taking shards; a shard running far longer
+  than usual is also sent to an idle host and the first answer wins; a host whose copy
+  lacks a file (or holds a different one, by size) is refused that shard and another
+  takes it. Only throughput changes. With no host serving an encoder the pool says so
+  once and waits — or, with `local_device`, encodes on the coordinator — never a step
+  without the sense.
+
+The host reads frames from its own copy of the corpus (decoding the next shard while
+encoding the current one) and returns fp16 features. Per window:
+
+| encoder | features | bytes per window |
+|---|---|---|
+| DINOv2 ViT-B/14 at 224 px | 8 frames × (16×16 patches pooled 2×2 = 64, + CLS) × 768 | 798,720 |
+| Whisper large-v3-turbo encoder | 2 s → 100 positions (the 1,500-position table cut to the window, not 30 s of padding) pooled 4× = 25 × 1280 | 64,000 |
+
+At the `spark` batch (160 windows a step) that is **~138 MB of features into the
+coordinator per step** (128 MB of it vision), from however many hosts — ~1.2 s on 1 GbE,
+hidden by prefetch whenever the step takes longer. If the link is the limit, pool vision
+4×4 instead of 2×2 (16 tokens a frame, a quarter of the bytes) or keep fewer frames.
+
+Measured on localhost (CPU, small stand-in encoders at the real geometry: 8 frames of
+112 px resized to 224 px for 14-px patches, 2 s of 16 kHz audio; 2 rows × 3 windows a
+step; 1.0 s of "training" per step):
+
+| hosts | prefetch | trainer waited per step (median) | features' latency | bytes in per step |
+|---|---|---|---|---|
+| 1 | none | 0.388 s | 0.39 s | 418,560 |
+| 1 | 4 ahead | **0.000 s** | 1.18 s | 418,560 |
+| 3 | none | 0.239 s | 0.24 s | 418,560 |
+| 3 | 4 ahead | **0.000 s** | 0.56 s | 418,560 |
+
+(418,560 B = 6 windows × (66,560 + 3,200) at the stand-ins' width of 64: exactly the
+accounting above. The three hosts delivered 11.3, 15.1 and 14.8 windows/s each.)
+
+`tests/test_feature_servers.py` holds it, with hosts as second processes on 127.0.0.1:
+every feature from three hosts is bit-identical to encoding the window here; a host
+killed with shards in flight costs only throughput (its shards re-sharded, every
+feature still exact) and a host that joins takes shards; prefetch removes the wait;
+a host without the file hands its shard on; a host with other weights is refused and
+the coordinator fills in; and shards in flight split 6:2 between hosts measuring 3:1.
+
+**The interface** for the brain's senses (swapping the sense modules is the next step,
+not built here): `FeaturePool.encode(window_ids) -> {encoder: {name: tensor}}`, or
+`FeaturePool.stream(loader, depth)` yielding `(batch, features, report)` where
+`features["vision"]["patches"]` is `[B, L, frames, 64, 768]`,
+`features["vision"]["cls"]` `[B, L, frames, 768]` and `features["hearing"]["frames"]`
+`[B, L, 25, 1280]` (fp16), and `report` gives the wait, latency, bytes and which
+host served what. `pool.describe()` is the placement: who serves what, at what
+measured throughput, with what share — and why a host is not used.
 
 ## Where the brain is heavy (measured)
 
@@ -29,7 +110,7 @@ said ~74% from one width; the two agree.
 **Vision is where the Spark's time and memory go.** The core the owner wants to grow is
 about a tenth of the parameters and a little over a quarter of the compute.
 
-## What was built
+## Trainable senses on another machine: what was built
 
 | Piece | Where | What it does |
 |---|---|---|
@@ -231,6 +312,10 @@ gain is on a GPU at batch 10. `train.py --split` logs `split_<sense>_core_wait`,
   core's backward overlaps on CUDA as it does on CPU;
 * decoding on the hosts keeping up (each host decodes the whole window to stay aligned
   with the coordinator's loader, so hearing's host decodes video too).
+
+* for the feature servers: the real DINOv2/Whisper weights (not downloadable here; the
+  stand-ins share their code path and shapes), fp16 on the hosts' GPUs, decode rates on
+  the hosts, and whether ~138 MB a step fits the coordinator's link at the real step time.
 
 Nothing here lets the being place, move or start regions; placement is the owner's
 training run, and nothing under `brain/agency` imports `brain.regionparallel` (tested).
