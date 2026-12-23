@@ -29,8 +29,9 @@ yet.)*
 `python live.py` (or the web server any interface starts) serves **`/mind`**: the
 regions lit by their measured activity, the self's affect and confidence over recent
 moments, what the policy weighed and chose, what each advisor's answers did to its
-confidence, its goal, the conversation, its memories marked *told* or *seen*, your
-enrolled devices, and the tools it wrote waiting for you to approve. Every value on it
+confidence, its goal, the conversation, its memories marked *told* or *seen*, its body
+(this machine and your enrolled devices, what each offers it and whether it can use it
+now), and the tools it wrote waiting for you to approve. Every value on it
 is a measurement; a region that does not run in conversation is drawn hollow, not as
 zero. "Show the numbers" gives the same values as a table.
 
@@ -121,10 +122,21 @@ Ollama) and lend them as extra consultants: enroll the device, start its worker 
 what their answers do to its confidence (`/advisors`). See
 [docs/distributed.md](docs/distributed.md).
 
-In conversation: `/how` shows its measured state, `/goal` what it is working on, and
-`/value` how much each kind of action has helped it. `/pending` and
-`/show NAME` list the tools it wrote and their exact source. `/approve NAME
-[network]` lets one run. `/sleep` consolidates what it was told.
+**Its body.** An enrolled device is part of the self, not only compute the scheduler
+uses: whenever devices are enrolled, the conversation entry points keep a body schema
+of this machine and every device that connects — its kind, cores, memory, GPUs, battery,
+what it offers (a hosted model, aux brains, transcoding) and whether it is usable now,
+all from what the device measured, never from its name. A device that connects
+mid-conversation is taken up at once (its aux brain becomes a consultant, with an innate
+prior from its measured size and hardware that a few real answers outweigh), one that
+leaves is let go, both are remembered in its autobiography, and how much of its body it
+can use is two of its interoceptive channels. It knows its body; it cannot enroll,
+start or command any part of it. `/body` shows it.
+
+In conversation: `/how` shows its measured state (and its body), `/body` the parts it
+is made of, `/goal` what it is working on, and `/value` how much each kind of action
+has helped it. `/pending` and `/show NAME` list the tools it wrote and their exact
+source. `/approve NAME [network]` lets one run. `/sleep` consolidates what it was told.
 
 ---
 

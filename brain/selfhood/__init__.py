@@ -13,6 +13,8 @@ Four modules, each answering an objection to the previous design.
                     sessions and architecture changes. This is what "over time" means.
 ``agency``          The difference the being's own attention makes, from a forward model
                     that was already in the repository and had never once been called.
+``body``            The body schema: the parts it has (this machine and the owner's
+                    enrolled devices) and what each can do, from measured capabilities.
 
 What this is not: a claim about consciousness or experience. Every assertion the system
 makes about itself is scored against a measured quantity by ``brain/eval/selfhood.py``,
@@ -29,12 +31,14 @@ from .affect import (
     prosody_targets,
 )
 from .agency import AgencyModel, agency_loss, counterfactual_separation
+from .body import Body, BodyView
 from .interoception import (
     CHANNEL_INDEX,
     CHANNELS,
     InteroceptiveEncoder,
     InteroceptiveMonitor,
     InteroceptiveState,
+    widen,
 )
 from .metacognition import (
     CorrectnessLog,
@@ -61,6 +65,8 @@ __all__ = [
     "Affect",
     "AffectCore",
     "AgencyModel",
+    "Body",
+    "BodyView",
     "CHANNELS",
     "CHANNEL_INDEX",
     "Competence",
@@ -86,4 +92,5 @@ __all__ = [
     "prediction_evidence",
     "prosody_loss",
     "prosody_targets",
+    "widen",
 ]

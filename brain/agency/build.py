@@ -24,6 +24,11 @@ What is restored, and from where:
   the words ``Approved: True``, but the being writes the description and source in that
   file, so it could approve its own tool for the next start with no person saying yes.
   Where the toolbox has no ``restore``, nothing it wrote is restored.
+
+* **Its body** — when the entry point has one (``brain.remote.embody``: this machine,
+  and the owner's enrolled devices as the coordinator sees them), the self is given a
+  read-only view of it. Consultants its parts carry are taken up and let go as parts
+  join and leave, through the same ``loader`` as the named ones.
 """
 
 from __future__ import annotations
@@ -88,6 +93,7 @@ def build_mind(
     deliberation: int = 3,
     device: Optional[str] = None,
     loader: Callable[[str, str], object] = load_instrument,
+    body=None,
 ) -> Mind:
     """The self on top of a live session, holding whatever instruments were named.
 
@@ -97,6 +103,11 @@ def build_mind(
     brain: ``<device>/<NAME>``), which is what its standing is kept under;
     ``loader`` turns one into a model and exists so the assembly can be tested without
     downloading one. ``device`` defaults to the session's.
+
+    ``body`` is the self's body schema (``brain.selfhood.Body``, kept current by the
+    owner's code); the Mind is given ``body.view()``, which reads and does nothing
+    else. Consultants the body's parts carry are loaded with ``loader`` too, when
+    their part joins — now, or at any later moment of the conversation.
     """
     device = device or str(session.device)
     life = self_model_path(checkpoint)
@@ -117,8 +128,18 @@ def build_mind(
 
     workspace = Path(workspace)
     toolbox = ToolBox(workspace=workspace)
+    view = body.view() if hasattr(body, "view") else body
     mind = Mind(session, instruments, toolbox, self_model=self_model,
-                journal=journal, max_deliberation=deliberation)
+                journal=journal, max_deliberation=deliberation, body=view,
+                instrument_loader=(lambda spec: loader(spec, device))
+                if view is not None else None)
+    if view is not None:
+        parts = view.parts()
+        print(f"Body: {len(parts)} part(s) — "
+              + ", ".join(f"{p.name} ({p.kind}, {p.state})" for p in parts))
+        for name in mind.carried:
+            offer = view.offer(name)
+            print(f"  consult {name}" + (f"  (carried by {offer.part})" if offer else ""))
     restored = toolbox.restore(workspace / "tools") if hasattr(toolbox, "restore") else []
     print(f"Tools: {len(toolbox)}"
           + (f" ({len(restored)} it wrote earlier)" if restored else ""))

@@ -253,7 +253,10 @@ class LifespanTrainer:
             from .selfhood import InteroceptiveState
 
             return InteroceptiveState().to_tensor(batch_size, self.device, dtype)
-        return self._last_self_state.to(self.device, dtype)
+        from .selfhood import widen
+
+        # A state carried from before channels were appended gets their neutral values.
+        return widen(self._last_self_state).to(self.device, dtype)
 
     def _recent_surprise(self, batch_size: int) -> torch.Tensor:
         """Last window's world-model error, which is this window's novelty appraisal."""

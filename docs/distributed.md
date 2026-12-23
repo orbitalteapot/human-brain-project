@@ -297,6 +297,66 @@ it answers `""` at once, or within `grace` (2 s) of the device vanishing mid-ans
 and says so once; the self learns that asking it did not help. When the device is back
 it answers again, and that is said once.
 
+### The body
+
+The owner's requirement: *a new device added becomes part of the main brain, and it
+instinctively must know its capabilities.* So the self has a body schema
+(`brain/selfhood/body.py`): this machine, and every enrolled device that has connected
+to this process's coordinator, each with what it can do.
+
+- **Measured, never named.** A part's kind comes from what its worker measured: a
+  device that runs Android is a phone, one with a GPU a GPU PC, any other a CPU PC —
+  the name it was paired under plays no part. Compute is its cores (times the share its
+  owner lends), memory and GPUs; what it offers the self is what its owner allowed and
+  its worker can run — a hosted model (as teacher, voice or consultant), its aux
+  brains by name, model and size where the server reports one, transcoding and
+  vocabulary counting; its state is connected, available, or why not ("unavailable:
+  on battery", "outside its hours (22:00-07:00)"). Heartbeats keep the battery and aux
+  brain state in `status()` current. `Body.describe()` renders these fields as
+  first-person sentences, and leaves out what was not measured (`/body` in `talk.py`,
+  `body` in `chat.py`; `/how` includes it).
+- **One way.** `brain.remote.Nerves` — the owner's code — reads `status()` every half
+  second and updates the `Body`. The self is given `Body.view()`, whose every member
+  reads; it holds no coordinator, and cannot enroll, revoke, start or command a part
+  (`tests/test_distributed_boundary.py`). `talk.py`, `chat.py` and `live.py` build one
+  with `brain.remote.embody()`: it uses the coordinator already running, or starts one
+  when devices are enrolled — no `--aux` needed. With none enrolled (or the port held by
+  a training run) the body is this machine alone.
+- **Instinct.** When a part carrying an aux brain or a hosted model joins, the Mind
+  takes it up as a consultant at its next moment, through the same `load_instrument`
+  the command line uses (named `<device>/<NAME>` or `remote:<device>:<model>`); when the
+  part leaves it is let go, and what asking it taught the self is kept for when it
+  returns. Consultants the owner named stay. A part that is connected but unavailable
+  (on battery, out of hours) keeps its consultants, but they are not asked: the self
+  knows it cannot reach them, rather than learning that they "did not help".
+- **Innate prior, then learning.** `Body.prior` scores an advisor from what is measured
+  about it — model size where its server reports it (0.3B → 70B parameters), the
+  memory it sits in (a GPU's, or a quarter of the RAM for a CPU; 1 → 128 GiB), and once
+  it has answered, how long that took (120 s → 1 s) — on log scales, averaged over the
+  terms that exist. `Advisors` holds it as one pseudo-answer worth at most +0.01
+  confidence: among advisors nobody has asked yet the higher prior is asked first, and
+  the estimate afterwards is the mean of that pseudo-answer and the real ones. One real
+  answer counts as much as the prior; three that do not help outweigh it
+  (`tests/test_body.py`). Priors are re-derived each session and never saved.
+- **Felt.** Two interoceptive channels are appended (never inserted):
+  `parts_available` (usable parts over known parts) and `compute_available` (usable
+  over known CPU cores and GPU memory, averaged over the pools it has). Each moment of a
+  conversation reads them from the body; training feeds 1.0 — a training run is one
+  body that does not change under it — so trained checkpoints load and run unchanged.
+  They join the "condition" token beside tiredness and age, so the workspace keeps its
+  shape; that projection's first layer gains two input columns, which start at zero in
+  a new brain (built with the same random draws as before, so no other weight changes)
+  and in an old checkpoint (`brain.checkpoint.migrate_interoception`, run by
+  `load_compatible`): an old brain perceives exactly what it did, and the columns learn
+  from the first training step. A mind state or training state saved with 16 channels
+  is widened with the neutral values (`interoception.widen`). The thalamic relay keeps
+  its configured width (`sensor_dim` 16) and, as before, reads the first 16 channels.
+- **Remembered.** A part joining, leaving, becoming unavailable, returning or being
+  revoked is an event; the Mind writes each into the self-model's autobiography as
+  `kind="body"`. The live view (`/mind`) draws the body as its own panel: each part's
+  state with the page's status icon and label, its compute, and what it offers with the
+  prior the self holds for each advisor.
+
 ### Corpus scripts
 
 Both start a coordinator in the script's own process, from `~/.brain/devices.json` on
@@ -358,6 +418,13 @@ Aux brains: the llama.cpp and Ollama request and response shapes were written fr
 their documentation and tested only against fakes; not run against a real
 `llama-server` or Ollama, not on a phone under Termux, and the model sizes and speeds in
 the device table are typical figures, not measured here.
+
+The body: llama.cpp's `/v1/models` `meta.n_params` and Ollama's `parameter_size` were
+taken from their documentation and tested against fakes; a phone is recognised as one by
+the worker's Android check (Termux's environment), which has not been run on a phone;
+the prior's scales (0.3B–70B, 1–128 GiB, 1–120 s, a CPU's memory counted at a quarter)
+are judgements, not measurements, and are small by design so that answers decide. The
+tests run real workers on 127.0.0.1 joining and leaving mid-conversation.
 
 Everything above runs in the tests on 127.0.0.1 with scratch cores. Not measured: the
 9B teacher's forward time on the 32 GB card (the 1.77x assumes it is under the Spark's

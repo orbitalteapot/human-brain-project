@@ -191,8 +191,24 @@ class Standing:
     gain: float = 0.0          # running mean of the confidence change asking it caused
 
 
+@dataclass
+class Innate:
+    """What the self knows of an advisor before asking it: a score in [0, 1] from the
+    measured capabilities of the part that carries it, and those measurements."""
+
+    score: float
+    basis: str = ""
+
+
+#: The most an innate prior expects one answer to raise confidence by (a score of 1).
+PRIOR_GAIN = 0.01
+#: How many answers an innate prior weighs as. One: the first real answer counts as
+#: much as everything measured beforehand, and a few outweigh it.
+PRIOR_COUNT = 1.0
+
+
 class Advisors:
-    """Which of its consultants the self asks — learned, not configured.
+    """Which of its consultants the self asks — an innate prior, then learning.
 
     Several small models can be held as consultants: aux brains on phones and spare
     PCs, a larger model on a GPU box. ``consult`` used to ask whichever was listed
@@ -200,31 +216,56 @@ class Advisors:
     mean of what asking that advisor did to its confidence — the same signal that
     decides whether consulting is worth it at all — and chooses among them:
 
-    * an advisor never asked in this domain is tried first (in a fixed order), because
-      a standing of zero asks is no standing;
-    * after that, a softmax over standings at the exploration temperature the self's
+    * an advisor never asked in this domain is tried first, because a standing of zero
+      asks is no standing; among several, the one with the higher innate prior first,
+      otherwise in the order listed;
+    * after that, a softmax over estimates at the exploration temperature the self's
       affect sets, so a frustrated or curious self spreads its asking and a settled one
       goes to the advisor that has helped. With ``explore`` off it takes the best.
 
-    It learns only from asking. An advisor that is never consulted keeps no standing
-    and cannot be judged, which is honest: nothing here grades a model by its size.
+    **Innate prior.** When a part of its body carries an advisor (``Body.prior``), what
+    is measured about it — the model's size if its server reports one, the memory it
+    sits in and whether that is a GPU's, how fast it has answered — becomes a prior: as
+    if it had been asked ``PRIOR_COUNT`` (one) time and raised confidence by
+    ``PRIOR_GAIN × score`` (at most 0.01). The estimate is the mean of that pseudo-answer
+    and the real ones, so a capable new advisor starts ahead of an untried weak one,
+    and a few real answers that do not help outweigh it. An advisor nothing is measured
+    about has no prior and is judged by its answers alone, as before. Priors are
+    re-derived from the body each session and not saved; what is saved is what asking
+    taught it.
     """
 
     def __init__(self):
         self.table: Dict[str, Dict[str, Standing]] = {}
+        self.innate: Dict[str, Innate] = {}
 
     def standing(self, who: str, domain: str) -> Standing:
         return self.table.get(who, {}).get(domain, Standing())
+
+    def instinct(self, who: str, score: float, basis: str = "") -> None:
+        """Hold an innate prior for ``who`` (a score in [0, 1]), replacing any earlier."""
+        self.innate[who] = Innate(min(max(float(score), 0.0), 1.0), str(basis))
+
+    def estimate(self, who: str, domain: str) -> float:
+        """The expected effect on confidence of asking ``who``: its real answers'
+        mean, pulled toward its innate prior by a pseudo-count of ``PRIOR_COUNT``."""
+        entry = self.standing(who, domain)
+        prior = self.innate.get(who)
+        if prior is None:
+            return entry.gain
+        return ((PRIOR_COUNT * PRIOR_GAIN * prior.score + entry.asked * entry.gain)
+                / (PRIOR_COUNT + entry.asked))
 
     def choose(self, names: Sequence[str], domain: str, temperature: float = 1.0,
                explore: bool = True, generator: Optional[torch.Generator] = None) -> str:
         names = list(names)
         if not names:
             return ""
-        for name in names:
-            if self.standing(name, domain).asked == 0:
-                return name
-        gains = torch.tensor([self.standing(n, domain).gain for n in names])
+        untried = [n for n in names if self.standing(n, domain).asked == 0]
+        if untried:
+            # max keeps the first of equals, so with no priors the listed order stands.
+            return max(untried, key=lambda n: self.estimate(n, domain))
+        gains = torch.tensor([self.estimate(n, domain) for n in names])
         if not explore:
             return names[int(gains.argmax())]
         scale = max(float(gains.abs().max()), 1e-3)
@@ -237,14 +278,21 @@ class Advisors:
         entry.gain += (float(gain) - entry.gain) / entry.asked
 
     def describe(self) -> str:
-        if not self.table:
+        if not self.table and not self.innate:
             return "It has not consulted anyone yet."
         lines = []
         for who in sorted(self.table):
             for domain, entry in sorted(self.table[who].items()):
                 lines.append(f"  {who:30s} {domain:20s} asked {entry.asked:3d}x, "
                              f"mean effect on confidence {entry.gain:+.4f}")
+        for who in sorted(self.innate):
+            prior = self.innate[who]
+            lines.append(f"  {who:30s} innate prior {prior.score:.2f}"
+                         + (f" ({prior.basis})" if prior.basis else ""))
         return "\n".join(lines)
+
+    def priors(self) -> Dict[str, Dict[str, object]]:
+        return {who: asdict(prior) for who, prior in self.innate.items()}
 
     def state(self) -> Dict[str, Dict[str, Dict[str, float]]]:
         return {who: {d: asdict(e) for d, e in domains.items()}
@@ -296,6 +344,15 @@ class Mind:
     ``use_tool``. The voice, if any, words the reply and any question from content the
     self supplies. ``want`` switches the goal drive: with ``want=False`` the weakest
     domain is still recorded as the goal, and nothing pursues it.
+
+    ``body`` is its body schema, read-only (``brain.selfhood.body.BodyView``): the
+    parts it is made of and what each can do. With one, every moment's perception
+    carries how much of the body is usable (two interoceptive channels), ``embody``
+    keeps its consultants to what its connected parts carry — an aux brain or hosted
+    model is taken up the moment its part joins and let go when the part leaves,
+    through ``instrument_loader`` (the owner's ``load_instrument``) — each with an
+    innate prior from its part's measurements, and changes to the body go into its
+    autobiography. Consultants the owner named are never let go.
     """
 
     def __init__(
@@ -309,6 +366,8 @@ class Mind:
         policy_learning_rate: float = 1e-4,
         explore: bool = True,
         want: bool = True,
+        body=None,
+        instrument_loader: Optional[Callable[[str], object]] = None,
     ):
         from ..selfhood import SelfModel
 
@@ -328,6 +387,13 @@ class Mind:
         self.decisions: List[Decision] = []
         self.goal: Optional[Goal] = None
         self.advisors = Advisors()
+        # The body: read-only, and nothing in it reaches a device.
+        self.body = body
+        self._load_instrument = instrument_loader
+        self._embodied: Dict[str, str] = {}     # consultants its parts brought: name -> spec
+        self._unloadable: set = set()           # specs that would not load, until they go
+        self._body_version: Optional[int] = None
+        self._body_seen = 0                     # body events already in its autobiography
         self._asked: str = ""
         self._pending_states: List[torch.Tensor] = []
         self._pending_actions: List[int] = []
@@ -349,6 +415,10 @@ class Mind:
             self.brain.basal_ganglia.parameters(), lr=policy_learning_rate,
         )
         _install_builtin_tools(self)
+        if body is not None:
+            # Each moment's perception reads how much of the body is usable.
+            session.body = body
+            self.embody()
 
     # ------------------------------------------------------------- the self
     def state(self):
@@ -362,7 +432,79 @@ class Mind:
 
     def how_are_you(self) -> str:
         """A first-person account rendered from measured values, never generated."""
-        return self.self_model.describe(self.state())
+        told = self.self_model.describe(self.state())
+        if self.body is not None:
+            told += " " + self.body.describe()
+        return told
+
+    # ----------------------------------------------------------------- the body
+    def embody(self) -> List[str]:
+        """Know the body as it is now, and return what changed.
+
+        Its new events go into the autobiography (``kind="body"``). When its parts
+        have changed, the consultants follow: an advisor a connected part carries and
+        it does not yet hold is taken up through ``instrument_loader`` — one that will
+        not load is not tried again until its part leaves — and one its parts brought
+        that no connected part carries any more is let go. Consultants the owner named
+        stay whatever their part does. Every consultant a part carries gets an innate
+        prior from that part's measurements. Nothing here reaches a device: it reads
+        the body, and the loader is the owner's.
+        """
+        body = self.body
+        if body is None:
+            return []
+        changes: List[str] = []
+        for event in body.events_since(self._body_seen):
+            self._body_seen = max(self._body_seen, event.seq)
+            self.self_model.remember_self(
+                kind="body", text=event.text, state=self.state(),
+                age_years=self.session.state.age_years,
+                salience=_BODY_SALIENCE.get(event.kind, 0.3), timestamp=event.time)
+            changes.append(event.text)
+        if body.version == self._body_version:
+            return changes
+        self._body_version = body.version
+        offered = {offer.name: offer for offer in body.offered()}
+        consultants = self.instruments.consultants
+        for name in [n for n in self._embodied if n not in offered]:
+            self._embodied.pop(name)
+            consultants.pop(name, None)
+            changes.append(f"let go of {name}: no part of it carries it now")
+        self._unloadable &= {offer.spec for offer in offered.values()}
+        for name, offer in offered.items():
+            if name in consultants or offer.spec in self._unloadable:
+                continue
+            model = (self._load_instrument(offer.spec)
+                     if self._load_instrument is not None else None)
+            if model is None:
+                self._unloadable.add(offer.spec)
+                continue
+            consultants[name] = model
+            self._embodied[name] = offer.spec
+            changes.append(f"took up {name}, which {offer.part} carries")
+        for name in consultants:
+            if name in offered:
+                self._know(name)
+        return changes
+
+    @property
+    def carried(self) -> List[str]:
+        """The consultants its parts brought (not ones the owner named), by name."""
+        return sorted(self._embodied)
+
+    def _know(self, name: str, latency: Optional[float] = None) -> None:
+        """An innate prior for advisor ``name`` from what its part measured."""
+        prior = self.body.prior(name, latency=latency) if self.body is not None else None
+        if prior is not None:
+            self.advisors.instinct(name, prior.score, prior.basis)
+
+    def consultable(self) -> List[str]:
+        """The consultants it can ask now: those whose part is usable, and those that
+        are not a part's (a model on this machine)."""
+        names = list(self.instruments.consultants)
+        if self.body is None:
+            return names
+        return [n for n in names if self.body.usable(n) is not False]
 
     # ---------------------------------------------------------------- wanting
     def choose_goal(self) -> Optional[Goal]:
@@ -410,7 +552,7 @@ class Mind:
         able = {
             "attend": True,
             "ask": True,
-            "consult": self.instruments.available,
+            "consult": bool(self.consultable()),
             "use_tool": len(self.toolbox) > 0 and self.instruments.voice is not None,
             "read": False,                    # needs a Library, which the session lacks
             "replay": len(self.session.episodic) > 0,
@@ -461,6 +603,7 @@ class Mind:
     def turn(self, heard: str, speaker: str = "you") -> Dict[str, object]:
         """Hear something, decide what to do about it, and answer."""
         self._account_for_calls_outside_turns()
+        self.embody()
         calls_at_start = self.instruments.calls
         now = time.time()
         if heard.strip():
@@ -475,6 +618,7 @@ class Mind:
         chosen: List[str] = []
 
         for _ in range(max(self.max_deliberation, 1)):
+            self.embody()                      # a part can join or leave mid-turn
             choice = self.decide()
             before = self.confidence()
             chosen.append(choice["action"])
@@ -546,11 +690,17 @@ class Mind:
                     if observation is not None else 1.0
                 )
                 who = self.advisors.choose(
-                    list(self.instruments.consultants), self._advice_domain(),
+                    self.consultable(), self._advice_domain(),
                     temperature=temperature, explore=self.explore,
                 )
                 reply = self.instruments.consult(question, context=self._context(), who=who)
                 self._asked = reply["who"]
+                if reply["answer"] and self.body is not None:
+                    # How long the answer took, once there is one, refines the prior.
+                    model = self.instruments.consultants.get(reply["who"])
+                    seconds = (getattr(model, "reported", None) or {}).get("seconds")
+                    if isinstance(seconds, (int, float)) and seconds > 0:
+                        self._know(reply["who"], latency=float(seconds))
                 if reply["answer"]:
                     learned.append(reply["answer"])
                     self._learn(question, reply["answer"], reply["who"])
@@ -996,6 +1146,11 @@ class Mind:
             table.setdefault(decision.action, []).append(decision.reward)
         return {a: {"times": len(r), "mean_reward": sum(r) / len(r)}
                 for a, r in table.items()}
+
+
+#: How much a change in the body matters to its autobiography.
+_BODY_SALIENCE = {"joined": 0.6, "left": 0.6, "removed": 0.6, "unavailable": 0.3,
+                  "returned": 0.3}
 
 
 # ------------------------------------------------------------------ the voice

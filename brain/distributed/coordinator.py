@@ -60,7 +60,8 @@ confirms it stopped. Model tasks are also considered before any other kind.
 
 **Aux brains.** ``aux_brains()`` lists the small models connected devices serve for
 ``complete`` (each device's owner declared them; ``aux.py``): device, name, backend,
-model and health — what ``brain.remote`` offers the self as consultants.
+model, its parameter count where the server reports one, and health — what
+``brain.remote`` offers the self as consultants.
 
 **Status.** ``status()`` is a row per enrolled device: connection, capabilities,
 limits, current tasks, throughput, link speed, failures, disagreements, revocation. The
@@ -457,6 +458,9 @@ class Coordinator:
                         session.available = bool(header.get("available", True))
                         session.reason = header.get("reason")
                         session.battery = header.get("battery", session.battery)
+                        if isinstance(header.get("battery"), dict):
+                            # What status() shows is what the device last measured.
+                            session.capabilities["battery"] = header["battery"]
                         if isinstance(header.get("aux"), list):
                             session.capabilities["aux"] = header["aux"]
                     if session.available and not was:
@@ -760,7 +764,8 @@ class Coordinator:
                         continue
                     out.append({"device": session.device.name,
                                 **{key: entry.get(key) for key in
-                                   ("name", "backend", "model", "healthy", "detail")},
+                                   ("name", "backend", "model", "healthy", "detail",
+                                    "parameters")},
                                 "available": session.available})
         return sorted(out, key=lambda e: (e["device"], str(e["name"])))
 
@@ -963,7 +968,8 @@ class Coordinator:
                     "address": stats["address"],
                     "available": session.available if session else None,
                     "reason": session.reason if session else None,
-                    "capabilities": session.capabilities if session else None,
+                    # A copy: a heartbeat replaces entries while a reader holds a row.
+                    "capabilities": dict(session.capabilities) if session else None,
                     "limits": session.limits.to_json() if session else None,
                     "kinds": sorted(session.kinds) if session else [],
                     "current": sorted(

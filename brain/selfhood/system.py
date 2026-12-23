@@ -187,12 +187,14 @@ class SelfSystem(nn.Module):
         drives: Optional[torch.Tensor] = None,
         age_fraction: float = 0.0,
         boundary: bool = False,
+        embodiment: Optional[Dict[str, float]] = None,
     ) -> Dict[str, object]:
         """One full pass of the self-loop.
 
         Returns the tensors the losses need, the measured
         :class:`InteroceptiveState` for logging and self-report, and the three causal
-        modulations affect produces.
+        modulations affect produces. ``embodiment`` is the body schema's reading
+        (conversation only; training leaves it out and the body reads whole).
         """
         batch = memory.shape[0]
         device = memory.device
@@ -246,6 +248,7 @@ class SelfSystem(nn.Module):
             drives=drive_values,
             age_fraction=age_fraction,
             boundary=boundary,
+            embodiment=embodiment,
         )
 
         previous, self._last_appraisal = self._last_appraisal, affect["appraisal"].detach()

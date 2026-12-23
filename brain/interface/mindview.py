@@ -5,6 +5,10 @@ read from something measured — the regions' activity through forward hooks, th
 interoceptive state, the policy's own distribution, the Mind's records — and nothing is
 computed here for the sake of the picture. When a piece is absent (no Mind, no enrolled
 devices, nothing perceived yet) it is reported absent rather than drawn as zero.
+
+``body`` is the self's body schema (``brain/selfhood/body.py``): the Mind's own when it
+has one; otherwise, when a coordinator in another process writes ``status.json``, a
+body read from that file here, so the panel shows the same parts either way.
 """
 
 from __future__ import annotations
@@ -48,7 +52,8 @@ EDGES: List[List[str]] = [
 ]
 
 CHANNELS = ("surprise", "learning_progress", "progress_error", "familiarity", "control",
-            "curiosity_drive", "boredom_drive", "sleep_pressure")
+            "curiosity_drive", "boredom_drive", "sleep_pressure", "parts_available",
+            "compute_available")
 
 
 class RegionProbe:
@@ -114,6 +119,7 @@ class MindView:
         self.affect_trail: Deque[Dict[str, float]] = deque(maxlen=history)
         self.confidence_trail: Deque[float] = deque(maxlen=history)
         self._last_step = None
+        self._file_body = None                    # a body read from status.json
         if session is not None:
             self.probe = RegionProbe(session.model)
 
@@ -166,7 +172,11 @@ class MindView:
             "value": mind.instrument_value(),
             "goal": goal,
             "advisors": mind.advisors.state(),
+            "innate": mind.advisors.priors(),
             "consultants": sorted(mind.instruments.consultants),
+            "carried": list(getattr(mind, "carried", []) or []),
+            "consultable": (list(mind.consultable()) if hasattr(mind, "consultable")
+                            else sorted(mind.instruments.consultants)),
             "voice": mind.instruments.voice is not None,
         }
 
@@ -202,13 +212,33 @@ class MindView:
             "age_years": float(getattr(session.state, "age_years", 0.0)),
         }
 
-    def _devices(self) -> Optional[Dict[str, object]]:
+    def _status_file(self) -> Optional[dict]:
         path = self.devices_status
         if path is None or not Path(path).exists():
             return None
         try:
             status = json.loads(Path(path).read_text())
         except (OSError, ValueError):
+            return None
+        return status if isinstance(status, dict) else {"devices": status}
+
+    def _body(self) -> Optional[Dict[str, object]]:
+        body = getattr(self.mind, "body", None) if self.mind is not None else None
+        if body is None:
+            status = self._status_file()
+            if status is None:
+                return None
+            if self._file_body is None:
+                from ..selfhood.body import Body
+
+                self._file_body = Body()
+            self._file_body.update(status)
+            body = self._file_body
+        return body.snapshot()
+
+    def _devices(self) -> Optional[Dict[str, object]]:
+        status = self._status_file()
+        if status is None:
             return None
         rows = status.get("devices", status if isinstance(status, list) else [])
         return {"devices": [{
@@ -232,6 +262,7 @@ class MindView:
             "tools": self._tools(),
             "memory": self._memory(),
             "devices": self._devices(),
+            "body": self._body(),
         }
 
     def close(self) -> None:

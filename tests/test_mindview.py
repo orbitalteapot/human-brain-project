@@ -92,3 +92,50 @@ def test_the_page_never_parses_what_the_being_wrote_as_html():
     page = STATIC.read_text()
     assert "innerHTML" not in page and "insertAdjacentHTML" not in page
     assert "textContent" in page
+
+
+def test_the_body_panel_shows_the_parts_and_what_each_offers(tiny, tmp_path):
+    from brain.selfhood.body import Body
+
+    gib = 1 << 30
+    rows = [{"name": "phone", "connected": True, "available": False,
+             "reason": "charging-only, and the device is not charging",
+             "capabilities": {"cpu_cores": 8, "memory": {"total": 8 * gib}, "android": True,
+                              "battery": {"present": True, "charging": False, "percent": 40},
+                              "aux": [{"name": "tiny", "backend": "llamacpp",
+                                       "model": "<b>q</b>", "healthy": True}]},
+             "limits": {"aux": ["tiny"]}, "kinds": ["complete"], "current": []}]
+    body = Body(local={"cpu_cores": 4})
+    body.update(rows)
+    mind = make_mind(tiny, body=body.view(), instrument_loader=lambda spec: Aux())
+    view = MindView(session=mind.session, mind=mind)
+    mind.turn("hello")
+    snap = view.snapshot()
+    parts = snap["body"]["parts"]
+    assert [p["name"] for p in parts] == ["this machine", "phone"]
+    assert parts[1]["kind"] == "phone" and parts[1]["state"] == "unavailable: on battery"
+    assert parts[1]["offers"][0]["name"] == "phone/tiny"
+    assert snap["body"]["channels"]["parts_available"] == 0.5
+    assert snap["self"]["channels"]["parts_available"] == 0.5
+    assert snap["choosing"]["carried"] == ["phone/tiny"]
+    assert snap["choosing"]["consultable"] == []          # held, but its part is on battery
+    assert "phone/tiny" in snap["choosing"]["innate"]
+    view.close()
+
+    # With no Mind body, a coordinator elsewhere is read from its status file.
+    import json
+
+    status = tmp_path / "status.json"
+    status.write_text(json.dumps({"time": 0, "devices": rows}))
+    other = MindView(session=mind.session, devices_status=status)
+    assert [p["name"] for p in other.snapshot()["body"]["parts"]] == ["this machine", "phone"]
+    other.close()
+    assert MindView(session=mind.session).snapshot()["body"] is None
+
+
+def test_the_page_draws_the_body_with_its_status_conventions():
+    page = STATIC.read_text()
+    assert 'id="h-body"' in page and "drawBody(snap.body" in page
+    assert "drawDevices" not in page                       # the bare list is replaced
+    assert 'icon: "●", color: "--good", label: "available"' in page
+    assert 'icon: "○", color: "--text-secondary", label: "not connected"' in page
