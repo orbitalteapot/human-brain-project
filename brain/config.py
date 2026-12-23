@@ -148,13 +148,34 @@ class Config:
     slot_prediction_horizon: int = 2
 
     # Episodic memory.
+    # Episodes the store holds at once. It allocates the whole bank up front, so this
+    # is real memory: at model_dim 2816 in fp16 a million episodes is 5.6 GiB, which a
+    # 128 GB machine can hold and a 16 GB card cannot. The presets set it per machine.
+    #
+    # A life produces far more events than any bank can keep — an event every thirty
+    # seconds over thirty years is twenty-one million — and that is not a flaw to
+    # engineer around. Episodic memory is a staging area; sleep replays it into
+    # cortical weights and ``prune`` drops what has been consolidated. Hoarding every
+    # episode forever would be the unbiological choice, and the expensive one.
     episodic_capacity: int = 250_000
     event_boundary_percentile: float = 0.85  # surprise above this closes an episode
     event_min_windows: int = 2
 
     # Developmental clock, driven by experience actually consumed rather than by step
     # count, so the curriculum fires at the same point on any batch size or GPU.
-    years: float = 18.0
+    #
+    # ``years`` is the span the curriculum maps experience onto — 30 for a recording
+    # that runs from birth to thirty. ``lifetime_experience_hours`` is how much
+    # experience that span is worth; it is the denominator that turns hours consumed
+    # into an age, so it must match the corpus you actually have or the being arrives
+    # at adulthood in its first week.
+    #
+    # The default is a placeholder for a corpus nobody has measured yet.
+    # ``scripts/index_corpus.py`` measures a real one and writes the true figure into
+    # the config sidecar, which is the only way this number is ever right: a life
+    # recorded for sixteen waking hours a day over thirty years is about 175,000 hours,
+    # fifty-eight times this default.
+    years: float = 30.0
     lifetime_experience_hours: float = 3_000.0
 
     def __post_init__(self) -> None:
@@ -257,8 +278,7 @@ PRESETS = {
             "transformer_layers": 4, "frame_encoder_layers": 4,
             "temporal_encoder_layers": 2, "auditory_layers": 4,
             "text_encoder_layers": 3, "language_production_layers": 4,
-            "narrative_layers": 1,
-        },
+            "narrative_layers": 1, "episodic_capacity": 100000},
         "batch_size": 2,
         "note": "196M · ~4.3 GB of 6 · 24 windows/step · the floor that still learns",
     },
@@ -268,28 +288,27 @@ PRESETS = {
             "transformer_layers": 4, "frame_encoder_layers": 4,
             "temporal_encoder_layers": 2, "auditory_layers": 4,
             "text_encoder_layers": 3, "language_production_layers": 4,
-            "narrative_layers": 1,
-        },
+            "narrative_layers": 1, "episodic_capacity": 100000},
         "batch_size": 3,
         "note": "264M · ~6.7 GB of 8 · 36 windows/step",
     },
     "12gb": {
-        "config": {"model_dim": 1024, "memory_dim": 1408, "sequence_length": 16},
+        "config": {"model_dim": 1024, "memory_dim": 1408, "sequence_length": 16, "episodic_capacity": 250000},
         "batch_size": 2,
         "note": "548M · ~8.5 GB of 12 · 32 windows/step",
     },
     "16gb": {
-        "config": {"model_dim": 1152, "memory_dim": 1536, "sequence_length": 16},
+        "config": {"model_dim": 1152, "memory_dim": 1536, "sequence_length": 16, "episodic_capacity": 250000},
         "batch_size": 3,
         "note": "688M · ~12.3 GB of 16 · 48 windows/step",
     },
     "24gb": {
-        "config": {"model_dim": 1408, "memory_dim": 1920, "sequence_length": 16},
+        "config": {"model_dim": 1408, "memory_dim": 1920, "sequence_length": 16, "episodic_capacity": 400000},
         "batch_size": 4,
         "note": "1.02B · ~18.4 GB of 24 · 64 windows/step",
     },
     "32gb": {
-        "config": {"model_dim": 1664, "memory_dim": 2176, "sequence_length": 16},
+        "config": {"model_dim": 1664, "memory_dim": 2176, "sequence_length": 16, "episodic_capacity": 400000},
         "batch_size": 5,
         "note": "1.41B · ~25.4 GB of 32 · 80 windows/step · the discrete-card default",
     },
@@ -309,7 +328,7 @@ PRESETS = {
     # like the one gigabyte of allocator slack a discrete card needs. It is also the
     # only entry in this table where the fp32 optimizer fallback still fits (92 GB).
     "spark": {
-        "config": {"model_dim": 2816, "memory_dim": 3776, "sequence_length": 16},
+        "config": {"model_dim": 2816, "memory_dim": 3776, "sequence_length": 16, "episodic_capacity": 1000000},
         "batch_size": 10,
         "note": "3.94B · ~70 GB of 128 · 160 windows/step (320s of continuous experience)",
     },

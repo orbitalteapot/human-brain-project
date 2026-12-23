@@ -37,17 +37,30 @@ class Stage:
 
 
 # Diets are relative weights over corpora; the sampler normalizes them.
+#
+# Media carries the whole arc. An earlier version let it fall to a quarter of the diet
+# by adolescence, which made sense when video was a supplementary corpus beside
+# Gutenberg. It is wrong for the thing this is built for: a first-person recording of a
+# life. A person does not stop seeing and hearing at twelve, and the recording does not
+# stop either. Text is *added* as reading develops rather than displacing the senses.
+#
+# The ages are developmental, not arbitrary. Vision and hearing work from birth;
+# grounding words to things starts around one; reading is a schooled skill that arrives
+# years later; and the long stretch after eighteen is mostly consolidation rather than
+# new faculties — which is exactly what the sleep cycle does with it.
 STAGES: List[Stage] = [
-    Stage("perception", 0.0, {"media": 0.7, "speech": 0.3},
+    Stage("perception", 0.0, {"media": 0.85, "speech": 0.15},
           "See, hear, segment objects, predict. No language at all."),
-    Stage("words", 1.0, {"media": 0.5, "speech": 0.5},
+    Stage("words", 1.0, {"media": 0.70, "speech": 0.30},
           "First words: grounding and hearing begin."),
-    Stage("conversation", 3.0, {"speech": 0.6, "media": 0.3, "text": 0.1},
+    Stage("conversation", 3.0, {"media": 0.55, "speech": 0.35, "text": 0.10},
           "Hearing at full weight; turn-taking, answered in writing."),
-    Stage("reading", 6.0, {"text": 0.5, "speech": 0.35, "media": 0.15},
-          "Written language, and listening while it reads."),
-    Stage("integration", 12.0, {"text": 0.3, "speech": 0.45, "media": 0.25},
+    Stage("reading", 6.0, {"media": 0.45, "speech": 0.25, "text": 0.30},
+          "Written language, while the senses keep running."),
+    Stage("integration", 12.0, {"media": 0.40, "speech": 0.20, "text": 0.40},
           "Everything at full weight, longer context, dialogue."),
+    Stage("maturity", 18.0, {"media": 0.40, "speech": 0.20, "text": 0.40},
+          "No new faculties: breadth, consolidation, and a life that keeps arriving."),
 ]
 
 # (start, full) in simulated years for each gate's ramp.

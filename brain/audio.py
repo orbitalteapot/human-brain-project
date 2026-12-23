@@ -87,25 +87,39 @@ class AudioFrontEnd(nn.Module):
         )
 
     def spectrogram(self, waveform: torch.Tensor) -> torch.Tensor:
-        """Linear magnitude spectrogram ``[B, n_freqs, frames]``."""
-        # stft has no autocast kernel; keep it in fp32 and let the caller downcast.
+        """Linear magnitude spectrogram ``[B, n_freqs, frames]``, always fp32.
+
+        ``torch.stft`` has no autocast kernel, and the window is a registered buffer —
+        which means the trainer's blanket ``model.to(dtype=bfloat16)`` casts it along
+        with every weight. Forcing ``.float()`` on both the waveform and the window is
+        what keeps the stated intent true after that cast; relying on the buffer's
+        declared dtype is what broke it.
+        """
         with torch.autocast(device_type=waveform.device.type, enabled=False):
             spectrum = torch.stft(
                 waveform.float(),
                 n_fft=self.n_fft,
                 hop_length=self.hop,
                 win_length=self.win_length,
-                window=self.window,
+                window=self.window.float(),
                 center=True,
                 return_complex=True,
             )
         return spectrum.abs()
 
     def forward(self, waveform: torch.Tensor) -> torch.Tensor:
+        """Log-mel ``[B, frames, mel_bins]``, in the dtype the caller handed in.
+
+        The filterbank projection and the log stay in fp32 on purpose. A mel bin of
+        near-silence is a very small number, and taking its logarithm in bf16 — eight
+        bits of mantissa — quantizes the quiet half of the spectrum into steps the
+        auditory cortex then has to learn around. The cast happens after.
+        """
         magnitude = self.spectrogram(waveform)
-        mel = torch.einsum("mf,bft->bmt", self.mel_basis, magnitude)
+        mel = torch.einsum("mf,bft->bmt", self.mel_basis.float(), magnitude)
         log_mel = mel.clamp_min(MEL_FLOOR).log()
-        return ((log_mel - MEL_MEAN) / MEL_STD).transpose(1, 2)
+        normalized = ((log_mel - MEL_MEAN) / MEL_STD).transpose(1, 2)
+        return normalized.to(waveform.dtype)
 
 
 def to_wav_bytes(waveform: np.ndarray, sample_rate: int) -> bytes:
@@ -159,7 +173,9 @@ class GriffinLim(nn.Module):
     def forward(self, log_mel: torch.Tensor, length: Optional[int] = None) -> torch.Tensor:
         """``log_mel`` is ``[B, frames, mel_bins]`` normalized; returns ``[B, samples]``."""
         mel = ((log_mel.float() * MEL_STD) + MEL_MEAN).exp().transpose(1, 2)
-        magnitude = torch.einsum("fm,bmt->bft", self.mel_basis_inverse, mel).clamp_min(0.0)
+        magnitude = torch.einsum(
+            "fm,bmt->bft", self.mel_basis_inverse.float(), mel.float()
+        ).clamp_min(0.0)
         if length is None:
             length = self.samples_for(magnitude.shape[-1])
 
@@ -179,7 +195,7 @@ class GriffinLim(nn.Module):
                 n_fft=self.n_fft,
                 hop_length=self.hop,
                 win_length=self.win_length,
-                window=self.window,
+                window=self.window.float(),
                 center=True,
                 length=length,
             )
@@ -188,7 +204,7 @@ class GriffinLim(nn.Module):
                 n_fft=self.n_fft,
                 hop_length=self.hop,
                 win_length=self.win_length,
-                window=self.window,
+                window=self.window.float(),
                 center=True,
                 return_complex=True,
             )
@@ -210,7 +226,7 @@ class GriffinLim(nn.Module):
                 n_fft=self.n_fft,
                 hop_length=self.hop,
                 win_length=self.win_length,
-                window=self.window,
+                window=self.window.float(),
                 center=True,
                 length=length,
             )

@@ -31,11 +31,26 @@ TRANSCRIPT_SUFFIXES = (".transcript.jsonl", ".jsonl")
 
 
 def find_media(root: Union[str, Path]) -> List[Path]:
-    """Every supported media file under ``root``, recursively, in stable order."""
+    """Every supported media file under ``root``, recursively, in stable order.
+
+    Prefers the cached index written by ``scripts/index_corpus.py``. This function runs
+    once per DataLoader worker, so on a life-sized corpus — hundreds of thousands of
+    files, very likely on external storage — walking the tree here means twenty
+    simultaneous recursive scans every time a trainer starts. The cache turns that into
+    one file read.
+
+    No cache means walking, because a worker must never *build* the index: twenty
+    workers racing to build the same one would each do the whole job.
+    """
+    from .corpus_index import cached_paths, walk
+
     root = Path(root)
     if root.is_file():
         return [root] if root.suffix.lower() in SUPPORTED else []
-    return sorted(p for p in root.rglob("*") if p.suffix.lower() in SUPPORTED)
+    cached = cached_paths(root)
+    if cached is not None:
+        return cached
+    return walk(root)
 
 
 def load_transcript(path: Path) -> List[Tuple[float, float, str]]:

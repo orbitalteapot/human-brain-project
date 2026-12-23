@@ -129,6 +129,75 @@ python watch.py film.mp4 --core open:Qwen/Qwen2.5-7B-Instruct --eval questions.j
 
 ---
 
+## Training on a life
+
+The thing this is built for: a first-person recording of a childhood, birth to thirty,
+video and audio. The curriculum was written for that shape — vision and hearing from
+birth, words around one, reading at six, and a long adult stretch that is mostly
+consolidation. What it was not written for is the *size*.
+
+```bash
+# 1. Shrink the archive to what the brain actually looks at. Do this first.
+python scripts/transcode_life.py /archive/life --out corpora/video --workers 16
+
+# 2. Transcribe it. Dialogue is what binds words to things.
+python transcribe.py corpora/video/
+
+# 3. Measure it, and calibrate the curriculum to what is actually there.
+python scripts/index_corpus.py corpora/video --write-config checkpoints/brain.pt --years 30
+
+# 4. Live it.
+python run_pipeline.py --days 60 --preset spark --gpu-decode --workers 8
+```
+
+### Why step 1 is not optional
+
+| | 1080p archive | transcoded to 128p |
+|---|---|---|
+| Storage for 175,000 h | **350 TB** | **~14 TB** |
+| Decode, one pass, 20 cores | **51 days** | under 2 days |
+| GPU, one pass (Spark) | 11–23 days | 11–23 days |
+
+The brain sees **112×112 pixels**. A 1080p frame carries 165 times that many, every one
+of them decoded, scaled and discarded on every pass. At life scale decode is the
+bottleneck by a factor of two to four, and the fix is to stop storing detail the model
+has never had access to. `transcode_life.py` goes to 128p — a little above the 112 the
+loader crops to — keeps the aspect ratio so people are not stretched, keeps audio at the
+16 kHz the cochlea wants, and copies the transcript sidecars across. It does not touch
+the originals.
+
+### Why step 3 is not optional either
+
+The developmental clock divides experience consumed by `lifetime_experience_hours` to
+get an age. **Nobody can set that by hand**, because nobody knows the duration of their
+own archive. Set it too low and the being is thirty years old in its first week: it
+runs the entire curriculum against the opening hours of infancy and spends the rest of
+the run at full gates with none of the arc behind it. The default of 3,000 hours is
+**58× too small** for a recorded life.
+
+So it is measured. `index_corpus.py` reads every container header — no decoding — caches
+the file list, and writes the true figure into the config sidecar where the trainers
+read it. It refuses to write a lifespan under an hour, because that value is the one
+that silently ruins a run.
+
+The cache is not a nicety either: `find_media` used to walk the corpus tree once per
+DataLoader worker, so a life-sized archive meant twenty simultaneous recursive scans of
+tens of terabytes every time a trainer started.
+
+### What a pass actually costs
+
+At `--preset spark` — 3.94B parameters, 160 windows a step — 175,000 hours is **1.97M
+optimizer steps** for one pass, which is roughly three weeks of GPU time once decode is
+out of the way. Expect to want several passes. The curriculum re-reads the same life at
+different ages, which is the point: a four-year-old and a fourteen-year-old watching the
+same afternoon are not doing the same thing.
+
+Thirty years of recording is also far more than any single pass needs. The sampler draws
+a *diet*, not an exhaustive sweep, so coverage matters more than completeness — and
+there is no harm in the archive being larger than the training run.
+
+---
+
 ## Hardware
 
 The brain's cortices use a current transformer block — RMSNorm, grouped-query
@@ -174,7 +243,7 @@ allocator slack a discrete card needs. `pin_memory` is also switched off
 automatically: pinning stages a copy that unified memory does not make.
 
 ```bash
-python run_pipeline.py --days 18 --preset spark --gpu-decode --workers 8
+python run_pipeline.py --days 60 --preset spark --gpu-decode --workers 8
 ```
 
 ### Watch for the silent optimizer fallback
@@ -197,7 +266,7 @@ the lock in [`runlock.py`](brain/runlock.py) is per device, so a conversation ta
 free card by itself rather than falling back to the CPU:
 
 ```bash
-python run_pipeline.py --days 18 --preset 32gb --device cuda:0
+python run_pipeline.py --days 60 --preset 32gb --device cuda:0
 python live.py                                  # takes cuda:1 on its own
 ```
 
@@ -233,7 +302,7 @@ suite reports 100% retrieval, 100% ordering, 100% grounding and 0% accuracy — 
 localizes the fault to the core in one run.
 
 ```bash
-pytest tests/          # 390 tests, fixtures synthesized — no corpus, no GPU needed
+pytest tests/          # 394 tests, fixtures synthesized — no corpus, no GPU needed
 ```
 
 Question sets are JSONL:

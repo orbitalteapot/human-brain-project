@@ -60,9 +60,15 @@ class Hippocampus(nn.Module):
         return torch.zeros(batch_size, self.cfg.memory_dim, device=device)
 
     def forward(self, workspace_latent: torch.Tensor, memory: torch.Tensor) -> torch.Tensor:
-        # GRUCell has no autocast kernel and is numerically touchy in low precision;
-        # the recurrence is small, so run it in fp32 and cast back.
-        return self.memory_cell(workspace_latent.float(), memory.float()).to(memory.dtype)
+        # GRUCell has no autocast kernel and is numerically touchy in low precision, so
+        # the trainer keeps this cell in fp32 while the rest of the brain is bf16. The
+        # inputs follow the cell's OWN dtype rather than a hardcoded .float(): if some
+        # caller has not applied that exception, an fp32 input would meet bf16 weights
+        # inside the kernel and fail. Reading it off the cell holds either way.
+        dtype = self.memory_cell.weight_hh.dtype
+        return self.memory_cell(
+            workspace_latent.to(dtype), memory.to(dtype)
+        ).to(memory.dtype)
 
     def summarize(self, memory: torch.Tensor) -> torch.Tensor:
         """The episode vector written to the store when an event closes."""

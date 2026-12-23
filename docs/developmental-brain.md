@@ -448,7 +448,7 @@ Every step below is a command you can copy. Times assume one modern GPU; see
 
 ```bash
 python scripts/preflight.py --preset 32gb --gpu-decode   # the one that matters
-pytest tests/                                            # 390 tests, fixtures synthesized — no corpus needed
+pytest tests/                                            # 394 tests, fixtures synthesized — no corpus needed
 python scripts/vram_probe.py --write                     # optional: measure precisely
 ```
 
@@ -615,7 +615,7 @@ produces clean-looking curves. That is why [`brain/eval/`](brain/eval/) exists a
 the collapse monitor ships from the first run rather than the last.
 
 ```bash
-pytest tests/                     # 390 tests, fixtures synthesized — no corpus needed
+pytest tests/                     # 394 tests, fixtures synthesized — no corpus needed
 ```
 
 | What | Signal | Baseline |

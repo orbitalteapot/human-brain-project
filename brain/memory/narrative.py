@@ -39,8 +39,16 @@ class NarrativeCortex(nn.Module):
         return torch.zeros(batch_size, self.cfg.model_dim, device=device)
 
     def step(self, event: torch.Tensor, state: torch.Tensor) -> torch.Tensor:
-        """Advance one event. Called at boundaries, not every window."""
-        return self.cell(event.float(), state.float()).to(state.dtype)
+        """Advance one event. Called at boundaries, not every window.
+
+        Inputs are cast to the cell's own dtype rather than to fp32. Casting to fp32
+        and hoping the weights are fp32 too is what broke: the trainer casts the whole
+        module to bf16, so a hardcoded ``.float()`` here produced an fp32 input meeting
+        bf16 weights inside the kernel, which fails outright. Reading the dtype off the
+        cell cannot be wrong, whatever a caller does to it.
+        """
+        dtype = self.cell.weight_hh.dtype
+        return self.cell(event.to(dtype), state.to(dtype)).to(state.dtype)
 
     def forward(self, events: torch.Tensor, state: Optional[torch.Tensor] = None) -> Dict[str, torch.Tensor]:
         """Run a whole sequence of events, ``[B, E, D]``.

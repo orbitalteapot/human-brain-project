@@ -115,9 +115,14 @@ class LifespanTrainer:
         # activations then meet bf16 weights inside the GRU kernel. Keep it in fp32 so
         # the intent there actually holds.
         self.model.hippocampus.memory_cell.float()
+        self.narrative = None   # set below; the cell is floated once it exists
         self.curriculum = curriculum or Curriculum(cfg)
 
         self.narrative = NarrativeCortex(cfg).to(device=device, dtype=cfg.torch_dtype)
+        # Same exception as the hippocampal cell, for the same reason, and it was
+        # missing: a GRU recurrence in bf16 loses the small updates that carry a slow
+        # timescale, which is the one thing this module exists to hold.
+        self.narrative.cell.float()
         self.episodic = episodic if episodic is not None else EpisodicStore(
             cfg.model_dim, cfg.episodic_capacity, identity_dim=cfg.identity_dim
         )

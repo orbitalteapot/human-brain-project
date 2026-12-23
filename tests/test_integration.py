@@ -579,3 +579,53 @@ def test_calibration_is_actually_recorded(trainer, tiny, video_file):
     assert metrics["n"] > 0, "no (confidence, correct) pairs were recorded"
     assert 0.0 <= metrics["auroc"] <= 1.0
     assert trainer.self_model.competence["grounded_production"].attempts > 0
+
+
+@pytest.mark.parametrize("param_dtype", ["fp32", "bf16"])
+def test_a_step_runs_in_the_dtype_it_will_actually_train_in(param_dtype, video_file):
+    """Every fixture in this suite used fp32. The default config is bf16.
+
+    That gap hid two crashes that any real `python train.py corpora` would have hit on
+    its first step: the audio front end's mel filterbank and window are registered
+    buffers, so the trainer's blanket `.to(bfloat16)` cast them and broke the fp32
+    intent the code documented; and the narrative cortex's GRU had its inputs forced to
+    fp32 while its weights were cast to bf16, which fails outright inside the kernel.
+
+    Both are now dtype-safe in both directions. This asserts it, in both dtypes, which
+    is the only reason it will stay true.
+    """
+    tiny = dataclasses.replace(
+        Config(),
+        model_dim=64, transformer_heads=4, memory_dim=96,
+        transformer_layers=1, frame_encoder_layers=1, temporal_encoder_layers=1,
+        auditory_layers=1, text_encoder_layers=1, language_production_layers=1,
+        narrative_layers=1, video_frames=2, num_object_slots=3,
+        workspace_audio_tokens=4, workspace_text_tokens=4, workspace_memory_tokens=2,
+        text_tokens=32, sequence_length=3, negative_queue_size=64, warmup_steps=2,
+        lifetime_experience_hours=1.0, episodic_capacity=256,
+        param_dtype=param_dtype,
+    )
+    trainer = LifespanTrainer(
+        Brain(tiny), tiny, torch.device("cpu"), total_steps=20, curriculum=Curriculum(tiny)
+    )
+    loader = DataLoader(MediaWindowDataset(video_file, tiny, sequence_length=3), batch_size=2)
+    metrics = trainer.step("media", next(iter(loader)))
+    assert torch.isfinite(torch.tensor(metrics["loss"])), f"loss not finite in {param_dtype}"
+
+
+@pytest.mark.parametrize("param_dtype", ["fp32", "bf16"])
+def test_the_audio_front_end_survives_being_cast(param_dtype):
+    """mel_basis and window are buffers. A blanket module cast takes them too."""
+    from brain.audio import AudioFrontEnd, GriffinLim
+
+    cfg = dataclasses.replace(Config(), param_dtype=param_dtype)
+    dtype = cfg.torch_dtype
+    front_end = AudioFrontEnd(cfg).to(dtype=dtype)
+    waveform = torch.randn(2, cfg.audio_samples, dtype=dtype) * 0.1
+
+    mel = front_end(waveform)
+    assert mel.dtype == dtype, "the front end must answer in the dtype it was asked in"
+    assert torch.isfinite(mel).all()
+
+    rendered = GriffinLim(cfg, n_iter=2).to(dtype=dtype)(mel)
+    assert torch.isfinite(rendered).all(), "the vocoder has the same buffers"
