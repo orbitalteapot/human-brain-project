@@ -71,3 +71,6 @@ Thumbs.db
 memories/
 filmqa_results.json
 .claude/worktrees/
+
+# What a running being writes: its tools (approved and pending) and their sandboxes
+workspace/

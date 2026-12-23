@@ -48,8 +48,8 @@ def test_what_the_policy_learned_survives_into_the_next_conversation(tiny, tmp_p
     assert len(later.decisions) == len(mind.decisions) >= 1
 
 
-def test_approval_grants_network_only_when_a_person_says_so():
-    box = ToolBox()
+def test_approval_grants_network_only_when_a_person_says_so(tmp_path):
+    box = ToolBox(workspace=tmp_path)
     box.propose("shout", "upper-case text", SOURCE, text="str")
     box.propose("fetch", "upper-case text", SOURCE.replace("shout", "fetch"), text="str")
     assert "Usage" in tool_command(box, "approve", "shout please")
@@ -60,8 +60,8 @@ def test_approval_grants_network_only_when_a_person_says_so():
     assert "network granted to: fetch" in tool_command(box, "tools")
 
 
-def test_show_prints_exactly_what_would_run():
-    box = ToolBox()
+def test_show_prints_exactly_what_would_run(tmp_path):
+    box = ToolBox(workspace=tmp_path)
     box.propose("shout", "upper-case text", SOURCE, text="str")
     shown = tool_command(box, "show", "shout")
     assert "pending" in shown and SOURCE in shown
