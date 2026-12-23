@@ -304,3 +304,88 @@ def test_the_autonomous_loop_never_chooses_an_instrument_it_lacks():
     source = inspect.getsource(loop.AutonomyLoop.decide) if hasattr(loop, "AutonomyLoop") else inspect.getsource(loop)
     assert 'ACTIONS.index("consult")] = 0.0' in source
     assert 'ACTIONS.index("use_tool")] = 0.0' in source
+
+
+# ------------------------------------------------- training never credits instruments
+def test_training_never_chooses_or_credits_an_instrument(tiny, video_file):
+    """Training has no instruments. If consult were the argmax it used to be credited
+    with the step's learning progress anyway — the self would come to prefer
+    consulting from coincidence. Make it the overwhelming favourite and check that it
+    is never chosen and its rows take exactly no gradient."""
+    from torch.utils.data import DataLoader
+    from brain.curriculum import Curriculum
+    from brain.data import MediaWindowDataset
+    from brain.training import LifespanTrainer
+
+    cfg = dataclasses.replace(tiny, sequence_length=3, warmup_steps=2, lifetime_experience_hours=1.0)
+    trainer = LifespanTrainer(Brain(cfg), cfg, torch.device("cpu"), total_steps=20,
+                              curriculum=Curriculum(cfg))
+    trainer.curriculum.experience_seconds = cfg.target_experience_seconds * 0.9
+    head = trainer.model.basal_ganglia.action_head[2]
+    rows = [ACTIONS.index("consult"), ACTIONS.index("use_tool")]
+    with torch.no_grad():
+        head.bias[rows] = 50.0
+    loader = DataLoader(MediaWindowDataset(video_file, cfg, sequence_length=3), batch_size=2)
+    trainer.model.zero_grad(set_to_none=True)
+    trainer.step("media", next(iter(loader)))
+    assert head.weight.grad is not None
+    assert float(head.weight.grad[rows].abs().sum()) == 0.0
+    assert float(head.bias.grad[rows].abs().sum()) == 0.0
+    assert float(head.weight.grad.abs().sum()) > 0.0          # the other actions still learn
+
+
+# ------------------------------------------------------------- across sessions
+def test_what_it_learned_while_talking_survives_the_session(tiny, tmp_path):
+    mind = make_mind(tiny, instruments=Instruments(voice=Voice()), policy_learning_rate=3e-3)
+    mind.session.perceive("hello")
+    for _ in range(40):
+        for _ in range(8):
+            choice = mind.decide()
+            mind._log(choice, 0.5, 0.5, "", 1.0 if choice["action"] == "consult" else 0.0)
+        mind.improve(minimum=8)
+    learned = mind.decide()["probabilities"]["consult"]
+    path = mind.save(tmp_path / "brain.pt.mind.pt")
+
+    later = make_mind(tiny, instruments=Instruments(voice=Voice()))     # fresh weights
+    later.session.perceive("hello")
+    assert later.load(path)["restored"] == "whole policy"
+    assert len(later.decisions) == len(mind.decisions)
+    later.session.state = mind.session.state
+    later.session.last_outputs = mind.session.last_outputs
+    assert abs(later.decide()["probabilities"]["consult"] - learned) < 1e-5
+
+
+def test_a_newer_training_run_keeps_its_policy_but_not_the_instrument_rows(tiny, tmp_path):
+    import os, time as _time
+    mind = make_mind(tiny, instruments=Instruments(voice=Voice()))
+    rows = [ACTIONS.index(a) for a in ("consult", "use_tool")]
+    head = mind.brain.basal_ganglia.action_head[2]
+    with torch.no_grad():
+        head.bias[rows] = 3.0
+        head.bias[ACTIONS.index("attend")] = -3.0
+    path = mind.save(tmp_path / "brain.pt.mind.pt")
+    checkpoint = tmp_path / "brain.pt"
+    checkpoint.write_bytes(b"newer training checkpoint")
+    future = _time.time() + 60
+    os.utime(checkpoint, (future, future))
+
+    later = make_mind(tiny, seed=5, instruments=Instruments(voice=Voice()))
+    later_head = later.brain.basal_ganglia.action_head[2]
+    attend_before = float(later_head.bias[ACTIONS.index("attend")])
+    assert later.load(path, checkpoint=checkpoint)["restored"].startswith("instrument rows")
+    assert torch.allclose(later_head.bias[rows], torch.full((2,), 3.0))
+    assert float(later_head.bias[ACTIONS.index("attend")]) == attend_before
+
+
+def test_every_consultation_was_chosen_by_the_self(tiny):
+    mind = make_mind(tiny, instruments=Instruments(voice=Voice(
+        '{"tool": "calculate", "args": {"expression": "2+2"}}')))
+    for _ in range(12):
+        mind.turn("what is two and two?")
+    log = mind.instruments.log
+    assert log, "the voice was never used"
+    for entry in log:
+        if entry["purpose"] == "consult":
+            assert entry["action"] == "consult", entry
+        if entry["purpose"] == "tool":
+            assert entry["action"] == "use_tool", entry

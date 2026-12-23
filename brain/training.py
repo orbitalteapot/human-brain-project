@@ -48,6 +48,7 @@ from .losses import (
     variance_covariance,
 )
 from .curiosity import Curiosity
+from .regions.basal_ganglia import mask_actions
 from .memory.episodic import familiarity
 from .teacher import LanguageTeacher, TeacherSpec, reading_losses
 from .memory import EpisodicStore, NarrativeCortex, batch_boundaries
@@ -499,7 +500,7 @@ class LifespanTrainer:
                     learning_progress=self._learning_progress,
                     expected_progress=float(current["expected_progress"].detach().float().mean()),
                     familiarity=self._familiarity(current),
-                    action=current["action_logits"].argmax(dim=-1).detach(),
+                    action=mask_actions(current["action_logits"]).argmax(dim=-1).detach(),
                     evidence=own_evidence,
                     drives=drives,
                     age_fraction=self.curriculum.age_fraction,
@@ -796,7 +797,6 @@ class LifespanTrainer:
 
         logits = torch.stack([s["action_logits"] for s in states], dim=1)
         value = torch.stack([s["value"] for s in states], dim=1)
-        action = logits.detach().argmax(dim=-1)
         reward = torch.full_like(value, float(self._learning_progress))
 
         # Affect's third outlet: how widely to explore. A frightened or bored being
@@ -808,6 +808,15 @@ class LifespanTrainer:
                 [o["temperature"] for o in observations], dim=1
             ).clamp(0.25, 4.0)
             logits = logits / temperature.unsqueeze(-1)
+
+        # No instruments exist in training. Without this mask, whenever consult or
+        # use_tool happened to be the argmax it was credited with the step's learning
+        # progress — reinforced for something it did not do — and the self would
+        # arrive at its first conversation already preferring to consult, learned from
+        # coincidence. Masked, those rows take exactly no gradient here and are learned
+        # only where using an instrument has consequences.
+        logits = mask_actions(logits)
+        action = logits.detach().argmax(dim=-1)
 
         return policy_loss(
             logits.reshape(-1, logits.shape[-1]),

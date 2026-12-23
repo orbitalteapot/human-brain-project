@@ -39,6 +39,23 @@ from ..config import Config
 # read it, and a checkpoint's action embeddings are indexed by it.
 ACTIONS = ("attend", "ask", "consult", "use_tool", "read", "replay", "report")
 
+# The actions that pick up an instrument. They exist only where instruments do — in
+# conversation — and must never be chosen or credited anywhere else.
+INSTRUMENTS = ("consult", "use_tool")
+
+
+def mask_actions(logits: torch.Tensor, unavailable=INSTRUMENTS) -> torch.Tensor:
+    """Remove actions that cannot run here from a ``[..., len(ACTIONS)]`` logit tensor.
+
+    A large negative rather than -inf: exp underflows to exactly zero either way, so
+    the action is never chosen and its row receives exactly no gradient, but the
+    entropy term's ``p * log p`` stays 0 instead of becoming 0 * -inf = NaN.
+    """
+    mask = torch.zeros(len(ACTIONS), dtype=torch.bool, device=logits.device)
+    for action in unavailable:
+        mask[ACTIONS.index(action)] = True
+    return logits.masked_fill(mask, -1e4)
+
 
 class BasalGanglia(nn.Module):
     def __init__(self, cfg: Config):

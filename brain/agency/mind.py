@@ -51,7 +51,10 @@ from typing import Callable, Dict, List, Optional, Sequence
 
 import torch
 
-from ..regions.basal_ganglia import ACTIONS, policy_loss
+from ..regions.basal_ganglia import ACTIONS, INSTRUMENTS, policy_loss
+
+MAX_LOG = 20_000          # instrument calls kept
+MAX_DECISIONS = 20_000    # decisions kept across sessions
 from .tools import ToolBox, ToolResult
 
 
@@ -69,6 +72,17 @@ class Instruments:
         self.consultants: Dict[str, object] = dict(consultants or {})
         if voice is not None and not self.consultants:
             self.consultants["voice"] = voice
+        # Every call, with the action the self had chosen when it was made. This is
+        # what makes "nothing calls a model unless the self chose to" checkable from
+        # records rather than asserted: a consultation or tool proposal logged under
+        # any action other than consult or use_tool is a violation.
+        self.acting: str = ""
+        self.log: List[Dict[str, object]] = []
+
+    def _note(self, purpose: str, who: str) -> None:
+        self.log.append({"purpose": purpose, "who": who, "action": self.acting,
+                         "time": time.time()})
+        del self.log[:-MAX_LOG]
 
     @property
     def available(self) -> bool:
@@ -93,6 +107,7 @@ class Instruments:
         if not self.consultants:
             return {"who": "", "answer": ""}
         name = who if who in self.consultants else next(iter(self.consultants))
+        self._note("consult", name)
         prompt = (
             "You are being consulted by a developing mind that is trying to learn. "
             "Answer accurately and plainly. If you are unsure, say so.\n"
@@ -102,9 +117,11 @@ class Instruments:
         return {"who": name,
                 "answer": self._generate(self.consultants[name], prompt, max_new_tokens)}
 
-    def word(self, prompt: str, max_new_tokens: int = 200) -> str:
+    def word(self, prompt: str, max_new_tokens: int = 200, purpose: str = "reply") -> str:
+        """The voice wording something. ``purpose`` is reply, question or tool."""
         if self.voice is None:
             return ""
+        self._note(purpose, "voice")
         return self._generate(self.voice, prompt, max_new_tokens)
 
 
@@ -295,6 +312,7 @@ class Mind:
                 trace.append({"action": "report", "p": choice["probability"]})
                 break
 
+            self.instruments.acting = choice["action"]
             detail = self._act(choice["action"], heard, learned)
             if choice["action"] == "ask":
                 question_for_you = detail
@@ -311,7 +329,9 @@ class Mind:
             if choice["action"] == "ask":
                 break                                   # a question waits for you
 
+        self.instruments.acting = "report"
         reply = question_for_you or self._reply(heard, learned)
+        self.instruments.acting = ""
         self.session.state.remember_turn("being", reply, time.time(),
                                          self.session.state.age_years)
         self._remember_self(trace)
@@ -364,7 +384,7 @@ class Mind:
             '  {"write_tool": {"name": "...", "description": "...", "source": "def name(...):\\n    ...", "parameters": {"arg": "type"}}}\n'
             f"Tools:\n{self.toolbox.catalogue()}\n\nRequest: {heard}\nJSON:"
         )
-        proposal = self.instruments.word(prompt, max_new_tokens=240)
+        proposal = self.instruments.word(prompt, max_new_tokens=240, purpose="tool")
         call = _first_json(proposal)
         if call is None:
             return "[use_tool] no usable call was proposed"
@@ -389,6 +409,7 @@ class Mind:
         """What it would ask you. Worded by the voice if there is one."""
         if self.instruments.voice is not None:
             text = self.instruments.word(
+                purpose="question", prompt=
                 "A developing mind is unsure about what it was just told and wants to "
                 f"ask one short question to understand it.\nIt was told: {heard}\n"
                 "Its question:", max_new_tokens=48,
@@ -502,6 +523,79 @@ class Mind:
             state=state, age_years=self.session.state.age_years,
             salience=abs(sum(d.reward for d in self.decisions[-len(tried):])),
         )
+
+    # ------------------------------------------------------------ persistence
+    def save(self, path) -> Path:
+        """Keep what it learned while talking, so the self develops across sessions.
+
+        The policy is saved whole, with its optimizer, the decision log, the current
+        goal and the instrument log. Written to a temporary file and renamed, so a
+        crash mid-write leaves the previous version rather than half of this one.
+        """
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "version": 1,
+            "saved": time.time(),
+            "actions": list(ACTIONS),
+            "policy": {k: v.detach().cpu() for k, v in
+                       self.brain.basal_ganglia.state_dict().items()},
+            "optimizer": self.optimizer.state_dict(),
+            "decisions": [asdict(d) for d in self.decisions[-MAX_DECISIONS:]],
+            "goal": asdict(self.goal) if self.goal else None,
+            "instrument_log": self.instruments.log[-MAX_LOG:],
+        }
+        partial = path.with_suffix(path.suffix + ".partial")
+        torch.save(payload, partial)
+        partial.replace(path)
+        return path
+
+    def load(self, path, checkpoint=None) -> Dict[str, object]:
+        """Restore what an earlier conversation taught it, without undoing training.
+
+        Two rules, because two processes write this policy. The instrument rows
+        (consult, use_tool) are always restored: training masks those actions and never
+        moves them, so conversation is their only teacher. The rest of the policy is
+        restored only if this file is newer than the brain checkpoint — otherwise a
+        training run has happened since, and its policy is the more recent one.
+        """
+        path = Path(path)
+        if not path.exists():
+            return {"restored": "nothing"}
+        payload = torch.load(path, map_location="cpu", weights_only=False)
+        if payload.get("actions") != list(ACTIONS):
+            return {"restored": "nothing", "reason": "the action set has changed"}
+
+        ganglia = self.brain.basal_ganglia
+        current = ganglia.state_dict()
+        saved = payload["policy"]
+        if any(k not in saved or saved[k].shape != v.shape for k, v in current.items()):
+            return {"restored": "nothing", "reason": "the policy's shape has changed"}
+
+        newer = checkpoint is None or not Path(checkpoint).exists() or (
+            payload["saved"] > Path(checkpoint).stat().st_mtime
+        )
+        if newer:
+            ganglia.load_state_dict({k: v.to(current[k].device, current[k].dtype)
+                                     for k, v in saved.items()})
+            try:
+                self.optimizer.load_state_dict(payload["optimizer"])
+            except (ValueError, KeyError):
+                pass
+            restored = "whole policy"
+        else:
+            rows = [ACTIONS.index(a) for a in INSTRUMENTS]
+            with torch.no_grad():
+                for name in ("action_head.2.weight", "action_head.2.bias"):
+                    target = dict(ganglia.named_parameters())[name]
+                    target[rows] = saved[name][rows].to(target.device, target.dtype)
+            restored = "instrument rows (training is newer for the rest)"
+
+        self.decisions = [Decision(**d) for d in payload.get("decisions", [])]
+        goal = payload.get("goal")
+        self.goal = Goal(**goal) if goal else None
+        self.instruments.log = list(payload.get("instrument_log", []))
+        return {"restored": restored, "decisions": len(self.decisions)}
 
     def instrument_value(self) -> Dict[str, Dict[str, float]]:
         """How much each action has actually helped, from its own record."""
