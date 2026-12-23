@@ -31,30 +31,64 @@ import torch.nn as nn
 # can be carried forward rather than retrained: what it learned about attending, asking,
 # reading, replaying and reporting stays; the two new actions start with no preference.
 LEGACY_ACTIONS = ("attend", "ask", "read", "replay", "report")
+# >>> think: the seven-action set before ``think`` (its own inner speech) was appended.
+# Every action set a checkpoint may hold, oldest first; each is carried forward by name.
+INSTRUMENT_ACTIONS = ("attend", "ask", "consult", "use_tool", "read", "replay", "report")
+ACTION_HISTORY = (LEGACY_ACTIONS, INSTRUMENT_ACTIONS)
+# <<< think
 
 _ACTION_ROWS = ("basal_ganglia.action_head.2.weight", "basal_ganglia.action_head.2.bias")
 _ACTION_TABLE = "agency.action_embedding.weight"
+# >>> think: a formed connection from the choice (``regions/connectome.py``) reads the
+# action logits and the value side by side, so its input columns grow with the actions.
+_CHOICE_PATHWAY = ("connectome.pathways.choice->", ".down.weight")
+
+
+def _earlier(count: int):
+    """The earlier action set with ``count`` actions, or None."""
+    return next((old for old in ACTION_HISTORY if len(old) == count), None)
+
+
+def migrate_policy(saved: Dict[str, torch.Tensor], actions) -> Optional[Dict[str, torch.Tensor]]:
+    """A saved basal-ganglia state (``action_head.*`` keys, as a Mind keeps it) for an
+    earlier action set, carried into the current one; None if it cannot be."""
+    from .regions.basal_ganglia import ACTIONS
+
+    actions = tuple(actions or ())
+    if actions not in ACTION_HISTORY:
+        return None
+    prefixed = {f"basal_ganglia.{k}": v for k, v in saved.items()}
+    target = {}
+    for name, tensor in prefixed.items():
+        if any(name.endswith(suffix) for suffix in _ACTION_ROWS):
+            target[name] = torch.empty((len(ACTIONS),) + tuple(tensor.shape[1:]))
+    migrated, touched = migrate_action_space(prefixed, target)
+    if len(touched) != len(target):
+        return None
+    return {k[len("basal_ganglia."):]: v for k, v in migrated.items()}
+# <<< think
 
 
 def migrate_action_space(
     state_dict: Dict[str, torch.Tensor], target: Dict[str, torch.Tensor]
 ) -> Tuple[Dict[str, torch.Tensor], List[str]]:
-    """Carry a five-action policy into the seven-action one, row by row.
+    """Carry a policy over an earlier action set into the current one, row by row.
 
-    Without this a checkpoint from before ``consult`` and ``use_tool`` existed would
-    lose its entire learned policy — the shapes differ, so ``load_compatible`` would
-    skip both tensors and the self would forget everything it had learned about when
-    to look, ask and answer. Here each old action keeps its row under its new index.
+    Without this a checkpoint from before ``consult`` and ``use_tool`` existed — or from
+    before ``think`` — would lose its entire learned policy: the shapes differ, so
+    ``load_compatible`` would skip both tensors and the self would forget everything it
+    had learned about when to look, ask and answer. Here each old action keeps its row
+    under its new index, whichever earlier set (``ACTION_HISTORY``) the tensor holds.
 
     The new actions start neutral, not favoured and not penalised: the policy head
     gets zero weights (no state preference) and the mean of the old biases (average
     prior probability), and the agency table gets zero rows, which is what an untrained
-    action is everywhere else — it reads as exactly zero control until it is used.
+    action is everywhere else — it reads as exactly zero control until it is used. A
+    connection the brain formed from its choice reads zero from a new action's column.
     """
     from .regions.basal_ganglia import ACTIONS
 
-    old_count, new_count = len(LEGACY_ACTIONS), len(ACTIONS)
-    remap = [ACTIONS.index(action) for action in LEGACY_ACTIONS]
+    new_count = len(ACTIONS)
     migrated = dict(state_dict)
     touched: List[str] = []
 
@@ -63,27 +97,36 @@ def migrate_action_space(
             continue
         want = target[name].shape
         if any(name.endswith(suffix) for suffix in _ACTION_ROWS):
-            if tensor.shape[0] != old_count or want[0] != new_count:
-                continue
-            if tensor.shape[1:] != want[1:]:
+            old = _earlier(tensor.shape[0])
+            if old is None or want[0] != new_count or tensor.shape[1:] != want[1:]:
                 continue
             grown = torch.zeros(want, dtype=tensor.dtype, device=tensor.device)
             if tensor.dim() == 1:                       # bias: neutral prior
                 grown.fill_(float(tensor.float().mean()))
-            grown[remap] = tensor
+            grown[[ACTIONS.index(a) for a in old]] = tensor
             migrated[name] = grown
             touched.append(name)
         elif name.endswith(_ACTION_TABLE):
-            # old_count actions + the null row, into new_count + null.
-            if tensor.shape[0] != old_count + 1 or want[0] != new_count + 1:
-                continue
-            if tensor.shape[1:] != want[1:]:
+            # The old actions + the null row, into the new actions + null.
+            old = _earlier(tensor.shape[0] - 1)
+            if old is None or want[0] != new_count + 1 or tensor.shape[1:] != want[1:]:
                 continue
             grown = torch.zeros(want, dtype=tensor.dtype, device=tensor.device)
-            grown[remap] = tensor[:old_count]
-            grown[new_count] = tensor[old_count]        # the null action stays the null action
+            grown[[ACTIONS.index(a) for a in old]] = tensor[: len(old)]
+            grown[new_count] = tensor[len(old)]         # the null action stays the null action
             migrated[name] = grown
             touched.append(name)
+        elif name.startswith(_CHOICE_PATHWAY[0]) and name.endswith(_CHOICE_PATHWAY[1]):
+            # >>> think: columns are [action logits..., value]
+            old = _earlier(tensor.shape[-1] - 1) if tensor.dim() == 2 else None
+            if old is None or want[-1] != new_count + 1 or want[0] != tensor.shape[0]:
+                continue
+            grown = torch.zeros(want, dtype=tensor.dtype, device=tensor.device)
+            grown[:, [ACTIONS.index(a) for a in old]] = tensor[:, : len(old)]
+            grown[:, new_count] = tensor[:, len(old)]
+            migrated[name] = grown
+            touched.append(name)
+            # <<< think
     return migrated, touched
 
 
@@ -174,7 +217,7 @@ def load_compatible(model: nn.Module, state_dict: Dict[str, torch.Tensor]) -> Tu
     if migrated:
         print(
             f"Carried the learned policy into the larger action space "
-            f"({len(migrated)} tensor(s)); consult and use_tool start neutral."
+            f"({len(migrated)} tensor(s)); the actions it did not have start neutral."
         )
     state_dict, grown = migrate_interoception(state_dict, target)
     if grown:

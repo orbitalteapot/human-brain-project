@@ -802,6 +802,18 @@ class LifespanTrainer:
         stay trainable — the being's own from here on — and the EMA copy starts from
         the same rows; nothing of the teacher's table is kept. Never called on a brain
         that has lived: its lexicon is what it learned."""
+        # >>> donor: a brain that inherits language takes its donor's layers now — the
+        # lexicon with them — and the EMA copy starts from the same weights.
+        from .regions import donor
+
+        if donor.enabled(self.cfg):
+            inherited = donor.graft(self.model, self.cfg)
+            with torch.no_grad():
+                for name in ("language_cortex", "prefrontal_cortex"):
+                    if name in self.target:
+                        self.target[name].load_state_dict(getattr(self.model, name).state_dict())
+            return inherited.get("lexicon_rows")
+        # <<< donor
         if not (self.borrowed and getattr(self.cfg, "lexicon_from_teacher", True)):
             return None
         from .regions.lexicon import borrow_lexicon

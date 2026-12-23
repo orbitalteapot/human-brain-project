@@ -97,6 +97,10 @@ class AutonomyLoop:
         # something that cannot run would be a decision about nothing.
         probabilities[ACTIONS.index("consult")] = 0.0
         probabilities[ACTIONS.index("use_tool")] = 0.0
+        # >>> think: this loop does not carry out inner speech (a Mind does); an action it
+        # cannot run is masked, not imagined.
+        probabilities[ACTIONS.index("think")] = 0.0
+        # <<< think
 
         if float(probabilities.sum()) <= 0.0:
             choice = "attend"

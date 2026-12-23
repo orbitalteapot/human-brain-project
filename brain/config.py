@@ -65,6 +65,15 @@ class Config:
     # its vocabulary is the brain's). The rows stay trainable — the being's own from
     # then on — and nothing of the teacher is kept on the coordinator.
     lexicon_from_teacher: bool = True
+    # >>> donor (brain/regions/donor.py, docs/language.md)
+    # Language inherited from a pretrained open model: "donor:<model>" begins reading,
+    # speech and the workspace from that model's layers (the core's width follows its
+    # hidden size); "" grows them from the life. The self, memory, choosing, drives and
+    # feelings are grown either way. ``donor_shape`` is the donor's architecture and
+    # where its layers went, recorded when the run starts (JSON; filled in, not set).
+    language_init: str = ""
+    donor_shape: str = ""
+    # <<< donor
 
     # Raw visual stream. No pretrained detector, classifier, or visual backbone is used
     # by grown senses; borrowed senses read frames at this size through DINOv2.
@@ -188,9 +197,10 @@ class Config:
 
     # Epistemic action space. With no body, choosing is about where to look, what to
     # read, what to ask, what to consolidate — and which instrument to pick up. Two of
-    # the seven are `consult` (ask a borrowed language model) and `use_tool`; they are
-    # actions the policy selects, not a framework the policy lives inside.
-    action_dim: int = 7
+    # the eight are `consult` (ask a borrowed language model) and `use_tool`; they are
+    # actions the policy selects, not a framework the policy lives inside. The eighth,
+    # `think`, is its own inner speech (brain/agency/thinking.py).
+    action_dim: int = 8
 
     # Truncated BPTT: consecutive windows carried with real backprop before detaching.
     sequence_length: int = 8
@@ -497,6 +507,27 @@ PRESETS = {
                 "and Whisper-turbo (on feature hosts) · <=78 GB of 128 · 160 windows/step "
                 "(320s of continuous experience)",
     },
+    # >>> donor: the Spark with inherited language (docs/language.md). Reading, speech
+    # and the workspace begin as Qwen3.5-2B's layers — a hybrid reasoning model of the
+    # teacher's family — so the core's width is its hidden size, 2048. Speech takes its
+    # whole 24-layer decoder and head, reading its first 4 layers, the workspace 16 of
+    # them evenly spaced; the rest of the brain is grown at that width. Counted on the
+    # meta device: 3.99B trainable with the full 248k vocabulary (3.61B with a 64k sub:
+    # cut), 3.03B of it inherited; ~69 GB of 128 at batch 10 x 16. The donor's config is
+    # read when the run starts (the width follows it) and the real figures printed.
+    "spark-donor": {
+        "config": {"model_dim": 2048, "memory_dim": 2816, "sequence_length": 16,
+                   "episodic_capacity": 1000000, **BORROWED, "transformer_layers": 16,
+                   "text_encoder_layers": 4, "temporal_encoder_layers": 2,
+                   "borrowed_hearing_layers": 3, "cerebellum_layers": 2,
+                   "narrative_layers": 4, "language_init": "donor:Qwen/Qwen3.5-2B"},
+        "batch_size": 10,
+        "note": "3.99B trainable (3.03B inherited from Qwen3.5-2B: speech its 24 layers, "
+                "reading 4, the workspace 16; the self grown) · senses above frozen "
+                "DINOv2-B and Whisper-turbo (on feature hosts) · <=70 GB of 128 · "
+                "160 windows/step",
+    },
+    # <<< donor
     "cpu": {
         "config": {
             "model_dim": 256, "memory_dim": 384, "transformer_layers": 2,

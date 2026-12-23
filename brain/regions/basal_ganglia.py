@@ -45,15 +45,24 @@ import torch.nn.functional as F
 from ..config import Config
 
 # Index order is fixed and persisted: the interface and the autonomy loop both
-# read it, and a checkpoint's action embeddings are indexed by it.
-ACTIONS = ("attend", "ask", "consult", "use_tool", "read", "replay", "report")
+# read it, and a checkpoint's action embeddings are indexed by it. New actions are
+# appended, never inserted (brain/checkpoint.py carries an older policy forward by name).
+ACTIONS = ("attend", "ask", "consult", "use_tool", "read", "replay", "report",
+           "think")    # >>> think: its own inner speech (brain/agency/thinking.py) <<<
 
 # The actions that pick up an instrument. They exist only where instruments do — in
 # conversation — and must never be chosen or credited anywhere else.
 INSTRUMENTS = ("consult", "use_tool")
 
+# >>> think: the actions that exist only in a lived moment — conversation, practice, the
+# world. Passive training has no instrument and no moment to think in: whichever of these
+# happened to be the argmax would be credited with the step's learning progress, so they
+# are masked there and learned only where they have consequences.
+LIVE_ONLY = INSTRUMENTS + ("think",)
+# <<< think
 
-def mask_actions(logits: torch.Tensor, unavailable=INSTRUMENTS) -> torch.Tensor:
+
+def mask_actions(logits: torch.Tensor, unavailable=LIVE_ONLY) -> torch.Tensor:
     """Remove actions that cannot run here from a ``[..., len(ACTIONS)]`` logit tensor.
 
     A large negative rather than -inf: exp underflows to exactly zero either way, so

@@ -80,7 +80,13 @@ class PrefrontalCortex(nn.Module):
         )
         self.cls = nn.Parameter(torch.zeros(1, 1, dim))
 
-        self.workspace = build_encoder(cfg, cfg.transformer_layers, rotary=True)
+        # >>> donor: with inherited language (brain/regions/donor.py) the workspace is
+        # the donor's layers, evenly spaced; otherwise it is grown.
+        from . import donor
+
+        self.workspace = (donor.stack_for(cfg, "workspace")
+                          or build_encoder(cfg, cfg.transformer_layers, rotary=True))
+        # <<< donor
         self.norm = nn.LayerNorm(dim)
 
     def _tagged(self, tokens: torch.Tensor, stream: str) -> torch.Tensor:

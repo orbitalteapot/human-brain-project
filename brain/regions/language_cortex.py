@@ -32,7 +32,13 @@ class LanguageCortex(nn.Module):
         self.embedding = nn.Embedding(
             tokenizer.vocab_size, dim, padding_idx=tokenizer.pad_id
         )
-        self.transformer = build_encoder(cfg, cfg.text_encoder_layers, rotary=True)
+        # >>> donor: with inherited language (brain/regions/donor.py) reading is the
+        # donor's first layers above the shared lexicon; otherwise it is grown.
+        from . import donor
+
+        self.transformer = (donor.stack_for(cfg, "reading")
+                            or build_encoder(cfg, cfg.text_encoder_layers, rotary=True))
+        # <<< donor
         self.norm = nn.LayerNorm(dim)
         # nn.Embedding defaults to N(0,1); at this width that swamps the positional
         # signal and starts training far from a sensible scale.
