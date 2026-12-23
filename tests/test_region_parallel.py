@@ -229,6 +229,23 @@ def test_recomputing_each_window_in_its_backward_changes_nothing():
         assert same(grad, apart.grads[name], scale), name
 
 
+@pytest.mark.parametrize("micro_batches", [1, 2])
+def test_introspection_perturbations_are_planted_the_same_when_split(micro_batches):
+    """Every row perturbed on its way into the workspace (``introspection_rate`` 1): the
+    split step plants the same thing in the same rows, labels them the same, and
+    computes the single step's gradients."""
+    split = ("visual_cortex", "auditory_cortex")
+    detached = Run("detached", split, deterministic=True, introspection_rate=1.0)
+    apart = Run("split", split, micro_batches=micro_batches, deterministic=True,
+                introspection_rate=1.0)
+    assert detached.metrics["introspection_planted"] == apart.metrics["introspection_planted"] > 0
+    assert apart.metrics["loss"] == pytest.approx(detached.metrics["loss"], rel=1e-6)
+    assert apart.metrics["grad_norm"] == pytest.approx(detached.metrics["grad_norm"], rel=1e-5)
+    scale = max(g.abs().max().item() for g in detached.grads.values())
+    for name, grad in detached.grads.items():
+        assert same(grad, apart.grads[name], scale), name
+
+
 @pytest.mark.parametrize("micro_batches", [2, 3])
 def test_micro_batches_change_nothing(micro_batches):
     split = ("visual_cortex", "auditory_cortex")

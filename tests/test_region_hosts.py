@@ -48,8 +48,9 @@ WINDOWS = 3
 
 
 def tiny(**changes) -> Config:
-    """Small, and without random draws, so a step on another process can be compared
-    with one here value for value (the in-process tests cover the random draws)."""
+    """Small, and without random draws — no dropout, no masks, no introspection
+    perturbations — so a step on another process can be compared with one here value
+    for value (the in-process tests cover the random draws)."""
     cfg = dataclasses.replace(
         Config(),
         model_dim=64, transformer_heads=4, memory_dim=96,
@@ -59,7 +60,7 @@ def tiny(**changes) -> Config:
         workspace_audio_tokens=4, workspace_text_tokens=4, workspace_memory_tokens=2,
         text_tokens=32, param_dtype="fp32", sequence_length=WINDOWS,
         negative_queue_size=64, warmup_steps=2, lifetime_experience_hours=1.0,
-        dropout=0.0, visual_mask_ratio=0.0, audio_mask_ratio=0.0,
+        dropout=0.0, visual_mask_ratio=0.0, audio_mask_ratio=0.0, introspection_rate=0.0,
     )
     return dataclasses.replace(cfg, **changes)
 

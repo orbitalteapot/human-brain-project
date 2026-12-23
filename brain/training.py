@@ -20,6 +20,7 @@ import functools
 import math
 import os
 import time
+from contextlib import nullcontext
 from dataclasses import asdict
 from pathlib import Path
 from typing import Dict, Iterable, Iterator, Optional, Tuple
@@ -28,7 +29,13 @@ import torch
 import torch.nn.functional as F
 
 from .brain import TARGET_MODULES, Brain
-from .checkpoint import drop_mismatched_moments, load_compatible, load_newest_valid, safe_save
+from .checkpoint import (
+    drop_mismatched_moments,
+    layout_before,
+    load_compatible,
+    load_newest_valid,
+    safe_save,
+)
 from .config import Config, write_config_sidecar
 from .curriculum import Curriculum
 from .hardware import optimizer_state_bytes
@@ -47,6 +54,7 @@ from .losses import (
     variance_covariance,
 )
 from .curiosity import Curiosity
+from .eval.perturbation import Planting, streams_of
 from .regions import senses as sense_tokens
 from .regions import sources
 from .regions.basal_ganglia import mask_actions
@@ -103,6 +111,11 @@ def experience_seconds(source: str, batch: Dict[str, object], cfg: Config) -> fl
         return bytes_read / (BYTES_PER_WORD * WORDS_PER_MINUTE / 60.0)
 
     return 0.0
+
+
+def _without(present: torch.Tensor, rows: Optional[torch.Tensor]) -> torch.Tensor:
+    """A per-row mask with ``rows`` taken out (unchanged when there are none)."""
+    return present if rows is None else present & ~rows
 
 
 # Reading speed used to convert bytes of prose into lived seconds.
@@ -816,6 +829,27 @@ class LifespanTrainer:
                 "encoders": {name: {"spec": spec, "digest": digests.get(name)}
                              for name, spec in specs_for(self.cfg).items()}}
 
+    # ---------------------------------------------------------- introspection
+    def _planting(self, batch_size: int, window: int) -> Optional[Planting]:
+        """This window's perturbations, row by row — None when the rate is 0.
+
+        Drawn from a generator of their own, seeded by the step and the window, so they
+        consume nothing of the global stream that dropout and the senses' masks draw
+        from (a brain trained with introspection off sees exactly the same randomness
+        otherwise), and a resumed run does not repeat the last run's pattern.
+        """
+        rate = float(getattr(self.cfg, "introspection_rate", 0.0))
+        if rate <= 0.0:
+            return None
+        generator = torch.Generator().manual_seed(
+            (1_000_003 * (self.steps + 1) + 7_919 * window) % 2**63)
+        # Only into the streams this brain has: the label is an index into them, and
+        # the head has one output for each.
+        return Planting.draw(
+            batch_size, rate, self.cfg.introspection_kinds,
+            (self.cfg.introspection_strength_min, self.cfg.introspection_strength_max),
+            generator, streams=streams_of(self.cfg))
+
     # ------------------------------------------------------- media (sequences)
     def media_step(self, batch: Dict[str, object]) -> Dict[str, float]:
         """Truncated BPTT over consecutive windows of lived experience.
@@ -859,6 +893,8 @@ class LifespanTrainer:
         affect_gain = None
         memory, narrative, resumed = self._resume_streams(batch, batch_size, dtype)
         store = self.episodic.active() if len(self.episodic) else None
+        # Which (row, window) had a stream disturbed on its way into the workspace.
+        disturbed = torch.zeros(batch_size, length, dtype=torch.bool)
 
         def accumulate(name: str, value: torch.Tensor) -> None:
             totals[name] = totals.get(name, 0.0) + value
@@ -870,27 +906,50 @@ class LifespanTrainer:
                 gate = torch.full((batch_size, 1), grounding_gate, device=self.device, dtype=dtype)
                 perceive = (functools.partial(self._encode_split, index) if remote
                             else self.model.encode)
-                current = perceive(
-                    video=None if video is None else video[:, index].to(dtype),
-                    audio=None if audio is None else audio[:, index].to(dtype),
-                    text=text[:, index],
-                    sensors=sensors[:, index].to(dtype),
-                    telemetry=telemetry.to(dtype),
-                    drives=drives.to(dtype),
-                    age_fraction=age.to(dtype),
-                    language_gate=gate,
-                    memory=memory,
-                    episodic_store=store,
-                    narrative=narrative,
-                    # The self-state measured at the *previous* window. It has to be the
-                    # previous one: the current window's surprise is not knowable until
-                    # after it has been perceived, and feeding a state derived from this
-                    # step's own output would close a loop with no time in it.
-                    interoception=self_state,
-                    affect_gain=affect_gain,
-                    decode_visual=True,
-                    **({"features": sources.window(features, index)} if self.borrowed else {}),
-                )
+                # Introspection's training signal: on a fraction of rows one stream is
+                # perturbed as it enters the workspace (``brain/eval/perturbation.py``).
+                # Only the workspace's view is disturbed — what the senses produced,
+                # and so every target scored against them, stays clean.
+                planting = self._planting(batch_size, index)
+                planted_in = (planting.planted_in(self.model.prefrontal_cortex)
+                              if planting is not None else nullcontext())
+                with planted_in:
+                    current = perceive(
+                        video=None if video is None else video[:, index].to(dtype),
+                        audio=None if audio is None else audio[:, index].to(dtype),
+                        text=text[:, index],
+                        sensors=sensors[:, index].to(dtype),
+                        telemetry=telemetry.to(dtype),
+                        drives=drives.to(dtype),
+                        age_fraction=age.to(dtype),
+                        language_gate=gate,
+                        memory=memory,
+                        episodic_store=store,
+                        narrative=narrative,
+                        # The self-state measured at the *previous* window. It has to be the
+                        # previous one: the current window's surprise is not knowable until
+                        # after it has been perceived, and feeding a state derived from this
+                        # step's own output would close a loop with no time in it.
+                        interoception=self_state,
+                        affect_gain=affect_gain,
+                        decode_visual=True,
+                        **({"features": sources.window(features, index)} if self.borrowed else {}),
+                    )
+                perturbed = torch.zeros(batch_size, dtype=torch.bool)
+                stream = torch.zeros(batch_size, dtype=torch.long)
+                # Rows shown another row's content (``foreign``, only when it is among
+                # the training kinds): what the senses delivered never reached the
+                # workspace, so asking memory to recall it, or the words to be described
+                # from it, would score the core against a target it was never given.
+                # Those rows leave both objectives. Noise and amplification leave what
+                # was delivered largely recoverable from what was shown — for those rows
+                # the objectives act as denoising augmentation — and they stay in.
+                unseen = None
+                if planting is not None:
+                    perturbed, stream = planting.perturbed, planting.stream.clamp_min(0)
+                    disturbed[:, index] = perturbed
+                    if bool(planting.foreign.any()):
+                        unseen = planting.foreign.to(self.device)
                 states.append(current)
                 memory = current["memory"]
 
@@ -909,7 +968,7 @@ class LifespanTrainer:
                 own_correct = own_evidence = None
                 if grounding_gate > 0.0:
                     described = self.model.language_production.describe_terms(
-                        current["memory_latent"], text[:, index], text_present[:, index],
+                        current["memory_latent"], text[:, index], _without(text_present[:, index], unseen),
                         context=current["workspace_tokens"],
                     )
                     # Whether that answer was actually right — the label that turns a
@@ -929,7 +988,14 @@ class LifespanTrainer:
                     evidence=own_evidence,
                     drives=drives,
                     age_fraction=self.curriculum.age_fraction,
+                    # Introspection reads the workspace's summary and the same memory
+                    # with their graph: its loss is meant to teach the core to hold that
+                    # this moment was disturbed.
+                    workspace=current["workspace"],
+                    introspect_from=current["memory"],
                 )
+                observation["perturbed"] = perturbed.to(self.device)
+                observation["perturbed_stream"] = stream.to(self.device)
                 self_state = observation["tensor"].detach()
                 affect_gain = observation["gain"]
                 # The hypothalamus actually regulates. Its delta moves the drive vector
@@ -979,22 +1045,21 @@ class LifespanTrainer:
                 # Memory is asked what it saw, what it heard, and what was said. The
                 # third was built and never scored — 5.5M parameters that could not
                 # learn, on the one modality a question is most likely to be about.
+                seen_video = self.model.hippocampus.reconstruct_video_latent(current["memory"])
                 accumulate(
                     "memory_recall",
                     (
-                        F.smooth_l1_loss(
-                            self.model.hippocampus.reconstruct_video_latent(current["memory"]),
-                            current["video"].detach(),
-                        )
+                        (F.smooth_l1_loss(seen_video, current["video"].detach()) if unseen is None
+                         else masked_reconstruction_loss(seen_video, current["video"], ~unseen))
                         + masked_reconstruction_loss(
                             self.model.hippocampus.reconstruct_audio(current["memory"]),
                             current["audio"],
-                            audio_present[:, index],
+                            _without(audio_present[:, index], unseen),
                         )
                         + masked_reconstruction_loss(
                             self.model.hippocampus.reconstruct_text(current["memory"]),
                             current["text"],
-                            text_present[:, index],
+                            _without(text_present[:, index], unseen),
                         )
                     )
                     / 3.0,
@@ -1159,7 +1224,7 @@ class LifespanTrainer:
                 self.grounding_queue.enqueue(
                     self.model.association.text_projector(states[-1]["text"])
                 )
-            self._write_episodes(states, surprise, batch, self_observations)
+            self._write_episodes(states, surprise, batch, self_observations, disturbed)
             # Learning progress on this stream: how fast the world model's error is
             # falling here. Rewarding the derivative rather than the error is what
             # stops a noisy stream capturing attention forever.
@@ -1197,6 +1262,7 @@ class LifespanTrainer:
             "narrative": float(totals.get("narrative", torch.zeros(())).detach()),
             "identity": float(totals["identity"].detach()) / count,
             "resumed": resumed,
+            "introspection_planted": float(disturbed.float().mean()),
             **self_metrics,
             "workspace_std": float(spread),
             "workspace_rank": float(rank),
@@ -1305,6 +1371,8 @@ class LifespanTrainer:
                     following["memory"].detach() if following is not None else None
                 ),
                 prosody=states[index].get("prosody"),
+                perturbed=observation.get("perturbed"),
+                perturbed_stream=observation.get("perturbed_stream"),
             )
             total = total + value
             merged = metrics
@@ -1325,9 +1393,15 @@ class LifespanTrainer:
 
     @torch.no_grad()
     def _write_episodes(
-        self, states, surprise: torch.Tensor, batch: Dict[str, object], observations=None
+        self, states, surprise: torch.Tensor, batch: Dict[str, object], observations=None,
+        disturbed: Optional[torch.Tensor] = None,
     ) -> None:
-        """Close an episode wherever the world model was most surprised."""
+        """Close an episode wherever the world model was most surprised.
+
+        Not at a moment introspection disturbed (``disturbed``, ``[B, S]``): its trace
+        was written from a perturbed workspace, and a planted disturbance should train
+        the being, not become something it remembers having lived.
+        """
         if surprise.numel() == 0 or len(self.episodic) >= self.episodic.capacity:
             return
         if observations:
@@ -1335,6 +1409,8 @@ class LifespanTrainer:
         boundaries = batch_boundaries(surprise, self.cfg.event_boundary_percentile)
         paths = batch.get("path")
         for row, column in boundaries.nonzero(as_tuple=False).tolist():
+            if disturbed is not None and bool(disturbed[row, column]):
+                continue
             summary = self.model.hippocampus.summarize(states[column]["memory"][row])
             text = self.tokenizer.decode(batch["text"][row, column].tolist())
             self.episodic.write(
@@ -1607,7 +1683,7 @@ class LifespanTrainer:
         core_model, region_models = assemble.model_parts(checkpoint["model"], names)
         core_target, region_targets = assemble.target_parts(checkpoint.get("target") or {}, names)
         optimizer = checkpoint.get("optimizer")
-        full = assemble.layout(self.cfg) if optimizer else None
+        full = layout_before(assemble.layout(self.cfg), checkpoint["model"]) if optimizer else None
         self._region_parts = {}
         for region in names:
             if not region_models[region]:
@@ -1708,10 +1784,26 @@ class LifespanTrainer:
         try:
             old = Config(**{k: v for k, v in stored.items() if k in known})
             return assemble.merge_optimizer_states(
-                [(assemble.layout(old), checkpoint["optimizer"])], self._group_names)
+                [(layout_before(assemble.layout(old), checkpoint["model"]),
+                  checkpoint["optimizer"])], self._group_names)
         except Exception as error:      # never crash a load over moments
             print(f"Optimizer moments not carried across the change of senses ({error}); "
                   f"they start fresh.")
+            return None
+
+    def _moments_without_added(self, checkpoint: dict) -> Optional[dict]:
+        """The checkpoint's optimizer state re-laid by name for a brain that has grown
+        parameters since (``checkpoint.ADDED_SINCE``); None when nothing was added or
+        the old layout still does not fit."""
+        from .regionparallel import assemble
+
+        old = layout_before(self._group_names, checkpoint.get("model") or {})
+        if old == self._group_names or not checkpoint.get("optimizer"):
+            return None
+        try:
+            return assemble.merge_optimizer_states([(old, checkpoint["optimizer"])],
+                                                   self._group_names)
+        except ValueError:
             return None
 
     def _whole_state(self):
@@ -1796,8 +1888,16 @@ class LifespanTrainer:
                 try:
                     holder.load_state_dict(checkpoint[name])
                 except (ValueError, KeyError):
-                    print(f"{name.capitalize()} state incompatible; starting fresh.")
-                    continue
+                    relaid = self._moments_without_added(checkpoint) if name == "optimizer" else None
+                    try:
+                        if relaid is None:
+                            raise ValueError
+                        holder.load_state_dict(relaid)
+                        print("Optimizer moments carried by name; parameters added since "
+                              "this checkpoint (its introspective sense) start fresh.")
+                    except (ValueError, KeyError):
+                        print(f"{name.capitalize()} state incompatible; starting fresh.")
+                        continue
                 if name == "optimizer":
                     dropped = drop_mismatched_moments(holder)
                     if dropped:

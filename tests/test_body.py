@@ -312,7 +312,8 @@ OLD_CHANNELS = ("surprise", "surprise_trend", "learning_progress", "expected_pro
 
 def test_the_body_channels_are_appended_and_training_reads_them_whole():
     assert tuple(CHANNELS[:len(OLD_CHANNELS)]) == OLD_CHANNELS      # never reordered
-    assert tuple(CHANNELS[len(OLD_CHANNELS):]) == ("parts_available", "compute_available")
+    body = len(OLD_CHANNELS)
+    assert tuple(CHANNELS[body:body + 2]) == ("parts_available", "compute_available")
     assert InteroceptiveEncoder.GROUPS["condition"][:2] == ("sleep_pressure", "age_fraction")
     monitor = InteroceptiveMonitor()
     state = monitor.observe(surprise=0.2)                # what training calls
@@ -322,7 +323,7 @@ def test_the_body_channels_are_appended_and_training_reads_them_whole():
     old = torch.rand(3, len(OLD_CHANNELS))
     wide = widen(old)
     assert wide.shape == (3, len(CHANNELS)) and torch.equal(wide[:, :16], old)
-    assert torch.equal(wide[:, 16:], torch.ones(3, 2))
+    assert torch.equal(wide[:, 16:18], torch.ones(3, 2))
     assert widen(wide) is wide
     with pytest.raises(ValueError, match="newer"):
         widen(torch.zeros(1, len(CHANNELS) + 1))

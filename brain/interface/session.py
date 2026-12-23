@@ -236,6 +236,9 @@ class InteractionSession:
             age_fraction=min(self.state.age_years / max(self.cfg.years, 1e-9), 1.0),
             boundary=False,
             embodiment=self.body.channels() if self.body is not None else None,
+            # What its introspective sense reads beside memory: the workspace's summary
+            # of this moment, as in training.
+            workspace=outputs["workspace"],
         )
         self.state.interoception = self.self_observation["tensor"].detach().cpu()
 

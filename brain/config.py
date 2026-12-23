@@ -5,7 +5,7 @@ import json
 import typing
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional, Sequence, Union
+from typing import Optional, Sequence, Tuple, Union
 
 import torch
 
@@ -17,6 +17,10 @@ PARAM_DTYPES = {"fp32": torch.float32, "bf16": torch.bfloat16}
 
 
 SENSES = ("grown", "pretrained")
+
+# The kinds of perturbation ``brain/eval/perturbation.py`` defines (its ``KINDS``), named
+# here to keep this module free of brain.eval; a test asserts the two are equal.
+PERTURBATION_KINDS = ("noise", "foreign", "amplify")
 
 
 @dataclass
@@ -227,6 +231,23 @@ class Config:
     policy_weight: float = 0.05
     inquiry_weight: float = 0.05
 
+    # Introspection (``brain/selfhood/introspection.py``, ``docs/introspection.md``).
+    # On this fraction of training moments, row by row, one stream entering the
+    # workspace is perturbed by a kind from ``introspection_kinds`` at a strength drawn
+    # uniformly between the two bounds (``brain/eval/perturbation.py``), and a small
+    # head learns from the core's state after the moment whether something was off and
+    # where. 0 plants nothing; the head is still trained, on clean moments.
+    #
+    # ``foreign`` — real content of the stream from another moment — is left out on
+    # purpose: it is the kind the awareness battery holds out, and detecting a kind it
+    # was never trained on is the only evidence of introspection the battery accepts.
+    # Add it here and the battery reports it as a trained kind.
+    introspection_rate: float = 0.15
+    introspection_kinds: Tuple[str, ...] = ("noise", "amplify")
+    introspection_strength_min: float = 0.25
+    introspection_strength_max: float = 1.5
+    introspection_weight: float = 0.10
+
     # Slot dynamics predicts this many windows ahead. One step is nearly the identity
     # once slot identity is carried across frames, so the objective needs a horizon.
     slot_prediction_horizon: int = 2
@@ -287,6 +308,22 @@ class Config:
             # Caught here rather than at load time, which is after the brain is built:
             # a typo should not cost the minutes it takes to get there.
             raise ValueError("teacher_max_gb must be 0 (no cap) or positive")
+        # A sidecar gives a list and an override a comma-separated string; both mean
+        # the same tuple, so a config read back equals the one written.
+        kinds = self.introspection_kinds
+        if isinstance(kinds, str):
+            kinds = [k.strip() for k in kinds.split(",") if k.strip()]
+        self.introspection_kinds = tuple(kinds)
+        if not 0.0 <= self.introspection_rate <= 1.0:
+            raise ValueError("introspection_rate must be between 0 and 1")
+        if self.introspection_rate > 0 and not self.introspection_kinds:
+            raise ValueError("introspection_kinds must name at least one kind when the rate is above 0")
+        unknown = set(self.introspection_kinds) - set(PERTURBATION_KINDS)
+        if unknown:
+            raise ValueError(f"introspection_kinds must be among {PERTURBATION_KINDS}, "
+                             f"not {sorted(unknown)}")
+        if not 0.0 <= self.introspection_strength_min <= self.introspection_strength_max:
+            raise ValueError("introspection strengths must satisfy 0 <= min <= max")
 
     @property
     def borrowed_senses(self) -> bool:

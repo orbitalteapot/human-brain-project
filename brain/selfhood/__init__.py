@@ -13,6 +13,8 @@ Four modules, each answering an objection to the previous design.
                     sessions and architecture changes. This is what "over time" means.
 ``agency``          The difference the being's own attention makes, from a forward model
                     that was already in the repository and had never once been called.
+``introspection``   A learned sense that something is off in its own processing, read
+                    from the core's state and felt as the ``disturbance`` channel.
 ``body``            The body schema: the parts it has (this machine and the owner's
                     enrolled devices) and what each can do, from measured capabilities.
 
@@ -40,6 +42,7 @@ from .interoception import (
     InteroceptiveState,
     widen,
 )
+from .introspection import Introspection, introspection_loss
 from .metacognition import (
     CorrectnessLog,
     Metacognition,
@@ -74,6 +77,7 @@ __all__ = [
     "InteroceptiveEncoder",
     "InteroceptiveMonitor",
     "InteroceptiveState",
+    "Introspection",
     "Metacognition",
     "SOURCES",
     "SelfEpisode",
@@ -88,6 +92,7 @@ __all__ = [
     "counterfactual_separation",
     "error_forecast_loss",
     "expected_calibration_error",
+    "introspection_loss",
     "meta_ratio",
     "prediction_evidence",
     "prosody_loss",

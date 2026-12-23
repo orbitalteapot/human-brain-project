@@ -53,7 +53,7 @@ EDGES: List[List[str]] = [
 
 CHANNELS = ("surprise", "learning_progress", "progress_error", "familiarity", "control",
             "curiosity_drive", "boredom_drive", "sleep_pressure", "parts_available",
-            "compute_available")
+            "compute_available", "disturbance")
 
 
 class RegionProbe:

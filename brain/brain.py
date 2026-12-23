@@ -37,7 +37,8 @@ import torch.nn as nn
 
 from .config import Config
 from .data.tokenizer import ByteTokenizer
-from .selfhood.system import SelfSystem
+from .eval.perturbation import streams_of
+from .selfhood.system import SelfSystem, SelfWeights
 from .regions import senses as sense_tokens
 from .regions.borrowed import BorrowedAuditoryCortex, BorrowedVisualCortex, blank_tokens
 from .regions import (
@@ -115,11 +116,16 @@ class Brain(nn.Module):
         # The self-system: interoception, affect, metacognition, agency. Replaces the
         # amygdala's decorative affect head with one that is trained and that changes
         # behaviour, and gives the workspace its own state to attend over.
+        # Its introspective head names which of the workspace's input streams was
+        # disturbed — the streams this brain has (``streams_of``), in the order the
+        # perturbations are defined.
         self.self_system = SelfSystem(
             model_dim=cfg.model_dim,
             memory_dim=cfg.memory_dim,
             action_dim=cfg.action_dim,
             dropout=cfg.dropout,
+            weights=SelfWeights(introspection=getattr(cfg, "introspection_weight", 0.10)),
+            streams=len(streams_of(cfg)),
         )
 
         # Forward models, binding, and asking.
@@ -199,6 +205,7 @@ class Brain(nn.Module):
             action=outputs["policy"]["choice"].detach(),
             logits=outputs.get("language_logits"),
             age_fraction=float(senses["age_fraction"].reshape(-1)[0]),
+            workspace=outputs["workspace"],
         )
         outputs["self_state"] = observation["state"]
         outputs["interoception_next"] = observation["tensor"]

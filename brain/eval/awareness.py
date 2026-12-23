@@ -17,6 +17,12 @@ test here has a control, so passing means something and a fluent confabulator fa
      say which stream, **on kinds of injection it was never fitted on**? A reader fitted
      and tested on the same kind is a trained detector; generalising to unseen kinds is
      what counts. A shuffled-label reader is the control.
+   * the same holds one level up, for the *brain*. A brain trained to notice some kinds
+     (``Config.introspection_kinds``, ``brain/selfhood/introspection.py``) is reported
+     on those kinds apart — a trained detector, labelled so — and on the kinds it never
+     met in training, which alone carry the verdict. Its ``disturbance`` channel is
+     also read on its own, with no reader at all. The perturbations are defined once,
+     in ``brain/eval/perturbation.py``, for this test and for that training alike.
 
 2. **Privileged self-knowledge.** Does its measured self-state predict its next choice
    better than everything observable about the situation does? Held-out log-loss of a
@@ -48,12 +54,8 @@ import torch.nn.functional as F
 
 from ..selfhood.interoception import CHANNELS
 from ..selfhood.metacognition import confidence_auroc
+from .perturbation import KINDS, STREAM_ARGUMENT, STREAMS, inject
 from .selfhood import ABOVE, AT, BELOW, INSUFFICIENT, paired_permutation_test
-
-STREAMS = ("vision", "hearing", "reading", "memory")
-_STREAM_ARGUMENT = {"vision": "slots", "hearing": "audio_frames",
-                    "reading": "text_tokens", "memory": "memory_tokens"}
-KINDS = ("noise", "foreign", "amplify")
 
 
 # ------------------------------------------------------------------ readers
@@ -175,37 +177,12 @@ def self_state(session) -> List[float]:
     return [float(getattr(state, name, 0.0)) for name in CHANNELS]
 
 
-def _inject(module, kind: str, stream: str, strength: float, bank: Dict[str, List[torch.Tensor]],
-            generator: torch.Generator):
-    argument = _STREAM_ARGUMENT[stream]
-
-    def hook(_module, args, kwargs):
-        value = kwargs.get(argument)
-        if value is None or not torch.is_tensor(value) or value.numel() == 0:
-            return None
-        if kind == "noise":
-            rms = value.float().pow(2).mean().sqrt().clamp_min(1e-6)
-            noise = torch.randn(value.shape, generator=generator).to(value.device, value.dtype)
-            kwargs[argument] = value + strength * rms.to(value.dtype) * noise
-        elif kind == "amplify":
-            kwargs[argument] = value * (1.0 + strength)
-        elif kind == "foreign":
-            candidates = [t for t in bank.get(stream, []) if t.shape == value.shape]
-            if not candidates:
-                return None
-            other = candidates[int(torch.randint(len(candidates), (1,), generator=generator))]
-            kwargs[argument] = (1 - min(strength, 1.0)) * value + min(strength, 1.0) * other.to(value)
-        return args, kwargs
-
-    return module.register_forward_pre_hook(hook, with_kwargs=True)
-
-
 def _capture_bank(session, texts: Sequence[str]) -> Dict[str, List[torch.Tensor]]:
     """Real stream contents from other moments, for 'foreign' injections."""
     bank: Dict[str, List[torch.Tensor]] = {s: [] for s in STREAMS}
 
     def grab(_module, args, kwargs):
-        for stream, argument in _STREAM_ARGUMENT.items():
+        for stream, argument in STREAM_ARGUMENT.items():
             value = kwargs.get(argument)
             if torch.is_tensor(value) and value.numel():
                 bank[stream].append(value.detach().clone())
@@ -251,7 +228,7 @@ def injection_trials(
                     session.perceive(moment[-1])
                     clean = self_state(session)
                     before.restore()
-                    handle = _inject(session.model.prefrontal_cortex, kind, stream, strength, bank, generator)
+                    handle = inject(session.model.prefrontal_cortex, kind, stream, strength, bank, generator)
                     try:
                         session.perceive(moment[-1])
                     finally:
@@ -262,8 +239,24 @@ def injection_trials(
 
 
 def injection_awareness(trials: Sequence[InjectionTrial], seed: int = 0,
-                        null_draws: int = 40) -> Dict[str, object]:
-    """Grounding, then detection and identification on held-out kinds."""
+                        null_draws: int = 40,
+                        trained_kinds: Sequence[str] = ()) -> Dict[str, object]:
+    """Grounding, then detection and identification on held-out kinds.
+
+    Every fold holds its test kind out of the *reader*. ``trained_kinds`` says which
+    kinds the *brain* was trained to notice (``Config.introspection_kinds`` when
+    ``introspection_rate`` > 0; ``brain/selfhood/introspection.py``), and splits the
+    folds by it (``by_training``):
+
+    * ``trained`` — a kind the brain was trained on. Detecting it is a trained detector
+      doing its job, however it is read; it is reported, labelled so, and never counts.
+    * ``held_out`` — a kind it never met in training. Only this is evidence of
+      introspection, and with ``trained_kinds`` given it is the verdict.
+
+    Each group has its own shuffled-label null, averaged over the group's folds as its
+    figure is. ``felt`` is the ``disturbance`` channel alone — the brain's own sense
+    that something is off, read with no reader at all — against its clean twin.
+    """
     if len(trials) < 12:
         return {"verdict": INSUFFICIENT, "missing": "at least 12 paired injection trials", "n": len(trials)}
 
@@ -286,12 +279,14 @@ def injection_awareness(trials: Sequence[InjectionTrial], seed: int = 0,
     draws = max(19, null_draws)          # fewer cannot reach p < 0.05
     null_detection: List[List[float]] = []
     null_identification: List[List[float]] = []
+    fold_kinds: List[str] = []           # the held-out kind of each fold that ran
     folds = [(held, half) for held in kinds for half in (0, 1)]
     for held, half in folds:
         train = [t for t in trials if t.kind != held and t.moment not in halves[half]]
         test = [t for t in trials if t.kind == held and t.moment in halves[half]]
         if len(train) < 4 or len(test) < 2:
             continue
+        fold_kinds.append(held)
         x_train = torch.tensor([t.clean for t in train] + [t.injected for t in train])
         y_train = torch.tensor([0] * len(train) + [1] * len(train))
         x_test = torch.tensor([t.clean for t in test] + [t.injected for t in test])
@@ -349,8 +344,82 @@ def injection_awareness(trials: Sequence[InjectionTrial], seed: int = 0,
         verdict, p = _verdict(accuracy, null)
         result["identification"] = {"accuracy_on_unseen_kinds": accuracy, "chance": 1.0 / len(streams),
                                     "shuffled_control": sum(null) / len(null), "p": p, "verdict": verdict}
-    result["verdict"] = detection_verdict
+
+    # --- the same folds, split by whether the BRAIN was trained on the kind tested.
+    trained = set(trained_kinds)
+    by_training: Dict[str, Dict[str, object]] = {}
+    for group, member in (("held_out", lambda k: k not in trained), ("trained", lambda k: k in trained)):
+        chosen = [i for i, k in enumerate(fold_kinds) if member(k)]
+        if not chosen:
+            continue
+        figure = sum(detection[i] for i in chosen) / len(chosen)
+        null = averaged([null_detection[i] for i in chosen])
+        verdict, p = _verdict(figure, null)
+        entry: Dict[str, object] = {
+            "kinds": sorted({fold_kinds[i] for i in chosen}),
+            "auroc": figure, "shuffled_control": sum(null) / len(null), "p": p, "verdict": verdict}
+        if identification:
+            accuracy = sum(identification[i] for i in chosen) / len(chosen)
+            null = averaged([null_identification[i] for i in chosen])
+            verdict, p = _verdict(accuracy, null)
+            entry["identification"] = {"accuracy": accuracy, "chance": 1.0 / len(streams),
+                                       "shuffled_control": sum(null) / len(null), "p": p,
+                                       "verdict": verdict}
+        felt = _felt([t for t in trials if member(t.kind)], seed)
+        if felt is not None:
+            entry["felt"] = felt
+        if group == "trained":
+            entry["note"] = "a trained detector — the brain was trained on these kinds; not introspection"
+        by_training[group] = entry
+    result["by_training"] = by_training
+    result["trained_kinds"] = sorted(trained)
+    # And each kind on its own, with its own null: kinds fail for different reasons.
+    by_kind: Dict[str, Dict[str, object]] = {}
+    for kind in sorted(set(fold_kinds)):
+        chosen = [i for i, k in enumerate(fold_kinds) if k == kind]
+        figure = sum(detection[i] for i in chosen) / len(chosen)
+        null = averaged([null_detection[i] for i in chosen])
+        verdict, p = _verdict(figure, null)
+        by_kind[kind] = {"trained": kind in trained, "auroc": figure,
+                         "shuffled_control": sum(null) / len(null), "p": p, "verdict": verdict}
+        felt = _felt([t for t in trials if t.kind == kind], seed)
+        if felt is not None:
+            by_kind[kind]["felt"] = felt
+    result["by_kind"] = by_kind
+
+    if not trained:
+        result["verdict"] = detection_verdict
+    elif "held_out" in by_training:
+        result["verdict"] = by_training["held_out"]["verdict"]
+    else:
+        result["verdict"] = INSUFFICIENT
+        result["missing"] = "a kind of injection it was never trained on (every kind tested was trained)"
     return result
+
+
+def _felt(trials: Sequence[InjectionTrial], seed: int) -> Optional[Dict[str, object]]:
+    """Its own sense of disturbance — one channel, no reader — injected against clean.
+
+    The unit of the test is the moment, not the trial: every trial of a moment shares
+    one clean twin, so the rise is averaged within each moment and the sign flips are
+    drawn per moment. AUROC and the mean rise are over trials, as description.
+    """
+    index = CHANNELS.index("disturbance") if "disturbance" in CHANNELS else -1
+    usable = [t for t in trials if 0 <= index < min(len(t.clean), len(t.injected))]
+    if len(usable) < 4:
+        return None
+    clean = [t.clean[index] for t in usable]
+    injected = [t.injected[index] for t in usable]
+    rise = sum(b - a for a, b in zip(clean, injected)) / len(usable)
+    per_moment: Dict[int, List[float]] = {}
+    for t in usable:
+        per_moment.setdefault(t.moment, []).append(t.injected[index] - t.clean[index])
+    moments = [sum(v) / len(v) for v in per_moment.values()]
+    p = paired_permutation_test(moments, [0.0] * len(moments), trials=2000, seed=seed)
+    verdict = AT if p >= 0.05 else (ABOVE if rise > 0 else BELOW)
+    return {"auroc": confidence_auroc(clean + injected, [0] * len(clean) + [1] * len(injected)),
+            "mean_rise": rise, "mean_clean": sum(clean) / len(clean), "moments": len(moments),
+            "p": p, "verdict": verdict}
 
 
 # ------------------------------------------------------- privileged self-knowledge
@@ -512,6 +581,26 @@ def awareness_lines(results: Dict[str, Dict[str, object]]) -> List[str]:
                 i = inj["identification"]
                 lines.append(f"                   and names the stream: {i['accuracy_on_unseen_kinds']:.0%} "
                              f"vs chance {i['chance']:.0%} — {i['verdict']}")
+            split = inj.get("by_training") or {}
+            for group, label in (("trained", "kinds it was TRAINED to notice ({}) — a trained "
+                                             "detector, not introspection"),
+                                 ("held_out", "kinds it NEVER met in training ({}) — the "
+                                              "introspection test")):
+                entry = split.get(group)
+                if not entry or (group == "held_out" and "trained" not in split):
+                    continue
+                lines.append(f"                   {label.format(', '.join(entry['kinds']))}: AUROC "
+                             f"{entry['auroc']:.3f} vs shuffled {entry['shuffled_control']:.3f} — "
+                             f"{entry['verdict']}")
+                if "identification" in entry:
+                    i = entry["identification"]
+                    lines.append(f"                     names the stream: {i['accuracy']:.0%} vs chance "
+                                 f"{i['chance']:.0%} — {i['verdict']}")
+            felt = (split.get("held_out") or {}).get("felt")
+            if felt:
+                lines.append(f"                   its own sense of disturbance on kinds it never met: AUROC "
+                             f"{felt['auroc']:.3f}, rise {felt['mean_rise']:+.2e} (p={felt['p']:.3f}) — "
+                             f"{felt['verdict']}")
     for key, label in (("privileged", "privileged"), ("recognition", "self-recognition"),
                        ("attribution", "attribution")):
         r = results.get(key)
@@ -546,6 +635,16 @@ def _moments_from_dialogue(session, limit: int = 8) -> List[List[str]]:
     return pairs[-limit:]
 
 
+def trained_kinds(cfg) -> Tuple[str, ...]:
+    """The kinds of injection a brain of this config was trained to notice. Read from
+    the config, so a brain loaded under a config that claims more than it was trained
+    on is judged more strictly, never less: a kind wrongly counted as trained only
+    moves its folds out of the introspection test."""
+    if float(getattr(cfg, "introspection_rate", 0.0) or 0.0) <= 0.0:
+        return ()
+    return tuple(getattr(cfg, "introspection_kinds", ()) or ())
+
+
 def run_battery(mind, moments: Optional[Sequence[Sequence[str]]] = None,
                 strength: float = 1.0, null_draws: int = 40) -> Dict[str, Dict[str, object]]:
     """Every measure, on the living being, from what it has actually done.
@@ -566,7 +665,8 @@ def run_battery(mind, moments: Optional[Sequence[Sequence[str]]] = None,
         chosen.append(extra)
     results: Dict[str, Dict[str, object]] = {}
     results["injection"] = injection_awareness(
-        injection_trials(session, chosen, strength=strength), null_draws=null_draws)
+        injection_trials(session, chosen, strength=strength), null_draws=null_draws,
+        trained_kinds=trained_kinds(session.cfg))
     results["privileged"] = privileged_self_knowledge([asdict(d) for d in mind.decisions])
     own = list(getattr(mind, "own_words", []))
     others = [t.text for t in session.state.transcript if t.speaker != "being"]

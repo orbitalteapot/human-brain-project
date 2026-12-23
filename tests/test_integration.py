@@ -412,7 +412,8 @@ def test_what_happened_is_answerable_from_stored_text(trainer, tiny, video_file)
     assert any(word in remembered for word in ("red bar", "blue stripe", "edge"))
 
 
-def test_no_parameter_is_dead(trainer, tiny, video_file, text_dir, speech_dir):
+@pytest.mark.parametrize("introspection_rate", [Config().introspection_rate, 0.0])
+def test_no_parameter_is_dead(tiny, video_file, text_dir, speech_dir, introspection_rate):
     """Every parameter in the brain must receive gradient from some corpus.
 
     This is the test the project most needed and did not have. An audit of the
@@ -424,7 +425,15 @@ def test_no_parameter_is_dead(trainer, tiny, video_file, text_dir, speech_dir):
 
     Nothing catches that except measuring it. Run one step of every corpus, union the
     parameters that received gradient, and require the complement to be empty.
+
+    At the default introspection rate and with introspection off: the introspective
+    head learns from clean moments too, and the ``disturbance`` channel's input column
+    — part of a tensor whose other columns would hide it — is checked on its own.
     """
+    tiny = dataclasses.replace(tiny, introspection_rate=introspection_rate)
+    trainer = LifespanTrainer(
+        Brain(tiny), tiny, torch.device("cpu"), total_steps=50, curriculum=Curriculum(tiny)
+    )
     trainer.curriculum.experience_seconds = tiny.target_experience_seconds * 0.9
     loaders = {
         "media": DataLoader(
@@ -450,6 +459,11 @@ def test_no_parameter_is_dead(trainer, tiny, video_file, text_dir, speech_dir):
     frozen = [name for name, p in model.named_parameters() if not p.requires_grad]
     assert not frozen, f"a grown brain has nothing frozen: {frozen[:5]}"
     reached = {name: False for name, p in model.named_parameters() if p.requires_grad}
+    from brain.selfhood import InteroceptiveEncoder
+
+    condition = model.self_system.encoder.projections["condition"][0].weight
+    column = InteroceptiveEncoder.GROUPS["condition"].index("disturbance")
+    felt = False
     for _ in range(3):
         for source, loader in loaders.items():
             model.zero_grad(set_to_none=True)
@@ -457,6 +471,10 @@ def test_no_parameter_is_dead(trainer, tiny, video_file, text_dir, speech_dir):
             for name, parameter in model.named_parameters():
                 if parameter.grad is not None and float(parameter.grad.abs().sum()) > 0:
                     reached[name] = True
+            if condition.grad is not None and float(condition.grad[:, column].abs().sum()) > 0:
+                felt = True
+    assert felt, "the disturbance channel's input column took no gradient"
+    assert any(name.startswith("self_system.introspection.") for name in reached)
 
     sizes = {name: p.numel() for name, p in model.named_parameters()}
     dead = sorted(
