@@ -15,6 +15,14 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+import torch
+
+# One intra-op thread per test process. These models are tiny, so extra threads add
+# scheduling overhead rather than speed — and when several suites run at once (parallel
+# agents, CI shards) per-process thread pools oversubscribe the cores. Measured here:
+# tests/test_agency.py took 5 s single-threaded and stalled past 10 minutes with the
+# default pool while other suites were running.
+torch.set_num_threads(1)
 
 from brain.config import Config
 
