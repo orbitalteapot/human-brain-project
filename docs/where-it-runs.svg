@@ -1,0 +1,150 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1680" height="1150" viewBox="0 0 1680 1150" font-family="system-ui, -apple-system, Segoe UI, sans-serif">
+<defs><marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#666666"/></marker></defs>
+<rect width="1680" height="1150" fill="#f9f9f9"/>
+<text x="40" y="54" font-size="28" font-weight="700" fill="#191919">Where everything runs</text>
+<text x="40" y="82" font-size="15" fill="#666666">Only what it learns runs on the Spark. The world, its frozen senses and every borrowed model run on the other machines.</text>
+<rect x="40" y="120" width="280" height="250" rx="18" fill="#f1f1f1" stroke="#dcdcdc" stroke-width="1.5"/>
+<text x="60" y="154" font-size="19" font-weight="700" fill="#191919">You</text>
+<text x="60" y="176" font-size="13.5" fill="#666666">laptop, PC or VR headset</text>
+<rect x="60" y="196" width="240" height="150" rx="12" fill="#ffffff" stroke="rgba(11,11,11,0.12)"/>
+<rect x="60" y="208" width="5" height="126" rx="2.5" fill="#666666"/>
+<text x="78" y="223" font-size="14.5" font-weight="650" fill="#191919">Visiting the world</text>
+<text x="78" y="244" font-size="12.5" fill="#666666">your avatar in the house</text>
+<text x="78" y="261" font-size="12.5" fill="#666666">walk with WASD and the mouse</text>
+<text x="78" y="278" font-size="12.5" fill="#666666">talk by typing or by voice</text>
+<text x="78" y="295" font-size="12.5" fill="#666666">see its needs and what it holds</text>
+<rect x="400" y="120" width="880" height="360" rx="18" fill="#f1f1f1" stroke="#dcdcdc" stroke-width="1.5"/>
+<text x="420" y="154" font-size="19" font-weight="700" fill="#191919">World PC</text>
+<text x="420" y="176" font-size="13.5" fill="#666666">RTX GPU, 32 GB · Godot 4 · realistic house and garden</text>
+<rect x="420" y="196" width="270" height="128" rx="12" fill="#ffffff" stroke="rgba(11,11,11,0.12)"/>
+<rect x="420" y="208" width="5" height="104" rx="2.5" fill="#666666"/>
+<text x="438" y="223" font-size="14.5" font-weight="650" fill="#191919">The realistic world</text>
+<text x="438" y="244" font-size="12.5" fill="#666666">house, garden, day and night</text>
+<text x="438" y="261" font-size="12.5" fill="#666666">physics, doors, food, a fire</text>
+<text x="438" y="278" font-size="12.5" fill="#666666">a mirror; marks it can feel</text>
+<rect x="705" y="196" width="270" height="128" rx="12" fill="#ffffff" stroke="rgba(11,11,11,0.12)"/>
+<rect x="705" y="208" width="5" height="104" rx="2.5" fill="#666666"/>
+<text x="723" y="223" font-size="14.5" font-weight="650" fill="#191919">Its body</text>
+<text x="723" y="244" font-size="12.5" fill="#666666">walks, looks, grabs, eats, sleeps</text>
+<text x="723" y="261" font-size="12.5" fill="#666666">needs: energy, rest, warmth,</text>
+<text x="723" y="278" font-size="12.5" fill="#666666">pain, health</text>
+<rect x="990" y="196" width="270" height="128" rx="12" fill="#ffffff" stroke="rgba(11,11,11,0.12)"/>
+<rect x="990" y="208" width="5" height="104" rx="2.5" fill="#666666"/>
+<text x="1008" y="223" font-size="14.5" font-weight="650" fill="#191919">The people</text>
+<text x="1008" y="244" font-size="12.5" fill="#666666">Mara, Teo and Ilse</text>
+<text x="1008" y="261" font-size="12.5" fill="#666666">daily routines, their own beliefs</text>
+<text x="1008" y="278" font-size="12.5" fill="#666666">they talk to it and to you</text>
+<rect x="420" y="338" width="400" height="120" rx="12" fill="#ffffff" stroke="rgba(11,11,11,0.12)"/>
+<rect x="420" y="350" width="5" height="96" rx="2.5" fill="#666666"/>
+<text x="438" y="365" font-size="14.5" font-weight="650" fill="#191919">Its eyes and ears</text>
+<text x="438" y="386" font-size="12.5" fill="#666666">a 224-pixel camera in its head, 5 times a second</text>
+<text x="438" y="403" font-size="12.5" fill="#666666">what it hears, by distance, through walls</text>
+<rect x="840" y="338" width="420" height="120" rx="12" fill="#ffffff" stroke="rgba(11,11,11,0.12)"/>
+<rect x="840" y="350" width="5" height="96" rx="2.5" fill="#00b894"/>
+<text x="858" y="365" font-size="14.5" font-weight="650" fill="#191919">Frozen senses (borrowed)</text>
+<text x="858" y="386" font-size="12.5" fill="#666666">DINOv2-B turns its view into features (~0.2 GB)</text>
+<text x="858" y="403" font-size="12.5" fill="#666666">Whisper's encoder does the same for sound (~1.3 GB)</text>
+<text x="858" y="420" font-size="12.5" fill="#666666">never trained; never on the Spark</text>
+<rect x="400" y="600" width="880" height="500" rx="18" fill="#f1f1f1" stroke="#dcdcdc" stroke-width="1.5"/>
+<text x="420" y="634" font-size="19" font-weight="700" fill="#191919">DGX Spark</text>
+<text x="420" y="656" font-size="13.5" fill="#666666">128 GB unified memory · ~4.0B trained parameters · ~69 GB in training (estimated)</text>
+<rect x="420" y="676" width="270" height="150" rx="12" fill="#ffffff" stroke="rgba(11,11,11,0.12)"/>
+<rect x="420" y="688" width="5" height="126" rx="2.5" fill="#6a4ce2"/>
+<text x="438" y="703" font-size="14.5" font-weight="650" fill="#191919">The self</text>
+<text x="438" y="724" font-size="12.5" fill="#666666">feelings: progress, surprise</text>
+<text x="438" y="741" font-size="12.5" fill="#666666">confidence in its own answers</text>
+<text x="438" y="758" font-size="12.5" fill="#666666">'something is off' (introspection)</text>
+<text x="438" y="775" font-size="12.5" fill="#666666">agency and its body schema</text>
+<rect x="705" y="676" width="270" height="150" rx="12" fill="#ffffff" stroke="rgba(11,11,11,0.12)"/>
+<rect x="705" y="688" width="5" height="126" rx="2.5" fill="#2370cd"/>
+<text x="723" y="703" font-size="14.5" font-weight="650" fill="#191919">Core</text>
+<text x="723" y="724" font-size="12.5" fill="#666666">workspace: 24 layers, 16 from</text>
+<text x="723" y="741" font-size="12.5" fill="#666666">Qwen3.5-2B, reading its regions</text>
+<text x="723" y="758" font-size="12.5" fill="#666666">memory, prediction, drives,</text>
+<text x="723" y="775" font-size="12.5" fill="#666666">curiosity, connections it forms</text>
+<rect x="990" y="676" width="270" height="150" rx="12" fill="#ffffff" stroke="rgba(11,11,11,0.12)"/>
+<rect x="990" y="688" width="5" height="126" rx="2.5" fill="#2370cd"/>
+<text x="1008" y="703" font-size="14.5" font-weight="650" fill="#191919">Language</text>
+<text x="1008" y="724" font-size="12.5" fill="#666666">reading and speech, inherited</text>
+<text x="1008" y="741" font-size="12.5" fill="#666666">from Qwen3.5-2B, then its own</text>
+<text x="1008" y="758" font-size="12.5" fill="#666666">think: inner speech before acting</text>
+<text x="1008" y="775" font-size="12.5" fill="#666666"></text>
+<rect x="420" y="840" width="270" height="120" rx="12" fill="#ffffff" stroke="rgba(11,11,11,0.12)"/>
+<rect x="420" y="852" width="5" height="96" rx="2.5" fill="#f47230"/>
+<text x="438" y="867" font-size="14.5" font-weight="650" fill="#191919">Motor cortex</text>
+<text x="438" y="888" font-size="12.5" fill="#666666">chooses each moment: walk,</text>
+<text x="438" y="905" font-size="12.5" fill="#666666">look, grab, eat, sleep, speak</text>
+<rect x="705" y="840" width="270" height="120" rx="12" fill="#ffffff" stroke="rgba(11,11,11,0.12)"/>
+<rect x="705" y="852" width="5" height="96" rx="2.5" fill="#2370cd"/>
+<text x="723" y="867" font-size="14.5" font-weight="650" fill="#191919">Sense layers it trains</text>
+<text x="723" y="888" font-size="12.5" fill="#666666">object slots over the features</text>
+<text x="723" y="905" font-size="12.5" fill="#666666">hearing above Whisper's frames</text>
+<rect x="990" y="840" width="270" height="120" rx="12" fill="#ffffff" stroke="rgba(11,11,11,0.12)"/>
+<rect x="990" y="852" width="5" height="96" rx="2.5" fill="#f47230"/>
+<text x="1008" y="867" font-size="14.5" font-weight="650" fill="#191919">Choosing</text>
+<text x="1008" y="888" font-size="12.5" fill="#666666">attend, ask, consult, think,</text>
+<text x="1008" y="905" font-size="12.5" fill="#666666">use a tool, read, replay, report</text>
+<rect x="420" y="974" width="555" height="108" rx="12" fill="#ffffff" stroke="rgba(11,11,11,0.12)"/>
+<rect x="420" y="986" width="5" height="84" rx="2.5" fill="#008a17"/>
+<text x="438" y="1001" font-size="14.5" font-weight="650" fill="#191919">Every night, 01:00–05:00</text>
+<text x="438" y="1022" font-size="12.5" fill="#666666">consolidate what it was told · practise checkable questions</text>
+<text x="438" y="1039" font-size="12.5" fill="#666666">form new connections · tune or grow its core · kept only if nothing was forgotten</text>
+<rect x="990" y="974" width="270" height="108" rx="12" fill="#ffffff" stroke="rgba(11,11,11,0.12)"/>
+<rect x="990" y="986" width="5" height="84" rx="2.5" fill="#6a4ce2"/>
+<text x="1008" y="1001" font-size="14.5" font-weight="650" fill="#191919">The guard</text>
+<text x="1008" y="1022" font-size="12.5" fill="#666666">changes to its own code are</text>
+<text x="1008" y="1039" font-size="12.5" fill="#666666">tested sealed off, reversible</text>
+<rect x="1360" y="600" width="280" height="250" rx="18" fill="#f1f1f1" stroke="#dcdcdc" stroke-width="1.5"/>
+<text x="1380" y="634" font-size="19" font-weight="700" fill="#191919">Teacher PC</text>
+<text x="1380" y="656" font-size="13.5" fill="#666666">GPU, 16 GB · optional</text>
+<rect x="1380" y="676" width="240" height="150" rx="12" fill="#ffffff" stroke="rgba(11,11,11,0.12)"/>
+<rect x="1380" y="688" width="5" height="126" rx="2.5" fill="#00b894"/>
+<text x="1398" y="703" font-size="14.5" font-weight="650" fill="#191919">Qwen3.5-9B, 4-bit (~6 GB)</text>
+<text x="1398" y="724" font-size="12.5" fill="#666666">teaches language: the likely</text>
+<text x="1398" y="741" font-size="12.5" fill="#666666">next words for what it reads</text>
+<text x="1398" y="758" font-size="12.5" fill="#666666">writes reasoning at night</text>
+<text x="1398" y="775" font-size="12.5" fill="#666666">for practice questions</text>
+<rect x="1360" y="120" width="280" height="250" rx="18" fill="#f1f1f1" stroke="#dcdcdc" stroke-width="1.5"/>
+<text x="1380" y="154" font-size="19" font-weight="700" fill="#191919">Phones and small PCs</text>
+<text x="1380" y="176" font-size="13.5" fill="#666666">llama.cpp or Ollama · optional</text>
+<rect x="1380" y="196" width="240" height="150" rx="12" fill="#ffffff" stroke="rgba(11,11,11,0.12)"/>
+<rect x="1380" y="208" width="5" height="126" rx="2.5" fill="#00b894"/>
+<text x="1398" y="223" font-size="14.5" font-weight="650" fill="#191919">Small language models</text>
+<text x="1398" y="244" font-size="12.5" fill="#666666">the people's minds, so they</text>
+<text x="1398" y="261" font-size="12.5" fill="#666666">can hold a real conversation</text>
+<text x="1398" y="278" font-size="12.5" fill="#666666">advisors it can consult</text>
+<text x="1398" y="295" font-size="12.5" fill="#666666">(it learns which help)</text>
+<path d="M320,290 L400,290" fill="none" stroke="#666666" stroke-width="1.8" marker-start="url(#head)" marker-end="url(#head)"/>
+<text x="360" y="272" font-size="12.5" font-weight="600" fill="#666666" text-anchor="middle">you walk</text>
+<text x="360" y="316" font-size="12.5" font-weight="600" fill="#666666" text-anchor="middle">and talk</text>
+<path d="M1360,270 L1280,270" fill="none" stroke="#666666" stroke-width="1.8" marker-end="url(#head)"/>
+<text x="1320" y="252" font-size="12.5" font-weight="600" fill="#666666" text-anchor="middle">people's</text>
+<text x="1320" y="296" font-size="12.5" font-weight="600" fill="#666666" text-anchor="middle">words</text>
+<path d="M520,480 L520,600" fill="none" stroke="#666666" stroke-width="1.8" marker-end="url(#head)"/>
+<text x="532" y="530" font-size="12.5" font-weight="600" fill="#666666" text-anchor="start">what it senses, 5 times a second</text>
+<text x="532" y="547" font-size="12.5" font-weight="400" fill="#666666" text-anchor="start">seen things, voices, sounds, its body</text>
+<path d="M800,600 L800,480" fill="none" stroke="#666666" stroke-width="1.8" marker-end="url(#head)"/>
+<text x="812" y="570" font-size="12.5" font-weight="600" fill="#666666" text-anchor="start">what it does</text>
+<text x="812" y="587" font-size="12.5" font-weight="400" fill="#666666" text-anchor="start">walk, grab, eat, speak</text>
+<path d="M1100,480 L1100,600" fill="none" stroke="#666666" stroke-width="1.8" marker-end="url(#head)"/>
+<text x="1112" y="530" font-size="12.5" font-weight="600" fill="#666666" text-anchor="start">its view and sounds</text>
+<text x="1112" y="547" font-size="12.5" font-weight="400" fill="#666666" text-anchor="start">as features</text>
+<path d="M1360,760 L1280,760" fill="none" stroke="#666666" stroke-width="1.8" marker-end="url(#head)"/>
+<text x="1320" y="742" font-size="12.5" font-weight="600" fill="#666666" text-anchor="middle">teaches</text>
+<text x="1320" y="786" font-size="12.5" font-weight="600" fill="#666666" text-anchor="middle">language</text>
+<path d="M1500,370 L1500,556 L1240,556 L1240,600" fill="none" stroke="#666666" stroke-width="1.8" marker-start="url(#head)" marker-end="url(#head)"/>
+<text x="1488" y="540" font-size="12.5" font-weight="600" fill="#666666" text-anchor="end">advice when it chooses to consult</text>
+<rect x="40" y="1116" width="14" height="14" rx="3" fill="#2370cd"/>
+<text x="62" y="1128" font-size="13" fill="#666666">trained on the Spark</text>
+<rect x="242.0" y="1116" width="14" height="14" rx="3" fill="#6a4ce2"/>
+<text x="264.0" y="1128" font-size="13" fill="#666666">the self</text>
+<rect x="357.6" y="1116" width="14" height="14" rx="3" fill="#f47230"/>
+<text x="379.6" y="1128" font-size="13" fill="#666666">choosing and acting</text>
+<rect x="552.4000000000001" y="1116" width="14" height="14" rx="3" fill="#008a17"/>
+<text x="574.4000000000001" y="1128" font-size="13" fill="#666666">night</text>
+<rect x="646.4000000000001" y="1116" width="14" height="14" rx="3" fill="#00b894"/>
+<text x="668.4000000000001" y="1128" font-size="13" fill="#666666">borrowed or frozen models</text>
+<rect x="884.4000000000001" y="1116" width="14" height="14" rx="3" fill="#666666"/>
+<text x="906.4000000000001" y="1128" font-size="13" fill="#666666">the world and you</text>
+<text x="1640" y="1128" font-size="12.5" fill="#666666" text-anchor="end">Links between your machines: wired 1 GbE recommended; phones on Wi-Fi.</text>
+</svg>
