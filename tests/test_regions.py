@@ -226,8 +226,10 @@ def test_padding_does_not_vote_in_the_utterance_summary(small):
 def test_every_action_is_epistemic(small):
     # "speak" became "report": the being writes, it has no larynx. "consult" and
     # "use_tool" are the actions that make a borrowed model an instrument the policy
-    # picks up rather than the thing the policy lives inside.
-    assert ACTIONS == ("attend", "ask", "consult", "use_tool", "read", "replay", "report")
+    # picks up rather than the thing the policy lives inside. "think" is its own inner
+    # speech, appended last (brain/agency/thinking.py).
+    assert ACTIONS == ("attend", "ask", "consult", "use_tool", "read", "replay", "report",
+                       "think")
     assert "consult" in ACTIONS and "use_tool" in ACTIONS
     ganglia = BasalGanglia(small)
     policy = ganglia.policy(torch.randn(2, small.memory_dim))

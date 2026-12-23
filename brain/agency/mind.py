@@ -7,7 +7,7 @@ here, exactly:
 
 * **Knowledge enters a turn only through a choice of the self's policy.** Each turn the
   being perceives what was said, reads its own measured state, and its basal ganglia
-  choose among seven epistemic actions; actions that cannot run right now are masked
+  choose among eight epistemic actions; actions that cannot run right now are masked
   rather than imagined. Two of them pick up an instrument: ``consult`` asks a borrowed
   model a question, and ``use_tool`` has the voice propose a tool call (or a new tool)
   that the toolbox then checks and runs. Those are the only two places a borrowed model
@@ -79,7 +79,7 @@ from typing import Callable, Dict, List, Optional, Sequence
 
 import torch
 
-from ..regions.basal_ganglia import ACTIONS, INSTRUMENTS, policy_loss
+from ..regions.basal_ganglia import ACTIONS, LIVE_ONLY, policy_loss
 from ..selfhood.interoception import CHANNELS
 from .tools import ToolBox, ToolResult
 
@@ -421,6 +421,7 @@ class Mind:
         # Rows not yet appended to the logs ``write_logs`` keeps.
         self._unwritten: Dict[str, List[Dict[str, object]]] = {
             "decisions": [], "competence": [], "instruments": [],
+            "thoughts": [],         # >>> think: its inner speech (brain/agency/thinking.py) <<<
         }
         self._calls_accounted = self.instruments.calls
 
@@ -577,6 +578,7 @@ class Mind:
             "read": False,                    # needs a Library, which the session lacks
             "replay": len(self.session.episodic) > 0,
             "report": True,
+            "think": _thinking().can_think(self),     # >>> think: its own speech <<<
         }
         return [able[a] for a in ACTIONS]
 
@@ -634,6 +636,7 @@ class Mind:
         self.embody()
         calls_at_start = self.instruments.calls
         now = time.time()
+        self.thought = None         # >>> think: no thought yet this turn <<<
         self._heard = heard
         if heard.strip():
             self.session.state.remember_turn(speaker, heard, now, self.session.state.age_years)
@@ -660,8 +663,9 @@ class Mind:
             if choice["action"] == "ask":
                 question_for_you = detail
             # Re-perceive what the action produced, so the change in confidence is
-            # caused by the action rather than measured on a stale state.
-            if detail:
+            # caused by the action rather than measured on a stale state. A thought was
+            # already re-perceived as its own (thinking.think), and is not scored as heard.
+            if detail and choice["action"] != "think":
                 self._perceive(detail)
             after = self.confidence()
 
@@ -675,7 +679,8 @@ class Mind:
                 self.advisors.credit(asked, self._advice_domain(), after - before)
             self._log(choice, before, after, detail, reward, instrument=asked)
             trace.append({"action": choice["action"], "p": round(choice["probability"], 3),
-                          "confidence": [round(before, 3), round(after, 3)]})
+                          "confidence": [round(before, 3), round(after, 3)],
+                          **({"thought": detail[:400]} if choice["action"] == "think" else {})})
             if choice["action"] == "ask":
                 break                                   # a question waits for you
 
@@ -709,6 +714,11 @@ class Mind:
         previous = self.instruments.acting
         self.instruments.acting = action
         try:
+            if action == "think":
+                # >>> think: its own inner speech, not an instrument (brain/agency/thinking.py)
+                topic = heard.strip() or (self.goal.domain if self.pursuing else "what I am looking at")
+                return _thinking().think_now(self, topic, where="conversation")
+                # <<< think
             if action == "change":
                 return self._change_own_code(heard)
             if action == "consult":
@@ -974,6 +984,11 @@ class Mind:
         Honours the session's ``reply_max_bytes`` and ``sample_replies`` settings, the
         same ones ``InteractionSession.respond`` uses.
         """
+        # >>> think: having thought this turn, its words continue from its own thought
+        thought = _thinking().current(self)
+        if thought is not None:
+            return _thinking().reply_after(self, thought)
+        # <<< think
         outputs = self.session.last_outputs
         settings = getattr(self.session, "settings", None) or {}
         ids = self.brain.speak(
@@ -1155,9 +1170,9 @@ class Mind:
         """
         self._account_for_calls_outside_turns()
         paths: Dict[str, Path] = {}
-        for kind in ("decisions", "competence", "instruments"):
+        for kind in ("decisions", "competence", "instruments", "thoughts"):   # think
             path = Path(f"{prefix}.{kind}.jsonl")
-            rows = self._unwritten[kind]
+            rows = self._unwritten.setdefault(kind, [])
             if rows:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 with path.open("a", encoding="utf-8") as handle:
@@ -1210,7 +1225,16 @@ class Mind:
             return {"restored": "nothing"}
         payload = torch.load(path, map_location="cpu", weights_only=False)
         if payload.get("actions") != list(ACTIONS):
-            return {"restored": "nothing", "reason": "the action set has changed"}
+            # >>> think: a policy over an earlier action set is carried forward by name
+            # (brain/checkpoint.py); its optimizer moments are for the old shapes.
+            from ..checkpoint import migrate_policy
+
+            policy = migrate_policy(payload.get("policy") or {}, payload.get("actions"))
+            if policy is None:
+                return {"restored": "nothing", "reason": "the action set has changed"}
+            payload = {**{k: v for k, v in payload.items() if k != "optimizer"},
+                       "policy": policy, "actions": list(ACTIONS)}
+            # <<< think
 
         ganglia = self.brain.basal_ganglia
         current = ganglia.state_dict()
@@ -1231,7 +1255,7 @@ class Mind:
                 pass
             restored = "whole policy"
         else:
-            rows = [ACTIONS.index(a) for a in INSTRUMENTS]
+            rows = [ACTIONS.index(a) for a in LIVE_ONLY]       # think: training never moves it
             with torch.no_grad():
                 for name in ("action_head.2.weight", "action_head.2.bias"):
                     target = dict(ganglia.named_parameters())[name]
@@ -1254,6 +1278,13 @@ class Mind:
             table.setdefault(decision.action, []).append(decision.reward)
         return {a: {"times": len(r), "mean_reward": sum(r) / len(r)}
                 for a, r in table.items()}
+
+
+def _thinking():
+    """``brain/agency/thinking.py`` — imported when first needed (it imports practice)."""
+    from . import thinking
+
+    return thinking
 
 
 #: How much a change in the body matters to its autobiography.

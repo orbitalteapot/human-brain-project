@@ -223,7 +223,19 @@ def always_kept(tokenizer) -> Dict[str, List[int]]:
         if value is not None:
             special.add(int(value))
     special.update(int(i) for i in getattr(vocab.backend, "all_special_ids", []) or [])
+    # >>> think: a thinking model's markers are not "special" (Qwen3.5 lists <think> as an
+    # ordinary added token), yet a corpus never contains them; cut, its own thinking
+    # format (brain/agency/thinking.py) would be re-spelled out of existence.
+    for marker in THINKING_MARKERS:
+        found = vocab.id(marker)
+        if found is not None:
+            special.add(found)
+    # <<< think
     return {"bytes": sorted(set(base)), "special": sorted(special - set(base))}
+
+
+#: Tokens a thinking model thinks between, kept in every cut that has them.
+THINKING_MARKERS = ("<think>", "</think>", "<|im_start|>", "<|im_end|>")
 
 
 def fingerprint(tokenizer, ids: Sequence[int]) -> str:

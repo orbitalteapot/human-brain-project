@@ -97,6 +97,12 @@ def load_config(
                 f"life; --set tokenizer={cfg.tokenizer!r} would discard everything its "
                 f"language path has learned. Start a new run for a new vocabulary."
             )
+        if cfg.language_init != stored.language_init:
+            # >>> donor: inheriting is how a life begins, not something done to one.
+            raise SystemExit(
+                f"This brain's language was {'inherited from ' + stored.language_init if stored.language_init else 'grown'}; "
+                f"--language-init applies to a new run only (its layers are what it learned).")
+            # <<< donor
         if teacher and teacher.lower() not in {"auto"} and "teacher" not in keys:
             from .teachers import choose_teacher
 
@@ -133,6 +139,19 @@ def load_config(
                 print(f"  vocabulary for life: {cfg.tokenizer}"
                       + ("" if trimmed else "  (run scripts/build_vocabulary.py first to "
                          "cut it to your corpus)"))
+    # >>> donor: inherited language — the core's width follows the donor (a new run only;
+    # a resumed brain keeps the shape its sidecar recorded).
+    from .regions import donor
+
+    if donor.enabled(cfg):
+        try:
+            cfg = donor.resolve(cfg)
+        except donor.DonorError as error:
+            raise SystemExit(f"--language-init {cfg.language_init}: {error}")
+        if cfg.tokenizer == "byte":
+            raise SystemExit("A brain that inherits language speaks its teacher's vocabulary: "
+                             "name a teacher (--teacher, or a preset) or --set tokenizer=hf:<model>.")
+    # <<< donor
     if preset and cfg.modalities != Config().modalities:
         # The preset's note is for a brain with every sense; say what this one costs.
         from . import modalities
@@ -171,6 +190,11 @@ def common_arguments(parser: argparse.ArgumentParser, checkpoint: str) -> argpar
     from . import modalities
 
     modalities.add_argument(parser)
+    # >>> donor: --language-init donor:<model> (as --set language_init=...)
+    from .regions import donor
+
+    donor.add_argument(parser)
+    # <<< donor
     # Borrowed senses (senses=pretrained): where their frozen encoders run.
     from .regionparallel.launch import add_feature_arguments
 

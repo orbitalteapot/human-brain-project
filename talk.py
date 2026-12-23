@@ -318,6 +318,9 @@ def main() -> None:
                     f"{t['action']}({t['p']:.2f})" for t in result["deliberation"]
                 )
                 print(f"  [{steps}]  confidence {result['confidence']:.2f}")
+                for step in result["deliberation"]:          # its inner speech, if it thought
+                    if step.get("thought") is not None:
+                        print(f"  [thought] {step['thought'] or '(nothing came)'}")
             for event in mind.body.events_since(felt):      # what changed in its body
                 felt = event.seq
                 if show_trace:

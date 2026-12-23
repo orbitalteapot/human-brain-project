@@ -683,9 +683,19 @@ def option_scores(session, prompt: str, options: Sequence[str], blind: bool = Fa
 
 
 @torch.no_grad()
-def answer(session, item: Item) -> Dict[str, object]:
-    """Its answer by likelihood, and its metacognition's confidence in that answer."""
-    scores = option_scores(session, item.prompt(), item.options)
+def answer(session, item: Item, thought: str = "") -> Dict[str, object]:
+    """Its answer by likelihood, and its metacognition's confidence in that answer.
+
+    ``thought``: what it thought about this item (the action ``think``), which the
+    options are then scored after — the question, its thought, the answer."""
+    prompt = item.prompt()
+    if thought.strip():
+        # >>> think: brain/agency/thinking.py
+        from .thinking import format_for
+
+        prompt = format_for(session).scored("\n".join(item.lines()), thought)
+        # <<< think
+    scores = option_scores(session, prompt, item.options)
     choice = int(scores.argmax())
     memory = session.last_outputs["memory"]
     evidence = prediction_evidence(scores[None])
@@ -775,9 +785,11 @@ def practice_actions(mind):
     def feasible() -> List[bool]:
         from ..regions.basal_ganglia import ACTIONS
 
+        from .thinking import can_think     # >>> think <<<
+
         able = {"attend": True, "ask": True, "consult": bool(mind.consultable()),
                 "use_tool": False, "read": False, "replay": len(session.episodic) > 0,
-                "report": True}
+                "report": True, "think": can_think(mind)}
         return [able[a] for a in ACTIONS]
 
     mind._feasible = feasible
@@ -815,10 +827,15 @@ class Outcome:
     self_text: str = ""                  # the self-prediction with what happened
     memory: Optional[torch.Tensor] = None
     evidence: Optional[torch.Tensor] = None
+    # >>> think: what it thought before answering (if it chose to), and the prompt it
+    # answered, for distilled reasoning at night (brain/agency/thinking.py)
+    thought: str = ""
+    prompt: str = ""
+    # <<< think
 
     def row(self) -> Dict[str, object]:
         row = {f.name: getattr(self, f.name) for f in fields(self)
-               if f.name not in ("memory", "evidence", "text", "self_text")}
+               if f.name not in ("memory", "evidence", "text", "self_text", "prompt")}
         row["actions"] = list(self.actions)
         row["time"] = time.time()
         return row
@@ -835,6 +852,12 @@ def _act(mind, item: Item, action: str) -> Tuple[str, str]:
     if action == "replay":
         recalled = session.recall(item.question, top_k=3)
         return " ".join(r.get("text", "") for r in recalled if r.get("text")), ""
+    if action == "think":
+        # >>> think: its own inner speech about the whole item, re-perceived as it goes
+        from .thinking import think_now
+
+        return think_now(mind, "\n".join(item.lines()), where="practice"), ""
+        # <<< think
     if action == "consult":
         observation = session.self_observation
         temperature = (float(observation["temperature"].detach().float().mean().clamp(0.25, 4.0))
@@ -866,6 +889,8 @@ def practise_one(mind, item: Item, *, correctness=None, where: str = "live",
 
     chosen: List[str] = []
     taken = []
+    thought = ""
+    mind.thought = None                                  # think: none yet for this item
     for step in range(max(int(mind.max_deliberation), 1)):
         mind._step = step
         choice = mind.decide()
@@ -875,11 +900,13 @@ def practise_one(mind, item: Item, *, correctness=None, where: str = "live",
             mind._log_report(choice, before)
             break
         detail, who = _act(mind, item, choice["action"])
-        if detail:
+        if detail and choice["action"] != "think":       # a thought perceived itself
             session.perceive(detail)
+        if choice["action"] == "think":
+            thought = detail                             # think: the latest thought
         taken.append((step, choice, before, mind.confidence(), detail, who))
 
-    result = answer(session, item)
+    result = answer(session, item, thought=thought)
     correct = result["correct"]
     outcome_bonus = config.reward_weight * (correct - item.chance)
     for step, choice, before, after, detail, who in taken:
@@ -914,6 +941,7 @@ def practise_one(mind, item: Item, *, correctness=None, where: str = "live",
         belief=str(item.meta.get("belief", "")), text=item.text(),
         self_text=item.self_prompt("will_be_right") + ("yes" if correct else "no") + "\n",
         memory=result["memory"], evidence=result["evidence"],
+        thought=thought, prompt=item.prompt(),
     )
 
 
@@ -1271,6 +1299,17 @@ def practice_night(trainer, journal, corpus, episodic=None, self_model=None, *,
         texts = [o.text for o in outcomes]
         if not config.is_held_out("self_prediction", "will_be_right"):
             texts += [o.self_text for o in outcomes]
+        # >>> think: distilled reasoning — the teacher's reasoning for practised items
+        # (correcting its own thought where it had one), in its thinking format, trained
+        # with the rest; nothing when no teacher is reachable (brain/agency/thinking.py)
+        from .thinking import reasoning_texts
+
+        traces = reasoning_texts(
+            trainer, outcomes, log=say,
+            deadline=started + (config.session_share + 0.15) * (deadline - started))
+        texts += traces
+        report["reasoning_traces"] = len(traces)
+        # <<< think
         rng.shuffle(texts)
         left = (deadline - time.monotonic()) / 60.0
         with tempfile.TemporaryDirectory(prefix="practice-") as directory:

@@ -59,7 +59,7 @@ flowchart LR
 
 **The self is master; models are instruments.** An ordinary agent puts a large model at
 the centre of a loop and hands it tools. Here the policy is the centre, and consulting a
-model is one of seven things it can choose. Knowledge enters a turn only through a
+model is one of eight things it can choose. Knowledge enters a turn only through a
 `consult` or `use_tool` the policy chose, and every instrument call is logged with the
 action that caused it, so this is checked from records rather than asserted
 (`selfcheck.py`, "who decides"). When a voice model words a reply, it is handed what
@@ -84,6 +84,13 @@ well or badly. After it: +0.74 when it improved faster than expected, −0.84 on
 plateau after expecting progress. Whether anything is *felt* is not something this, or
 anything, can establish. What is established is that these states mean something
 specific, change what it does, and are measured.
+
+**It can inherit language, and it can think.** A new run with `--preset spark-donor`
+(or `--language-init donor:Qwen/Qwen3.5-2B`) begins its reading, speech and workspace as
+a pretrained reasoning model's layers, while the self, memory, choosing, drives and
+feelings stay grown. `think` is one of its actions: its own speech writes an inner
+monologue that it reads back before it answers, and the policy learns from outcomes
+when thinking pays ([docs/language.md](docs/language.md)).
 
 **It sleeps.** What it is told in conversation goes to episodic memory, marked as told
 rather than seen, and to a journal. `/sleep` (or `sleep.py`) trains on that journal

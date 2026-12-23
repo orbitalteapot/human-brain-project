@@ -147,6 +147,12 @@
       <div class="chips" id="trace"></div>
     </section>
 
+    <section class="card c4" aria-labelledby="h-thinking">
+      <h2 id="h-thinking">Thinking</h2>
+      <p class="sub">Its inner speech, when it chose to think: written by its own speech, never said aloud, then read back into its workspace before it answered.</p>
+      <div id="thinking"></div>
+    </section>
+
     <section class="card c4" aria-labelledby="h-advisors">
       <h2 id="h-advisors">Advisors</h2>
       <p class="sub">What asking each consultant or aux brain has done to its confidence, on average, per domain.</p>
@@ -204,7 +210,7 @@
 const NS = "http://www.w3.org/2000/svg";
 const $ = (id) => document.getElementById(id);
 const css = (name) => getComputedStyle(document.querySelector(".viz-root")).getPropertyValue(name).trim();
-const ACTIONS = ["attend", "ask", "consult", "use_tool", "read", "replay", "report"];
+const ACTIONS = ["attend", "ask", "consult", "use_tool", "read", "replay", "report", "think"];
 let last = null;
 
 // ---------------------------------------------------------------- helpers
@@ -467,6 +473,17 @@ function drawAdvisors(choosing) {
   }
 }
 
+// ---------------------------------------------------------------- thinking
+function drawThinking(choosing) {
+  const box = $("thinking"); clear(box);
+  const t = choosing && choosing.thinking;
+  const now = t && t.current;
+  if (!now) { box.appendChild(html("div", "It has not chosen to think yet.", "empty")); return; }
+  box.appendChild(html("div", now.text || "(nothing came)", "")).style.whiteSpace = "pre-wrap";
+  box.appendChild(html("div", `about: ${now.question.slice(0, 160)}`, "sub"));
+  box.appendChild(html("div", `${now.tokens} of ${t.budget} tokens · ${now.stopped} · ${now.where} · moved its workspace ${fmt(now.change, 3)} · ${t.thought_count} thoughts`, "sub"));
+}
+
 // ---------------------------------------------------------------- goal, channels
 function drawGoal(choosing, self) {
   const box = $("goal"); clear(box);
@@ -672,7 +689,7 @@ function draw(snap) {
   $("absent").hidden = true; $("main").hidden = false;
   const m = snap.memory;
   $("meta").textContent = m ? `age ${fmt(m.age_years, 2)} years · ${m.episodes} episodes remembered` : "";
-  drawBrain(snap); drawSelf(snap.self); drawChoosing(snap.choosing); drawAdvisors(snap.choosing);
+  drawBrain(snap); drawSelf(snap.self); drawChoosing(snap.choosing); drawThinking(snap.choosing); drawAdvisors(snap.choosing);
   drawGoal(snap.choosing, snap.self); drawDialogue(m); drawMemory(m); drawBody(snap.body, snap.choosing); drawTools(snap.tools);
   if (!$("table-view").hidden) drawTables(snap);
 }

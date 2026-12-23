@@ -53,6 +53,12 @@ EDGES: List[List[str]] = [
     ["prefrontal_cortex", "language_production"],
 ]
 
+def _thinking_snapshot(mind):
+    from ..agency.thinking import snapshot
+
+    return snapshot(mind)
+
+
 CHANNELS = ("surprise", "learning_progress", "progress_error", "familiarity", "control",
             "curiosity_drive", "boredom_drive", "sleep_pressure", "parts_available",
             "compute_available", "disturbance")
@@ -180,6 +186,9 @@ class MindView:
             "consultable": (list(mind.consultable()) if hasattr(mind, "consultable")
                             else sorted(mind.instruments.consultants)),
             "voice": mind.instruments.voice is not None,
+            # >>> think: what it is thinking (its inner speech; brain/agency/thinking.py)
+            "thinking": _thinking_snapshot(mind),
+            # <<< think
         }
 
     def _tools(self) -> Optional[Dict[str, object]]:

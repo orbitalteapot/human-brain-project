@@ -97,7 +97,12 @@ class Brain(nn.Module):
         self.language_cortex = LanguageCortex(cfg)
 
         # The only expressive cortex there is: text. Nothing here drives a muscle.
-        self.language_production = LanguageProductionCortex(cfg)
+        # >>> donor: speech is the donor's decoder when language is inherited
+        # (cfg.language_init, brain/regions/donor.py); otherwise it is grown.
+        from .regions import donor
+
+        self.language_production = donor.speech(cfg) or LanguageProductionCortex(cfg)
+        # <<< donor
         if getattr(cfg, "tokenizer", "byte") != "byte":
             # One lexicon for reading and writing. With a teacher's vocabulary each
             # matrix is vocab x model_dim — 0.43B parameters at full size for a 152k
