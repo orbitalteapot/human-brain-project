@@ -116,7 +116,11 @@ def main() -> None:
                     print(f"  · {episode['text'][:70]!r} (age {episode['age_years']:.2f}y)")
                 continue
 
-            result = mind.turn(message)
+            try:
+                result = mind.turn(message)
+            except Exception as error:              # report it; keep the conversation
+                print(f"  [that turn failed: {type(error).__name__}: {error}]\n")
+                continue
             if args.trace and result["deliberation"]:
                 steps = " → ".join(
                     f"{t['action']}({t['p']:.2f})" for t in result["deliberation"]

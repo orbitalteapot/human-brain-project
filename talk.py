@@ -155,7 +155,11 @@ def main() -> None:
                     print(f"Unknown command /{command}. /help lists them.")
                 continue
 
-            result = mind.turn(message)
+            try:
+                result = mind.turn(message)
+            except Exception as error:              # report it; keep the conversation
+                print(f"  [that turn failed: {type(error).__name__}: {error}]\n")
+                continue
             if show_trace and result["deliberation"]:
                 steps = " → ".join(
                     f"{t['action']}({t['p']:.2f})" for t in result["deliberation"]

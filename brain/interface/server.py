@@ -155,7 +155,12 @@ def create_app(
                 "reply": result["reply"],
                 "affect": result["affect"],
             }
-        result = mind.turn(text)
+        try:
+            result = mind.turn(text)
+        except Exception as error:                  # a turn failing must not end the talk
+            return {"type": "reply", "heard": text,
+                    "reply": f"[that turn failed: {type(error).__name__}: {error}]",
+                    "affect": [0.0, 0.0, 0.0], "error": f"{type(error).__name__}: {error}"}
         state = mind.state()
         payload = {
             "type": "reply",
