@@ -4,6 +4,11 @@ Training scores the cerebellum's prediction made at t against the workspace at t
 Conversation and Brain.think scored the prediction of the NEXT moment against the
 CURRENT one — the future graded against the present — so the surprise the self felt
 live was not the quantity it was trained on.
+
+And against the workspace training predicts: the moment as perceived alone, through the
+target modules (``LifespanTrainer._target_workspace``) — not the online workspace with
+memory, narrative and self in it, which the cerebellum never learned to predict
+(``brain/interface/continuity.py``; measured 4-6x training's error on the same film).
 """
 
 from __future__ import annotations
@@ -15,7 +20,7 @@ import torch
 from brain.brain import Brain
 from brain.config import Config
 from brain.interface import InteractionSession
-import brain.selfhood.system as system
+from brain.interface.continuity import Continuity, perceived_target
 
 CFG = dataclasses.replace(
     Config(), model_dim=64, transformer_heads=4, memory_dim=96, transformer_layers=1,
@@ -31,23 +36,40 @@ def test_live_surprise_scores_the_previous_prediction(monkeypatch):
     brain = Brain(CFG).eval()
     session = InteractionSession(brain, CFG, torch.device("cpu"), ear_backend="learned")
     felt = []
-    original = system.SelfSystem.observe
+    original = Continuity.felt_surprise
 
-    def spy(self, memory, *, surprise, **kwargs):
-        felt.append(float(surprise.float().mean()))
-        return original(self, memory, surprise=surprise, **kwargs)
+    def spy(self, state, surprise):
+        # The moment's own surprise; what the self-loop perceives of it is the last
+        # chunk's mean, as in training (tests/test_continuity.py).
+        felt.append(float(surprise))
+        return original(self, state, surprise)
 
-    monkeypatch.setattr(system.SelfSystem, "observe", spy)
+    monkeypatch.setattr(Continuity, "felt_surprise", spy)
+    seen = []
+    original_encode = brain.encode
+
+    def recorded(**kwargs):
+        seen.append(kwargs)
+        return original_encode(**kwargs)
+
+    monkeypatch.setattr(brain, "encode", recorded)
     with torch.no_grad():
         session.perceive("hello")
         predicted = session._predicted_next.clone()
         out = session.perceive("a red cup")
-    expected = float(brain.cerebellum.surprise(predicted, out["workspace"]).mean())
+        moment = seen[-1]
+        target = perceived_target(
+            brain, CFG, video=moment["video"], audio=moment["audio"], text=moment["text"],
+            sensors=moment["sensors"], telemetry=moment["telemetry"], drives=moment["drives"],
+            age_fraction=moment["age_fraction"], language_gate=moment["language_gate"])
+    expected = float(brain.cerebellum.surprise(predicted, target).mean())
     assert felt[0] == 0.0                              # nothing was predicted yet
     assert abs(felt[1] - expected) < 1e-6
     wrong = float(brain.cerebellum.surprise(
         brain.cerebellum.predict_next_passive(out["memory"]), out["workspace"]).mean())
     assert abs(felt[1] - wrong) > 1e-6                 # not the old, misaligned score
+    online = float(brain.cerebellum.surprise(predicted, out["workspace"]).mean())
+    assert abs(felt[1] - online) > 1e-6                # nor graded against the online workspace
 
 
 def test_think_scores_the_prediction_it_is_given():

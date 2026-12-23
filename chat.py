@@ -34,6 +34,7 @@ from brain.checkpoint import load_compatible
 from brain.cli import load_config, resolve_device
 from brain.runlock import choose_device, explain
 from brain.interface import InteractionSession
+from brain.interface.continuity import Life
 from brain.memory import EpisodicStore, MindState
 
 
@@ -79,9 +80,11 @@ def main() -> None:
     device = resolve_device(choice)
 
     model = Brain(cfg).to(device=device, dtype=cfg.torch_dtype)
+    life = None                        # what conversation carries from training (continuity)
     if args.checkpoint.exists():
         payload = torch.load(args.checkpoint, map_location=device, weights_only=False)
         loaded, _, _ = load_compatible(model, payload.get("model", payload))
+        life = Life.from_checkpoint(payload, cfg, device, model=model)  # continuity
         print(f"Loaded {loaded} tensors from {args.checkpoint} (step {payload.get('steps', '?')}).")
     else:
         print("No checkpoint found — the being is untrained and will babble.")
@@ -97,7 +100,7 @@ def main() -> None:
 
     session = InteractionSession(
         model, cfg, device, state=state, episodic=episodic,
-        ear_backend="learned", state_path=args.state,
+        ear_backend="learned", state_path=args.state, life=life,
     )
     session.configure(sample_replies=args.sample, reply_max_bytes=args.max_len)
     from brain.remote import embody, with_aux

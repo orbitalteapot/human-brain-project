@@ -59,6 +59,7 @@ from brain.eval.perturbation import KINDS  # noqa: E402
 from brain.selfhood.interoception import CHANNELS  # noqa: E402
 from brain.selfhood.metacognition import confidence_auroc  # noqa: E402
 from brain.interface import InteractionSession  # noqa: E402
+from brain.interface.continuity import Life  # noqa: E402
 from brain.training import LifespanTrainer  # noqa: E402
 
 #: Short contexts whose last utterance is the moment an injection is planted in.
@@ -133,8 +134,11 @@ def train(cfg: Config, film: Path, books: Path, steps: int, seed: int, every_tex
 
 def session_for(trainer: LifespanTrainer, cfg: Config, film: Path, senses: bool) -> InteractionSession:
     """The trained brain, live, with the episodic memory it formed while training."""
+    # What the conversation carries from the life it was trained in: the narrative, the
+    # monitor, drives, age and the world model's target (brain/interface/continuity.py).
     session = InteractionSession(trainer.model.eval(), cfg, torch.device("cpu"),
-                                 episodic=trainer.episodic, ear_backend="learned")
+                                 episodic=trainer.episodic, ear_backend="learned",
+                                 life=Life.from_trainer(trainer))
     if senses:
         window = next(iter(decode_media_windows(film, cfg)))
         for frame in window["video"]:

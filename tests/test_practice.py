@@ -352,7 +352,9 @@ def test_the_phase_reports_for_the_night(night):
     trainer, journal, corpus = night
     phase = P.practice_phase(trainer, journal, corpus, config=P.PracticeConfig(items=6),
                              eval_windows=8, seed=0, max_steps=4)
-    result = phase(0.1)
+    # Minutes enough for six answers on a loaded machine: a conversational moment also
+    # perceives itself as the world model's target (brain/interface/continuity.py).
+    result = phase(0.2)
     assert set(result) >= {"summary", "kept", "report"}
     assert result["summary"].startswith("practised 6 items")
     assert all(isinstance(v, (int, float, str, bool)) for v in result["report"].values())
@@ -430,7 +432,7 @@ def test_a_brain_made_with_text_alone_practises_sleeps_on_it_and_is_measured(tin
     (corpus / "book_b.txt").write_text("all happy families are alike. " * 400)
     journal = corpus / "learned" / "journal.txt"
     journal.write_text("".join(f"{q}\n{a}\n\n" for q, a in rich().journal))
-    report = P.practice_night(trainer, journal, corpus, minutes=0.1, eval_windows=8, seed=0,
+    report = P.practice_night(trainer, journal, corpus, minutes=0.2, eval_windows=8, seed=0,
                               max_steps=4, config=P.PracticeConfig(items=8))
     assert report["items"] == 8 and report["slept"] and report["steps"] == 4
     assert len(trainer.correctness) == 8

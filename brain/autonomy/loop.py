@@ -54,11 +54,21 @@ class AutonomyLoop:
         segmenter: Optional[EventSegmenter] = None,
         consolidator=None,
         sleep_after: int = 2_000,
+        continuity=None,
     ):
         self.model = model
         self.cfg = cfg
         self.device = device
         self.state = state or MindState()
+        # >>> continuity: its moments are assembled as training's are, and carry the
+        # same stream as the conversation sharing its state (``session.continuity``).
+        if continuity is None:
+            from ..interface.continuity import Continuity
+
+            continuity = Continuity(cfg)
+            continuity.begin(self.state, model)
+        self.continuity = continuity
+        # <<< continuity
         self.curiosity = curiosity or Curiosity()
         self.library = library
         self.segmenter = segmenter or EventSegmenter(
@@ -135,27 +145,28 @@ class AutonomyLoop:
         batch = text.shape[0]
         dtype = self.cfg.torch_dtype
         sensors = torch.zeros(batch, self.cfg.sensor_dim, device=self.device, dtype=dtype)
-        telemetry = torch.zeros(batch, self.cfg.telemetry_dim, device=self.device, dtype=dtype)
-        drives = (
-            self.state.drives
-            if self.state.drives is not None
-            else torch.zeros(batch, self.cfg.drive_dim, device=self.device, dtype=dtype)
-        )
-        age = torch.full((batch, 1), min(self.state.age_years / self.cfg.years, 1.0),
-                         device=self.device, dtype=dtype)
+        # >>> continuity: telemetry, drives, age, narrative, its own state and affect's
+        # gain, as training hands them to encode (brain/interface/continuity.py)
+        carried = self.continuity.inputs(self.state, batch, self.device, dtype)
+        # <<< continuity
 
         outputs = self.model.encode(
             video=None if video is None else video.to(dtype),
             audio=None if audio is None else audio.to(dtype), text=text,
-            sensors=sensors, telemetry=telemetry, drives=drives.to(dtype),
-            age_fraction=age, language_gate=torch.ones(batch, 1, device=self.device, dtype=dtype),
+            sensors=sensors, telemetry=carried["telemetry"], drives=carried["drives"],
+            age_fraction=carried["age_fraction"],
+            language_gate=torch.ones(batch, 1, device=self.device, dtype=dtype),
             memory=self.state.memory, episodic_store=episodic_store,
+            narrative=carried["narrative"], interoception=carried["interoception"],
+            affect_gain=carried["affect_gain"],                  # continuity
             decode_visual=False, mask_audio=False,
             previous=self.state.sources,                         # connectome
         )
         self.state.memory = outputs["memory"]
         self.state.sources = outputs.get("sources")              # connectome
-        self.state.drives = (drives + 0.01 * outputs["drive_delta"]).clamp(0.0, 1.0)
+        # >>> continuity: drives regulated by the hypothalamus's delta, the narrative's chunk
+        self.continuity.after(self.state, self.model, outputs, None, carried)
+        # <<< continuity
         self.state.steps += 1
         self.awake_steps += 1
         return outputs

@@ -244,7 +244,11 @@ possible. Raw numbers, every trial's channel included: `docs/introspection-resul
   movements under the held-out injections are below 0.002 in probability. The off-brains' head, which
   only ever saw clean moments, reads ~0 everywhere. Small consistent shifts in the
   channel are "significant" at the moment level even at 1e-11 in some rows: read the
-  magnitudes, not the p-values.
+  magnitudes, not the p-values. *Since measured and fixed at the root
+  (`docs/drift.md`): the missing narrative token was the saturation; a conversation now
+  carries it and the rest of what training carries, the channel reads within training's
+  clean range on fresh conversational moments, and planted noise raises it there as in
+  training. The table above predates that fix.*
 * **Where the readers' above-chance results come from is not the new channel** — it is
   saturated in conversation — but the other interoceptive channels. How much the
   self-state moves at all under injection (grounding, always above chance) varies by an

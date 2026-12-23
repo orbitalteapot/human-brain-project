@@ -15,11 +15,12 @@ import av
 import numpy as np
 
 
-def write_film(path: Path) -> Path:
+def write_film(path: Path, seconds: int = 7) -> Path:
     """7 s of 16:9 video: a bar sliding left to right over a static stripe, plus a
-    tone, with a transcript beside it (``<stem>.transcript.jsonl``)."""
+    tone, with a transcript beside it (``<stem>.transcript.jsonl``). ``seconds`` makes it
+    longer (the bar crosses once, more slowly; the transcript is the same)."""
     path = Path(path)
-    width, height, fps, seconds, rate = 320, 180, 24, 7, 44_100
+    width, height, fps, rate = 320, 180, 24, 44_100
 
     container = av.open(str(path), mode="w")
     video = container.add_stream("libx264", rate=fps)
@@ -50,8 +51,11 @@ def write_film(path: Path) -> Path:
         (5.0, 6.5, "it reaches the edge"),
     ]
     with path.with_suffix(".transcript.jsonl").open("w") as handle:
-        for start, end, text in segments:
-            handle.write(json.dumps({"start": start, "end": end, "text": text}) + "\n")
+        for offset in range(0, seconds, 7):          # said again every 7 s of a longer film
+            for start, end, text in segments:
+                if offset + end <= seconds:
+                    handle.write(json.dumps({"start": offset + start, "end": offset + end,
+                                             "text": text}) + "\n")
     return path
 
 

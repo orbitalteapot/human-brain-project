@@ -40,6 +40,10 @@ class MindState:
     interoception: Optional[torch.Tensor] = None
     # The last moment's region summaries, for the connections it formed (connectome).
     sources: Optional[Dict[str, torch.Tensor]] = None
+    # What else a moment carries to the next as training carries it — the narrative
+    # chunk's pending events, affect's gain on perception, the self-monitor's running
+    # scales, the surprise it feels (brain/interface/continuity.py). Kept by its owner.
+    continuity: Dict[str, object] = field(default_factory=dict)          # continuity
     experience_seconds: float = 0.0
     steps: int = 0
     sleep_cycles: int = 0
@@ -68,6 +72,8 @@ class MindState:
                 setattr(self, name, tensor.to(device))
         if self.sources:                                             # connectome
             self.sources = {k: v.to(device) for k, v in self.sources.items()}
+        self.continuity = {k: (v.to(device) if torch.is_tensor(v) else v)    # continuity
+                           for k, v in self.continuity.items()}
         return self
 
     def save(self, path: Union[str, Path]) -> None:
@@ -81,6 +87,8 @@ class MindState:
             "interoception": None if self.interoception is None else self.interoception.detach().cpu(),
             "sources": ({k: v.detach().cpu() for k, v in self.sources.items()}
                         if self.sources else None),                  # connectome
+            "continuity": {k: (v.detach().cpu() if torch.is_tensor(v) else v)  # continuity
+                           for k, v in self.continuity.items()},
             "experience_seconds": self.experience_seconds,
             "steps": self.steps,
             "sleep_cycles": self.sleep_cycles,
@@ -101,6 +109,7 @@ class MindState:
             drives=payload.get("drives"),
             interoception=payload.get("interoception"),
             sources=payload.get("sources"),                          # connectome
+            continuity=dict(payload.get("continuity") or {}),        # continuity
             experience_seconds=float(payload.get("experience_seconds", 0.0)),
             steps=int(payload.get("steps", 0)),
             sleep_cycles=int(payload.get("sleep_cycles", 0)),
