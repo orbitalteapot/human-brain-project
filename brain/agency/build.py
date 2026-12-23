@@ -98,20 +98,90 @@ def build_mind(
     restored = toolbox.restore(workspace / "tools") if hasattr(toolbox, "restore") else []
     print(f"Tools: {len(toolbox)}"
           + (f" ({len(restored)} it wrote earlier)" if restored else ""))
+    # What earlier conversations taught it about its instruments. Mind.load restores
+    # the instrument rows always (training never moves them) and the rest of the
+    # policy only if this file is newer than the brain checkpoint.
+    remembered = mind.load(mind_path(checkpoint), checkpoint=checkpoint)
+    if remembered.get("restored") not in (None, "nothing"):
+        print(f"Remembered from earlier conversations: {remembered['restored']}, "
+              f"{remembered.get('decisions', 0)} decisions")
+    elif remembered.get("reason"):
+        print(f"Earlier conversations not restored: {remembered['reason']}")
     if mind.goal or mind.choose_goal():
         print(f"It is working on: {mind.goal.domain} — {mind.goal.reason}")
     return mind
 
 
-def save_mind(mind: Mind, checkpoint: Path) -> Path:
-    """Keep what this conversation added to the self: its autobiography and its tools.
+def mind_path(checkpoint: Path) -> Path:
+    """Where what the self learns while talking is kept: ``<checkpoint>.mind.pt``."""
+    checkpoint = Path(checkpoint)
+    return checkpoint.with_name(checkpoint.name + ".mind.pt")
 
-    The session's own state (dialogue, episodes) is the session's to save. Not kept
-    here: what its policy learned while talking. ``Mind.improve`` changes weights in
-    this process, only the trainer writes the checkpoint, and so those updates end
-    with the process.
+
+def save_mind(mind: Mind, checkpoint: Path) -> Path:
+    """Keep what this conversation added to the self.
+
+    Its autobiography, the tools it wrote (approved ones by hash manifest, pending ones
+    apart for review), and what its policy learned about its instruments — the live
+    policy, its decisions and goal, in ``<checkpoint>.mind.pt``. The decision,
+    competence and instrument logs ``selfcheck.py`` measures are appended beside the
+    checkpoint when the Mind can write them. The session's own state (dialogue,
+    episodes) is the session's to save.
     """
     path = self_model_path(checkpoint)
     mind.self_model.save(path)
     mind.toolbox.save_authored()
+    mind.save(mind_path(checkpoint))
+    write_logs = getattr(mind, "write_logs", None)
+    if callable(write_logs):
+        write_logs(str(checkpoint))
     return path
+
+
+def tool_command(toolbox: ToolBox, command: str, argument: str = "") -> Optional[str]:
+    """A person's side of the tool gate, shared by every interface that has commands.
+
+    ``tools`` · ``pending`` · ``show NAME`` · ``approve NAME [network]`` · ``reject NAME``.
+    Returns the text to show, or None if ``command`` is not one of these. Network access
+    is granted only here, only when the person types the word ``network``, and never
+    from anything the being wrote: ``propose`` takes no such argument.
+    """
+    argument = (argument or "").strip()
+    if command == "tools":
+        lines = [toolbox.catalogue()]
+        granted = sorted(t.name for t in toolbox.tools.values()
+                         if getattr(t, "authored", False) and getattr(t, "needs_network", False))
+        if granted:
+            lines.append("network granted to: " + ", ".join(granted))
+        return "\n".join(lines)
+    if command == "pending":
+        if not toolbox.pending:
+            return "Nothing waiting."
+        return "\n".join(
+            f"  {t.name}({', '.join(f'{k}: {v}' for k, v in t.parameters.items())}) — "
+            f"{t.description}  [/show {t.name} to read it; /approve {t.name} [network]]"
+            for t in sorted(toolbox.pending.values(), key=lambda t: t.name)
+        )
+    if command == "show":
+        tool = toolbox.pending.get(argument) or toolbox.tools.get(argument)
+        if tool is None or not getattr(tool, "source", ""):
+            return f"No source for {argument!r} — it is not a tool it wrote."
+        state = "pending" if argument in toolbox.pending else (
+            "approved" + (", network granted" if tool.needs_network else ""))
+        return f"# {tool.name} ({state}) — exactly what would run:\n{tool.source}"
+    if command == "approve":
+        words = argument.split()
+        if not words or len(words) > 2 or (len(words) == 2 and words[1].lower() != "network"):
+            return "Usage: /approve NAME  or  /approve NAME network"
+        name, network = words[0], len(words) == 2
+        try:
+            toolbox.approve(name, needs_network=network)
+        except (KeyError, ValueError) as error:
+            return f"Not approved: {error}"
+        toolbox.save_authored()
+        return (f"Approved {name}" + (" with network access" if network else ", without network")
+                + ". It can run it now.")
+    if command == "reject":
+        toolbox.reject(argument)
+        return f"Discarded {argument}."
+    return None

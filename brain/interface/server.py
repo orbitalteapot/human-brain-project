@@ -284,14 +284,17 @@ def create_app(
         refused = await _refuse_unless_json(request, mind)
         if refused is not None:
             return refused
-        name = str((await request.json()).get("name", ""))
+        body = await request.json()
+        name = str(body.get("name", ""))
+        # Only a literal JSON true grants network — not "false", not 1, not "yes".
+        network = body.get("network") is True
         try:
-            mind.toolbox.approve(name)
+            mind.toolbox.approve(name, needs_network=network)
         except (KeyError, ValueError) as error:
             return JSONResponse({"approved": False, "name": name, "error": str(error)},
                                 status_code=400)
         mind.toolbox.save_authored()
-        return JSONResponse({"approved": True, "name": name})
+        return JSONResponse({"approved": True, "name": name, "network": network})
 
     @app.post("/api/tools/reject")
     async def reject(request: Request) -> JSONResponse:

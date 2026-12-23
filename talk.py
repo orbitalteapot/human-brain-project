@@ -51,7 +51,7 @@ from pathlib import Path
 import torch
 
 from brain import Brain
-from brain.agency.build import build_mind, save_mind
+from brain.agency.build import build_mind, save_mind, tool_command
 from brain.agency.sleep import DEFAULT_MINUTES, describe, sleep_live
 from brain.checkpoint import load_compatible
 from brain.cli import load_config, resolve_device
@@ -142,23 +142,8 @@ def main() -> None:
                     for action, row in sorted(mind.instrument_value().items()):
                         print(f"  {action:9s} chosen {row['times']:3d}x, "
                               f"mean effect on confidence {row['mean_reward']:+.4f}")
-                elif command == "tools":
-                    print(toolbox.catalogue())
-                elif command == "pending":
-                    print(", ".join(sorted(toolbox.pending)) or "Nothing waiting.")
-                elif command == "show":
-                    tool = toolbox.pending.get(argument) or toolbox.tools.get(argument)
-                    print(tool.source if tool and tool.source else f"No tool source for {argument!r}.")
-                elif command == "approve":
-                    try:
-                        toolbox.approve(argument)
-                        toolbox.save_authored()
-                        print(f"Approved {argument}. It can run it now.")
-                    except (KeyError, ValueError) as error:
-                        print(f"Not approved: {error}")
-                elif command == "reject":
-                    toolbox.reject(argument)
-                    print(f"Discarded {argument}.")
+                elif command in {"tools", "pending", "show", "approve", "reject"}:
+                    print(tool_command(toolbox, command, argument))
                 elif command == "trace":
                     show_trace = argument != "off"
                 elif command == "sleep":
