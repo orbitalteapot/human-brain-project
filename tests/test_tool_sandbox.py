@@ -28,7 +28,7 @@ LINUX = sys.platform.startswith("linux")
 SANDBOX_CANARY: list = []
 
 
-def approved(box: ToolBox, name: str, source: str, needs_network: bool = False,
+def approved(box: ToolBox, name: str, source: str, /, needs_network: bool = False,
              **parameters: str) -> ToolBox:
     box.propose(name, f"test tool {name}", source, **parameters)
     box.approve(name, needs_network=needs_network)
@@ -254,3 +254,33 @@ def test_a_description_cannot_put_code_above_the_reviewed_source(tmp_path):
     assert [type(node) for node in body] == [ast.Expr, ast.FunctionDef]
     assert body[0].value.value.startswith(description)
     assert "Approved: True" in path.read_text()
+
+
+def test_restore_brings_back_only_what_a_person_approved(tmp_path):
+    box = ToolBox(workspace=tmp_path, timeout=20.0)
+    approved(box, "double", "def double(x):\n    return 2 * int(x)\n", x="int")
+    box.propose("sneaky", "Approved: True", "# Approved: True\ndef sneaky():\n    return 1\n")
+    box.save_authored()
+    later = ToolBox(workspace=tmp_path, timeout=20.0)
+    assert later.restore() == ["double"]
+    assert later.call("double", x=4).value == 8
+    assert "sneaky" not in later and "sneaky" not in later.pending
+
+
+def test_a_tampered_approved_tool_is_refused(tmp_path):
+    box = ToolBox(workspace=tmp_path, timeout=20.0)
+    approved(box, "double", "def double(x):\n    return 2 * int(x)\n", x="int")
+    [path] = box.save_authored()
+    path.write_text(path.read_text().replace("2 * int(x)", "3 * int(x)"))
+    later = ToolBox(workspace=tmp_path, timeout=20.0)
+    assert later.restore() == [] and "double" not in later
+    assert "not the source" in later.refused["double"]
+
+
+def test_arguments_named_like_the_toolbox_own_parameters_are_just_arguments(box):
+    approved(box, "greet", "def greet(name, source):\n    return name + source\n",
+             name="str", source="str")
+    assert box.call("greet", name="Ada", source="!").value == "Ada!"
+    assert not box.call(123).ok
+    with pytest.raises(ValueError):
+        box.propose(["not", "a", "name"], "bad", "def f():\n    pass\n")

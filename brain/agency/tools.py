@@ -76,6 +76,7 @@ piling up threads behind it.
 from __future__ import annotations
 
 import contextvars
+import hashlib
 import io
 import json
 import math
@@ -96,6 +97,11 @@ from typing import Any, Callable, Dict, List, Optional
 #: encoded return value. The being reads a couple of thousand characters of a result at
 #: most; this only has to stop a tool that prints forever from filling the brain's memory.
 OUTPUT_LIMIT = 1_000_000
+
+#: Where approvals are kept between sessions: name -> hash of the exact source a person
+#: approved, with its description, parameters and network grant. Written only from
+#: ``approve()``; never inferred from anything the being wrote.
+MANIFEST = "approved.json"
 
 #: Variables a tool granted ``needs_network`` gets from this process: how to reach the
 #: network here, and which certificate authorities to trust on the way.
@@ -172,6 +178,8 @@ class ToolBox:
         # platform refused.
         self.sandbox: Dict[str, Any] = {}
         self._stuck: Dict[str, threading.Thread] = {}
+        self._approved_here: set = set()        # names that went through approve()
+        self.refused: Dict[str, str] = {}        # why restore() passed a tool over
 
     # ------------------------------------------------------------- registry
     def register(self, tool: Tool) -> None:
@@ -184,6 +192,7 @@ class ToolBox:
         name: str,
         description: str,
         run: Callable[..., Any],
+        /,
         needs_network: bool = False,
         **parameters: str,
     ) -> Tool:
@@ -209,14 +218,18 @@ class ToolBox:
         return len(self.tools)
 
     # ------------------------------------------------------------ execution
-    def call(self, name: str, **arguments) -> ToolResult:
+    def call(self, name: str, /, **arguments) -> ToolResult:
         """Run one tool. Failure is a result, not an exception.
 
         A tool that raises must not end a conversation — the being needs to read what
         went wrong and try something else, which is the whole value of having tools at
         all. The same holds for a tool that never returns: the timeout turns it into a
-        result too.
+        result too. ``name`` is positional-only because the arguments come from what
+        the being wrote, and one of them may well be called ``name``.
         """
+        if not isinstance(name, str):
+            return ToolResult(name=repr(name), ok=False,
+                              error=f"a tool name must be a string, not {type(name).__name__}")
         if name in self.pending:
             return ToolResult(
                 name=name, ok=False,
@@ -330,13 +343,26 @@ class ToolBox:
         return directory
 
     # -------------------------------------------------- tools it writes itself
-    def propose(self, name: str, description: str, source: str, **parameters: str) -> Tool:
+    def propose(self, name: str, description: str, source: str, /,
+                **parameters: str) -> Tool:
         """Accept a tool the being wrote. It does not run until approved.
 
         The source is compiled now so a syntax error is reported while the being is
         still in the conversation that produced it, rather than hours later when
-        something tries to call it. Compiling executes nothing.
+        something tries to call it. Compiling executes nothing. Everything here comes
+        from what the being wrote, so anything malformed is a ``ValueError`` — which
+        the Mind reports back to it — never a ``TypeError`` that ends the turn; and the
+        leading parameters are positional-only so a tool parameter called ``source``
+        or ``name`` is just a parameter.
         """
+        for label, value in (("name", name), ("description", description),
+                             ("source", source)):
+            if not isinstance(value, str):
+                raise ValueError(f"the tool's {label} must be text, not "
+                                 f"{type(value).__name__}")
+        if not all(isinstance(k, str) and k.isidentifier() for k in parameters):
+            raise ValueError(f"parameter names must be identifiers: {sorted(map(str, parameters))}")
+        parameters = {k: str(v) for k, v in parameters.items()}
         if name in self.tools:
             raise ValueError(f"a tool named {name!r} already exists")
         if not name.isidentifier():
@@ -402,6 +428,7 @@ class ToolBox:
         tool.run = _sandboxed_entry(self, tool)
         tool.approved = True
         self.tools[name] = tool
+        self._approved_here.add(name)
         return tool
 
     def reject(self, name: str) -> None:
@@ -410,34 +437,83 @@ class ToolBox:
     def save_authored(self, directory: Optional[Path] = None) -> List[Path]:
         """Write authored tools to disk so they survive the session, source included.
 
-        Approved tools go in ``directory``, which is where a later session loads them
-        from; tools still waiting go in ``directory/pending``, where nothing loads them.
-        The separation is the point: the loader decides by reading the header, and a
-        pending tool whose own source contained the words "Approved: True" would
-        otherwise approve itself at the next start. The description, written by the
-        being, is escaped for the same reason — it is never reviewed, and unescaped it
-        could close the docstring and put code above the source that was.
+        Whether a tool is approved is not something the files say: it is the manifest,
+        ``approved.json``, which records the hash of the exact source a person approved
+        and is written only from tools that went through ``approve()``. The header on
+        each file is for a person reading it; ``restore`` ignores it. That separation is
+        the point — the old loader trusted the words "Approved: True" anywhere in a
+        file, and the being writes the description and the source, so it could approve
+        itself at the next start. Tools still waiting go in ``directory/pending`` for
+        review and are never restored as approved. Descriptions are escaped so one
+        cannot close the header's docstring and put code above the reviewed source.
+
+        Returns the tool files written, approved first.
         """
         directory = Path(directory or (self.workspace / "tools"))
         directory.mkdir(parents=True, exist_ok=True)
-        written = []
+        manifest = _read_manifest(directory / MANIFEST)
+        written: List[Path] = []
         for tool in list(self.tools.values()) + list(self.pending.values()):
             if not tool.authored:
                 continue
             waiting = directory / "pending" / f"{tool.name}.py"
-            if tool.approved:
+            approved = tool.approved and tool.name in self._approved_here
+            if approved:
                 path = directory / f"{tool.name}.py"
                 waiting.unlink(missing_ok=True)
+                manifest[tool.name] = {
+                    "sha256": _digest(tool.source), "description": tool.description,
+                    "parameters": dict(tool.parameters),
+                    "needs_network": bool(tool.needs_network),
+                }
             else:
                 path = waiting
                 path.parent.mkdir(parents=True, exist_ok=True)
-            network = " Needs network: True." if tool.needs_network else ""
-            path.write_text(
-                f'"""{_inert(tool.description)}\n\nWritten by the being. '
-                f'Approved: {tool.approved}.{network}\n"""\n\n{tool.source}\n'
-            )
+            header = _header(tool.description, approved, tool.needs_network)
+            path.write_bytes((header + tool.source).encode("utf-8"))
             written.append(path)
+        if manifest:
+            (directory / MANIFEST).write_text(json.dumps(manifest, indent=2, sort_keys=True))
         return written
+
+    def restore(self, directory: Optional[Path] = None) -> List[str]:
+        """Re-approve the tools a person approved in an earlier session, and nothing else.
+
+        Only manifest entries count, and only when the file still holds exactly the
+        source whose hash was recorded: a file edited since — by hand, or by a tool
+        writing through an absolute path — is refused, as is anything in ``pending``.
+        Each is approved again through ``approve()``, so its top level is checked in a
+        child as before. Returns the names restored; reasons for the rest are kept in
+        ``self.refused``.
+        """
+        directory = Path(directory or (self.workspace / "tools"))
+        self.refused = {}
+        restored: List[str] = []
+        for name, entry in sorted(_read_manifest(directory / MANIFEST).items()):
+            proposed = False
+            try:
+                if not name.isidentifier() or name in self.tools or name in self.pending:
+                    self.refused[name] = "the name is unusable or already taken"
+                    continue
+                description = str(entry["description"])
+                parameters = {str(k): str(v)
+                              for k, v in dict(entry.get("parameters") or {}).items()}
+                network = bool(entry.get("needs_network"))
+                text = (directory / f"{name}.py").read_bytes().decode("utf-8")
+                header = _header(description, True, network)
+                source = text[len(header):] if text.startswith(header) else None
+                if source is None or _digest(source) != entry["sha256"]:
+                    self.refused[name] = "the file is not the source that was approved"
+                    continue
+                self.propose(name, description, source, **parameters)
+                proposed = True
+                self.approve(name, needs_network=network)
+                restored.append(name)
+            except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+                if proposed:
+                    self.pending.pop(name, None)
+                self.refused[name] = f"{type(error).__name__}: {error}"
+        return restored
 
     # ------------------------------------------------------------ the child
     def _limits(self) -> Dict[str, int]:
@@ -584,6 +660,27 @@ def _describe(error: BaseException) -> str:
     except Exception:  # noqa: BLE001 — a broken __str__ must not hide the type
         message = ""
     return f"{type(error).__name__}: {message}" if message else type(error).__name__
+
+
+def _digest(source: str) -> str:
+    return hashlib.sha256(source.encode("utf-8")).hexdigest()
+
+
+def _header(description: str, approved: bool, needs_network: bool) -> str:
+    """The human-readable header on a saved tool. Never read to decide anything."""
+    network = " Needs network: True." if needs_network else ""
+    return (f'"""{_inert(description)}\n\nWritten by the being. '
+            f'Approved: {approved}.{network}\n"""\n\n')
+
+
+def _read_manifest(path: Path) -> Dict[str, Dict[str, Any]]:
+    try:
+        manifest = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(manifest, dict):
+        return {}
+    return {k: v for k, v in manifest.items() if isinstance(k, str) and isinstance(v, dict)}
 
 
 def _inert(text: str) -> str:
