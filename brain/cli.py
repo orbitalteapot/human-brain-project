@@ -67,6 +67,15 @@ def load_config(
             # brain/checkpoint.py:migrate_action_space.
             stored = replace(stored, action_dim=len(ACTIONS))
         cfg = apply_overrides(stored, overrides)
+        if cfg.senses != stored.senses:
+            # The one change of kind a living brain may take: its senses. The core keeps
+            # its shape; the senses are replaced (the trainer's load says so plainly).
+            print(f"Senses: {stored.senses} → {cfg.senses}. The core is kept; the senses "
+                  f"are replaced and start untrained.")
+            if cfg.senses == "pretrained" and "image_size" not in keys:
+                from .config import BORROWED
+
+                cfg = replace(cfg, image_size=BORROWED["image_size"])
         if cfg.tokenizer != stored.tokenizer:
             # The language heads are vocab x model_dim. A different vocabulary makes them
             # a different shape, load_compatible skips them with one line in the log, and
@@ -137,6 +146,10 @@ def common_arguments(parser: argparse.ArgumentParser, checkpoint: str) -> argpar
     parser.add_argument(
         "--set", action="append", metavar="field=value", help="override any Config field"
     )
+    # Borrowed senses (senses=pretrained): where their frozen encoders run.
+    from .regionparallel.launch import add_feature_arguments
+
+    add_feature_arguments(parser)
     return parser
 
 

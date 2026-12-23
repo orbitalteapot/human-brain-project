@@ -13,6 +13,14 @@ on the owner's enrolled devices, placed from what each one measured.
 
     python train.py corpora/ --preset spark --split
     python train.py corpora/ --preset spark --split --place vision=pc32 --fallback-local
+
+Borrowed senses (the presets' ``senses=pretrained``): the frozen encoders run on the
+feature hosts (``python -m brain.regionparallel host --join CODE --media <its copy>``),
+never here; with none serving an encoder, training pauses until one does.
+
+    python train.py corpora/ --preset spark
+    python train.py corpora/ --preset spark --feature-hosts pc32 pc16
+    python train.py corpora/ --preset 16gb --encode-on-coordinator   # one machine
 """
 
 from __future__ import annotations
@@ -35,7 +43,9 @@ from brain.hardware import loader_settings
 from brain.runlock import acquire, release
 from brain.data import MediaWindowDataset, MixedCorpusSampler, SpeechCorpusDataset, TextCorpusDataset
 from brain.eval import CollapseMonitor
-from brain.regionparallel.launch import add_split_arguments, start_split
+from brain.regionparallel.launch import (
+    add_split_arguments, corpus_roots, start_features, start_split,
+)
 from brain.training import LifespanTrainer
 
 # Pinned host memory exists so the copy to the device can overlap compute. On a unified
@@ -44,16 +54,20 @@ from brain.training import LifespanTrainer
 # the model is competing for.
 _PIN = loader_settings()["pin_memory"]
 
-LOGGED = ("loss", "pixels", "audio_recon", "world", "slots", "audio_visual", "grounding", "bits_per_byte", "ctc")
+LOGGED = ("loss", "pixels", "features", "audio_recon", "world", "slots", "audio_visual", "grounding", "bits_per_byte", "ctc")
 
 
-def build_corpora(root: Path, cfg, args):
-    """Whatever subdirectories exist become the diet; missing ones are simply absent."""
+def build_corpora(root: Path, cfg, args, frames: bool = True):
+    """Whatever subdirectories exist become the diet; missing ones are simply absent.
+
+    ``frames=False`` when borrowed senses are served by feature hosts: they read the
+    pixels from their own copies, so this machine decodes no frame into memory."""
     loaders = {}
     if (root / "video").is_dir() or root.suffix.lower() in MediaWindowDataset.SUPPORTED:
         media_root = root / "video" if (root / "video").is_dir() else root
         loaders["media"] = DataLoader(
-            MediaWindowDataset(media_root, cfg, sequence_length=cfg.sequence_length),
+            MediaWindowDataset(media_root, cfg, sequence_length=cfg.sequence_length,
+                               frames=frames),
             batch_size=args.batch_size, num_workers=args.workers,
             pin_memory=_PIN, drop_last=True,
             persistent_workers=args.workers > 0,
@@ -89,11 +103,22 @@ def main() -> None:
                       teacher=args.teacher, vocabulary=args.vocabulary)
     device = resolve_device(args.device)
 
+    if cfg.senses == "pretrained" and args.split:
+        raise SystemExit("--split trains grown senses elsewhere; borrowed senses are "
+                         "served by feature hosts (--feature-hosts).")
+
     # --split: the core here, each sense the plan places elsewhere on its region host.
     regions = plan = region_server = None
     if args.split:
         regions, plan, region_server = start_split(args, cfg, device, args.corpora,
                                                    batch=args.batch_size)
+
+    # Borrowed senses: their frozen encoders on the feature hosts (or here, only when
+    # the owner said --encode-on-coordinator).
+    features = None
+    if cfg.senses == "pretrained":
+        features, region_server = start_features(args, cfg, device,
+                                                 corpus_roots(args.corpora)[0])
 
     curriculum = Curriculum(cfg)
     trainer = LifespanTrainer(
@@ -101,13 +126,20 @@ def main() -> None:
         total_steps=args.max_steps or 200_000,
         curriculum=curriculum,
         regions=regions,
+        features=features,
     )
+    trainer.feature_depth = args.feature_depth
     if plan is not None:
         trainer.fallback_rows = plan.fallback_rows
     if args.checkpoint.exists():
         trainer.load(args.checkpoint)
+    else:
+        trainer.begin_life()          # a new brain: reading starts from the teacher's lexicon
 
-    loaders = build_corpora(args.corpora, cfg, args)
+    from brain.regions.sources import LocalFeatures
+
+    loaders = build_corpora(args.corpora, cfg, args,
+                            frames=features is None or isinstance(features, LocalFeatures))
     # Callable weights, re-read every batch, so the diet shifts continuously with age
     # rather than in jumps at stage boundaries.
     sampler = MixedCorpusSampler(loaders, curriculum.diet)
@@ -202,6 +234,8 @@ def main() -> None:
         print(f"Saved {args.checkpoint} at step {trainer.steps} after {hours:.2f}h.")
         if trainer.regions is not None:
             trainer.regions.close()
+        if getattr(features, "pool", None) is not None:
+            features.pool.stop()
         if region_server is not None:
             region_server.stop()
 

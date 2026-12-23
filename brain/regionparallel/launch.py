@@ -9,6 +9,11 @@ region hosts the owner started, measures this machine, builds the body from what
 part measured, plans placement (``placement.py``), prints the plan with its reasons and
 trains: the core here, each placed sense on its host. A sense the plan keeps here is
 trained here exactly as without ``--split``.
+
+Borrowed senses (``senses="pretrained"``) are served instead (``add_feature_arguments``,
+``start_features``): the frozen encoders run on the feature hosts, the coordinator only
+checks their fingerprints, and with no host serving an encoder training pauses. The
+coordinator encodes only with ``--encode-on-coordinator``.
 """
 
 from __future__ import annotations
@@ -123,3 +128,76 @@ def preflight_plan(cfg, *, batch: int, overrides=None, wait: float = 0.0,
             lines.append("No device has reported yet: the plan is this machine alone.")
     plan = plan_placement(body, cfg, parse_overrides(overrides), batch=batch)
     return lines + plan.describe()
+
+
+# ------------------------------------------------------------- borrowed senses
+def add_feature_arguments(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
+    group = parser.add_argument_group(
+        "borrowed senses: frozen encoders on feature hosts (docs/region-parallel.md)")
+    group.add_argument("--feature-hosts", nargs="*", default=None, metavar="DEVICE",
+                       help="serve DINOv2/Whisper from these enrolled devices (no names: "
+                            "every enrolled device). With senses=pretrained the hosts are "
+                            "used whether or not this is given; it narrows them")
+    group.add_argument("--encode-on-coordinator", action="store_true",
+                       help="let THIS machine run the frozen encoders (a single-machine "
+                            "setup). Off by default: without it, no host serving an "
+                            "encoder pauses training")
+    group.add_argument("--feature-depth", type=int, default=4,
+                       help="media batches whose features are asked for ahead (default 4)")
+    group.add_argument("--feature-port", type=int, default=DEFAULT_REGION_PORT,
+                       help=f"TLS-PSK port feature hosts connect to (default {DEFAULT_REGION_PORT})")
+    group.add_argument("--feature-wait", type=float, default=30.0,
+                       help="seconds to wait for feature hosts before the first step")
+    return parser
+
+
+def start_features(args, cfg, device: torch.device, media_root: Optional[Path], *,
+                   log: Callable[[str], None] = print, server=None, raw_only: bool = False):
+    """``(source, server)`` for a run with borrowed senses.
+
+    The hosts are always the source when any device is enrolled or ``--feature-hosts``
+    is given; with ``--encode-on-coordinator`` this machine fills in for an encoder no
+    host serves (or is the source outright when there are no hosts). Without that flag
+    nothing frozen is ever built here: with no host, the first step pauses and says so.
+    """
+    from ..regions.frozen import specs_for
+    from ..regions.sources import HostFeatures, LocalFeatures, describe_choice
+    from .features import FeaturePool
+
+    specs = specs_for(cfg)
+    here = bool(getattr(args, "encode_on_coordinator", False))
+    names = getattr(args, "feature_hosts", None)
+    if server is None:
+        from ..distributed.devices import Registry
+        from .server import RegionServer
+
+        registry = Registry()
+        enrolled = [d for d in registry.devices() if not d.revoked]
+        if here and not enrolled and names is None:
+            log(f"Senses: {describe_choice(True, False)}.")
+            return LocalFeatures(specs, device), None
+        try:
+            server = RegionServer(registry, port=getattr(args, "feature_port",
+                                                         DEFAULT_REGION_PORT), log=log).start()
+        except OSError as error:
+            if not raw_only:
+                raise
+            # A conversation beside a training run that already holds the port: its
+            # senses are unavailable (and it is told so), never encoded here.
+            log(f"Feature port unavailable ({error}); sight and hearing are unavailable "
+                f"to this conversation.")
+            return None, None
+        wait = float(getattr(args, "feature_wait", 0.0) or 0.0)
+        if enrolled and wait > 0:
+            log(f"Feature port {server.address[0]}:{server.address[1]} (TLS-PSK): waiting "
+                f"up to {wait:.0f} s for feature hosts — {len(enrolled)} device(s) enrolled.")
+            server.wait_for(len(enrolled) if not names else len(names), wait)
+    if media_root is None and not raw_only:
+        raise SystemExit("Borrowed senses need the media corpus root (corpora/video) so the "
+                         "hosts can read the same windows from their copies.")
+    pool = FeaturePool(server, specs, media_root or Path("."), cfg, devices=names or None,
+                       local_device=str(device) if here else None,
+                       fallback_after=5.0 if here else float("inf"), log=log).start()
+    log(f"Senses: {describe_choice(here, True)}.")
+    return HostFeatures(pool, log=log), server
+

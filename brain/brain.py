@@ -18,6 +18,14 @@ already been averaged away.
 
 Gated modules are skipped, not zero-weighted. When the curriculum has not opened
 hearing or reading yet, those stacks do not run at all.
+
+**Grown or borrowed senses** (``cfg.senses``). Grown senses learn from pixels and
+waveforms like everything else. Borrowed ones (``regions/borrowed.py``) are trainable
+cortex above frozen DINOv2 / Whisper features that the feature hosts compute: ``encode``
+takes those ``features``, and the top-down context the grown senses perceive in becomes
+a gain at the thalamic relay. The frozen encoders are never part of this module — not
+its parameters, not its state — and the coordinator never runs them unless its owner
+attaches a local ``feature_source`` (``brain/regions/sources.py``).
 """
 
 from __future__ import annotations
@@ -28,8 +36,10 @@ import torch
 import torch.nn as nn
 
 from .config import Config
+from .data.tokenizer import ByteTokenizer
 from .selfhood.system import SelfSystem
 from .regions import senses as sense_tokens
+from .regions.borrowed import BorrowedAuditoryCortex, BorrowedVisualCortex, blank_tokens
 from .regions import (
     AssociationCortex,
     AuditoryCortex,
@@ -64,9 +74,19 @@ class Brain(nn.Module):
         super().__init__()
         self.cfg = cfg
 
-        # Sensory cortices.
-        self.visual_cortex = VisualCortex(cfg)
-        self.auditory_cortex = AuditoryCortex(cfg)
+        # Sensory cortices: grown from the life, or trainable cortex above frozen
+        # pretrained encoders that run on the feature hosts.
+        self.borrowed = getattr(cfg, "senses", "grown") == "pretrained"
+        if self.borrowed:
+            self.visual_cortex = BorrowedVisualCortex(cfg)
+            self.auditory_cortex = BorrowedAuditoryCortex(cfg)
+        else:
+            self.visual_cortex = VisualCortex(cfg)
+            self.auditory_cortex = AuditoryCortex(cfg)
+        # Where raw frames and sound become frozen features when a caller hands this
+        # brain raw input (a conversation, the autonomy loop): a feature host, or this
+        # machine only when its owner said so. Not a module: nothing of it is saved.
+        self.feature_source = None
         self.language_cortex = LanguageCortex(cfg)
 
         # The only expressive cortex there is: text. Nothing here drives a muscle.
@@ -252,9 +272,66 @@ class Brain(nn.Module):
 
     @torch.no_grad()
     def hear(self, waveform: torch.Tensor, lengths: Optional[torch.Tensor] = None) -> torch.Tensor:
-        """Byte log-probabilities per frame — the brain's own ear, for CTC decoding."""
+        """Byte log-probabilities per frame — the brain's own ear, for CTC decoding.
+
+        A borrowed ear hears through its frozen encoder's host; with none available it
+        hears nothing (one blank frame), rather than this machine running the encoder.
+        """
+        if self.borrowed:
+            features = self._fetch("hearing", waveform, long=True)
+            if features is None:
+                blank = torch.full((waveform.shape[0], 1, ByteTokenizer.VOCAB_SIZE), -1e4,
+                                   device=waveform.device)
+                blank[..., ByteTokenizer.PAD] = 0.0
+                return blank
+            encoded = self.auditory_cortex(waveform, lengths=lengths, mask_input=False,
+                                           features=features)
+            return self.auditory_cortex.log_probs(encoded["frames"])
         encoded = self.auditory_cortex(waveform, lengths=lengths, mask_input=False)
         return self.auditory_cortex.log_probs(encoded["frames"])
+
+    # ------------------------------------------------------------ borrowed senses
+    def _fetch(self, modality: str, raw: Optional[torch.Tensor], long: bool = False):
+        """Frozen features for raw input, from the attached ``feature_source``; None
+        when the sense is unavailable (no source, or no host serving it now)."""
+        if raw is None or self.feature_source is None:
+            return None
+        return self.feature_source.encode(modality, raw, long=long)
+
+    def _borrowed_senses(self, video, audio, features, audio_lengths, mask_audio,
+                         decode_visual, batch, device, dtype):
+        """Both borrowed senses for one moment: ``(visual, seen, acoustic, heard,
+        unavailable)``. Features come from the caller (the trainer reads them from the
+        feature hosts) or from the attached source; a sense with neither is
+        unavailable — blank tokens out of training, an error in it."""
+        features = dict(features or {})
+        unavailable = []
+        visual = seen = acoustic = heard = None
+        vision = features.get("vision")
+        if vision is None:
+            vision = self._fetch("vision", video)
+        if vision is not None:
+            visual = self.visual_cortex(features=vision, decode=decode_visual)
+            seen = sense_tokens.vision_tokens(visual)
+        hearing = features.get("hearing")
+        if hearing is None:
+            hearing = self._fetch("hearing", audio)
+        if hearing is not None:
+            acoustic = self.auditory_cortex(audio, lengths=audio_lengths,
+                                            mask_input=mask_audio, features=hearing)
+            heard = sense_tokens.hearing_tokens(acoustic)
+        for name, value in (("vision", seen), ("hearing", heard)):
+            if value is None:
+                if self.training:
+                    raise RuntimeError(
+                        f"no {name} features for a training step: borrowed senses are "
+                        f"never trained blind (the trainer waits for a feature host)")
+                unavailable.append(name)
+        if seen is None:
+            seen = blank_tokens(self.cfg, batch, device, dtype, "vision")
+        if heard is None:
+            heard = blank_tokens(self.cfg, batch, device, dtype, "hearing")
+        return visual, seen, acoustic, heard, unavailable
 
     def ask(
         self, state: torch.Tensor, entity: torch.Tensor, kind: str = "object", max_len: int = 40
@@ -284,8 +361,13 @@ class Brain(nn.Module):
         mask_audio: bool = True,
         seen: Optional[Dict[str, torch.Tensor]] = None,
         heard: Optional[Dict[str, torch.Tensor]] = None,
+        features: Optional[Dict[str, Dict[str, torch.Tensor]]] = None,
     ) -> Dict[str, torch.Tensor]:
         """One perceptual moment. ``language_gate`` scalar in [0,1] gates comprehension.
+
+        ``features`` (borrowed senses): the frozen encoders' output for this moment,
+        ``{"vision": {"patches", "cls"}, "hearing": {"frames"}}``, from the feature
+        hosts. ``video`` / ``audio`` are then only measured (the mel for prosody).
 
         ``interoception`` is the being's own measured state, ``[B, len(CHANNELS)]``.
         Passing it puts "how am I" into the workspace beside "what do I see", which is
@@ -300,23 +382,38 @@ class Brain(nn.Module):
         reference = video if video is not None else telemetry
         batch = reference.shape[0]
         device, dtype = reference.device, reference.dtype
+        if self.borrowed:
+            dtype = telemetry.dtype
 
         # Top-down context: computed for a sense that runs here. A sense that runs
-        # elsewhere was given the same context, detached, by its caller.
+        # elsewhere was given the same context, detached, by its caller. Borrowed
+        # senses always need it: the thalamus attends with it.
         context = None
-        if seen is None or heard is None:
+        if seen is None or heard is None or self.borrowed:
             context = self.top_down_context(memory, narrative, affect_gain)
 
-        visual = None
-        if seen is None:
-            visual = self.visual_cortex(video, decode=decode_visual, modulation=context)
-            seen = sense_tokens.vision_tokens(visual)
-        acoustic = None
-        if heard is None:
-            acoustic = self.auditory_cortex(
-                audio, lengths=audio_lengths, mask_input=mask_audio, modulation=context
-            )
-            heard = sense_tokens.hearing_tokens(acoustic)
+        visual = acoustic = None
+        unavailable: list = []
+        if self.borrowed:
+            if seen is None or heard is None:
+                visual, own_seen, acoustic, own_heard, unavailable = self._borrowed_senses(
+                    video, audio, features, audio_lengths, mask_audio, decode_visual,
+                    batch, device, dtype)
+                seen = own_seen if seen is None else seen
+                heard = own_heard if heard is None else heard
+            # Attention at the relay, before the workspace: the frozen encoders cannot
+            # be modulated, so the context sets a gain on each sense's tokens here.
+            attended_seen, attended_heard = self.thalamus.attend(seen, heard, context)
+        else:
+            if seen is None:
+                visual = self.visual_cortex(video, decode=decode_visual, modulation=context)
+                seen = sense_tokens.vision_tokens(visual)
+            if heard is None:
+                acoustic = self.auditory_cortex(
+                    audio, lengths=audio_lengths, mask_input=mask_audio, modulation=context
+                )
+                heard = sense_tokens.hearing_tokens(acoustic)
+            attended_seen, attended_heard = seen, heard
 
         # A fully closed gate means the language cortex does not run. Zero-weighting it
         # instead would burn a forward and backward pass to produce no gradient, while
@@ -362,8 +459,8 @@ class Brain(nn.Module):
             self_tokens = self.self_system.tokens(interoception.to(dtype))
 
         workspace = self.prefrontal_cortex(
-            slots=seen["slots_last"],
-            audio_frames=heard["frames"],
+            slots=attended_seen["slots_last"],
+            audio_frames=attended_heard["frames"],
             text_tokens=text_tokens,
             sensor=sensor_latent,
             brainstem=brainstem_latent,
@@ -410,11 +507,25 @@ class Brain(nn.Module):
                 output["visual_reconstruction"] = visual["reconstruction"]
                 output["decoder_masks"] = visual["decoder_masks"]
                 output["decoded_frames"] = visual["decoded_frames"]
+                if "feature_target" in visual:
+                    output["visual_target"] = visual["feature_target"]
+        elif self.borrowed:
+            # Sight unavailable: no objects to report, of the right shape.
+            output["object_slots"] = seen["slots_last"].unsqueeze(1)
+            output["identity"] = seen["identity_summary"][:, None, None].expand(
+                -1, 1, self.cfg.num_object_slots, -1)
         if acoustic is not None:
-            output["mel"] = acoustic["mel"]
+            if acoustic.get("mel") is not None:
+                output["mel"] = acoustic["mel"]
             if "mel_reconstruction" in acoustic:
                 output["mel_reconstruction"] = acoustic["mel_reconstruction"]
                 output["mel_mask"] = acoustic["mel_mask"]
+            if "feature_reconstruction" in acoustic:
+                output["audio_reconstruction"] = acoustic["feature_reconstruction"]
+                output["audio_target"] = acoustic["feature_target"]
+                output["audio_mask"] = acoustic["feature_mask"]
+        if unavailable:
+            output["unavailable"] = tuple(unavailable)
         if self_tokens is not None:
             output["self_tokens"] = self_tokens
         return output

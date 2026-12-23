@@ -262,8 +262,10 @@ def test_the_self_knows_its_body_and_cannot_reach_it():
         for module in _imports(path, "brain.selfhood"):
             assert not module.startswith(("brain.distributed", "brain.remote")), module
 
+    # ``senses``: which borrowed senses are usable now — a reader. Saying a sense went
+    # dark is the owner's code's (``Body.sense``), never the view's.
     readers = {"version", "parts", "part", "channels", "offered", "offer", "usable",
-               "prior", "events_since", "recent_events", "describe", "snapshot"}
+               "prior", "events_since", "recent_events", "describe", "snapshot", "senses"}
     public = {name for name in dir(BodyView) if not name.startswith("_")}
     assert public == readers
     assert not public & {"update", "coordinator", "submit", "pair", "revoke", "enroll",

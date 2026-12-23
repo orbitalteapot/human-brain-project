@@ -445,7 +445,11 @@ def test_no_parameter_is_dead(trainer, tiny, video_file, text_dir, speech_dir):
     # spuriously or force those pathways to be initialized in a way that destabilizes
     # the sensory cortices, which is the trade the zero-init exists to avoid.
     model = trainer.model
-    reached = {name: False for name, _ in model.named_parameters()}
+    # Every TRAINABLE parameter (grown senses: all of them; borrowed senses hold their
+    # frozen encoders outside the brain — tests/test_borrowed_senses.py measures those).
+    frozen = [name for name, p in model.named_parameters() if not p.requires_grad]
+    assert not frozen, f"a grown brain has nothing frozen: {frozen[:5]}"
+    reached = {name: False for name, p in model.named_parameters() if p.requires_grad}
     for _ in range(3):
         for source, loader in loaders.items():
             model.zero_grad(set_to_none=True)

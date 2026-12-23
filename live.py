@@ -77,6 +77,9 @@ def main() -> None:
     parser.add_argument("--device", default="auto")
     parser.add_argument("--preset", default=None)
     parser.add_argument("--set", action="append", metavar="field=value")
+    from brain.regionparallel.launch import add_feature_arguments
+
+    add_feature_arguments(parser)
     args = parser.parse_args()
 
     cfg = load_config(args.checkpoint, args.set, getattr(args, 'preset', None))
@@ -88,6 +91,12 @@ def main() -> None:
     model = Brain(cfg).to(device=device, dtype=cfg.torch_dtype)
     if args.checkpoint.exists():
         payload = torch.load(args.checkpoint, map_location=device, weights_only=False)
+        if "model" in payload:
+            # Grown senses under a borrowed brain (or the reverse): the core is kept and
+            # the senses' replacement is said plainly.
+            from brain.checkpoint import replace_senses
+
+            payload = replace_senses(payload, cfg.senses)
         loaded, _, missing = load_compatible(model, payload.get("model", payload))
         print(f"Loaded {loaded} tensors from {args.checkpoint} ({len(missing)} newly initialized).")
     else:
@@ -96,6 +105,16 @@ def main() -> None:
             "Train the modules first: train_reading.py, train_vision.py, then train.py."
         )
     model.eval()
+
+    # Borrowed senses: the camera's frames and the microphone's sound go to a feature
+    # host's encoder. With none serving one, that sense is unavailable and the being is
+    # told so — this machine runs a frozen encoder only with --encode-on-coordinator.
+    feature_server = None
+    if cfg.senses == "pretrained":
+        from brain.regionparallel.launch import start_features
+
+        model.feature_source, feature_server = start_features(
+            args, cfg, device, None, raw_only=True)
 
     # Weights are semantic memory; this is everything else, and it is what makes a
     # restart a continuation rather than amnesia.
@@ -128,6 +147,8 @@ def main() -> None:
                       consult=consult, workspace=args.workspace,
                       journal=args.journal, deliberation=args.deliberation, device=choice,
                       body=nerves.body)
+    # The owner's body schema hears when a borrowed sense goes dark; the self reads it.
+    session.senses_reporter = nerves.body.sense
 
     if args.autonomous:
         from brain.autonomy import AutonomyLoop
@@ -161,6 +182,10 @@ def main() -> None:
     finally:
         nerves.stop()
         save()
+        if getattr(model.feature_source, "pool", None) is not None:
+            model.feature_source.pool.stop()
+        if feature_server is not None:
+            feature_server.stop()
 
 
 if __name__ == "__main__":

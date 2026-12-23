@@ -80,6 +80,12 @@ class InteractionSession:
         # much of the body is usable. Without one the body reads whole, as in training.
         self.body = None
 
+        # Borrowed senses: whether sight and hearing could be used at the last moment,
+        # and who to tell when that changes (the owner's code sets ``senses_reporter``
+        # to its body schema's ``sense``; with none, it is printed once per change).
+        self.senses_reporter = None
+        self._sense_state: Dict[str, bool] = {}
+
         self.frames: Deque[np.ndarray] = deque(maxlen=cfg.video_frames)
         self.audio: Deque[np.ndarray] = deque(maxlen=8)
         self.last_outputs: Optional[Dict[str, torch.Tensor]] = None
@@ -172,6 +178,7 @@ class InteractionSession:
         self.state.memory = outputs["memory"]
         self.state.steps += 1
         self.last_outputs = outputs
+        self._report_senses(outputs)
 
         # Surprise is how wrong the LAST moment's prediction was about THIS one — what
         # training scores (the prediction made at t against the workspace at t+1). It
@@ -239,6 +246,30 @@ class InteractionSession:
                 visual=outputs["identity"][0, -1].mean(dim=0),
             )
         return outputs
+
+    #: A borrowed sense by its modality, in the words the body schema uses.
+    SENSE_WORDS = {"vision": "sight", "hearing": "hearing"}
+
+    def _report_senses(self, outputs: Dict[str, torch.Tensor]) -> None:
+        """Tell the being when a borrowed sense goes dark or comes back.
+
+        Its frozen encoder runs on a feature host; with none serving it, this machine
+        does not run it in its place — the moment is perceived without that sense
+        (blank tokens) and the body schema says the sense is unavailable."""
+        if getattr(self.cfg, "senses", "grown") != "pretrained":
+            return
+        dark = set(outputs.get("unavailable", ()) or ())
+        for modality, word in self.SENSE_WORDS.items():
+            usable = modality not in dark
+            if self._sense_state.get(word) == usable:
+                continue
+            first = word not in self._sense_state
+            self._sense_state[word] = usable
+            why = "" if usable else "no machine serves its frozen encoder now"
+            if self.senses_reporter is not None:
+                self.senses_reporter(word, usable, why)
+            elif not (first and usable):
+                print(f"My {word} is " + ("available again." if usable else f"unavailable: {why}."))
 
     @torch.no_grad()
     def respond(self, heard: str, speaker: str = "you") -> Dict[str, object]:

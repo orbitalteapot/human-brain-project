@@ -48,6 +48,7 @@ from .losses import (
 )
 from .curiosity import Curiosity
 from .regions import senses as sense_tokens
+from .regions import sources
 from .regions.basal_ganglia import mask_actions
 from .regions.senses import HEARING, VISION
 from .memory.episodic import familiarity
@@ -121,12 +122,31 @@ class LifespanTrainer:
         curriculum: Optional[Curriculum] = None,
         episodic: Optional[EpisodicStore] = None,
         regions=None,
+        features=None,
     ):
         """``regions``: a ``brain.regionparallel.RegionSet`` — the senses it names are
         trained elsewhere (another machine, or the in-process harness) and this trainer
-        holds the core. None trains the whole brain here, as always."""
+        holds the core. None trains the whole brain here, as always.
+
+        ``features`` (borrowed senses, ``cfg.senses == "pretrained"``): where the frozen
+        encoders' features come from — ``brain.regions.sources.HostFeatures`` (the
+        feature hosts; training pauses while none serves an encoder) or, only when the
+        owner asked, ``LocalFeatures`` (this machine)."""
         self.cfg = cfg
         self.device = device
+        self.borrowed = getattr(cfg, "senses", "grown") == "pretrained"
+        if self.borrowed and regions is not None:
+            raise ValueError(
+                "--split trains grown senses on other machines. Borrowed senses are "
+                "frozen encoders served by the feature hosts (--feature-hosts), and their "
+                "trainable parts stay here with the core.")
+        self.sense_features = features
+        if features is not None:
+            # A brain shared with a conversation keeps the source it was given there.
+            model.feature_source = features
+        # The frozen encoders' fingerprints this brain's senses were trained with (from
+        # its checkpoint, or the hosts once they report): saved, never their weights.
+        self._sense_digests: Dict[str, str] = {}
         self.model = model.to(device=device, dtype=cfg.torch_dtype)
         # Hippocampus.forward deliberately runs the recurrence in fp32, but the blanket
         # cast above takes the cell's weights to bf16 with everything else, and fp32
@@ -269,6 +289,7 @@ class LifespanTrainer:
             else:
                 # What actually loaded, which after a fallback is not what was asked for.
                 print(f"Teacher: {self.teacher.describe()} · distilling from step 0")
+
         self._learning_progress = 0.0
         self.correctness = CorrectnessLog()
         self.self_model = SelfModel()
@@ -354,12 +375,21 @@ class LifespanTrainer:
         """
         remote = self._remote()
         regions = self.target
-        if VISION in remote:
+        features = kwargs.get("features")
+        if self.borrowed:
+            # The EMA copy of the trainable parts, on the same frozen features.
+            slots = sense_tokens.vision_target_tokens(regions["visual_cortex"](
+                features=features["vision"], decode=False))["slots_last"]
+            acoustic = sense_tokens.hearing_target_tokens(regions["auditory_cortex"](
+                None, mask_input=False, features=features["hearing"]))
+        elif VISION in remote:
             slots = self.regions.target(window, VISION)["slots_last"]
         else:
             slots = sense_tokens.vision_target_tokens(
                 regions["visual_cortex"](kwargs["video"], decode=False))["slots_last"]
-        if HEARING in remote:
+        if self.borrowed:
+            pass
+        elif HEARING in remote:
             acoustic = self.regions.target(window, HEARING)
         else:
             acoustic = sense_tokens.hearing_target_tokens(
@@ -706,6 +736,16 @@ class LifespanTrainer:
         that runs here, received as values from one that runs elsewhere."""
         remote = self._remote()
         out: Dict[str, torch.Tensor] = {}
+        if self.borrowed:
+            from .regions.borrowed import masked_feature_loss
+
+            out.update(sense_tokens.borrowed_vision_objectives(
+                current["visual_reconstruction"], current["visual_target"],
+                current["decoder_masks"], current["identity"]))
+            out["audio_recon"] = masked_feature_loss(
+                current["audio_reconstruction"], current["audio_target"],
+                current["audio_mask"], current.get("audio_padding"))
+            return out
         if VISION in remote:
             out.update(self.regions.objectives(index, VISION))
         else:
@@ -720,6 +760,62 @@ class LifespanTrainer:
                 current["mel_reconstruction"], current["mel"], current["mel_mask"]))
         return out
 
+    # ------------------------------------------------------- borrowed senses
+    def begin_life(self) -> Optional[int]:
+        """A NEW brain's first moment (no checkpoint to continue): with borrowed senses,
+        reading begins from the teacher's lexicon where the vocabularies agree. The rows
+        stay trainable — the being's own from here on — and the EMA copy starts from
+        the same rows; nothing of the teacher's table is kept. Never called on a brain
+        that has lived: its lexicon is what it learned."""
+        if not (self.borrowed and getattr(self.cfg, "lexicon_from_teacher", True)):
+            return None
+        from .regions.lexicon import borrow_lexicon
+
+        count = borrow_lexicon(self.model, self.cfg, self.teacher)
+        if count and "language_cortex" in self.target:
+            with torch.no_grad():
+                self.target["language_cortex"].embedding.weight.copy_(
+                    self.model.language_cortex.embedding.weight)
+        return count
+
+    def _require_features(self):
+        if self.sense_features is None:
+            raise RuntimeError(
+                "This brain's senses are borrowed (senses='pretrained'): their frozen "
+                "encoders run on the feature hosts. Start them and pass --feature-hosts, "
+                "or --encode-on-coordinator to run DINOv2 and Whisper on this machine.")
+        return self.sense_features
+
+    def _media_features(self, batch: Dict[str, object]):
+        """A media batch's frozen features on this device: already collected (the
+        batch carries them), asked for ahead (``lookahead``'s ticket), or asked for
+        now. A borrowed sense is never trained without its features: with no host
+        serving an encoder this waits, and says it is paused."""
+        given = batch.get("features") if isinstance(batch, dict) else None
+        ticket = batch.pop("feature_ticket", None) if isinstance(batch, dict) else None
+        source = self._require_features()
+        if given is None:
+            given = source.collect(ticket) if ticket is not None else source.media(batch)
+        record = getattr(source, "digests", None)
+        if record is not None:
+            for name, digest in record().items():
+                self._sense_digests.setdefault(name, digest)
+        return sources.to_device(given, self.device, self.cfg.torch_dtype)
+
+    def senses_record(self) -> dict:
+        """What a checkpoint keeps of the senses: which kind, and for borrowed ones the
+        frozen encoders' specs and fingerprints — never their weights."""
+        if not self.borrowed:
+            return {"mode": "grown"}
+        from .regions.frozen import specs_for
+
+        digests = dict(self._sense_digests)
+        if self.sense_features is not None:
+            digests.update({k: v for k, v in self.sense_features.digests().items() if v})
+        return {"mode": "pretrained",
+                "encoders": {name: {"spec": spec, "digest": digests.get(name)}
+                             for name, spec in specs_for(self.cfg).items()}}
+
     # ------------------------------------------------------- media (sequences)
     def media_step(self, batch: Dict[str, object]) -> Dict[str, float]:
         """Truncated BPTT over consecutive windows of lived experience.
@@ -732,7 +828,12 @@ class LifespanTrainer:
         difference, held exact by ``tests/test_region_parallel.py``.
         """
         remote = self._remote()
-        video = None if VISION in remote else batch["video"].to(self.device, non_blocking=True)
+        # Borrowed senses: the frozen encoders' features for every window of the batch,
+        # from the feature hosts (waiting — paused — while none serves an encoder). The
+        # frames are not needed here at all; the sound only for the measured mel.
+        features = self._media_features(batch) if self.borrowed else None
+        video = None if (VISION in remote or self.borrowed) else \
+            batch["video"].to(self.device, non_blocking=True)
         audio = None if HEARING in remote else batch["audio"].to(self.device, non_blocking=True)
         text = batch["text"].to(self.device, non_blocking=True)
         sensors = batch["sensors"].to(self.device, non_blocking=True)
@@ -788,6 +889,7 @@ class LifespanTrainer:
                     interoception=self_state,
                     affect_gain=affect_gain,
                     decode_visual=True,
+                    **({"features": sources.window(features, index)} if self.borrowed else {}),
                 )
                 states.append(current)
                 memory = current["memory"]
@@ -933,6 +1035,7 @@ class LifespanTrainer:
                     drives=drives.to(dtype),
                     age_fraction=age.to(dtype),
                     language_gate=torch.full((batch_size, 1), grounding_gate, device=self.device, dtype=dtype),
+                    features=sources.window(features, index + 1),
                 )
                 predicted = self.model.cerebellum.predict_next_passive(states[index]["memory"])
                 accumulate("world", F.smooth_l1_loss(predicted, target))
@@ -986,8 +1089,12 @@ class LifespanTrainer:
             variance, covariance = variance_covariance(workspaces.reshape(-1, self.cfg.model_dim))
 
             count = float(length)
+            # Grown vision rebuilds pixels; borrowed vision rebuilds the frozen features.
+            seeing = (self.cfg.feature_reconstruction_weight * totals["features"]
+                      if self.borrowed else
+                      self.cfg.pixel_reconstruction_weight * totals["pixels"])
             loss = (
-                self.cfg.pixel_reconstruction_weight * totals["pixels"] / count
+                seeing / count
                 + self.cfg.audio_reconstruction_weight * totals["audio_recon"] / count
                 + self.cfg.world_loss_weight * totals.get("world", 0.0) / max(count - 1, 1)
                 + self.cfg.slot_dynamics_weight * totals.get("slots", 0.0)
@@ -1076,9 +1183,10 @@ class LifespanTrainer:
                 flat.std(dim=0).mean() if flat.shape[0] > 1 else torch.zeros((), device=flat.device)
             )
 
+        seen_name = "features" if self.borrowed else "pixels"
         return {
             "loss": float(loss.detach()),
-            "pixels": float(totals["pixels"].detach()) / count,
+            seen_name: float(totals[seen_name].detach()) / count,
             "audio_recon": float(totals["audio_recon"].detach()) / count,
             "world": float(totals.get("world", torch.zeros(())).detach()) / max(count - 1, 1),
             "slots": float(totals.get("slots", torch.zeros(())).detach()),
@@ -1313,24 +1421,34 @@ class LifespanTrainer:
         while this step trains instead of at the start of the next.
         """
         remote_senses = self.regions is not None and self.regions.prefetching()
-        if not ((self.teacher.ready and self.teacher.remote) or remote_senses):
+        hosts = self.borrowed and isinstance(self.sense_features, sources.HostFeatures)
+        if not ((self.teacher.ready and self.teacher.remote) or remote_senses or hosts):
             yield from batches
             return
-        iterator = iter(batches)
-        try:
-            pending = self._request_ahead(next(iterator))
-        except StopIteration:
-            return
-        for item in iterator:
-            upcoming = self._request_ahead(item)
-            yield pending
-            pending = upcoming
-        yield pending
+        # Feature hosts have no staleness to fear: their features are asked for
+        # ``feature_depth`` batches ahead, so the hosts encode while this trains.
+        ahead = max(1, int(self.feature_depth)) if hosts else 1
+        import collections
+
+        queue: "collections.deque" = collections.deque()
+        for item in batches:
+            queue.append(self._request_ahead(item))
+            if len(queue) > ahead:
+                yield queue.popleft()
+        while queue:
+            yield queue.popleft()
+
+    #: Media batches whose features are asked of the hosts ahead of the one training.
+    feature_depth = 4
 
     def _request_ahead(self, item):
         source, batch = item
         if source == "media" and isinstance(batch, dict) and self.regions is not None:
             self.regions.prefetch(batch)
+        if source == "media" and isinstance(batch, dict) and self.borrowed \
+                and isinstance(self.sense_features, sources.HostFeatures) \
+                and "features" not in batch and "feature_ticket" not in batch:
+            batch["feature_ticket"] = self.sense_features.submit(batch)
         if source == "text" and isinstance(batch, dict) and "teacher_targets" not in batch \
                 and self._teaching():
             batch["teacher_targets"] = self.teacher.request_targets(
@@ -1416,12 +1534,26 @@ class LifespanTrainer:
         audio_lengths = batch["audio_length"].to(self.device)
         text_lengths = batch.get("ctc_length", batch["text_length"]).to(self.device)
 
+        heard = None
+        if self.borrowed:
+            # The utterance goes to a host's Whisper as it is (pausing while none
+            # serves it); what comes back is heard by the trainable ear here.
+            heard = self._require_features().encode("hearing", audio, long=True, wait=True)
+            heard = sources.to_device(
+                {"hearing": heard}, self.device, self.cfg.torch_dtype)["hearing"]
         with self._autocast():
-            encoded = self.model.auditory_cortex(
-                audio.to(self.cfg.torch_dtype), lengths=audio_lengths, mask_input=True
-            )
-            terms = sense_tokens.speech_objectives(
-                self.model.auditory_cortex, encoded, text, audio_lengths, text_lengths)
+            if self.borrowed:
+                encoded = self.model.auditory_cortex(
+                    audio.to(self.cfg.torch_dtype), lengths=audio_lengths, mask_input=True,
+                    features=heard)
+                terms = sense_tokens.borrowed_speech_objectives(
+                    self.model.auditory_cortex, encoded, text, audio_lengths, text_lengths)
+            else:
+                encoded = self.model.auditory_cortex(
+                    audio.to(self.cfg.torch_dtype), lengths=audio_lengths, mask_input=True
+                )
+                terms = sense_tokens.speech_objectives(
+                    self.model.auditory_cortex, encoded, text, audio_lengths, text_lengths)
             hearing, reconstruction = terms["ctc"], terms["audio_recon"]
             loss = (
                 self.cfg.hearing_weight * hearing
@@ -1540,6 +1672,10 @@ class LifespanTrainer:
             ),
             "last_surprise": self._last_surprise,
             "learning_progress": self._learning_progress,
+            # Which senses, and for borrowed ones the frozen encoders' specs and
+            # fingerprints: the hosts are checked against them on resume. The
+            # encoders' weights are never in this file.
+            "senses": self.senses_record(),
         }
         result = safe_save(payload, path, keep=keep, milestone=milestone)
         if not result["saved"]:
@@ -1558,6 +1694,25 @@ class LifespanTrainer:
         # whenever the architecture does — and the autobiography must outlive both.
         self.self_model.save(path.with_suffix(path.suffix + ".self.json"))
         return result
+
+    def _moments_by_name(self, checkpoint: dict) -> Optional[dict]:
+        """The checkpoint's optimizer state re-laid for this trainer's groups by
+        parameter name — every core parameter keeps its moments when the senses
+        around it were replaced. None when the old layout cannot be rebuilt."""
+        from dataclasses import fields as dataclass_fields
+
+        from .regionparallel import assemble
+
+        stored = checkpoint.get("config") or {}
+        known = {f.name for f in dataclass_fields(Config)}
+        try:
+            old = Config(**{k: v for k, v in stored.items() if k in known})
+            return assemble.merge_optimizer_states(
+                [(assemble.layout(old), checkpoint["optimizer"])], self._group_names)
+        except Exception as error:      # never crash a load over moments
+            print(f"Optimizer moments not carried across the change of senses ({error}); "
+                  f"they start fresh.")
+            return None
 
     def _whole_state(self):
         """The model, EMA copy and optimizer state of the whole brain, in the
@@ -1599,9 +1754,26 @@ class LifespanTrainer:
         checkpoint, source = load_newest_valid(path, map_location=self.device)
         if checkpoint is None:
             print(f"No loadable checkpoint at {path}; starting fresh.")
+            self.begin_life()
             return
         if source != path:
             print(f"Recovered from {source.name} — the newest generation was unusable.")
+        from .checkpoint import replace_senses
+
+        checkpoint = replace_senses(checkpoint, getattr(self.cfg, "senses", "grown"))
+        if "senses_replaced" in checkpoint and checkpoint.get("optimizer"):
+            # The core keeps its Adam moments: matched by parameter name against the
+            # layout of the brain that wrote them, not by position.
+            checkpoint["optimizer"] = self._moments_by_name(checkpoint)
+            if checkpoint["optimizer"] is None:
+                checkpoint.pop("optimizer")
+        record = checkpoint.get("senses") or {}
+        if self.borrowed and record.get("mode") == "pretrained":
+            digests = {name: (entry or {}).get("digest")
+                       for name, entry in (record.get("encoders") or {}).items()}
+            self._sense_digests.update({k: v for k, v in digests.items() if v})
+            if self.sense_features is not None:
+                self.sense_features.expect(self._sense_digests)
         if self.regions is not None and self.regions.names():
             checkpoint = self._load_regions(checkpoint)
         loaded, skipped, missing = load_compatible(self.model, checkpoint["model"])

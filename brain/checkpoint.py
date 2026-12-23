@@ -313,3 +313,56 @@ def load_newest_valid(path: Union[str, Path], map_location="cpu") -> Tuple[Optio
         except Exception as error:
             print(f"  {candidate.name}: unreadable ({type(error).__name__}), trying the previous")
     return None, path
+
+
+# ------------------------------------------------------------- the kind of senses
+SENSE_MODULES = ("visual_cortex", "auditory_cortex")
+
+
+def senses_of(payload: dict) -> str:
+    """Which senses a checkpoint's brain had: ``grown`` (the default, and every
+    checkpoint written before borrowed senses existed) or ``pretrained``."""
+    record = payload.get("senses") if isinstance(payload, dict) else None
+    if isinstance(record, dict) and record.get("mode"):
+        return str(record["mode"])
+    config = payload.get("config") if isinstance(payload, dict) else None
+    if isinstance(config, dict) and config.get("senses"):
+        return str(config["senses"])
+    return "grown"
+
+
+def replace_senses(payload: dict, senses: str, log=print) -> dict:
+    """A checkpoint whose senses are of another kind than the brain loading it: the
+    whole core is kept and the senses' tensors are dropped, said plainly.
+
+    Grown and borrowed senses share no tensor names (``regions/borrowed.py``), so this
+    would happen by name anyway; doing it here means the EMA copy and the optimizer's
+    moments of the senses go too, and the owner is told what happened rather than
+    reading it off a count of skipped tensors.
+    """
+    was = senses_of(payload)
+    if was == senses:
+        return payload
+    out = dict(payload)
+    out["model"] = {k: v for k, v in payload.get("model", {}).items()
+                    if not k.startswith(tuple(f"{m}." for m in SENSE_MODULES))}
+    if isinstance(payload.get("target"), dict):
+        out["target"] = {k: v for k, v in payload["target"].items()
+                         if not k.startswith(tuple(f"modules_.{m}." for m in SENSE_MODULES))}
+    dropped = len(payload.get("model", {})) - len(out["model"])
+    if senses == "pretrained":
+        log(f"This brain's senses were grown — vision from pixels, hearing from the "
+            f"waveform. They are REPLACED: frozen pretrained encoders (DINOv2, Whisper) on "
+            f"the feature hosts now see and hear, and the trainable parts above them — "
+            f"slot attention, temporal integration and identity; the hearing projector, "
+            f"transformer and CTC head — START UNTRAINED. Everything else is kept as it "
+            f"was: the workspace, memory, the self, choosing, prediction, drives, reading "
+            f"and writing ({dropped} sense tensors dropped).")
+    else:
+        log(f"This brain's senses were borrowed (frozen pretrained encoders). They are "
+            f"REPLACED by grown senses, which START UNTRAINED from pixels and the "
+            f"waveform. Everything else is kept as it was ({dropped} sense tensors "
+            f"dropped).")
+    out["senses_replaced"] = (was, senses)
+    return out
+

@@ -79,14 +79,133 @@ feature still exact) and a host that joins takes shards; prefetch removes the wa
 a host without the file hands its shard on; a host with other weights is refused and
 the coordinator fills in; and shards in flight split 6:2 between hosts measuring 3:1.
 
-**The interface** for the brain's senses (swapping the sense modules is the next step,
-not built here): `FeaturePool.encode(window_ids) -> {encoder: {name: tensor}}`, or
+**The interface** the brain's borrowed senses read (below, *Borrowed senses*):
+`FeaturePool.encode(window_ids) -> {encoder: {name: tensor}}`, or
 `FeaturePool.stream(loader, depth)` yielding `(batch, features, report)` where
 `features["vision"]["patches"]` is `[B, L, frames, 64, 768]`,
 `features["vision"]["cls"]` `[B, L, frames, 768]` and `features["hearing"]["frames"]`
 `[B, L, 25, 1280]` (fp16), and `report` gives the wait, latency, bytes and which
 host served what. `pool.describe()` is the placement: who serves what, at what
 measured throughput, with what share — and why a host is not used.
+
+## Borrowed senses: the Spark holds only what is trained
+
+`cfg.senses = "pretrained"` (every preset from 16 GB up; `"grown"` is unchanged and
+is what every older checkpoint and test was). The owner's rule: **nothing that is not
+trained runs on the coordinator.** DINOv2 ViT-B/14 and Whisper large-v3-turbo's encoder
+run on the feature hosts; the Spark trains the self and everything coupled to it every
+moment, plus the trainable cortex above the frozen features.
+
+| Sense | Frozen, on the hosts | Trainable, on the Spark |
+|---|---|---|
+| vision | DINOv2 patch tokens pooled 2×2 (64 a frame) + CLS, fp16 | projection, **slot attention** over the patch features (slots carried frame to frame), a **DINOSAUR** decoder that rebuilds the frozen features from the slots (no pixels), temporal integration of the frames' scenes with the CLS, the identity head |
+| hearing | Whisper positions, 2 s → 25, fp16 | projector, a small transformer (rotary), a character **CTC** head (4 characters a position: 12.5 positions a second is too few for CTC), and a light acoustic objective: rebuild the frozen features of masked positions |
+| reading | — | the shared lexicon, **initialised from the teacher's input embeddings** (hf: same ids; sub: row selection through the cut; mapped to the brain's width by the table's principal axes) and **trainable** — the being's own from the first step. No teacher table is kept. Bytes, or a teacher that cannot be read from the local cache: said, and random rows |
+
+Both senses hand the core the same token sets as grown ones (`brain/regions/senses.py`),
+so the workspace, memory, the self and the awareness battery's streams are unchanged.
+Grown and borrowed senses share no tensor name.
+
+**Attention moved to the thalamus.** A frozen encoder cannot be modulated, so the
+top-down context (the memory a moment ago, the narrative, and the affect gain) sets a
+gain and shift on each sense's tokens at the thalamic relay, before the workspace
+(`Thalamus.attend`; slots for vision, frames for hearing). The affect gain head keeps
+its outlet — trained by whether attending that way helped — and since the trainable
+senses always run on the Spark, it keeps it even though the encoders are elsewhere
+(unlike `--split`, where it loses it: `tests/test_region_parallel.py`).
+
+**Where the features come from** (`brain/regions/sources.py`):
+
+* `HostFeatures` — the `FeaturePool`: media windows by id from each host's own corpus
+  copy, asked for `--feature-depth` batches ahead; raw input (a speech-corpus
+  utterance, a camera, a microphone) sent as it is (`encode_raw` on the host). With **no
+  host serving an encoder, training pauses** and says so once (`!! Training paused: no
+  connected host serves vision …`), and resumes when one joins (`Training resumed …`).
+  The coordinator's media loader decodes no pixels in this mode (`frames=False`).
+* `LocalFeatures` — this machine runs the encoders. **Only** with the owner's
+  `--encode-on-coordinator` (a single-machine setup; also as the pool's fallback when
+  hosts are configured). It is the only place a frozen encoder is ever built on the
+  coordinator, and every construction is counted (`frozen.constructed()`), which is how
+  `tests/test_borrowed_senses.py` holds "never without the flag".
+* In conversation (`live.py`) camera frames and sound go to a host's encoder; with none
+  serving one, that moment is perceived without the sense (blank tokens) and the body
+  schema says so — `My sight is unavailable: no machine serves its frozen encoder now` as
+  an `unavailable` event (then `returned`), which the Mind writes to the autobiography.
+
+**Checkpoints.** The encoders' weights are never in `brain.pt`; `payload["senses"]`
+holds each encoder's spec and its weights' fingerprint, and on resume the pool refuses
+a host whose fingerprint differs. A grown checkpoint loaded with `senses=pretrained`
+keeps the whole core — workspace, memory, the self, choosing, prediction, drives,
+reading and writing, and their Adam moments, matched by name — and says plainly that
+the senses are REPLACED and START UNTRAINED above the frozen encoders.
+
+`--split` (trainable senses on other machines) is for grown senses; with borrowed ones
+it is refused and `--feature-hosts` is the switch.
+
+### The Spark preset, grown into what the senses gave back
+
+Counted on the meta device (`brain.hardware.training_memory`), byte vocabulary:
+
+| Region | Trainable | Frozen (on the hosts) | was (grown spark, width 2816) |
+|---|---|---|---|
+| workspace (prefrontal, **24 layers**) | 1.72B | — | 0.66B (7 layers) |
+| speaking (Broca) | 0.64B | — | 0.78B |
+| reading (language cortex) | 0.42B | — | 0.51B |
+| narrative (**4 layers**) | 0.34B | — | 0.25B |
+| vision (slots 85M, decoder 30M, temporal 139M, identity 7M, projections 4M) | 0.27B | DINOv2 ViT-B/14 0.087B | 1.10B |
+| cerebellum (**2 residual blocks** 191M + predictors) | 0.26B | — | 0.09B |
+| hearing (transformer 208M, summary 26M, heads 9M) | 0.24B | Whisper-turbo encoder 0.635B | 0.67B |
+| hippocampus | 0.15B | — | 0.18B |
+| self, thalamus (the two gains 39M), association, inquiry, choosing, drives, brainstem | 0.15B | — | 0.14B |
+| **total** | **4.20B** | **0.72B** | 4.36B |
+
+Width 2560 (from 2816) is what keeps the whole at ~4.2B with a 24-layer workspace; a
+teacher's vocabulary adds V × 2560 to the shared lexicon (a 248k vocabulary 0.64B, a
+`sub:` cut of it proportionally less).
+
+Memory on the Spark at batch 10 × 16 windows: training state 30.5 GB (8-bit Adam, bf16
+weights and gradients, the EMA copy), activations ≤ 41.6 GB (the per-window figure
+measured on *grown* senses, scaled to the width — an upper bound, since borrowed vision
+has no frame encoder), the full episodic bank 5.4 GB, features in flight 0.7 GB (fp16,
+the current batch and four ahead): **≤ 78 GB of 128**, and no encoder. With
+`--encode-on-coordinator` +1.4 GB of fp16 encoder weights (79.7 GB). With the fp32
+AdamW fallback the state is 55.7 GB (103 GB — over the 80% line). A local bf16 9B
+teacher would add ~20 GB; the owner's rule puts it on another machine too
+(`remote:<device>:<model>`). `scripts/preflight.py` prints this for the configured run
+and says where the encoders run; `scripts/vram_probe.py` measures it, with synthetic
+host features and no encoder (or the encoders here with `--encode-on-coordinator`).
+
+The 16/24/32 GB presets are borrowed too, the core scaled to fit: 0.64B / 0.98B / 1.43B
+trainable (workspace 12 / 13 / 14 layers), ≤ 13 / 20 / 28 GB by the same estimate.
+
+**Corpus.** DINOv2 reads 224 px: `scripts/transcode_life.py --resolution 224` keeps a
+256-pixel short side. At a fixed CRF H.264 spends roughly pixels^0.75, so the 175,000-hour
+life is ~35 TB at 256p against ~14 TB at 128p (~200 MB an hour, audio included) — on
+every host that serves vision, since each reads its own copy.
+
+### Gradient paths that changed (borrowed senses only)
+
+* the affect gain head → the thalamic gains (was: each grown sense's top-down
+  modulation); the hippocampal projection and narrative state likewise feed the gains;
+* borrowed vision is trained by feature reconstruction (DINOSAUR), mask entropy, slot
+  usage, identity invariance, and through its tokens by everything downstream — never by
+  pixels;
+* borrowed hearing's CTC head reads the trainable transformer; its masked-feature
+  objective replaces masked-mel; prosody is still measured from the waveform's mel;
+* the EMA target copies the trainable parts and reads the same frozen features;
+* the cerebellum's new residual blocks sit before its world model (zero-initialised).
+
+### Only on the real machines
+
+* the real DINOv2-B and Whisper-turbo weights (the stand-ins share the code path and
+  geometry) and their fingerprints across hosts;
+* whether the hosts keep up with a step at the Spark's batch (138 MB of features a
+  step) — the pool's `feature_wait` says;
+* the activation figure for borrowed senses at width 2560 (`scripts/vram_probe.py`);
+* DINOSAUR slots on a life's footage (object discovery from frozen features is
+  established on images and video; on this corpus it is untested);
+* CTC through 4× upsampled 12.5 Hz positions on real speech;
+* initialising the lexicon from Qwen3.5's table (the cache layout of that model).
 
 ## Where the brain is heavy (measured)
 

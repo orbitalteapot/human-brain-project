@@ -46,6 +46,12 @@ outweigh it within a few asks.
 
 ``describe()`` is a rendering of these fields in plain first-person sentences, like
 ``SelfModel.describe``: a field that was not measured is left out, never guessed.
+
+**Senses.** With borrowed senses, sight and hearing are frozen encoders a part of the
+body runs (a feature host), never this machine. When no part serves one, the owner's
+code says so with ``sense(name, available=False, why=...)``: the self is told — an
+``unavailable`` event (and ``returned`` when a part serves it again), a sentence in
+``describe()`` — rather than this machine running the encoder in its place.
 """
 
 from __future__ import annotations
@@ -361,6 +367,7 @@ class Body:
         self._seq = 0
         self.version = 0
         self.updated: Optional[float] = None
+        self._senses: Dict[str, Tuple[bool, str]] = {}   # "sight"/"hearing" -> (usable, why)
 
     # ---------------------------------------------------------------- update
     def update(self, status) -> List[BodyEvent]:
@@ -432,6 +439,28 @@ class Body:
     def view(self) -> "BodyView":
         """What the self holds: this body, read-only."""
         return BodyView(self)
+
+    def sense(self, name: str, available: bool, why: str = "") -> Optional[BodyEvent]:
+        """Whether a sense (``sight``, ``hearing``) can be used now — set by the owner's
+        code when no part serves its encoder, or one does again. An event only on a
+        change, so a sense that stays dark is said once."""
+        with self._lock:
+            before = self._senses.get(name)
+            self._senses[name] = (bool(available), why)
+            if before is not None and before[0] == bool(available):
+                return None
+            if before is None and available:
+                return None                      # usable from the start: nothing to say
+            self.version += 1
+            if available:
+                return self._event(name, "returned", f"My {name} is available again")
+            return self._event(name, "unavailable",
+                               f"My {name} is unavailable" + (f": {why}" if why else ""))
+
+    def senses(self) -> Dict[str, bool]:
+        """Each sense the owner's code has reported on, and whether it is usable now."""
+        with self._lock:
+            return {name: usable for name, (usable, _) in self._senses.items()}
 
     # --------------------------------------------------------------- reading
     def parts(self) -> Tuple[Part, ...]:
@@ -540,6 +569,10 @@ class Body:
         if len(parts) > 1:
             lines.append(f"I can use {channels['parts_available']:.0%} of my parts and "
                          f"{channels['compute_available']:.0%} of my compute right now.")
+        with self._lock:
+            dark = [(n, why) for n, (usable, why) in sorted(self._senses.items()) if not usable]
+        for name, why in dark:
+            lines.append(f"My {name} is unavailable now" + (f": {why}." if why else "."))
         return " ".join(lines)
 
     def snapshot(self) -> Dict[str, object]:
@@ -561,6 +594,7 @@ class Body:
                 "current": list(part.current),
             })
         return {"parts": parts, "channels": self.channels(), "describe": self.describe(),
+                "senses": self.senses(),
                 "events": [asdict(e) for e in self.recent_events(8)],
                 "version": self.version, "updated": self.updated}
 
@@ -678,6 +712,9 @@ class BodyView:
 
     def events_since(self, seq: int = 0) -> List[BodyEvent]:
         return self._body.events_since(seq)
+
+    def senses(self) -> Dict[str, bool]:
+        return self._body.senses()
 
     def recent_events(self, limit: int = 8) -> List[BodyEvent]:
         return self._body.recent_events(limit)

@@ -33,6 +33,12 @@ step and not the ten-thousandth is a configuration that does not fit:
     python scripts/vram_probe.py --target-params 1.2e9
     python scripts/vram_probe.py --preset spark \\
         --set tokenizer=hf:Qwen/Qwen2.5-7B-Instruct --set teacher=Qwen/Qwen2.5-7B-Instruct
+
+Borrowed senses (``senses=pretrained``, every preset from 16 GB up): the frozen encoders
+run on the feature hosts, so the coordinator is measured holding what it holds in such
+a run — the trainable parts, and the features of a batch (synthetic, the hosts' exact
+shapes and fp16) — and no encoder. ``--encode-on-coordinator`` measures the single-
+machine setup instead: DINOv2 and Whisper built here and run on the batch's frames.
 """
 
 from __future__ import annotations
@@ -192,8 +198,20 @@ def synthetic_tokens(
 def media_batch(
     cfg: Config, batch: int, sequence: int, vocab_size: int,
     pad_id: Optional[int] = 0, generator: Optional[torch.Generator] = None,
+    encode_here: bool = False,
 ) -> Dict[str, torch.Tensor]:
-    """One media batch, shaped as the media loader delivers it."""
+    """One media batch, shaped as the media loader delivers it.
+
+    With borrowed senses served by hosts, as the coordinator receives it: no frames
+    (its loader decodes none) and the hosts' features beside the batch."""
+    if cfg.senses == "pretrained" and not encode_here:
+        from brain.regions.sources import synthetic_features
+
+        out = media_batch(cfg, batch, sequence, vocab_size, pad_id, generator,
+                          encode_here=True)
+        out["video"] = torch.zeros(batch, sequence, 0)
+        out["features"] = synthetic_features(cfg, batch, sequence, generator)
+        return out
     return {
         "video": torch.rand(batch, sequence, cfg.video_frames, 3, cfg.image_size,
                             cfg.image_size, generator=generator),
@@ -254,7 +272,8 @@ def fill_store(store) -> None:
 
 
 def build_trainer(
-    cfg: Config, device: torch.device, teacher: Optional[LanguageTeacher] = None
+    cfg: Config, device: torch.device, teacher: Optional[LanguageTeacher] = None,
+    encode_here: bool = False,
 ) -> LifespanTrainer:
     """A trainer for one measurement: mature, remembering, sharing the resident teacher.
 
@@ -264,9 +283,15 @@ def build_trainer(
     attached afterwards. Nothing else in the trainer reads ``cfg.teacher``, and the
     real config is put back so that nothing could.
     """
+    features = None
+    if cfg.senses == "pretrained" and encode_here:
+        from brain.regions.frozen import specs_for
+        from brain.regions.sources import LocalFeatures
+
+        features = LocalFeatures(specs_for(cfg), device)
     trainer = LifespanTrainer(
         Brain(cfg), dataclasses.replace(cfg, teacher=""), device, total_steps=10,
-        curriculum=mature_curriculum(cfg),
+        curriculum=mature_curriculum(cfg), features=features,
     )
     trainer.cfg = cfg
     fill_store(trainer.episodic)
@@ -327,7 +352,7 @@ def release(device: torch.device) -> None:
 
 def try_configuration(
     cfg: Config, batch: int, device: torch.device,
-    teacher: Optional[LanguageTeacher] = None,
+    teacher: Optional[LanguageTeacher] = None, encode_here: bool = False,
 ) -> dict:
     """Run real training steps on ``cfg`` at ``batch``; report the peak, or why it failed."""
     sequence = cfg.sequence_length
@@ -335,9 +360,9 @@ def try_configuration(
     release(device)
     trainer = None
     try:
-        trainer = build_trainer(cfg, device, teacher)
+        trainer = build_trainer(cfg, device, teacher, encode_here)
         batches = {
-            "media": media_batch(cfg, batch, sequence, vocab, pad),
+            "media": media_batch(cfg, batch, sequence, vocab, pad, encode_here=encode_here),
             "text": text_batch(cfg, batch, sequence, vocab, pad),
         }
         steps = exercise(trainer, batches, PeakMeter(device))
@@ -414,7 +439,7 @@ def require_teacher(teacher: LanguageTeacher, cfg: Config, vocab: int) -> None:
 def search(
     device, total: float, utilization: float, sequence_options, dim_options,
     max_batch: int, verbose: bool = True, base: Optional[Config] = None,
-    teacher: Optional[LanguageTeacher] = None,
+    teacher: Optional[LanguageTeacher] = None, encode_here: bool = False,
 ) -> Optional[dict]:
     """Find the configuration that uses the most of the card without exceeding it.
 
@@ -447,7 +472,7 @@ def search(
             # Batch is monotone in memory, so stop this row at the first failure
             # rather than probing every larger batch.
             for batch in range(1, max_batch + 1):
-                result = try_configuration(cfg, batch, device, teacher)
+                result = try_configuration(cfg, batch, device, teacher, encode_here)
                 if not result["fits"] or result["peak_gb"] > budget:
                     if verbose and batch == 1:
                         reason = result.get("reason", f"over budget ({budget:.1f} GiB)")
@@ -495,6 +520,9 @@ def main() -> None:
     parser.add_argument("--out", type=Path, default=Path("checkpoints/brain.pt.config.json"))
     parser.add_argument("--write", action="store_true", help="save the winning config sidecar")
     parser.add_argument("--quiet", action="store_true")
+    parser.add_argument("--encode-on-coordinator", action="store_true",
+                        help="borrowed senses: measure with DINOv2/Whisper run here "
+                             "(default: they are on feature hosts, and not measured)")
     args = parser.parse_args()
 
     # The config first: a malformed --set, or a teacher that cannot distil, is worth
@@ -536,6 +564,11 @@ def main() -> None:
     print(f"vocabulary: {vocab:,} tokens ({cfg.tokenizer}) · {cfg.text_tokens} tokens/window")
     print(f"episodic store: measured full ({cfg.episodic_capacity:,} episodes) · "
           f"curriculum: every gate open")
+    if cfg.senses == "pretrained":
+        from brain.regions.sources import describe_choice
+
+        print(f"senses: borrowed — frozen encoders on "
+              + describe_choice(args.encode_on_coordinator, not args.encode_on_coordinator))
 
     teacher, cost = None, None
     if cfg.teacher:
@@ -558,7 +591,8 @@ def main() -> None:
         target_params=args.target_params, sequence=args.sequence,
     )
     best = search(device, total, args.utilization, sequences, dims, args.max_batch,
-                  verbose=not args.quiet, base=cfg, teacher=teacher)
+                  verbose=not args.quiet, base=cfg, teacher=teacher,
+                  encode_here=args.encode_on_coordinator)
     if best is None:
         raise SystemExit("\nNothing fits. Lower --utilization, or the floor of the width search.")
 

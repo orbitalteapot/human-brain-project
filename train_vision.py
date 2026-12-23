@@ -59,7 +59,8 @@ def main() -> None:
             batch_size=args.batch_size, num_workers=args.workers,
             pin_memory=_PIN, drop_last=True, persistent_workers=args.workers > 0,
         ),
-        logged=("loss", "pixels", "world", "slots", "audio_visual", "workspace_std", "workspace_rank"),
+        logged=("loss", "pixels", "features", "world", "slots", "audio_visual", "workspace_std",
+                "workspace_rank"),
         trainable_prefixes=(
             "visual_cortex", "auditory_cortex", "prefrontal_cortex",
             "hippocampus", "cerebellum", "association", "thalamus", "brainstem",

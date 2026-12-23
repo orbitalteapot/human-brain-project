@@ -12,6 +12,8 @@ to do? Every corpus but video downloads itself, so the answer should be "only vi
     python scripts/preflight.py --preset spark \
         --set teacher=Qwen/Qwen2.5-7B-Instruct --set tokenizer=hf:Qwen/Qwen2.5-7B-Instruct
     python scripts/preflight.py --preset spark --split --batch-size 10 --wait-hosts 30
+    python scripts/preflight.py --preset spark --feature-hosts            # borrowed senses
+    python scripts/preflight.py --preset 16gb --encode-on-coordinator     # one machine
 """
 
 from __future__ import annotations
@@ -381,12 +383,59 @@ def check_corpora(report: Report, corpora: Path, modern_text: bool = False) -> N
         )
 
 
+def check_senses(report: Report, cfg, encode_here: bool = False, batch: int = 4,
+                 enrolled: Optional[int] = None,
+                 cached: Callable[[str], Optional[bool]] = teacher_cached) -> None:
+    """Where the senses come from, said plainly — and what the core costs here.
+
+    Borrowed senses (``senses=pretrained``) run their frozen encoders on the feature
+    hosts; this machine never does unless ``--encode-on-coordinator`` says it may. With
+    no host and no flag a run starts and pauses at its first step, so that is a
+    warning here, not a surprise there."""
+    from brain.hardware import training_memory
+    from brain.regions.frozen import specs_for
+    from brain.regions.sources import describe_choice
+
+    if cfg.senses != "pretrained":
+        report.add(OK, "senses", "grown — vision from pixels, hearing from the waveform, "
+                                 "every weight trained here")
+        return
+    memory = training_memory(cfg, batch, encoders_here=encode_here)
+    report.add(OK, "senses", f"borrowed — {memory['trainable'] / 1e9:.2f}B trainable here, "
+                             f"{memory['frozen_parameters'] / 1e6:.0f}M frozen elsewhere")
+    report.add(OK, "frozen encoders", describe_choice(encode_here, not encode_here or bool(enrolled)))
+    if not encode_here and enrolled == 0:
+        report.add(WARN, "feature hosts", "no device is enrolled to serve the encoders",
+                   "Enrol one (python -m brain.distributed pair) and start it with "
+                   "python -m brain.regionparallel host --join CODE --media <its corpus "
+                   "copy>; or, on one machine only, add --encode-on-coordinator. Without "
+                   "either, training pauses at its first step until a host serves them.")
+    if encode_here:
+        for name, spec in specs_for(cfg).items():
+            model = spec.get("name")
+            if model and cached(model) is False:
+                report.add(WARN, f"{name} weights", f"{model} is not in the local cache",
+                           f"hf download {model} — --encode-on-coordinator builds it here.")
+    report.add(OK, "memory here", f"<= {memory['total_gb']:.0f} GB at batch {batch}: state "
+                                  f"{memory['state_gb']:.1f}, activations "
+                                  f"{memory['activations_gb']:.1f}, episodic "
+                                  f"{memory['episodic_gb']:.1f}, features in flight "
+                                  f"{memory['features_gb']:.2f}"
+               + (f", encoders {memory['encoders_gb']:.1f}" if encode_here else ""))
+
+
 def check_split(report: Report, args) -> None:
     """Where ``train.py --split`` would put each sense, and why (printed in full)."""
     from brain.config import PRESETS
     from brain.regionparallel.launch import preflight_plan
 
     cfg = configured(args.preset, args.set)
+    if cfg.senses == "pretrained":
+        report.add(WARN, "split plan", "--split is for grown senses; these are borrowed",
+                   "The frozen encoders run on feature hosts (--feature-hosts) and the "
+                   "trainable parts stay here; nothing is split. --set senses=grown to "
+                   "plan a split of grown senses.")
+        return
     batch = args.batch_size or (PRESETS[args.preset]["batch_size"] if args.preset in PRESETS else 4)
     try:
         lines = preflight_plan(cfg, batch=batch, overrides=args.place, wait=args.wait_hosts,
@@ -420,6 +469,10 @@ def main() -> None:
     parser.add_argument("--wait-hosts", type=float, default=0.0,
                         help="listen this long for region hosts (else: the devices' "
                              "last status)")
+    parser.add_argument("--feature-hosts", nargs="*", default=None, metavar="DEVICE",
+                        help="borrowed senses: the feature hosts that will serve them")
+    parser.add_argument("--encode-on-coordinator", action="store_true",
+                        help="borrowed senses: let this machine run the frozen encoders")
     args = parser.parse_args()
 
     print("=" * 74)
@@ -430,6 +483,20 @@ def main() -> None:
     memory = check_gpu(report, args.device)
     check_preset(report, memory, args.preset)
     check_teacher(report, configured(args.preset, args.set))
+    from brain.config import PRESETS
+
+    try:
+        from brain.distributed.devices import Registry
+
+        enrolled = sum(1 for d in Registry().devices() if not d.revoked)
+    except Exception:  # noqa: BLE001
+        enrolled = None
+    if args.feature_hosts:
+        enrolled = len(args.feature_hosts)
+    check_senses(report, configured(args.preset, args.set), args.encode_on_coordinator,
+                 batch=args.batch_size or (PRESETS[args.preset]["batch_size"]
+                                           if args.preset in PRESETS else 4),
+                 enrolled=enrolled)
     check_disk(report, args.corpora, args.checkpoints, smoke_test=args.device == "cpu")
     check_decoding(report, args.gpu_decode)
     check_corpora(report, args.corpora, modern_text=args.modern_text)
@@ -449,7 +516,8 @@ def main() -> None:
     print(f"\n  python run_pipeline.py --days {args.days:g}"
           + (f" --preset {args.preset}" if args.preset else "")
           + "".join(f" --set {item}" for item in args.set or [])
-          + (" --gpu-decode" if args.gpu_decode else ""))
+          + (" --gpu-decode" if args.gpu_decode else "")
+          + (" --encode-on-coordinator" if args.encode_on_coordinator else ""))
 
 
 if __name__ == "__main__":
