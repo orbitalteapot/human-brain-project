@@ -133,6 +133,7 @@ class SelfSystem(nn.Module):
         familiarity: float = 0.0,
         action: Optional[torch.Tensor] = None,
         logits: Optional[torch.Tensor] = None,
+        evidence: Optional[torch.Tensor] = None,
         drives: Optional[torch.Tensor] = None,
         age_fraction: float = 0.0,
         boundary: bool = False,
@@ -150,7 +151,11 @@ class SelfSystem(nn.Module):
             action = torch.zeros(batch, dtype=torch.long, device=device)
         agency = self.agency(memory, action)
 
-        meta = self.metacognition(memory, logits=logits) if logits is not None else None
+        meta = (
+            self.metacognition(memory, logits=logits, evidence=evidence)
+            if logits is not None or evidence is not None
+            else None
+        )
         certainty = (
             meta["confidence"]
             if meta is not None

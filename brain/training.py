@@ -473,26 +473,23 @@ class LifespanTrainer:
                 # Its own answer, so metacognition has something to be confident
                 # *about*. Without this the head sees only the cognitive state and
                 # takes no gradient at all — measured.
-                own_logits = None
+                #
+                # Computed once and used three ways — the production loss below, whether
+                # the answer was right, and the evidence metacognition reads — with the
+                # vocabulary projected a chunk at a time. It used to be computed twice
+                # and kept whole for every window of the sequence, which under a
+                # teacher's vocabulary at full size is ~25 GB of logits per step.
+                described = None
+                own_correct = own_evidence = None
                 if grounding_gate > 0.0:
-                    own_logits = self.model.language_logits(
-                        current["memory_latent"], text[:, index],
+                    described = self.model.language_production.describe_terms(
+                        current["memory_latent"], text[:, index], text_present[:, index],
                         context=current["workspace_tokens"],
                     )
-
-                # Whether that answer was actually right — the label that turns a
-                # confidence number into self-knowledge. Free: the being scored its own
-                # next-byte prediction anyway.
-                own_correct = None
-                if own_logits is not None:
-                    with torch.no_grad():
-                        target = text[:, index]
-                        predicted = own_logits[:, : target.shape[1]].argmax(dim=-1)
-                        valid = target.ne(self.model.language_production.pad_id)
-                        own_correct = (
-                            (predicted.eq(target) & valid).sum(dim=1).float()
-                            / valid.sum(dim=1).clamp_min(1).float()
-                        )
+                    # Whether that answer was actually right — the label that turns a
+                    # confidence number into self-knowledge.
+                    own_correct = described["correct"]
+                    own_evidence = described["evidence"]
 
                 observation = self.model.self_system.observe(
                     # The hippocampal memory, not its projection: the self-system is
@@ -503,7 +500,7 @@ class LifespanTrainer:
                     expected_progress=float(current["expected_progress"].detach().float().mean()),
                     familiarity=self._familiarity(current),
                     action=current["action_logits"].argmax(dim=-1).detach(),
-                    logits=own_logits,
+                    evidence=own_evidence,
                     drives=drives,
                     age_fraction=self.curriculum.age_fraction,
                 )
@@ -605,22 +602,11 @@ class LifespanTrainer:
                             self.grounding_queue.negatives(),
                         ),
                     )
-                    accumulate(
-                        "production",
-                        language_production_loss(
-                            # Conditioned on the whole workspace, so describing a scene
-                            # can attend to the object being described rather than
-                            # working from one pooled summary of everything at once.
-                            self.model.language_logits(
-                                current["memory_latent"],
-                                text[:, index],
-                                context=current["workspace_tokens"],
-                            ),
-                            text[:, index],
-                            text_present[:, index],
-                            pad=self.model.language_production.pad_id,
-                        ),
-                    )
+                    # Conditioned on the whole workspace, so describing a scene can
+                    # attend to the object being described rather than working from one
+                    # pooled summary of everything at once. Computed in the self-loop
+                    # above, once.
+                    accumulate("production", described["loss"])
 
             # World model: predict the next window's workspace, as seen by the EMA
             # target. Both the loss and the surprise that segments episodes come from

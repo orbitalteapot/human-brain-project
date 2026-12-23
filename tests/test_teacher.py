@@ -223,3 +223,39 @@ def test_no_parameter_is_dead_in_a_subword_brain(trainer, subword, video_file, t
                     reached[name] = True
     dead = [name for name, ok in reached.items() if not ok]
     assert not dead, dead
+
+
+@pytest.mark.parametrize("chunk", [1, 5, 7, 32, 64])
+def test_one_description_equals_the_two_passes_it_replaced(subword, chunk):
+    """describe_terms must equal language_production_loss(forward(...)), the old
+    correctness label and the old evidence — for every chunk size, including ones where
+    the last chunk is not fully masked (the case an earlier version got wrong)."""
+    from brain.losses import language_production_loss
+    from brain.selfhood.metacognition import prediction_evidence
+
+    torch.manual_seed(0)
+    broca = Brain(subword).language_production.eval()
+    state = torch.randn(3, subword.model_dim, requires_grad=True)
+    context = torch.randn(3, 5, subword.model_dim)
+    tokens = torch.randint(3, broca.vocab_size, (3, subword.text_tokens))
+    tokens[1, 9:] = broca.pad_id
+    present = torch.tensor([True, True, False])
+    # Make part of the answer right, so correctness is tested on something non-zero.
+    with torch.no_grad():
+        guess = broca(state, tokens, context=context)[:, : tokens.shape[1]].argmax(-1)
+    tokens[0, :12] = guess[0, :12]
+
+    logits = broca(state, tokens, context=context)
+    old_loss = language_production_loss(logits, tokens, present, pad=broca.pad_id)
+    valid = tokens.ne(broca.pad_id)
+    predicted = logits[:, : tokens.shape[1]].argmax(-1)
+    old_correct = (predicted.eq(tokens) & valid).sum(1).float() / valid.sum(1).clamp_min(1).float()
+
+    new = broca.describe_terms(state, tokens, present, context=context, chunk=chunk)
+    assert torch.allclose(new["loss"], old_loss, atol=1e-5)
+    assert torch.allclose(new["correct"], old_correct)
+    assert float(new["correct"][0]) > 0.0
+    assert torch.allclose(new["evidence"], prediction_evidence(logits), atol=1e-5)
+    grad_old = torch.autograd.grad(old_loss, state, retain_graph=True)[0]
+    grad_new = torch.autograd.grad(new["loss"], state)[0]
+    assert torch.allclose(grad_old, grad_new, atol=1e-6)

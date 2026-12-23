@@ -15,10 +15,11 @@ affordable in a conversation.
 
 from __future__ import annotations
 
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 
 from ..config import Config
 from ..data.tokenizer import tokenizer_for
@@ -98,6 +99,16 @@ class LanguageProductionCortex(nn.Module):
         offset: int = 0,
         caches: Optional[List[Optional[torch.Tensor]]] = None,
     ) -> Tuple[torch.Tensor, List[torch.Tensor]]:
+        hidden, updated = self._trunk(sequence, offset, caches)
+        return self.head(hidden), updated
+
+    def _trunk(
+        self,
+        sequence: torch.Tensor,
+        offset: int = 0,
+        caches: Optional[List[Optional[torch.Tensor]]] = None,
+    ) -> Tuple[torch.Tensor, List[torch.Tensor]]:
+        """Everything ``_run`` does except the vocabulary projection."""
         positions = sinusoidal_position(
             offset + sequence.shape[1], sequence.shape[-1], sequence.device, sequence.dtype
         )
@@ -108,7 +119,7 @@ class LanguageProductionCortex(nn.Module):
             cache = caches[index] if caches is not None else None
             hidden, keys = block(hidden, cache=cache)
             updated.append(keys)
-        return self.head(self.norm(hidden)), updated
+        return self.norm(hidden), updated
 
     def _prefix(
         self, state: torch.Tensor, context: Optional[torch.Tensor]
@@ -148,14 +159,105 @@ class LanguageProductionCortex(nn.Module):
         vocabulary the full ``[B, L, vocab]`` logits of one text step are tens of
         gigabytes at full size, and nothing needs them all at once.
         """
-        positions = sinusoidal_position(
-            tokens.shape[1], self.embedding.embedding_dim, tokens.device,
-            self.embedding.weight.dtype,
+        hidden, _ = self._trunk(self.embedding(tokens))
+        return hidden
+
+    def grounded_hidden(
+        self, state: torch.Tensor, tokens: torch.Tensor, context: Optional[torch.Tensor] = None
+    ) -> torch.Tensor:
+        """The states ``forward`` would project, ``[B, L+1, dim]``, same trimming."""
+        prefix = self._prefix(state, context)
+        sequence = (
+            torch.cat([prefix, self.embedding(tokens)], dim=1) if tokens.numel() else prefix
         )
-        hidden = self.embedding(tokens) + positions[:, : tokens.shape[1]]
-        for block in self.blocks:
-            hidden, _ = block(hidden)
-        return self.norm(hidden)
+        hidden, _ = self._trunk(sequence)
+        return hidden[:, prefix.shape[1] - 1 :]
+
+    def describe_terms(
+        self,
+        state: torch.Tensor,
+        tokens: torch.Tensor,
+        present: torch.Tensor,
+        context: Optional[torch.Tensor] = None,
+        chunk: int = 64,
+    ) -> Dict[str, torch.Tensor]:
+        """Describing the moment, once: the loss, whether it was right, and how sure.
+
+        The trainer used to run ``forward`` twice per window — once for this loss and
+        once as "its own answer" for metacognition — and keep both ``[B, L+1, vocab]``
+        outputs alive for backpropagation through the whole sequence. With a teacher's
+        152k vocabulary at full size that is about 25 GB of logits per step. Here the
+        trunk runs once and the vocabulary projection runs a chunk of positions at a
+        time: under activation checkpointing for the loss, and without gradient for the
+        two things read off the answer.
+
+        * ``loss`` — exactly ``language_production_loss(forward(...))``.
+        * ``correct`` — per sample, the fraction of real tokens it would have produced.
+        * ``evidence`` — what metacognition reads about this answer (entropy, top-1,
+          margin, vocabulary size), averaged over positions as before. It is an
+          *observation* of the answer and carries no gradient: otherwise the confidence
+          loss could reshape the language model's distribution to make its own
+          confidence easier to predict.
+        """
+        from torch.utils.checkpoint import checkpoint
+
+        from ..selfhood.metacognition import prediction_evidence
+
+        hidden = self.grounded_hidden(state, tokens, context)          # [B, L+1, D]
+        length = tokens.shape[1]
+        batch = tokens.shape[0]
+
+        target = tokens.clone()
+        target[tokens.eq(self.pad_id).cumsum(dim=1) > 1] = -100        # after end-of-utterance
+        target[~present] = -100                                        # no transcript at all
+        count = int((target != -100).sum())
+
+        def piece(h, t):
+            logits = self.head(h).float()
+            return F.cross_entropy(
+                logits.reshape(-1, logits.shape[-1]), t.reshape(-1),
+                ignore_index=-100, reduction="sum",
+            )
+
+        if count == 0:
+            loss = hidden.sum() * 0.0
+        else:
+            total = hidden.new_zeros((), dtype=torch.float32)
+            # Position i predicts token i, so the loss reads the first L positions;
+            # the (L+1)-th predicts past the end and has no target.
+            for start in range(0, length, chunk):
+                h = hidden[:, start : min(start + chunk, length)]
+                t = target[:, start : start + chunk]
+                if not bool((t != -100).any()):
+                    continue
+                if torch.is_grad_enabled() and h.requires_grad:
+                    total = total + checkpoint(piece, h, t, use_reentrant=False)
+                else:
+                    total = total + piece(h, t)
+            loss = total / count
+
+        with torch.no_grad():
+            right = torch.zeros(batch, device=tokens.device)
+            real = torch.zeros(batch, device=tokens.device)
+            evidence = torch.zeros(batch, 4, device=tokens.device)
+            positions = hidden.shape[1]
+            for start in range(0, positions, chunk):
+                logits = self.head(hidden[:, start : start + chunk].detach()).float()
+                width = logits.shape[1]
+                evidence += prediction_evidence(
+                    logits.reshape(-1, logits.shape[-1])
+                ).reshape(batch, width, 4).sum(dim=1)
+                stop = min(start + width, length)
+                if start < length:
+                    span = tokens[:, start:stop]
+                    valid = span.ne(self.pad_id)
+                    predicted = logits[:, : stop - start].argmax(dim=-1)
+                    right += (predicted.eq(span) & valid).sum(dim=1)
+                    real += valid.sum(dim=1)
+            correct = right / real.clamp_min(1)
+            evidence = evidence / positions
+
+        return {"loss": loss, "correct": correct, "evidence": evidence}
 
     def language_model(self, tokens: torch.Tensor) -> torch.Tensor:
         """Ungrounded next-byte logits over a text corpus, ``[B, L, vocab]``.
