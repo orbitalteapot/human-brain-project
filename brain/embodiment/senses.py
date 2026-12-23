@@ -1,0 +1,383 @@
+"""What a body in a world takes in, as tensors: one moment of ``world/api.py``.
+
+Everything here is measured from the ``Observation`` and nothing else — no id, no map,
+nothing its body could not sense. An id is used only to *act* (the target of a verb)
+and to line a thing up with itself one tick later (how it moved); it is never shown to
+the brain, so it cannot recognise itself in a mirror by reading a string.
+
+**A moment** becomes, per being:
+
+* ``words``/``names``  ``[N, W]``  each token's kind and name as lexicon token ids — the
+  same ids the words have when heard, so "cup" seen and "cup" heard meet in one
+  embedding (``brain/embodiment/scene.py``);
+* ``features``  ``[N, F]``  where it is from here (bearing as sine and cosine, elevation,
+  nearness), its size, colour, state flags, whether it is a reflection, its marks, and
+  how it moved since the last tick;
+* ``types``  ``[N]``  thing / voice / sound / event; ``mask`` ``[N]`` real tokens;
+* ``body``  ``[P]``  proprioception: posture, speed, holding, touching, gaze, heading,
+  where it stands, asleep, a mark felt;
+* ``efference``  ``[E]``  the action that led here (its own last action, as it sent it);
+* ``interoception``  ``[5]``  energy, rest, warmth, pain, health
+  (``brain/selfhood/interoception.py``'s world-body channels);
+* ``needs``  ``[6]``  what the hypothalamus is driven by: hunger, fatigue, cold, heat,
+  pain, injury — each 0 (satisfied) .. 1.
+
+Heard speech goes into the text stream (``heard_text``) — "Ada: hello", its own voice
+as "me: ..." — and each voice is also a token, so where a voice came from is perceived.
+
+**What it learns from** (training only, never an input): per thing, how it changed by
+the next tick (``change``, ``change_mask``), the body's change (``body_change``), the
+reward (``homeostasis``), and who caused a change (``Truth``, from a fake world's
+ground truth — the embodied measures only).
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+from typing import Dict, List, Optional, Sequence, Tuple
+
+import torch
+
+from world.api import VERBS, Action, Body, Observation, Seen
+
+#: Token types in the scene stream.
+TYPES = ("thing", "voice", "sound", "event")
+#: State keys read as flags (a world may say more; the rest is not perceived).
+STATE_FLAGS = ("open", "lit", "on", "held", "waving", "sitting", "lying", "asleep",
+               "covered", "moving", "pointing", "touching")
+#: Feature layout of a token.
+GEOMETRY = ("sin_bearing", "cos_bearing", "elevation", "nearness", "distance", "size",
+            "red", "green", "blue", "reflection", "marked", "marks", "held_by_me",
+            "loudness", "own")
+MOTION = ("new", "d_sin_bearing", "d_cos_bearing", "d_nearness")
+FEATURES = GEOMETRY + STATE_FLAGS + MOTION
+#: What is predicted of a thing one tick later (``change``).
+CHANGE = ("d_sin_bearing", "d_cos_bearing", "d_elevation", "d_nearness") + tuple(
+    f"d_{flag}" for flag in STATE_FLAGS)
+POSTURES = ("standing", "sitting", "lying", "fallen")
+PROPRIOCEPTION = POSTURES + ("speed", "holding", "touching", "gaze_sin_yaw", "gaze_cos_yaw",
+                             "gaze_pitch", "sin_heading", "cos_heading", "x", "y", "z",
+                             "asleep", "mark_felt")
+LOCOMOTION = ("forward", "strafe", "turn", "look_yaw", "look_pitch")
+#: Pointer options before the things: no target, and its own body.
+POINTER_PREFIX = ("none", "self")
+#: The efference copy: the action as sent, and — on the token the workspace perceives —
+#: how much of what followed its last action it brought about (``forward.felt_agency``).
+EFFERENCE = LOCOMOTION + tuple(f"verb_{v}" for v in VERBS) + POINTER_PREFIX + (
+    "thing", "said", "agency")
+INTEROCEPTION = ("energy", "rest", "warmth", "pain", "health")
+NEEDS = ("hunger", "fatigue", "cold", "heat", "pain", "injury")
+#: How much each need weighs in the drive whose reduction rewards acting.
+NEED_WEIGHTS = {"hunger": 1.0, "fatigue": 0.6, "cold": 0.5, "heat": 0.5, "pain": 1.0,
+                "injury": 1.5}
+#: The largest look (gaze change) an action asks for, radians per tick.
+MAX_LOOK = 0.2
+
+
+def needs(body: Body) -> Dict[str, float]:
+    """The body's needs, each 0 (satisfied) .. 1: the drives that move it."""
+    clamp = lambda v: min(max(float(v), 0.0), 1.0)          # noqa: E731
+    return {
+        "hunger": clamp(1.0 - body.energy),
+        "fatigue": clamp(1.0 - body.rest),
+        "cold": clamp((0.5 - body.warmth) * 2.0),
+        "heat": clamp((body.warmth - 0.5) * 2.0),
+        "pain": clamp(body.pain),
+        "injury": clamp(1.0 - body.health),
+    }
+
+
+def drive(body: Body) -> float:
+    """The total homeostatic drive: weighted, and convex, so a deep need weighs more."""
+    return sum(NEED_WEIGHTS[k] * v * v for k, v in needs(body).items())
+
+
+def interoception(body: Body) -> List[float]:
+    return [min(max(float(getattr(body, name)), 0.0), 1.0) for name in INTEROCEPTION]
+
+
+def proprioception(body: Body) -> List[float]:
+    posture = [1.0 if body.posture == p else 0.0 for p in POSTURES]
+    yaw, pitch = (tuple(body.gaze) + (0.0, 0.0))[:2]
+    position = (tuple(body.position) + (0.0, 0.0, 0.0))[:3]
+    return posture + [
+        min(float(body.speed), 3.0) / 3.0,
+        1.0 if body.holding else 0.0,
+        min(len(body.touching), 3) / 3.0,
+        math.sin(yaw), math.cos(yaw), float(pitch),
+        math.sin(body.heading), math.cos(body.heading),
+        *[max(min(float(p) / 10.0, 3.0), -3.0) for p in position],
+        1.0 if body.asleep else 0.0,
+        1.0 if body.marks else 0.0,
+    ]
+
+
+def efference(action: Optional[Action], target_kind: str = "none",
+              agency: float = 0.0) -> List[float]:
+    """The action as sent: what an efference copy carries. ``target_kind`` is
+    ``none``/``self``/``thing`` (which pointer option the target was); ``agency`` is
+    the felt agency of that action once its result is in (0 for the copy the cerebellum
+    predicts from: before the fact there is nothing yet to feel)."""
+    action = action or Action()
+    look = (tuple(action.look) + (0.0, 0.0))[:2]
+    verb = [1.0 if action.verb == v else 0.0 for v in VERBS]
+    kind = [1.0 if target_kind == k else 0.0 for k in POINTER_PREFIX + ("thing",)]
+    return [float(action.forward), float(action.strafe), float(action.turn),
+            float(look[0]) / MAX_LOOK, float(look[1]) / MAX_LOOK, *verb, *kind,
+            1.0 if action.say else 0.0, float(agency)]
+
+
+def _truthy(value) -> float:
+    if isinstance(value, (int, float)):
+        return 1.0 if value else 0.0
+    return 1.0 if value not in (None, "", False, [], {}) else 0.0
+
+
+def _flags(state: Dict[str, object]) -> List[float]:
+    out = []
+    for flag in STATE_FLAGS:
+        if flag == "held":
+            out.append(_truthy(state.get("held") or state.get("held_by")))
+        else:
+            out.append(_truthy(state.get(flag)))
+    return out
+
+
+def _geometry(seen: Seen, me: str) -> List[float]:
+    holder = seen.state.get("held_by") if isinstance(seen.state, dict) else None
+    return [
+        math.sin(seen.bearing), math.cos(seen.bearing), float(seen.elevation),
+        1.0 / (1.0 + max(float(seen.distance), 0.0)), min(float(seen.distance), 20.0) / 10.0,
+        min(float(seen.size), 3.0) / 3.0,
+        *[float(c) for c in (tuple(seen.color) + (0.5, 0.5, 0.5))[:3]],
+        1.0 if seen.reflection else 0.0,
+        1.0 if seen.marks else 0.0, min(len(seen.marks), 3) / 3.0,
+        1.0 if holder is not None and holder == me else 0.0,
+        0.0, 0.0,
+    ]
+
+
+@dataclass
+class Token:
+    """One scene token before it is a tensor."""
+
+    type: str
+    kind: str
+    name: str = ""
+    features: List[float] = field(default_factory=lambda: [0.0] * len(FEATURES))
+    id: Optional[str] = None             # things only: what a verb can be aimed at
+
+
+@dataclass
+class Moment:
+    """One observation, featurized for one being. ``ids[n]`` is token ``n``'s id (a
+    thing) or None; pointer option ``2 + n`` aims at ``ids[n]``."""
+
+    tokens: List[Token]
+    body: List[float]
+    efference: List[float]
+    interoception: List[float]
+    needs: Dict[str, float]
+    drive: float
+    heard_text: str
+    observation: Observation
+
+    @property
+    def ids(self) -> List[Optional[str]]:
+        return [t.id for t in self.tokens]
+
+    def option_of(self, target: Optional[str]) -> int:
+        """The pointer option that aims at ``target`` (0 none, 1 self, 2+n a thing)."""
+        if not target:
+            return 0
+        if target in ("self", self.observation.agent):
+            return 1
+        for index, token in enumerate(self.tokens):
+            if token.id == target:
+                return 2 + index
+        return 0
+
+    def target_of(self, option: int) -> Optional[str]:
+        if option <= 0:
+            return None
+        if option == 1:
+            return self.observation.agent
+        index = option - 2
+        if 0 <= index < len(self.tokens):
+            return self.tokens[index].id
+        return None
+
+
+class Perceiver:
+    """Featurizes one being's observations, remembering the last one so a thing's
+    motion since the previous tick is perceived (and a new thing is marked new)."""
+
+    def __init__(self, max_tokens: int = 16):
+        self.max_tokens = max_tokens
+        self._last: Dict[str, Seen] = {}
+
+    def reset(self) -> None:
+        self._last = {}
+
+    def moment(self, obs: Observation, last_action: Optional[Action] = None,
+               last_target_kind: str = "none", agency: float = 0.0) -> Moment:
+        me = obs.agent
+        voices = [Token("voice", "voice", h.speaker or "someone",
+                        self._voice(h)) for h in obs.heard][:3]
+        events = [Token("event", *self._event_words(e), features=self._event(e))
+                  for e in obs.events][:3]
+        sounds = [Token("sound", s.kind, "", self._sound(s)) for s in obs.sounds][:3]
+        room = max(self.max_tokens - len(voices) - len(events) - len(sounds), 0)
+        things = sorted(obs.seen, key=lambda s: s.distance)[:room]
+        tokens = [self._thing(s, me) for s in things] + voices + events + sounds
+        self._last = {s.id: s for s in obs.seen}
+        heard = " ".join(("me" if h.own else (h.speaker or "someone")) + ": " + h.text
+                         for h in obs.heard if h.text)
+        return Moment(tokens=tokens[: self.max_tokens], body=proprioception(obs.body),
+                      efference=efference(last_action, last_target_kind, agency),
+                      interoception=interoception(obs.body), needs=needs(obs.body),
+                      drive=drive(obs.body), heard_text=heard, observation=obs)
+
+    # ------------------------------------------------------------------ tokens
+    def _thing(self, seen: Seen, me: str) -> Token:
+        features = _geometry(seen, me) + _flags(seen.state or {})
+        before = self._last.get(seen.id)
+        if before is None:
+            features += [1.0, 0.0, 0.0, 0.0]
+        else:
+            features += [0.0, math.sin(seen.bearing) - math.sin(before.bearing),
+                         math.cos(seen.bearing) - math.cos(before.bearing),
+                         1.0 / (1.0 + seen.distance) - 1.0 / (1.0 + before.distance)]
+        return Token("thing", seen.kind, seen.name or "", features, id=seen.id)
+
+    @staticmethod
+    def _spatial(bearing: float, distance: float, loudness: float, own: bool) -> List[float]:
+        features = [0.0] * len(FEATURES)
+        features[GEOMETRY.index("sin_bearing")] = math.sin(bearing)
+        features[GEOMETRY.index("cos_bearing")] = math.cos(bearing)
+        features[GEOMETRY.index("nearness")] = 1.0 / (1.0 + max(distance, 0.0))
+        features[GEOMETRY.index("distance")] = min(distance, 20.0) / 10.0
+        features[GEOMETRY.index("loudness")] = min(float(loudness), 2.0) / 2.0
+        features[GEOMETRY.index("own")] = 1.0 if own else 0.0
+        return features
+
+    def _voice(self, heard) -> List[float]:
+        return self._spatial(heard.bearing, heard.distance, heard.loudness, heard.own)
+
+    def _sound(self, sound) -> List[float]:
+        return self._spatial(sound.bearing, sound.distance, sound.loudness, False)
+
+    @staticmethod
+    def _event(text: str) -> List[float]:
+        features = [0.0] * len(FEATURES)
+        features[GEOMETRY.index("own")] = 1.0         # what its own action brought about
+        return features
+
+    @staticmethod
+    def _event_words(text: str) -> Tuple[str, str]:
+        words = str(text).split(maxsplit=1)
+        return (words[0] if words else "event"), (words[1] if len(words) > 1 else "")
+
+
+# ------------------------------------------------------------------ learning signals
+#: Per tick, a turn moves a bearing's sine by a few hundredths and a step moves a body a
+#: fifth of a metre: the changes predicted are scaled up so a smooth-L1 regression sees
+#: them at its unit scale (flags already change by 1).
+GEOMETRY_SCALE = 10.0
+BODY_SCALE = [1.0] * len(POSTURES) + [3.0, 1.0, 1.0, 10.0, 10.0, 10.0, 10.0, 10.0,
+                                      30.0, 30.0, 30.0, 1.0, 1.0]
+
+
+def change(moment: Moment, following: Observation) -> Tuple[List[List[float]], List[float]]:
+    """How each thing token of ``moment`` changed by ``following`` (by id), and which
+    could be measured (the thing still in view). Non-things are never measured."""
+    later = {s.id: s for s in following.seen}
+    rows, mask = [], []
+    for token in moment.tokens:
+        after = later.get(token.id) if token.id is not None else None
+        if after is None:
+            rows.append([0.0] * len(CHANGE))
+            mask.append(0.0)
+            continue
+        f = token.features
+        g = GEOMETRY
+        flags_before = f[len(GEOMETRY): len(GEOMETRY) + len(STATE_FLAGS)]
+        flags_after = _flags(after.state or {})
+        rows.append([
+            GEOMETRY_SCALE * (math.sin(after.bearing) - f[g.index("sin_bearing")]),
+            GEOMETRY_SCALE * (math.cos(after.bearing) - f[g.index("cos_bearing")]),
+            GEOMETRY_SCALE * (float(after.elevation) - f[g.index("elevation")]),
+            GEOMETRY_SCALE * (1.0 / (1.0 + after.distance) - f[g.index("nearness")]),
+            *[a - b for a, b in zip(flags_after, flags_before)],
+        ])
+        mask.append(1.0)
+    return rows, mask
+
+
+def body_change(moment: Moment, following: Observation) -> List[float]:
+    return [k * (a - b) for k, a, b in
+            zip(BODY_SCALE, proprioception(following.body), moment.body)]
+
+
+# ------------------------------------------------------------------ to tensors
+def _words(tokenizer, text: str, width: int) -> torch.Tensor:
+    return tokenizer.encode(str(text), max_tokens=width)
+
+
+def stack(moments: Sequence[Moment], tokenizer, cfg) -> Dict[str, torch.Tensor]:
+    """The brain's ``world`` input for one moment of ``B`` beings: ``[B, ...]``."""
+    count, width = int(cfg.scene_objects), int(cfg.scene_word_tokens)
+    batch = len(moments)
+    pad = tokenizer.pad_id if hasattr(tokenizer, "pad_id") else 0
+    words = torch.full((batch, count, width), pad, dtype=torch.long)
+    names = torch.full((batch, count, width), pad, dtype=torch.long)
+    features = torch.zeros(batch, count, len(FEATURES))
+    types = torch.zeros(batch, count, dtype=torch.long)
+    mask = torch.zeros(batch, count, dtype=torch.bool)
+    for row, moment in enumerate(moments):
+        for index, token in enumerate(moment.tokens[:count]):
+            words[row, index] = _words(tokenizer, token.kind, width)
+            if token.name:
+                names[row, index] = _words(tokenizer, token.name, width)
+            features[row, index] = torch.tensor(token.features[: len(FEATURES)])
+            types[row, index] = TYPES.index(token.type)
+            mask[row, index] = True
+    return {
+        "words": words, "names": names, "features": features, "types": types, "mask": mask,
+        "body": torch.tensor([m.body for m in moments], dtype=torch.float32),
+        "efference": torch.tensor([m.efference for m in moments], dtype=torch.float32),
+        "interoception": torch.tensor([m.interoception for m in moments], dtype=torch.float32),
+        "needs": torch.tensor([[m.needs[k] for k in NEEDS] for m in moments],
+                              dtype=torch.float32),
+    }
+
+
+def view_frames(observations: Sequence[Observation], history: Sequence[Sequence[torch.Tensor]],
+                cfg) -> torch.Tensor:
+    """``[B, video_frames, 3, H, W]`` from each being's recent ``view`` bytes (``history``
+    holds earlier frames, newest last); black where a world renders nothing."""
+    import torch.nn.functional as F
+
+    size, frames = cfg.image_size, cfg.video_frames
+    out = torch.zeros(len(observations), frames, 3, size, size)
+    for row, (obs, past) in enumerate(zip(observations, history)):
+        recent = list(past)[-frames:]
+        for index, frame in enumerate(recent):
+            out[row, frames - len(recent) + index] = frame
+    return out
+
+
+def frame_of(obs: Observation, cfg) -> Optional[torch.Tensor]:
+    """One rendered view as ``[3, H, W]`` in [0, 1] at the brain's image size."""
+    if obs.view is None or not obs.view_size:
+        return None
+    import torch.nn.functional as F
+
+    side = int(obs.view_size)
+    pixels = torch.frombuffer(bytearray(obs.view), dtype=torch.uint8)[: side * side * 3]
+    image = pixels.reshape(side, side, 3).permute(2, 0, 1).float().div(255.0)
+    if side != cfg.image_size:
+        image = F.interpolate(image.unsqueeze(0), size=(cfg.image_size, cfg.image_size),
+                              mode="bilinear", align_corners=False)[0]
+    return image

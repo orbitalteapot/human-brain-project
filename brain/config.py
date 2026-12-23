@@ -20,6 +20,14 @@ SENSES = ("grown", "pretrained")
 #: What a brain can be built to take in. Text is always there; the senses are optional
 #: (``brain/modalities.py``).
 MODALITIES = ("text", "hearing", "vision")
+# >>> embodiment (brain/embodiment/): a body in a world, never part of the default.
+#: ``scene`` is what a body in a world perceives of it as things (``world/api.py``'s
+#: ``Seen``/``Heard``/``Sound``/``Body``) — the default for world life. A brain made
+#: with it also has a body: a motor cortex that acts. Never in ``MODALITIES``, so the
+#: default brain, and every checkpoint, is made exactly as before.
+EMBODIED = ("scene",)
+KNOWN_MODALITIES = MODALITIES + EMBODIED
+# <<< embodiment
 
 # The kinds of perturbation ``brain/eval/perturbation.py`` defines (its ``KINDS``), named
 # here to keep this module free of brain.eval; a test asserts the two are equal.
@@ -284,6 +292,17 @@ class Config:
     # 0 = only at night (01:00-05:00, night.py).
     connect_every: int = 0
     # <<< connectome
+
+    # >>> embodiment (brain/embodiment/, brain/regions/motor_cortex.py): only read by a
+    # brain made with the ``scene`` modality.
+    scene_objects: int = 16          # things, voices, sounds and events per moment
+    scene_word_tokens: int = 8       # lexicon tokens per kind/name word
+    motor_weight: float = 0.10       # the actor-critic objective over its own actions
+    efference_weight: float = 0.10   # the cerebellum's prediction from its efference copy
+    imitation_weight: float = 0.50   # copying the caregiver, while one guides it
+    motor_entropy: float = 0.01
+    motor_discount: float = 0.95
+    # <<< embodiment
 
     # Episodic memory.
     # Episodes the store holds at once. It allocates the whole bank up front, so this
@@ -586,14 +605,14 @@ def parse_modalities(value) -> Tuple[str, ...]:
     else:
         items = [str(part).strip().lower() for part in (value or ())]
     items = [item for item in items if item]
-    unknown = sorted(set(items) - set(MODALITIES))
+    unknown = sorted(set(items) - set(KNOWN_MODALITIES))        # embodiment: + scene
     if unknown:
-        raise ValueError(f"unknown modalities {unknown}; choose from {MODALITIES} "
-                         f"(text always, hearing and vision optional)")
+        raise ValueError(f"unknown modalities {unknown}; choose from {KNOWN_MODALITIES} "
+                         f"(text always, hearing, vision and scene optional)")
     if "text" not in items:
         raise ValueError("modalities must include text: reading and writing are the "
                          "core's, and every brain has them (e.g. text,hearing)")
-    return tuple(m for m in MODALITIES if m in items)
+    return tuple(m for m in KNOWN_MODALITIES if m in items)       # embodiment: + scene
 
 
 def apply_preset(cfg: "Config", name: str) -> "Config":

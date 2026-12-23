@@ -69,6 +69,13 @@ CHANNELS: Sequence[str] = (
     # Not measured like the rest: it is a head's output, and whether it means anything
     # is exactly what the injection test in ``brain/eval/awareness.py`` measures.
     "disturbance",
+    # >>> embodiment: its body in a world (``world/api.py`` ``Body``,
+    # ``brain/embodiment/``). Neutral — fed, rested, comfortable, unhurt, well — when it
+    # has none, which is what training without a world feeds and what an older carried
+    # state is widened with; their columns start at zero, so they change nothing until
+    # a body is felt.
+    *("energy", "rest", "warmth", "pain", "health"),
+    # <<< embodiment
 )
 
 CHANNEL_INDEX: Dict[str, int] = {name: i for i, name in enumerate(CHANNELS)}
@@ -77,6 +84,9 @@ CHANNEL_INDEX: Dict[str, int] = {name: i for i, name in enumerate(CHANNELS)}
 #: (a trained brain has only ever perceived itself whole) and what an older carried
 #: state is widened with. Every other channel's neutral value is its dataclass default.
 WHOLE = ("parts_available", "compute_available")
+# >>> embodiment: the world body's channels and their neutral (bodiless) values.
+WORLD_BODY = {"energy": 1.0, "rest": 1.0, "warmth": 0.5, "pain": 0.0, "health": 1.0}
+# <<< embodiment
 
 
 @dataclass
@@ -107,6 +117,13 @@ class InteroceptiveState:
     parts_available: float = 1.0
     compute_available: float = 1.0
     disturbance: float = 0.0
+    # >>> embodiment
+    energy: float = 1.0
+    rest: float = 1.0
+    warmth: float = 0.5
+    pain: float = 0.0
+    health: float = 1.0
+    # <<< embodiment
 
     def to_tensor(
         self, batch: int = 1, device: Optional[torch.device] = None,
@@ -160,6 +177,16 @@ class InteroceptiveState:
             # Said only when it is more likely than not: a sense that something in
             # how this moment was processed is off.
             parts.append(f"something in its processing feels off ({self.disturbance:.2f})")
+        # >>> embodiment: said only when the world body is off its neutral state
+        for felt, low, word in (("energy", 0.5, "hungry"), ("rest", 0.5, "weary"),
+                                ("health", 0.7, "unwell")):
+            if getattr(self, felt) < low:
+                parts.append(f"{word} ({felt} {getattr(self, felt):.2f})")
+        if abs(self.warmth - 0.5) > 0.2:
+            parts.append(f"{'cold' if self.warmth < 0.5 else 'hot'} (warmth {self.warmth:.2f})")
+        if self.pain > 0.1:
+            parts.append(f"in pain ({self.pain:.2f})")
+        # <<< embodiment
         return "; ".join(parts)
 
 
@@ -219,13 +246,17 @@ class InteroceptiveEncoder(nn.Module):
         "progress": ("learning_progress", "expected_progress", "curiosity_drive", "boredom_drive"),
         "affect": ("valence", "arousal", "control"),
         "condition": ("sleep_pressure", "age_fraction", "parts_available", "compute_available",
-                      "disturbance"),
+                      "disturbance",
+                      *("energy", "rest", "warmth", "pain", "health")),   # embodiment
     }
     # How many channels each group gained after brains had been trained on it. Their
     # input columns start at zero — in a new brain exactly as in a migrated one — and
     # everything else is initialized as before, with the same random draws, so adding
     # a channel changes no existing weight of any brain, new or old.
-    APPENDED: Dict[str, int] = {"condition": 3}
+    # Appended to "condition" after the original layout: the body schema's 2, introspection's
+    # disturbance, then the world body's 5 (embodiment) — in that order, so a checkpoint
+    # from any earlier layout widens by zero columns at the end.
+    APPENDED: Dict[str, int] = {"condition": 2 + 1 + 5}
 
     def __init__(self, dim: int, dropout: float = 0.0):
         super().__init__()
@@ -395,13 +426,14 @@ def _unit(value: float) -> float:
 
 def _embodied(embodiment: Optional[Dict[str, float]]) -> Dict[str, float]:
     """The embodiment channels from a body reading, each clamped to [0, 1]; whole when
-    there is no reading."""
+    there is no reading (and the world body neutral when it has none)."""
     out = {}
-    for name in WHOLE:
-        value = (embodiment or {}).get(name, 1.0)
+    neutral = {**{name: 1.0 for name in WHOLE}, **WORLD_BODY}      # embodiment
+    for name, default in neutral.items():
+        value = (embodiment or {}).get(name, default)
         try:
             value = float(value)
         except (TypeError, ValueError):
-            value = 1.0
-        out[name] = min(max(value if value == value else 1.0, 0.0), 1.0)
+            value = default
+        out[name] = min(max(value if value == value else default, 0.0), 1.0)
     return out

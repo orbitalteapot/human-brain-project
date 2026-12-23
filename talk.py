@@ -40,6 +40,8 @@ Commands, typed at the prompt:
   /value            how much each kind of action has actually helped it
   /advisors         which consultants it has asked, per domain, and what each answer did
   /aware            the self-awareness tests, each against a control (takes a minute)
+  /embodied         a body's self-awareness: mirror mark, contingency, agency, ownership
+                    (a brain made with the scene modality; held-out test rooms)
   /practice [N]     N checkable questions (default 20), answered by its own likelihood;
                     per-family accuracy and whether its confidence knows when it is right
   /selfother        who said it, how it knows, what others believe — on structures it never
@@ -274,6 +276,12 @@ def main() -> None:
 
                     print("Planting perturbations in moments of this conversation and measuring...")
                     for line in awareness_lines(run_battery(mind)):
+                        print(line)
+                elif command == "embodied":                        # embodiment
+                    from brain.eval.embodied import embodied_command
+
+                    for line in embodied_command(mind.session.model, mind.session.cfg,
+                                                 age_years=mind.session.state.age_years):
                         print(line)
                 elif command == "practice":
                     from brain.agency.practice import practice_command

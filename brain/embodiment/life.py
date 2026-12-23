@@ -1,0 +1,579 @@
+"""A life in a world: acting every tick, and learning from what it lived.
+
+``Life`` runs accelerated life in headless worlds (one being per world, ``B`` of them at
+once). Each step it **lives** ``sequence_length`` ticks — perceiving through the whole
+brain with memory carried, choosing with its motor cortex, the world answering — and
+then **learns** from exactly that stretch, through ``LifespanTrainer.step("world", ...)``:
+the stretch is trained like a media window (memory carried from the last stretch of the
+same life, every existing objective) plus the motor objective (``objective.py``). The
+next stretch begins where this one ended, from the memory training left.
+
+What each tick records (``Record``): the moment as perceived (``senses.Moment``), the
+action it chose and whether it was the one sent (early in life a caregiver may guide
+instead, ``caregiver.py``), the caregiver's action to imitate, and what followed — the
+body's reward, how each thing and its own body changed. The reward is the body's:
+
+* **homeostasis** — the fall in its total drive (hunger, fatigue, cold, heat, pain,
+  injury, ``senses.drive``): eating when hungry, sleeping when tired, warming when cold;
+* **social contingency** — being answered: someone else speaks to it within a few
+  seconds of its speaking;
+* and, added when it learns, **learning progress** on what its actions do
+  (``objective.py``).
+
+``Being`` is one body's acting state; ``decide`` turns a perceived moment into an
+``Action``. The live loop (``live_in_world.py``) uses the same two.
+"""
+
+from __future__ import annotations
+
+import math
+import random
+from collections import deque
+from dataclasses import dataclass, field
+from typing import Callable, Deque, Dict, List, Optional, Sequence, Tuple, Union
+
+import torch
+
+from world.api import TICK_SECONDS, VERBS, Action, Observation, WorldClient
+
+from . import caregiver
+from .senses import (EFFERENCE, LOCOMOTION, MAX_LOOK, Moment, Perceiver, body_change, change,
+                     drive, efference, frame_of, stack)
+
+#: Reward scales.
+HOMEOSTASIS = 3.0
+ANSWERED = 0.5
+#: Ticks after speaking within which an answer counts as one.
+ANSWER_WINDOW = 15
+
+
+@dataclass
+class Being:
+    """One body living in one world."""
+
+    name: str
+    world: WorldClient
+    observation: Optional[Observation] = None
+    perceiver: Perceiver = field(default_factory=Perceiver)
+    last_action: Action = field(default_factory=Action)
+    last_kind: str = "none"
+    last_agency: float = 0.0              # how much of what followed its last action it did
+    views: Deque[torch.Tensor] = field(default_factory=lambda: deque(maxlen=8))
+    spoke_at: Optional[int] = None
+    chunk: int = 0
+    life: int = 0
+
+    @property
+    def stream(self) -> str:
+        return f"world:{self.name}#{self.life}"
+
+    def join(self, kind: str = "being") -> Observation:
+        self.observation = self.world.join(self.name, kind)
+        return self.observation
+
+    def perceive(self, cfg) -> Moment:
+        moment = self.perceiver.moment(self.observation, self.last_action, self.last_kind,
+                                       self.last_agency)
+        frame = frame_of(self.observation, cfg) if "vision" in cfg.modalities else None
+        if frame is not None:
+            self.views.append(frame)
+        return moment
+
+    def video(self, cfg) -> torch.Tensor:
+        size, count = cfg.image_size, cfg.video_frames
+        frames = list(self.views)[-count:]
+        out = torch.zeros(count, 3, size, size)
+        for index, frame in enumerate(frames):
+            out[count - len(frames) + index] = frame
+        return out
+
+    def send(self, action: Action, kind: str) -> Observation:
+        self.last_action, self.last_kind = action, kind
+        if action.say:
+            self.spoke_at = self.observation.tick
+        self.observation = self.world.act(self.name, action)
+        return self.observation
+
+
+def target_kind(option: int) -> str:
+    return "none" if option <= 0 else ("self" if option == 1 else "thing")
+
+
+def action_of(raw: torch.Tensor, verb: int, target: Optional[str], say: Optional[str]) -> Action:
+    """The ``Action`` a motor choice sends: locomotion squashed to [-1, 1], gaze scaled."""
+    sent = torch.tanh(raw.float()).tolist()
+    return Action(forward=sent[0], strafe=sent[1], turn=sent[2],
+                  look=(sent[3] * MAX_LOOK, sent[4] * MAX_LOOK), verb=VERBS[int(verb)],
+                  target=target, say=say)
+
+
+def raw_of(action: Action) -> List[float]:
+    """The raw (pre-squash) values whose action is ``action`` — to imitate it."""
+    look = (tuple(action.look) + (0.0, 0.0))[:2]
+    sent = [action.forward, action.strafe, action.turn, look[0] / MAX_LOOK, look[1] / MAX_LOOK]
+    return [math.atanh(max(min(float(v), 0.995), -0.995)) for v in sent]
+
+
+@torch.no_grad()
+def words(model, outputs, tokenizer, max_len: int = 24) -> str:
+    """What it says, in its own words (Broca's area), from this moment's state."""
+    ids = model.speak(outputs.get("production_state", outputs["memory_latent"]), max_len=max_len,
+                      greedy=False, context=outputs["workspace_tokens"])
+    text = tokenizer.decode(ids[0].tolist()).strip()
+    return text or "ah"
+
+
+@torch.no_grad()
+def decide(model, outputs: Dict[str, torch.Tensor], moments: Sequence[Moment], tokenizer,
+           greedy: bool = False, temperature: float = 1.0, say_max: int = 24
+           ) -> Tuple[List[Action], Dict[str, torch.Tensor]]:
+    """Each being's action this moment from the motor cortex, and what was chosen."""
+    chosen = model.motor_cortex.act(outputs, greedy=greedy, temperature=temperature)
+    choice = chosen["choice"]
+    actions = []
+    for row, moment in enumerate(moments):
+        say = None
+        if float(choice.speak[row]) > 0.5:
+            single = {k: (v[row:row + 1] if torch.is_tensor(v) and v.dim() > 0 and
+                          v.shape[0] == len(moments) else v) for k, v in outputs.items()
+                      if k in ("production_state", "memory_latent", "workspace_tokens")}
+            say = words(model, single, tokenizer, say_max)
+        option = int(choice.target[row])
+        actions.append(action_of(choice.raw[row], int(choice.verb[row]),
+                                 moment.target_of(option), say))
+    record = {"raw": choice.raw.float().cpu(), "verb": choice.verb.cpu(),
+              "target": choice.target.cpu(), "speak": choice.speak.float().cpu(),
+              "value": chosen["value"].float().cpu()}
+    return actions, record
+
+
+def sent_and_felt(model, outputs, moments: Sequence[Moment], sent: Sequence[Action]):
+    """The cerebellum's prediction for the actions about to be sent; returns a function
+    that, once they have been, sets each being's ``last_agency`` — what it will perceive
+    on its efference token next moment. Given ``TickRecord``s (their changes) or
+    ``(moment, observation after)`` pairs."""
+    from .forward import felt_agency
+    from .senses import CHANGE
+
+    copies = torch.tensor([efference(a, target_kind(m.option_of(a.target)))
+                           for m, a in zip(moments, sent)], dtype=torch.float32)
+    feel = felt_agency(model, outputs, copies)
+    count = outputs["scene_tokens"].shape[1]
+
+    def done(beings: Sequence[Being], results) -> None:
+        changes = torch.zeros(len(beings), count, len(CHANGE))
+        masks = torch.zeros(len(beings), count)
+        bodies = []
+        for row, result in enumerate(results):
+            if isinstance(result, TickRecord):
+                rows, mask, body = result.change, result.change_mask, result.body_change
+            else:
+                moment, after = result
+                rows, mask = change(moment, after)
+                body = body_change(moment, after)
+            for n, (values, m) in enumerate(zip(rows[:count], mask[:count])):
+                changes[row, n], masks[row, n] = torch.tensor(values), m
+            bodies.append(body)
+        felt = feel(changes, masks, torch.tensor(bodies, dtype=torch.float32))
+        for being, value in zip(beings, felt.tolist()):
+            being.last_agency = float(value)
+
+    return done
+
+
+def random_action(moment: Moment, rng: random.Random) -> Tuple[Action, int]:
+    """A uniformly random action (the baseline a learned policy has to beat)."""
+    options = 2 + len(moment.tokens)
+    option = rng.randrange(options)
+    raw = torch.tensor([rng.gauss(0.0, 1.0) for _ in LOCOMOTION])
+    return action_of(raw, rng.randrange(len(VERBS)), moment.target_of(option), None), option
+
+
+def encode_inputs(cfg, device, tokenizer, moments: Sequence[Moment], beings: Sequence[Being], *,
+                  memory, narrative, drives, telemetry, age, interoception, gate: float = 1.0,
+                  previous=None, store=None):
+    """``Brain.encode``'s arguments for one moment of ``beings``, the ``world`` tensors,
+    and the heard text's tokens."""
+    dtype = cfg.torch_dtype
+    batch = len(moments)
+    tokens = torch.stack([tokenizer.encode(m.heard_text) for m in moments]).to(device)
+    sees, hears = "vision" in cfg.modalities, "hearing" in cfg.modalities
+    world = {k: v.to(device) for k, v in stack(moments, tokenizer, cfg).items()}
+    inputs = dict(
+        video=torch.stack([b.video(cfg) for b in beings]).to(device, dtype) if sees else None,
+        audio=torch.zeros(batch, cfg.audio_samples, device=device, dtype=dtype) if hears else None,
+        text=tokens, sensors=torch.zeros(batch, cfg.sensor_dim, device=device, dtype=dtype),
+        telemetry=telemetry.to(device, dtype), drives=drives.to(device, dtype),
+        age_fraction=age.to(device, dtype),
+        language_gate=torch.full((batch, 1), gate, device=device, dtype=dtype),
+        memory=memory, episodic_store=store, narrative=narrative,
+        interoception=interoception, decode_visual=False, previous=previous, world=world,
+    )
+    return inputs, world, tokens
+
+
+class Actor:
+    """The brain acting without learning — an evaluation, or a visit: memory and the
+    connectome's sources carried from tick to tick, nothing trained."""
+
+    def __init__(self, model, cfg, device=None, tokenizer=None, age_years: float = 0.0):
+        from ..data.tokenizer import tokenizer_for
+
+        if getattr(model, "motor_cortex", None) is None:
+            raise ValueError("this brain has no body: make it with the scene modality")
+        self.model, self.cfg = model, cfg
+        self.device = device or next(model.parameters()).device
+        self.tokenizer = tokenizer or tokenizer_for(cfg)
+        self.age_years = age_years
+        self.memory = None
+        self.previous = None
+
+    def reset(self) -> None:
+        self.memory, self.previous = None, None
+
+    @torch.no_grad()
+    def perceive(self, beings: Sequence[Being]) -> Tuple[List[Moment], Dict[str, torch.Tensor]]:
+        from ..selfhood import InteroceptiveState
+
+        cfg, device = self.cfg, self.device
+        moments = [b.perceive(cfg) for b in beings]
+        batch = len(moments)
+        if self.memory is None or self.memory.shape[0] != batch:
+            self.memory = self.model.initial_memory(batch, device).to(cfg.torch_dtype)
+            self.previous = None
+        age = torch.full((batch, 1), min(self.age_years / max(cfg.years, 1e-9), 1.0))
+        inputs, _, _ = encode_inputs(
+            cfg, device, self.tokenizer, moments, beings, memory=self.memory, narrative=None,
+            drives=torch.zeros(batch, cfg.drive_dim), telemetry=torch.zeros(batch, cfg.telemetry_dim),
+            age=age, interoception=InteroceptiveState().to_tensor(batch, device, cfg.torch_dtype),
+            previous=self.previous)
+        self.model.eval()
+        outputs = self.model.encode(**inputs)
+        self.memory, self.previous = outputs["memory"], outputs.get("sources")
+        return moments, outputs
+
+    def step(self, beings: Sequence[Being], greedy: bool = True, temperature: float = 1.0,
+             say_max: int = 24) -> Tuple[List[Moment], Dict[str, torch.Tensor], List[Action]]:
+        """Perceive, choose and send one tick for each being."""
+        moments, outputs = self.perceive(beings)
+        actions, _ = decide(self.model, outputs, moments, self.tokenizer, greedy=greedy,
+                            temperature=temperature, say_max=say_max)
+        feel = sent_and_felt(self.model, outputs, moments, actions)
+        afters = []
+        for being, moment, action in zip(beings, moments, actions):
+            afters.append(being.send(action, target_kind(moment.option_of(action.target))))
+        feel(beings, [(m, a) for m, a in zip(moments, afters)])
+        return moments, outputs, actions
+
+
+@dataclass
+class TickRecord:
+    """One being's tick, as training needs it: what it perceived (``world``, ``text``,
+    ``video``), what it chose and what was sent, the caregiver's action, and what
+    followed."""
+
+    raw: List[float]
+    verb: int
+    target: int
+    speak: float
+    value: float
+    own: float
+    guided: float
+    guide_raw: List[float]
+    guide_verb: int
+    guide_target: int
+    guide_speak: float
+    action: List[float]
+    reward: float
+    change: List[List[float]]
+    change_mask: List[float]
+    body_change: List[float]
+    said: str = ""
+    world: Optional[Dict[str, torch.Tensor]] = None
+    text: Optional[torch.Tensor] = None
+    video: Optional[torch.Tensor] = None
+
+
+def live_tick(being: Being, moment: Moment, sent: Action, chosen: Dict[str, torch.Tensor],
+              led: Optional[Action] = None, guided: bool = False) -> TickRecord:
+    """Send ``sent`` for ``being`` and record the tick. ``chosen`` is the motor cortex's
+    own choice for this being (``decide``'s record, one row); ``led`` the caregiver's
+    action, if one guided (``guided``: it was the one sent)."""
+    option = moment.option_of(sent.target)
+    spoke_before = being.spoke_at
+    after = being.send(sent, target_kind(option))
+    reward = HOMEOSTASIS * (moment.drive - drive(after.body))
+    answered = any(h.text and not h.own for h in after.heard)
+    if answered and spoke_before is not None and after.tick - spoke_before <= ANSWER_WINDOW:
+        reward += ANSWERED
+        being.spoke_at = None
+    things, mask = change(moment, after)
+    shown = led or Action()
+    return TickRecord(
+        raw=chosen["raw"].float().tolist(), verb=int(chosen["verb"]),
+        target=int(chosen["target"]), speak=float(chosen["speak"]),
+        value=float(chosen["value"]), own=0.0 if guided else 1.0,
+        guided=1.0 if led is not None else 0.0, guide_raw=raw_of(shown),
+        guide_verb=VERBS.index(shown.verb) if shown.verb in VERBS else 0,
+        guide_target=moment.option_of(shown.target), guide_speak=1.0 if shown.say else 0.0,
+        action=efference(sent, target_kind(option)), reward=reward, change=things,
+        change_mask=mask, body_change=body_change(moment, after), said=sent.say or "")
+
+
+def collate(ticks: Sequence[Sequence[TickRecord]], bootstrap: torch.Tensor, cfg, pad_id: int, *,
+            streams: Sequence[str], chunks: Sequence[int], names: Sequence[str],
+            guidance: float = 0.0) -> Dict[str, object]:
+    """``ticks[b][t]`` for ``B`` beings over ``L`` ticks to a ``LifespanTrainer`` batch
+    (``step("world", batch)``): media-shaped, with the stretch's ``world``."""
+    from .senses import CHANGE
+
+    count, length = len(ticks), len(ticks[0])
+    things = int(cfg.scene_objects)
+    world: Dict[str, torch.Tensor] = {}
+    for key in ticks[0][0].world:
+        world[key] = torch.stack([torch.stack([t.world[key] for t in row]) for row in ticks])
+    grid = lambda name, kind=torch.float32: torch.tensor(      # noqa: E731
+        [[getattr(t, name) for t in row] for row in ticks], dtype=kind)
+    for name in ("raw", "speak", "own", "guided", "guide_raw", "guide_speak", "action",
+                 "reward", "body_change"):
+        world[name] = grid(name)
+    for name in ("verb", "target", "guide_verb", "guide_target"):
+        world[name] = grid(name, torch.long)
+    change_t = torch.zeros(count, length, things, len(CHANGE))
+    mask_t = torch.zeros(count, length, things)
+    for b, row in enumerate(ticks):
+        for t, tick in enumerate(row):
+            for n, (values, m) in enumerate(zip(tick.change[:things], tick.change_mask[:things])):
+                change_t[b, t, n] = torch.as_tensor(values, dtype=torch.float32)
+                mask_t[b, t, n] = float(m)
+    world["change"], world["change_mask"] = change_t, mask_t
+    world["bootstrap"] = bootstrap.float().reshape(count)
+    text = torch.stack([torch.stack([t.text for t in row]) for row in ticks])
+    batch: Dict[str, object] = {
+        "text": text,
+        "text_present": text.ne(pad_id).any(-1),
+        "sensors": torch.zeros(count, length, cfg.sensor_dim),
+        "audio_present": torch.zeros(count, length, dtype=torch.bool),
+        "experience_seconds": torch.full((count,), length * TICK_SECONDS),
+        "stream": list(streams),
+        "chunk": torch.tensor(list(chunks), dtype=torch.long),
+        "path": [f"world:{name}" for name in names],
+        "world": world,
+        "guidance": guidance,
+    }
+    if "hearing" in cfg.modalities:
+        batch["audio"] = torch.zeros(count, length, cfg.audio_samples)
+    if "vision" in cfg.modalities:
+        batch["video"] = torch.stack([torch.stack([t.video for t in row]) for row in ticks])
+    return batch
+
+
+class Recorder:
+    """A day lived in real time, kept for the night, in stretches of ``length`` ticks
+    (``sequence_length``) as training needs them. The value the critic gave the tick
+    after a stretch is its bootstrap.
+
+    A day is longer than memory should hold (five ticks a second), so at most
+    ``limit`` ticks are kept, and when more were lived a stretch is dropped at random
+    — the night relives a sample of the whole day, not only its last hour. Each stretch
+    keeps its place in the day, so memory is carried between stretches that were lived
+    one after the other and starts fresh across a gap."""
+
+    def __init__(self, cfg, pad_id: int, name: str, limit: int = 20_000, seed: int = 0):
+        self.cfg, self.pad_id, self.name = cfg, pad_id, name
+        self.length = int(cfg.sequence_length)
+        self.limit = max(int(limit), self.length)
+        self.stretches: List[Tuple[int, List[TickRecord], float]] = []
+        self.open: List[TickRecord] = []
+        self.lived = 0                     # stretches closed today
+        self.days = 0
+        self.rng = random.Random(seed)
+
+    def add(self, tick: TickRecord, world: Dict[str, torch.Tensor], text: torch.Tensor,
+            video: Optional[torch.Tensor] = None) -> None:
+        tick.world = {k: v.detach().cpu() for k, v in world.items()}
+        tick.text, tick.video = text.detach().cpu(), None if video is None else video.cpu()
+        tick.change = torch.as_tensor(tick.change, dtype=torch.float32)
+        tick.change_mask = torch.as_tensor(tick.change_mask, dtype=torch.float32)
+        if len(self.open) == self.length:          # this tick is the bootstrap of the last
+            self.stretches.append((self.lived, self.open, tick.value))
+            self.lived += 1
+            self.open = []
+            if len(self.stretches) * self.length > self.limit:
+                self.stretches.pop(self.rng.randrange(len(self.stretches)))
+        self.open.append(tick)
+
+    def __len__(self) -> int:
+        return len(self.stretches) * self.length + len(self.open)
+
+    def batches(self, length: Optional[int] = None, rows: int = 1):
+        """The day as training batches: its stretches in order, cut into ``rows``
+        contiguous parts lived side by side."""
+        kept = sorted(self.stretches, key=lambda item: item[0])
+        if not kept:
+            return
+        rows = max(1, min(rows, len(kept)))
+        per = len(kept) // rows
+        parts = [kept[r * per:(r + 1) * per] for r in range(rows)]
+        for k in range(per):
+            group = [part[k] for part in parts]
+            yield collate([ticks for _, ticks, _ in group],
+                          torch.tensor([value for _, _, value in group]), self.cfg, self.pad_id,
+                          streams=[f"day:{self.name}#{self.days}/{r}" for r in range(rows)],
+                          chunks=[index for index, _, _ in group], names=[self.name] * rows)
+
+    def clear(self) -> None:
+        self.stretches, self.open = [], []
+        self.lived = 0
+        self.days += 1
+
+
+Guidance = Union[float, Callable[[float], float]]
+
+
+def fading(start: float = 0.8, years: float = 3.0) -> Callable[[float], float]:
+    """Guidance that fades from ``start`` at birth to none at ``years`` of age."""
+    return lambda age: max(start * (1.0 - age / max(years, 1e-9)), 0.0)
+
+
+class Life:
+    """Accelerated life for ``trainer``'s brain in ``worlds`` (one being each)."""
+
+    def __init__(self, trainer, worlds: Sequence[WorldClient], names: Optional[Sequence[str]] = None,
+                 guidance: Guidance = fading(), seed: int = 0, say_max: int = 24,
+                 night: Callable[[Observation], bool] = lambda obs: False):
+        if getattr(trainer.model, "motor_cortex", None) is None:
+            raise ValueError("this brain has no body: make it with the scene modality "
+                             "(--modalities text,scene)")
+        self.trainer = trainer
+        self.cfg = trainer.cfg
+        self.device = trainer.device
+        names = list(names or [f"being-{i}" for i in range(len(worlds))])
+        self.beings = [Being(name, world, perceiver=Perceiver(self.cfg.scene_objects))
+                       for name, world in zip(names, worlds)]
+        for being in self.beings:
+            being.join()
+        self.guidance = guidance
+        self.rng = random.Random(seed)
+        self.say_max = say_max
+        self.night = night
+        self.lived = 0
+
+    # ------------------------------------------------------------------ acting
+    def guidance_now(self) -> float:
+        g = self.guidance
+        return float(g(self.trainer.curriculum.age_years) if callable(g) else g)
+
+    def _inputs(self, moments: List[Moment], memory, narrative, drives, previous):
+        trainer, cfg = self.trainer, self.cfg
+        batch = len(moments)
+        telemetry, _, age = trainer._context(batch)
+        sees, hears = "vision" in cfg.modalities, "hearing" in cfg.modalities
+        gate = trainer.curriculum.gates()["grounding"] if (sees or hears) else 1.0
+        return encode_inputs(cfg, self.device, trainer.tokenizer, moments, self.beings,
+                             memory=memory, narrative=narrative, drives=drives,
+                             telemetry=telemetry, age=age,
+                             interoception=trainer._self_state(batch, cfg.torch_dtype),
+                             gate=gate, previous=previous)
+
+    def _start(self):
+        """Each being's memory and narrative where its life's last stretch left them."""
+        trainer, cfg, device = self.trainer, self.cfg, self.device
+        batch = len(self.beings)
+        memory = trainer.model.initial_memory(batch, device).to(cfg.torch_dtype)
+        narrative = trainer.narrative.initial_state(batch, device).to(cfg.torch_dtype)
+        for row, being in enumerate(self.beings):
+            stored = trainer.streams.get(being.stream)
+            if stored is not None and stored[0] == being.chunk:
+                memory[row] = stored[1].to(device, memory.dtype)
+                narrative[row] = stored[2].to(device, narrative.dtype)
+        return memory, narrative
+
+    @torch.no_grad()
+    def rollout(self, length: Optional[int] = None) -> Dict[str, object]:
+        """Live ``length`` ticks (``sequence_length``) and return them as a batch."""
+        trainer, cfg, model = self.trainer, self.cfg, self.trainer.model
+        length = length or cfg.sequence_length
+        was_training = model.training
+        model.eval()
+        memory, narrative = self._start()
+        drives = trainer._drives_for(len(self.beings)).clone()
+        previous = None
+        guidance = self.guidance_now()
+        steps: List[Dict[str, object]] = []
+        for _ in range(length):
+            moments = [b.perceive(cfg) for b in self.beings]
+            inputs, world, tokens = self._inputs(moments, memory, narrative, drives, previous)
+            outputs = model.encode(**inputs)
+            memory, previous = outputs["memory"], outputs.get("sources")
+            drives = (drives + 0.01 * outputs["drive_delta"].float()).clamp(0.0, 1.0)
+            actions, chosen = decide(model, outputs, moments, trainer.tokenizer,
+                                     say_max=self.say_max)
+            steps.append({"records": self._live(moments, actions, chosen, guidance, outputs),
+                          "world": {k: v.cpu() for k, v in world.items()}, "text": tokens.cpu(),
+                          "video": inputs["video"].cpu() if inputs["video"] is not None else None})
+        # The critic's value where the stretch ends: the return's bootstrap. Perceived
+        # without being remembered as perceived, so the next stretch's first moment
+        # still sees how things moved since the last tick.
+        saved = [dict(b.perceiver._last) for b in self.beings]
+        moments = [b.perceiver.moment(b.observation, b.last_action, b.last_kind, b.last_agency)
+                   for b in self.beings]
+        inputs, _, _ = self._inputs(moments, memory, narrative, drives, previous)
+        bootstrap = model.motor_cortex(model.encode(**inputs))["value"].float().cpu()
+        for being, last in zip(self.beings, saved):
+            being.perceiver._last = last
+        if was_training:
+            model.train()
+        batch = self._collate(steps, bootstrap, guidance)
+        for being in self.beings:
+            being.chunk += 1
+        self.lived += length
+        return batch
+
+    def _live(self, moments, own_actions, chosen, guidance: float, outputs) -> List["TickRecord"]:
+        """Send this tick's actions (the caregiver's, where it guides) and record."""
+        plans = []
+        for being, mine in zip(self.beings, own_actions):
+            led = None
+            if guidance > 0.0:
+                led = caregiver.guide(being.observation, night=self.night(being.observation),
+                                      rng=self.rng)
+            use_guide = led is not None and self.rng.random() < guidance
+            plans.append((led, use_guide, led if use_guide else mine))
+        feel = sent_and_felt(self.trainer.model, outputs, moments, [p[2] for p in plans])
+        records = [live_tick(being, moment, sent, {k: v[row] for k, v in chosen.items()},
+                             led=led, guided=use_guide)
+                   for row, (being, moment, (led, use_guide, sent))
+                   in enumerate(zip(self.beings, moments, plans))]
+        feel(self.beings, records)
+        return records
+
+    def _collate(self, steps, bootstrap: torch.Tensor, guidance: float) -> Dict[str, object]:
+        ticks = [[step["records"][row] for step in steps] for row in range(len(self.beings))]
+        for row, being in enumerate(self.beings):
+            for t, step in enumerate(steps):
+                ticks[row][t].world = {k: v[row] for k, v in step["world"].items()}
+                ticks[row][t].text = step["text"][row]
+                ticks[row][t].video = None if step["video"] is None else step["video"][row]
+        return collate(ticks, bootstrap, self.cfg, self.trainer.tokenizer.pad_id,
+                       streams=[b.stream for b in self.beings],
+                       chunks=[b.chunk for b in self.beings],
+                       names=[b.name for b in self.beings], guidance=guidance)
+
+    # ---------------------------------------------------------------- learning
+    def step(self) -> Dict[str, float]:
+        """Live one stretch, then learn from it."""
+        batch = self.rollout()
+        metrics = self.trainer.step("world", batch)
+        metrics["guidance"] = float(batch["guidance"])
+        return metrics
+
+    def run(self, steps: int, log: Optional[Callable[[Dict[str, float]], None]] = None
+            ) -> List[Dict[str, float]]:
+        history = []
+        for _ in range(steps):
+            metrics = self.step()
+            history.append(metrics)
+            if log is not None:
+                log(metrics)
+        return history

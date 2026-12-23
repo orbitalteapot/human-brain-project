@@ -469,6 +469,10 @@ SOURCE_REGIONS: Dict[str, str] = {
     "self": "self_system",              # its own state, as the workspace perceives it
     "choice": "basal_ganglia",          # action logits and value
     "drives": "hypothalamus",           # the drive change and the progress it expects
+    # >>> embodiment (a brain made with ``scene`` only)
+    "scene": "scene_cortex",            # what it sees of the world, summarised
+    "body": "motor_cortex",             # the efference copy of the action it last sent
+    # <<< embodiment
 }
 #: Each target: an input a pathway adds to, and the region(s) it enters.
 TARGET_REGIONS: Dict[str, Tuple[str, ...]] = {
@@ -480,6 +484,7 @@ TARGET_REGIONS: Dict[str, Tuple[str, ...]] = {
     "hypothalamus": ("hypothalamus",),               # what regulation runs on
     "self": ("self_system",),                        # its state's tokens in the workspace
     "production": ("language_production",),          # the state it speaks from
+    "motor": ("motor_cortex",),                       # embodiment: the state it acts from
 }
 #: The wiring ``Brain.encode`` and the self-loop already have (and ``mindview.EDGES``
 #: draws): never a candidate. Pairs within one region are excluded too.
@@ -496,9 +501,19 @@ ANATOMY: Tuple[Pair, ...] = (
 )
 
 
+# >>> embodiment: a body's wiring (``brain/embodiment/``): the scene and the efference
+# copy enter the workspace, the workspace and memory drive the motor cortex, and the
+# efference copy goes to the cerebellum.
+EMBODIED_ANATOMY: Tuple[Pair, ...] = (
+    ("scene", "thalamus"), ("body", "thalamus"), ("workspace", "motor"), ("memory", "motor"),
+    ("scene", "motor"), ("body", "cerebellum"),
+)
+# <<< embodiment
+
+
 def anatomy() -> Set[Pair]:
     """Existing wiring plus every pair inside one region."""
-    pairs = set(ANATOMY)
+    pairs = set(ANATOMY) | set(EMBODIED_ANATOMY)                     # embodiment
     for source, region in SOURCE_REGIONS.items():
         for target, regions in TARGET_REGIONS.items():
             if region in regions:
@@ -525,7 +540,13 @@ def source_dims(cfg) -> Dict[str, int]:
         del dims["vision"]
     if not hears:
         del dims["hearing"]
+    if _embodied(cfg):                                                  # embodiment
+        dims.update({"scene": width, "body": width})
     return dims
+
+
+def _embodied(cfg) -> bool:                                             # embodiment
+    return "scene" in (getattr(cfg, "modalities", None) or ())
 
 
 def target_dims(cfg) -> Dict[str, int]:
@@ -536,6 +557,8 @@ def target_dims(cfg) -> Dict[str, int]:
             "production": width}
     if not (sees or hears):          # the context senses perceive in: none to perceive
         del dims["senses"]
+    if _embodied(cfg):                                                  # embodiment
+        dims["motor"] = width
     return dims
 
 
@@ -682,6 +705,8 @@ class Wiring:
             output["production_state"] = production
         if choice_input is not new_memory:
             output["choice_input"] = choice_input
+        if "scene_things" in output and self.wants("motor"):           # embodiment
+            output["motor_input"] = self.into("motor", latent)
         needed = self.connectome.sources_used()
         if self.gathering:
             needed = set(self.connectome.sources)
@@ -726,4 +751,10 @@ def moment_sources(brain, needed: Set[str], *, seen, heard, reading, narrative, 
     if "prediction" in needed:
         with torch.set_grad_enabled(torch.is_grad_enabled() and "prediction" in graph):
             out["prediction"] = brain.cerebellum.predict_next_passive(cerebellum)
+    # >>> embodiment: a moment without a world has neither
+    if "scene" in needed and "scene" in output:
+        out["scene"] = output["scene"]
+    if "body" in needed and "scene_efference" in output:
+        out["body"] = output["scene_efference"]
+    # <<< embodiment
     return {k: v if k in graph else v.detach() for k, v in out.items()}
