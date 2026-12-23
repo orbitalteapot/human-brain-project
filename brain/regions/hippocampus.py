@@ -10,6 +10,13 @@ made it a projection of the present rather than a memory of anything.
 current workspace state — pattern completion, which is what the hippocampus is actually
 for. Retrieval reaches back arbitrarily far without paying backprop for the distance,
 and because the store is a plain tensor it survives a shutdown.
+
+"Without paying backprop for the distance" has to hold for memory too, not just for
+compute. Scoring the query against the whole store *with* gradient made autograd keep a
+``[store_size, model_dim]`` copy of the store per window until backward: at a million
+episodes and model_dim 2816 in bf16 that is about 5.6 GB per window, ~90 GB per
+16-window step. So the search that picks the episodes runs without gradient, in chunks,
+and only the ``top_k`` rows it picked are scored again with gradient.
 """
 
 from __future__ import annotations
@@ -18,6 +25,7 @@ from typing import Optional
 
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 
 from ..config import Config
 
@@ -43,6 +51,11 @@ class Hippocampus(nn.Module):
         # Sharpness of the recall weighting. Low enough that one clearly-matching
         # episode dominates, high enough that gradient reaches the runners-up.
         self.retrieval_temperature = 0.1
+        # Elements of the store converted and scored at once by the gradient-free
+        # search. Bounds the transient copy (64 MiB of fp32 here) instead of
+        # materialising the whole store in the query's dtype every window; the result is
+        # the same up to float rounding, because each row is normalised on its own.
+        self.search_chunk_elements = 1 << 24
         self.retrieval_query = nn.Linear(dim, dim)
         self.retrieval_project = nn.Linear(dim, dim)
         self.retrieval_norm = nn.LayerNorm(dim)
@@ -81,20 +94,32 @@ class Hippocampus(nn.Module):
 
         Returns zero tokens when the store is empty or ``top_k`` is zero, so early
         training — when nothing has been remembered yet — needs no special casing.
+
+        Two passes, because the output only ever depends on the selected episodes. The
+        search scores the query against every episode with no gradient and keeps the
+        ``top_k`` indices; then only those rows are gathered, normalised and scored again
+        with gradient, and the softmax runs over those recomputed scores. That is the
+        same function with the same gradient as scoring everything with gradient — the
+        hard top-k already zeroed every other score's gradient — but autograd now keeps
+        ``[B, top_k, D]`` for backward instead of the whole store. Measured in
+        ``tests/test_recall_memory.py``, against a copy of the old formulation.
         """
         batch, dim = query_latent.shape[0], self.cfg.model_dim
         empty = torch.zeros(batch, top_k, dim, device=query_latent.device, dtype=query_latent.dtype)
         if top_k <= 0 or store is None or store.numel() == 0:
             return empty
 
-        store = store.to(query_latent.device, query_latent.dtype)
-        query = torch.nn.functional.normalize(self.retrieval_query(query_latent), dim=-1)
-        keys = torch.nn.functional.normalize(store, dim=-1)
-        similarity = query @ keys.T
-
+        device, dtype = query_latent.device, query_latent.dtype
+        query = F.normalize(self.retrieval_query(query_latent), dim=-1)
         take = min(top_k, store.shape[0])
-        scores, indices = similarity.topk(take, dim=-1)
-        retrieved = store[indices]
+        indices = self._search(query, store, take, dtype)
+
+        # Gather on the store's own device, so a CPU-resident store sends only the
+        # selected rows to the accelerator rather than all of itself. If the store
+        # itself carries gradient, it still flows into exactly the selected rows.
+        retrieved = store[indices.to(store.device)].to(device, dtype)
+        keys = F.normalize(retrieved, dim=-1)
+        scores = (keys @ query.unsqueeze(-1)).squeeze(-1)
 
         # Scale each retrieved episode by its own (differentiable) similarity.
         #
@@ -110,3 +135,21 @@ class Hippocampus(nn.Module):
         if take < top_k:
             retrieved = torch.cat([retrieved, empty[:, take:]], dim=1)
         return self.retrieval_norm(self.retrieval_project(retrieved))
+
+    @torch.no_grad()
+    def _search(
+        self, query: torch.Tensor, store: torch.Tensor, take: int, dtype: torch.dtype
+    ) -> torch.Tensor:
+        """Indices ``[B, take]`` of the most similar episodes, best first. No gradient.
+
+        Each chunk is converted to ``dtype`` and normalised exactly as the gradient pass
+        does, so the ranking is the one the old whole-store matmul produced (up to float
+        rounding in the matmul). Only the ``[B, N]`` similarity is held across chunks,
+        which is ``model_dim / B`` times smaller than the store.
+        """
+        rows = max(1, self.search_chunk_elements // max(1, store.shape[-1]))
+        parts = []
+        for start in range(0, store.shape[0], rows):
+            keys = F.normalize(store[start : start + rows].to(query.device, dtype), dim=-1)
+            parts.append(query @ keys.T)
+        return torch.cat(parts, dim=-1).topk(take, dim=-1).indices

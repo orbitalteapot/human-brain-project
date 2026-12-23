@@ -241,21 +241,37 @@ class EpisodicStore:
                 handle.write(json.dumps(asdict(episode), default=str) + "\n")
 
 
-def familiarity(model, memory_latent, episodic) -> float:
+def familiarity(model, memory_latent, episodic, chunk_elements: int = 1 << 24) -> float:
     """Cosine similarity to the nearest stored episode. Zero when nothing is stored.
 
     Shared by training and conversation so the being's sense of "I have been here
     before" means the same thing in both. An earlier version read the magnitude of the
     latent, which is not a similarity to anything — a channel that cannot be measured
     must read zero, not something plausible.
+
+    Runs every window, so it must not cost a copy of the store: converting all of it
+    to float32 on the device was about 11 GB at a million episodes of width 2816. The
+    store is walked ``chunk_elements`` at a time instead, keeping a running maximum.
+    Each chunk goes through the same conversions as before (the query's dtype, then
+    float32), so the value matches the whole-store computation up to float rounding in
+    the matmul — checked in ``tests/test_recall_memory.py``. No gradient: the result is
+    a float.
     """
     import torch.nn.functional as F
 
     if episodic is None or not len(episodic):
         return 0.0
-    query = model.hippocampus.retrieval_query(memory_latent.detach())
-    keys = episodic.active().to(query.device, query.dtype)
+    keys = episodic.active()
     if keys.numel() == 0:
         return 0.0
-    similarity = F.normalize(query.float(), dim=-1) @ F.normalize(keys.float(), dim=-1).T
-    return float(similarity.max(dim=-1).values.mean().clamp(0.0, 1.0))
+    with torch.no_grad():
+        query = model.hippocampus.retrieval_query(memory_latent.detach())
+        dtype = query.dtype
+        query = F.normalize(query.float(), dim=-1)
+        best = torch.full(query.shape[:-1], float("-inf"), device=query.device)
+        rows = max(1, chunk_elements // max(1, keys.shape[-1]))
+        for start in range(0, keys.shape[0], rows):
+            chunk = keys[start : start + rows].to(query.device, dtype)
+            similarity = query @ F.normalize(chunk.float(), dim=-1).T
+            best = torch.maximum(best, similarity.max(dim=-1).values)
+    return float(best.mean().clamp(0.0, 1.0))
