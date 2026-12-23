@@ -18,10 +18,23 @@ from typing import Dict, Optional
 from .api import Action, Observation, WorldClient
 
 
+def attach_frames(obs: Observation, frames) -> None:
+    """Give each ``Media`` that has a ``frame_size`` its frame bytes, in order (API 2)."""
+    frames = [f.encode("latin-1") if isinstance(f, str) else bytes(f) for f in frames]
+    for media in obs.media:
+        if media.frame_size and frames:
+            media.frame = frames.pop(0)
+
+
 class RemoteWorld(WorldClient):
-    def __init__(self, url: str = "ws://127.0.0.1:8800/ws", view_size: int = 0, timeout: float = 30.0):
+    """``media_size``: the size of the film frames it asks for while watching a screen
+    (API 2; default: its view size, else 224; 0 for none)."""
+
+    def __init__(self, url: str = "ws://127.0.0.1:8800/ws", view_size: int = 0, timeout: float = 30.0,
+                 media_size: Optional[int] = None):
         self.url = url
         self.view_size = view_size
+        self.media_size = (view_size or 224) if media_size is None else int(media_size)
         self.timeout = timeout
         self._sockets: Dict[str, object] = {}
 
@@ -37,7 +50,9 @@ class RemoteWorld(WorldClient):
                     view = socket.recv(timeout=self.timeout)
                     if isinstance(view, str):
                         view = view.encode("latin-1")
-                return Observation.from_dict(message["observation"], view=view)
+                obs = Observation.from_dict(message["observation"], view=view)
+                attach_frames(obs, [socket.recv(timeout=self.timeout) for _ in range(int(message.get("frames") or 0))])
+                return obs
 
     def join(self, name: str, kind: str = "being") -> Observation:
         from websockets.sync.client import connect
@@ -47,7 +62,8 @@ class RemoteWorld(WorldClient):
         # Entered as a context manager (newer websockets insist); closed in leave().
         socket = connect(self.url, open_timeout=self.timeout, max_size=None).__enter__()
         self._sockets[name] = socket
-        socket.send(json.dumps({"type": "join", "name": name, "kind": kind, "view": self.view_size}))
+        socket.send(json.dumps({"type": "join", "name": name, "kind": kind, "view": self.view_size,
+                                "media": self.media_size}))
         return self._receive(name)
 
     def act(self, name: str, action: Action) -> Observation:

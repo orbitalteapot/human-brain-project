@@ -36,7 +36,7 @@ import torch
 
 from world.api import TICK_SECONDS, VERBS, Action, Observation, WorldClient
 
-from . import caregiver
+from . import activities, caregiver
 from .senses import (EFFERENCE, LOCOMOTION, MAX_LOOK, Moment, Perceiver, body_change, change,
                      drive, efference, frame_of, stack)
 
@@ -62,6 +62,7 @@ class Being:
     spoke_at: Optional[int] = None
     chunk: int = 0
     life: int = 0
+    activity: Optional[object] = None     # API 2: activities.ActivityMind (films, books, choices)
 
     @property
     def stream(self) -> str:
@@ -75,6 +76,7 @@ class Being:
         moment = self.perceiver.moment(self.observation, self.last_action, self.last_kind,
                                        self.last_agency)
         frame = frame_of(self.observation, cfg) if "vision" in cfg.modalities else None
+        frame = activities.attend(self, moment, cfg, frame)      # API 2: a film, a page, music
         if frame is not None:
             self.views.append(frame)
         return moment
@@ -88,6 +90,7 @@ class Being:
         return out
 
     def send(self, action: Action, kind: str) -> Observation:
+        action = activities.choose(self, action)     # API 2: which film, track or book, if left open
         self.last_action, self.last_kind = action, kind
         if action.say:
             self.spoke_at = self.observation.tick
@@ -303,7 +306,8 @@ def live_tick(being: Being, moment: Moment, sent: Action, chosen: Dict[str, torc
     spoke_before = being.spoke_at
     after = being.send(sent, target_kind(option))
     reward = HOMEOSTASIS * (moment.drive - drive(after.body))
-    answered = any(h.text and not h.own for h in after.heard)
+    reward += activities.reward(being, after)        # API 2: learning progress, company
+    answered = any(h.text and not h.own and h.speaker != "film" for h in after.heard)
     if answered and spoke_before is not None and after.tick - spoke_before <= ANSWER_WINDOW:
         reward += ANSWERED
         being.spoke_at = None

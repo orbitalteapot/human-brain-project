@@ -16,6 +16,7 @@ the brain's side of it:
 ``reference``  the reference world (``world.World``) as rooms: a kitchen to learn to eat
                in, and its own mirror mark scenario
 ``night``      going to bed at night and the night's phases, in the world
+``activities`` films, books and music in its senses and memory, and choosing them (API 2)
 
 The motor cortex itself is a region: ``brain/regions/motor_cortex.py``.
 """

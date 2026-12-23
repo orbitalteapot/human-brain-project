@@ -104,8 +104,9 @@ PLANS: Dict[str, Tuple[bool, str, List[tuple]]] = {
         ("say", "Watch me kick it!"), ("wait", 3000)]),
     "teo_living": (True, "living", [
         ("goto", "living"), ("drop",), ("say", "I'll leave my ball here."), ("sit", "sofa"),
-        ("wait", 4000)]),
-    "leave": (False, "away", [("stand",), ("put_away",), ("say", "Goodbye! See you tomorrow."), ("leave",)]),
+        ("screen", "play"), ("wait", 4000)]),
+    "leave": (False, "away", [("screen", "stop"), ("stand",), ("put_away",), ("say", "Goodbye! See you tomorrow."),
+                              ("leave",)]),
     "ilse_visit": (True, "living", [
         ("arrive",), ("goto", "living"), ("tidy",), ("sit", "sofa"),
         ("say", "Ah, it's nice and quiet here."), ("wait", 3600)]),
@@ -539,6 +540,10 @@ class Person:
             return True, Action(verb=step[1], target=step[2] if len(step) > 2 else None)
         if kind == "fidget":
             return self._fidget(step[1])
+        if kind == "screen":                       # API 2: put a film on / turn off one's own
+            if getattr(world, "activities", None) is not None:
+                world.activities.person_screen(me, step[1])
+            return True, None
         if kind == "drop":
             return True, (Action(verb="drop") if me.holding else None)
         if kind == "stand":

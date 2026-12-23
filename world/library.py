@@ -1,0 +1,794 @@
+"""The owner's library: films, books and music from a folder on the home network.
+
+    python -m world.library list  --root /mnt/nas/library       # what it found
+    python -m world.library pending --root /mnt/nas/library     # films still without dialogue
+    python -m world.library serve --root /mnt/nas/library --port 8810   # for the realistic world
+
+The library is a folder (on the world PC, or a NAS mounted there) of the owner's own
+films, books and music, in any layout: each file is classified by its suffix.
+
+* **Films** (``.mp4 .mkv .mov .avi .webm .m4v``). Dialogue comes from a subtitle file
+  beside the film (``Film.srt``, ``Film.en.srt``, ``Film.vtt``), else a
+  ``Film.transcript.jsonl`` sidecar (what ``transcribe.py`` writes on the Whisper host:
+  ``python transcribe.py /mnt/nas/library``), else a text subtitle stream inside the file.
+  A film with none of these plays with its sound but without words until it is
+  transcribed (``pending`` lists them).
+* **Books** (``.txt .md .epub``, and ``.pdf`` when ``pypdf`` is installed): their text,
+  cut into pages of about ``page_chars`` characters at paragraph and sentence breaks.
+* **Music** (``.mp3 .flac .ogg .opus .wav .m4a .aac``): tracks, titled from their tags.
+
+Frames are decoded with PyAV and framed exactly as ``brain/film/decode.decode_film``
+frames a film for the brain: the short side scaled to the eye's size and the centre
+cropped, never squashed (``fit="crop"``); ``fit="full"`` keeps the whole picture for a
+screen people look at. A film plays forward from wherever it is: the reader keeps its
+place and seeks only when asked for a moment behind it or far ahead.
+
+Nothing leaves the home network. The library reads local files; its HTTP service
+(``serve``, and the same routes mounted on ``world.server`` under ``/library``) refuses
+any client whose address is not private, loopback or link-local, and makes no outbound
+request of its own.
+"""
+
+from __future__ import annotations
+
+import argparse
+import bisect
+import hashlib
+import html
+import ipaddress
+import json
+import os
+import re
+import threading
+import zipfile
+from collections import OrderedDict
+from dataclasses import dataclass, field
+from html.parser import HTMLParser
+from pathlib import Path
+from typing import Dict, Iterable, List, Optional, Sequence, Tuple
+
+import numpy as np
+
+try:                                  # the HTTP service needs FastAPI; reading the library does not
+    from fastapi import Request
+except ImportError:                   # pragma: no cover - environment
+    Request = None
+
+FILM_SUFFIXES = {".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v"}
+BOOK_SUFFIXES = {".txt", ".md", ".epub", ".pdf"}
+MUSIC_SUFFIXES = {".mp3", ".flac", ".ogg", ".oga", ".opus", ".wav", ".m4a", ".aac"}
+SUBTITLE_SUFFIXES = (".srt", ".vtt")
+TRANSCRIPT_SUFFIX = ".transcript.jsonl"          # transcribe.py's sidecar (brain/data/media.py reads it too)
+PAGE_CHARS = 1600
+WORDS_PER_MINUTE = 220                           # a page's reading time, for the world's page turns
+
+Line = Tuple[float, float, str]
+
+
+# ------------------------------------------------------------------------ items --
+@dataclass
+class Item:
+    """One film, book or track. ``duration`` is seconds (film, track) or pages (book;
+    0 until the book is first opened)."""
+
+    id: str
+    kind: str                       # film | book | music
+    title: str
+    path: Path
+    duration: float = 0.0
+    dialogue: str = ""              # film: srt | vtt | transcript | embedded | "" (none yet)
+    added: float = 0.0              # the file's modification time
+
+    def to_dict(self, root: Optional[Path] = None) -> Dict[str, object]:
+        try:
+            rel = str(self.path.relative_to(root)) if root else self.path.name
+        except ValueError:
+            rel = self.path.name
+        return {"id": self.id, "kind": self.kind, "title": self.title, "duration": round(self.duration, 3),
+                "dialogue": self.dialogue, "file": rel, "added": self.added}
+
+
+def _kind_of(path: Path) -> Optional[str]:
+    suffix = path.suffix.lower()
+    if path.name.lower().endswith(TRANSCRIPT_SUFFIX):
+        return None
+    if suffix in FILM_SUFFIXES:
+        return "film"
+    if suffix in BOOK_SUFFIXES:
+        return "book"
+    if suffix in MUSIC_SUFFIXES:
+        return "music"
+    return None
+
+
+_NOISE = re.compile(r"\b(1080p|720p|2160p|480p|4k|bluray|blu-ray|brrip|bdrip|webrip|web-dl|hdtv|x264|x265|h264|"
+                    r"h265|hevc|aac|dts|remux|proper|repack|extended|unrated)\b.*$", re.I)
+
+
+def title_of(path: Path) -> str:
+    """A readable title from a file name: dots and underscores to spaces, release noise
+    dropped, a year kept in brackets."""
+    stem = path.stem
+    words = re.sub(r"[._]+", " ", stem).strip()
+    words = _NOISE.sub("", words).strip(" -[](")
+    year = re.search(r"\b(19|20)\d{2}\b", words)
+    if year and year.start() > 0:
+        words = words[:year.start()].strip(" -[(") + f" ({year.group(0)})"
+    return words or stem
+
+
+def _item_id(kind: str, rel: str) -> str:
+    return f"{kind}-{hashlib.sha1(rel.encode('utf-8')).hexdigest()[:8]}"
+
+
+# ---------------------------------------------------------------- subtitles --
+_TIME = re.compile(r"(?:(\d+):)?(\d{1,2}):(\d{2})[.,](\d{1,3})")
+_TAGS = re.compile(r"<[^>]+>|\{\\[^}]*\}")
+
+
+def _seconds(match: re.Match) -> float:
+    hours = int(match.group(1) or 0)
+    millis = match.group(4).ljust(3, "0")
+    return hours * 3600 + int(match.group(2)) * 60 + int(match.group(3)) + int(millis) / 1000.0
+
+
+def parse_subtitles(text: str) -> List[Line]:
+    """SubRip (.srt) or WebVTT (.vtt) text to ``(start, end, text)`` lines, in order."""
+    lines: List[Line] = []
+    blocks = re.split(r"\r?\n\s*\r?\n", text.replace("\ufeff", ""))
+    for block in blocks:
+        rows = [r.strip() for r in block.strip().splitlines() if r.strip()]
+        for index, row in enumerate(rows):
+            if "-->" not in row:
+                continue
+            left, right = row.split("-->", 1)
+            a, b = _TIME.search(left), _TIME.search(right)
+            if not a or not b:
+                break
+            words = " ".join(_TAGS.sub("", r) for r in rows[index + 1:])
+            words = html.unescape(" ".join(words.split()))
+            if words:
+                lines.append((_seconds(a), _seconds(b), words))
+            break
+    lines.sort(key=lambda line: line[0])
+    return lines
+
+
+def load_transcript(path: Path) -> List[Line]:
+    """A ``*.transcript.jsonl`` sidecar (``brain/data/media.load_transcript``'s format)."""
+    lines: List[Line] = []
+    for row in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        row = row.strip()
+        if not row:
+            continue
+        try:
+            record = json.loads(row)
+            text = str(record["text"]).strip()
+            if text:
+                lines.append((float(record["start"]), float(record["end"]), text))
+        except (ValueError, KeyError, TypeError):
+            continue
+    lines.sort(key=lambda line: line[0])
+    return lines
+
+
+def _sidecars(path: Path) -> List[Path]:
+    """Subtitle files that belong to a film: ``Film.srt``, ``Film.en.srt``, ``Film.vtt``."""
+    found = []
+    for suffix in SUBTITLE_SUFFIXES:
+        exact = path.with_suffix(suffix)
+        if exact.exists():
+            found.append(exact)
+    for candidate in sorted(path.parent.glob(f"{glob_escape(path.stem)}.*")):
+        if candidate.suffix.lower() in SUBTITLE_SUFFIXES and candidate not in found:
+            found.append(candidate)
+    return found
+
+
+def glob_escape(text: str) -> str:
+    return re.sub(r"([\[\]*?])", r"[\1]", text)
+
+
+def _embedded_subtitles(path: Path) -> List[Line]:
+    """Text subtitles muxed into the film (SubRip, ASS, mov_text), if PyAV can read them."""
+    import av
+
+    lines: List[Line] = []
+    try:
+        with av.open(str(path)) as container:
+            streams = [s for s in container.streams if s.type == "subtitle"]
+            if not streams:
+                return []
+            stream = streams[0]
+            for packet in container.demux(stream):
+                if packet.pts is None:
+                    continue
+                start = float(packet.pts * stream.time_base)
+                end = start + float((packet.duration or 0) * stream.time_base) if packet.duration else start + 2.0
+                for subtitle in packet.decode():
+                    for rect in getattr(subtitle, "rects", []) or [subtitle]:
+                        raw = getattr(rect, "text", b"") or getattr(rect, "ass", b"") or getattr(rect, "dialogue", b"")
+                        if isinstance(raw, bytes):
+                            raw = raw.decode("utf-8", "replace")
+                        raw = str(raw)
+                        if "," in raw and raw.count(",") >= 8:          # an ASS event: text after the 8th comma
+                            raw = raw.split(",", 8)[-1]
+                        words = " ".join(_TAGS.sub("", raw.replace("\\N", " ")).split())
+                        if words:
+                            lines.append((start, end, words))
+    except Exception:
+        return []
+    lines.sort(key=lambda line: line[0])
+    return lines
+
+
+# --------------------------------------------------------------------- books --
+class _Text(HTMLParser):
+    """HTML (an EPUB chapter) to plain text with paragraph breaks."""
+
+    BLOCKS = {"p", "div", "br", "h1", "h2", "h3", "h4", "h5", "h6", "li", "tr", "blockquote", "section"}
+
+    def __init__(self):
+        super().__init__()
+        self.parts: List[str] = []
+        self.skip = 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in ("script", "style", "head"):
+            self.skip += 1
+        elif tag in self.BLOCKS:
+            self.parts.append("\n\n")
+
+    def handle_endtag(self, tag):
+        if tag in ("script", "style", "head"):
+            self.skip = max(0, self.skip - 1)
+        elif tag in self.BLOCKS:
+            self.parts.append("\n\n")
+
+    def handle_data(self, data):
+        if not self.skip:
+            self.parts.append(data)
+
+    def text(self) -> str:
+        return "".join(self.parts)
+
+
+def _epub(path: Path) -> Tuple[str, str]:
+    """(title, text) of an EPUB: its spine's documents in reading order."""
+    with zipfile.ZipFile(path) as book:
+        container = book.read("META-INF/container.xml").decode("utf-8", "replace")
+        opf_path = re.search(r'full-path="([^"]+)"', container).group(1)
+        opf = book.read(opf_path).decode("utf-8", "replace")
+        base = os.path.dirname(opf_path)
+        title_match = re.search(r"<dc:title[^>]*>(.*?)</dc:title>", opf, re.S)
+        title = html.unescape(title_match.group(1).strip()) if title_match else ""
+        manifest = {m.group(1): m.group(2) for m in re.finditer(
+            r'<item\b[^>]*\bid="([^"]+)"[^>]*\bhref="([^"]+)"', opf)}
+        manifest.update({m.group(2): m.group(1) for m in re.finditer(
+            r'<item\b[^>]*\bhref="([^"]+)"[^>]*\bid="([^"]+)"', opf)})
+        chapters = []
+        for ref in re.findall(r'<itemref\b[^>]*\bidref="([^"]+)"', opf):
+            href = manifest.get(ref)
+            if not href:
+                continue
+            name = os.path.normpath(os.path.join(base, href)).replace("\\", "/")
+            try:
+                raw = book.read(name).decode("utf-8", "replace")
+            except KeyError:
+                continue
+            parser = _Text()
+            parser.feed(raw)
+            chapters.append(parser.text())
+    return title, "\n\n".join(chapters)
+
+
+def _pdf(path: Path) -> str:
+    try:
+        from pypdf import PdfReader
+    except ImportError:
+        raise OSError("reading PDF books needs pypdf: pip install pypdf")
+    reader = PdfReader(str(path))
+    return "\n\n".join((page.extract_text() or "") for page in reader.pages)
+
+
+def paginate(text: str, page_chars: int = PAGE_CHARS) -> List[str]:
+    """Cut text into pages of about ``page_chars`` at paragraph breaks, then sentences,
+    then words: a page never ends in the middle of a word."""
+    paragraphs = [" ".join(p.split()) for p in re.split(r"\n\s*\n", text.replace("\r", ""))]
+    paragraphs = [p for p in paragraphs if p]
+    pages: List[str] = []
+    current: List[str] = []
+    size = 0
+
+    def flush():
+        nonlocal current, size
+        if current:
+            pages.append("\n\n".join(current))
+        current, size = [], 0
+
+    for paragraph in paragraphs:
+        pieces = [paragraph]
+        if len(paragraph) > page_chars:
+            pieces, piece = [], ""
+            for sentence in re.split(r"(?<=[.!?])\s+", paragraph):
+                while len(sentence) > page_chars:                    # one enormous sentence
+                    cut = sentence.rfind(" ", 0, page_chars)
+                    cut = cut if cut > 0 else page_chars
+                    if piece:
+                        pieces.append(piece)
+                        piece = ""
+                    pieces.append(sentence[:cut])
+                    sentence = sentence[cut:].strip()
+                if len(piece) + len(sentence) + 1 > page_chars and piece:
+                    pieces.append(piece)
+                    piece = sentence
+                else:
+                    piece = f"{piece} {sentence}".strip()
+            if piece:
+                pieces.append(piece)
+        for piece in pieces:
+            if size + len(piece) > page_chars and current:
+                flush()
+            current.append(piece)
+            size += len(piece) + 2
+    flush()
+    return pages or [""]
+
+
+def page_seconds(text: str, words_per_minute: float = WORDS_PER_MINUTE, least: float = 8.0) -> float:
+    """How long a page takes to read at a steady pace."""
+    return max(least, len(text.split()) / max(words_per_minute, 1.0) * 60.0)
+
+
+# --------------------------------------------------------------------- films --
+def frame_shape(width: int, height: int, size: int, fit: str) -> Tuple[int, int]:
+    """(scaled width, scaled height) before cropping — ``brain/data/media._scaled_size``
+    for ``crop`` (short side to ``size``), the whole picture ``size`` wide for ``full``."""
+    width, height = max(int(width or size), 1), max(int(height or size), 1)
+    if fit == "full":
+        return size, max(2, int(round(size * height / width / 2.0)) * 2)
+    if width < height:
+        return size, max(size, round(height * size / width))
+    return max(size, round(width * size / height)), size
+
+
+def centre_crop(image: np.ndarray, size: int) -> np.ndarray:
+    """``brain/data/media._center_crop``: the middle ``size x size``."""
+    height, width = image.shape[:2]
+    top = max((height - size) // 2, 0)
+    left = max((width - size) // 2, 0)
+    return image[top:top + size, left:left + size]
+
+
+class FilmReader:
+    """One film played forward: the frame on screen at any moment, decoded on demand.
+
+    Keeps its place between calls, so playing at five frames a second decodes each
+    source frame once; asking for a moment behind it, or more than ``jump`` seconds
+    ahead, seeks to the keyframe before it and decodes forward from there."""
+
+    def __init__(self, path: Path, size: int = 224, fit: str = "crop", jump: float = 4.0):
+        import av
+
+        self.path, self.size, self.fit, self.jump = Path(path), int(size), fit, jump
+        self.container = av.open(str(self.path))
+        if not self.container.streams.video:
+            self.container.close()
+            raise OSError(f"{path} has no video stream")
+        self.stream = self.container.streams.video[0]
+        codec = getattr(self.stream, "codec_context", self.stream)
+        codec.thread_type = "AUTO"
+        self.duration = float(self.container.duration / av.time_base) if self.container.duration else 0.0
+        self.shape = frame_shape(codec.width, codec.height, self.size, fit)
+        self._frames = None
+        self._current = None           # (time, av frame) shown now
+        self._ahead = None             # (time, av frame) the next one
+        self._image: Optional[Tuple[float, np.ndarray]] = None
+        self.lock = threading.Lock()
+
+    def close(self) -> None:
+        try:
+            self.container.close()
+        except Exception:
+            pass
+
+    def _time(self, frame) -> float:
+        if frame.time is not None:
+            return float(frame.time)
+        return float((frame.pts or 0) * self.stream.time_base)
+
+    def _seek(self, moment: float) -> None:
+        offset = int(max(moment, 0.0) / float(self.stream.time_base))
+        self.container.seek(offset, stream=self.stream, backward=True, any_frame=False)
+        self._frames = self.container.decode(self.stream)
+        self._current = self._ahead = None
+
+    def _next(self):
+        try:
+            frame = next(self._frames)
+        except (StopIteration, Exception):
+            return None
+        return (self._time(frame), frame)
+
+    def frame_at(self, moment: float) -> np.ndarray:
+        """``[H, W, 3]`` uint8: the frame on screen ``moment`` seconds into the film."""
+        with self.lock:
+            moment = max(float(moment), 0.0)
+            if (self._frames is None or self._current is None or moment < self._current[0] - 1e-6
+                    or moment > self._current[0] + self.jump):
+                self._seek(moment)
+                self._ahead = self._next()
+                self._current = None
+            while self._ahead is not None and (self._current is None or self._ahead[0] <= moment + 1e-6):
+                self._current = self._ahead
+                self._ahead = self._next()
+            if self._current is None:
+                return np.zeros((self.size, self.size, 3) if self.fit == "crop" else
+                                (self.shape[1], self.shape[0], 3), dtype=np.uint8)
+            if self._image is not None and self._image[0] == self._current[0]:
+                return self._image[1]
+            width, height = self.shape
+            image = self._current[1].to_ndarray(format="rgb24", width=width, height=height)
+            if self.fit == "crop":
+                image = centre_crop(image, self.size)
+            image = np.ascontiguousarray(image)
+            self._image = (self._current[0], image)
+            return image
+
+
+def read_audio(path: Path, start: float, seconds: float, rate: int = 16000, channels: int = 1) -> np.ndarray:
+    """PCM16 ``[samples * channels]`` from ``start`` for ``seconds`` (zeros past the end)."""
+    import av
+
+    want = max(int(round(seconds * rate)), 0)
+    out = np.zeros(want * channels, dtype=np.int16)
+    if want == 0:
+        return out
+    layout = "mono" if channels == 1 else "stereo"
+    with av.open(str(path)) as container:
+        if not container.streams.audio:
+            return out
+        stream = container.streams.audio[0]
+        container.seek(int(max(start - 0.5, 0.0) / float(stream.time_base)), stream=stream, backward=True)
+        resampler = av.AudioResampler(format="s16", layout=layout, rate=rate)
+        filled = 0
+        for frame in container.decode(stream):
+            moment = float(frame.time) if frame.time is not None else 0.0
+            for chunk in resampler.resample(frame):
+                samples = chunk.to_ndarray().reshape(-1)
+                count = samples.size // channels
+                first = int(round((moment - start) * rate))       # where this chunk lands in the output
+                skip = max(0, -first)
+                at = max(0, first)
+                if skip >= count or at >= want:
+                    moment += count / rate
+                    continue
+                take = min(count - skip, want - at)
+                out[at * channels:(at + take) * channels] = samples[skip * channels:(skip + take) * channels]
+                filled = max(filled, at + take)
+                moment += count / rate
+            if moment >= start + seconds:
+                break
+    return out
+
+
+# ------------------------------------------------------------------ the library --
+class Library:
+    """Everything in the owner's library folder, and what can be read off each item."""
+
+    def __init__(self, root, page_chars: int = PAGE_CHARS, scan: bool = True, readers: int = 6):
+        self.root = Path(root).expanduser()
+        self.page_chars = page_chars
+        self.items: Dict[str, Item] = {}
+        self._dialogue: Dict[str, List[Line]] = {}
+        self._starts: Dict[str, List[float]] = {}
+        self._pages: Dict[str, List[str]] = {}
+        self._readers: "OrderedDict[Tuple[str, int, str], FilmReader]" = OrderedDict()
+        self._max_readers = readers
+        self._lock = threading.Lock()
+        if scan:
+            self.scan()
+
+    # ----------------------------------------------------------------- scanning --
+    def scan(self) -> "Library":
+        """Walk the folder (hidden files and folders skipped, links not followed)."""
+        if not self.root.is_dir():
+            raise FileNotFoundError(f"the library folder {self.root} does not exist")
+        found: Dict[str, Item] = {}
+        for folder, dirs, files in os.walk(self.root):
+            dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+            for name in sorted(files):
+                if name.startswith("."):
+                    continue
+                path = Path(folder) / name
+                kind = _kind_of(path)
+                if kind is None:
+                    continue
+                rel = path.relative_to(self.root).as_posix()
+                item = Item(_item_id(kind, rel), kind, title_of(path), path, added=path.stat().st_mtime)
+                try:
+                    self._describe(item)
+                except Exception:
+                    continue                                   # unreadable: not in the catalogue
+                found[item.id] = item
+        order = sorted(found.values(), key=lambda i: (("film", "book", "music").index(i.kind), i.title.lower(), i.id))
+        self.items = {item.id: item for item in order}
+        return self
+
+    def _describe(self, item: Item) -> None:
+        if item.kind in ("film", "music"):
+            import av
+
+            with av.open(str(item.path)) as container:
+                if container.duration:
+                    item.duration = float(container.duration / av.time_base)
+                tags = {k.lower(): v for k, v in (container.metadata or {}).items()}
+                if item.kind == "film" and not container.streams.video:
+                    raise OSError("no picture")
+            if item.kind == "music" and tags.get("title"):
+                artist = tags.get("artist", "")
+                item.title = f"{artist} - {tags['title']}" if artist else tags["title"]
+            elif item.kind == "film" and tags.get("title"):
+                item.title = tags["title"]
+            if item.kind == "film":
+                item.dialogue = self._dialogue_source(item.path)
+        elif item.kind == "book" and item.path.suffix.lower() == ".epub":
+            title, _ = _epub(item.path)
+            if title:
+                item.title = title
+
+    @staticmethod
+    def _dialogue_source(path: Path) -> str:
+        for side in _sidecars(path):
+            return side.suffix.lower().lstrip(".")
+        if path.with_name(path.stem + TRANSCRIPT_SUFFIX).exists():
+            return "transcript"
+        try:
+            import av
+
+            with av.open(str(path)) as container:
+                if any(s.type == "subtitle" for s in container.streams):
+                    return "embedded"
+        except Exception:
+            pass
+        return ""
+
+    # ---------------------------------------------------------------- catalogue --
+    def get(self, item_id: str) -> Item:
+        if item_id not in self.items:
+            raise KeyError(f"nothing in the library is called {item_id!r}")
+        return self.items[item_id]
+
+    def catalogue(self, kind: Optional[str] = None) -> List[Dict[str, object]]:
+        return [i.to_dict(self.root) for i in self.items.values() if kind is None or i.kind == kind]
+
+    def of_kind(self, kind: str) -> List[Item]:
+        return [i for i in self.items.values() if i.kind == kind]
+
+    def pending(self) -> List[Item]:
+        """Films with no dialogue yet: run ``transcribe.py`` on the Whisper host for these."""
+        return [i for i in self.of_kind("film") if not i.dialogue]
+
+    # ----------------------------------------------------------------- dialogue --
+    def dialogue(self, item_id: str) -> List[Line]:
+        """Every line said in a film, ``(start, end, text)`` in order (cached)."""
+        if item_id in self._dialogue:
+            return self._dialogue[item_id]
+        item = self.get(item_id)
+        lines: List[Line] = []
+        for side in _sidecars(item.path):
+            lines = parse_subtitles(side.read_text(encoding="utf-8", errors="replace"))
+            if lines:
+                break
+        if not lines:
+            transcript = item.path.with_name(item.path.stem + TRANSCRIPT_SUFFIX)
+            if transcript.exists():
+                lines = load_transcript(transcript)
+        if not lines and item.dialogue == "embedded":
+            lines = _embedded_subtitles(item.path)
+        self._dialogue[item_id] = lines
+        self._starts[item_id] = [line[0] for line in lines]
+        return lines
+
+    def line_at(self, item_id: str, moment: float) -> str:
+        """The subtitle on screen at ``moment`` ("" between lines)."""
+        lines = self.dialogue(item_id)
+        index = bisect.bisect_right(self._starts[item_id], moment) - 1
+        if 0 <= index < len(lines) and lines[index][0] <= moment < lines[index][1]:
+            return lines[index][2]
+        return ""
+
+    def lines_between(self, item_id: str, after: float, upto: float) -> List[Line]:
+        """Lines that begin in ``(after, upto]``: what is said as a film plays on."""
+        lines = self.dialogue(item_id)
+        starts = self._starts[item_id]
+        lo = bisect.bisect_right(starts, after)
+        hi = bisect.bisect_right(starts, upto)
+        return lines[lo:hi]
+
+    # ------------------------------------------------------------------- frames --
+    def reader(self, item_id: str, size: int = 224, fit: str = "crop") -> FilmReader:
+        key = (item_id, int(size), fit)
+        with self._lock:
+            reader = self._readers.get(key)
+            if reader is None:
+                reader = FilmReader(self.get(item_id).path, size, fit)
+                self._readers[key] = reader
+                while len(self._readers) > self._max_readers:
+                    _, old = self._readers.popitem(last=False)
+                    old.close()
+            else:
+                self._readers.move_to_end(key)
+            return reader
+
+    def frame(self, item_id: str, moment: float, size: int = 224, fit: str = "crop") -> np.ndarray:
+        """The film's frame at ``moment``: ``[size, size, 3]`` (crop) or ``[h, size, 3]`` (full)."""
+        return self.reader(item_id, size, fit).frame_at(moment)
+
+    def audio(self, item_id: str, start: float, seconds: float, rate: int = 16000, channels: int = 1) -> np.ndarray:
+        return read_audio(self.get(item_id).path, start, seconds, rate, channels)
+
+    # -------------------------------------------------------------------- books --
+    def text(self, item_id: str) -> str:
+        item = self.get(item_id)
+        suffix = item.path.suffix.lower()
+        if suffix == ".epub":
+            return _epub(item.path)[1]
+        if suffix == ".pdf":
+            return _pdf(item.path)
+        return item.path.read_text(encoding="utf-8", errors="replace")
+
+    def pages(self, item_id: str) -> List[str]:
+        if item_id not in self._pages:
+            item = self.get(item_id)
+            if item.kind != "book":
+                raise KeyError(f"{item_id} is not a book")
+            try:
+                self._pages[item_id] = paginate(self.text(item_id), self.page_chars)
+            except Exception as error:                       # unreadable: one page that says so
+                self._pages[item_id] = [f"(this book could not be read: {error})"]
+            item.duration = float(len(self._pages[item_id]))
+        return self._pages[item_id]
+
+    def page(self, item_id: str, number: int) -> str:
+        """Page ``number`` (from 1) of a book; "" past the end."""
+        pages = self.pages(item_id)
+        return pages[number - 1] if 1 <= number <= len(pages) else ""
+
+    def close(self) -> None:
+        with self._lock:
+            for reader in self._readers.values():
+                reader.close()
+            self._readers.clear()
+
+
+# ---------------------------------------------------------------- the service --
+def private_address(host: Optional[str]) -> bool:
+    """Whether a client address is on the home network (private, loopback, link-local).
+    Starlette's in-process test client calls itself ``testclient``."""
+    if host in ("testclient",):
+        return True
+    try:
+        address = ipaddress.ip_address((host or "").split("%")[0])
+    except ValueError:
+        return False
+    if getattr(address, "ipv4_mapped", None):
+        address = address.ipv4_mapped
+    return address.is_private or address.is_loopback or address.is_link_local
+
+
+def router(library: Library):
+    """The library's HTTP routes (FastAPI): the catalogue, film frames, dialogue and
+    sound, book pages, and the files themselves (with ranges, for a browser's player).
+    Every route refuses a client that is not on the home network."""
+    from fastapi import APIRouter, Depends, HTTPException
+    from fastapi.responses import FileResponse, JSONResponse, Response
+
+    def home_network(request: Request) -> None:
+        host = request.client.host if request.client else None
+        if not private_address(host):
+            raise HTTPException(403, "the library is for the home network only")
+
+    api = APIRouter(dependencies=[Depends(home_network)])
+
+    def item(item_id: str, kind: Optional[str] = None) -> Item:
+        try:
+            found = library.get(item_id)
+        except KeyError:
+            raise HTTPException(404, f"nothing in the library is called {item_id}")
+        if kind and found.kind != kind:
+            raise HTTPException(404, f"{item_id} is not a {kind}")
+        return found
+
+    @api.get("/catalogue")
+    def catalogue(kind: Optional[str] = None):
+        return JSONResponse({"items": library.catalogue(kind)})
+
+    @api.get("/item/{item_id}")
+    def describe(item_id: str):
+        return JSONResponse(item(item_id).to_dict(library.root))
+
+    @api.get("/film/{item_id}/dialogue")
+    def dialogue(item_id: str):
+        item(item_id, "film")
+        return JSONResponse({"lines": [list(line) for line in library.dialogue(item_id)]})
+
+    @api.get("/film/{item_id}/frame")
+    def frame(item_id: str, t: float = 0.0, size: int = 224, fit: str = "crop", format: str = "rgb"):
+        item(item_id, "film")
+        size = max(16, min(int(size), 1920))
+        image = library.frame(item_id, t, size, "full" if fit == "full" else "crop")
+        headers = {"X-Width": str(image.shape[1]), "X-Height": str(image.shape[0]), "X-Time": str(t)}
+        if format in ("jpg", "jpeg"):
+            from PIL import Image
+            import io
+
+            buffer = io.BytesIO()
+            Image.fromarray(image).save(buffer, format="JPEG", quality=85)
+            return Response(buffer.getvalue(), media_type="image/jpeg", headers=headers)
+        return Response(image.tobytes(), media_type="application/octet-stream", headers=headers)
+
+    @api.get("/{kind}/{item_id}/audio")
+    def audio(kind: str, item_id: str, t: float = 0.0, seconds: float = 1.0, rate: int = 22050, channels: int = 1):
+        if kind not in ("film", "music"):
+            raise HTTPException(404, "only films and music have sound")
+        item(item_id, kind)
+        pcm = library.audio(item_id, t, max(0.0, min(seconds, 30.0)), int(rate), 2 if channels == 2 else 1)
+        return Response(pcm.tobytes(), media_type="application/octet-stream",
+                        headers={"X-Rate": str(rate), "X-Channels": str(2 if channels == 2 else 1)})
+
+    @api.get("/book/{item_id}/pages")
+    def pages(item_id: str):
+        item(item_id, "book")
+        return JSONResponse({"pages": library.pages(item_id)})
+
+    @api.get("/book/{item_id}/page/{number}")
+    def page(item_id: str, number: int):
+        item(item_id, "book")
+        return JSONResponse({"page": number, "pages": len(library.pages(item_id)),
+                             "text": library.page(item_id, number)})
+
+    @api.get("/file/{item_id}")
+    def file(item_id: str):
+        return FileResponse(item(item_id).path)
+
+    return api
+
+
+def create_app(library: Library):
+    """The library on its own (``python -m world.library serve``), for the realistic world."""
+    from fastapi import FastAPI
+
+    app = FastAPI(title="The owner's library")
+    app.include_router(router(library))
+    app.state.library = library
+    return app
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    parser = argparse.ArgumentParser(description="The owner's library of films, books and music.")
+    parser.add_argument("command", choices=("list", "pending", "serve"))
+    parser.add_argument("--root", required=True, help="the library folder (local or a NAS mount)")
+    parser.add_argument("--host", default="0.0.0.0", help="serve: where to listen (the home network)")
+    parser.add_argument("--port", type=int, default=8810)
+    args = parser.parse_args(argv)
+    library = Library(args.root)
+    if args.command == "list":
+        for entry in library.catalogue():
+            extra = f"  dialogue: {entry['dialogue'] or 'none yet'}" if entry["kind"] == "film" else ""
+            print(f"{entry['kind']:6} {entry['id']:16} {entry['title']}{extra}")
+        return 0
+    if args.command == "pending":
+        for item in library.pending():
+            print(item.path)
+        return 0
+    import uvicorn
+
+    print(f"The library ({len(library.items)} items) is at http://{args.host}:{args.port}/catalogue "
+          "(home network only)")
+    uvicorn.run(create_app(library), host=args.host, port=args.port, log_level="warning")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

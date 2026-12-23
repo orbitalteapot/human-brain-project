@@ -23,6 +23,9 @@ world/realistic/            the Godot project (runs from this folder; no export 
   scripts/scenarios.gd      false belief, unexpected contents, second order, mirror mark, look-alike
   scripts/net_server.gd     the WebSocket server (the reference protocol, plus extensions)
   scripts/visit.gd          the owner's visit client (desktop, mic, text-to-speech, VR)
+  scripts/activities.gd     API 2: the television, books, the radio, ball, hide-and-find, Lantern Path, the stove
+  scripts/library.gd        the owner's library over the home network (the Python library service)
+  scripts/visit_media.gd    the owner's side: the film on the TV with its sound, subtitles, the radio, a page, the remote
   scripts/humanoid.gd       bodies: CharacterBody3D, a posed figure, two-bone IK, marks
   scripts/eyes.gd           a being's eyes (224x224 RGB) and planar mirror reflections
   scripts/builder.gd, props.gd, sky.gd, assets.gd, layout.gd, model.gd, consts.gd, main.gd
@@ -128,7 +131,9 @@ Server options (after `--`):
 | `--asr http://host:port/v1` | turns the owner's microphone speech into words (OpenAI-compatible `/audio/transcriptions`: faster-whisper-server, speaches, whisper.cpp server) |
 | `--scenario NAME --scenario-options JSON` | start a scenario |
 | `--placeholders`, `--assets DIR`, `--no-view` | ignore fetched assets; use another folder; never render eyes |
-| `--admin-token T` | admin messages must carry this token (see below) |
+| `--admin-token T` | admin messages must carry this token (see below); without it the world makes one |
+| `--admin-token-file PATH` | where a token the world makes is kept (default `world/realistic/.admin-token`, mode 0600) |
+| `--library URL` | the owner's library service (`python -m world.library serve`, see "Activities") |
 
 **The being's eyes need a GPU display.** `--headless` runs the whole world, including
 people, physics, sight, hearing and scenarios, but renders nothing, so observations come
@@ -243,10 +248,70 @@ Extensions (this world only; a client that does not use them never sees them):
 * being `join` with `"audio": true`: before each observation, `{"type": "audio",
   "speaker", "rate", "loudness", "bearing", "bytes"}` + PCM16 frames of the owner's
   voice as this body heard it (loudness after distance and walls).
-* admin (any connection; with `--admin-token`, a `"token"`): `hello`, `scenario`,
-  `scenario_result`, `ask`, `advance` (step the world N seconds now), `snapshot` (the god
-  view, never sent to a being), `set_time`, `log` (every verb with its first event),
-  `say_as`, `mark`, `cover_mirror`, `place`. Each reply echoes the request's `id`.
+* admin (any connection, **always with the admin token** in `"token"`; only `hello` is
+  open): `scenario`, `scenario_result`, `ask`, `advance` (step the world N seconds now),
+  `snapshot` (the god view, never sent to a being), `set_time`, `log` (every verb with
+  its first event), `say_as`, `mark`, `cover_mirror`, `place`, `control` (the remote),
+  `catalogue`. Each reply echoes the request's `id`; a call without the token gets
+  `{"type": "error", "error": "this world wants an admin token"}`.
+* API 2: a being's `join` with `"media": <size>` gets film frames (one binary frame per
+  `Media` with a `frame_size`, after the view; the message says `"frames": n`). A
+  visitor has the remote — `{"type": "screen"|"radio", "op", "item", "seconds"}` →
+  `{"type": "control", ...}` — and `{"type": "catalogue"}`; the `joined` reply says
+  where the library is (`"library"`), and each `tick` carries the visitor's own media.
+
+**The admin token.** Admin calls move bodies and things, set the time, make people
+speak and read the god view, so they are never open. Without `--admin-token` the world
+makes a random token at its first start and keeps it in `world/realistic/.admin-token`
+(or `--admin-token-file`), created readable and writable by its owner only (0600; on
+Windows the file sits in your own user's folder), and prints where it is. Python on the
+world PC finds it by itself (`RealisticWorld(...)` reads `$WORLD_ADMIN_TOKEN`, else that
+file); from another PC pass it (`RealisticWorld(url, admin_token=...)` or set
+`WORLD_ADMIN_TOKEN`). Delete the file to make a new one. Beings and the visit client
+never need it.
+
+## Activities
+
+The same activities as the reference world (`docs/world.md`, "Activities (API 2)"):
+the same verbs, wording, ranges, games and media, computed here with the real
+geometry. The television stands in the living room; its picture is the film, drawn on
+the screen mesh, so the owner sees it in the room and every being's eyes see it in
+their rendered view — and each watcher also gets the film's own frame at its eye size
+beside its observation, exactly as from the reference world.
+
+**Point the world PC at the library.** Godot cannot decode the owner's films, so the
+library runs beside the world as a small Python service on the home network (it reads
+the folder; it never sends anything out, and refuses clients outside private
+addresses):
+
+```bash
+# on the world PC (or the NAS, if it runs Python), the library folder local or mounted
+python -m world.library serve --root /mnt/nas/library --port 8810
+$GODOT --path world/realistic -- --server --library http://127.0.0.1:8810
+python -m world.library pending --root /mnt/nas/library   # films still without words: run transcribe.py on them
+```
+
+The world loads the catalogue at start (the owner's books appear on the study shelf),
+fetches a film's dialogue when it is put on, and fetches frames while it plays: one per
+tick at each watcher's eye size, and one at 320 px for the screen mesh. A visit client
+on another PC is told where the library is when it joins (a loopback address is taken
+to mean the world PC); `--library URL` on the visit client overrides that.
+
+**The owner in the house** (visit client keys, also in F1 help):
+
+| | |
+|---|---|
+| T, then 1–9 | the films in the library; put one on |
+| Space · [ ] · Backspace | pause/play · back/forward 10 s · stop |
+| M | the radio on/off |
+| R | read the book in your hand (its page is shown at the right; R again turns it) |
+| E | on the television: watch; the stove: cook; the board: move a stone; a person, with the ball in hand: throw it |
+| Z on the sofa | sit; the being can sit beside you |
+
+The visit client draws the film on its own television at 480 px, about ten frames a
+second, plays its sound from the screen's position (PCM from the library, kept within
+0.7 s of the world's position), shows the subtitle while you are in the living room,
+and plays the radio's music from wherever the radio is.
 
 ## What a being can sense
 
@@ -324,10 +389,20 @@ in the mirror. Its own head is hidden from its own eyes but not from the mirror,
 can see the mark on its forehead only in the glass.
 
 **What was run where this was built**: Godot 4.4.1 (the Ubuntu archive build), headless,
-and under Xvfb with the OpenGL compatibility renderer on the CPU (llvmpipe). The tests
+and under Xvfb with the OpenGL compatibility renderer on the CPU (llvmpipe).
+Activities (`tests/test_realistic_activities.py`): with the library service and a
+generated library, a being on the sofa watched a film it chose (frames at 224 px equal
+to the library's, subtitles, `Heard("film")`, pause and seek), read a book from the
+shelf, played Lantern Path and cooked a meal, and its rendered view showed the film on
+the television (red shot, then blue after a seek); the admin token was required. A
+visit client under Xvfb showed the same film on its television (screenshot); its
+sound could not be heard here (no audio device). The tests
 cover the whole protocol, the logic, the people and their beliefs, the scenarios, the
 mirror and the rendered eyes, including the mirror reflection, a fetched-style material
 and model replacing their placeholders, the visit client hearing and being heard, and
 the local mode. The Forward+ look (SDFGI, SSR, volumetric fog, auto-exposure),
 real fetched assets, rigged human figures, VR, the microphone, text-to-speech and GPU
-performance can only be seen on the world PC.
+performance can only be seen on the world PC. So can a real visit's film night: a
+feature-length film from the NAS decoded at full rate, its sound in sync on the owner's
+speakers, the picture's smoothness at ten frames a second, and how it feels to sit
+beside the being while it watches.

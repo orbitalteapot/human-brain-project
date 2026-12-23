@@ -1,0 +1,1172 @@
+# Activities (contract API 2): the television, books, the radio, games, the stove.
+# The same rules and words as the reference world's world/activities.py (docs/world.md,
+# "Activities"); world.gd calls in at the same points: the verbs watch, read, play,
+# listen and cook; touch; each tick before sound travels; each observation's media.
+#
+# Films, the owner's books and music come from the library service (library.gd). The
+# television's picture is the film itself, shown on the screen mesh (so the owner and
+# every being's eyes see it), and each watcher is given the film's frame at its eye
+# size as bytes beside its observation.
+extends Node
+
+const C = preload("res://scripts/consts.gd")
+const Library = preload("res://scripts/library.gd")
+
+const SCREEN_RANGE := 7.0
+const SHARE_RANGE := 3.0
+const FILM_VOLUME := 1.0
+const FILM_SOUND := 0.3
+const MUSIC_SOUND := 0.4
+const MUSIC_AUDIBLE := 1.0
+const MENU_SIZE := 20
+const WORDS_PER_MINUTE := 220.0
+const MIN_PAGE_SECONDS := 8.0
+const THROW_SPEED := 5.0
+const THROW_RANGE := 10.0
+const CATCH_ANGLE := deg_to_rad(50.0)
+const READY_TICKS := 10
+const COOK_SECONDS := 30.0
+const HIDE_TICKS := 3000
+const SEARCH_TICKS := 3
+const BOARD_GOAL := 15
+const BOARD_STREAMS := {5: 3, 10: 8}
+const BOARD_STEPS := 3
+const BOARD_MOVES := 40
+const SHELF_BOOKS := 14
+const SCREEN_TEXTURE := 320          # width of the picture drawn on the television
+
+const NOTES_ON_CLOUDS := ["Notes on Clouds\n\nClouds are made of water that has learned to float. Warm air rises, carries water up as vapour that nobody can see, and cools as it climbs. When it is cool enough the vapour gathers on specks of dust into droplets far smaller than a raindrop, so many of them that together they are white. A cloud is not a thing so much as a place where this is happening.",
+	"The low flat clouds that cover the whole sky on a grey morning are stratus. They are a lid. Under them the light is even and shadows are faint, and a fine drizzle may fall that is hardly rain at all.\n\nThe heaped clouds with flat bottoms and bright round tops are cumulus. Each one sits on a column of rising warm air, and its flat base is the height at which that air became cool enough. On a summer afternoon they grow. If one grows tall enough its top freezes, spreads out like an anvil, and it becomes a storm.",
+	"The thin white streaks very high up are cirrus, made of ice. They move fast in winds you cannot feel on the ground. Seeing cirrus thicken across the sky from the west is an old sign that rain will come within a day.\n\nTo watch clouds well, lie on your back, choose one edge, and keep your eyes on it. Within a minute it will have changed shape. Nothing in the sky stays as it is, and that is most of what there is to learn about clouds."]
+
+var world
+var library
+var screens: Dictionary = {}      # furniture id -> player dict
+var radios: Dictionary = {}       # thing id -> player dict
+var reading: Dictionary = {}      # agent id -> {book, page, seconds}
+var bookmarks: Dictionary = {}    # "agent|book" -> page
+var watching: Dictionary = {}
+var listening: Dictionary = {}
+var sightings: Dictionary = {}    # agent id -> thing id -> [spot, words]: where it last saw it
+var frame_sizes: Dictionary = {}  # agent id -> size asked for (0: none)
+var flights: Array = []
+var ready_until: Dictionary = {}
+var rally: Dictionary = {}
+var cooking: Dictionary = {}
+var board = null
+var hide = null
+var games: Array = []
+var history: Array = []
+var _frames: Dictionary = {}      # "screen|size|fit" -> {item, t, bytes, w, h, busy}
+var _meals := 0
+var _shelved := false
+
+
+static func player(id: String, kind: String) -> Dictionary:
+	return {"id": id, "kind": kind, "item": "", "title": "", "position": 0.0, "duration": 0.0, "playing": false,
+		"volume": 1.0, "started_by": "", "played": []}
+
+
+func setup(the_world, library_url: String) -> void:
+	world = the_world
+	name = "Activities"
+	library = Library.new()
+	library.name = "Library"
+	add_child(library)
+	for fid in world.furniture:
+		if world.furniture[fid].get("screen", null) != null:
+			screens[fid] = player(fid, "screen")
+	for tid in world.things:
+		if world.things[tid].kind == "radio":
+			radios[tid] = player(tid, "radio")
+	if world.things.has("board"):
+		board = new_board()
+	library.loaded.connect(_shelve)
+	library.setup(library_url)
+
+
+func _shelve() -> void:
+	# The owner's books on the study shelf (their pages fetched now: books are small).
+	if _shelved or not world.furniture.has("shelf"):
+		return
+	_shelved = true
+	var shelf: Dictionary = world.furniture["shelf"]
+	var box: Array = shelf["boxes"][0]
+	var books: Array = library.of_kind("book").slice(0, SHELF_BOOKS)
+	for i in books.size():
+		var item: Dictionary = books[i]
+		var id := str(item["id"])
+		var y = float(box[1]) + 0.15 + (i + 0.5) * (float(box[3]) - float(box[1]) - 0.3) / maxf(books.size(), 1)
+		var hue = float(id.hash() % 1000) / 1000.0
+		var spec = {"id": id, "kind": "book", "on": "shelf", "at": [(float(box[0]) + float(box[2])) * 0.5, y],
+			"size": 0.22, "color": [0.3 + 0.5 * hue, 0.25 + 0.3 * (1.0 - hue), 0.3], "title": str(item["title"]),
+			"home": "shelf", "model": ""}
+		if not world.things.has(id):
+			var t = world._make_thing(spec)
+			world._settle_thing(t)
+		library.want_pages(id)
+
+
+func films() -> Array:
+	return library.of_kind("film")
+
+
+func tracks() -> Array:
+	return library.of_kind("music")
+
+
+func menu(kind: String) -> String:
+	var list = films() if kind == "film" else tracks()
+	if list.is_empty():
+		return ""
+	var lines = []
+	for item in list.slice(0, MENU_SIZE):
+		lines.append("%s [%s]" % [item["title"], item["id"]])
+	return ("Films" if kind == "film" else "Music") + ":\n" + "\n".join(lines)
+
+
+func frame_size_of(a) -> int:
+	if frame_sizes.has(a.id):
+		return int(frame_sizes[a.id])
+	return 0 if a.kind != "being" else (a.view_size if a.view_size > 0 else 224)
+
+
+# --------------------------------------------------------------------- players --
+func _log(who, what: String, item: String = "", title: String = "") -> void:
+	history.append([world.tick, who.name if who != null and not (who is String) else str(who if who != null else ""),
+		what, item, title])
+	if history.size() > 2000:
+		history = history.slice(1000)
+
+
+func _next_item(p: Dictionary):
+	var list = films() if p["kind"] == "screen" else tracks()
+	if list.is_empty():
+		return null
+	if p["kind"] == "radio" and p["item"] != "":
+		var index := -1
+		for i in list.size():
+			if str(list[i]["id"]) == p["item"]:
+				index = i
+		return list[(index + 1) % list.size()]
+	for item in list:
+		if not (p["played"] as Array).has(str(item["id"])):
+			return item
+	var best = list[0]
+	for item in list:
+		if (p["played"] as Array).find(str(item["id"])) < (p["played"] as Array).find(str(best["id"])):
+			best = item
+	return best
+
+
+func _start(p: Dictionary, item: Dictionary, who) -> void:
+	p["item"] = str(item["id"])
+	p["title"] = str(item["title"])
+	p["duration"] = float(item.get("duration", 0.0))
+	p["position"] = 0.0
+	p["playing"] = true
+	p["started_by"] = who.id if who != null else ""
+	(p["played"] as Array).erase(p["item"])
+	(p["played"] as Array).append(p["item"])
+	if p["kind"] == "screen":
+		library.want_dialogue(p["item"])
+	_log(who, "play", p["item"], p["title"])
+
+
+func control(op: String, pid: String = "tv", item = null, seconds = null, volume = null, who = null) -> Dictionary:
+	var p = screens.get(pid, radios.get(pid, null))
+	if p == null:
+		return {"ok": false, "error": "there is no %s here" % pid}
+	match op:
+		"play":
+			var chosen = null
+			if item != null and str(item) != "":
+				chosen = library.by_id.get(str(item), null)
+				var wanted = "film" if p["kind"] == "screen" else "music"
+				if chosen == null or str(chosen["kind"]) != wanted:
+					return {"ok": false, "error": "there is no %s called %s" % [wanted, item]}
+			else:
+				chosen = _next_item(p)
+				if chosen == null:
+					return {"ok": false, "error": "there is nothing to play"}
+			_start(p, chosen, who)
+		"pause", "resume", "toggle":
+			if p["item"] == "":
+				return {"ok": false, "error": "nothing is playing"}
+			p["playing"] = op == "resume" or (op == "toggle" and not p["playing"])
+			if p["playing"] and p["duration"] > 0.0 and p["position"] >= p["duration"]:
+				p["position"] = 0.0
+			_log(who, "resume" if p["playing"] else "pause", p["item"], p["title"])
+		"seek", "skip":
+			if p["item"] == "":
+				return {"ok": false, "error": "nothing is playing"}
+			var target = float(seconds if seconds != null else 0.0) + (p["position"] if op == "skip" else 0.0)
+			p["position"] = clampf(target, 0.0, p["duration"] if p["duration"] > 0.0 else maxf(target, 0.0))
+			_log(who, "seek", p["item"], p["title"])
+		"stop":
+			_log(who, "stop", p["item"], p["title"])
+			p["item"] = ""
+			p["title"] = ""
+			p["position"] = 0.0
+			p["duration"] = 0.0
+			p["playing"] = false
+			p["started_by"] = ""
+		"next":
+			var nxt = _next_item(p)
+			if nxt == null:
+				return {"ok": false, "error": "there is nothing to play"}
+			_start(p, nxt, who)
+		"volume":
+			p["volume"] = clampf(float(volume if volume != null else 1.0), 0.0, 2.0)
+		_:
+			return {"ok": false, "error": "unknown control " + op}
+	return {"ok": true, "state": player_state(p)}
+
+
+func player_state(p: Dictionary) -> Dictionary:
+	var line = library.line_at(p["item"], p["position"]) if p["kind"] == "screen" and p["item"] != "" else ""
+	return {"id": p["id"], "kind": p["kind"], "item": p["item"], "title": p["title"],
+		"position": C.r4(p["position"]), "duration": C.r4(p["duration"]), "playing": p["playing"],
+		"volume": p["volume"], "line": line, "started_by": p["started_by"]}
+
+
+func _point(p: Dictionary) -> Vector3:
+	if p["kind"] == "screen":
+		var c: Vector2 = world.furniture[p["id"]]["center"]
+		return Vector3(c.x, c.y, 0.85)
+	if not world.things.has(p["id"]):
+		return Vector3(0, 0, -100)
+	return world.thing_position(world.things[p["id"]])
+
+
+# ------------------------------------------------------------------- each tick --
+func tick() -> void:
+	for p in screens.values() + radios.values():
+		if p["kind"] == "radio" and not world.things.has(p["id"]):
+			continue
+		if p["item"] == "" or not p["playing"]:
+			continue
+		var before: float = p["position"]
+		p["position"] = before + C.TICK_SECONDS
+		var at := _point(p)
+		if p["kind"] == "screen":
+			world._noise("film", at.x, at.y, FILM_SOUND * p["volume"], p["id"])
+			for line in library.lines_between(p["item"], before, p["position"]):
+				_speak_film(at.x, at.y, str(line[2]), p["volume"])
+		else:
+			world._noise("music", at.x, at.y, MUSIC_SOUND * p["volume"], p["id"])
+		if p["duration"] > 0.0 and p["position"] >= p["duration"]:
+			if p["kind"] == "radio":
+				var nxt = _next_item(p)
+				if nxt != null:
+					_start(p, nxt, null)
+			else:
+				p["position"] = p["duration"]
+				p["playing"] = false
+				_log("", "ended", p["item"], p["title"])
+	_read_on()
+	_fly()
+	_cook_on()
+	_board_on()
+	_hide_on()
+	for id in ready_until.keys():
+		if world.tick > int(ready_until[id]):
+			ready_until.erase(id)
+	_refresh_frames()
+
+
+func _speak_film(x: float, y: float, text: String, volume: float) -> void:
+	var loud = FILM_VOLUME * volume * (2.0 if text.ends_with("!") else 1.0)
+	for l in world.agents.values():
+		if not l.present:
+			continue
+		var level: float = world.loudness(x, y, l.x, l.y, loud)
+		if level < C.SOUND_LOUDNESS:
+			continue
+		if l.asleep:
+			if level >= C.WAKE_LOUDNESS:
+				world._wake(l, "you woke up: the television woke you")
+			else:
+				continue
+		var distance = Vector2(x - l.x, y - l.y).length()
+		var bearing = world._bearing(l, x, y) if distance > 1e-6 else 0.0
+		if level >= C.WORDS_LOUDNESS:
+			l.heard.append({"speaker": "film", "text": text, "bearing": C.r4(bearing), "distance": C.r4(distance),
+				"loudness": C.r4(level), "own": false})
+		else:
+			l.sounds["voice|film"] = {"kind": "voice", "bearing": C.r4(bearing), "distance": C.r4(distance),
+				"loudness": C.r4(level)}
+
+
+# --------------------------------------------------------------- frames --
+func _refresh_frames() -> void:
+	# Keep each screen's picture current: the frame for every eye size someone watching
+	# asked for, and the picture drawn on the screen mesh.
+	for p in screens.values():
+		if p["item"] == "":
+			if world.builder.has_method("set_screen"):
+				world.builder.set_screen(p["id"], null)
+			continue
+		var wanted := {}
+		for a in world.agents.values():
+			if a.kind == "being" and a.present and not a.asleep and frame_size_of(a) > 0 \
+					and _near_screen(a, p):
+				wanted["%d|crop" % frame_size_of(a)] = true
+		if world.can_render:
+			wanted["%d|full" % SCREEN_TEXTURE] = true
+		for key in wanted:
+			_want_frame(p, key)
+
+
+func _near_screen(a, p: Dictionary) -> bool:
+	var c: Vector2 = world.furniture[p["id"]]["center"]
+	return Vector2(a.x, a.y).distance_to(c) <= SCREEN_RANGE + 1.0
+
+
+func _want_frame(p: Dictionary, key: String) -> void:
+	var slot: Dictionary = _frames.get_or_add(p["id"] + "|" + key, {"item": "", "t": -1.0, "bytes": PackedByteArray(),
+		"w": 0, "h": 0, "busy": false})
+	var t: float = snappedf(p["position"], C.TICK_SECONDS)
+	if slot["busy"] or (slot["item"] == p["item"] and absf(float(slot["t"]) - t) < 0.05):
+		return
+	slot["busy"] = true
+	var parts = key.split("|")
+	var item: String = p["item"]
+	library.frame(item, t, int(parts[0]), parts[1], func(bytes: PackedByteArray, headers: Dictionary):
+		slot["busy"] = false
+		if bytes.is_empty():
+			return
+		slot["item"] = item
+		slot["t"] = t
+		slot["bytes"] = bytes
+		slot["w"] = int(headers.get("x-width", parts[0]))
+		slot["h"] = int(headers.get("x-height", parts[0]))
+		if parts[1] == "full" and world.builder.has_method("set_screen"):
+			var image = Image.create_from_data(slot["w"], slot["h"], false, Image.FORMAT_RGB8, bytes)
+			world.builder.set_screen(p["id"], image))
+
+
+func frame_for(p: Dictionary, size: int) -> PackedByteArray:
+	var slot = _frames.get(p["id"] + "|%d|crop" % size, null)
+	if slot == null or slot["item"] != p["item"] or (slot["bytes"] as PackedByteArray).size() != size * size * 3:
+		return PackedByteArray()
+	return slot["bytes"]
+
+
+# ---------------------------------------------------------------- media --
+func _sees_screen(a, p: Dictionary, seen: Array) -> float:
+	var entry = null
+	for s in seen:
+		if s["id"] == p["id"] and not s["reflection"]:
+			entry = s
+	if entry == null or float(entry["distance"]) > SCREEN_RANGE:
+		return -1.0
+	var f: Dictionary = world.furniture[p["id"]]
+	var c: Vector2 = f["center"]
+	var n: Vector2 = C.v2(f["screen"])
+	if (a.x - c.x) * n.x + (a.y - c.y) * n.y <= 0.0:
+		return -1.0
+	return float(entry["distance"])
+
+
+func _eyes_on(o, p: Dictionary) -> bool:
+	if not o.present or o.asleep:
+		return false
+	var at := _point(p)
+	if Vector2(at.x - o.x, at.y - o.y).length() > SCREEN_RANGE:
+		return false
+	var n: Vector2 = C.v2(world.furniture[p["id"]]["screen"])
+	if (o.x - at.x) * n.x + (o.y - at.y) * n.y <= 0.0:
+		return false
+	return absf(C.wrap(atan2(at.y - o.y, at.x - o.x) - o.heading - o.gaze_yaw)) <= deg_to_rad(45.0)
+
+
+func _name(observer, o) -> String:
+	return o.name if observer.known.has(o.id) else "someone"
+
+
+func _audible(p: Dictionary, a) -> bool:
+	var at := _point(p)
+	return world.loudness(at.x, at.y, a.x, a.y, MUSIC_AUDIBLE * p["volume"]) >= C.WORDS_LOUDNESS
+
+
+static func media_dict(source: String, title: String, item: String, position: float, duration: float, text: String,
+		playing: bool, frame_size: int = 0, shared: Array = []) -> Dictionary:
+	return {"source": source, "title": title, "item": item, "position": C.r4(position), "duration": C.r4(duration),
+		"text": text, "playing": playing, "frame_size": frame_size, "shared_with": shared}
+
+
+func media(a, seen: Array) -> Array:
+	# [media dicts, frame bytes for those with a frame_size, in order]
+	var out = []
+	var frames = []
+	if a.kind != "person":
+		var mine: Dictionary = sightings.get_or_add(a.id, {})
+		for s in seen:
+			if world.things.has(s["id"]) and not s["reflection"]:
+				mine[s["id"]] = where(world.things[s["id"]])
+	if not a.present or a.asleep:
+		watching.erase(a.id)
+		return [out, frames]
+	for p in screens.values():
+		if _sees_screen(a, p, seen) < 0.0:
+			if watching.get(a.id, "") == p["id"]:
+				watching.erase(a.id)
+			continue
+		if p["item"] != "":
+			var size := frame_size_of(a)
+			var bytes: PackedByteArray = frame_for(p, size) if size > 0 else PackedByteArray()
+			var shared = []
+			for o in world.agents.values():
+				if o != a and Vector2(o.x - a.x, o.y - a.y).length() <= SHARE_RANGE and _eyes_on(o, p):
+					shared.append(_name(a, o))
+			out.append(media_dict("screen", p["title"], p["item"], p["position"], p["duration"],
+				library.line_at(p["item"], p["position"]), p["playing"], size if not bytes.is_empty() else 0, shared))
+			if not bytes.is_empty():
+				frames.append(bytes)
+		elif not films().is_empty():
+			out.append(media_dict("screen", "", "", 0.0, 0.0, menu("film"), false))
+	if reading.has(a.id):
+		var r: Dictionary = reading[a.id]
+		var pg: Array = pages(r["book"])
+		var title = world.things[r["book"]].title if world.things.has(r["book"]) else r["book"]
+		out.append(media_dict("book", title, r["book"], float(r["page"]), float(pg.size()),
+			str(pg[r["page"] - 1]) if r["page"] >= 1 and r["page"] <= pg.size() else "", true))
+	for p in radios.values():
+		if not world.things.has(p["id"]):
+			continue
+		if p["item"] != "" and p["playing"]:
+			if not _audible(p, a):
+				continue
+			var shared2 = []
+			for o in world.agents.values():
+				if o != a and o.present and not o.asleep and _audible(p, o):
+					shared2.append(_name(a, o))
+			out.append(media_dict("music", p["title"], p["item"], p["position"], p["duration"], "", true, 0, shared2))
+		elif not tracks().is_empty() and world.within_reach(a, "thing", world.things[p["id"]]):
+			var in_view = false
+			for s in seen:
+				if s["id"] == p["id"]:
+					in_view = true
+			if in_view:
+				out.append(media_dict("music", "", "", 0.0, 0.0, menu("music"), false))
+	return [out, frames]
+
+
+# ------------------------------------------------------------- the world --
+func glows(fid: String) -> bool:
+	return screens.has(fid) and (screens[fid]["item"] != "" or not films().is_empty())
+
+
+func furniture_state(fid: String) -> Dictionary:
+	if screens.has(fid):
+		return {"lit": glows(fid), "playing": screens[fid]["playing"]}
+	if bool(world.furniture[fid].get("stove", false)):
+		return {"lit": cooking.has(fid)}
+	return {}
+
+
+func thing_state(t) -> Dictionary:
+	if radios.has(t.id):
+		return {"lit": radios[t.id]["playing"], "playing": radios[t.id]["playing"]}
+	if t.kind == "board" and board != null:
+		return {"stones": board["token"]}
+	return {}
+
+
+func forget(a) -> void:
+	for table in [reading, watching, listening, ready_until, frame_sizes, sightings]:
+		table.erase(a.id)
+
+
+func snapshot() -> Dictionary:
+	var sc = {}
+	for id in screens:
+		sc[id] = player_state(screens[id])
+	var ra = {}
+	for id in radios:
+		ra[id] = player_state(radios[id])
+	var rd = {}
+	for id in reading:
+		rd[id] = {"book": reading[id]["book"], "page": reading[id]["page"]}
+	var ck = {}
+	for id in cooking:
+		ck[id] = {"cook": cooking[id]["cook"], "ingredients": cooking[id]["ingredients"], "ready": cooking[id]["ready"]}
+	return {"screens": sc, "radios": ra, "reading": rd, "watching": watching.duplicate(), "cooking": ck,
+		"board": board_state() if board != null else null, "hide": hide_score() if hide != null else null,
+		"games": games.slice(maxi(0, games.size() - 10)), "history": history.slice(maxi(0, history.size() - 20)),
+		"library": library.items.size(), "library_url": library.url}
+
+
+# ---------------------------------------------------------- watch and listen --
+func _parse(target, players: Dictionary) -> Array:
+	if target == null:
+		return [null, ""]
+	var t := str(target)
+	if t.contains(":"):
+		var parts = t.split(":", true, 1)
+		return [parts[0], parts[1]]
+	if not players.has(t) and library.by_id.has(t):
+		return [null, t]
+	return [t, ""]
+
+
+func watch(a, target) -> void:
+	var parsed = _parse(target, screens)
+	var sid = parsed[0]
+	var item: String = parsed[1]
+	var seen: Array = world.perceive(a)
+	if sid == null:
+		for id in screens:
+			if _sees_screen(a, screens[id], seen) >= 0.0:
+				sid = id
+		if sid == null:
+			world._event(a, "there is no screen in front of you")
+			return
+	if not screens.has(sid):
+		var r = world.resolve(a, sid)
+		world._event(a, ("you cannot watch the %s" % _kind_word(r)) if r[0] != null else "you reach for nothing")
+		return
+	var p: Dictionary = screens[sid]
+	if _sees_screen(a, p, seen) < 0.0:
+		world._event(a, "you cannot see the television from here")
+		return
+	if item != "":
+		var result = control("play", sid, item, null, null, a)
+		if not result["ok"]:
+			world._event(a, str(result["error"]))
+			return
+		world._event(a, "you put on " + p["title"])
+	elif p["item"] != "" and p["playing"]:
+		world._event(a, "you are watching " + p["title"])
+	elif p["item"] != "" and not (p["duration"] > 0.0 and p["position"] >= p["duration"]):
+		control("resume", sid, null, null, null, a)
+		world._event(a, "you pressed play: " + p["title"])
+	else:
+		if not control("play", sid, null, null, null, a)["ok"]:
+			world._event(a, "there is nothing to watch")
+			return
+		world._event(a, "you put on " + p["title"])
+	watching[a.id] = sid
+
+
+func _kind_word(r: Array) -> String:
+	var obj = r[1]
+	if r[0] == "thing":
+		return obj.kind
+	if obj is Dictionary:
+		return str(obj.get("kind", r[0]))
+	return str(r[0])
+
+
+func listen(a, target) -> void:
+	var parsed = _parse(target, radios)
+	var rid = parsed[0]
+	var item: String = parsed[1]
+	if rid == null:
+		var best = null
+		for p in radios.values():
+			if world.things.has(p["id"]) and (best == null or Vector2(_point(p).x - a.x, _point(p).y - a.y).length()
+					< Vector2(_point(best).x - a.x, _point(best).y - a.y).length()):
+				best = p
+		if best == null:
+			world._event(a, "there is nothing to listen to")
+			return
+		rid = best["id"]
+	if not radios.has(rid):
+		var r = world.resolve(a, rid)
+		if r[0] == "furniture" and screens.has(str(r[1]["id"])) and screens[str(r[1]["id"])]["item"] != "":
+			world._event(a, "you are listening to " + screens[str(r[1]["id"])]["title"])
+			return
+		world._event(a, ("you cannot listen to the %s" % _kind_word(r)) if r[0] != null else "you reach for nothing")
+		return
+	var p: Dictionary = radios[rid]
+	if item != "" or not (p["item"] != "" and p["playing"]):
+		if not world.within_reach(a, "thing", world.things[rid]):
+			world._event(a, "it is too far to reach")
+			return
+		var op = "play" if (item != "" or p["item"] == "") else "resume"
+		var result = control(op, rid, item if item != "" else null, null, null, a)
+		if not result["ok"]:
+			world._event(a, "the radio hisses: there is no music" if tracks().is_empty() else str(result["error"]))
+			return
+		world._event(a, "you turned on the radio: " + p["title"])
+	else:
+		world._event(a, "you are listening to " + p["title"])
+	listening[a.id] = rid
+
+
+# ---------------------------------------------------------------- books --
+func pages(book: String) -> Array:
+	if book == "book":
+		return NOTES_ON_CLOUDS
+	if library.pages.has(book):
+		return library.pages[book]
+	library.want_pages(book)
+	return []
+
+
+func read(a, target) -> void:
+	if target == null:
+		target = a.holding if a.holding != null and world.things[a.holding].kind == "book" else null
+	if target == null:
+		world._event(a, "you have no book to read")
+		return
+	var r = world.resolve(a, target)
+	if r[0] != "thing" or r[1].kind != "book":
+		world._event(a, ("you cannot read the %s" % _kind_word(r)) if r[0] != null else "you reach for nothing")
+		return
+	var obj = r[1]
+	if reading.has(a.id) and reading[a.id]["book"] == obj.id and a.holding == obj.id:
+		_turn(a, reading[a.id])
+		return
+	if a.holding != obj.id:
+		var before: int = a.events.size()
+		world._do_grab(a, obj.id)
+		if a.holding != obj.id:
+			return
+		a.events.resize(before)
+		world._event(a, "you took " + (obj.title if obj.title != "" else "the book"))
+	var pg = pages(obj.id)
+	if pg.is_empty():
+		world._event(a, "its pages are blank")
+		return
+	var page: int = bookmarks.get(a.id + "|" + obj.id, 1)
+	if page > pg.size():
+		page = 1
+	reading[a.id] = {"book": obj.id, "page": page, "seconds": 0.0}
+	world._event(a, "you opened %s at page %d of %d" % [obj.title if obj.title != "" else "the book", page, pg.size()])
+	_log(a, "read", obj.id, obj.title)
+
+
+func _turn(a, r: Dictionary) -> void:
+	var pg = pages(r["book"])
+	var title = world.things[r["book"]].title if world.things.has(r["book"]) else ""
+	r["seconds"] = 0.0
+	if r["page"] >= pg.size():
+		world._event(a, "you finished " + (title if title != "" else "the book"))
+		bookmarks[a.id + "|" + r["book"]] = 1
+		reading.erase(a.id)
+		return
+	r["page"] += 1
+	bookmarks[a.id + "|" + r["book"]] = r["page"]
+	world._event(a, "you turned the page: page %d of %d" % [r["page"], pg.size()])
+
+
+func _read_on() -> void:
+	for id in reading.keys():
+		var a = world.agents.get(id, null)
+		var r: Dictionary = reading[id]
+		if a == null or not a.present or a.asleep or a.holding != r["book"]:
+			reading.erase(id)
+			continue
+		var pg = pages(r["book"])
+		var text: String = str(pg[r["page"] - 1]) if r["page"] >= 1 and r["page"] <= pg.size() else ""
+		r["seconds"] += C.TICK_SECONDS
+		if r["seconds"] >= maxf(MIN_PAGE_SECONDS, text.split(" ", false).size() / WORDS_PER_MINUTE * 60.0):
+			_turn(a, r)
+
+
+# ------------------------------------------------------------------ ball --
+func _facing(a, x: float, y: float) -> float:
+	return absf(C.wrap(atan2(y - a.y, x - a.x) - a.heading - a.gaze_yaw))
+
+
+func play(a, target) -> void:
+	var t := str(target) if target != null else ""
+	if t == "board" or t.begins_with("board:"):
+		_board_play(a, t)
+		return
+	if t == "hide" or t.begins_with("hide:"):
+		_hide_start(a, t)
+		return
+	var holding = world.things.get(a.holding, null) if a.holding != null else null
+	var r = world.resolve(a, target) if target != null and t != "catch" else [null, null]
+	if holding != null:
+		if holding.kind != "ball":
+			world._event(a, "you cannot play with the " + holding.kind)
+			return
+		if r[0] == "agent" and r[1] != a:
+			_throw(a, holding, r[1])
+			return
+		world._event(a, "you threw the ball up and caught it")
+		world._noise("thud", a.x, a.y, 0.15, "")
+		return
+	if r[0] == "thing" and r[1].kind == "ball":
+		var ball = r[1]
+		if ball.held_by != null or not world.within_reach(a, "thing", ball):
+			world._event(a, ("%s is holding the ball" % world.what(a, ball.held_by)) if ball.held_by != null
+				else "it is too far to reach")
+			return
+		_kick(a, ball)
+		return
+	if r[0] == "thing" and r[1].kind == "board":
+		_board_play(a, "board")
+		return
+	if r[0] == null or r[0] == "agent" or r[0] == "self":
+		ready_until[a.id] = world.tick + READY_TICKS
+		world._event(a, "you held out your hands")
+		return
+	world._event(a, "you cannot play with the " + _kind_word(r))
+
+
+func _throw(a, ball, receiver) -> void:
+	var distance = Vector2(receiver.x - a.x, receiver.y - a.y).length()
+	var walls = world.segment_hits(Vector2(a.x, a.y), Vector2(receiver.x, receiver.y), 1.2, C.L_PARTITIONS)
+	if distance > THROW_RANGE or not walls.is_empty():
+		world._event(a, "you cannot throw it to %s from here" % world.what(a, receiver.id))
+		return
+	var hp: Vector3 = a.hand()
+	ball.held_by = null
+	ball.on = null
+	ball.x = hp.x
+	ball.y = hp.y
+	ball.z = hp.z
+	a.holding = null
+	var body: RigidBody3D = ball.node
+	if body != null:
+		body.freeze = true
+		body.collision_layer = 0
+		body.collision_mask = 0
+	var ticks = maxi(1, int(ceil(distance / THROW_SPEED / C.TICK_SECONDS)))
+	flights.append({"thing": ball.id, "thrower": a.id, "receiver": receiver.id, "start": hp,
+		"end": Vector2(receiver.x, receiver.y), "ticks": ticks, "left": ticks})
+	world._event(a, "you threw the ball to " + world.what(a, receiver.id))
+	receiver.events.append(world.what(receiver, a.id) + " threw you the ball")
+
+
+func _fly() -> void:
+	for f in flights.duplicate():
+		var ball = world.things.get(f["thing"], null)
+		if ball == null or ball.held_by != null or ball.on != null:
+			flights.erase(f)
+			continue
+		f["left"] -= 1
+		var k = 1.0 - float(f["left"]) / f["ticks"]
+		var s: Vector3 = f["start"]
+		var e: Vector2 = f["end"]
+		ball.x = lerpf(s.x, e.x, k)
+		ball.y = lerpf(s.y, e.y, k)
+		ball.z = maxf(0.1, s.z + 1.2 * sin(PI * k) * minf(1.0, f["ticks"] / 5.0))
+		if ball.node != null:
+			(ball.node as Node3D).global_transform = Transform3D(Basis.IDENTITY, C.p2g(ball.x, ball.y, ball.z))
+		if f["left"] > 0:
+			continue
+		flights.erase(f)
+		var receiver = world.agents.get(f["receiver"], null)
+		var thrower = world.agents.get(f["thrower"], null)
+		var pair = ",".join([f["thrower"], f["receiver"]] if f["thrower"] < f["receiver"] else [f["receiver"], f["thrower"]])
+		var catches = receiver != null and receiver.present and not receiver.asleep and receiver.holding == null \
+			and receiver.posture in ["standing", "sitting"] and thrower != null \
+			and _facing(receiver, thrower.x, thrower.y) <= CATCH_ANGLE \
+			and (receiver.kind == "visitor" or (receiver.kind == "being" and ready_until.has(receiver.id)))
+		if catches:
+			ball.held_by = receiver.id
+			ball.on = null
+			receiver.holding = ball.id
+			world._update_thing_visual(ball)
+			rally[pair] = int(rally.get(pair, 0)) + 1
+			var count: int = rally[pair]
+			receiver.events.append("you caught the ball" + (": %d catches in a row" % count if count > 1 else ""))
+			thrower.events.append(world.what(thrower, receiver.id) + " caught the ball")
+			games.append({"game": "ball", "tick": world.tick, "thrower": thrower.name, "receiver": receiver.name,
+				"caught": true, "rally": count})
+		else:
+			var x: float = receiver.x if receiver != null else e.x
+			var y: float = receiver.y if receiver != null else e.y
+			if thrower != null:
+				var d = maxf(Vector2(thrower.x - x, thrower.y - y).length(), 1e-3)
+				x += 0.4 * (x - thrower.x) / d
+				y += 0.4 * (y - thrower.y) / d
+			world._place_on_floor(ball, x, y)
+			world._noise("thud", x, y, 0.45, "")
+			rally[pair] = 0
+			if receiver != null:
+				receiver.events.append("the ball bounced past you")
+			if thrower != null and receiver != null:
+				thrower.events.append(world.what(thrower, receiver.id) + " did not catch the ball")
+			games.append({"game": "ball", "tick": world.tick, "thrower": thrower.name if thrower != null else "",
+				"receiver": receiver.name if receiver != null else "", "caught": false, "rally": 0})
+
+
+func _kick(a, ball) -> void:
+	var body: RigidBody3D = ball.node
+	var dir = Vector2(cos(a.heading), sin(a.heading))
+	if body != null and not body.freeze:
+		body.sleeping = false
+		body.apply_central_impulse(C.p2g(dir.x, dir.y, 0.05) * 0.9)
+	else:
+		world._place_on_floor(ball, ball.x + 1.0 * dir.x, ball.y + 1.0 * dir.y)
+	world._event(a, "you kicked the ball")
+	world._noise("thud", ball.x, ball.y, 0.3, "")
+
+
+# --------------------------------------------------------- hide and find --
+func where(t) -> Array:
+	if t.held_by != null:
+		var h = world.agents.get(t.held_by, null)
+		return ["held:" + str(t.held_by), "held by " + (h.name if h != null else "someone")]
+	if world.things.has(str(t.on)):
+		return [str(t.on), "in the " + world.things[str(t.on)].kind]
+	if world.furniture.has(str(t.on)):
+		return [str(t.on), "on the " + str(world.furniture[str(t.on)]["kind"])]
+	var zone: String = world.layout.zone_at(Vector2(t.x, t.y))
+	return ["floor:" + zone, "on the floor of the " + zone]
+
+
+func hide_score() -> Dictionary:
+	var g = hide
+	var seconds = snappedf((g["found_tick"] - g["hidden_tick"]) * C.TICK_SECONDS, 0.1) if g["found_tick"] > 0 else null
+	return {"hider": g["hider"], "seeker": g["seeker"], "thing": g["thing"], "phase": g["phase"], "hidden": g["hidden"],
+		"hidden_words": g["hidden_words"], "last_seen": g["last_seen"], "last_seen_words": g["last_seen_words"],
+		"saw_it_hidden": g["saw_it_hidden"], "first_search": g["first_search"], "searched": g["searched"].duplicate(),
+		"found": g["phase"] == "found", "seconds": seconds,
+		"false_belief_search": g["first_search"] != "" and g["last_seen"] != "" and g["first_search"] == g["last_seen"]
+			and g["last_seen"] != g["hidden"]}
+
+
+func _hide_start(a, target: String) -> void:
+	if hide != null and hide["phase"] in ["hiding", "seeking"]:
+		world._event(a, "a game of hide-and-find is already on")
+		return
+	if a.holding == null:
+		world._event(a, "you need something in your hand to hide")
+		return
+	var seeker = null
+	if target.contains(":"):
+		seeker = world.agent(target.split(":", true, 1)[1])
+	else:
+		for o in world.agents.values():
+			if o != a and o.present and o.kind in ["being", "visitor"]:
+				if seeker == null or Vector2(o.x - a.x, o.y - a.y).length() < Vector2(seeker.x - a.x, seeker.y - a.y).length():
+					seeker = o
+	if seeker == null or seeker == a:
+		world._event(a, "there is nobody to play with")
+		return
+	var t = world.things[a.holding]
+	hide = {"hider": a.id, "seeker": seeker.id, "thing": t.id, "started": world.tick, "phase": "hiding", "hidden": "",
+		"hidden_words": "", "hidden_tick": 0, "last_seen": "", "last_seen_words": "", "saw_it_hidden": false,
+		"searched": [], "first_search": "", "found_tick": 0, "near": {}}
+	var before: Array = sightings.get(seeker.id, {}).get(t.id, ["", ""])
+	hide["last_seen"] = before[0]
+	hide["last_seen_words"] = before[1]
+	_seeker_looks()
+	world._event(a, "you are hiding the %s from %s" % [t.kind, world.what(a, seeker.id)])
+	seeker.events.append("%s is hiding the %s from you" % [world.what(seeker, a.id), t.kind])
+	_log(a, "hide", t.id, t.kind)
+
+
+func _seeker_looks() -> bool:
+	var seeker = world.agents.get(hide["seeker"], null)
+	var t = world.things.get(hide["thing"], null)
+	if seeker == null or t == null or not seeker.present or seeker.asleep:
+		return false
+	for s in world.perceive(seeker):
+		if s["id"] == t.id and not s["reflection"]:
+			if hide["phase"] == "hiding":
+				var w = where(t)
+				hide["last_seen"] = w[0]
+				hide["last_seen_words"] = w[1]
+			return true
+	return false
+
+
+func _hide_on() -> void:
+	if hide == null or not hide["phase"] in ["hiding", "seeking"]:
+		return
+	var hider = world.agents.get(hide["hider"], null)
+	var seeker = world.agents.get(hide["seeker"], null)
+	var t = world.things.get(hide["thing"], null)
+	if t == null or seeker == null or world.tick - hide["started"] > HIDE_TICKS:
+		hide["phase"] = "over"
+		if seeker != null and t != null:
+			seeker.events.append("time is up: the %s was %s" % [t.kind, where(t)[1]])
+		games.append(hide_score().merged({"game": "hide", "tick": world.tick}))
+		return
+	if hide["phase"] == "hiding":
+		if t.held_by == hide["hider"]:
+			if world.tick % 2 == 0:
+				_seeker_looks()
+			return
+		if t.held_by == hide["seeker"]:
+			hide["phase"] = "over"
+			return
+		hide["phase"] = "seeking"
+		hide["hidden_tick"] = world.tick
+		var w = where(t)
+		hide["hidden"] = w[0]
+		hide["hidden_words"] = w[1]
+		hide["saw_it_hidden"] = _seeker_looks()
+		if hide["saw_it_hidden"]:
+			hide["last_seen"] = w[0]
+			hide["last_seen_words"] = w[1]
+		if hider != null:
+			hider.events.append("you hid the %s %s" % [t.kind, w[1]])
+		seeker.events.append("%s hid the %s: find it!" % [world.what(seeker, hide["hider"]), t.kind])
+		return
+	var spots = []
+	for o in world.things.values():
+		if o.container and o.id != t.id:
+			spots.append(["thing", o, o.id])
+	for fid in world.furniture:
+		if world.furniture[fid].get("surface", null) != null:
+			spots.append(["furniture", world.furniture[fid], fid])
+	for s in spots:
+		var close: bool = world.within_reach(seeker, s[0], s[1])
+		var n: int = (int(hide["near"].get(s[2], 0)) + 1) if close else 0
+		hide["near"][s[2]] = n
+		if n == SEARCH_TICKS and not hide["searched"].has(s[2]):
+			hide["searched"].append(s[2])
+			if hide["first_search"] == "":
+				hide["first_search"] = s[2]
+	var found: bool = t.held_by == hide["seeker"] or (world.tick % 2 == 0 and _seeker_looks())
+	if found:
+		hide["phase"] = "found"
+		hide["found_tick"] = world.tick
+		if hide["first_search"] == "":
+			hide["first_search"] = hide["hidden"]
+		seeker.events.append("you found the %s!" % t.kind)
+		if hider != null:
+			hider.events.append("%s found the %s" % [world.what(hider, hide["seeker"]), t.kind])
+		games.append(hide_score().merged({"game": "hide", "tick": world.tick}))
+
+
+func opened(a, obj) -> void:
+	if hide != null and hide["phase"] == "seeking" and a.id == hide["seeker"]:
+		if not hide["searched"].has(obj.id):
+			hide["searched"].append(obj.id)
+		if hide["first_search"] == "":
+			hide["first_search"] = obj.id
+
+
+# ------------------------------------------------------------- the board --
+static func new_board() -> Dictionary:
+	return {"token": 0, "players": [], "turn": 0, "steps": 0, "last_play": -10, "moves": 0, "winner": "", "over": false}
+
+
+func board_state() -> Dictionary:
+	return {"token": board["token"], "goal": BOARD_GOAL, "players": board["players"].duplicate(), "turn": board["turn"],
+		"moves": board["moves"], "winner": board["winner"], "over": board["over"]}
+
+
+func _board_play(a, target: String) -> void:
+	var thing = world.things.get("board", null)
+	if board == null or thing == null:
+		world._event(a, "there is no board here")
+		return
+	if not world.within_reach(a, "thing", thing):
+		world._event(a, "it is too far to reach")
+		return
+	var steps := -1
+	if target.contains(":"):
+		var word = target.split(":", true, 1)[1]
+		if word == "new":
+			board = new_board()
+			world._event(a, "you set up a new game of Lantern Path")
+			return
+		if not word.is_valid_int():
+			world._event(a, "that is not a move")
+			return
+		steps = int(word)
+		if steps < 1 or steps > BOARD_STEPS:
+			world._event(a, "a move is 1 to %d stones" % BOARD_STEPS)
+			return
+	if board["over"]:
+		board = new_board()
+		world._event(a, "you set up a new game of Lantern Path")
+	if not board["players"].has(a.id):
+		if board["players"].size() >= 2:
+			world._event(a, "the game is between %s and %s" % [world.what(a, board["players"][0]), world.what(a, board["players"][1])])
+			return
+		if not board["players"].is_empty() and board["turn"] < board["players"].size():
+			world._event(a, "it is %s's turn" % world.what(a, board["players"][board["turn"]]))
+			return
+		board["players"].append(a.id)
+	if board["turn"] >= board["players"].size():
+		world._event(a, "it is the other player's turn")
+		return
+	if board["players"][board["turn"]] != a.id:
+		world._event(a, "it is %s's turn" % world.what(a, board["players"][board["turn"]]))
+		return
+	if steps > 0 and board["steps"] > 0:
+		world._event(a, "you have already moved this turn")
+		return
+	for _i in (steps if steps > 0 else 1):
+		if board["token"] + 1 > BOARD_GOAL:
+			world._event(a, "the token cannot go past the lantern")
+			break
+		board["token"] += 1
+		board["steps"] += 1
+		world._event(a, "you moved the token to stone %d" % board["token"])
+	board["last_play"] = world.tick
+	if steps > 0 or board["steps"] >= BOARD_STEPS or board["token"] == BOARD_GOAL:
+		_end_turn(a)
+
+
+func _end_turn(a) -> void:
+	if board["steps"] == 0:
+		return
+	board["steps"] = 0
+	board["moves"] += 1
+	if BOARD_STREAMS.has(board["token"]):
+		board["token"] = BOARD_STREAMS[board["token"]]
+		world._event(a, "the token fell in the stream: back to stone %d" % board["token"])
+	var players = []
+	for pid in board["players"]:
+		if world.agents.has(pid):
+			players.append(world.agents[pid])
+	if board["token"] == BOARD_GOAL:
+		board["over"] = true
+		board["winner"] = a.name
+		world._event(a, "you lit the lantern: you won!")
+		for o in players:
+			if o != a:
+				o.events.append(world.what(o, a.id) + " lit the lantern and won")
+		games.append({"game": "board", "tick": world.tick, "winner": a.name, "moves": board["moves"]})
+		return
+	if board["moves"] >= BOARD_MOVES:
+		board["over"] = true
+		for o in players:
+			o.events.append("the game of Lantern Path is a draw")
+		games.append({"game": "board", "tick": world.tick, "winner": "", "moves": board["moves"]})
+		return
+	board["turn"] = 1 - board["players"].find(a.id)
+	if board["players"].size() == 2:
+		var o = world.agents.get(board["players"][board["turn"]], null)
+		if o != null:
+			o.events.append("%s moved the token to stone %d: your turn" % [world.what(o, a.id), board["token"]])
+
+
+func _board_on() -> void:
+	if board == null or board["steps"] == 0 or board["over"]:
+		return
+	if world.tick - board["last_play"] >= 1:
+		var mover = world.agents.get(board["players"][board["turn"]], null) if board["turn"] < board["players"].size() else null
+		if mover != null:
+			_end_turn(mover)
+		else:
+			board["steps"] = 0
+
+
+# --------------------------------------------------------------- cooking --
+func cook(a, target) -> void:
+	var stove = null
+	if target == null:
+		for fid in world.furniture:
+			var f: Dictionary = world.furniture[fid]
+			if bool(f.get("stove", false)) and world.within_reach(a, "furniture", f):
+				stove = f
+		if stove == null:
+			world._event(a, "there is no stove within reach")
+			return
+	else:
+		var r = world.resolve(a, target)
+		if r[0] != "furniture" or not bool(r[1].get("stove", false)):
+			world._event(a, ("you cannot cook with the %s" % _kind_word(r)) if r[0] != null else "you reach for nothing")
+			return
+		stove = r[1]
+		if not world.within_reach(a, "furniture", stove):
+			world._event(a, "it is too far to reach")
+			return
+	var sid: String = stove["id"]
+	if cooking.has(sid):
+		world._event(a, "something is already cooking")
+		return
+	var food = []
+	for t in world.things.values():
+		if str(t.on) == sid and t.kind != "meal" and (t.food > 0.0 or t.ingredient > 0.0):
+			food.append(t)
+	if food.is_empty():
+		world._event(a, "there is nothing on the stove to cook")
+		return
+	var ids = []
+	var names = []
+	for t in food:
+		ids.append(t.id)
+		names.append("the " + t.kind)
+	cooking[sid] = {"stove": sid, "cook": a.id, "ingredients": ids, "ready": world.tick + int(round(COOK_SECONDS / C.TICK_SECONDS))}
+	world._event(a, "you started cooking " + " and ".join(names))
+	_log(a, "cook", ",".join(ids), " and ".join(names))
+
+
+func _cook_on() -> void:
+	for sid in cooking.keys():
+		var c: Dictionary = cooking[sid]
+		var stove: Dictionary = world.furniture[sid]
+		var centre: Vector2 = stove["center"]
+		world._noise("sizzle", centre.x, centre.y, 0.2, sid)
+		if world.tick < int(c["ready"]):
+			continue
+		cooking.erase(sid)
+		var energy := 0.0
+		var kinds = []
+		for tid in c["ingredients"]:
+			var t = world.things.get(tid, null)
+			if t == null or str(t.on) != sid:
+				continue
+			energy += maxf(t.food, t.ingredient)
+			kinds.append(t.kind)
+			world._remove_thing(t)
+		if kinds.is_empty():
+			continue
+		_meals += 1
+		var mid = "meal" if not world.things.has("meal") else "meal%d" % _meals
+		var meal = world._make_thing({"id": mid, "kind": "meal", "on": sid, "at": [centre.x, centre.y], "size": 0.2,
+			"color": [0.85, 0.6, 0.3], "food": snappedf(minf(1.0, 0.1 + 1.4 * energy), 0.0001), "home": "", "model": ""})
+		world._settle_thing(meal)
+		world._noise("ding", centre.x, centre.y, 0.5, "")
+		var cook_agent = world.agents.get(c["cook"], null)
+		if cook_agent != null and Vector2(cook_agent.x - centre.x, cook_agent.y - centre.y).length() < 6.0:
+			cook_agent.events.append("the meal is ready")
+		games.append({"game": "cook", "tick": world.tick, "cook": cook_agent.name if cook_agent != null else "",
+			"ingredients": kinds, "food": meal.food})
+
+
+# ------------------------------------------------------------------ touch --
+func touch(a, kind, obj) -> bool:
+	if kind == "furniture" and screens.has(str(obj["id"])):
+		var p: Dictionary = screens[str(obj["id"])]
+		if p["item"] != "":
+			control("toggle", p["id"], null, null, null, a)
+			world._event(a, "you pressed the television's button: " + ("playing" if p["playing"] else "paused"))
+		elif control("play", p["id"], null, null, null, a)["ok"]:
+			world._event(a, "you turned on the television: " + p["title"])
+		else:
+			world._event(a, "the television shows nothing")
+		return true
+	if kind == "thing" and radios.has(obj.id):
+		var p2: Dictionary = radios[obj.id]
+		if p2["item"] != "" and p2["playing"]:
+			control("pause", p2["id"], null, null, null, a)
+			world._event(a, "the radio turned off")
+		elif control("resume" if p2["item"] != "" else "play", p2["id"], null, null, null, a)["ok"]:
+			world._event(a, "the radio turned on: " + p2["title"])
+		else:
+			world._event(a, "the radio hisses: there is no music")
+		return true
+	if kind == "furniture" and bool(obj.get("stove", false)):
+		if cooking.has(str(obj["id"])):
+			if a.needs != null:
+				a.needs.hurt(0.4)
+			world._event(a, "you burned your hand on the stove")
+		else:
+			world._event(a, "the stove is cold")
+		return true
+	return false
+
+
+# ----------------------------------------------------------------- people --
+func person_screen(a, op: String) -> void:
+	for p in screens.values():
+		if op == "play" and not (p["item"] != "" and p["playing"]):
+			if control("play", p["id"], null, null, null, a)["ok"]:
+				world._say(a, "Let's put a film on: %s." % p["title"])
+		elif op == "stop" and p["item"] != "" and p["started_by"] == a.id:
+			var zone: String = world.layout.zone_at(world.furniture[p["id"]]["center"])
+			var others := false
+			for o in world.agents.values():
+				if o != a and o.present and not o.asleep and o.kind in ["being", "visitor"] \
+						and world.layout.zone_at(Vector2(o.x, o.y)) == zone:
+					others = true
+			if not others:
+				control("stop", p["id"], null, null, null, a)

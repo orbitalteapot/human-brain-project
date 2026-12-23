@@ -11,7 +11,7 @@
   main { display: grid; grid-template-columns: minmax(0, 1fr) 320px; height: 100vh; }
   #stage { position: relative; background: #eef0ec; }
   canvas { width: 100%; height: 100%; display: block; }
-  aside { border-left: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; min-height: 0; }
+  aside { border-left: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; min-height: 0; overflow-y: auto; }
   section { padding: 12px 14px; border-bottom: 1px solid var(--line); }
   h1 { font-size: 15px; margin: 0 0 4px; }
   h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 8px; }
@@ -21,7 +21,7 @@
   .bar i { display: block; height: 100%; background: var(--accent); }
   .bar.pain i { background: #c0392b; }
   .val { width: 34px; text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
-  #log { flex: 1; overflow-y: auto; padding: 8px 14px; min-height: 0; }
+  #log { flex: 1; overflow-y: auto; padding: 8px 14px; min-height: 140px; }
   #log p { margin: 3px 0; }
   #log b { font-weight: 600; }
   #log .ev { color: var(--muted); font-style: italic; }
@@ -31,6 +31,14 @@
   button.ghost { background: transparent; color: var(--accent); }
   #help { color: var(--muted); font-size: 12px; }
   #status { font-size: 12px; color: var(--muted); }
+  #activities { display: none; }
+  #activities select { width: 100%; padding: 5px; border: 1px solid var(--line); border-radius: 6px; font: inherit; }
+  #activities .buttons { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0; }
+  #activities button { padding: 4px 8px; font-size: 12px; }
+  #film { width: 100%; max-height: 170px; background: #000; border-radius: 4px; display: none; margin-top: 6px; }
+  #activities summary { cursor: pointer; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  #subtitle { min-height: 1.4em; font-style: italic; }
+  #page { max-height: 140px; overflow-y: auto; white-space: pre-wrap; font-size: 12px; display: none; }
 </style>
 </head>
 <body>
@@ -51,6 +59,37 @@
       <div class="row"><label>holding</label><span id="holding">—</span></div>
       <div class="row"><label>doing</label><span id="posture">—</span></div>
     </section>
+    <section id="activities" aria-label="Activities"><details open><summary>Together: the television, the radio, games</summary>
+      <h2>Television</h2>
+      <select id="films" aria-label="Films in your library"></select>
+      <div class="buttons">
+        <button id="tv-play" type="button">Put on</button><button id="tv-toggle" class="ghost" type="button">Pause / play</button>
+        <button id="tv-back" class="ghost" type="button">&minus;10 s</button><button id="tv-fwd" class="ghost" type="button">+10 s</button>
+        <button id="tv-stop" class="ghost" type="button">Stop</button>
+        <label><input id="tv-sound" type="checkbox"> sound</label>
+      </div>
+      <div id="tv-status"></div><div id="subtitle"></div>
+      <video id="film" playsinline muted></video>
+      <h2>Radio</h2>
+      <div class="buttons"><button id="radio-toggle" class="ghost" type="button">On / off</button><button id="radio-next" class="ghost" type="button">Next</button><span id="radio-status"></span></div>
+      <audio id="music"></audio>
+      <h2>Together</h2>
+      <div class="buttons">
+        <button data-verb="sit" data-target="sofa" class="ghost" type="button">Sit on the sofa</button>
+        <button data-verb="watch" data-target="tv" class="ghost" type="button">Watch</button>
+        <button data-verb="play" data-target="@being" class="ghost" type="button">Throw the ball</button>
+        <button data-verb="play" data-target="catch" class="ghost" type="button">Catch</button>
+        <button data-verb="play" data-target="hide" class="ghost" type="button">Hide what I hold</button>
+        <button data-verb="play" data-target="board:1" class="ghost" type="button">Board +1</button>
+        <button data-verb="play" data-target="board:2" class="ghost" type="button">+2</button>
+        <button data-verb="play" data-target="board:3" class="ghost" type="button">+3</button>
+        <button data-verb="cook" data-target="stove" class="ghost" type="button">Cook</button>
+        <button data-verb="read" class="ghost" type="button">Read</button>
+        <button data-verb="grab" class="ghost" type="button">Pick up</button>
+        <button data-verb="put" class="ghost" type="button">Put down</button>
+      </div>
+      <div id="page"></div>
+    </details></section>
     <section id="help">W/S walk · A/D step aside · ←/→ or Q/E turn · click the map, then type below to talk · <button class="ghost" id="wave" type="button">wave</button></section>
     <div id="log" aria-live="polite"></div>
     <form id="chat"><input id="say" type="text" placeholder="Say something…" autocomplete="off" aria-label="Say something"><button>Say</button></form>
@@ -92,6 +131,9 @@
         for (const e of m.events) say(esc(e), "ev");
         panel();
         draw();
+        activities(m);
+      } else if (m.type === "control" && !m.ok) {
+        say(esc(m.error), "ev");
       }
     };
     socket.onclose = () => { document.getElementById("status").textContent = "disconnected"; };
@@ -134,6 +176,60 @@
   });
   document.getElementById("wave").addEventListener("click", () => socket && socket.send(JSON.stringify({type: "verb", verb: "wave"})));
   document.getElementById("go").addEventListener("click", () => join(document.getElementById("name").value || "Owner"));
+
+  // ---- activities (API 2): the remote, the film and the radio in this page, synced to the world
+  const film = document.getElementById("film"), music = document.getElementById("music");
+  let library = [];
+  fetch("/library/catalogue").then(r => r.ok ? r.json() : {items: []}).then(c => {
+    library = c.items || [];
+    const films = library.filter(i => i.kind === "film");
+    document.getElementById("films").innerHTML = films.map(f => `<option value="${esc(f.id)}">${esc(f.title)}</option>`).join("");
+    document.getElementById("activities").style.display = "block";
+    if (!films.length) document.getElementById("tv-status").textContent = "no films (start the world with --library)";
+  }).catch(() => { document.getElementById("activities").style.display = "block"; });
+  const send = m => socket && socket.readyState === 1 && socket.send(JSON.stringify(m));
+  const clock = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+  document.getElementById("tv-play").onclick = () => send({type: "screen", op: "play", item: document.getElementById("films").value});
+  document.getElementById("tv-toggle").onclick = () => send({type: "screen", op: "toggle"});
+  document.getElementById("tv-back").onclick = () => send({type: "screen", op: "skip", seconds: -10});
+  document.getElementById("tv-fwd").onclick = () => send({type: "screen", op: "skip", seconds: 10});
+  document.getElementById("tv-stop").onclick = () => send({type: "screen", op: "stop"});
+  document.getElementById("radio-toggle").onclick = () => {
+    const r = state && state.activities && state.activities.radios.radio;
+    send({type: "radio", op: r && r.item ? "toggle" : "play"});
+  };
+  document.getElementById("radio-next").onclick = () => send({type: "radio", op: "next"});
+  for (const b of document.querySelectorAll("#activities [data-verb]")) b.onclick = () => {
+    let target = b.dataset.target || null;
+    if (target === "@being") { const g = state && state.agents.find(a => a.kind === "being"); target = g ? g.id : null; }
+    send({type: "verb", verb: b.dataset.verb, target});
+  };
+  function follow(el, player, sound) {
+    // Keep this page's player on the same film and moment as the world's.
+    if (!player || !player.item) { if (!el.paused) el.pause(); el.style.display = el.tagName === "VIDEO" ? "none" : ""; return; }
+    const src = `/library/file/${encodeURIComponent(player.item)}`;
+    if (el.dataset.item !== player.item) { el.dataset.item = player.item; el.src = src; }
+    if (el.tagName === "VIDEO") el.style.display = "block";
+    el.muted = !sound;
+    if (Math.abs((el.currentTime || 0) - player.position) > 1.0 && el.readyState > 0) el.currentTime = player.position;
+    if (player.playing && el.paused) el.play().catch(() => {});
+    if (!player.playing && !el.paused) el.pause();
+  }
+  function activities(m) {
+    const a = state && state.activities;
+    if (!a) return;
+    const tv = a.screens.tv, radio = a.radios.radio;
+    document.getElementById("tv-status").textContent = tv && tv.item
+      ? `${tv.title} · ${clock(tv.position)} / ${clock(tv.duration)}${tv.playing ? "" : " · paused"}` : "off";
+    document.getElementById("subtitle").textContent = tv && tv.line ? tv.line : "";
+    document.getElementById("radio-status").textContent = radio && radio.item ? `${radio.title}${radio.playing ? "" : " (off)"}` : "off";
+    follow(film, tv, document.getElementById("tv-sound").checked);
+    follow(music, radio, true);
+    const page = (m.media || []).find(x => x.source === "book");
+    const el = document.getElementById("page");
+    el.style.display = page ? "block" : "none";
+    if (page) el.textContent = `${page.title}, page ${page.position} of ${page.duration}\n\n${page.text}`;
+  }
 
   function panel() {
     const h = Math.floor(state.clock), m = Math.floor((state.clock - h) * 60);

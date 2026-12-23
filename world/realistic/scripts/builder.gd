@@ -15,6 +15,7 @@ var furniture_nodes: Dictionary = {}
 var fires: Dictionary = {}        # furniture id -> {light, particles, embers}
 var colliders: Dictionary = {}    # instance id -> {id, kind}
 var fills: Array = []             # [{light, daylight}] daylight bounced indoors (no baked GI)
+var screens: Dictionary = {}      # API 2: television id -> its picture's material (the film drawn on it)
 
 
 func build(parent: Node3D, the_layout, the_assets, high_quality: bool) -> Node3D:
@@ -390,6 +391,27 @@ func _furniture(furn: Dictionary) -> void:
 	furniture_nodes[furn["id"]] = visual
 	if bool(furn.get("fire", false)):
 		_fire(furn)
+	var picture = visual.find_child("screen", true, false)
+	if picture != null:
+		screens[furn["id"]] = picture.material_override
+
+
+func set_screen(id: String, image) -> void:
+	# The television's picture: a film frame (Image), or dark (null).
+	var mat: StandardMaterial3D = screens.get(id, null)
+	if mat == null:
+		return
+	if image == null:
+		if mat.albedo_texture != null:
+			mat.albedo_texture = null
+			mat.albedo_color = Color(0.02, 0.02, 0.025)
+		return
+	var tex: ImageTexture = mat.albedo_texture
+	if tex != null and tex.get_width() == image.get_width() and tex.get_height() == image.get_height():
+		tex.update(image)
+	else:
+		mat.albedo_texture = ImageTexture.create_from_image(image)
+	mat.albedo_color = Color.WHITE
 
 
 func _fire(furn: Dictionary) -> void:

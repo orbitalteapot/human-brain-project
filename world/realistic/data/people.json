@@ -29,8 +29,8 @@
     "evening": {"present": true, "where": "kitchen", "steps": [["stand"], ["goto", "kitchen"], ["wait", 5000]]},
     "mara_leave": {"present": false, "where": "away", "steps": [["stand"], ["put_away"], ["fire", false], ["say", "Good night, everyone. Sleep well."], ["goto", "porch"], ["shut", "front_door"], ["lock", "front_door"], ["leave"]]},
     "teo_home": {"present": true, "where": "garden_e", "steps": [["arrive"], ["say", "I'm home!"], ["fetch", "ball"], ["goto", "garden_e"], ["say", "Watch me kick it!"], ["wait", 3000]]},
-    "teo_living": {"present": true, "where": "living", "steps": [["goto", "living"], ["drop"], ["say", "I'll leave my ball here."], ["sit", "sofa"], ["wait", 4000]]},
-    "leave": {"present": false, "where": "away", "steps": [["stand"], ["put_away"], ["say", "Goodbye! See you tomorrow."], ["leave"]]},
+    "teo_living": {"present": true, "where": "living", "steps": [["goto", "living"], ["drop"], ["say", "I'll leave my ball here."], ["sit", "sofa"], ["screen", "play"], ["wait", 4000]]},
+    "leave": {"present": false, "where": "away", "steps": [["screen", "stop"], ["stand"], ["put_away"], ["say", "Goodbye! See you tomorrow."], ["leave"]]},
     "ilse_visit": {"present": true, "where": "living", "steps": [["arrive"], ["goto", "living"], ["tidy"], ["sit", "sofa"], ["say", "Ah, it's nice and quiet here."], ["wait", 3600]]},
     "ilse_afternoon": {"present": true, "where": "kitchen", "steps": [["arrive"], ["goto", "kitchen"], ["tidy"], ["wait", 6000]]}
   }

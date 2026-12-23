@@ -105,6 +105,30 @@ static func furniture(furn: Dictionary, assets) -> Node3D:
 				box(Vector3(0.45, 0.5, d - 0.1), wood, Vector3(w * 0.5 - 0.3, top - 0.29, 0), root)
 		"shelf":
 			_shelf(root, w, d, top, assets)
+		"television":
+			# A low cabinet, and the screen on it facing north (plan +y = Godot -z). The
+			# picture is the "screen" quad, unshaded: the film is drawn on it (builder.set_screen).
+			var cab_h = 0.5
+			box(Vector3(w, cab_h, d), dark, Vector3(0, cab_h * 0.5, 0), root)
+			box(Vector3(0.3, 0.05, 0.2), assets.plain(Color(0.08, 0.08, 0.09), 0.4), Vector3(0, cab_h + 0.025, 0), root)
+			var panel_h = top - cab_h - 0.08
+			box(Vector3(w - 0.02, panel_h, 0.05), assets.plain(Color(0.05, 0.05, 0.06), 0.3, 0.2),
+				Vector3(0, cab_h + 0.08 + panel_h * 0.5, 0), root)
+			var quad = QuadMesh.new()
+			quad.size = Vector2(w - 0.08, panel_h - 0.06)
+			var picture = StandardMaterial3D.new()
+			picture.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			picture.albedo_color = Color(0.02, 0.02, 0.025)
+			var mi = mesh(quad, picture, Vector3(0, cab_h + 0.08 + panel_h * 0.5, -0.0255), root, Vector3(0, PI, 0))
+			mi.name = "screen"
+			mi.material_override = picture
+		"stove":
+			var white = assets.plain(Color(0.88, 0.88, 0.85), 0.35, 0.1)
+			box(Vector3(w, top - 0.02, d), white, Vector3(0, (top - 0.02) * 0.5, 0), root)
+			box(Vector3(w + 0.01, 0.02, d + 0.01), assets.plain(Color(0.1, 0.1, 0.1), 0.2, 0.3), Vector3(0, top - 0.01, 0), root)
+			for sx in [-1.0, 1.0]:
+				for sz in [-1.0, 1.0]:
+					cyl(0.08, 0.01, assets.plain(Color(0.2, 0.2, 0.2), 0.4, 0.6), Vector3(sx * w * 0.22, top + 0.005, sz * d * 0.25), root)
 		"tree":
 			cyl(0.22, 2.4, assets.material("bark"), Vector3(0, 1.2, 0), root, 0.14)
 			var leaves = assets.material("leaves")
@@ -309,6 +333,30 @@ static func thing(t, assets) -> Node3D:
 			for i in 7:
 				var a = i * 2.4
 				cyl(0.012, 0.004, assets.plain(colours[i % colours.size()], 0.4), Vector3(0.025 * cos(a), 0.002 + 0.004 * (i % 3), 0.025 * sin(a)), root)
+		"radio":
+			if model == null:
+				box(Vector3(0.22, 0.13, 0.09), assets.plain(col, 0.5), Vector3(0, 0.065, 0), root)
+				box(Vector3(0.12, 0.08, 0.005), assets.plain(Color(0.2, 0.18, 0.15), 0.9), Vector3(-0.03, 0.065, 0.046), root)
+				cyl(0.018, 0.01, assets.plain(Color(0.85, 0.8, 0.6), 0.3, 0.7), Vector3(0.07, 0.065, 0.048), root, -1.0, Vector3(PI / 2.0, 0, 0))
+		"board":
+			if model == null:
+				box(Vector3(0.3, 0.02, 0.3), assets.plain(col, 0.6), Vector3(0, 0.01, 0), root)
+				for i in 16:
+					var ang = i * TAU / 18.0
+					cyl(0.012, 0.004, assets.plain(Color(0.35, 0.3, 0.25) if i < 15 else Color(1.0, 0.8, 0.3), 0.7),
+						Vector3(0.11 * cos(ang), 0.022, 0.11 * sin(ang)), root)
+		"eggs":
+			if model == null:
+				for i in 3:
+					sphere(0.022, assets.plain(col, 0.5), Vector3(-0.03 + 0.03 * i, 0.025, 0), root, Vector3(1.0, 1.3, 1.0))
+		"potatoes":
+			if model == null:
+				for i in 3:
+					sphere(0.035, assets.plain(col, 0.95), Vector3(-0.04 + 0.04 * i, 0.03, 0.01 * (i % 2)), root, Vector3(1.2, 0.8, 1.0))
+		"meal":
+			if model == null:
+				cyl(0.09, 0.06, assets.plain(Color(0.93, 0.92, 0.88), 0.2), Vector3(0, 0.03, 0), root, 0.06, Vector3.ZERO, false)
+				cyl(0.08, 0.01, assets.plain(col, 0.7), Vector3(0, 0.055, 0), root)
 		"basket":
 			if model == null:
 				var wicker = assets.plain(col, 0.95)

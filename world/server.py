@@ -14,6 +14,11 @@ A being (``world.client.RemoteWorld``)::
     <- {"type": "observation", ...}        after the tick that applied the action
     -> {"type": "leave"}
 
+API 2 (activities): a being that joins with ``"media": <size>`` is given the film frames
+of a screen it watches at that size; each follows the observation (after the view) as
+one binary frame per ``Media`` with a ``frame_size``, in order, and the message says
+how many (``"frames": n``). Without ``media`` no frame bytes are sent.
+
 ``pace="realtime"`` steps the world every ``TICK_SECONDS`` (divided by ``speed``); a
 being's action applies to the next tick and its observation comes back after it — a
 being that thinks for longer than a tick simply does nothing in the ticks between, and
@@ -29,6 +34,13 @@ A visitor (the owner's page)::
     -> {"type": "input", "forward": 1, "strafe": 0, "turn": 0}   held until changed
     -> {"type": "say", "text": "hello"}    /   {"type": "verb", "verb": "wave"}
     <- {"type": "tick", "state": {...}, "heard": [...], "events": [...]}   every tick
+    -> {"type": "screen", "op": "play", "item": "film-..."}   the remote: play [item] | pause |
+       resume | toggle | seek (seconds) | skip (seconds) | stop | next | volume
+    -> {"type": "radio", "op": ...}      the same for the radio
+    -> {"type": "catalogue"}           <- {"type": "catalogue", "items": [...]}
+
+The owner's library (``--library DIR``) is served under ``/library`` (``world/library.py``:
+the catalogue, the files for the page's player, frames, pages), to the home network only.
 
 The page sees the whole house from above (it is the owner's view, not the being's).
 Speech typed there travels like any speech, so a being near the owner's avatar hears it
@@ -71,10 +83,17 @@ class Hub:
 
     async def observation(self, name: str, socket: WebSocket) -> None:
         obs = self.world.observe(name)
+        frames = [m.frame for m in obs.media if m.frame is not None and m.frame_size]
+        if not self.beings.get(name, {}).get("media"):
+            frames = []
+            for m in obs.media:                     # a client that did not ask gets no bytes
+                m.frame, m.frame_size = None, 0
         await socket.send_text(json.dumps({"type": "observation", "observation": obs.to_dict(),
-                                           "view": obs.view is not None}))
+                                           "view": obs.view is not None, "frames": len(frames)}))
         if obs.view is not None:
             await socket.send_bytes(obs.view)
+        for frame in frames:
+            await socket.send_bytes(frame)
 
     async def tick(self) -> None:
         async with self.lock:
@@ -108,7 +127,8 @@ class Hub:
                         continue
                     obs = world.observe(name)
                     message = {"type": "tick", "state": state, "you": world.names[name],
-                               "heard": [h.__dict__ for h in obs.heard], "events": obs.events}
+                               "heard": [h.__dict__ for h in obs.heard], "events": obs.events,
+                               "media": obs.to_dict()["media"]}
                     try:
                         await visitor["socket"].send_text(json.dumps(message))
                     except Exception:
@@ -147,6 +167,10 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
     app = FastAPI(title="The being's world", lifespan=lifespan)
     app.state.world = world
     app.state.hub = hub
+    activities = getattr(world, "activities", None)
+    if activities is not None and activities.library is not None:
+        from .library import router as library_router
+        app.include_router(library_router(activities.library), prefix="/library")
 
     @app.get("/", response_class=HTMLResponse)
     async def page() -> str:
@@ -178,7 +202,11 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
                         if kind == "being":
                             size = int(message.get("view") or 0)
                             world.set_view(name, size)
-                            hub.beings[name] = {"socket": ws, "action": None, "waiting": False}
+                            media = int(message.get("media") or 0)
+                            if hasattr(world, "set_media"):
+                                world.set_media(name, media)
+                            hub.beings[name] = {"socket": ws, "action": None, "waiting": False,
+                                                "media": media > 0}
                             await hub.observation(name, ws)
                         else:
                             hub.visitors[name] = {"socket": ws, "forward": 0.0, "strafe": 0.0, "turn": 0.0,
@@ -207,6 +235,21 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
                     verb = message.get("verb", "none")
                     if verb in VERBS:
                         hub.visitors[name]["verb"] = (verb, message.get("target"))
+                elif kind_of in ("screen", "radio") and name in hub.visitors:
+                    # The owner's remote for the television and the radio (API 2).
+                    reply: Dict[str, Any] = {"type": "control", "ok": False, "error": "no activities here"}
+                    if getattr(world, "activities", None) is not None:
+                        player = str(message.get("player") or ("tv" if kind_of == "screen" else "radio"))
+                        seconds = message.get("seconds")
+                        async with hub.lock:
+                            reply = {"type": "control", **world.activities.control(
+                                str(message.get("op", "")), player, item=message.get("item") or None,
+                                seconds=float(seconds) if seconds is not None else None,
+                                volume=message.get("volume"), who=world.agent(name))}
+                    await ws.send_text(json.dumps(reply))
+                elif kind_of == "catalogue" and name in hub.visitors:
+                    items = world.activities.catalogue() if getattr(world, "activities", None) is not None else []
+                    await ws.send_text(json.dumps({"type": "catalogue", "items": items}))
                 elif kind_of == "leave":
                     async with hub.lock:
                         world.leave(name)
@@ -241,13 +284,21 @@ def main() -> None:
                         help="reflections look like any other body (no reflection flag, own ids)")
     parser.add_argument("--llm", default=None, help="OpenAI-compatible chat URL for people's open talk")
     parser.add_argument("--llm-model", default="local")
+    parser.add_argument("--library", default=None,
+                        help="the owner's library folder (films, books, music; local or a NAS mount)")
     args = parser.parse_args()
     mind = None
     if args.llm:
         from .minds import LLMMind
         mind = LLMMind(url=args.llm, model=args.llm_model)
+    library = None
+    if args.library:
+        from .library import Library
+        library = Library(args.library)
+        print(f"The library: {len(library.items)} items from {library.root}")
     world = World(seed=args.seed, clock=args.clock, start=args.start, people=not args.no_people,
-                  weather=args.weather, reveal_reflections=not args.hide_reflections, mind=mind)
+                  weather=args.weather, reveal_reflections=not args.hide_reflections, mind=mind,
+                  library=library)
     import uvicorn
 
     print(f"The world is at http://{args.host}:{args.port}/  (beings: ws://{args.host}:{args.port}/ws)")
