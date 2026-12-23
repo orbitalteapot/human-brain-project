@@ -397,6 +397,11 @@ def test_a_blip_keeps_the_sense_where_it_is(cluster):
         runner = host.runner
         host.drop_connection()
         trainer.step("media", next(batches))
+        # The host applies its own optimizer step after the gradients reach it, which
+        # can be a moment after the coordinator's step returns: wait for it, briefly.
+        deadline = time.monotonic() + 10
+        while runner.steps < 2 and time.monotonic() < deadline:
+            time.sleep(0.02)
         assert host.runner is runner and runner.steps == 2
         assert any("training resumes" in line for line in said)
         assert regions.handles["visual_cortex"].kept
