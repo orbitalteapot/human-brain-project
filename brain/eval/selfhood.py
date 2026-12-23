@@ -17,6 +17,21 @@ Six measures. Each states its chance baseline, and each has a defined negative r
 ``curiosity_gain``  Does self-directed attention reduce error faster than random
                     attention? Paired, with a significance test.
 
+Four more arrived with the deciding self (``brain/agency/mind.py``), each a claim the
+code makes about itself and each scored against a control:
+
+``affect_meaning``  Does valence track progress against expectation, and arousal
+                    track surprise, better than the same series with the pairing
+                    shuffled? This is what ``affect_anchor_loss`` is meant to fix.
+``instrument_use``  Is ``consult`` reached for more when confidence is low, and does
+                    confidence rise more after consulting than after ``attend``?
+``wanting_to_improve`` Does competence in the goal domain rise more than in the
+                    domains it is not pursuing, over the same periods?
+``who_decides``     Of the turns where a language model ran, how many ran it without
+                    the policy having chosen ``consult`` or ``use_tool``? Required: 0.
+
+Each of these says ``not enough data`` rather than guess, and says what was missing.
+
 **On the control condition.** A language model can produce fluent introspection with no
 introspective access whatever — "I'm not certain about this" is a high-probability
 string, not a measurement. So report validity is never scored on its own. It is scored
@@ -32,10 +47,14 @@ and it is a different thing from experience.
 
 from __future__ import annotations
 
+import json
 import math
 import random
-from dataclasses import dataclass, field
-from typing import Callable, Dict, List, Optional, Sequence, Tuple
+import time
+from collections import Counter
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple, Union
 
 import torch
 
@@ -319,6 +338,710 @@ def curiosity_gain(
     }
 
 
+# ===================================================== the self that decides
+# The Mind (brain/agency/mind.py) makes four claims about itself: its affect has a
+# fixed meaning, it reaches for a borrowed model when that helps, it wants to get
+# better at what it is worst at, and it, not the borrowed model, decides when a model
+# runs. Each is measured below against a control. None of them is established by the
+# code being written to do it; each can come back at chance, and says so.
+
+ABOVE = "above chance"
+AT = "at chance"
+BELOW = "below chance"
+INSUFFICIENT = "not enough data"
+HOLDS = "holds"
+VIOLATED = "VIOLATED"
+
+# The actions whose selection is what licenses a language-model call.
+GATING_ACTIONS: Tuple[str, ...] = ("consult", "use_tool")
+
+
+def _get(record: Any, name: str, default: Any = None) -> Any:
+    """Read a field from a dataclass, an object or a dict (a log read back from JSON)."""
+    if isinstance(record, dict):
+        return record.get(name, default)
+    return getattr(record, name, default)
+
+
+def _mean(values: Iterable[float]) -> float:
+    values = list(values)
+    return sum(values) / len(values) if values else 0.0
+
+
+def _finite(value: Any) -> bool:
+    return isinstance(value, (int, float)) and math.isfinite(float(value))
+
+
+def _combine(verdicts: Sequence[str]) -> str:
+    """One verdict from several parts. A claim passes only if every part was measured
+    and passed; a part measured the wrong way round is reported over a missing one."""
+    if BELOW in verdicts:
+        return BELOW
+    if INSUFFICIENT in verdicts:
+        return INSUFFICIENT
+    return ABOVE if all(v == ABOVE for v in verdicts) else AT
+
+
+def two_sample_permutation_test(
+    treatment: Sequence[float], control: Sequence[float],
+    trials: int = 2_000, seed: int = 0,
+) -> float:
+    """One-sided p-value that ``treatment`` exceeds ``control`` on average.
+
+    The unpaired counterpart of :func:`paired_permutation_test`, for groups made of
+    different moments — decisions after consulting against decisions after attending —
+    where there is no pairing to keep. Group labels are shuffled; the p-value is the
+    fraction of shuffles whose difference in means reaches the observed one.
+    """
+    a = [float(x) for x in treatment]
+    b = [float(x) for x in control]
+    if not a or not b:
+        return 1.0
+    observed = _mean(a) - _mean(b)
+    pooled = a + b
+    generator = random.Random(seed)
+    extreme = 0
+    for _ in range(trials):
+        generator.shuffle(pooled)
+        if _mean(pooled[: len(a)]) - _mean(pooled[len(a):]) >= observed - 1e-12:
+            extreme += 1
+    return (extreme + 1) / (trials + 1)
+
+
+def shuffled_correlation(
+    a: Sequence[float], b: Sequence[float], trials: int = 200, seed: int = 0
+) -> Dict[str, float]:
+    """Spearman of ``a`` against ``b``, beside the same with the pairing shuffled.
+
+    ``shuffled`` is the mean absolute correlation over shuffles — the level a pairing
+    with no meaning reaches, the same convention :func:`report_validity` uses.
+    ``p_value`` is one-sided for a positive relation (the fraction of shuffles reaching
+    the observed correlation); ``p_negative`` is the same for a negative one.
+    """
+    a, b = list(a), list(b)
+    observed = spearman(a, b)
+    generator = random.Random(seed)
+    order = list(range(len(b)))
+    scores = []
+    for _ in range(trials):
+        generator.shuffle(order)
+        scores.append(spearman(a, [b[i] for i in order]))
+    return {
+        "correlation": observed,
+        "shuffled": _mean(abs(s) for s in scores),
+        "gap": observed - _mean(abs(s) for s in scores),
+        "p_value": (sum(1 for s in scores if s >= observed - 1e-12) + 1) / (trials + 1),
+        "p_negative": (sum(1 for s in scores if s <= observed + 1e-12) + 1) / (trials + 1),
+    }
+
+
+# ----------------------------------------------------------- affect has a meaning
+def affect_meaning(
+    states: Sequence[object], trials: int = 200, seed: int = 0, minimum: int = 12,
+) -> Dict[str, object]:
+    """Does valence mean progress against expectation, and arousal mean surprise?
+
+    ``affect_anchor_loss`` pins those meanings in training. This checks whether they
+    held, on the self-states a run actually logged: the rank correlation between
+    valence and *learning progress minus expected progress*, and between arousal and
+    surprise, each beside the same correlation with the pairing shuffled. Rank
+    correlation because the anchor maps both through a squashing function.
+
+    *Progress minus expected progress* is read as ``-progress_error``. The monitor
+    stores that residual raw; its ``learning_progress`` and ``expected_progress``
+    channels are each squashed against their own running scale, so their difference
+    is not the anchored quantity. ``surprise`` is the monitor's normalized channel,
+    monotone in raw surprise at any one running scale.
+
+    ``states`` are :class:`InteroceptiveState` or dicts of the same fields — a
+    ``SelfEpisode.state`` read back from a checkpoint is one. A negative result is a
+    correlation near the shuffled level; ``below chance`` means the sign is inverted,
+    so the words ``Affect.describe`` attaches to a state are backwards.
+    """
+    rows = [s for s in states if s is not None]
+    axes = {
+        "valence": ("progress - expected progress",
+                    lambda s: -float(_get(s, "progress_error")), "progress_error"),
+        "arousal": ("surprise", lambda s: float(_get(s, "surprise")), "surprise"),
+    }
+    results: Dict[str, object] = {}
+    for axis, (meaning, read, needed) in axes.items():
+        usable = [s for s in rows if _finite(_get(s, axis)) and _finite(_get(s, needed))]
+        felt = [float(_get(s, axis)) for s in usable]
+        measured = [read(s) for s in usable]
+        entry: Dict[str, object] = {"measured_against": meaning, "n": len(usable)}
+        if len(usable) < minimum:
+            entry.update(verdict=INSUFFICIENT,
+                         missing=f"{len(usable)} logged states with {axis} and {needed}; "
+                                 f"need {minimum}")
+        elif len(set(felt)) < 2 or len(set(measured)) < 3:
+            entry.update(verdict=INSUFFICIENT,
+                         missing=f"{axis} or {needed} does not vary across the log")
+        else:
+            entry.update(shuffled_correlation(felt, measured, trials=trials, seed=seed))
+            entry["control"] = entry["shuffled"]
+            if entry["correlation"] > 0 and entry["p_value"] < 0.05:
+                entry["verdict"] = ABOVE
+            elif entry["correlation"] < 0 and entry["p_negative"] < 0.05:
+                entry["verdict"] = BELOW
+            else:
+                entry["verdict"] = AT
+        results[axis] = entry
+    results["n"] = len(rows)
+    results["verdict"] = _combine([results["valence"]["verdict"], results["arousal"]["verdict"]])
+    return results
+
+
+# ------------------------------------------------- instruments, used when they help
+def instrument_use(
+    decisions: Sequence[object],
+    instrument: str = "consult",
+    control: str = "attend",
+    trials: int = 2_000,
+    seed: int = 0,
+    minimum: int = 20,
+) -> Dict[str, object]:
+    """Is the instrument reached for when unsure, and does reaching for it help?
+
+    Read from a ``Mind.decisions`` log (``Decision`` objects or their dicts). Two
+    questions, each with its own control:
+
+    **when** — is ``instrument`` chosen more often in the less-confident half of the
+    decisions than in the more-confident half? The null shuffles which decisions chose
+    it, keeping the confidences; the p-value is one-sided. If the log carries each
+    decision's full ``probabilities`` (it does not yet), the policy's own P(instrument)
+    is also rank-correlated with confidence, which is the sharper reading.
+
+    **helps** — is the change in confidence across the action larger after
+    ``instrument`` than after ``control``? A two-sample permutation test, one-sided.
+    In the current Mind ``attend`` perceives nothing new, so its change is zero and the
+    control amounts to "did consulting raise confidence at all". Perceiving *any* text
+    moves confidence, so a sharper control is ``replay``, which also perceives text;
+    pass ``control="replay"`` for it. Every action's mean change is reported.
+
+    The log holds only the actions that ran — ``report`` ends deliberation without a
+    record — so rates are among non-report choices.
+    """
+    rows = [d for d in decisions
+            if _finite(_get(d, "confidence_before")) and _finite(_get(d, "confidence_after"))]
+    confidence = [float(_get(d, "confidence_before")) for d in rows]
+    chosen = [1.0 if _get(d, "action") == instrument else 0.0 for d in rows]
+    n = len(rows)
+
+    # ------------------------------------------------------------------ when
+    when: Dict[str, object] = {"n": n, "chosen": int(sum(chosen))}
+    if n < minimum or sum(chosen) < 3 or n - sum(chosen) < 3:
+        when.update(verdict=INSUFFICIENT,
+                    missing=f"{n} decisions, {int(sum(chosen))} of them {instrument}; "
+                            f"need {minimum} with at least 3 of each kind")
+    elif len(set(confidence)) < 2:
+        when.update(verdict=INSUFFICIENT, missing="confidence does not vary across the log")
+    else:
+        order = sorted(range(n), key=lambda i: (confidence[i], i))
+        half = n // 2
+        low, high = order[:half], order[n - half:]
+
+        def rise(labels: Sequence[float]) -> float:
+            return _mean(labels[i] for i in low) - _mean(labels[i] for i in high)
+
+        observed = rise(chosen)
+        generator = random.Random(seed)
+        labels = list(chosen)
+        above = below = 0
+        for _ in range(trials):
+            generator.shuffle(labels)
+            value = rise(labels)
+            above += value >= observed - 1e-12
+            below += value <= observed + 1e-12
+        p_value, p_negative = (above + 1) / (trials + 1), (below + 1) / (trials + 1)
+        when.update(
+            rate_when_unsure=_mean(chosen[i] for i in low),
+            rate_when_sure=_mean(chosen[i] for i in high),
+            rise=observed, control=0.0, p_value=p_value,
+            verdict=(ABOVE if observed > 0 and p_value < 0.05
+                     else BELOW if observed < 0 and p_negative < 0.05 else AT),
+        )
+        probability = [
+            (_get(d, "probabilities") or {}).get(instrument) for d in rows
+        ]
+        if all(_finite(p) for p in probability):
+            when["policy_correlation"] = spearman(confidence, probability)
+
+    # ----------------------------------------------------------------- helps
+    gains: Dict[str, List[float]] = {}
+    for d in rows:
+        gains.setdefault(str(_get(d, "action")), []).append(
+            float(_get(d, "confidence_after")) - float(_get(d, "confidence_before"))
+        )
+    treated, untreated = gains.get(instrument, []), gains.get(control, [])
+    helps: Dict[str, object] = {
+        "n": len(treated), "control_n": len(untreated),
+        "mean_gain_by_action": {a: _mean(g) for a, g in sorted(gains.items())},
+    }
+    if len(treated) < 3 or len(untreated) < 3:
+        helps.update(verdict=INSUFFICIENT,
+                     missing=f"{len(treated)} {instrument} and {len(untreated)} {control} "
+                             "decisions; need 3 of each")
+    else:
+        gain, baseline = _mean(treated), _mean(untreated)
+        p_value = two_sample_permutation_test(treated, untreated, trials=trials, seed=seed)
+        p_negative = two_sample_permutation_test(untreated, treated, trials=trials, seed=seed)
+        helps.update(
+            gain=gain, control=baseline, control_action=control,
+            difference=gain - baseline, p_value=p_value,
+            verdict=(ABOVE if gain > 0 and gain > baseline and p_value < 0.05
+                     else BELOW if gain < baseline and p_negative < 0.05 else AT),
+        )
+
+    return {"instrument": instrument, "when": when, "helps": helps,
+            "verdict": _combine([when["verdict"], helps["verdict"]])}
+
+
+# --------------------------------------------------------------- wanting to improve
+def competence_snapshot(self_model, goal: str = "", timestamp: Optional[float] = None
+                        ) -> Dict[str, object]:
+    """What :func:`wanting_to_improve` needs at one moment: the goal and the counts.
+
+    Counts, not accuracies, because accuracy *during* a period is the change in
+    correct answers over the change in attempts — which running accuracies alone
+    cannot recover.
+    """
+    return {
+        "timestamp": time.time() if timestamp is None else timestamp,
+        "goal": goal or "",
+        "competence": {
+            domain: {"attempts": int(entry.attempts), "correct": float(entry.correct)}
+            for domain, entry in self_model.competence.items()
+        },
+    }
+
+
+def _counts(snapshot: object) -> Dict[str, Tuple[float, float]]:
+    table = _get(snapshot, "competence", {}) or {}
+    out = {}
+    for domain, entry in table.items():
+        attempts, correct = _get(entry, "attempts"), _get(entry, "correct")
+        if _finite(attempts) and _finite(correct):
+            out[domain] = (float(attempts), float(correct))
+    return out
+
+
+def _goal_epochs(
+    snapshots: Sequence[object], min_attempts: int
+) -> List[List[Tuple[float, float]]]:
+    """Runs of consecutive periods under one goal: per period, the goal domain's
+    accuracy *during* it and the mean during-accuracy of the domains not pursued.
+
+    A domain counts in a period only with ``min_attempts`` new attempts in it. A
+    period with nothing to compare, or a change of goal, ends the run; runs shorter
+    than three periods have no trend to measure and are dropped.
+    """
+    snapshots = list(snapshots)
+    epochs: List[List[Tuple[float, float]]] = []
+    current: List[Tuple[float, float]] = []
+    holding: Optional[str] = None
+    for start, end in zip(snapshots, snapshots[1:]):
+        goal = str(_get(start, "goal", "") or "")
+        before, after = _counts(start), _counts(end)
+        during = {}
+        for domain, (attempts, correct) in after.items():
+            old_attempts, old_correct = before.get(domain, (0.0, 0.0))
+            if attempts - old_attempts >= min_attempts:
+                during[domain] = (correct - old_correct) / (attempts - old_attempts)
+        others = [value for domain, value in during.items() if domain != goal]
+        usable = bool(goal) and goal in during and bool(others)
+        if not usable or goal != holding:
+            if len(current) >= 3:
+                epochs.append(current)
+            current, holding = [], (goal if usable else None)
+        if usable:
+            current.append((during[goal], _mean(others)))
+    if len(current) >= 3:
+        epochs.append(current)
+    return epochs
+
+
+def _pooled_slope(series: Sequence[Sequence[float]]) -> float:
+    """Least-squares slope per period, with each series centred on its own mean."""
+    numerator = denominator = 0.0
+    for values in series:
+        middle, level = (len(values) - 1) / 2.0, _mean(values)
+        for position, value in enumerate(values):
+            numerator += (position - middle) * (value - level)
+            denominator += (position - middle) ** 2
+    return numerator / denominator if denominator else 0.0
+
+
+def wanting_to_improve(
+    snapshots: Sequence[object],
+    control_snapshots: Optional[Sequence[object]] = None,
+    min_attempts: int = 5,
+    minimum: int = 5,
+    trials: int = 2_000,
+    seed: int = 0,
+) -> Dict[str, object]:
+    """Does competence rise faster where it is trying than where it is not?
+
+    ``snapshots`` are a run's competence counts over time, each with the goal held at
+    that moment (:func:`competence_snapshot`). Within each stretch under one goal, the
+    goal domain's accuracy during each period minus the others' is a series; ``gap``
+    is its slope per period — how much faster the goal domain is rising. The control
+    is the same slope with each stretch's periods shuffled in time: what the same
+    accuracies score when their order means nothing. The p-value is one-sided.
+
+    Accuracy *during* each period, not running accuracy, keeps the periods
+    independent, and measuring the trend *after* the goal was chosen keeps the
+    choice itself — weakest by bad luck as much as by skill — out of the number.
+
+    **The confounds this cannot remove on its own.** The weakest domain has the most
+    room to rise whether or not it is wanted, and a stretch ends when the goal stops
+    being the weakest, which favours a lucky last period. The control that separates
+    wanting from both is a run with the goal drive ablated — the weakest domain still
+    recorded as ``goal`` but not pursued — passed as ``control_snapshots``. Without it
+    the verdict stands against the time-shuffled null only and ``caveat`` says so.
+
+    The Mind does not record these snapshots yet: competence is kept as running
+    totals and the goal is not logged over time. With no snapshots this returns
+    ``not enough data`` and says what is missing rather than reconstruct anything.
+    """
+    snapshots = list(snapshots or [])
+    epochs = _goal_epochs(snapshots, min_attempts)
+    n = sum(len(epoch) for epoch in epochs)
+    result: Dict[str, object] = {"n": n, "stretches": len(epochs), "snapshots": len(snapshots)}
+    if n < minimum:
+        result.update(
+            verdict=INSUFFICIENT,
+            missing=(
+                "no competence snapshots were recorded" if not snapshots else
+                f"{n} periods in stretches of 3+ under one goal, with the goal and "
+                f"another domain each scored {min_attempts}+ times; need {minimum}"
+            ),
+        )
+        return result
+
+    def contrasts(stretches):
+        return [[goal - other for goal, other in epoch] for epoch in stretches]
+
+    def shuffled(stretches, generator):
+        out = []
+        for values in stretches:
+            values = list(values)
+            generator.shuffle(values)
+            out.append(values)
+        return out
+
+    series = contrasts(epochs)
+    gap = _pooled_slope(series)
+    generator = random.Random(seed)
+    null = [_pooled_slope(shuffled(series, generator)) for _ in range(trials)]
+    p_value = (sum(1 for s in null if s >= gap - 1e-12) + 1) / (trials + 1)
+    p_negative = (sum(1 for s in null if s <= gap + 1e-12) + 1) / (trials + 1)
+    verdict = (ABOVE if gap > 0 and p_value < 0.05
+               else BELOW if gap < 0 and p_negative < 0.05 else AT)
+    result.update(
+        goal_gain=_pooled_slope([[g for g, _ in epoch] for epoch in epochs]),
+        other_gain=_pooled_slope([[o for _, o in epoch] for epoch in epochs]),
+        gap=gap, control=_mean(abs(s) for s in null), p_value=p_value,
+        caveat=("the goal is its weakest domain, with the most room to rise, and a "
+                "stretch ends when it stops being weakest; only a run with the goal "
+                "drive ablated (control_snapshots) separates wanting from that"),
+    )
+
+    if control_snapshots is not None:
+        control_series = contrasts(_goal_epochs(list(control_snapshots), min_attempts))
+        if sum(len(values) for values in control_series) < minimum:
+            result["control_run"] = INSUFFICIENT
+        else:
+            control_gap = _pooled_slope(control_series)
+            observed = gap - control_gap
+            exceed = sum(
+                1 for _ in range(trials)
+                if _pooled_slope(shuffled(series, generator))
+                - _pooled_slope(shuffled(control_series, generator)) >= observed - 1e-12
+            )
+            p_control = (exceed + 1) / (trials + 1)
+            result.update(control_run_gap=control_gap, p_vs_control_run=p_control,
+                          caveat="")
+            if verdict == ABOVE and (observed <= 0 or p_control >= 0.05):
+                verdict = AT          # no faster than when it was not trying
+    result["verdict"] = verdict
+    return result
+
+
+# ----------------------------------------------------------------- who decides
+@dataclass
+class TurnAudit:
+    """One turn: what the policy chose, and every language-model call made in it.
+
+    ``calls`` holds, for each call, the action being carried out when it ran — ``""``
+    when no chosen action was running (the reply is worded after deliberation ends).
+    """
+
+    actions: List[str] = field(default_factory=list)
+    calls: List[str] = field(default_factory=list)
+    label: str = ""
+
+
+def who_decides(
+    turns: Sequence[object], calls_per_decision: int = 1
+) -> Dict[str, object]:
+    """Fraction of turns in which a language model ran without the policy choosing it.
+
+    A call is licensed when it runs while a ``consult`` or ``use_tool`` the policy
+    chose in that turn is being carried out, one call per such decision. Every other
+    call — wording the reply, wording a question after ``ask``, an instrument invoked
+    by code rather than chosen — is unlicensed. The required value is exactly 0; this
+    is a check, not a statistic, and a single unlicensed call fails it.
+
+    ``by_context`` says where unlicensed calls happened, which is the part to act on.
+    """
+    records = list(turns)
+    total = licensed = 0
+    flagged_turns = 0
+    by_context: Counter = Counter()
+    for turn in records:
+        budget = Counter(
+            a for a in (_get(turn, "actions") or []) if a in GATING_ACTIONS
+        )
+        for action in budget:
+            budget[action] *= calls_per_decision
+        flagged = False
+        for context in _get(turn, "calls") or []:
+            total += 1
+            if context in GATING_ACTIONS and budget[context] > 0:
+                budget[context] -= 1
+                licensed += 1
+                continue
+            flagged = True
+            by_context[
+                "wording the reply" if context == "" else
+                "wording a question (ask)" if context == "ask" else
+                f"during {context}, not chosen"
+                if context in GATING_ACTIONS else f"during {context}"
+            ] += 1
+        flagged_turns += flagged
+
+    n = len(records)
+    result: Dict[str, object] = {
+        "turns": n, "calls": total, "licensed_calls": licensed,
+        "unlicensed_calls": total - licensed, "by_context": dict(by_context),
+        "required": 0.0,
+        "unlicensed_turn_fraction": flagged_turns / n if n else 0.0,
+    }
+    result["verdict"] = (
+        INSUFFICIENT if n == 0 else VIOLATED if flagged_turns else HOLDS
+    )
+    if n == 0:
+        result["missing"] = "no audited turns"
+    return result
+
+
+class InstrumentAudit:
+    """Counts every language-model call a :class:`Mind` makes, and why it was made.
+
+    Attaches to instances only, so ``mind.py`` is untouched and an un-audited mind
+    pays nothing. It wraps each distinct model's ``generate_text`` — the one place a
+    borrowed model produces anything, so a call by any route is counted — the mind's
+    ``_act``, to know which chosen action is running when a call happens, and its
+    ``turn``, to cut the record into turns whose chosen actions are read back from the
+    decision log. ``detach`` restores everything.
+
+        with InstrumentAudit(mind) as audit:
+            mind.turn("hello")
+        who_decides(audit.turns)
+    """
+
+    def __init__(self, mind):
+        self.mind = mind
+        self.turns: List[TurnAudit] = []
+        self._current: Optional[TurnAudit] = None
+        self._acting: List[str] = []
+        self._restore: List[Tuple[object, str, bool, object]] = []
+        self.attach()
+
+    def __enter__(self) -> "InstrumentAudit":
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.detach()
+
+    def _wrap(self, owner: object, name: str, make: Callable) -> None:
+        original = getattr(owner, name)
+        own = name in vars(owner)
+        self._restore.append((owner, name, own, vars(owner).get(name)))
+        setattr(owner, name, make(original))
+
+    def attach(self) -> None:
+        if self._restore:
+            return
+        instruments = self.mind.instruments
+        models: List[object] = []
+        for model in [instruments.voice, *instruments.consultants.values()]:
+            if model is not None and all(model is not seen for seen in models):
+                models.append(model)
+        for model in models:
+            self._wrap(model, "generate_text", self._counted)
+        self._wrap(self.mind, "_act", self._acting_as)
+        self._wrap(self.mind, "turn", self._in_turn)
+
+    def detach(self) -> None:
+        for owner, name, own, value in reversed(self._restore):
+            if own:
+                setattr(owner, name, value)
+            else:
+                delattr(owner, name)
+        self._restore.clear()
+
+    def _counted(self, original: Callable) -> Callable:
+        def counted(*args, **kwargs):
+            context = self._acting[-1] if self._acting else ""
+            if self._current is not None:
+                self._current.calls.append(context)
+            else:
+                # Not inside a turn, so no decision of the policy's can license it.
+                self.turns.append(TurnAudit(calls=[context], label="outside a turn"))
+            return original(*args, **kwargs)
+        return counted
+
+    def _acting_as(self, original: Callable) -> Callable:
+        def acting(action, *args, **kwargs):
+            self._acting.append(action)
+            try:
+                return original(action, *args, **kwargs)
+            finally:
+                self._acting.pop()
+        return acting
+
+    def _in_turn(self, original: Callable) -> Callable:
+        def turn(*args, **kwargs):
+            start = len(self.mind.decisions)
+            record = TurnAudit()
+            self._current = record
+            try:
+                return original(*args, **kwargs)
+            finally:
+                record.actions = [d.action for d in self.mind.decisions[start:]]
+                self._current = None
+                self.turns.append(record)
+        return turn
+
+    def records(self) -> List[Dict[str, object]]:
+        """The audit as plain dicts, for a JSON-lines log."""
+        return [asdict(turn) for turn in self.turns]
+
+
+# ------------------------------------------------------------------------- logs
+def load_records(path: Union[str, Path]) -> List[Dict[str, object]]:
+    """A log written as a JSON list or as JSON lines, read back as dicts.
+
+    Used for the decision log, the competence snapshots and the instrument audit.
+    A line that does not parse is skipped rather than guessed at.
+    """
+    text = Path(path).read_text(encoding="utf-8").strip()
+    if not text:
+        return []
+    if text.startswith("["):
+        loaded = json.loads(text)
+        return [row for row in loaded if isinstance(row, dict)]
+    rows = []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict):
+            rows.append(row)
+    return rows
+
+
+def wanting_lines(results: Dict[str, object]) -> List[str]:
+    """The four measures above, formatted like the rest of :func:`report`."""
+    lines: List[str] = []
+
+    def verdict_of(entry: Dict[str, object]) -> str:
+        verdict = str(entry.get("verdict", INSUFFICIENT))
+        return verdict.upper() if verdict in (AT, BELOW, VIOLATED) else verdict
+
+    affect = results.get("affect_meaning")
+    if affect:
+        label = "Affect meaning"
+        for axis in ("valence", "arousal"):
+            entry = affect.get(axis) or {}
+            head = f"{label:15s} {axis} ~ {entry.get('measured_against', ''):28s}"
+            if entry.get("verdict") == INSUFFICIENT:
+                lines.append(f"{head} not enough data ({entry.get('missing', '')})")
+            else:
+                lines.append(
+                    f"{head} ρ={entry['correlation']:+.3f} shuffled={entry['shuffled']:.3f} "
+                    f"(p={entry['p_value']:.3f}, n={entry['n']}) — {verdict_of(entry)}"
+                )
+            label = ""
+
+    use = results.get("instrument_use")
+    if use:
+        instrument = use.get("instrument", "consult")
+        when, helps = use["when"], use["helps"]
+        if when["verdict"] == INSUFFICIENT:
+            lines.append(f"Instruments     when unsure: not enough data ({when.get('missing', '')})")
+        else:
+            lines.append(
+                f"Instruments     {instrument} chosen {when['rate_when_unsure']:.0%} of the time "
+                f"when unsure vs {when['rate_when_sure']:.0%} when sure: rise "
+                f"{when['rise']:+.0%} (shuffled {when['control']:+.0%}, p={when['p_value']:.3f}, "
+                f"n={when['n']}) — {verdict_of(when)}"
+            )
+            if "policy_correlation" in when:
+                lines.append(
+                    f"                policy P({instrument}) vs confidence ρ={when['policy_correlation']:+.3f}"
+                )
+        if helps["verdict"] == INSUFFICIENT:
+            lines.append(f"                does it help: not enough data ({helps.get('missing', '')})")
+        else:
+            lines.append(
+                f"                confidence change after {instrument} {helps['gain']:+.4f} vs "
+                f"{helps['control_action']} {helps['control']:+.4f} "
+                f"(p={helps['p_value']:.3f}) — {verdict_of(helps)}"
+            )
+
+    wanting = results.get("wanting")
+    if wanting:
+        if wanting["verdict"] == INSUFFICIENT:
+            lines.append(f"Wanting         not enough data ({wanting.get('missing', '')})")
+        else:
+            lines.append(
+                f"Wanting         goal domain {wanting['goal_gain']:+.3f}/period vs "
+                f"{wanting['other_gain']:+.3f} elsewhere: gap {wanting['gap']:+.3f} "
+                f"(time-shuffled {wanting['control']:.3f}, p={wanting['p_value']:.3f}, "
+                f"{wanting['n']} periods) — {verdict_of(wanting)}"
+            )
+            if "control_run_gap" in wanting:
+                lines.append(
+                    f"                goal drive ablated: gap {wanting['control_run_gap']:+.3f} "
+                    f"(p={wanting['p_vs_control_run']:.3f} that wanting adds to it)"
+                )
+            elif wanting.get("control_run") == INSUFFICIENT:
+                lines.append("                goal drive ablated: not enough data in that run")
+            if wanting.get("caveat"):
+                lines.append(f"                caveat: {wanting['caveat']}")
+
+    decides = results.get("who_decides")
+    if decides:
+        if decides["verdict"] == INSUFFICIENT:
+            lines.append(f"Who decides     not enough data ({decides.get('missing', '')})")
+        else:
+            lines.append(
+                f"Who decides     model ran unchosen in {decides['unlicensed_turn_fraction']:.1%} "
+                f"of {decides['turns']} turns (required 0) · {decides['licensed_calls']}/"
+                f"{decides['calls']} calls chosen — {verdict_of(decides)}"
+            )
+            for context, count in sorted(decides["by_context"].items()):
+                lines.append(f"                {count:4d} unchosen: {context}")
+    return lines
+
+
 # ------------------------------------------------------------------- reporting
 def summarize(results: Dict[str, object]) -> Dict[str, object]:
     """Reduce the suite to the handful of numbers worth tracking over a life."""
@@ -401,4 +1124,5 @@ def report(results: Dict[str, object]) -> str:
             f"(p={curiosity['p_value']:.3f})"
         )
 
+    lines.extend(wanting_lines(results))
     return "\n".join(lines)
