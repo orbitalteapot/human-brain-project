@@ -420,6 +420,7 @@ class Brain(nn.Module):
         features: Optional[Dict[str, Dict[str, torch.Tensor]]] = None,
         previous: Optional[Dict[str, torch.Tensor]] = None,
         world: Optional[Dict[str, torch.Tensor]] = None,                # embodiment
+        remembered: Optional[torch.Tensor] = None,                      # life memory
     ) -> Dict[str, torch.Tensor]:
         """One perceptual moment. ``language_gate`` scalar in [0,1] gates comprehension.
 
@@ -528,6 +529,14 @@ class Brain(nn.Module):
             # The slow timescale joins the workspace as a token, so where the being is
             # in a longer arc is available to perception and to what it says next.
             recalled = torch.cat([recalled, narrative.unsqueeze(1)], dim=1)
+        # >>> life memory: people it recognises and moments its lifelog recalled
+        # (``brain/memory/recollection.py``), ``[B, K, model_dim]`` hippocampal summaries,
+        # projected exactly as a recalled episode is. None: nothing changes.
+        if remembered is not None and remembered.shape[-1] == self.cfg.model_dim:
+            extra = self.hippocampus.retrieval_project(
+                remembered.to(device, recalled.dtype).expand(recalled.shape[0], -1, -1))
+            recalled = torch.cat([recalled, self.hippocampus.retrieval_norm(extra)], dim=1)
+        # <<< life memory
 
         # Interoception: the being's own state, perceived. The thalamic ``sensors``
         # channel was fed literal zeros in every code path that ever produced it, so

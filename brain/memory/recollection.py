@@ -1,0 +1,831 @@
+"""Life memory: what it lived, who it met, and finding any of it again.
+
+The glue between the being and its long memory. One ``LifeMemory`` per being lives
+beside its mind state (``<state dir>/memory/``: ``people/`` and ``lifelog/``) and is
+fed from three places, each a one-line hook in the code that owns the moment:
+
+* **conversation** — every turn heard and said (``Mind.turn``, ``session.respond``):
+  ``heard`` works out who is speaking (people memory: a name the world gives, the
+  voice when there is a microphone, the keyboard as the owner's own channel in
+  ``talk.py``), writes the words verbatim with who, when and where, keeps what they told
+  about themselves, and recalls what bears on it; ``said`` writes its own words;
+* **the world** — every observation (``observe``): where it is, who is here (each body
+  recognised or met), where each thing is when that changes, what it heard, what its
+  actions did, what it is watching or reading, how its body feels;
+* **perception** — around ``Brain.encode`` (``workspace`` / ``perceived``): recognised
+  people and recalled moments enter the workspace as memory tokens, and the moment's
+  hippocampal summary is attached to the rows that were waiting for it.
+
+**Recall is hybrid** (``recall``): by meaning (the lifelog's embedding), by exact words
+and names, and by time, place and person parsed from the question — "what did Alex say
+on Tuesday evening", "what did Teo say about the ball", "where did I leave the cup" — so
+a name or a rare word is never lost to a fuzzy match, and "on Tuesday" is a filter, not
+a hope. What comes back is the rows themselves: the quote is exact.
+
+Nothing here leaves the machine: files beside the checkpoint, numpy, the standard
+library. ``tests/test_life_memory.py`` checks that with sockets forbidden.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import re
+import time
+import uuid
+from collections import deque
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING, Callable, Deque, Dict, List, Optional, Sequence, Tuple, Union
+
+import numpy as np
+
+from .lifelog import LifeLog, content_words, words
+from .people import PeopleMemory, Recognition, ago, appearance
+
+if TYPE_CHECKING:
+    import torch
+
+#: What a landmark says about where it is (common knowledge any child picks up): the
+#: being is never told its room; it knows it is in the kitchen because it sees a sink.
+LANDMARKS = {
+    "bed": "bedroom", "bedside": "bedroom", "wardrobe": "bedroom",
+    "sofa": "living room", "hearth": "living room", "fire": "living room",
+    "fireplace": "living room", "tv": "living room", "television": "living room",
+    "counter": "kitchen", "sink": "kitchen", "stove": "kitchen", "fridge": "kitchen",
+    "table": "kitchen", "desk": "study", "shelf": "study", "bookshelf": "study",
+    "mirror": "hall", "front_door": "hall", "tree": "garden", "bench": "garden",
+    "fence": "garden", "gate": "garden",
+}
+PLACES = sorted(set(LANDMARKS.values()), key=len, reverse=True)
+#: Words that only shape a question; they are not what it is about.
+QUESTION_WORDS = frozenset("""
+remember recall say said tell told mention mentioned ask asked talk talked speak spoke
+did does do what when where who whom which why how ever earlier before last time
+know knew think thought please could would happen happened about anything something
+""".split())
+PARTS_OF_DAY = {"morning": (5, 12), "afternoon": (12, 17), "evening": (17, 22),
+                "night": (22, 29)}
+WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+UNITS = {"second": 1, "minute": 60, "hour": 3600, "day": 86400, "week": 7 * 86400,
+         "month": 30.44 * 86400, "year": 365.2425 * 86400}
+NUMBERS = {"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6,
+           "seven": 7, "eight": 8, "nine": 9, "ten": 10, "twelve": 12, "fifteen": 15,
+           "twenty": 20, "thirty": 30}
+SPEECH = r"(?:say|said|tell|told|mention|mentioned|ask|asked|talk|talked|speak|spoke)"
+GONE = re.compile(r"\b(?:while i was (?:gone|away|out)|since i (?:left|was (?:here|last here|away))|"
+                  r"since (?:my|our) last (?:visit|talk|conversation)|since last time|"
+                  r"since we (?:last )?(?:spoke|talked)|when i was(?:n't| not) (?:here|there))\b",
+                  re.IGNORECASE)
+WHERE = re.compile(r"\bwhere(?:'s| is| are| was| were| did (?:i|you|we|they|\w+) "
+                   r"(?:leave|put|see|last see|find|drop))\s+(?:the |my |a |your |our )?"
+                   r"([a-z]+(?: [a-z]+){0,2})", re.IGNORECASE)
+RELEVANT = 0.2                   # below this a row is not a memory of what was asked
+FEEL_EVERY = 300.0               # seconds between rows of how it feels, at most
+GONE_AFTER = 60.0                # seconds out of sight before someone has left
+REPEAT_EVENT = 60.0              # the same event again within this is not a new row
+
+
+@dataclass
+class Query:
+    """What a question asks for, parsed."""
+
+    text: str
+    terms: List[str]
+    t0: Optional[float] = None
+    t1: Optional[float] = None
+    who: Optional[str] = None             # a pid, or "me" for its own words
+    mentioned: Tuple[str, ...] = ()       # pids named in it (a soft preference)
+    place: str = ""
+    thing: str = ""
+    kinds: Tuple[str, ...] = ()
+    since_visit: bool = False
+
+
+def _day_start(moment: dt.datetime) -> dt.datetime:
+    return moment.replace(hour=0, minute=0, second=0, microsecond=0)
+
+
+def parse_time(text: str, now: float) -> Tuple[Optional[float], Optional[float]]:
+    """A time window from words like "yesterday evening", "on Tuesday", "3 hours ago",
+    "last week", "this morning", "at 3pm" — in local time, relative to ``now``."""
+    lowered = text.lower()
+    today = dt.datetime.fromtimestamp(now)
+    midnight = _day_start(today)
+    day: Optional[dt.datetime] = None
+    t0 = t1 = None
+
+    match = re.search(r"\b(\d+|" + "|".join(NUMBERS) + r")\s+(second|minute|hour|day|week|month|year)s?\s+ago\b",
+                      lowered)
+    if match:
+        count = int(match.group(1)) if match.group(1).isdigit() else NUMBERS[match.group(1)]
+        unit = UNITS[match.group(2)]
+        target = now - count * unit
+        if unit >= 86400:
+            day = _day_start(dt.datetime.fromtimestamp(target))
+            span = max(1, int(round(unit / 86400 * 0.5))) if unit > 86400 else 1
+            t0 = (day - dt.timedelta(days=span - 1 if span > 1 else 0)).timestamp()
+            t1 = (day + dt.timedelta(days=span)).timestamp()
+        else:
+            t0, t1 = target - 0.5 * unit * max(1, count) ** 0.5, target + 0.5 * unit * max(1, count) ** 0.5
+            t1 = min(t1, now)
+        return t0, t1
+    if re.search(r"\byesterday\b", lowered):
+        day = midnight - dt.timedelta(days=1)
+    elif re.search(r"\b(today|this morning|this afternoon|this evening|tonight)\b", lowered):
+        day = midnight
+    elif re.search(r"\blast night\b", lowered):
+        day = midnight - dt.timedelta(days=1)
+        return (day + dt.timedelta(hours=18)).timestamp(), (midnight + dt.timedelta(hours=5)).timestamp()
+    else:
+        for index, name in enumerate(WEEKDAYS):
+            if re.search(rf"\b{name}s?\b", lowered):
+                back = (today.weekday() - index) % 7
+                back = back or (7 if not re.search(rf"\b(this|today) {name}\b", lowered) else 0)
+                day = midnight - dt.timedelta(days=back)
+                break
+    if day is None:
+        if re.search(r"\blast week\b", lowered):
+            monday = midnight - dt.timedelta(days=today.weekday() + 7)
+            return monday.timestamp(), (monday + dt.timedelta(days=7)).timestamp()
+        if re.search(r"\bthis week\b", lowered):
+            monday = midnight - dt.timedelta(days=today.weekday())
+            return monday.timestamp(), now
+        if re.search(r"\blast month\b", lowered):
+            return now - 60 * 86400, now - 30 * 86400 + 86400
+        if re.search(r"\blast year\b", lowered):
+            return now - 2 * 365.2425 * 86400, now - 365.2425 * 86400 + 86400
+    hour = re.search(r"\bat (\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b", lowered)
+    part = next((p for p in PARTS_OF_DAY if re.search(rf"\b{p}\b", lowered)), None)
+    if day is None and (hour or part):
+        day = midnight
+    if day is None:
+        return None, None
+    if hour:
+        h = int(hour.group(1)) % 24
+        if hour.group(3) == "pm" and h < 12:
+            h += 12
+        centre = day + dt.timedelta(hours=h, minutes=int(hour.group(2) or 0))
+        return (centre - dt.timedelta(minutes=45)).timestamp(), (centre + dt.timedelta(minutes=45)).timestamp()
+    if part:
+        a, b = PARTS_OF_DAY[part]
+        return (day + dt.timedelta(hours=a)).timestamp(), (day + dt.timedelta(hours=b)).timestamp()
+    return day.timestamp(), (day + dt.timedelta(days=1)).timestamp()
+
+
+def when_text(t: float, now: Optional[float] = None) -> str:
+    moment = dt.datetime.fromtimestamp(t)
+    label = moment.strftime("%a %d %b %Y %H:%M")
+    return f"{label} ({ago((now or time.time()) - t)})" if now is not None else label
+
+
+class EpisodeVectors:
+    """Model-space vectors (the hippocampal summary of the moment) for the rows that
+    have one — turns of conversation — so a recalled moment can enter the workspace
+    the way a recalled episode does. Appended on disk, one file per vector width."""
+
+    def __init__(self, root: Path, dim: int):
+        self.root = Path(root) / f"d{dim}"
+        self.root.mkdir(parents=True, exist_ok=True)
+        self.dim = dim
+        self._vectors = self.root / "vectors.f16"
+        self._rows = self.root / "rows.i64"
+        for path in (self._vectors, self._rows):
+            path.touch(exist_ok=True)
+        count = min(self._rows.stat().st_size // 8, self._vectors.stat().st_size // (2 * dim))
+        rows = np.fromfile(self._rows, dtype=np.int64, count=count)
+        self.slot = {int(r): i for i, r in enumerate(rows)}
+        self.count = count
+        self._cache: Dict[int, np.ndarray] = {}
+
+    def add(self, row: int, vector: np.ndarray) -> None:
+        vector = np.asarray(vector, dtype=np.float16).reshape(-1)
+        if vector.size != self.dim or row in self.slot:
+            return
+        with open(self._vectors, "ab") as handle:
+            handle.write(vector.tobytes())
+        with open(self._rows, "ab") as handle:
+            handle.write(np.int64(row).tobytes())
+        self.slot[row] = self.count
+        self.count += 1
+        self._cache[row] = vector.astype(np.float32)
+
+    def get(self, row: int) -> Optional[np.ndarray]:
+        if row in self._cache:
+            return self._cache[row]
+        slot = self.slot.get(row)
+        if slot is None:
+            return None
+        with open(self._vectors, "rb") as handle:
+            handle.seek(2 * self.dim * slot)
+            vector = np.frombuffer(handle.read(2 * self.dim), dtype=np.float16).astype(np.float32)
+        if len(self._cache) < 4096:
+            self._cache[row] = vector
+        return vector
+
+
+class LifeMemory:
+    """Its long memory: people and the lifelog, fed by hooks. See the module docstring."""
+
+    def __init__(self, root: Union[str, Path], clock: Optional[Callable[[], float]] = None,
+                 dim: int = 128, block: int = 65_536, lists: int = 1024, writable: bool = True):
+        self.root = Path(root)
+        self.root.mkdir(parents=True, exist_ok=True)
+        self.clock = clock or time.time
+        self.people = PeopleMemory.load(self.root / "people")
+        self.log = LifeLog(self.root / "lifelog", dim=dim, block=block, lists=lists,
+                           writable=writable)
+        self.run = f"run{uuid.uuid4().hex[:12]}"       # a body's world id means something in this run only
+        self.place = ""
+        self.present: Dict[str, float] = {}
+        self.speaker: Optional[Recognition] = None
+        self.recalled: List[Dict[str, object]] = []
+        self.query: Optional[Query] = None
+        self.keyboard_is_owner = True            # talk.py: the person typing is its owner
+        self.diary_prefix: Optional[Path] = None   # <checkpoint>: where its diary is kept
+        self.paused = False
+        self._pending: List[int] = []
+        self._heard_recently: Deque[Tuple[float, str, Recognition]] = deque(maxlen=64)
+        self.last_heard_row: Optional[int] = None
+        self._moments_since_recall = 0
+        self._said_recently: Deque[Tuple[float, str]] = deque(maxlen=32)
+        self._things: Dict[str, Tuple[str, str]] = {}
+        self._media: Dict[str, str] = {}
+        self._events: Dict[str, float] = {}
+        self._felt: Tuple[float, str] = (float("-inf"), "")
+        self._calibrated: Dict[Tuple[str, str], float] = {}
+        self._episodes: Optional[EpisodeVectors] = None
+        self.last_row: Optional[int] = None
+
+    # ------------------------------------------------------------- the clock
+    def now(self) -> float:
+        return float(self.clock())
+
+    @property
+    def writable(self) -> bool:
+        return self.log.writable and not self.paused
+
+    def write(self, row: Dict[str, object]) -> Optional[int]:
+        if not self.writable:
+            return None
+        row = {k: v for k, v in row.items() if v not in (None, "", [], {})}
+        row.setdefault("t", self.now())
+        if self.place and "place" not in row and not row.get("gone"):
+            row["place"] = self.place                 # where it was (not where they went)
+        self.last_row = self.log.append(row)
+        return self.last_row
+
+    # ------------------------------------------------------------- conversation
+    def heard(self, speaker: str, text: str, waveform: Optional[np.ndarray] = None,
+              rate: int = 16_000, channel: str = "") -> Optional[Recognition]:
+        """Someone said ``text`` to it. Who (recognised or met), and the words, kept."""
+        text = str(text or "").strip()
+        if not text or self.paused:
+            return None
+        now = self.now()
+        for t, said, recognition in reversed(self._heard_recently):
+            if said == text and now - t < 30.0:            # the world already kept it
+                self.speaker = recognition
+                pid = recognition.person.pid if recognition.person is not None else ""
+                self._recall_for(text, pid, exclude=(self.last_heard_row,))
+                return recognition
+        name = "" if speaker in ("", "someone", "you", "being") else speaker
+        cues: Dict[str, np.ndarray] = {}
+        if waveform is not None and len(waveform) > rate // 2:
+            from .voice import signature
+
+            cues["voice"] = signature(np.asarray(waveform, np.float32), rate)
+        owner = self.people.owner
+        if speaker in ("you", "") and not cues and self.keyboard_is_owner and owner is not None:
+            name, channel = owner.name, channel or "keyboard"
+        recognition = self.people.perceive(cues, name=name, when=now, place=self.place)
+        return self._heard_from(recognition, text, now, channel=channel or ("voice" if cues else ""))
+
+    def _heard_from(self, recognition: Recognition, text: str, now: float, channel: str = "",
+                    extra: Optional[Dict[str, object]] = None) -> Recognition:
+        person = recognition.person
+        pid = person.pid if person is not None else ""
+        if pid:
+            self.present[pid] = now
+        row = self.write({"t": now, "k": "heard", "who": pid,
+                          "name": person.label if person is not None else "someone",
+                          "text": text, "ch": channel,
+                          "with": sorted(p for p in self.present if p != pid), **(extra or {})})
+        if row is not None:
+            self._pending.append(row)
+            self.last_heard_row = row
+        if person is not None:
+            self.people.heard(person.pid, text, when=now, row=row)
+            person = self.people.people.get(person.pid) or recognition.person
+            recognition.person = person
+        self.speaker = recognition
+        self._heard_recently.append((now, text, recognition))
+        self._recall_for(text, pid, exclude=(row,) if row is not None else ())
+        return recognition
+
+    def said(self, text: str) -> Optional[int]:
+        """Its own words, kept exactly."""
+        text = str(text or "").strip()
+        if not text or self.paused:
+            return None
+        now = self.now()
+        if any(said == text and now - t < 30.0 for t, said in self._said_recently):
+            return None
+        self._said_recently.append((now, text))
+        to = self.speaker.person.pid if self.speaker and self.speaker.person else ""
+        row = self.write({"t": now, "k": "said", "who": "me", "name": "me", "to": to,
+                          "text": text})
+        if row is not None:
+            self._pending.append(row)
+        return row
+
+    def told(self, question: str, answer: str, source: str) -> Optional[int]:
+        """What an instrument told it when it asked (marked with where it came from)."""
+        if not answer.strip() or self.paused:
+            return None
+        return self.write({"k": "told", "source": source, "name": source,
+                           "q": question.strip()[:400], "text": answer.strip()})
+
+    # ------------------------------------------------------------- the world
+    def observe(self, obs) -> None:
+        """One world observation (``world.api.Observation``): kept compactly, as
+        changes — who arrived or left, where each thing went, what it heard and did."""
+        if self.paused:
+            return
+        now = self.now()
+        seen = list(getattr(obs, "seen", []) or [])
+        near = [s for s in seen if not s.reflection and s.kind != "person"
+                and (LANDMARKS.get(s.id) or LANDMARKS.get(s.kind)) and s.distance < 7.0]
+        if near:
+            nearest = min(near, key=lambda s: s.distance)
+            place = LANDMARKS.get(nearest.id) or LANDMARKS.get(nearest.kind) or ""
+            if place and place != self.place:
+                self.place = place
+                self.write({"t": now, "k": "place", "text": f"I was in the {place}"})
+
+        bodies: Dict[str, Recognition] = {}
+        for item in seen:
+            if item.kind != "person" or item.reflection:
+                continue
+            track = f"{self.run}:{item.id}"
+            known = self.people.by_track(track)
+            if known is not None and now - self._calibrated.get((known.pid, "seen"), -1e9) < 5.0 \
+                    and (not item.name or known.called(item.name)):
+                recognition = Recognition(known, 6.0)          # following them with its eyes
+                self.people._seen(known, now, self.place)
+            else:
+                recognition = self.people.perceive({"world": appearance(item)}, name=item.name,
+                                                   track=track, when=now, place=self.place)
+                if recognition.person is not None:
+                    self._calibrated[(recognition.person.pid, "seen")] = now
+            if recognition.person is None:
+                continue
+            bodies[item.id] = recognition
+            pid = recognition.person.pid
+            if pid not in self.present:
+                self.write({"t": now, "k": "scene", "who": pid, "name": recognition.person.label,
+                            "text": f"{recognition.person.label} was here"
+                                    + (" (someone new)" if recognition.new else "")})
+            self.present[pid] = now
+        for pid, last in list(self.present.items()):
+            if now - last > GONE_AFTER:
+                person = self.people.people.get(pid)
+                del self.present[pid]
+                if person is not None:
+                    self.write({"t": now, "k": "scene", "who": pid, "name": person.label,
+                                "text": f"{person.label} left", "gone": True})
+
+        for item in seen:
+            state = item.state or {}
+            where = ""
+            if state.get("held_by"):
+                holder = str(state["held_by"])
+                recognised = bodies.get(holder)
+                holder = recognised.person.label if recognised and recognised.person else (
+                    "me" if holder == getattr(obs, "agent", "") else holder)
+                where = f"held by {holder}"
+            elif state.get("in"):
+                where = f"in the {state['in']}"
+            elif state.get("on"):
+                where = f"on the {state['on']}"
+            if not where or item.reflection:
+                continue
+            key = item.id
+            if self._things.get(key) != (where, self.place):
+                self._things[key] = (where, self.place)
+                self.write({"t": now, "k": "scene", "thing": item.kind, "tid": item.id,
+                            "where": where, "text": f"the {item.kind} was {where}"})
+
+        for heard in getattr(obs, "heard", []) or []:
+            if not heard.text:
+                continue
+            if heard.own:
+                self.said(heard.text)
+                continue
+            if heard.speaker == "film":
+                continue                                   # the screen's words: media rows
+            speaking = [(abs(s.bearing - heard.bearing), sid) for sid, s in
+                        ((s.id, s) for s in seen if s.kind == "person" and not s.reflection
+                         and (s.state or {}).get("speaking"))]
+            body = bodies.get(min(speaking)[1]) if speaking else None
+            if body is not None and body.person is not None and (
+                    not heard.speaker or body.person.called(heard.speaker) or not body.person.name):
+                recognition = self.people.perceive({}, name=heard.speaker, track=f"{self.run}:{min(speaking)[1]}",
+                                                   when=now, place=self.place)
+            elif heard.speaker:
+                recognition = self.people.perceive({}, name=heard.speaker, when=now, place=self.place)
+            else:
+                recognition = Recognition(None)
+            self._heard_from(recognition, heard.text, now, channel="world")
+
+        for event in getattr(obs, "events", []) or []:
+            event = str(event)
+            if now - self._events.get(event, float("-inf")) >= REPEAT_EVENT:
+                self.write({"t": now, "k": "event", "text": event})
+            self._events[event] = now                  # bumping a wall for a minute is one row
+            if len(self._events) > 512:
+                self._events = dict(list(self._events.items())[-256:])
+
+        for media in getattr(obs, "media", []) or []:
+            key = f"{media.source}:{media.item or media.title}"
+            line = media.text or ""
+            if self._media.get(key) != line:
+                first = key not in self._media
+                self._media[key] = line
+                verb = {"screen": "watching", "book": "reading", "music": "listening to"}.get(media.source, "with")
+                self.write({"t": now, "k": "media", "title": media.title, "source": media.source,
+                            "text": (f"I was {verb} {media.title}" if first or not line else line)})
+
+        body = getattr(obs, "body", None)
+        if body is not None:
+            felt = []
+            for value, low, word in ((body.energy, 0.35, "hungry"), (body.rest, 0.3, "tired"),
+                                     (body.health, 0.7, "unwell")):
+                if value < low:
+                    felt.append(word)
+            if body.warmth < 0.3:
+                felt.append("cold")
+            elif body.warmth > 0.75:
+                felt.append("hot")
+            if body.pain > 0.3:
+                felt.append("in pain")
+            self._feel(", ".join(felt) or "comfortable", now)
+
+    def _feel(self, words_: str, now: float) -> None:
+        last_t, last = self._felt
+        if words_ != last or now - last_t > FEEL_EVERY:
+            if words_ != last or now - last_t > 6 * FEEL_EVERY:
+                self.write({"t": now, "k": "feel", "text": f"I felt {words_}"})
+            self._felt = (now, words_)
+
+    # ------------------------------------------------------------- perception
+    def workspace(self, session) -> Optional["torch.Tensor"]:
+        """Memory tokens for this moment, ``[1, K, model_dim]``, or None: the person it
+        is with (their vector, faded by how unfamiliar they are) and up to two recalled
+        moments (their hippocampal summaries). The brain projects them as it projects a
+        recalled episode (``Hippocampus.retrieval_project``)."""
+        import torch
+
+        dim = int(session.cfg.model_dim)
+        tokens: List[np.ndarray] = []
+        speaker = self.speaker.person if self.speaker is not None else None
+        if speaker is not None:
+            vector = self.people.vectors.get(speaker.pid)
+            if vector is not None and vector.size == dim:
+                tokens.append(vector * max(speaker.familiarity(), 0.05))
+        episodes = self._episode_store(dim)
+        recent = self._moments_since_recall < 3          # a reminder fades after a few moments
+        for hit in (self.recalled[:2] if recent else []):
+            vector = episodes.get(int(hit["id"])) if episodes is not None else None
+            if vector is not None:
+                tokens.append(vector)
+        if not tokens:
+            return None
+        stacked = torch.from_numpy(np.stack(tokens).astype(np.float32)).unsqueeze(0)
+        return stacked.to(session.device, session.cfg.torch_dtype)
+
+    def perceived(self, session, outputs) -> None:
+        """After a moment is perceived: its summary goes to the rows that waited for
+        it and to the speaker's token; how it feels is kept now and then."""
+        if self.paused:
+            return
+        self._moments_since_recall += 1
+        if self._pending and outputs is not None and "memory" in outputs:
+            import torch
+
+            with torch.no_grad():
+                summary = session.model.hippocampus.summarize(outputs["memory"][0])
+            vector = summary.detach().float().cpu().numpy().reshape(-1)
+            episodes = self._episode_store(vector.size)
+            for row in self._pending:
+                episodes.add(row, vector)
+            speaker = self.speaker.person if self.speaker is not None else None
+            if speaker is not None:
+                self.people.remember_vector(speaker.pid, vector)
+            self._pending.clear()
+        observation = getattr(session, "self_observation", None)
+        state = observation.get("state") if isinstance(observation, dict) else None
+        if state is not None and getattr(session, "world_body", None) is None:
+            valence = float(getattr(state, "valence", 0.0))
+            mood = "good" if valence > 0.25 else ("bad" if valence < -0.25 else "calm")
+            extra = [w for w, on in (("tired", getattr(state, "sleep_pressure", 0) > 0.7),
+                                     ("curious", getattr(state, "learning_progress", 0) > 0.01))
+                     if on]
+            self._feel(", ".join([mood] + extra), self.now())
+
+    def _episode_store(self, dim: int) -> Optional[EpisodeVectors]:
+        if self._episodes is None or self._episodes.dim != dim:
+            self._episodes = EpisodeVectors(self.root / "episodes", dim)
+        return self._episodes
+
+    # ------------------------------------------------------------- recall
+    def parse(self, text: str, asker: str = "") -> Query:
+        now = self.now()
+        lowered = text.lower()
+        t0, t1 = parse_time(text, now)
+        query = Query(text=text, terms=[], t0=t0, t1=t1)
+        mentioned = []
+        for person in self.people:
+            for name in [person.name] + list(person.aliases):
+                if name and re.search(rf"\b{re.escape(name.lower())}\b", lowered):
+                    mentioned.append(person.pid)
+                    if re.search(rf"\b{re.escape(name.lower())}(?:'s)? {SPEECH}\b", lowered) or \
+                            re.search(rf"\b(?:did|does|has) {re.escape(name.lower())} {SPEECH}\b", lowered):
+                        query.who = person.pid
+                    break
+        query.mentioned = tuple(dict.fromkeys(mentioned))
+        if query.who is None:
+            if re.search(rf"\b(?:did|have|had) i {SPEECH}\b|\bi {SPEECH}\b|\bwhat i {SPEECH}\b",
+                         lowered) and asker:
+                query.who = asker
+            elif re.search(rf"\b(?:did|have|had) you {SPEECH}\b|\byou {SPEECH}\b", lowered):
+                query.who = "me"
+        if query.who is not None:                 # what someone *said*: their words only
+            query.kinds = ("said",) if query.who == "me" else ("heard",)
+        elif re.search(rf"^\s*who (?:{SPEECH})\b", lowered):
+            query.kinds = ("heard",)
+        # "in the kitchen?" is a place; "in the garden shed" is a thing in a place's name.
+        ends = r"(?:\s*[?.!,]|\s*$|\s+(?:on|at|this|that|yesterday|today|last|when|before|after|earlier)\b)"
+        place = next((p for p in PLACES if re.search(rf"\bin the {p}{ends}", lowered)), "")
+        query.place = place
+        where = WHERE.search(text)
+        if where:
+            said = [w for w in where.group(1).lower().split() if w not in QUESTION_WORDS
+                    and w not in ("yesterday", "today", "now", "last", "this", "on", "in", "at")]
+            known = [w for w in said for form in (w, w.rstrip("s"))
+                     if len(self.log.postings(f"thing:{form}"))]
+            query.thing = (known[0] if known else (said[-1] if said else "")).rstrip("s") \
+                if not (known and known[0] in ("glass", "news", "bus")) else known[0]
+        query.since_visit = bool(GONE.search(text))
+        skip = set(QUESTION_WORDS) | set(WEEKDAYS) | set(PARTS_OF_DAY) | {
+            "yesterday", "today", "tonight", "ago", "week", "month", "year", "minutes", "hours",
+            "days", "weeks", "months", "years", "minute", "hour", "day", "leave", "left", "put"}
+        names = {w for pid in query.mentioned for w in words(self.people.people[pid].name)}
+        if query.who and query.who != "me":
+            names |= set(words(self.people.people[query.who].name))
+        query.terms = [w for w in content_words(text) if w not in skip and w not in names
+                       and not (place and w in place.split())]
+        return query
+
+    def recall(self, text: str, k: int = 5, asker: str = "", exclude: Sequence[int] = (),
+               query: Optional[Query] = None, within: Optional[np.ndarray] = None,
+               mode: str = "hybrid") -> List[Dict[str, object]]:
+        """Rows that answer ``text``, best first, verbatim, each with who/when/where.
+
+        ``within``: only these row ids (the battery's context-window control);
+        ``mode="meaning"``: meaning alone, no words, names or times (its ablation)."""
+        query = query or self.parse(text, asker)
+        if mode == "meaning":
+            query = Query(text=text, terms=content_words(text))
+        log = self.log
+        if not len(log):
+            return []
+        now = self.now()
+        lo, hi = log.time_range(query.t0, query.t1)
+        if hi <= lo:
+            return []
+        if query.thing and not query.terms[1:] and within is None:
+            found = self.where_is(query.thing)
+            if found:
+                return found[:k]
+        candidates = None if within is None else np.asarray(within, dtype=np.int64)
+        filters = []
+        if query.who:
+            filters.append(f"who:{query.who.lower()}")
+        if query.place:
+            filters.append(f"place:{query.place}")
+        if len(query.kinds) == 1:
+            filters.append(f"k:{query.kinds[0]}")
+        for term in filters:
+            ids = log.postings(term)
+            ids = ids[(ids >= lo) & (ids < hi)]
+            narrowed = ids if candidates is None else np.intersect1d(candidates, ids)
+            if not len(narrowed) and term.startswith("place:"):
+                continue                          # a place that has nothing: not a filter
+            candidates = narrowed
+        if candidates is not None and not len(candidates):
+            return []
+        excluded = set(int(e) for e in exclude if e is not None)
+        first_person = bool(asker) and mode != "meaning" and bool(
+            re.search(r"\b(?:my|mine|me|i)\b", text.lower()))
+
+        scores: Dict[int, float] = {}
+        if query.terms:
+            vector = log.embedder(" ".join(query.terms))
+            for row, score in log.nearest(vector, 40, lo, hi, candidates=candidates):
+                scores[row] = scores.get(row, 0.0) + 0.6 * max(score, 0.0)
+            keyword = [] if mode == "meaning" else log.keyword(
+                query.terms + [f"thing:{query.thing}"] if query.thing else query.terms,
+                40, lo, hi, candidates=candidates)
+            if keyword:
+                top = max(s for _, s in keyword)
+                for row, score in keyword:
+                    scores[row] = scores.get(row, 0.0) + 0.4 * score / max(top, 1e-9) + 0.25
+        else:
+            pool = candidates if candidates is not None else np.arange(max(lo, hi - 400), hi)
+            for row in np.asarray(pool)[-400:].tolist():
+                scores[row] = 0.5
+        ranked = []
+        for row, score in scores.items():
+            if row in excluded or (query.terms and score < RELEVANT):
+                continue
+            ranked.append((row, score))
+        ranked.sort(key=lambda item: (-item[1], -item[0]))
+        hits = []
+        for row_id, score in ranked[: max(4 * k, 20)]:
+            row = log.row(row_id)
+            kind = row.get("k", "")
+            if kind == "said" and query.who != "me":
+                score *= 0.3                         # its own words, unless asked for them
+            if kind == "heard" and str(row.get("text", "")).rstrip().endswith("?") and query.terms:
+                score *= 0.5                         # a question is rarely the answer
+            if kind in ("place", "feel") and query.terms:
+                score *= 0.3
+            if query.mentioned and row.get("who") in query.mentioned:
+                score += 0.1
+            if first_person and row.get("who") == asker:
+                score += 0.15                        # "my ..." from them is about them
+            score += 0.02 * float(np.exp(-(now - float(row["t"])) / (30 * 86400.0)))
+            row["score"] = round(float(score), 4)
+            row["when"] = when_text(float(row["t"]))
+            hits.append(row)
+        hits.sort(key=lambda r: (-r["score"], -r["id"]))
+        return hits[:k]
+
+    def where_is(self, thing: str) -> List[Dict[str, object]]:
+        """Where it last saw ``thing`` (its own observation), then what was said of it."""
+        thing = thing.lower()
+        rows = []
+        for term in (f"thing:{thing}", f"thing:{thing}s"):
+            ids = self.log.postings(term)
+            if len(ids):
+                row = self.log.row(int(ids[-1]))
+                row["score"] = 1.0
+                row["when"] = when_text(float(row["t"]))
+                rows.append(row)
+        spoken = self.log.postings(thing)
+        for row_id in spoken[-3:][::-1].tolist():
+            row = self.log.row(row_id)
+            if row.get("k") in ("heard", "told"):
+                row["score"] = 0.6
+                row["when"] = when_text(float(row["t"]))
+                rows.append(row)
+        return rows
+
+    def _recall_for(self, text: str, pid: str, exclude: Sequence[int] = ()) -> None:
+        try:
+            self.query = self.parse(text, pid)
+            self.recalled = self.recall(text, k=3, asker=pid, exclude=exclude, query=self.query)
+            self._moments_since_recall = 0
+        except Exception as error:  # noqa: BLE001 — a failed recall must not cost the turn
+            self.query, self.recalled = None, []
+            print(f"[memory] recall failed: {type(error).__name__}: {error}")
+
+    # ------------------------------------------------------------- telling
+    def describe_row(self, row: Dict[str, object]) -> str:
+        when = when_text(float(row["t"]))
+        where = f", {row['place']}" if row.get("place") else ""
+        kind = row.get("k")
+        text = str(row.get("text", ""))
+        if kind == "heard":
+            return f"[{when}{where}] {row.get('name', 'someone')} said: \"{text}\""
+        if kind == "said":
+            return f"[{when}{where}] I said: \"{text}\""
+        if kind == "told":
+            return f"[{when}] {row.get('source', 'a model')} told me, when I asked: \"{text}\""
+        return f"[{when}{where}] {text}"
+
+    def last_conversation(self, pid: str, before: Optional[float] = None) -> List[Dict[str, object]]:
+        """Their words from the meeting before this one (or the latest), verbatim."""
+        person = self.people.people.get(pid)
+        if person is None:
+            return []
+        start, end = person.previous_meeting
+        if not end:
+            return []
+        lo, hi = self.log.time_range(start - 1.0, end + 1.0)
+        ids = self.log.postings(f"who:{pid.lower()}")
+        ids = ids[(ids >= lo) & (ids < hi)]
+        rows = [r for r in self.log.rows(ids[-6:].tolist()) if r.get("k") == "heard"]
+        return rows[-2:]
+
+    def context_lines(self) -> List[str]:
+        """What the Mind may tell its voice about who this is and what it remembers."""
+        lines: List[str] = []
+        now = self.now()
+        recognition = self.speaker
+        if recognition is not None and recognition.person is not None:
+            person = recognition.person
+            if recognition.new:
+                lines.append(f"Who it is talking to: someone it has just met for the first time"
+                             f"{' (' + person.name + ')' if person.name else ''}.")
+            else:
+                line = f"Who it is talking to (its memory of people): this is {self.people.describe(person, now)}"
+                earlier = self.last_conversation(person.pid)
+                if earlier:
+                    line += "; last time they said: " + " / ".join(
+                        f"\"{r['text'][:160]}\"" for r in earlier)
+                facts = [f["text"] for f in person.facts[-2:]]
+                if facts:
+                    line += "; they told it: " + " / ".join(f"\"{f[:120]}\"" for f in facts)
+                lines.append(line + ".")
+        if self.query is not None and self.query.since_visit and recognition and recognition.person:
+            from .diary import since_last_visit
+
+            visit = since_last_visit(self, recognition.person.pid, self.diary_prefix)
+            lines.append("What happened since their last visit (from its lifelog): " + visit["summary"])
+        if self.recalled:
+            lines.append("What it remembers that bears on this (exact words from its memory, "
+                         "with who, when and where):")
+            lines.extend("  " + self.describe_row(row) for row in self.recalled[:3])
+        return lines
+
+    # ------------------------------------------------------------- upkeep
+    def stats(self) -> Dict[str, object]:
+        return {"lifelog": self.log.stats(), "people": self.people.summary(),
+                "episode_vectors": self._episodes.count if self._episodes is not None else None,
+                "place": self.place, "present": [self.people.people[p].label
+                                                 for p in self.present if p in self.people.people]}
+
+    def save(self) -> None:
+        self.people.save(self.root / "people")
+        self.log.flush(sync=True)
+
+    def close(self) -> None:
+        if self.log.writable:
+            self.save()
+        self.log.close()
+        _OPEN.pop(str(self.root.resolve()), None)
+
+
+#: One LifeMemory per directory per process: a second session on the same state shares
+#: it, rather than finding its own lifelog locked.
+_OPEN: Dict[str, LifeMemory] = {}
+
+
+def beside(state_path: Union[str, Path], **options) -> LifeMemory:
+    """The life memory that belongs with a mind state: ``<state dir>/memory``."""
+    root = (Path(state_path).parent / "memory").resolve()
+    memory = _OPEN.get(str(root))
+    if memory is None or memory.log._reader is None:
+        memory = LifeMemory(root, **options)
+        _OPEN[str(root)] = memory
+    return memory
+
+
+# ------------------------------------------------------------------ hooks
+def _of(session) -> Optional[LifeMemory]:
+    life = getattr(session, "life", None)
+    if life is None:
+        return None
+    # A battery that silenced episodic writes is a test, not life: not kept either.
+    write = getattr(getattr(session, "episodic", None), "write", None)
+    if write is not None and getattr(write, "__name__", "") == "<lambda>":
+        return None
+    return life
+
+
+def on_heard(session, speaker: str, text: str) -> None:
+    """Hook: a turn heard (``Mind.turn``, ``InteractionSession.respond``)."""
+    life = _of(session)
+    if life is None:
+        return
+    waveform = None
+    audio = getattr(session, "audio", None)
+    if audio and getattr(session, "hears", False):
+        waveform = np.concatenate(list(audio))
+    life.heard(speaker, text, waveform=waveform,
+               rate=int(getattr(session.cfg, "sample_rate", 16_000)))
+
+
+def on_said(session, text: str) -> None:
+    """Hook: its own words."""
+    life = _of(session)
+    if life is not None:
+        life.said(text)
+
+
+def on_told(session, question: str, answer: str, source: str) -> None:
+    """Hook: what an instrument told it."""
+    life = _of(session)
+    if life is not None:
+        life.told(question, answer, source)

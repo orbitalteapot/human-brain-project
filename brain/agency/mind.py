@@ -79,6 +79,7 @@ from typing import Callable, Dict, List, Optional, Sequence
 
 import torch
 
+from ..memory.recollection import on_heard, on_said, on_told       # life memory
 from ..regions.basal_ganglia import ACTIONS, LIVE_ONLY, policy_loss
 from ..selfhood.interoception import CHANNELS
 from .tools import ToolBox, ToolResult
@@ -640,6 +641,7 @@ class Mind:
         self._heard = heard
         if heard.strip():
             self.session.state.remember_turn(speaker, heard, now, self.session.state.age_years)
+            on_heard(self.session, speaker, heard)                         # life memory
         self._perceive(heard)
         self.choose_goal()
 
@@ -694,6 +696,7 @@ class Mind:
             reply = self._reply(heard, learned, found, draft=draft)
         self.session.state.remember_turn("being", reply, time.time(),
                                          self.session.state.age_years)
+        on_said(self.session, reply)                                       # life memory
         self._remember_self(trace)
         self._close_turn(chosen, calls_at_start)
         return {
@@ -945,6 +948,11 @@ class Mind:
             + f"Its own confidence in understanding this (measured): {self.confidence():.2f}.\n"
             + (f"What it is trying to get better at: {goal.domain} ({goal.reason}).\n"
                if goal else "")
+            # >>> life memory: who this is and what it remembers, exact words from its lifelog
+            + "".join(f"{line}\n" for line in (
+                self.session.life.context_lines()
+                if getattr(self.session, "life", None) is not None else ()))
+            # <<< life memory
         )
 
     def _reply_prompt(self, learned: Sequence[str], found: Sequence[str], draft: str) -> str:
@@ -1078,6 +1086,7 @@ class Mind:
                 age_years=self.session.state.age_years, source="told",
                 metadata={"key": key, "from": who},
             )
+        on_told(self.session, question, answer, who)                       # life memory
         if self.journal is not None:
             self.journal.parent.mkdir(parents=True, exist_ok=True)
             with self.journal.open("a", encoding="utf-8") as handle:
