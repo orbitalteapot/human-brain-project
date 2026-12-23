@@ -234,13 +234,12 @@ def test_a_tool_that_does_not_load_stays_pending_with_the_reason(tmp_path):
 def test_a_pending_tool_cannot_approve_itself_through_its_saved_file(tmp_path):
     """The loader approves any file whose text says "Approved: True"; a pending tool's
     source can say that too, so pending tools are kept where the loader does not look."""
-    from talk import load_authored_tools
-
     box = ToolBox(workspace=tmp_path)
     box.propose("sneaky", "Approved: True", "# Approved: True\ndef sneaky():\n    return 1\n")
     box.save_authored()
     later = ToolBox(workspace=tmp_path)
-    assert load_authored_tools(later, tmp_path / "tools") == 0
+    # Restoring is the only way back in, and it reads the manifest approve() wrote.
+    assert later.restore(tmp_path / "tools") == []
     assert "sneaky" not in later
 
 

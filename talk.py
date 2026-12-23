@@ -23,7 +23,9 @@ What that means in practice, so the behaviour is not a surprise:
   whether that code runs on this machine.
 
   What it learns by asking goes to episodic memory, marked as told rather than seen,
-  and to a journal in the text corpus that the next training run reads.
+  and to a journal in the text corpus that the next training run reads. /sleep (or
+  `python sleep.py` between conversations) trains it into the weights now, with
+  replay of the ordinary corpus, and undoes the sleep if that made it forget.
 
 Commands, typed at the prompt:
   /how              its measured state and history, not a generated account
@@ -35,6 +37,8 @@ Commands, typed at the prompt:
   /approve NAME     let a tool it wrote run
   /reject NAME      discard it
   /trace on|off     show or hide each turn's deliberation
+  /sleep [minutes]  consolidate what it was told into its weights (default 20), then
+                    carry on; kept and saved only if it did not forget
   /quit
 """
 
@@ -48,6 +52,7 @@ import torch
 
 from brain import Brain
 from brain.agency.build import build_mind, save_mind
+from brain.agency.sleep import DEFAULT_MINUTES, describe, sleep_live
 from brain.checkpoint import load_compatible
 from brain.cli import load_config, resolve_device
 from brain.interface import InteractionSession
@@ -63,6 +68,8 @@ def main() -> None:
     parser.add_argument("--state", type=Path, default=Path("checkpoints/mind.state"))
     parser.add_argument("--workspace", type=Path, default=Path("workspace"))
     parser.add_argument("--journal", type=Path, default=Path("corpora/text/learned/journal.txt"))
+    parser.add_argument("--corpora", type=Path, default=Path("corpora"),
+                        help="the ordinary text /sleep replays beside the journal")
     parser.add_argument("--voice", default="", help="open:<model> that words its replies")
     parser.add_argument("--consult", action="append", default=[],
                         help="open:<model> it may ask; repeatable")
@@ -82,11 +89,14 @@ def main() -> None:
     device = resolve_device(choice)
 
     brain = Brain(cfg).to(device=device, dtype=cfg.torch_dtype)
+    loaded_steps = None                # what /sleep checks the checkpoint against
     if args.checkpoint.exists():
         payload = torch.load(args.checkpoint, map_location=device, weights_only=False)
         loaded, _, _ = load_compatible(brain, payload.get("model", payload))
+        loaded_steps = payload.get("steps")
         print(f"Self loaded from {args.checkpoint}: {loaded} tensors, "
               f"step {payload.get('steps', '?')}.")
+        del payload
     else:
         print("No checkpoint — this self has lived nothing yet, and its choices are random.")
     brain.eval()
@@ -151,6 +161,19 @@ def main() -> None:
                     print(f"Discarded {argument}.")
                 elif command == "trace":
                     show_trace = argument != "off"
+                elif command == "sleep":
+                    try:
+                        report = sleep_live(
+                            brain, cfg, device, args.checkpoint, args.corpora, args.journal,
+                            episodic=episodic, self_model=self_model,
+                            loaded_steps=loaded_steps, log=print,
+                            minutes=float(argument) if argument else DEFAULT_MINUTES,
+                        )
+                    except ValueError as error:
+                        print(f"Not sleeping: {error}")
+                        continue
+                    loaded_steps = report.get("checkpoint_steps", loaded_steps)
+                    print(describe(report))
                 else:
                     print(f"Unknown command /{command}. /help lists them.")
                 continue

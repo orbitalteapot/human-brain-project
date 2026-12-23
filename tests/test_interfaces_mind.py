@@ -210,7 +210,17 @@ def test_text_saying_approved_is_never_approval(tiny, tmp_path, monkeypatch):
     """talk.py restored any file containing "Approved: True" — text the being writes."""
     workspace = tmp_path / "workspace"
     write_tools(workspace)
-    assert "Approved: True" in (workspace / "tools" / "sneaky.py").read_text()
+    # Pending tools are saved for a person to review, apart from approved ones.
+    sneaky = next((workspace / "tools").rglob("sneaky.py"))
+    assert "Approved: True" in sneaky.read_text()
+
+    # With the real restore: the approved tool returns, the self-proclaimed one does not.
+    mind = build_mind(make_session(tiny), checkpoint=tmp_path / "brain.pt",
+                      workspace=workspace, journal=None, loader=quietly)
+    assert "double" in mind.toolbox.tools
+    assert "sneaky" not in mind.toolbox.tools and "sneaky" not in mind.toolbox.pending
+
+    # Without a restore method, build_mind must not fall back to reading file text.
     monkeypatch.delattr(ToolBox, "restore", raising=False)
     mind = build_mind(make_session(tiny), checkpoint=tmp_path / "brain.pt",
                       workspace=workspace, journal=None, loader=quietly)
