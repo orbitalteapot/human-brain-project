@@ -164,6 +164,11 @@ def load_compatible(model: nn.Module, state_dict: Dict[str, torch.Tensor]) -> Tu
 
     Returns (loaded_count, skipped_from_checkpoint, missing_in_checkpoint).
     """
+    # >>> connectome: connections the brain formed exist before their weights load
+    from .regions.connectome import recreate
+
+    recreate(model, state_dict)
+    # <<< connectome
     target = model.state_dict()
     state_dict, migrated = migrate_action_space(state_dict, target)
     if migrated:

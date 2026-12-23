@@ -42,6 +42,7 @@ Commands, typed at the prompt:
   /aware            the self-awareness tests, each against a control (takes a minute)
   /tune [MINUTES]   it chooses how to train its core (or to grow it), measured and undone if it harms
   /tuning           what each way of training has done for it
+  /connections      the connections it formed between its regions, and what is promising
   /improve [WHY]    it changes its own code, for WHY or for its goal; tested contained, then kept
   /changes          its changes to its own code; /changes show|approve|undo ID
   /tools            what it can do
@@ -238,6 +239,10 @@ def main() -> None:
                     print(describe_round(report, why))
                 elif command == "tuning":
                     print(mind.tuner.describe())
+                elif command == "connections":
+                    from brain.connectome_training import describe_connections
+
+                    print(describe_connections(brain, args.checkpoint))
                 elif command == "improve":
                     print(mind.write_change(argument))
                 elif command == "changes":

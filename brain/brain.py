@@ -40,6 +40,7 @@ from .data.tokenizer import ByteTokenizer
 from .selfhood.system import SelfSystem
 from .regions import senses as sense_tokens
 from .regions.borrowed import BorrowedAuditoryCortex, BorrowedVisualCortex, blank_tokens
+from .regions.connectome import Wiring, for_brain as connectome_for   # connectome
 from .regions import (
     AssociationCortex,
     AuditoryCortex,
@@ -127,6 +128,14 @@ class Brain(nn.Module):
         self.association = AssociationCortex(cfg)
         self.inquiry = InquiryCortex(cfg)
 
+        # >>> connectome: the connections it forms between its regions
+        # (brain/regions/connectome.py). Built last and drawing nothing from the random
+        # stream, so every region above is initialised as it was. None with
+        # cfg.connectome off. ``_connectome_probe`` is set by a trainer for one step.
+        self.connectome = connectome_for(cfg)
+        self._connectome_probe = None
+        # <<< connectome
+
     # ------------------------------------------------------------------ memory
     def initial_memory(self, batch_size: int, device: torch.device) -> torch.Tensor:
         return self.hippocampus.initial_memory(batch_size, device)
@@ -174,7 +183,8 @@ class Brain(nn.Module):
         # last guess is the caller's to carry (``previous_prediction``, this call's
         # ``predicted_next`` passed back next time); scoring this moment's prediction
         # of the next against this moment would grade the future against the present.
-        outputs["predicted_next"] = self.cerebellum.predict_next_passive(memory)
+        outputs["predicted_next"] = self.cerebellum.predict_next_passive(
+            outputs.get("cerebellum_input", memory))                 # connectome
         if previous_prediction is not None and previous_prediction.shape == outputs["workspace"].shape:
             outputs["surprise"] = self.cerebellum.surprise(previous_prediction, outputs["workspace"])
         else:
@@ -188,7 +198,7 @@ class Brain(nn.Module):
         outputs["binding_strength"] = grounding["binding_strength"]
 
         # Basal ganglia: what to do about any of it.
-        outputs["policy"] = self.basal_ganglia.policy(memory)
+        outputs["policy"] = self.basal_ganglia.policy(outputs.get("choice_input", memory))  # connectome
 
         # The self-loop: appraise the moment, feel something about it, judge how sure it
         # is, and measure how much of what just happened it brought about. The reading
@@ -220,7 +230,7 @@ class Brain(nn.Module):
         # single summary vector. This is the whole of its output side.
         if speak and text_target is not None:
             outputs["language_logits"] = self.language_production(
-                latent, text_target, context=workspace_tokens
+                outputs.get("production_state", latent), text_target, context=workspace_tokens  # connectome
             )
         return outputs
 
@@ -362,6 +372,7 @@ class Brain(nn.Module):
         seen: Optional[Dict[str, torch.Tensor]] = None,
         heard: Optional[Dict[str, torch.Tensor]] = None,
         features: Optional[Dict[str, Dict[str, torch.Tensor]]] = None,
+        previous: Optional[Dict[str, torch.Tensor]] = None,
     ) -> Dict[str, torch.Tensor]:
         """One perceptual moment. ``language_gate`` scalar in [0,1] gates comprehension.
 
@@ -378,7 +389,14 @@ class Brain(nn.Module):
         computed elsewhere — by that sense trained on another machine
         (``brain/regionparallel``). Given, the sense does not run here and ``video`` /
         ``audio`` may be None; everything after the senses is the same computation.
+
+        ``previous`` is the last moment's ``output["sources"]`` (connectome): what the
+        pathways it formed carry into this moment. None on a first moment, and with no
+        pathways formed nothing is added — the moment is computed exactly as without.
         """
+        # >>> connectome
+        wiring = Wiring.begin(self, previous)
+        # <<< connectome
         reference = video if video is not None else telemetry
         batch = reference.shape[0]
         device, dtype = reference.device, reference.dtype
@@ -391,6 +409,8 @@ class Brain(nn.Module):
         context = None
         if seen is None or heard is None or self.borrowed:
             context = self.top_down_context(memory, narrative, affect_gain)
+            if wiring is not None:
+                context = wiring.into("senses", context)             # connectome
 
         visual = acoustic = None
         unavailable: list = []
@@ -437,6 +457,8 @@ class Brain(nn.Module):
         sensor_latent = self.thalamus(
             interoception.to(dtype) if interoception is not None else sensors
         )
+        if wiring is not None:
+            sensor_latent = wiring.into("thalamus", sensor_latent)   # connectome
         brainstem_latent = self.brainstem(telemetry, drives, age_fraction)
 
         if memory is None:
@@ -457,6 +479,8 @@ class Brain(nn.Module):
         self_tokens = None
         if interoception is not None:
             self_tokens = self.self_system.tokens(interoception.to(dtype))
+            if wiring is not None:
+                self_tokens = wiring.into("self", self_tokens)       # connectome
 
         workspace = self.prefrontal_cortex(
             slots=attended_seen["slots_last"],
@@ -470,10 +494,14 @@ class Brain(nn.Module):
             text_padding=text_padding,
         )
         workspace_latent = workspace["latent"]
-        new_memory = self.hippocampus(workspace_latent, memory)
+        new_memory = self.hippocampus(
+            workspace_latent if wiring is None else wiring.into("hippocampus", workspace_latent),
+            memory)
 
-        action_logits, value = self.basal_ganglia(new_memory)
-        drive = self.hypothalamus.regulate(new_memory)
+        choice_input = new_memory if wiring is None else wiring.into("basal_ganglia", new_memory)
+        action_logits, value = self.basal_ganglia(choice_input)
+        drive = self.hypothalamus.regulate(
+            new_memory if wiring is None else wiring.into("hypothalamus", new_memory))
 
         output: Dict[str, torch.Tensor] = {
             "video": seen["latent"],
@@ -528,6 +556,13 @@ class Brain(nn.Module):
             output["unavailable"] = tuple(unavailable)
         if self_tokens is not None:
             output["self_tokens"] = self_tokens
+        # >>> connectome: what is read outside encode, and this moment's sources
+        if wiring is not None:
+            wiring.finish(self, output, seen=seen, heard=heard,
+                          reading=text_latent if gate_value > 0.0 else None,
+                          narrative=narrative, self_tokens=self_tokens, new_memory=new_memory,
+                          choice_input=choice_input, unavailable=unavailable)
+        # <<< connectome
         return output
 
     def top_down_context(

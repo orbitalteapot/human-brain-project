@@ -69,5 +69,74 @@ pathway to any region the anatomy does not already connect it to:
 - **Development.** Up to four new pathways a night in childhood, one in adulthood.
   Pruning grows stricter through adolescence. The total stays within a budget.
 
-The connect phase runs once the connectome is part of the brain's forward pass. That
-integration is the next step; until then the phase reports "not part of this brain yet".
+### In the brain
+
+The connectome is part of `Brain.encode` (`cfg.connectome`, on by default).
+
+- **Sources** are per-moment summaries: vision's slots, hearing, reading, the
+  workspace, memory's readout, the narrative, the cerebellum's prediction, the self's
+  tokens, the basal ganglia's choice and value, the hypothalamus' drive change. A sense
+  that did not work in a moment (no video, a closed gate) is absent, not zero.
+- **Targets** are additive inputs: the senses' top-down context, the thalamic relay,
+  the hippocampus' input, the cerebellum's input, the basal ganglia's, the
+  hypothalamus', the self's tokens in the workspace, and the state language
+  production speaks from. The wiring `encode` already has (and `/mind` draws) is
+  never a candidate: 51 candidates remain.
+- **The delay is real.** The previous moment's sources ride in the recurrent state:
+  across the windows of a training sequence, and across moments of a conversation in
+  `MindState` (saved with it). The first moment has none.
+- **Exactness.** A brain with nothing formed computes bit-for-bit what a brain without
+  a connectome does, and so does a brain the moment a pathway forms — every output of
+  `encode` and the loss of a whole media step (`tests/test_connectome_brain.py`).
+- **Evidence while it lives.** Every `connectome_evidence_every`-th training step (4 by
+  default; 0 turns it off) the gradient on each target's input is read off the
+  backward pass beside the previous moment's sources. It changes nothing computed and
+  is saved with the brain, so the night starts from the day's evidence.
+- **Forming while it lives** is optional: `connect_every` steps (0 by default: only at
+  night), on the developmental clock.
+
+### The connect phase
+
+The night's material is text, and a text step never passes through `encode`. So the
+round reads the material as *moments*: each row of a window is one moment, perceived
+with sight and hearing blank (neither sense is trained), memory and sources carried
+row to row, and scored on what a media step scores that needs no senses — describing
+what it just read, predicting the next workspace, recalling the words.
+
+1. **Evidence** on replayed moments, at most a quarter of the phase, added to what
+   life training gathered and saved.
+2. **Form** the most promising candidates (silent) among those tonight's moments
+   reached. A pathway from a sense is never formed at night: with the eyes closed it
+   could be neither trained nor measured, so it forms while it lives
+   (`connect_every`).
+3. **A guarded round**: `sleep(..., since=)` as tuning uses it — journal and replay,
+   held-out text measured, everything undone if it forgot — and after every text step
+   a step on the same rows that moves *only the pathways*. Nothing else in the brain is
+   trained by an objective the guard does not measure.
+4. **Kept or undone**, per pathway, by lesion on held-out moments (never trained on):
+   the loss with it against the loss with it silenced. One that trained and does not
+   help is taken out; one the round never moved stays silent for life training to
+   train or prune. An undone round takes every pathway it formed with it.
+5. **Prune** mature pathways that never came to matter.
+
+What it did on the tiny test brain (CPU; `tests/test_connectome_brain.py`), on a
+setting with one relation known to exist — what it expects of the next moment must
+equal a reading of what it read a moment ago:
+
+```
+Formed reading->hypothalamus (4.5x chance); kept reading->hypothalamus (held-out
+moments +0.4676 nats worse without it); 20 steps, held-out moments 1.4575 -> 0.9963
+nats, text forgetting -30.27% — kept
+```
+
+Across five seeds the pathway formed came from reading every time (into the
+hypothalamus four times, into the hippocampus that feeds it once) and was kept with a
+positive lesion gain every time. With errors that are pure noise nothing formed in any
+seed (the best candidate scored 1.5–2.8x chance against a threshold of 3). On the
+tiny brain's own objective nothing crossed 3x in 40 batches either (best 2.3x,
+reading->production): whether real nights form pathways that help, and which, is for
+the first real nights to show. A 12-second phase finished in 10 seconds.
+
+`/connections` in `talk.py` lists what it formed, since when, how much each moves its
+target, the most promising candidates and the history; `/mind` draws formed pathways as
+dashed curves, thicker the more each contributes.
