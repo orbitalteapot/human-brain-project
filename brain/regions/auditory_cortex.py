@@ -59,6 +59,11 @@ class AuditoryCortex(nn.Module):
         # Reconstruct the masked mel frames from context. Predicting every frame the
         # subsampling collapsed keeps the head aligned with the input resolution.
         self.reconstruct = nn.Linear(dim, cfg.mel_bins * self.SUBSAMPLE)
+        # Characters, always — independent of the language path's vocabulary. CTC
+        # over characters is the reliable form; over a teacher's 150k subwords it
+        # spreads gradient across rows that almost never fire, which at full brain size
+        # is 0.43B parameters doing next to nothing. Hearing turns sound into spelling;
+        # reading the spelling as words is the language cortex's job.
         self.ctc_head = nn.Linear(dim, ByteTokenizer.VOCAB_SIZE)
 
         self.top_down = TopDownModulation(dim)

@@ -23,7 +23,11 @@ from torch.utils.data import IterableDataset
 
 from ..config import Config
 from ._shard import shard
-from .tokenizer import ByteTokenizer
+from .tokenizer import ByteTokenizer, tokenizer_for
+
+# Character targets for CTC. 256 bytes is the length CTC was always trained on, and
+# an utterance under max_seconds fits it.
+SPELLING_BYTES = 256
 
 AUDIO_SUFFIXES = {".flac", ".wav", ".mp3", ".ogg", ".opus", ".m4a"}
 
@@ -155,7 +159,8 @@ class SpeechCorpusDataset(IterableDataset):
         self.utterances = scan_speech(source)
         if not self.utterances:
             raise FileNotFoundError(f"No transcribed speech found under {source}")
-        self._tokenizer = ByteTokenizer(cfg.text_tokens)
+        self._tokenizer = tokenizer_for(cfg)
+        self._spelling = ByteTokenizer(SPELLING_BYTES)
 
     def __len__(self) -> int:
         return len(self.utterances)
@@ -168,9 +173,13 @@ class SpeechCorpusDataset(IterableDataset):
             return None
 
         tokens = self._tokenizer.encode(utterance.text)
-        length = int((tokens != ByteTokenizer.PAD).sum())
+        length = int((tokens != self._tokenizer.pad_id).sum())
         if length == 0:
             return None
+        # CTC learns characters whatever the language path's vocabulary is; see
+        # AuditoryCortex.ctc_head. Identical to ``tokens`` under the byte tokenizer.
+        spelled = self._spelling.encode(utterance.text)
+        spelled_length = int((spelled != ByteTokenizer.PAD).sum())
 
         # Variable length on purpose — see ``collate``, which pads to the batch's
         # longest rather than to the global ceiling.
@@ -182,6 +191,8 @@ class SpeechCorpusDataset(IterableDataset):
             "text": tokens,
             "text_length": torch.tensor(length, dtype=torch.long),
             "text_present": torch.tensor(True),
+            "ctc_text": spelled,
+            "ctc_length": torch.tensor(spelled_length, dtype=torch.long),
             "path": str(utterance.audio),
         }
 
@@ -206,6 +217,8 @@ class SpeechCorpusDataset(IterableDataset):
             "text": torch.stack([s["text"] for s in samples]),
             "text_length": torch.stack([s["text_length"] for s in samples]),
             "text_present": torch.stack([s["text_present"] for s in samples]),
+            "ctc_text": torch.stack([s["ctc_text"] for s in samples]),
+            "ctc_length": torch.stack([s["ctc_length"] for s in samples]),
             "path": [str(s["path"]) for s in samples],
         }
 

@@ -70,6 +70,14 @@ class Brain(nn.Module):
 
         # The only expressive cortex there is: text. Nothing here drives a muscle.
         self.language_production = LanguageProductionCortex(cfg)
+        if getattr(cfg, "tokenizer", "byte") != "byte":
+            # One lexicon for reading and writing. With a teacher's vocabulary each
+            # matrix is vocab x model_dim — 0.43B parameters at full size for a 152k
+            # vocabulary — and separate copies for comprehension and production would
+            # spend that twice on rows that rare tokens barely train. The language
+            # cortex reads through Broca's embedding, which Broca's output head is
+            # already tied to. Byte checkpoints keep their separate 257-row tables.
+            self.language_cortex.embedding = self.language_production.embedding
 
         # Relays and homeostatic core.
         self.thalamus = Thalamus(cfg)

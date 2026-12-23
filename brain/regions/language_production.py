@@ -21,7 +21,7 @@ import torch
 import torch.nn as nn
 
 from ..config import Config
-from ..data.tokenizer import ByteTokenizer
+from ..data.tokenizer import tokenizer_for
 from ._encoder import sinusoidal_position
 
 
@@ -67,8 +67,11 @@ class LanguageProductionCortex(nn.Module):
         self.cfg = cfg
         dim = cfg.model_dim
         self.max_tokens = cfg.text_tokens
+        tokenizer = tokenizer_for(cfg)
+        self.vocab_size = tokenizer.vocab_size
+        self.pad_id = tokenizer.pad_id
         self.embedding = nn.Embedding(
-            ByteTokenizer.VOCAB_SIZE, dim, padding_idx=ByteTokenizer.PAD
+            tokenizer.vocab_size, dim, padding_idx=tokenizer.pad_id
         )
         self.state_proj = nn.Linear(dim, dim)
         self.context_proj = nn.Linear(dim, dim)
@@ -77,7 +80,7 @@ class LanguageProductionCortex(nn.Module):
             for _ in range(cfg.language_production_layers)
         )
         self.norm = nn.LayerNorm(dim)
-        self.head = nn.Linear(dim, ByteTokenizer.VOCAB_SIZE)
+        self.head = nn.Linear(dim, tokenizer.vocab_size)
         # Reading and writing are the same statistics; tying the embedding to the
         # output saves ~0.4M parameters and couples the two directions.
         self.head.weight = self.embedding.weight
@@ -87,7 +90,7 @@ class LanguageProductionCortex(nn.Module):
         nn.init.normal_(self.embedding.weight, std=0.02)
         nn.init.zeros_(self.head.bias)
         with torch.no_grad():
-            self.embedding.weight[ByteTokenizer.PAD].zero_()
+            self.embedding.weight[tokenizer.pad_id].zero_()
 
     def _run(
         self,
@@ -138,6 +141,22 @@ class LanguageProductionCortex(nn.Module):
         # whatever the prefix length. Callers and the loss keep one contract.
         return logits[:, prefix.shape[1] - 1 :]
 
+    def language_hidden(self, tokens: torch.Tensor) -> torch.Tensor:
+        """The normed states ``language_model`` would project, ``[B, L, dim]``.
+
+        For callers that apply ``self.head`` a slice at a time: with a teacher's
+        vocabulary the full ``[B, L, vocab]`` logits of one text step are tens of
+        gigabytes at full size, and nothing needs them all at once.
+        """
+        positions = sinusoidal_position(
+            tokens.shape[1], self.embedding.embedding_dim, tokens.device,
+            self.embedding.weight.dtype,
+        )
+        hidden = self.embedding(tokens) + positions[:, : tokens.shape[1]]
+        for block in self.blocks:
+            hidden, _ = block(hidden)
+        return self.norm(hidden)
+
     def language_model(self, tokens: torch.Tensor) -> torch.Tensor:
         """Ungrounded next-byte logits over a text corpus, ``[B, L, vocab]``.
 
@@ -178,9 +197,9 @@ class LanguageProductionCortex(nn.Module):
                     logits=step / max(temperature, 1e-6)
                 ).sample()
 
-            nxt = torch.where(finished, torch.full_like(nxt, ByteTokenizer.PAD), nxt)
+            nxt = torch.where(finished, torch.full_like(nxt, self.pad_id), nxt)
             emitted.append(nxt)
-            finished |= nxt.eq(ByteTokenizer.PAD)
+            finished |= nxt.eq(self.pad_id)
             if bool(finished.all()):
                 break
             hidden = self.embedding(nxt).unsqueeze(1)

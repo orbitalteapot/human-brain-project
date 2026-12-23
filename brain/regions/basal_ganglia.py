@@ -37,7 +37,7 @@ from ..config import Config
 
 # Index order is fixed and persisted: the interface and the autonomy loop both
 # read it, and a checkpoint's action embeddings are indexed by it.
-ACTIONS = ("attend", "ask", "read", "replay", "report")
+ACTIONS = ("attend", "ask", "consult", "use_tool", "read", "replay", "report")
 
 
 class BasalGanglia(nn.Module):

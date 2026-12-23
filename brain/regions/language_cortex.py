@@ -18,7 +18,7 @@ import torch
 import torch.nn as nn
 
 from ..config import Config
-from ..data.tokenizer import ByteTokenizer
+from ..data.tokenizer import tokenizer_for
 from ._encoder import build_encoder, sinusoidal_position
 
 
@@ -27,8 +27,10 @@ class LanguageCortex(nn.Module):
         super().__init__()
         self.cfg = cfg
         dim = cfg.model_dim
+        tokenizer = tokenizer_for(cfg)
+        self.pad_id = tokenizer.pad_id
         self.embedding = nn.Embedding(
-            ByteTokenizer.VOCAB_SIZE, dim, padding_idx=ByteTokenizer.PAD
+            tokenizer.vocab_size, dim, padding_idx=tokenizer.pad_id
         )
         self.transformer = build_encoder(cfg, cfg.text_encoder_layers, rotary=True)
         self.norm = nn.LayerNorm(dim)
@@ -36,17 +38,17 @@ class LanguageCortex(nn.Module):
         # signal and starts training far from a sensible scale.
         nn.init.normal_(self.embedding.weight, std=0.02)
         with torch.no_grad():
-            self.embedding.weight[ByteTokenizer.PAD].zero_()
+            self.embedding.weight[tokenizer.pad_id].zero_()
 
     def forward(self, tokens: torch.Tensor) -> Dict[str, torch.Tensor]:
         """``tokens`` [B, L] -> encoded sequence, pooled vector, and padding mask."""
-        padding_mask = tokens.eq(ByteTokenizer.PAD)
+        padding_mask = tokens.eq(self.pad_id)
         # A fully padded row makes attention produce NaN. Keep one live column and
         # zero the result afterwards, so silent samples cost nothing downstream.
         empty = padding_mask.all(dim=1)
         safe_tokens = tokens.clone()
         safe_mask = padding_mask.clone()
-        safe_tokens[empty, 0] = 1
+        safe_tokens[empty, 0] = 1 if self.pad_id != 1 else 2
         safe_mask[empty, 0] = False
 
         encoded = self.embedding(safe_tokens)

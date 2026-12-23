@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import threading
+from dataclasses import replace
 from pathlib import Path
 from typing import Optional, Tuple
 
@@ -40,6 +41,12 @@ def load_config(checkpoint: Optional[Path], overrides, preset: Optional[str] = N
         print(f"Resuming architecture from {checkpoint}.config.json")
         if preset:
             print(f"  (ignoring --preset {preset}: the checkpoint's shape is fixed)")
+        from .regions.basal_ganglia import ACTIONS
+
+        if stored.action_dim != len(ACTIONS):
+            # The one shape change that is carried forward rather than refused — see
+            # brain/checkpoint.py:migrate_action_space.
+            stored = replace(stored, action_dim=len(ACTIONS))
         return apply_overrides(stored, overrides)
 
     cfg = Config()

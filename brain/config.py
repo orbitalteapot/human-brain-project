@@ -45,6 +45,34 @@ class Config:
     sample_rate: int = 16_000
     window_seconds: float = 2.0
     text_tokens: int = 256
+    # Which token space the language path works in.
+    #
+    #   byte              256 byte values. Nothing borrowed, and about 57 words of
+    #                     context at text_tokens=256, which is the ceiling on language.
+    #   bpe:<path>        a BPE vocabulary trained on your own corpus
+    #   hf:<model name>   the tokenizer belonging to a teacher model
+    #
+    # The last two multiply the context by roughly 4.5 for the same token budget, and
+    # — the reason they exist — put the brain and a teacher in the same token space.
+    # Token-level distillation is a KL divergence between two distributions, and that
+    # is undefined across different vocabularies.
+    tokenizer: str = "byte"
+
+    # Language borrowed from another model, in the loop from the first step. A life
+    # recording teaches perception magnificently and language barely at all, so the
+    # shape of language is taken from a frozen open-weights teacher rather than
+    # discovered from 6.4B tokens of pre-1928 fiction. Empty disables it entirely.
+    #
+    # Token-level distillation needs a shared token space, so set `tokenizer` to
+    # `hf:<the same name>` when this is on.
+    teacher: str = ""
+    teacher_quantize: str = "4bit"
+    distillation_weight: float = 0.5
+    distillation_temperature: float = 2.0
+    # The teacher sends its top-k tokens per position, not its whole vocabulary: full
+    # logits over 152k tokens are 12 GB per text step at full size. The top 64 of a
+    # capable model carry nearly all of its probability on prose.
+    distillation_top_k: int = 64
 
     # Cochlea. hop 200 @ 16 kHz gives 80 frames/second, so a 2 s window becomes a
     # 161-frame sequence — enough time resolution for phonemes to survive.
@@ -97,8 +125,10 @@ class Config:
     workspace_memory_tokens: int = 8     # episodes retrieved from the store
 
     # Epistemic action space. With no body, choosing is about where to look, what to
-    # read, what to ask, and what to consolidate.
-    action_dim: int = 5
+    # read, what to ask, what to consolidate — and which instrument to pick up. Two of
+    # the seven are `consult` (ask a borrowed language model) and `use_tool`; they are
+    # actions the policy selects, not a framework the policy lives inside.
+    action_dim: int = 7
 
     # Truncated BPTT: consecutive windows carried with real backprop before detaching.
     sequence_length: int = 8

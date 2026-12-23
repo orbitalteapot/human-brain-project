@@ -239,3 +239,23 @@ class EpisodicStore:
         with path.open("w", encoding="utf-8") as handle:
             for episode in self.recent(limit):
                 handle.write(json.dumps(asdict(episode), default=str) + "\n")
+
+
+def familiarity(model, memory_latent, episodic) -> float:
+    """Cosine similarity to the nearest stored episode. Zero when nothing is stored.
+
+    Shared by training and conversation so the being's sense of "I have been here
+    before" means the same thing in both. An earlier version read the magnitude of the
+    latent, which is not a similarity to anything — a channel that cannot be measured
+    must read zero, not something plausible.
+    """
+    import torch.nn.functional as F
+
+    if episodic is None or not len(episodic):
+        return 0.0
+    query = model.hippocampus.retrieval_query(memory_latent.detach())
+    keys = episodic.active().to(query.device, query.dtype)
+    if keys.numel() == 0:
+        return 0.0
+    similarity = F.normalize(query.float(), dim=-1) @ F.normalize(keys.float(), dim=-1).T
+    return float(similarity.max(dim=-1).values.mean().clamp(0.0, 1.0))

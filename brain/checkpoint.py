@@ -24,12 +24,102 @@ import torch
 import torch.nn as nn
 
 
+# The action set before the self could pick up instruments. Kept so a self trained on it
+# can be carried forward rather than retrained: what it learned about attending, asking,
+# reading, replaying and reporting stays; the two new actions start with no preference.
+LEGACY_ACTIONS = ("attend", "ask", "read", "replay", "report")
+
+_ACTION_ROWS = ("basal_ganglia.action_head.2.weight", "basal_ganglia.action_head.2.bias")
+_ACTION_TABLE = "agency.action_embedding.weight"
+
+
+def migrate_action_space(
+    state_dict: Dict[str, torch.Tensor], target: Dict[str, torch.Tensor]
+) -> Tuple[Dict[str, torch.Tensor], List[str]]:
+    """Carry a five-action policy into the seven-action one, row by row.
+
+    Without this a checkpoint from before ``consult`` and ``use_tool`` existed would
+    lose its entire learned policy — the shapes differ, so ``load_compatible`` would
+    skip both tensors and the self would forget everything it had learned about when
+    to look, ask and answer. Here each old action keeps its row under its new index.
+
+    The new actions start neutral, not favoured and not penalised: the policy head
+    gets zero weights (no state preference) and the mean of the old biases (average
+    prior probability), and the agency table gets zero rows, which is what an untrained
+    action is everywhere else — it reads as exactly zero control until it is used.
+    """
+    from .regions.basal_ganglia import ACTIONS
+
+    old_count, new_count = len(LEGACY_ACTIONS), len(ACTIONS)
+    remap = [ACTIONS.index(action) for action in LEGACY_ACTIONS]
+    migrated = dict(state_dict)
+    touched: List[str] = []
+
+    for name, tensor in state_dict.items():
+        if name not in target or not torch.is_tensor(tensor):
+            continue
+        want = target[name].shape
+        if any(name.endswith(suffix) for suffix in _ACTION_ROWS):
+            if tensor.shape[0] != old_count or want[0] != new_count:
+                continue
+            if tensor.shape[1:] != want[1:]:
+                continue
+            grown = torch.zeros(want, dtype=tensor.dtype, device=tensor.device)
+            if tensor.dim() == 1:                       # bias: neutral prior
+                grown.fill_(float(tensor.float().mean()))
+            grown[remap] = tensor
+            migrated[name] = grown
+            touched.append(name)
+        elif name.endswith(_ACTION_TABLE):
+            # old_count actions + the null row, into new_count + null.
+            if tensor.shape[0] != old_count + 1 or want[0] != new_count + 1:
+                continue
+            if tensor.shape[1:] != want[1:]:
+                continue
+            grown = torch.zeros(want, dtype=tensor.dtype, device=tensor.device)
+            grown[remap] = tensor[:old_count]
+            grown[new_count] = tensor[old_count]        # the null action stays the null action
+            migrated[name] = grown
+            touched.append(name)
+    return migrated, touched
+
+
+def drop_mismatched_moments(optimizer) -> int:
+    """Forget optimizer moments whose parameter changed shape.
+
+    ``Optimizer.load_state_dict`` checks group sizes, never tensor shapes, so a moment
+    for a parameter that has since grown loads silently and then fails at the first
+    step — or, worse, broadcasts. Dropping it restarts that one parameter's statistics
+    and leaves every other parameter's intact.
+    """
+    dropped = 0
+    keys = ("exp_avg", "exp_avg_sq", "state1", "state2", "momentum_buffer")
+    for group in optimizer.param_groups:
+        for parameter in group["params"]:
+            state = optimizer.state.get(parameter)
+            if not state:
+                continue
+            for key in keys:
+                value = state.get(key)
+                if torch.is_tensor(value) and value.numel() > 1 and value.numel() != parameter.numel():
+                    optimizer.state.pop(parameter)
+                    dropped += 1
+                    break
+    return dropped
+
+
 def load_compatible(model: nn.Module, state_dict: Dict[str, torch.Tensor]) -> Tuple[int, List[str], List[str]]:
     """Load matching parameters only.
 
     Returns (loaded_count, skipped_from_checkpoint, missing_in_checkpoint).
     """
     target = model.state_dict()
+    state_dict, migrated = migrate_action_space(state_dict, target)
+    if migrated:
+        print(
+            f"Carried the learned policy into the larger action space "
+            f"({len(migrated)} tensor(s)); consult and use_tool start neutral."
+        )
     matched: Dict[str, torch.Tensor] = {}
     skipped: List[str] = []
     for name, tensor in state_dict.items():

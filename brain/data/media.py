@@ -22,7 +22,7 @@ from torch.utils.data import IterableDataset
 
 from ..config import Config
 from ._shard import shard
-from .tokenizer import ByteTokenizer
+from .tokenizer import ByteTokenizer, tokenizer_for
 
 SUPPORTED = {".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v"}
 
@@ -305,7 +305,7 @@ class MediaWindowDataset(IterableDataset):
             raise FileNotFoundError(
                 f"No media files under {self.root} (looked for {sorted(SUPPORTED)})"
             )
-        self._tokenizer = ByteTokenizer(cfg.text_tokens)
+        self._tokenizer = tokenizer_for(cfg)
 
     def _collate(
         self, windows: List[Dict[str, object]], path: Path, stream: str, chunk: int

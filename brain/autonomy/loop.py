@@ -93,6 +93,10 @@ class AutonomyLoop:
             probabilities[ACTIONS.index("read")] = 0.0
         if self.pending_question is not None:
             probabilities[ACTIONS.index("ask")] = 0.0
+        # The autonomous loop holds no instruments; brain/agency/mind.py does. Choosing
+        # something that cannot run would be a decision about nothing.
+        probabilities[ACTIONS.index("consult")] = 0.0
+        probabilities[ACTIONS.index("use_tool")] = 0.0
 
         if float(probabilities.sum()) <= 0.0:
             choice = "attend"

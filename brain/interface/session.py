@@ -21,7 +21,9 @@ import numpy as np
 import torch
 
 from ..config import Config
-from ..data.tokenizer import ByteTokenizer
+from ..curiosity import Curiosity
+from ..data.tokenizer import ByteTokenizer, tokenizer_for
+from ..memory.episodic import familiarity
 from ..memory import EntityStore, EpisodicStore, EventSegmenter, MindState
 from ..periphery.ear import build_ear
 
@@ -50,7 +52,7 @@ class InteractionSession:
         # Who and what it knows, accumulated across every encounter.
         self.entities = EntityStore(cfg.identity_dim)
         self.state_path = Path(state_path) if state_path else None
-        self.tokenizer = ByteTokenizer(cfg.text_tokens)
+        self.tokenizer = tokenizer_for(cfg)
         self.segmenter = EventSegmenter(
             percentile=cfg.event_boundary_percentile, min_windows=cfg.event_min_windows
         )
@@ -66,6 +68,13 @@ class InteractionSession:
 
         # The most recent frames and audio, so a reply is grounded in what is happening
         # now rather than in whatever arrived at the exact instant you pressed enter.
+        # The live self-loop's own measurements, the same ones training feeds it.
+        # Without them goal congruence was fixed at zero in every conversation, so
+        # nothing that happened while talking could register as going well or badly.
+        self.curiosity = Curiosity()
+        self.goal_stream: Optional[str] = None
+        self.last_understanding: Optional[float] = None
+
         self.frames: Deque[np.ndarray] = deque(maxlen=cfg.video_frames)
         self.audio: Deque[np.ndarray] = deque(maxlen=8)
         self.last_outputs: Optional[Dict[str, torch.Tensor]] = None
@@ -143,6 +152,13 @@ class InteractionSession:
             memory=self.state.memory,
             episodic_store=self.episodic.active() if len(self.episodic) else None,
             narrative=self.state.narrative,
+            # How it was a moment ago, perceived now — exactly as in training. Without
+            # this the self channel that training spends its effort on is dormant in
+            # every conversation, and the being talks without access to its own state.
+            interoception=(
+                self.state.interoception.to(self.device, dtype)
+                if self.state.interoception is not None else None
+            ),
             decode_visual=False,
             mask_audio=False,
         )
@@ -157,10 +173,42 @@ class InteractionSession:
         # random function of memory — the amygdala's head took zero gradient from any
         # loss. These are appraised from measured quantities and the state is carried
         # into the next moment's perception, exactly as in training.
+        # Its own attempt at the words just heard, so metacognition has something to
+        # be confident *about*. Without it the live confidence was the 0.5 default on
+        # every turn — a self-report about nothing.
+        own_logits = None
+        self.last_understanding = None
+        if text.strip():
+            own_logits = self.model.language_logits(
+                outputs["memory_latent"], tokens, context=outputs["workspace_tokens"]
+            )
+            # How much of what it just heard it would have said itself — the same
+            # score training records as grounded production, so competence measured
+            # in conversation continues the record from its life rather than starting
+            # a second, incomparable one.
+            predicted = own_logits[:, : tokens.shape[1]].argmax(dim=-1)
+            valid = tokens.ne(self.tokenizer.pad_id)
+            if bool(valid.any()):
+                self.last_understanding = float(
+                    (predicted.eq(tokens) & valid).sum() / valid.sum()
+                )
+
+        # Progress: on the world it is predicting, and on whatever it has chosen to get
+        # better at. Both are rates of error reduction, the quantity training uses.
+        progress = self.curiosity.observe("live:world", surprise)
+        if self.goal_stream is not None:
+            progress += self.curiosity.progress(self.goal_stream)
+        expected = outputs.get("expected_progress")
+        expected = float(expected.detach().float().mean()) if expected is not None else 0.0
+
         self.self_observation = self.model.self_system.observe(
             outputs["memory"],
             surprise=torch.full((outputs["memory"].shape[0],), surprise, device=outputs["memory"].device),
+            learning_progress=progress,
+            expected_progress=expected,
+            familiarity=familiarity(self.model, outputs["memory_latent"], self.episodic),
             action=outputs["action_logits"].argmax(dim=-1),
+            logits=own_logits,
             drives=self.state.drives,
             age_fraction=min(self.state.age_years / max(self.cfg.years, 1e-9), 1.0),
             boundary=False,
@@ -191,7 +239,7 @@ class InteractionSession:
             # heard — rather than only a single summary of them.
             context=outputs["workspace_tokens"],
         )
-        reply = ByteTokenizer.decode(reply_ids[0].tolist()).strip()
+        reply = self.tokenizer.decode(reply_ids[0].tolist()).strip()
         self.state.remember_turn("being", reply, time.time(), self.state.age_years)
 
         state = self.self_observation["state"] if self.self_observation else None

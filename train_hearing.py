@@ -57,7 +57,8 @@ def main() -> None:
         log_probs = trainer.model.hear(audio, batch["audio_length"].to(trainer.device))
         references = [
             ByteTokenizer.decode(row[:length].tolist())
-            for row, length in zip(batch["text"], batch["text_length"])
+            for row, length in zip(batch.get("ctc_text", batch["text"]),
+                                   batch.get("ctc_length", batch["text_length"]))
         ]
         return transcription_metrics(log_probs, references)
 

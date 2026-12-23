@@ -21,7 +21,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from .data.tokenizer import ByteTokenizer
+from .data.tokenizer import ByteTokenizer  # default pad only; callers may override
 
 
 # ------------------------------------------------------------------ contrastive

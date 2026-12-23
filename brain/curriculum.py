@@ -25,7 +25,7 @@ from .config import Config
 # Objectives, and the age window over which each fades in. Every one of them is about
 # taking something in or writing it down; there is no gate for speaking, because there
 # is nothing in this brain that speaks.
-GATES = ("vision", "audio", "grounding", "hearing", "reading", "dialogue")
+GATES = ("vision", "audio", "grounding", "hearing", "reading", "dialogue", "teacher")
 
 
 @dataclass(frozen=True)
@@ -71,6 +71,10 @@ _RAMPS = {
     "hearing": (1.0, 3.0),
     "reading": (6.0, 9.0),
     "dialogue": (3.0, 6.0),
+    # Open from birth, unlike reading. Reading is a schooled skill and waits for
+    # school; being spoken to is not, and a child is spoken to from the first day.
+    # This is the gate on the teacher's channel — distillation and answered questions.
+    "teacher": (0.0, 0.0),
 }
 
 

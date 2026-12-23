@@ -57,8 +57,8 @@ class Affect:
 
     valence: float = 0.0        # [-1, 1] — bad to good
     arousal: float = 0.0        # [0, 1]  — calm to activated
-    novelty: float = 0.0
-    goal_congruence: float = 0.0
+    novelty: float = 0.0        # [0, 1]  — surprise against this being's own history
+    goal_congruence: float = 0.0  # [-1, 1] — progress against what it expected
     certainty: float = 0.0
     control: float = 0.0
 
@@ -77,7 +77,7 @@ class Affect:
             mood = "settled"
         elif self.valence <= -0.2 and self.certainty < 0.4:
             mood = "confused"
-        elif self.valence <= -0.2 and self.goal_congruence < 0.3:
+        elif self.valence <= -0.2 and self.goal_congruence <= -0.3:
             mood = "frustrated"
         elif self.valence <= -0.2:
             mood = "uneasy"
@@ -89,10 +89,10 @@ class Affect:
             because.append("this is unlike what I predicted")
         elif self.novelty <= 0.2:
             because.append("this is going as expected")
-        if self.goal_congruence >= 0.6:
-            because.append("I am understanding it faster")
-        elif self.goal_congruence <= 0.2:
-            because.append("I am not getting anywhere with it")
+        if self.goal_congruence >= 0.3:
+            because.append("I am getting it faster than I expected")
+        elif self.goal_congruence <= -0.3:
+            because.append("I expected to be getting somewhere and I am not")
         if self.certainty <= 0.3:
             because.append("I am unsure")
         if self.control >= 0.6:
@@ -298,3 +298,30 @@ def appraisal_forecast_loss(
     it is available on every corpus, including the silent ones where prosody is not.
     """
     return F.smooth_l1_loss(forecast.float(), next_appraisal.detach().float())
+
+
+def affect_anchor_loss(
+    affect: Dict[str, torch.Tensor], targets: Dict[str, torch.Tensor]
+) -> torch.Tensor:
+    """Fix what valence and arousal *mean*, without fixing what they compute.
+
+    Without this, valence is a learned readout whose sign nothing determines: the
+    outlets it feeds (salience, gain, temperature) are indifferent to whether "good"
+    is +1 or -1, so the words ``Affect.describe`` attaches to a state — content,
+    frustrated, curious — would rest on a sign chosen by initialization.
+
+    The anchor follows predictive accounts of emotion, in which valence is the rate at
+    which prediction error falls relative to what was expected (Joffily & Coricelli,
+    2013; Van de Cruys, 2017) and arousal tracks unexpectedness:
+
+        valence -> tanh((learning progress - expected progress) / running scale)
+        arousal -> sigmoid(standardized surprise)
+
+    Both are measured, both arrive free, and the weight is small: the trunk still reads
+    memory and all four appraisals, and the outlets still shape what it learns. This
+    pins the axes, not the function. It is one theory of affect, not the only one, and
+    it is chosen because its quantities exist here and can be checked.
+    """
+    valence = F.mse_loss(affect["valence"].float(), targets["valence"].float())
+    arousal = F.mse_loss(affect["arousal"].float(), targets["arousal"].float())
+    return valence + arousal

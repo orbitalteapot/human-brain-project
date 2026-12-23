@@ -37,7 +37,7 @@ from typing import Dict, Optional, Tuple
 import torch
 import torch.nn as nn
 
-from .affect import AffectCore, appraisal_forecast_loss, prosody_loss
+from .affect import AffectCore, affect_anchor_loss, appraisal_forecast_loss, prosody_loss
 from .agency import AgencyModel, agency_loss, realized_control
 from .interoception import (
     CHANNELS,
@@ -64,6 +64,7 @@ class SelfWeights:
     prosody: float = 0.05
     appraisal_forecast: float = 0.05
     agency: float = 0.10
+    affect_anchor: float = 0.05
 
 
 class SelfSystem(nn.Module):
@@ -73,7 +74,7 @@ class SelfSystem(nn.Module):
         self,
         model_dim: int,
         memory_dim: int,
-        action_dim: int = 5,
+        action_dim: int = 7,
         dropout: float = 0.0,
         weights: Optional[SelfWeights] = None,
     ):
@@ -88,6 +89,13 @@ class SelfSystem(nn.Module):
         # floats and belong with the mind state rather than the weights.
         self.monitor = InteroceptiveMonitor()
         self._last_appraisal: Optional[torch.Tensor] = None
+
+        # Running scales for the affect anchor. Buffers, so they are saved with the
+        # weights: how big a surprise or a setback is *for this being* is learned over
+        # its life and belongs to it, not to a constant in this file.
+        self.register_buffer("rpe_scale", torch.tensor(0.05))
+        self.register_buffer("surprise_mean", torch.tensor(0.0))
+        self.register_buffer("surprise_var", torch.tensor(1.0))
 
     @property
     def num_tokens(self) -> int:
@@ -150,11 +158,18 @@ class SelfSystem(nn.Module):
         )
 
         normalized_surprise = surprise.detach().reshape(-1).float()
-        progress = torch.full_like(normalized_surprise, float(learning_progress))
+        # Appraisals are evaluations against this being's own norms, not raw readings:
+        # novelty is surprise relative to what it usually meets, and goal congruence is
+        # progress relative to what it expected. Those two are also exactly what
+        # valence and arousal are anchored to, so the affect reads its appraisal rather
+        # than having to discover the expectation it was never shown.
+        targets = self._affect_targets(
+            normalized_surprise, float(learning_progress), float(expected_progress)
+        )
         affect = self.appraise(
             memory,
-            novelty=normalized_surprise.to(memory.dtype),
-            goal_congruence=progress.to(memory.dtype),
+            novelty=targets["arousal"].to(memory.dtype),
+            goal_congruence=targets["valence"].to(memory.dtype),
             certainty=certainty.detach().to(memory.dtype),
             control=agency["control"].detach().to(memory.dtype),
         )
@@ -186,11 +201,34 @@ class SelfSystem(nn.Module):
             "agency": agency,
             "metacognition": meta,
             "previous_appraisal": previous,
+            "affect_targets": targets,
             # The three causal outlets, named so a caller cannot use them by accident.
             "salience": affect["salience"],
             "gain": affect["gain"],
             "temperature": affect["temperature"],
         }
+
+    @torch.no_grad()
+    def _affect_targets(
+        self, surprise: torch.Tensor, progress: float, expected: float
+    ) -> Dict[str, torch.Tensor]:
+        """What valence and arousal should read, from measured quantities.
+
+        Better-than-expected progress is positive, a plateau after expecting progress
+        is negative; surprise relative to this being's own history is arousing. The
+        running scales update only while training, so a conversation cannot slowly
+        recalibrate what counts as a setback.
+        """
+        rpe = progress - expected
+        if self.training:
+            self.rpe_scale.mul_(0.99).add_(0.01 * abs(rpe)).clamp_(min=1e-4)
+            level = float(surprise.mean())
+            delta = level - float(self.surprise_mean)
+            self.surprise_mean.add_(0.01 * delta)
+            self.surprise_var.mul_(0.99).add_(0.01 * delta * delta).clamp_(min=1e-6)
+        valence = torch.full_like(surprise, rpe).div(2.0 * float(self.rpe_scale)).tanh()
+        z = (surprise - self.surprise_mean) / self.surprise_var.sqrt()
+        return {"valence": valence, "arousal": torch.sigmoid(z)}
 
     # ------------------------------------------------------------------- losses
     def losses(
@@ -242,6 +280,12 @@ class SelfSystem(nn.Module):
             )
             total = total + self.weights.appraisal_forecast * value
             metrics["self_appraisal"] = float(value.detach())
+
+        targets = observation.get("affect_targets")
+        if targets is not None:
+            value = affect_anchor_loss(observation["affect"], targets)
+            total = total + self.weights.affect_anchor * value
+            metrics["self_affect_anchor"] = float(value.detach())
 
         if actual_next_memory is not None:
             value = agency_loss(observation["agency"], actual_next_memory)

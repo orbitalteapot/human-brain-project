@@ -1,0 +1,305 @@
+"""Language from another model, in the loop from the first step.
+
+The forecast this answers: a life recording teaches perception magnificently and
+language barely at all. 175,000 hours of watching gives 316M visual windows and, for
+language, a 29 GB corpus of pre-1928 fiction — about 6.4B word-equivalent tokens
+against the 79B a 3.9B model wants. One pass reads all of it 1.1 times, so further
+passes re-read rather than extend. A child does not learn to speak from watching, and
+neither will this.
+
+So language is borrowed rather than discovered. A frozen open-weights model sits beside
+the brain and teaches it, three ways:
+
+**Distillation.** The brain's next-token distribution is pulled toward the teacher's.
+This is the part that needs a shared token space — a KL divergence between
+distributions over different vocabularies is undefined — which is why
+``cfg.tokenizer`` can be set to the teacher's own. It is also far more sample-efficient
+than learning from the corpus alone: a soft distribution over the whole vocabulary
+carries more per example than a single correct token does.
+
+**Answers.** The inquiry cortex generates questions about what it cannot resolve, and
+nobody ever replied. Now something does — in conversation, where ``brain/agency/mind.py``
+lets the self choose to consult a model, keeps the answer as something it was *told*,
+and writes it to a journal inside the text corpus that the next training run reads. In
+training the teacher's role is distillation only; answering inside the training loop
+would cost a generation per step and is not built.
+
+**From day one.** A child is spoken to from birth. The reading gate opens at six
+because reading is schooled, but being talked to is not — so the teacher's channel
+opens at zero, under its own gate.
+
+What this is not: the teacher's weights are never copied into the brain, and the brain
+does not become a wrapper around it. The teacher is frozen, is not saved in the
+checkpoint, and can be swapped or removed between runs. What transfers is the shape of
+language, which is exactly the thing the corpus cannot supply.
+
+On a 128 GB machine a 7B teacher at 4-bit is about 5 GB beside a 70 GB brain. The cost
+is a forward pass per text step, no backward.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Dict, List, Optional, Sequence
+
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+
+@dataclass
+class TeacherSpec:
+    """Which model teaches, and how hard."""
+
+    name: str = ""                  # "" disables the teacher entirely
+    quantize: str = "4bit"          # none | 4bit | 8bit
+    device: str = "auto"
+    temperature: float = 2.0        # softens both distributions before the KL
+    max_answer_tokens: int = 64
+
+    @property
+    def enabled(self) -> bool:
+        return bool(self.name)
+
+
+class LanguageTeacher:
+    """A frozen open-weights model that teaches the brain to speak.
+
+    Held outside ``Brain`` on purpose. It takes no gradient, is not part of the
+    checkpoint, and nothing in the brain's forward pass depends on its presence — so a
+    run can start with a teacher and finish without one, or the reverse.
+    """
+
+    def __init__(self, spec: TeacherSpec, tokenizer=None):
+        self.spec = spec
+        self.tokenizer = tokenizer
+        self.core = None
+        self._warned = False
+
+    # --------------------------------------------------------------- loading
+    @classmethod
+    def load(cls, spec: TeacherSpec) -> "LanguageTeacher":
+        """Build the teacher, or a disabled stand-in if it cannot be had.
+
+        A missing teacher must not end a fortnight's run. It degrades to the corpus
+        alone and says so once, which is the same bargain the 8-bit optimizer makes.
+        """
+        teacher = cls(spec)
+        if not spec.enabled:
+            return teacher
+        try:
+            from .core.backend import CoreSpec, build_core
+
+            core = build_core(
+                CoreSpec(kind="open", name=spec.name, quantize=spec.quantize,
+                         device=spec.device)
+            )
+            for parameter in core.parameters():
+                parameter.requires_grad_(False)
+            core.eval()
+            teacher.core = core
+            teacher.tokenizer = core.tokenizer
+        except Exception as error:
+            print(
+                f"Teacher {spec.name!r} did not load ({type(error).__name__}: {error}).\n"
+                f"  Training continues on the corpus alone — which, for language, is "
+                f"the thing the teacher was there to fix."
+            )
+        return teacher
+
+    @property
+    def ready(self) -> bool:
+        return self.core is not None
+
+    def vocab_size(self) -> Optional[int]:
+        return getattr(self.tokenizer, "vocab_size", None) if self.ready else None
+
+    # ---------------------------------------------------------- distillation
+    @torch.no_grad()
+    def logits(self, tokens: torch.Tensor) -> Optional[torch.Tensor]:
+        """The teacher's next-token logits over ``tokens`` ``[B, L]``, in the shared
+        vocabulary's width.
+
+        Open models usually pad their output layer past the tokenizer (Qwen2.5-7B has
+        152,064 rows for ~151,666 tokens), and this repository's ``<|vision|>`` token
+        can make the tokenizer one longer than the head. Ids past the tokenizer are
+        never produced, so the extra rows are dropped; ids the head lacks get no
+        probability. Either way the brain and teacher compare the same tokens.
+        """
+        if not self.ready:
+            return None
+        logits = self.core.forward(input_ids=tokens.to(self.core.device))
+        return align_vocabulary(logits, self.tokenizer.vocab_size)
+
+    @torch.no_grad()
+    def targets(
+        self, tokens: torch.Tensor, k: int = 64, temperature: Optional[float] = None
+    ) -> Optional[Dict[str, torch.Tensor]]:
+        """The teacher's top-``k`` softened next-token distribution, row by row.
+
+        Sparse distillation: at full size one text step is 10 rows of 4,096 tokens,
+        and full teacher logits over a 152k vocabulary would be 12 GB in bf16 before
+        the softmax copies. The top 64 tokens of a capable model carry nearly all its
+        probability mass on prose, and are 2,400x smaller. Rows are run one at a time
+        so the full-width logits of only one row ever exist.
+        """
+        if not self.ready:
+            return None
+        temperature = self.spec.temperature if temperature is None else temperature
+        indices, probabilities = [], []
+        for row in tokens:
+            logits = self.logits(row.unsqueeze(0)).float() / temperature
+            top = logits.topk(min(k, logits.shape[-1]), dim=-1)
+            indices.append(top.indices)
+            probabilities.append(top.values.softmax(dim=-1))
+            del logits
+        return {
+            "indices": torch.cat(indices).to(tokens.device),
+            "probabilities": torch.cat(probabilities).to(tokens.device),
+            "temperature": temperature,
+        }
+
+    def agrees_with(self, student_vocab: int) -> bool:
+        """Whether token-level distillation is even defined.
+
+        Checked rather than assumed: a KL divergence between distributions over
+        different vocabularies is meaningless, and the failure would be silent — the
+        shapes only mismatch if you are lucky.
+        """
+        teacher_vocab = self.vocab_size()
+        return teacher_vocab is not None and teacher_vocab == student_vocab
+
+    # ---------------------------------------------------------------- answers
+    @torch.no_grad()
+    def answer(self, question: str, context: str = "") -> str:
+        """Reply to something the brain could not resolve on its own."""
+        if not self.ready or not question.strip():
+            return ""
+        prompt = (
+            "A developing mind is learning about the world and asks a question. "
+            "Answer it in one or two plain sentences a child could follow.\n"
+            + (f"What it is looking at: {context}\n" if context.strip() else "")
+            + f"Question: {question}\nAnswer:"
+        )
+        ids = torch.tensor(
+            [self.tokenizer.encode(prompt)], dtype=torch.long, device=self.core.device
+        )
+        replies = self.core.generate_text(
+            input_ids=ids, max_new_tokens=self.spec.max_answer_tokens,
+            greedy=False, temperature=0.4, top_p=0.9,
+        )
+        return replies[0].strip().split("\n")[0] if replies else ""
+
+
+def distillation_loss(
+    student_logits: torch.Tensor,
+    teacher_logits: torch.Tensor,
+    temperature: float = 2.0,
+    mask: Optional[torch.Tensor] = None,
+) -> torch.Tensor:
+    """KL(teacher || student) over the next-token distribution.
+
+    Forward KL — the teacher is the reference and the student is pulled to cover it —
+    which is the right direction for imitation: reverse KL lets a student satisfy the
+    objective by collapsing onto one mode of the teacher and ignoring the rest.
+
+    Scaled by ``temperature**2``, the standard correction, because softening the
+    distributions shrinks the gradient by the same factor and without it the weight
+    would silently depend on the temperature.
+    """
+    if student_logits.shape[-1] != teacher_logits.shape[-1]:
+        raise ValueError(
+            f"student vocabulary is {student_logits.shape[-1]} and the teacher's is "
+            f"{teacher_logits.shape[-1]}. A KL divergence between distributions over "
+            f"different vocabularies is undefined — set cfg.tokenizer to the teacher's."
+        )
+    length = min(student_logits.shape[1], teacher_logits.shape[1])
+    student = student_logits[:, :length].float()
+    teacher = teacher_logits[:, :length].float().detach()
+
+    student_log = F.log_softmax(student / temperature, dim=-1)
+    teacher_prob = F.softmax(teacher / temperature, dim=-1)
+
+    per_token = F.kl_div(student_log, teacher_prob, reduction="none").sum(dim=-1)
+    if mask is not None:
+        keep = mask[:, :length].to(per_token.dtype)
+        if float(keep.sum()) == 0.0:
+            return student_logits.sum() * 0.0
+        per_token = (per_token * keep).sum() / keep.sum()
+    else:
+        per_token = per_token.mean()
+    return per_token * (temperature ** 2)
+
+
+def align_vocabulary(logits: torch.Tensor, width: int) -> torch.Tensor:
+    """Trim or pad the last dimension to ``width``; padded ids get no probability."""
+    have = logits.shape[-1]
+    if have == width:
+        return logits
+    if have > width:
+        return logits[..., :width]
+    pad = logits.new_full((*logits.shape[:-1], width - have), -1e4)
+    return torch.cat([logits, pad], dim=-1)
+
+
+def reading_losses(
+    hidden: torch.Tensor,
+    head: nn.Module,
+    tokens: torch.Tensor,
+    teacher: Optional[Dict[str, torch.Tensor]] = None,
+    chunk: int = 512,
+) -> Dict[str, torch.Tensor]:
+    """Next-token cross-entropy and sparse distillation, one chunk of logits at a time.
+
+    ``hidden`` ``[B, L, dim]`` is projected through ``head`` a slice of positions at a
+    time inside activation checkpointing, so the forward pass keeps no logits and the
+    backward pass rebuilds each slice when it needs it. Peak memory is one chunk of
+    logits rather than the whole sequence's — the difference, at full size with a
+    teacher's vocabulary, between a 6 GB transient and a 75 GB one.
+
+    Position ``t`` predicts token ``t + 1``, for the brain and the teacher alike.
+
+    Distillation is the forward KL from the teacher's top-``k`` distribution, written
+    as a soft cross-entropy (the teacher's entropy is constant to the student, so the
+    gradient is identical) plus that entropy for reporting, and scaled by ``T**2``.
+    """
+    from torch.utils.checkpoint import checkpoint
+
+    length = tokens.shape[1]
+    targets = tokens[:, 1:]
+    count = targets.numel()
+    use_teacher = teacher is not None
+    temperature = float(teacher["temperature"]) if use_teacher else 1.0
+
+    def piece(h, target, index, probability):
+        logits = head(h).float()
+        ce = F.cross_entropy(
+            logits.reshape(-1, logits.shape[-1]), target.reshape(-1), reduction="sum"
+        )
+        if index is None:
+            return ce, ce.new_zeros(())
+        log_q = F.log_softmax(logits / temperature, dim=-1).gather(-1, index)
+        soft = -(probability * log_q).sum()
+        return ce, soft
+
+    total_ce = hidden.new_zeros((), dtype=torch.float32)
+    total_soft = hidden.new_zeros((), dtype=torch.float32)
+    for start in range(0, length - 1, chunk):
+        end = min(start + chunk, length - 1)
+        h = hidden[:, start:end]
+        target = targets[:, start:end]
+        index = teacher["indices"][:, start:end] if use_teacher else None
+        probability = teacher["probabilities"][:, start:end] if use_teacher else None
+        if torch.is_grad_enabled() and h.requires_grad:
+            ce, soft = checkpoint(piece, h, target, index, probability, use_reentrant=False)
+        else:
+            ce, soft = piece(h, target, index, probability)
+        total_ce = total_ce + ce
+        total_soft = total_soft + soft
+
+    out = {"language_model": total_ce / max(count, 1)}
+    if use_teacher:
+        p = teacher["probabilities"][:, : length - 1].float()
+        entropy = -(p * p.clamp_min(1e-12).log()).sum() / max(count, 1)
+        out["distillation"] = (total_soft / max(count, 1) - entropy) * temperature ** 2
+    return out

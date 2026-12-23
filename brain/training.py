@@ -27,11 +27,11 @@ import torch
 import torch.nn.functional as F
 
 from .brain import TARGET_MODULES, Brain
-from .checkpoint import load_compatible, load_newest_valid, safe_save
+from .checkpoint import drop_mismatched_moments, load_compatible, load_newest_valid, safe_save
 from .config import Config, write_config_sidecar
 from .curriculum import Curriculum
 from .hardware import optimizer_state_bytes
-from .data.tokenizer import ByteTokenizer
+from .data.tokenizer import ByteTokenizer, tokenizer_for
 from .ema import EmaTarget
 from .losses import (
     NegativeQueue,
@@ -48,6 +48,8 @@ from .losses import (
     variance_covariance,
 )
 from .curiosity import Curiosity
+from .memory.episodic import familiarity
+from .teacher import LanguageTeacher, TeacherSpec, reading_losses
 from .memory import EpisodicStore, NarrativeCortex, batch_boundaries
 from .selfhood import CorrectnessLog, SelfModel, SelfNarrator
 from .optim import build_optimizer, parameter_groups
@@ -205,6 +207,27 @@ class LifespanTrainer:
         # learning-progress channel it computes now feeds the appraisal that produces
         # affect, which is what the owner meant by "curiosity and feelings centres".
         self.curiosity = Curiosity()
+        self.tokenizer = tokenizer_for(cfg)
+
+        # Language borrowed from another model, from the first step. Held outside the
+        # Brain: it takes no gradient, is not in the checkpoint, and nothing in the
+        # forward pass needs it to exist — so a run can start with a teacher and
+        # finish without one.
+        self.teacher = LanguageTeacher.load(
+            TeacherSpec(name=cfg.teacher, quantize=cfg.teacher_quantize,
+                        temperature=cfg.distillation_temperature)
+        )
+        if self.teacher.ready:
+            student_vocab = self.model.language_production.head.out_features
+            if not self.teacher.agrees_with(student_vocab):
+                print(
+                    f"!! Teacher vocabulary {self.teacher.vocab_size()} does not match "
+                    f"the brain's {student_vocab}. Token-level distillation is "
+                    f"undefined across vocabularies and is DISABLED.\n"
+                    f"   Set tokenizer='hf:{cfg.teacher}' to share a token space."
+                )
+            else:
+                print(f"Teacher: {cfg.teacher} ({cfg.teacher_quantize}) · distilling from step 0")
         self._learning_progress = 0.0
         self.correctness = CorrectnessLog()
         self.self_model = SelfModel()
@@ -227,23 +250,8 @@ class LifespanTrainer:
 
     @torch.no_grad()
     def _familiarity(self, current: Dict[str, torch.Tensor]) -> float:
-        """Cosine similarity to the nearest stored episode. Zero when nothing is stored.
-
-        The first version of this read ``memory_latent.abs().mean()``, which is a
-        magnitude and not a similarity to anything — a fabricated channel dressed as a
-        measurement, which is the exact dishonesty the whole self-system is built to
-        avoid. If a channel cannot be measured it must read zero, not plausible.
-        """
-        if not len(self.episodic):
-            return 0.0
-        query = self.model.hippocampus.retrieval_query(current["memory_latent"].detach())
-        keys = self.episodic.active().to(query.device, query.dtype)
-        if keys.numel() == 0:
-            return 0.0
-        similarity = (
-            F.normalize(query.float(), dim=-1) @ F.normalize(keys.float(), dim=-1).T
-        )
-        return float(similarity.max(dim=-1).values.mean().clamp(0.0, 1.0))
+        """See ``brain.memory.episodic.familiarity`` — one definition for life and talk."""
+        return familiarity(self.model, current["memory_latent"], self.episodic)
 
     def _pick_amp_dtype(self) -> torch.dtype:
         if self.device.type != "cuda":
@@ -480,7 +488,7 @@ class LifespanTrainer:
                     with torch.no_grad():
                         target = text[:, index]
                         predicted = own_logits[:, : target.shape[1]].argmax(dim=-1)
-                        valid = target.ne(ByteTokenizer.PAD)
+                        valid = target.ne(self.model.language_production.pad_id)
                         own_correct = (
                             (predicted.eq(target) & valid).sum(dim=1).float()
                             / valid.sum(dim=1).clamp_min(1).float()
@@ -610,6 +618,7 @@ class LifespanTrainer:
                             ),
                             text[:, index],
                             text_present[:, index],
+                            pad=self.model.language_production.pad_id,
                         ),
                     )
 
@@ -912,7 +921,7 @@ class LifespanTrainer:
         paths = batch.get("path")
         for row, column in boundaries.nonzero(as_tuple=False).tolist():
             summary = self.model.hippocampus.summarize(states[column]["memory"][row])
-            text = ByteTokenizer.decode(batch["text"][row, column].tolist())
+            text = self.tokenizer.decode(batch["text"][row, column].tolist())
             self.episodic.write(
                 summary,
                 text=text,
@@ -948,7 +957,7 @@ class LifespanTrainer:
         latent = self.model.language_cortex(tokens[row : row + 1, : self.cfg.text_tokens])
         self.episodic.write(
             self.model.hippocampus.summarize(self._trace(latent["latent"]))[0],
-            text=ByteTokenizer.decode(tokens[row, : self.cfg.text_tokens].tolist()),
+            text=self.tokenizer.decode(tokens[row, : self.cfg.text_tokens].tolist()),
             salience=surprise,
             age_years=self.curriculum.age_years,
             source="reading",
@@ -962,7 +971,7 @@ class LifespanTrainer:
         row = 0
         self.episodic.write(
             self.model.hippocampus.summarize(self._trace(encoded["latent"][row : row + 1]))[0],
-            text=ByteTokenizer.decode(batch["text"][row].tolist()),
+            text=self.tokenizer.decode(batch["text"][row].tolist()),
             salience=surprise,
             age_years=self.curriculum.age_years,
             source="heard",
@@ -975,29 +984,59 @@ class LifespanTrainer:
         if tokens.dim() == 3:  # [B, S, L] -> one unbroken stretch per sample
             tokens = tokens.reshape(tokens.shape[0], -1)
 
+        broca = self.model.language_production
+        gate = self.curriculum.gate("teacher")
+        teaching = (
+            gate > 0.0 and self.teacher.ready and self.teacher.agrees_with(broca.vocab_size)
+        )
+        # The teacher's top-k distribution over the same tokens. A soft distribution
+        # carries far more per example than the one correct token does, which is the
+        # whole reason this is worth a forward pass. Computed before the brain's own
+        # pass and outside autocast: it takes no gradient and owns its own precision.
+        targets = (
+            self.teacher.targets(tokens, k=self.cfg.distillation_top_k,
+                                 temperature=self.cfg.distillation_temperature)
+            if teaching else None
+        )
+
         with self._autocast():
-            logits = self.model.language_production.language_model(tokens)
-            loss = language_model_loss(logits, tokens)
+            # Hidden states once; logits a chunk at a time. With a teacher's
+            # vocabulary the whole step's logits would be tens of gigabytes.
+            hidden = broca.language_hidden(tokens)
+            terms = reading_losses(hidden, broca.head, tokens, teacher=targets)
+            loss = terms["language_model"]
             scaled = self.cfg.text_language_weight * loss
+            distilled = terms.get("distillation")
+            if distilled is not None:
+                scaled = scaled + gate * self.cfg.distillation_weight * distilled
 
         grad_norm = self._optimize(scaled)
         surprisal = float(loss.detach())
         self._remember_reading(tokens, surprisal)
         self._reading_threshold = 0.99 * self._reading_threshold + 0.01 * surprisal
-        return {
+        bits = float(bits_per_byte(loss.detach()))
+        report = {
             "loss": float(scaled.detach()),
             "language_model": float(loss.detach()),
-            "bits_per_byte": float(bits_per_byte(loss.detach())),
+            "distillation": float(distilled.detach()) if distilled is not None else 0.0,
             "grad_norm": grad_norm,
         }
+        # Per token is per byte only when a token is a byte. Under a teacher's
+        # vocabulary a token is ~4 bytes, and calling it bits/byte would flatter the
+        # brain fourfold against every earlier run.
+        report["bits_per_byte" if broca.vocab_size == ByteTokenizer.VOCAB_SIZE
+               else "bits_per_token"] = bits
+        return report
 
     # ------------------------------------------------------------ speech (ear)
     def speech_step(self, batch: Dict[str, object]) -> Dict[str, float]:
         """CTC over transcribed speech: the objective that turns sound into words."""
         audio = batch["audio"].to(self.device, non_blocking=True)
-        text = batch["text"].to(self.device, non_blocking=True)
+        # Characters for CTC (see AuditoryCortex.ctc_head). Batches from before the
+        # split carry only "text", which was characters then.
+        text = batch.get("ctc_text", batch["text"]).to(self.device, non_blocking=True)
         audio_lengths = batch["audio_length"].to(self.device)
-        text_lengths = batch["text_length"].to(self.device)
+        text_lengths = batch.get("ctc_length", batch["text_length"]).to(self.device)
 
         with self._autocast():
             encoded = self.model.auditory_cortex(
@@ -1118,6 +1157,12 @@ class LifespanTrainer:
                     holder.load_state_dict(checkpoint[name])
                 except (ValueError, KeyError):
                     print(f"{name.capitalize()} state incompatible; starting fresh.")
+                    continue
+                if name == "optimizer":
+                    dropped = drop_mismatched_moments(holder)
+                    if dropped:
+                        print(f"Restarted optimizer statistics for {dropped} reshaped "
+                              f"parameter(s); every other parameter keeps its own.")
 
         self.curriculum.load_state(checkpoint.get("curriculum", {}))
         self.steps = int(checkpoint.get("steps", 0))

@@ -21,7 +21,7 @@ from torch.utils.data import IterableDataset
 
 from ..config import Config
 from ._shard import shard
-from .tokenizer import ByteTokenizer
+from .tokenizer import ByteTokenizer, tokenizer_for
 
 SUPPORTED = {".txt", ".text", ".md"}
 
@@ -69,6 +69,10 @@ class TextCorpusDataset(IterableDataset):
 
     def _windows(self, path: Path) -> Iterator[torch.Tensor]:
         """Yield ``[sequence_length, text_tokens]`` token windows from one file."""
+        tokenizer = tokenizer_for(self.cfg)
+        if not isinstance(tokenizer, ByteTokenizer):
+            yield from self._subword_windows(path, tokenizer)
+            return
         span = self.window_bytes
         carry = bytearray()
         try:
@@ -90,6 +94,44 @@ class TextCorpusDataset(IterableDataset):
         # A trailing partial window is dropped rather than padded, so the model never
         # sees PAD in the middle of otherwise-continuous prose.
 
+    def _subword_windows(self, path: Path, tokenizer) -> Iterator[torch.Tensor]:
+        """The same windows in a teacher's vocabulary.
+
+        Reading bytes and handing them to a subword model would be worse than useless:
+        byte 101 is "d", token 101 is whatever the teacher's vocabulary put there, and
+        distillation would then compare the teacher's opinion of one text against the
+        brain's reading of another. So prose is decoded and re-tokenized here, a block
+        at a time, cut at the last line break so no word is split across two encodes.
+        """
+        span = self.sequence_length * self.cfg.text_tokens
+        ids: List[int] = []
+        pending = ""
+        try:
+            handle = path.open("r", encoding="utf-8", errors="replace")
+        except OSError:
+            return
+        with handle:
+            while True:
+                block = handle.read(_BLOCK_BYTES)
+                if not block:
+                    text, pending = pending, ""
+                else:
+                    text = pending + block
+                    cut = text.rfind("\n")
+                    if cut == -1:
+                        pending = text
+                        continue
+                    text, pending = text[: cut + 1], text[cut + 1:]
+                if text:
+                    ids.extend(tokenizer.encode_ids(text))
+                while len(ids) >= span:
+                    chunk, ids = ids[:span], ids[span:]
+                    yield torch.tensor(chunk, dtype=torch.long).view(
+                        self.sequence_length, self.cfg.text_tokens
+                    )
+                if not block:
+                    break
+
     def __iter__(self) -> Iterator[Dict[str, object]]:
         mine = shard(self.paths)
         rng = random.Random(self.seed)
@@ -108,6 +150,7 @@ class TextCorpusDataset(IterableDataset):
                 return
 
 
-def decode_text_window(tokens: torch.Tensor) -> str:
+def decode_text_window(tokens: torch.Tensor, cfg: Config = None) -> str:
     """Flatten a ``[sequence_length, text_tokens]`` window back to a string."""
-    return ByteTokenizer.decode(tokens.reshape(-1).tolist())
+    tokenizer = tokenizer_for(cfg) if cfg is not None else ByteTokenizer
+    return tokenizer.decode(tokens.reshape(-1).tolist())
