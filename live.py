@@ -8,9 +8,16 @@ resumes the conversation rather than starting a new one.
     python live.py
     python live.py --autonomous --library ~/documents
     python live.py --ear learned                      # its own ear only
+    python live.py --voice open:Qwen/Qwen2.5-7B-Instruct --consult open:<another model>
 
 Replaces embody.py. There is no body to drive and no voice to drive it with; what is
 left is a mind that watches, listens, and writes back.
+
+Every turn goes through the self, as in talk.py: its policy chooses whether to look
+again, ask you something, consult a model, use a tool, recall or answer, and learns
+from what each choice did to its confidence. ``--voice`` lends it a model to word its
+replies; without one it answers in its own words. Tools it writes wait for you at
+``/api/tools`` and run only once you approve them there.
 """
 
 from __future__ import annotations
@@ -26,6 +33,7 @@ from pathlib import Path
 import torch
 
 from brain import Brain
+from brain.agency.build import build_mind, save_mind
 from brain.checkpoint import load_compatible
 from brain.cli import load_config, resolve_device
 from brain.interface import InteractionSession, create_app, serve
@@ -45,6 +53,17 @@ def main() -> None:
                         help="read-only folder it may read from when left alone")
     parser.add_argument("--autonomous", action="store_true",
                         help="keep learning, reading, and asking when unprompted")
+    parser.add_argument("--workspace", type=Path, default=Path("workspace"),
+                        help="where tools it writes are kept")
+    parser.add_argument("--journal", type=Path, default=Path("corpora/text/learned/journal.txt"),
+                        help="what it learns by asking, for the next training run to read")
+    parser.add_argument("--voice", default="", help="open:<model> that words its replies")
+    parser.add_argument("--consult", action="append", default=[],
+                        help="open:<model> it may ask; repeatable")
+    parser.add_argument("--deliberation", type=int, default=3,
+                        help="actions it may take before answering")
+    parser.add_argument("--learn-every", type=int, default=4,
+                        help="turns between policy updates")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument("--device", default="auto")
@@ -89,6 +108,9 @@ def main() -> None:
         model, cfg, device, state=state, episodic=episodic,
         ear_backend=args.ear, state_path=args.state,
     )
+    mind = build_mind(session, checkpoint=args.checkpoint, voice=args.voice,
+                      consult=args.consult, workspace=args.workspace,
+                      journal=args.journal, deliberation=args.deliberation, device=choice)
 
     if args.autonomous:
         from brain.autonomy import AutonomyLoop
@@ -103,18 +125,24 @@ def main() -> None:
             + (f" Library: {library.root} ({len(library)} documents)." if library else "")
         )
 
+    def save() -> None:
+        session.save()
+        save_mind(mind, args.checkpoint)
+
     def shutdown(*_):
         print("\nSaving state…")
-        session.save()
+        save()
         raise SystemExit(0)
 
     signal.signal(signal.SIGINT, shutdown)
     signal.signal(signal.SIGTERM, shutdown)
 
+    app = create_app(session=session, mode="live", mind=mind,
+                     checkpoint=args.checkpoint, learn_every=args.learn_every)
     try:
-        serve(create_app(session=session, mode="live"), args.host, args.port)
+        serve(app, args.host, args.port)
     finally:
-        session.save()
+        save()
 
 
 if __name__ == "__main__":

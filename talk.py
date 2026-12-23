@@ -47,46 +47,12 @@ from pathlib import Path
 import torch
 
 from brain import Brain
-from brain.agency.mind import Instruments, Mind
-from brain.agency.tools import ToolBox
+from brain.agency.build import build_mind, save_mind
 from brain.checkpoint import load_compatible
 from brain.cli import load_config, resolve_device
-from brain.core.backend import CoreSpec, build_core
 from brain.interface import InteractionSession
 from brain.memory import EpisodicStore, MindState
 from brain.runlock import choose_device, explain
-from brain.selfhood import SelfModel
-
-
-def load_instrument(spec: str, device: str):
-    """``open:<name>`` or ``scratch:<preset>``. A failure is reported, not fatal."""
-    kind, _, rest = spec.partition(":")
-    try:
-        if kind == "open":
-            return build_core(CoreSpec(kind="open", name=rest, quantize="4bit", device=device))
-        return build_core(CoreSpec(kind="scratch", preset=rest or "tiny", device=device))
-    except Exception as error:
-        print(f"  could not load {spec}: {type(error).__name__}: {error}")
-        return None
-
-
-def load_authored_tools(toolbox: ToolBox, directory: Path) -> int:
-    """Tools it wrote and you approved in an earlier session."""
-    if not directory.is_dir():
-        return 0
-    count = 0
-    for path in sorted(directory.glob("*.py")):
-        text = path.read_text()
-        if "Approved: True" not in text:
-            continue
-        name = path.stem
-        try:
-            toolbox.propose(name, f"written by the being ({path.name})", text)
-            toolbox.approve(name)
-            count += 1
-        except (ValueError, KeyError) as error:
-            print(f"  skipped {path.name}: {error}")
-    return count
 
 
 def main() -> None:
@@ -133,28 +99,10 @@ def main() -> None:
     session = InteractionSession(brain, cfg, device, state=state, episodic=episodic,
                                  ear_backend="learned", state_path=args.state)
 
-    life = args.checkpoint.with_suffix(args.checkpoint.suffix + ".self.json")
-    self_model = SelfModel.load_or_new(life if life.exists() else None)
-
-    print("Instruments:")
-    voice = load_instrument(args.voice, choice) if args.voice else None
-    print(f"  voice   {args.voice or '(none — it answers in its own words)'}"
-          + ("" if voice is not None or not args.voice else "  [unavailable]"))
-    consultants = {}
-    for spec in args.consult:
-        model = load_instrument(spec, choice)
-        if model is not None:
-            consultants[spec] = model
-            print(f"  consult {spec}")
-    instruments = Instruments(voice=voice, consultants=consultants)
-
-    toolbox = ToolBox(workspace=args.workspace)
-    mind = Mind(session, instruments, toolbox, self_model=self_model,
-                journal=args.journal, max_deliberation=args.deliberation)
-    restored = load_authored_tools(toolbox, args.workspace / "tools")
-    print(f"Tools: {len(toolbox)}" + (f" ({restored} it wrote earlier)" if restored else ""))
-    if mind.goal or mind.choose_goal():
-        print(f"It is working on: {mind.goal.domain} — {mind.goal.reason}")
+    mind = build_mind(session, checkpoint=args.checkpoint, voice=args.voice,
+                      consult=args.consult, workspace=args.workspace,
+                      journal=args.journal, deliberation=args.deliberation, device=choice)
+    toolbox, self_model = mind.toolbox, mind.self_model
 
     show_trace = True
     turns = 0
@@ -222,8 +170,7 @@ def main() -> None:
                     print(f"  [learned from its last choices: policy {update['policy']:+.4f}]")
     finally:
         session.save()
-        self_model.save(life)
-        toolbox.save_authored()
+        save_mind(mind, args.checkpoint)
         print(f"\nState saved. {len(self_model)} things remembered about itself.")
 
 
