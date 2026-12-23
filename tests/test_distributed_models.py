@@ -13,6 +13,7 @@ import contextvars
 import dataclasses
 import hashlib
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -509,3 +510,110 @@ def test_a_model_is_loaded_once_and_the_oldest_let_go():
     assert cache.names() == ["a", "c"] and loads == ["a", "b", "c"]
     cache.get("a", "4bit", "cpu")                              # another quantization
     assert loads[-1] == "a" and cache.loads == 4
+
+
+# ------------------------------------------------------ the teacher's device is kept
+def _bulk_kinds(handler):
+    """The worker's kinds with ``transcode`` replaced by ``handler`` (a stand-in for a
+    long transcode that needs no ffmpeg)."""
+    real = tasks.KINDS["transcode"]
+    return dict(tasks.KINDS, transcode=dataclasses.replace(real, handler=handler, needs={}))
+
+
+def _transcode(cluster):
+    return cluster.coordinator.submit("transcode", {}, b"footage", needs={"ffmpeg": False})
+
+
+@pytest.fixture
+def reserving(tmp_path):
+    made = []
+
+    def build(model_reserve):
+        cluster = make_cluster(tmp_path, model_reserve=model_reserve)
+        made.append((cluster, remote.use(cluster.coordinator)))
+        return cluster
+
+    yield build
+    for cluster, previous in made:
+        remote.use(previous)
+        for worker in cluster.workers:
+            worker.stop(timeout=2)
+        cluster.coordinator.stop()
+
+
+def _ask(teacher, world):
+    tokens = torch.randint(0, world["teacher_vocab"], (2, 12))
+    started = time.monotonic()
+    targets = teacher.wait(teacher.request(tokens, k=8, temperature=2.0))
+    return targets, time.monotonic() - started
+
+
+def test_a_long_transcode_does_not_delay_a_teacher_in_use(reserving, world):
+    """A device that is serving targets is not given bulk work, so the next batch's
+    targets never wait behind a transcode; a device with no model to host takes it."""
+    _CACHE.clear()
+    clear_registry()
+    cluster = reserving(model_reserve=60.0)
+    started = threading.Event()
+
+    def long_transcode(params, body, workdir, limits):
+        started.set()
+        if tasks.CANCEL.get().wait(20):
+            raise tasks.Cancelled("cancelled")
+        return {"seconds": 20}, b"small"
+
+    host(cluster, "pc-32gb", world["model"], kinds=_bulk_kinds(long_transcode))
+    teacher = RemoteTeacherCore("pc-32gb", world["model"], coordinator=cluster.coordinator)
+    assert _ask(teacher, world)[0] is not None          # the run is using it
+    bulk = _transcode(cluster)
+    time.sleep(0.6)
+    assert not started.is_set()                         # not leased to the teacher's card
+    row = next(r for r in cluster.coordinator.status() if r["name"] == "pc-32gb")
+    assert row["reserved"].startswith("served a model task")
+    assert cluster.coordinator.capacity("transcode", {}, {"ffmpeg": False}) == 0
+
+    for _ in range(3):                                  # the next batches' targets
+        targets, waited = _ask(teacher, world)
+        assert targets is not None and waited < 3.0
+    assert not started.is_set()
+
+    cluster.add("cpu-pc", kinds=_bulk_kinds(lambda *a: ({"fast": True}, b"done")))
+    result = bulk.result(timeout=10)
+    assert result.device == "cpu-pc" and not started.is_set()
+
+
+def test_an_idle_teacher_device_transcodes_and_gives_way(reserving, world):
+    """Idle for longer than ``model_reserve``, the host takes bulk work; when targets
+    are wanted again the transcode there is cancelled and queued again, the targets
+    come at once, and the transcode finishes once the host is idle again."""
+    _CACHE.clear()
+    clear_registry()
+    cluster = reserving(model_reserve=1.0)
+    runs, started, stopped = [], threading.Event(), threading.Event()
+
+    def long_transcode(params, body, workdir, limits):
+        runs.append(time.monotonic())
+        if len(runs) == 1:
+            started.set()
+            if tasks.CANCEL.get().wait(20):
+                stopped.set()
+                raise tasks.Cancelled("cancelled")
+        return {"run": len(runs)}, b"small"
+
+    worker = host(cluster, "pc-32gb", world["model"], kinds=_bulk_kinds(long_transcode))
+    teacher = RemoteTeacherCore("pc-32gb", world["model"], coordinator=cluster.coordinator)
+    assert _ask(teacher, world)[0] is not None          # loaded; then left idle
+    time.sleep(1.2)
+    bulk = _transcode(cluster)
+    assert started.wait(5)                              # the idle host helps
+
+    targets, waited = _ask(teacher, world)
+    assert targets is not None and waited < 3.0         # not 20 s behind the transcode
+    assert stopped.wait(5)
+    result = bulk.result(timeout=15)                    # back on it once idle again
+    assert result.device == "pc-32gb" and len(runs) == 2
+    assert result.meta == {"run": 2}
+    events = [event for _, event, *_ in cluster.coordinator.events]
+    assert "preempt" in events
+    stats = cluster.coordinator.stats[worker.device.id]
+    assert stats["failed"] == 0 and stats["vanished"] == 0

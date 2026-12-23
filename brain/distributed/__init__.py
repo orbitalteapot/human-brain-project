@@ -22,7 +22,10 @@ Modules:
 ``tasks``         the registry of task kinds and their handlers
 ``models``        hosting a language model: the cache, the arithmetic, the wire format
 ``worker``        the process that runs on each device
-``coordinator``   leases, retries, stragglers, cross-checks, status
+``coordinator``   leases, retries, stragglers, cross-checks, status, and keeping a
+                  model's host for its model
+``fanout``        many items over this machine's threads and the devices at once (the
+                  corpus scripts' ``--distributed``)
 
 Everything in this package imports only the standard library and its own modules
 at import time (``torch`` and ``tokenizers`` are optional and imported lazily, and a

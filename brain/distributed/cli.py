@@ -110,7 +110,7 @@ def cmd_coordinator(args) -> int:
         registry, host=args.host, port=args.port, beacon=not args.no_beacon,
         beacon_port=args.beacon_port, beacon_interval=args.beacon_interval,
         beacon_targets=targets_from(args.beacon_to, args.beacon_port),
-        advertise_host=args.advertise or "",
+        advertise_host=args.advertise or "", model_reserve=args.model_reserve,
     ).start()
     host, port = coordinator.address
     print(f"Coordinator listening on {host}:{port} (TLS-PSK); "
@@ -212,6 +212,9 @@ def build_parser() -> argparse.ArgumentParser:
     coord.add_argument("--advertise", default=None,
                        help="host to put in the beacon (default: whatever it arrives from)")
     coord.add_argument("--no-beacon", action="store_true")
+    coord.add_argument("--model-reserve", type=float, default=300.0, metavar="SECONDS",
+                       help="keep a device that served a model task this recently for "
+                            "model tasks only (default 300)")
     coord.add_argument("--report", type=float, default=60.0,
                        help="print the status table this often, in seconds")
     coord.set_defaults(run=cmd_coordinator)

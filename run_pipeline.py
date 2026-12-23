@@ -8,6 +8,13 @@ to be started once and left alone for a fortnight.
     python run_pipeline.py --status                  # where is it up to?
     python run_pipeline.py --plan                    # what it would do, without doing it
     python run_pipeline.py --days 14 --own-senses yes  # also train its own ear
+    python run_pipeline.py --days 14 --distributed    # count the vocabulary on the
+                                                      # owner's enrolled devices too
+
+**Transcoding is not a stage.** Shrinking a 1080p archive to the 128p the brain looks at
+(``scripts/transcode_life.py``, which can also run on the owner's enrolled devices with
+``--distributed``) is a separate step the owner runs first, on the originals, into
+``corpora/video``; this pipeline reads what it produced and never touches the archive.
 
 It checks the machine first and refuses to start on a blocking problem — a dead driver,
 a full disk — because those cost days rather than minutes when found late.
@@ -442,8 +449,11 @@ class Pipeline:
         roots = [r for r in (self.corpora / "text", self.corpora / "video") if r.exists()]
         if not roots:
             return None
-        return [PYTHON, "scripts/build_vocabulary.py", *roots,
-                "--teacher", f"hf:{self.teacher.name}", "--out", self.vocabulary]
+        command = [PYTHON, "scripts/build_vocabulary.py", *roots,
+                   "--teacher", f"hf:{self.teacher.name}", "--out", self.vocabulary]
+        if getattr(self.args, "distributed", False):
+            command.append("--distributed")      # same counts, also on enrolled devices
+        return command
 
     def stage_vocabulary(self, budget: float) -> int:
         """Cut the teacher's vocabulary to what this corpus uses — before anything trains.
@@ -659,7 +669,11 @@ class Pipeline:
 
         print(f"\nteacher     {describe(self.teacher)}")
         if self.teacher is not None:
-            print(f"vocabulary  {self.vocabulary or 'the teacher’s full vocabulary'} — fixed for life")
+            print(f"vocabulary  {self.vocabulary or 'the teacher’s full vocabulary'} — fixed for life"
+                  + (" · counted here and on the enrolled devices"
+                     if getattr(self.args, "distributed", False) else ""))
+        print("transcoding not a stage: run scripts/transcode_life.py ARCHIVE --out "
+              f"{self.corpora / 'video'} [--distributed] first, on the originals")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -703,6 +717,11 @@ def build_parser() -> argparse.ArgumentParser:
                              "'none' keeps the teacher's full vocabulary")
     parser.add_argument("--set", action="append", metavar="field=value",
                         help="override any Config field, passed to every trainer")
+    parser.add_argument("--distributed", action="store_true",
+                        help="count the vocabulary on the owner's enrolled devices as well "
+                             "(build_vocabulary.py --distributed; same result). Transcoding "
+                             "is not a stage: run scripts/transcode_life.py [--distributed] "
+                             "yourself, before this")
     parser.add_argument("--status", action="store_true", help="report progress and exit")
     parser.add_argument("--plan", action="store_true", help="show the plan and exit")
     parser.add_argument("--reset", metavar="STAGE", help="mark a stage pending and re-run it")

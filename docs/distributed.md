@@ -140,6 +140,20 @@ scratch core, which is how the tests run a teacher with no download.
 - Results carry checksums, and deterministic tasks are cross-checked.
 - `status` shows each device, its capabilities, its current task, its throughput, and
   its failures.
+- **A device hosting a model is kept for it.** A model task (`teacher_targets`,
+  `generate`) is waited on — a training step stands still for its targets, up to 120 s —
+  while `transcode` and `vocab_count` are bulk work that can go anywhere. A device that
+  can host models is *reserved* while it is running a model task, while a model task it
+  could run is waiting, and for `model_reserve` seconds (default 300) after it was last
+  leased or returned one. A reserved device is leased model tasks only; bulk work goes
+  to other devices or waits. Five minutes is longer than the gap between a run's text
+  steps, so a teacher in use stays reserved for the whole run, while a host nobody has
+  asked for a model in five minutes transcodes like any other device. When a model task
+  arrives for a host whose slots are all taken by bulk work, one bulk task there is
+  cancelled and queued again (`preempt` in the coordinator's events; not a failure), and
+  the model task takes the slot as soon as the worker says the bulk task stopped. Model
+  tasks are also scheduled before bulk tasks. `status` shows a reserved device as "kept
+  for models" with the reason; `coordinator --model-reserve SECONDS` changes the window.
 
 ## Integration
 
@@ -166,9 +180,9 @@ A refusal for a mismatch turns distillation off for the run and says so.
 teacher, but asks for 4-bit; the `--set` form chooses bf16.) The training process starts
 the coordinator itself, from `~/.brain/devices.json`, on `BRAIN_COORDINATOR_PORT`
 (default 47475): do not also run `python -m brain.distributed coordinator` on that port.
-`status` from another terminal shows the devices as usual. Give the teacher's device to
-the teacher: with `--tasks 1` a transcode leased to it would sit in front of the next
-batch's targets.
+`status` from another terminal shows the devices as usual. The teacher's device is kept
+for the teacher (Scheduling, above): with `--tasks 1` a transcode leased to it would
+otherwise sit in front of the next batch's targets.
 
 **Prefetch.** `LifespanTrainer.lookahead(sampler)` draws one batch ahead. When the
 teacher is remote and the next batch is text, its targets are requested the moment it
@@ -205,9 +219,60 @@ the agency loads neither (a test checks); and the object the self holds can gene
 text with the owner's model on the owner's device and nothing else — no `submit`, no
 device choice, no enrollment. Code the being writes never runs in that process at all.
 
-### Corpus scripts (not built yet)
+### Corpus scripts
 
-`transcode_life.py --distributed` and `build_vocabulary.py --distributed`.
+Both start a coordinator in the script's own process, from `~/.brain/devices.json` on
+`BRAIN_COORDINATOR_PORT` (`--devices`, `--port`), wait up to `--wait-for-devices`
+seconds (default 15) for the enrolled workers to find it, and stop it when done. A
+training run with a remote teacher holds that port, so they run before or after it (the
+script says so if the port is taken); the pipeline runs them as separate stages anyway.
+The work is handed out by `brain.distributed.fanout.Fanout`: an item goes to a device
+only while devices have a free slot for it (`Coordinator.capacity`, which leaves out a
+device kept for models), the rest is done by this machine's own threads, and when those
+run out of work they take back tasks no device has started (`Coordinator.withdraw`).
+
+**`scripts/transcode_life.py --distributed`.** The same per-file transcode (128p short
+side, 16 kHz mono AAC, `veryfast`, CRF 28) as `transcode` tasks, alongside the local
+`--workers` (0: only on the devices). Two modes:
+
+- `--shared-root PATH`: the archive is on storage every worker mounts, each started
+  with `--shared` at its own mount point; PATH is that folder on this machine, and a
+  task names the file relative to it. Workers read the footage themselves. The fast
+  path — and given the numbers above, the only one that scales to the archive.
+- otherwise the file's bytes are shipped in the task (up to 512 MiB a file; larger ones
+  are done locally; at most 2 GiB in flight). The script first prints that the network
+  will bound the run, with the archive's figures (32 days at 1 GbE, 3.2 at 10 GbE, 101
+  over Wi-Fi) and this corpus's own.
+
+Each result's sha256 is checked by the transport and again before writing; the bytes
+go to `NAME.part.mp4`, are decoded (first video and audio frame, PyAV, else
+ffprobe/ffmpeg) and checked for the asked-for short side and sample rate, mono, and
+audio if the source had any, then renamed into place — so anything in `--out` is
+finished, and a re-run skips it (resumable). Local transcodes are checked the same way.
+Transcript sidecars are copied as before. A device that fails or vanishes mid-file has
+the file retried on another device, `max_attempts` (5) times in all; a file that fails
+every attempt is listed at the end with each device's error, and the exit status is 1.
+Progress lines give files done and left, and files/min and MB/s per device (`local` is
+this machine), with a per-device table at the end. `--dry-run` starts nothing.
+
+**`scripts/build_vocabulary.py --distributed`.** The corpus is read here, in the same
+order and with the same `--max-bytes` sample; blocks are packed into shards
+(`--shard-bytes`, default 16 M characters, at most 1,024 blocks) and each shard is
+counted by this machine (`--local-workers`, default 1 — one already uses every core) or
+by a device as a `vocab_count` task with the teacher's `tokenizer.json`. The task's
+`segments` keep the shard's blocks apart, so each is cut and encoded exactly as a local
+count cuts it, and the counts are summed here into each root's array: the vocabulary
+file is byte-identical to a local one (tested, apart from its build time). Before
+sending anything the script checks, on a sample, that the shipped tokenizer gives this
+machine's ids — a `transformers` tokenizer is shipped as its Rust backend with
+truncation and padding off, encoded with `add_special_tokens=False`, which is how it is
+called here — and counts everything locally if it does not. A shard a device fails,
+answers inconsistently (wrong tokenizer digest, ids out of range, a total that does not
+add up, a cross-check disagreement), is counted here instead.
+
+**`run_pipeline.py --distributed`** passes `--distributed` to the vocabulary stage.
+Transcoding is not a pipeline stage: the owner runs `transcode_life.py` on the
+originals first, and the pipeline reads `corpora/video` (said in `--help` and `--plan`).
 
 ### Not yet verified on the real machines
 
@@ -215,4 +280,9 @@ Everything above runs in the tests on 127.0.0.1 with scratch cores. Not measured
 9B teacher's forward time on the 32 GB card (the 1.77x assumes it is under the Spark's
 step time), the 15.7 MB result over the real link, bf16 Qwen3.5-9B fitting beside a
 desktop on that card, and the `hf:` tokenizer fingerprint agreeing between the Spark's
-and the PC's `transformers` versions (a mismatch is refused, not silent).
+and the PC's `transformers` versions (a mismatch is refused, not silent). For the
+corpus scripts: transcode throughput per device and the shipped-bytes mode over a real
+1 GbE or Wi-Fi link, a real NAS mounted under different paths on different workers,
+files over 512 MiB, `vocab_count` with the real Qwen `tokenizer.json` (~11 MB per
+shard) on a phone, and whether five minutes is the right `model_reserve` for a real
+run's mix of text and video steps.
