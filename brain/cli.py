@@ -91,7 +91,7 @@ def load_config(
             choice = choose_teacher(preset, teacher)
             cfg = replace(cfg, teacher=choice.name if choice else "",
                           teacher_quantize=choice.quantize if choice else cfg.teacher_quantize)
-            if choice is not None and f"hf:{choice.name}" != cfg.tokenizer \
+            if choice is not None and choice.tokenizer() != cfg.tokenizer \
                     and not cfg.tokenizer.startswith("sub:"):
                 print(f"!! {choice.name} must share this brain's vocabulary "
                       f"({cfg.tokenizer}); if it does not, distillation stays off.")

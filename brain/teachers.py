@@ -23,6 +23,18 @@ from dataclasses import dataclass
 from typing import Dict, Optional
 
 
+def model_id(name: str) -> str:
+    """The model a teacher name refers to: ``remote:<device>:<model>`` → ``<model>``.
+
+    Where the teacher runs does not change its vocabulary, so every check of the
+    brain's tokenizer against the teacher is made against this.
+    """
+    name = (name or "").strip()
+    if name.startswith("remote:") and name.count(":") >= 2:
+        return name.split(":", 2)[2]
+    return name
+
+
 @dataclass(frozen=True)
 class TeacherChoice:
     name: str
@@ -36,15 +48,19 @@ class TeacherChoice:
             return f"sub:{vocabulary}"
         # A teacher on another machine (remote:<device>:<model>) speaks its model's
         # vocabulary like a local one.
-        model = self.name.split(":", 2)[2] if self.name.startswith("remote:") \
-            and self.name.count(":") >= 2 else self.name
-        return f"hf:{model}"
+        return f"hf:{model_id(self.name)}"
 
 
-# Beside a brain that fills most of the machine, the teacher gets what is left.
+# Beside a brain that fills most of the machine, the teacher gets what is left. On the
+# Spark nothing external runs at all (the owner's rule: only what is trained lives
+# there), so its teacher is served by whichever enrolled machine hosts the model, and
+# the Spark receives top-k targets. With no such machine connected, training continues
+# without distillation and picks it up again when one connects. ``--teacher
+# Qwen/Qwen3.5-9B`` brings it back onto the Spark explicitly.
 RECOMMENDED: Dict[str, Optional[TeacherChoice]] = {
-    "spark": TeacherChoice("Qwen/Qwen3.5-9B", "none", 20.0,
-                           "bf16: no quantization kernels to break on aarch64"),
+    "spark": TeacherChoice("remote:auto:Qwen/Qwen3.5-9B", "4bit", 0.0,
+                           "on an enrolled machine with a GPU (~5.5 GB in 4-bit); "
+                           "the Spark holds none of it"),
     "32gb": TeacherChoice("Qwen/Qwen3.5-4B", "4bit", 3.5, "NF4 beside a full card"),
     "24gb": TeacherChoice("Qwen/Qwen3.5-4B", "4bit", 3.5, "NF4 beside a full card"),
     "16gb": TeacherChoice("Qwen/Qwen3.5-2B", "none", 4.5, "bf16; small enough unquantized"),

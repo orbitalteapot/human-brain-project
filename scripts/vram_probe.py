@@ -60,6 +60,7 @@ from brain.cli import load_config  # noqa: E402
 from brain.config import PRESETS  # noqa: E402
 from brain.curriculum import Curriculum  # noqa: E402
 from brain.data.tokenizer import tokenizer_for  # noqa: E402
+from brain.teachers import model_id
 from brain.hardware import probe as probe_machine, teacher_tokenizer_problem  # noqa: E402
 from brain.teacher import LanguageTeacher, TeacherSpec  # noqa: E402
 from brain.training import LifespanTrainer  # noqa: E402
@@ -431,7 +432,7 @@ def require_teacher(teacher: LanguageTeacher, cfg: Config, vocab: int) -> None:
         raise SystemExit(
             f"\nThe teacher's vocabulary is {teacher.vocab_size()} tokens and the brain's "
             f"is {vocab}; the trainer would turn distillation off.\n"
-            f"Add --set tokenizer=hf:{cfg.teacher}"
+            f"Add --set tokenizer=hf:{model_id(cfg.teacher)}"
         )
 
 
@@ -530,7 +531,7 @@ def main() -> None:
     cfg = probe_config(args.preset, args.set)
     problem = teacher_tokenizer_problem(cfg.teacher, cfg.tokenizer)
     if problem:
-        raise SystemExit(f"{problem}.\nAdd --set tokenizer=hf:{cfg.teacher}")
+        raise SystemExit(f"{problem}.\nAdd --set tokenizer=hf:{model_id(cfg.teacher)}")
 
     if not torch.cuda.is_available():
         raise SystemExit(

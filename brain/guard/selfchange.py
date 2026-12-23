@@ -72,6 +72,8 @@ PROTECTED: Tuple[str, ...] = (
     "brain/distributed/",
     "brain/regionparallel/",
     "brain/remote.py",
+    "brain/regions/frozen.py",
+    "brain/regions/sources.py",
     "brain/checkpoint.py",
     ".git",
     ".github/",
@@ -151,7 +153,8 @@ def protection_reason(path: str) -> str:
         return "it is how it is measured"
     if path.startswith(("brain/guard/", "brain/agency/tools")):
         return "it is the gate and the sandbox"
-    if path.startswith(("brain/distributed", "brain/regionparallel", "brain/remote")):
+    if path.startswith(("brain/distributed", "brain/regionparallel", "brain/remote",
+                        "brain/regions/frozen", "brain/regions/sources")):
         return "it holds the keys to your other machines"
     return "it is the owner's"
 

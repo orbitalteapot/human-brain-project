@@ -261,7 +261,9 @@ def teacher_tokenizer_problem(teacher: str, tokenizer: str) -> Optional[str]:
     it is the state the run starts in. The only spelling that guarantees a shared token
     space is the teacher's own tokenizer, so that is what is required.
     """
-    teacher = (teacher or "").strip()
+    from .teachers import model_id
+
+    teacher = model_id(teacher)      # a remote teacher speaks its model's vocabulary
     if not teacher:
         return None
     tokenizer = (tokenizer or "byte").strip()

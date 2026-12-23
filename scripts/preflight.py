@@ -210,7 +210,9 @@ def check_teacher(
     """
     from brain.hardware import teacher_budget_note, teacher_tokenizer_problem
 
-    name = (cfg.teacher or "").strip()
+    from brain.teachers import model_id
+
+    name = model_id(cfg.teacher or "")
     if not name:
         report.add(OK, "teacher", "none — language from the corpus alone")
         return
@@ -222,6 +224,18 @@ def check_teacher(
                    f"Add --set tokenizer=hf:{name}. As it stands, {problem}.")
     else:
         report.add(OK, "teacher tokenizer", f"hf:{name} — distillation is defined")
+
+    if (cfg.teacher or "").startswith("remote:"):
+        # Served by another machine: nothing of it loads here, so the local loading
+        # checks below do not apply. What matters is that some enrolled device hosts it.
+        device = cfg.teacher.split(":", 2)[1]
+        report.add(OK, "teacher", f"{name} on {'any enrolled device hosting it' if device == 'auto' else device}"
+                                  f" — nothing of it runs here; without one connected, training "
+                                  f"continues without distillation until one is")
+        if version_of("transformers") is None:
+            report.add(FAIL, "transformers", "does not import — it builds the brain's hf: tokenizer",
+                       "pip install transformers")
+        return
 
     # transformers builds the teacher and the brain's hf: tokenizer; accelerate places
     # the teacher with device_map="auto", which OpenCore.load always asks for on a GPU.
@@ -400,7 +414,16 @@ def check_senses(report: Report, cfg, encode_here: bool = False, batch: int = 4,
         report.add(OK, "senses", "grown — vision from pixels, hearing from the waveform, "
                                  "every weight trained here")
         return
-    memory = training_memory(cfg, batch, encoders_here=encode_here)
+    try:
+        memory = training_memory(cfg, batch, encoders_here=encode_here)
+    except OSError as error:
+        # The brain's size depends on its vocabulary, read from the teacher's tokenizer;
+        # with it neither cached nor downloadable, say so rather than end the report.
+        report.add(WARN, "senses", f"borrowed — size not estimated: the tokenizer "
+                                   f"{cfg.tokenizer!r} could not be read ({str(error)[:120]})",
+                   "Run once with network access so the tokenizer is cached, or build the "
+                   "vocabulary first (scripts/build_vocabulary.py).")
+        return
     report.add(OK, "senses", f"borrowed — {memory['trainable'] / 1e9:.2f}B trainable here, "
                              f"{memory['frozen_parameters'] / 1e6:.0f}M frozen elsewhere")
     report.add(OK, "frozen encoders", describe_choice(encode_here, not encode_here or bool(enrolled)))

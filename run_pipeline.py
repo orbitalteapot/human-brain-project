@@ -453,7 +453,7 @@ class Pipeline:
         if not roots:
             return None
         command = [PYTHON, "scripts/build_vocabulary.py", *roots,
-                   "--teacher", f"hf:{self.teacher.name}", "--out", self.vocabulary]
+                   "--teacher", self.teacher.tokenizer(), "--out", self.vocabulary]
         if getattr(self.args, "distributed", False):
             command.append("--distributed")      # same counts, also on enrolled devices
         return command

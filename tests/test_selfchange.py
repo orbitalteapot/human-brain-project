@@ -158,7 +158,8 @@ def test_how_it_is_measured_and_the_gate_are_out_of_reach(repo):
         assert "how it is measured" in change.detail
     for path in ("brain/guard/selfchange.py", "brain/guard/containment.py", "brain/agency/tools.py",
                  "brain/distributed/devices.py", "brain/remote.py", ".github/workflows/x.yml",
-                 "./.git/config", "brain/selfhood/interoception.py", "tests/self/conftest.py"):
+                 "./.git/config", "brain/selfhood/interoception.py", "tests/self/conftest.py",
+                 "brain/regions/frozen.py", "brain/regions/sources.py"):
         assert is_protected(path), path
     for path in ("brain/helpers.py", "brain/agency/mind.py", "tests/self/test_mine.py", "talk.py"):
         assert not is_protected(path), path

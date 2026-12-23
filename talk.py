@@ -103,6 +103,9 @@ def main() -> None:
                              "without network; only where containment holds. Default on")
     parser.add_argument("--memory-budget-gb", type=float, default=None,
                         help="the most training memory growing its core may reach")
+    from brain.regionparallel.launch import add_feature_arguments
+
+    add_feature_arguments(parser)    # its senses, served by the feature hosts
     parser.add_argument("--deliberation", type=int, default=3,
                         help="actions it may take before answering")
     parser.add_argument("--learn-every", type=int, default=4,
@@ -129,6 +132,15 @@ def main() -> None:
     else:
         print("No checkpoint — this self has lived nothing yet, and its choices are random.")
     brain.eval()
+
+    # Borrowed senses: camera and microphone go to a feature host's frozen encoder.
+    # With none serving, that sense is unavailable and its body says so; this machine
+    # runs an encoder only with --encode-on-coordinator.
+    feature_server = None
+    if getattr(cfg, "senses", "grown") == "pretrained":
+        from brain.regionparallel.launch import start_features
+
+        brain.feature_source, feature_server = start_features(args, cfg, device, None, raw_only=True)
 
     state = MindState.load_or_new(args.state, device)
     episodes = args.state.with_suffix(".episodes")
@@ -292,6 +304,10 @@ def main() -> None:
                     print(f"  [learned from its last choices: policy {update['policy']:+.4f}]")
     finally:
         nerves.stop()
+        if getattr(getattr(brain, "feature_source", None), "pool", None) is not None:
+            brain.feature_source.pool.stop()
+        if feature_server is not None:
+            feature_server.stop()
         session.save()
         save_mind(mind, args.checkpoint)
         print(f"\nState saved. {len(self_model)} things remembered about itself.")
