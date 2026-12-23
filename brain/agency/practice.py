@@ -1227,6 +1227,7 @@ def practice_night(trainer, journal, corpus, episodic=None, self_model=None, *,
        correct) pairs (:func:`train_metacognition`).
     """
     from ..interface import InteractionSession
+    from ..interface.continuity import Life                     # continuity
     from ..memory import EpisodicStore, MindState
     from ..selfhood import SelfModel
     from .mind import Mind
@@ -1268,7 +1269,8 @@ def practice_night(trainer, journal, corpus, episodic=None, self_model=None, *,
             cfg.model_dim, max(int(cfg.episodic_capacity), 1), identity_dim=cfg.identity_dim)
         session = InteractionSession(
             model, cfg, trainer.device, episodic=episodes, ear_backend="learned",
-            state=MindState(experience_seconds=float(trainer.curriculum.experience_seconds)))
+            state=MindState(experience_seconds=float(trainer.curriculum.experience_seconds)),
+            life=Life.from_trainer(trainer))                     # continuity
         session.senses_reporter = lambda *_: None       # nobody is watching at night
         mind = Mind(session, self_model=self_model)
         try:

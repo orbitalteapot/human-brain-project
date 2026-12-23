@@ -266,6 +266,13 @@ class LifespanTrainer:
         # chunks while backpropagation still stops at the chunk boundary.
         self.streams: Dict[str, tuple] = {}
         self.stream_limit = 512
+        # >>> continuity: the most chunks a narrative state had been folded over when a
+        # window perceived it — how far a conversation may carry one and stay inside what
+        # this brain has lived (brain/interface/continuity.py). Bookkeeping only.
+        self.narrative_horizon = 0
+        self._stream_depths: Dict[str, int] = {}
+        self._perceived_depths: list = []
+        # <<< continuity
 
         # What counts as worth remembering, per modality. Running means rather than
         # constants, so the bar rises as the model gets better at each and the store
@@ -657,6 +664,7 @@ class LifespanTrainer:
         memory = self.model.initial_memory(batch_size, self.device).to(dtype)
         narrative = self.narrative.initial_state(batch_size, self.device).to(dtype)
         resumed = 0
+        self._perceived_depths = [0] * batch_size                     # continuity
 
         streams, chunks = batch.get("stream"), batch.get("chunk")
         if streams is None or chunks is None:
@@ -673,6 +681,10 @@ class LifespanTrainer:
             memory[row] = saved_memory.to(self.device, dtype)
             narrative[row] = saved_narrative.to(self.device, dtype)
             resumed += 1
+            # >>> continuity
+            self._perceived_depths[row] = self._stream_depths.get(key, 1)
+            self.narrative_horizon = max(self.narrative_horizon, self._perceived_depths[row])
+            # <<< continuity
         return memory, narrative, resumed
 
     @torch.no_grad()
@@ -688,10 +700,13 @@ class LifespanTrainer:
                 memory[row].detach().cpu(),
                 narrative[row].detach().cpu(),
             )
+            perceived = self._perceived_depths                          # continuity
+            self._stream_depths[key] = (perceived[row] if row < len(perceived) else 0) + 1
         # Films the loader has moved on from would otherwise accumulate forever.
         if len(self.streams) > self.stream_limit:
             for key in list(self.streams)[: len(self.streams) - self.stream_limit]:
                 del self.streams[key]
+                self._stream_depths.pop(key, None)                     # continuity
 
     # ------------------------------------------------ senses trained elsewhere
     def _encode_split(self, window: int, **inputs) -> Dict[str, torch.Tensor]:
@@ -1835,6 +1850,7 @@ class LifespanTrainer:
             ),
             "last_surprise": self._last_surprise,
             "learning_progress": self._learning_progress,
+            "narrative_horizon": self.narrative_horizon,             # continuity
             # Which senses, and for borrowed ones the frozen encoders' specs and
             # fingerprints: the hosts are checked against them on resume. The
             # encoders' weights are never in this file.
@@ -2030,6 +2046,7 @@ class LifespanTrainer:
         self._last_self_state = None if carried is None else carried
         self._last_surprise = float(checkpoint.get("last_surprise", 0.0))
         self._learning_progress = float(checkpoint.get("learning_progress", 0.0))
+        self.narrative_horizon = int(checkpoint.get("narrative_horizon", 0))   # continuity
 
         # The JSON copy is authoritative when it is newer or the checkpoint predates
         # the self-system: it is the one file written to survive an architecture change.

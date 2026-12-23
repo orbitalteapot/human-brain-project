@@ -27,7 +27,7 @@ from ..data.tokenizer import ByteTokenizer, tokenizer_for
 from ..memory.episodic import familiarity
 from ..memory import EntityStore, EpisodicStore, EventSegmenter, MindState
 from ..periphery.ear import build_ear
-from ..selfhood.interoception import widen
+from .continuity import Continuity, Life                         # continuity
 
 
 class InteractionSession:
@@ -42,11 +42,18 @@ class InteractionSession:
         episodic: Optional[EpisodicStore] = None,
         ear_backend: str = "whisper",
         state_path: Optional[Path] = None,
+        life: Optional[Life] = None,
     ):
         self.model = model.eval()
         self.cfg = cfg
         self.device = device
         self.state = state or MindState()
+        # >>> continuity: each moment assembled as training assembles it, carrying what
+        # the life it was trained in left (``life``: ``Life.from_checkpoint``) — the
+        # narrative, drives, age, the monitor's scales (brain/interface/continuity.py).
+        self.continuity = Continuity(cfg, life)
+        self.continuity.begin(self.state, self.model)
+        # <<< continuity
         self.self_observation = None
         self.episodic = episodic or EpisodicStore(
             cfg.model_dim, cfg.episodic_capacity, identity_dim=cfg.identity_dim
@@ -158,35 +165,34 @@ class InteractionSession:
         dtype = self.cfg.torch_dtype
         tokens = self.tokenizer.encode(text).unsqueeze(0).to(self.device)
         batch = 1
+        video = self._video_tensor().to(dtype) if self.sees else None
+        audio = self._audio_tensor().to(dtype) if self.hears else None
+        sensors = torch.zeros(batch, self.cfg.sensor_dim, device=self.device, dtype=dtype)
+        gate = torch.ones(batch, 1, device=self.device, dtype=dtype)
+        # >>> continuity: telemetry, drives and age as training's clock gives them; the
+        # narrative token training always carries; its own state, never absent (neutral
+        # at a first moment, widened if saved before channels were appended); and the
+        # gain affect set on perception a moment ago.
+        carried = self.continuity.inputs(self.state, batch, self.device, dtype)
+        # <<< continuity
 
         outputs = self.model.encode(
-            video=self._video_tensor().to(dtype) if self.sees else None,
-            audio=self._audio_tensor().to(dtype) if self.hears else None,
+            video=video,
+            audio=audio,
             text=tokens,
-            sensors=torch.zeros(batch, self.cfg.sensor_dim, device=self.device, dtype=dtype),
-            telemetry=torch.zeros(batch, self.cfg.telemetry_dim, device=self.device, dtype=dtype),
-            drives=(
-                self.state.drives
-                if self.state.drives is not None
-                else torch.zeros(batch, self.cfg.drive_dim, device=self.device, dtype=dtype)
-            ),
-            age_fraction=torch.full(
-                (batch, 1), min(self.state.age_years / self.cfg.years, 1.0),
-                device=self.device, dtype=dtype,
-            ),
-            language_gate=torch.ones(batch, 1, device=self.device, dtype=dtype),
+            sensors=sensors,
+            telemetry=carried["telemetry"],                      # continuity
+            drives=carried["drives"],                            # continuity
+            age_fraction=carried["age_fraction"],                # continuity
+            language_gate=gate,
             memory=self.state.memory,
             episodic_store=self.episodic.active() if len(self.episodic) else None,
-            narrative=self.state.narrative,
+            narrative=carried["narrative"],                      # continuity
             # How it was a moment ago, perceived now — exactly as in training. Without
             # this the self channel that training spends its effort on is dormant in
             # every conversation, and the being talks without access to its own state.
-            # A state saved before channels were appended is widened with their
-            # neutral values.
-            interoception=(
-                widen(self.state.interoception).to(self.device, dtype)
-                if self.state.interoception is not None else None
-            ),
+            interoception=carried["interoception"],              # continuity
+            affect_gain=carried["affect_gain"],                  # continuity
             decode_visual=False,
             mask_audio=False,
             previous=self.state.sources,                         # connectome
@@ -204,7 +210,15 @@ class InteractionSession:
         # a conversation has nothing predicted, so nothing to be surprised by.
         previous = self._predicted_next
         if previous is not None and previous.shape == outputs["workspace"].shape:
-            surprise = float(self.model.cerebellum.surprise(previous, outputs["workspace"]).mean())
+            # >>> continuity: graded against the moment as the world model was trained to
+            # predict it (perception alone, through its target modules); the online
+            # workspace, memory and all, only where that cannot be had (borrowed senses).
+            actual = self.continuity.target(self.model, carried, video=video, audio=audio,
+                                            text=tokens, sensors=sensors, language_gate=gate)
+            if actual is None or actual.shape != previous.shape:
+                actual = outputs["workspace"]
+            # <<< continuity
+            surprise = float(self.model.cerebellum.surprise(previous, actual).mean())
         else:
             surprise = 0.0
         self._predicted_next = self.model.cerebellum.predict_next_passive(
@@ -219,7 +233,11 @@ class InteractionSession:
         # every turn — a self-report about nothing.
         own_logits = None
         self.last_understanding = None
-        if text.strip():
+        # continuity: whenever words are perceived at all — as training reads its own
+        # answer at every window its gate is open, a window with nothing said included.
+        # Only on spoken moments, a silent one was left at confidence 0.5, a value
+        # training never produced.
+        if float(gate.reshape(-1)[0]) > 0.0:
             own_logits = self.model.language_logits(
                 outputs.get("production_state", outputs["memory_latent"]),  # connectome
                 tokens, context=outputs["workspace_tokens"]
@@ -243,16 +261,18 @@ class InteractionSession:
         expected = outputs.get("expected_progress")
         expected = float(expected.detach().float().mean()) if expected is not None else 0.0
 
+        # continuity: the self feels the last chunk's mean surprise, as training's does
+        felt = self.continuity.felt_surprise(self.state, surprise)
         self.self_observation = self.model.self_system.observe(
             outputs["memory"],
-            surprise=torch.full((outputs["memory"].shape[0],), surprise, device=outputs["memory"].device),
+            surprise=torch.full((outputs["memory"].shape[0],), felt, device=outputs["memory"].device),
             learning_progress=progress,
             expected_progress=expected,
             familiarity=familiarity(self.model, outputs["memory_latent"], self.episodic),
             action=outputs["action_logits"].argmax(dim=-1),
             logits=own_logits,
-            drives=self.state.drives,
-            age_fraction=min(self.state.age_years / max(self.cfg.years, 1e-9), 1.0),
+            drives=carried["drives"],                            # continuity
+            age_fraction=carried["age"],                         # continuity
             boundary=False,
             embodiment=self.body.channels() if self.body is not None else None,
             # What its introspective sense reads beside memory: the workspace's summary
@@ -260,6 +280,9 @@ class InteractionSession:
             workspace=outputs["workspace"],
         )
         self.state.interoception = self.self_observation["tensor"].detach().cpu()
+        # >>> continuity: narrative chunk, regulated drives, gain, the monitor's scales
+        self.continuity.after(self.state, self.model, outputs, self.self_observation, carried)
+        # <<< continuity
 
         if self.segmenter.observe(surprise) and text.strip():
             self.episodic.write(

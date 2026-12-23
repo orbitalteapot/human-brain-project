@@ -38,6 +38,7 @@ from brain.agency.build import build_mind, save_mind
 from brain.checkpoint import load_compatible
 from brain.cli import load_config, resolve_device
 from brain.interface import InteractionSession, create_app, serve
+from brain.interface.continuity import Life
 from brain.memory import EpisodicStore, MindState
 from brain.runlock import choose_device, explain
 
@@ -89,6 +90,7 @@ def main() -> None:
     device = resolve_device(choice)
 
     model = Brain(cfg).to(device=device, dtype=cfg.torch_dtype)
+    life = None                        # what conversation carries from training (continuity)
     if args.checkpoint.exists():
         payload = torch.load(args.checkpoint, map_location=device, weights_only=False)
         if "model" in payload:
@@ -98,6 +100,7 @@ def main() -> None:
 
             payload = replace_senses(payload, cfg.senses)
         loaded, _, missing = load_compatible(model, payload.get("model", payload))
+        life = Life.from_checkpoint(payload, cfg, device, model=model)  # continuity
         print(f"Loaded {loaded} tensors from {args.checkpoint} ({len(missing)} newly initialized).")
     else:
         print(
@@ -135,7 +138,7 @@ def main() -> None:
 
     session = InteractionSession(
         model, cfg, device, state=state, episodic=episodic,
-        ear_backend=args.ear, state_path=args.state,
+        ear_backend=args.ear, state_path=args.state, life=life,
     )
     from brain.remote import embody, with_aux
 
@@ -162,7 +165,8 @@ def main() -> None:
 
         library = Library(args.library) if args.library else None
         session.autonomy = AutonomyLoop(
-            model, cfg, device, state=state, library=library, segmenter=session.segmenter
+            model, cfg, device, state=state, library=library, segmenter=session.segmenter,
+            continuity=session.continuity,                       # continuity: one stream
         )
         print(
             "Autonomous: it will read and ask unprompted."

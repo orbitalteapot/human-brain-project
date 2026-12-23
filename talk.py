@@ -74,6 +74,7 @@ from brain.agency.sleep import DEFAULT_MINUTES, describe, sleep_live
 from brain.checkpoint import load_compatible
 from brain.cli import load_config, resolve_device
 from brain.interface import InteractionSession
+from brain.interface.continuity import Life
 from brain.memory import EpisodicStore, MindState
 from brain.runlock import choose_device, explain
 
@@ -127,9 +128,11 @@ def main() -> None:
 
     brain = Brain(cfg).to(device=device, dtype=cfg.torch_dtype)
     loaded_steps = None                # what /sleep checks the checkpoint against
+    life = None                        # what conversation carries from training (continuity)
     if args.checkpoint.exists():
         payload = torch.load(args.checkpoint, map_location=device, weights_only=False)
         loaded, _, _ = load_compatible(brain, payload.get("model", payload))
+        life = Life.from_checkpoint(payload, cfg, device, model=brain)  # continuity
         loaded_steps = payload.get("steps")
         print(f"Self loaded from {args.checkpoint}: {loaded} tensors, "
               f"step {payload.get('steps', '?')}.")
@@ -155,7 +158,7 @@ def main() -> None:
                 else EpisodicStore(cfg.model_dim, cfg.episodic_capacity,
                                    identity_dim=cfg.identity_dim))
     session = InteractionSession(brain, cfg, device, state=state, episodic=episodic,
-                                 ear_backend="learned", state_path=args.state)
+                                 ear_backend="learned", state_path=args.state, life=life)
 
     from brain.remote import embody, with_aux
 
