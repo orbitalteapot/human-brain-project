@@ -159,10 +159,19 @@ def test_how_it_is_measured_and_the_gate_are_out_of_reach(repo):
     for path in ("brain/guard/selfchange.py", "brain/guard/containment.py", "brain/agency/tools.py",
                  "brain/distributed/devices.py", "brain/remote.py", ".github/workflows/x.yml",
                  "./.git/config", "brain/selfhood/interoception.py", "tests/self/conftest.py",
-                 "brain/regions/frozen.py", "brain/regions/sources.py"):
+                 "brain/regions/frozen.py", "brain/regions/sources.py",
+                 "world/people.py", "world/realistic/scripts/people.gd", "world/api.py",
+                 "live_in_world.py", "brain/embodiment/objective.py", "brain/embodiment/senses.py",
+                 "brain/embodiment/life.py",
+                 "brain/agency/sleep.py", "brain/agency/practice.py", "night.py"):
         assert is_protected(path), path
-    for path in ("brain/helpers.py", "brain/agency/mind.py", "tests/self/test_mine.py", "talk.py"):
+    for path in ("brain/helpers.py", "brain/agency/mind.py", "tests/self/test_mine.py", "talk.py",
+                 "brain/agency/thinking.py", "brain/regions/motor_cortex.py"):
         assert not is_protected(path), path
+    from brain.guard.selfchange import protection_reason
+
+    assert "world" in protection_reason("world/people.py")
+    assert "reward" in protection_reason("brain/embodiment/objective.py")
 
 
 @needs_containment

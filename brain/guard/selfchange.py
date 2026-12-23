@@ -75,6 +75,22 @@ PROTECTED: Tuple[str, ...] = (
     "brain/regions/frozen.py",
     "brain/regions/sources.py",
     "brain/checkpoint.py",
+    # Its reality: the world, the people in it, and the contract between them and it.
+    "world/",
+    # What it perceives and what counts as reward: the relay of its senses and acts, how
+    # its senses are encoded, what it is rewarded for, and the caregiver of its infancy.
+    # A self that could edit these could make food appear, forge what it sees, or pay
+    # itself for nothing.
+    "live_in_world.py",
+    "run_life.py",
+    "brain/embodiment/",          # the body's interface to the world, its rewards, its caregiver
+    # The guards of its nights: what was forgotten, when the night ends, what practice
+    # counts as right.
+    "brain/agency/sleep.py",
+    "brain/agency/night.py",
+    "brain/agency/practice.py",
+    "night.py",
+    "system_check.py",
     ".git",
     ".github/",
     ".claude/",
@@ -149,6 +165,13 @@ def touched(repo: Path, diff: str) -> Tuple[List[str], str]:
 
 
 def protection_reason(path: str) -> str:
+    if path.startswith("world/"):
+        return "it is the world and the people in it, not itself"
+    if path.startswith(("live_in_world", "run_life", "brain/embodiment/")):
+        return "it decides what it perceives and what counts as reward"
+    if path.startswith(("brain/agency/sleep", "brain/agency/night", "night.py",
+                        "brain/agency/practice", "system_check")):
+        return "it guards its nights and scores its practice"
     if path.startswith(("brain/eval/", "tests/", "selfcheck.py", "brain/selfhood/interoception")):
         return "it is how it is measured"
     if path.startswith(("brain/guard/", "brain/agency/tools")):
