@@ -205,6 +205,16 @@ def main() -> None:
         args.competence_control,
     )
 
+    decisions = log_path(args.checkpoint, args.decisions, ".decisions.jsonl")
+    if decisions.exists():
+        from brain.eval.awareness import awareness_lines, privileged_self_knowledge
+
+        rows = [r for r in load_records(decisions) if r.get("self_state")]
+        print()
+        for line in awareness_lines({"privileged": privileged_self_knowledge(rows)})[1:]:
+            print(line)
+        print("                (injection detection runs on the live brain: /aware in talk.py)")
+
     print(
         "\nWhat this cannot tell you: whether anything it does constitutes experience.\n"
         "No measure here could detect that, and none is claimed to.\n"

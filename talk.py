@@ -39,6 +39,7 @@ Commands, typed at the prompt:
   /goal             what it is trying to get better at, and why
   /value            how much each kind of action has actually helped it
   /advisors         which consultants it has asked, per domain, and what each answer did
+  /aware            the self-awareness tests, each against a control (takes a minute)
   /tools            what it can do
   /pending          tools it wrote that are waiting for you
   /show NAME        read the source of a pending tool before deciding
@@ -172,6 +173,12 @@ def main() -> None:
                               f"mean effect on confidence {row['mean_reward']:+.4f}")
                 elif command == "advisors":
                     print(mind.advisors.describe())
+                elif command == "aware":
+                    from brain.eval.awareness import awareness_lines, run_battery
+
+                    print("Planting perturbations in moments of this conversation and measuring...")
+                    for line in awareness_lines(run_battery(mind)):
+                        print(line)
                 elif command in {"tools", "pending", "show", "approve", "reject"}:
                     print(tool_command(toolbox, command, argument))
                 elif command == "trace":

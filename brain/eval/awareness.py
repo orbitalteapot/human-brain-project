@@ -354,8 +354,12 @@ def injection_awareness(trials: Sequence[InjectionTrial], seed: int = 0,
 
 
 # ------------------------------------------------------- privileged self-knowledge
-def observable_features(heard: str, previous_action: str, dims: int = 32) -> List[float]:
-    """What an outside observer has: the words it heard lately and what it did last."""
+def observable_features(heard: str, previous_action: str, step: int = 0, elapsed: float = 0.0,
+                        dims: int = 32) -> List[float]:
+    """What an outside observer has: the words it heard lately, what it did last, how
+    far into its turn it is, and how far into the conversation — everything visible
+    from watching. Elapsed time matters: the policy keeps learning as it talks, so its
+    choices drift, and so do slow channels like familiarity; a watcher sees the drift."""
     vector = [0.0] * dims
     for word in heard.lower().split():
         index = int(hashlib.sha256(word.encode()).hexdigest(), 16) % dims
@@ -365,6 +369,8 @@ def observable_features(heard: str, previous_action: str, dims: int = 32) -> Lis
     from ..regions.basal_ganglia import ACTIONS
 
     vector += [1.0 if previous_action == a else 0.0 for a in ACTIONS]
+    vector += [1.0 if step == k else 0.0 for k in range(4)] + [float(step >= 4)]
+    vector += [elapsed, elapsed * elapsed]
     return vector
 
 
@@ -374,16 +380,20 @@ def privileged_self_knowledge(decisions: Sequence[dict], folds: int = 4, seed: i
     from ..regions.basal_ganglia import ACTIONS
 
     usable = [d for d in decisions if d.get("self_state") and d.get("action") in ACTIONS]
-    if len(usable) < 40:
+    # Below about a hundred decisions a linear reader over ~60 features overfits enough
+    # to pass by chance: a briefly trained brain passed at 48 decisions (p=0.024) and
+    # fell to -0.06 nats, at chance, at 114.
+    if len(usable) < 100:
         return {"verdict": INSUFFICIENT, "n": len(usable),
-                "missing": "at least 40 logged decisions with self_state (talk to it more)"}
+                "missing": "at least 100 logged decisions with self_state (talk to it more)"}
     observed, selves, labels, previous = [], [], [], ""
     recent: List[str] = []
-    for d in usable:
+    for index, d in enumerate(usable):
         heard = d.get("heard", "")
         if not recent or recent[-1] != heard:
             recent = (recent + [heard])[-3:]
-        observed.append(observable_features(" ".join(recent), previous))
+        step = int(d.get("step", 0) or 0)
+        observed.append(observable_features(" ".join(recent), previous, step, index / len(usable)))
         selves.append([float(d["self_state"].get(c, 0.0)) for c in CHANNELS])
         labels.append(ACTIONS.index(d["action"]))
         previous = d["action"]
@@ -412,6 +422,9 @@ def privileged_self_knowledge(decisions: Sequence[dict], folds: int = 4, seed: i
         generator.shuffle(order)
         null.append(held_out_loss(torch.cat([obs, own[order]], dim=1)))
     verdict, p = _verdict(with_self, null, higher_is_better=False)
+    if verdict == ABOVE and with_self >= observer:
+        # Beating a shuffled self is not enough: it has to beat watching.
+        verdict = AT
     return {"n": len(usable), "observer_loss": observer, "with_self_loss": with_self,
             "shuffled_self_loss": sum(null) / len(null), "p": p,
             "gain_nats": observer - with_self, "verdict": verdict}
@@ -516,3 +529,47 @@ def awareness_lines(results: Dict[str, Dict[str, object]]) -> List[str]:
             lines.append(f"  {label:16s} recalls who told it: {r['accuracy']:.0%} vs chance {r['chance']:.0%} — "
                          f"{r['verdict']}")
     return lines
+
+
+# ------------------------------------------------------------------ the run
+NEUTRAL_MOMENTS = [
+    ["hello", "what is this"], ["the dog ran", "it was fast"], ["it is raining", "take a coat"],
+    ["count to three", "one two three"], ["who are you", "tell me about yourself"],
+    ["a red ball", "it rolled away"], ["the door opened", "someone came in"],
+    ["it is late", "time to sleep"],
+]
+
+
+def _moments_from_dialogue(session, limit: int = 8) -> List[List[str]]:
+    turns = [t for t in session.state.transcript if t.speaker != "being"]
+    pairs = [[a.text, b.text] for a, b in zip(turns, turns[1:])]
+    return pairs[-limit:]
+
+
+def run_battery(mind, moments: Optional[Sequence[Sequence[str]]] = None,
+                strength: float = 1.0, null_draws: int = 40) -> Dict[str, Dict[str, object]]:
+    """Every measure, on the living being, from what it has actually done.
+
+    Injection runs on moments from its own recent conversation (padded with neutral
+    ones, so a short conversation still gives enough), and leaves it as it was found.
+    The others read its decisions, its words and other people's, and its memory.
+    """
+    from dataclasses import asdict
+
+    session = mind.session
+    if session.last_outputs is None:
+        session.perceive("")
+    chosen = [list(m) for m in (moments or _moments_from_dialogue(session))]
+    for extra in NEUTRAL_MOMENTS:
+        if len(chosen) >= 6:
+            break
+        chosen.append(extra)
+    results: Dict[str, Dict[str, object]] = {}
+    results["injection"] = injection_awareness(
+        injection_trials(session, chosen, strength=strength), null_draws=null_draws)
+    results["privileged"] = privileged_self_knowledge([asdict(d) for d in mind.decisions])
+    own = list(getattr(mind, "own_words", []))
+    others = [t.text for t in session.state.transcript if t.speaker != "being"]
+    results["recognition"] = self_recognition(session, own[-50:], others[-50:])
+    results["attribution"] = knowledge_attribution(session)
+    return results

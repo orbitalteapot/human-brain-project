@@ -329,6 +329,7 @@ class Decision:
     # what the second (what an observer sees) does.
     self_state: Dict[str, float] = field(default_factory=dict)
     heard: str = ""
+    step: int = 0              # which deliberation step of its turn (0 = first choice)
 
 
 @dataclass
@@ -402,6 +403,10 @@ class Mind:
         self._body_seen = 0                     # body events already in its autobiography
         self._asked: str = ""
         self._heard: str = ""
+        self._step = 0
+        # What its own speech wrote (the draft, before any borrowed voice words the
+        # reply): the self-recognition measure reads these, never templates or a voice.
+        self.own_words: List[str] = []
         self._pending_states: List[torch.Tensor] = []
         self._pending_actions: List[int] = []
         self._pending_rewards: List[float] = []
@@ -633,7 +638,7 @@ class Mind:
         trace: List[Dict[str, object]] = []
         chosen: List[str] = []
 
-        for _ in range(max(self.max_deliberation, 1)):
+        for self._step in range(max(self.max_deliberation, 1)):
             self.embody()                      # a part can join or leave mid-turn
             choice = self.decide()
             before = self.confidence()
@@ -671,6 +676,8 @@ class Mind:
             reply = question_for_you
         else:
             draft = self._own_voice(heard)
+            if draft.strip():
+                self.own_words = (self.own_words + [draft.strip()])[-200:]
             reply = self._reply(heard, learned, found, draft=draft)
         self.session.state.remember_turn("being", reply, time.time(),
                                          self.session.state.age_years)
@@ -906,7 +913,7 @@ class Mind:
             confidence_before=before, confidence_after=after,
             goal=self.goal.domain if self.goal else "", detail=detail[:200], reward=reward,
             probabilities=dict(choice.get("probabilities") or {}), instrument=instrument,
-            self_state=dict(choice.get("self_state") or {}), heard=self._heard[:200],
+            self_state=dict(choice.get("self_state") or {}), heard=self._heard[:200], step=self._step,
         )
         self.decisions.append(decision)
         self._unwritten_row("decisions", asdict(decision))
@@ -927,7 +934,7 @@ class Mind:
             confidence_before=confidence, confidence_after=confidence,
             goal=self.goal.domain if self.goal else "",
             probabilities=dict(choice.get("probabilities") or {}),
-            self_state=dict(choice.get("self_state") or {}), heard=self._heard[:200],
+            self_state=dict(choice.get("self_state") or {}), heard=self._heard[:200], step=self._step,
         )
         self._unwritten_row("decisions", asdict(decision))
 

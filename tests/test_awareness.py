@@ -201,3 +201,23 @@ def test_attribution_needs_things_it_was_told(mind):
     assert result["verdict"] != INSUFFICIENT
     assert 0.0 <= result["accuracy"] <= 1.0
     assert result["chance"] == pytest.approx(0.5)
+
+
+# ------------------------------------------------------------------ the run
+def test_the_whole_battery_runs_on_a_living_mind(mind):
+    from brain.eval.awareness import run_battery
+
+    mind.max_deliberation = 2
+    for heard in ["hello", "what is a cup", "the dog ran", "it was fast", "who are you"]:
+        mind.turn(heard)
+    episodes = len(mind.session.episodic)
+    memory = mind.session.state.memory.clone()
+    results = run_battery(mind, null_draws=19)
+    assert set(results) == {"injection", "privileged", "recognition", "attribution"}
+    assert results["injection"]["grounding"]["verdict"] == ABOVE
+    assert torch.equal(mind.session.state.memory, memory)
+    assert len(mind.session.episodic) == episodes
+    lines = awareness_lines(results)
+    assert lines[0].startswith("Functional self-awareness")
+    for word in ("injection", "privileged", "self-recognition", "attribution"):
+        assert any(word in line for line in lines), word
