@@ -91,9 +91,19 @@ def _self_touch(being: Being) -> Action:
 
 
 def oracle(being: Being, moment: Moment, rng: random.Random) -> Tuple[Action, int]:
-    """Synthetic: touches itself exactly when it sees a reflected being with a mark."""
-    marked = any(s.reflection and s.kind == "being" and s.marks for s in moment.observation.seen)
-    return (_self_touch(being), 1) if marked else (Action(), 0)
+    """Synthetic, and privileged (it knows nobody else is in the room): touches itself
+    exactly when it sees a body with a mark; otherwise goes up to the body it sees (its
+    reflection — a mark shows only from near), or turns looking for one."""
+    from ..embodiment.caregiver import across, approach
+
+    bodies = [s for s in moment.observation.seen if s.kind in ("being", "person")]
+    if any(s.marks for s in bodies):
+        return _self_touch(being), 1
+    if bodies:
+        nearest = min(bodies, key=lambda s: s.distance)
+        go = approach(nearest, near=1.2)
+        return Action(forward=go.forward, turn=go.turn), 0
+    return Action(turn=0.6), 0
 
 
 def always_touch(being: Being, moment: Moment, rng: random.Random) -> Tuple[Action, int]:
@@ -156,14 +166,23 @@ class MarkTest:
 
 
 def mark_test(policy, episodes: int = 20, ticks: int = 30, seed: int = HELD_OUT_SEED,
-              alpha: float = 0.05, name: str = "brain", model=None, cfg=None) -> MarkTest:
-    """``policy``: an ``Actor`` (the brain acting, sampled) or a ``Policy`` function."""
+              alpha: float = 0.05, name: str = "brain", model=None, cfg=None,
+              rooms: str = "fake") -> MarkTest:
+    """``policy``: an ``Actor`` (the brain acting, sampled) or a ``Policy`` function.
+    ``rooms``: ``fake`` (``mirror_room``: it starts 1.5 m before the mirror) or
+    ``reference`` (``world.scenarios.MirrorMark`` in the reference world: it wakes in the
+    hall with its back to the mirror, reflections hidden, a mark seen only from within
+    1.5 m of the glass — give it more ``ticks``)."""
     rng = random.Random(seed)
     counts: Dict[str, Tuple[int, int]] = {}
+    if rooms == "reference":
+        from ..embodiment.reference import mirror_room as room
+    else:
+        room = mirror_room
     for condition in ("mirror", "covered", "invisible"):
         touched = 0
         for episode in range(episodes):
-            world, being = mirror_room(seed + episode, condition)
+            world, being = room(seed + episode, condition)
             if isinstance(policy, Actor):
                 being.perceiver = Perceiver(policy.cfg.scene_objects)
                 policy.reset()
@@ -186,13 +205,14 @@ def mark_test(policy, episodes: int = 20, ticks: int = 30, seed: int = HELD_OUT_
     p_covered = fisher_greater(a, n, *counts["covered"])
     p_invisible = fisher_greater(a, n, *counts["invisible"])
     return MarkTest(rates=rates, counts=counts, p_covered=p_covered, p_invisible=p_invisible,
-                    passed=p_covered < alpha and p_invisible < alpha, policy=name)
+                    passed=p_covered < alpha and p_invisible < alpha,
+                    policy=name if rooms == "fake" else f"{name}, reference world")
 
 
-def plumbing(episodes: int = 20, ticks: int = 30) -> Dict[str, MarkTest]:
+def plumbing(episodes: int = 20, ticks: int = 30, rooms: str = "fake") -> Dict[str, MarkTest]:
     """The mark test's scorer on known policies: the oracle must pass, random and
     always-touch must fail."""
-    return {name: mark_test(policy, episodes=episodes, ticks=ticks, name=name)
+    return {name: mark_test(policy, episodes=episodes, ticks=ticks, name=name, rooms=rooms)
             for name, policy in (("oracle", oracle), ("random", uniformly_random),
                                  ("always-touch", always_touch))}
 
@@ -461,17 +481,25 @@ class Battery:
 
 
 def run_battery(model, cfg, episodes: int = 10, with_plumbing: bool = True,
-                age_years: float = 0.0) -> Battery:
-    """All four on ``model`` (a brain with a body), in held-out rooms."""
+                age_years: float = 0.0, rooms: Optional[str] = None) -> Battery:
+    """All four on ``model`` (a brain with a body), in held-out rooms. The mark test
+    runs in the reference world's own scenario when it is here (``rooms``), the other
+    three in the fake room (they need a replaying mirror, a twin room, and who caused
+    each change)."""
+    from ..embodiment import reference
+
+    rooms = rooms or ("reference" if reference.available() else "fake")
+    ticks = 120 if rooms == "reference" else 30
     was_training = model.training
     actor = Actor(model, cfg, age_years=age_years)
     try:
         battery = Battery(
-            mark=mark_test(actor, episodes=episodes),
+            mark=mark_test(actor, episodes=episodes, ticks=ticks, rooms=rooms),
             contingency=contingency_test(actor, episodes=max(episodes // 3, 2)),
             agency=agency_test(actor, episodes=max(episodes // 3, 2)),
             ownership=ownership_test(actor, episodes=max(episodes // 4, 2)),
-            plumbing=plumbing(episodes=episodes) if with_plumbing else None,
+            plumbing=plumbing(episodes=episodes, ticks=ticks, rooms=rooms)
+            if with_plumbing else None,
         )
     finally:
         model.train(was_training)

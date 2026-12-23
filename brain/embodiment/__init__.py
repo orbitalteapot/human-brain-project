@@ -13,6 +13,8 @@ the brain's side of it:
 ``life``       acting and learning in a world, accelerated or in real time
 ``caregiver``  a scripted caregiver whose guidance it imitates early in life
 ``fake_world`` a small room to test all of it against, implementing ``WorldClient``
+``reference``  the reference world (``world.World``) as rooms: a kitchen to learn to eat
+               in, and its own mirror mark scenario
 ``night``      going to bed at night and the night's phases, in the world
 
 The motor cortex itself is a region: ``brain/regions/motor_cortex.py``.

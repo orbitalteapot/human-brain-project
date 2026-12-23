@@ -56,8 +56,30 @@ ASSUMPTIONS = (
     "Heard.own is set on the being's own words, heard back on the next tick",
     "events are short English phrases, a verb first ('ate apple', 'bumped wall')",
     "sleep starts only lying down (in bed, or after 'lie'); while asleep only 'wake' acts",
-    "Body.position is in metres in the world frame; heading in radians, counter-clockwise",
+    "Body.position is (east, north, height) in metres; heading in radians from east, "
+    "counter-clockwise (the reference world's frame: docs/world.md); this room's own "
+    "internal coordinates call the north axis z",
     "view (when rendering) is view_size x view_size RGB bytes, row-major, top row first",
+)
+
+#: Where this fake differs from the reference world (``world.World``, docs/world.md),
+#: checked when the reference world arrived. The brain's side handles both: what it
+#: reads is only the contract, and reach and food are judged along the floor.
+DIFFERS_FROM_REFERENCE = (
+    "field of view: 120 degrees here, 90 x 90 there; things beyond 12 m are unseen here, "
+    "25 m there; there is no light here (the reference house is dark at night)",
+    "distance here is along the floor from the body; there it is 3-D from the eye "
+    "(a thing on a table is farther than it looks)",
+    "a reflection here is always flagged (reflection=True, id 'mirror:<id>'); there, "
+    "for self-recognition, it is not (no flag, no name, an opaque alias)",
+    "bodies here are kind 'being'/'person' with names; there every body is kind "
+    "'person' with an opaque id (p1, p2, ...) and a name only once it is known",
+    "events here are short ('ate apple'); there they are sentences ('you ate the apple')",
+    "eaten food grows back here; there it is restocked each morning",
+    "a visible mark shows here at any distance; there only within 3 m of path length "
+    "and when the marked side faces the eye",
+    "lying down here works anywhere (into the bed when near it); there it needs a "
+    "target in reach, and sleep needs rest below 0.95",
 )
 
 FOV = math.radians(60.0)          # half-angle
@@ -416,7 +438,11 @@ class FakeWorld(WorldClient):
         thing = None if own or target is None else self.things.get(target)
         reflection = target is not None and target.startswith("mirror:")
         within = thing is not None and self._reachable(agent, thing)
-        if verb in ("sit", "lie", "stand"):
+        if verb == "lie" and thing is not None and thing.kind == "bed" and \
+                math.hypot(thing.x - agent.x, thing.z - agent.z) < 1.6:
+            agent.x, agent.z, agent.posture = thing.x, thing.z, "lying"     # into the bed
+            agent.events.append("lay down on bed")
+        elif verb in ("sit", "lie", "stand"):
             agent.posture = {"sit": "sitting", "lie": "lying", "stand": "standing"}[verb]
             agent.events.append({"sit": "sat down", "lie": "lay down", "stand": "stood up"}[verb])
         elif verb == "sleep":
@@ -634,7 +660,7 @@ class FakeWorld(WorldClient):
                              size=other.size, color=other.color, state=state,
                              marks=list(other.visible_marks)))
         seen.extend(self._reflections(agent))
-        body = Body(position=(agent.x, 0.0, agent.z), heading=agent.heading,
+        body = Body(position=(agent.x, agent.z, 0.0), heading=agent.heading,
                     gaze=(agent.yaw, agent.pitch), posture=agent.posture, speed=agent.speed,
                     holding=agent.holding, touching=list(agent.touching), energy=agent.energy,
                     rest=agent.rest, health=agent.health, warmth=agent.warmth, pain=agent.pain,

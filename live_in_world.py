@@ -2,8 +2,9 @@
 
     # real time: it lives there; visit it in the world and talk to it; /mind shows it
     python live_in_world.py --world fake --checkpoint checkpoints/brain.pt --port 8080
-    python live_in_world.py --world inprocess ...       # the world in world/, this process
-    python live_in_world.py --world tcp://host:port ... # a world served elsewhere
+    python live_in_world.py --world inprocess ...       # the reference world, this process
+    python live_in_world.py --world ws://host:8800/ws   # a world served elsewhere
+                                                        # (python -m world.server)
 
     # accelerated: headless worlds, its life lived as fast as it can be, and learned from
     python live_in_world.py --world fake --accelerated 20000 --beings 4 \\
@@ -48,11 +49,13 @@ import torch
 
 
 # ------------------------------------------------------------------ worlds
-def world_factory(spec: str, cfg, seed: int = 0) -> Callable[[int], object]:
-    """``fake`` (``brain/embodiment/fake_world.py``), ``inprocess`` (``world.World``,
-    when the world in ``world/`` exists), or an address the world serves itself at
-    (through ``world.client.connect``). Returns a function of an index (each being of
-    an accelerated life gets its own world)."""
+def world_factory(spec: str, cfg, seed: int = 0, realtime: bool = False
+                  ) -> Callable[[int], object]:
+    """``fake`` (``brain/embodiment/fake_world.py``), ``inprocess`` (the reference world,
+    ``world.World``: its time of day the machine's clock when living in real time), or a
+    world served elsewhere (``ws://host:8800/ws``, through ``world.client.RemoteWorld``).
+    Returns a function of an index (each being of an accelerated life gets its own
+    world)."""
     renders = "vision" in cfg.modalities
     if spec == "fake":
         from brain.embodiment.fake_world import FakeWorld
@@ -60,17 +63,19 @@ def world_factory(spec: str, cfg, seed: int = 0) -> Callable[[int], object]:
         return lambda i: FakeWorld(seed=seed + i, render=renders)
     if spec == "inprocess":
         try:
-            from world import World          # the real world, when it is built
+            from world import World          # the reference world
         except ImportError as error:
             raise SystemExit(f"--world inprocess needs world.World ({error}); "
-                             f"use --world fake until the world is built") from error
-        return lambda i: _construct(World, seed=seed + i, render=renders)
+                             f"use --world fake") from error
+        return lambda i: _construct(World, seed=seed + i, clock="real" if realtime else "sim",
+                                    eyes=renders, view_size=max(cfg.image_size, 64))
     try:
-        from world.client import connect     # the real world's own client
+        from world.client import RemoteWorld  # a world served elsewhere
     except ImportError as error:
-        raise SystemExit(f"--world {spec}: no world.client.connect to reach it ({error}); "
+        raise SystemExit(f"--world {spec}: no world.client.RemoteWorld to reach it ({error}); "
                          f"use --world fake or --world inprocess") from error
-    return lambda i: connect(spec)
+    return lambda i: _construct(RemoteWorld, url=spec,
+                                view_size=max(cfg.image_size, 64) if renders else 0)
 
 
 def _construct(kind, **options):
@@ -178,7 +183,9 @@ class Living:
                 with self.lock:
                     return turn(*a, **k)
             self.mind.turn = locked
-        self.world = world_factory(args.world, cfg, args.seed)(0)
+        self.world = world_factory(args.world, cfg, args.seed, realtime=not args.fast)(0)
+        # A world served elsewhere paces the ticks itself (act waits for its step).
+        self.paced = args.world not in ("fake", "inprocess")
         self.being = Being(args.name, self.world, perceiver=Perceiver(cfg.scene_objects))
         self.being.join(args.kind)
         self.body.inhabit(args.world, args.name)
@@ -323,7 +330,7 @@ class Living:
             began = time.monotonic()
             self.tick()
             count += 1
-            if not self.args.fast:
+            if not self.args.fast and not self.paced:
                 time.sleep(max(TICK_SECONDS - (time.monotonic() - began), 0.0))
 
     def command(self, line: str) -> None:
@@ -344,11 +351,13 @@ class Living:
         elif line == "/how":
             print(self.mind.how_are_you() if self.mind is not None else self.body.describe())
         else:
-            person = getattr(self.world, "person", None)
-            if person is not None:
-                person.say(line)                 # the fake world's person says it for you
+            from brain.embodiment.fake_world import FakeWorld
+
+            if isinstance(self.world, FakeWorld) and self.world.person is not None:
+                self.world.person.say(line)      # the fake room's person says it for you
             else:
-                print("(in a real world, speak to it there: join the world and talk)")
+                print("(speak to it in the world: open the world's page, join as a "
+                      "visitor and talk where it can hear you)")
 
     def save(self) -> None:
         with self.lock:

@@ -21,10 +21,21 @@ from world.api import Action, Observation, Seen
 from .senses import MAX_LOOK, needs
 
 REACH = 0.9
+#: What it goes to for each need, by kind (the fake room's and the reference world's).
+FOOD = ("apple", "bread")
+BED = ("bed",)
+WARMTH = ("heater", "hearth", "fire")
 
 
-def _nearest(obs: Observation, kind: str) -> Optional[Seen]:
-    found = [s for s in obs.seen if s.kind == kind and not s.reflection]
+def across(seen: Seen) -> float:
+    """How far away along the floor: a seen distance is from the eye, and a thing on a
+    table half a metre off is a metre from eyes 1.6 m up."""
+    return seen.distance * math.cos(seen.elevation)
+
+
+def _nearest(obs: Observation, kinds) -> Optional[Seen]:
+    kinds = (kinds,) if isinstance(kinds, str) else tuple(kinds)
+    found = [s for s in obs.seen if s.kind in kinds and not s.reflection]
     return min(found, key=lambda s: s.distance) if found else None
 
 
@@ -33,8 +44,10 @@ def approach(seen: Seen, near: float = REACH) -> Action:
     what it is going for, before there is anything to do with it)."""
     turn = max(min(seen.bearing * 2.5, 1.0), -1.0)
     forward = 0.0
-    if seen.distance > near * 0.8:
+    if across(seen) > near * 0.8:
         forward = 1.0 if abs(seen.bearing) < 0.35 else (0.3 if abs(seen.bearing) < 0.8 else 0.0)
+        if across(seen) < near + 1.0:
+            forward = min(forward, 0.5)          # slow down coming up to it: no running into it
     return Action(forward=forward, turn=turn, target=seen.id)
 
 
@@ -47,20 +60,22 @@ def guide(obs: Observation, night: bool = False, rng: Optional[random.Random] = 
     need = needs(body)
     goals = []
     if night or need["fatigue"] > 0.7:
-        goals.append(("bed", "sleep", 1.2))
+        goals.append((BED, "sleep", 1.2, need["fatigue"] + (1.0 if night else 0.0)))
     if need["hunger"] > 0.4:
-        goals.append(("apple", "eat", REACH))
+        goals.append((FOOD, "eat", REACH, need["hunger"]))
     if need["cold"] > 0.3:
-        goals.append(("heater", None, 1.4))
-    goals.sort(key=lambda g: -{"bed": need["fatigue"] + (1.0 if night else 0.0),
-                               "apple": need["hunger"], "heater": need["cold"]}[g[0]])
-    for kind, verb, near in goals:
-        seen = _nearest(obs, kind)
+        goals.append((WARMTH, None, 1.4, need["cold"]))
+    goals.sort(key=lambda g: -g[3])
+    for kinds, verb, near, _ in goals:
+        seen = _nearest(obs, kinds)
         if seen is None:
             continue
         action = approach(seen, near)
-        if seen.distance <= near and abs(seen.bearing) < 0.7 and verb is not None:
+        if across(seen) <= near and abs(seen.bearing) < 0.7 and verb is not None:
+            if verb == "sleep" and body.posture == "standing":
+                verb = "lie"                     # into bed first; sleep comes lying down
             action.verb, action.target = verb, seen.id
+            action.forward = 0.0
         return action
     if goals:                                    # what it needs is not in view: look for it
         return Action(forward=0.3, turn=0.8)

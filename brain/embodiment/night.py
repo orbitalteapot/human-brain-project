@@ -15,6 +15,7 @@ The world keeps going while it sleeps; its body is sent nothing but rest.
 from __future__ import annotations
 
 import datetime as dt
+import math
 import threading
 import time
 from typing import Callable, Dict, Optional, Sequence, Tuple
@@ -31,23 +32,53 @@ EMBODIED_PHASES: Tuple[Tuple[str, float], ...] = (("relive", 0.25),) + tuple(
 
 class Bedtime:
     """Getting to bed: toward the bed while it is in view (searching otherwise), then
-    sleep; if no bed is found in ``patience`` ticks, it lies down where it is."""
+    lie down and sleep; if no bed is found in ``patience`` ticks, it lies down where it
+    is. At night a house is dark and a bed cannot be seen, so where the bed is has to
+    be remembered: whenever it sees a bed it notes where that is, from its own felt
+    position and heading (``remember``), and in the dark it walks there by feel."""
 
     def __init__(self, patience: int = 150):
         self.patience = patience
         self.ticks = 0
+        self.bed: Optional[Tuple[str, float, float]] = None      # id, x, y (world frame)
 
     def reset(self) -> None:
         self.ticks = 0
 
+    def remember(self, obs: Observation) -> None:
+        for seen in obs.seen:
+            if seen.kind in caregiver.BED and not seen.reflection:
+                x, y = obs.body.position[0], obs.body.position[1]
+                ahead = obs.body.heading + obs.body.gaze[0] + seen.bearing
+                across = caregiver.across(seen)
+                self.bed = (seen.id, x + across * math.cos(ahead), y + across * math.sin(ahead))
+                return
+
     def action(self, obs: Observation) -> Action:
         self.ticks += 1
+        self.remember(obs)
         body = obs.body
         if body.asleep:
             return Action()
+        if body.posture == "lying":
+            return Action(verb="sleep")
+        if body.posture in ("fallen", "sitting"):
+            return Action(verb="stand")
         if self.ticks > self.patience:
-            return Action(verb="sleep") if body.posture == "lying" else Action(verb="lie")
-        return caregiver.guide(obs, night=True)
+            return Action(verb="lie")
+        if any(s.kind in caregiver.BED and not s.reflection for s in obs.seen) or self.bed is None:
+            return caregiver.guide(obs, night=True)
+        ident, bx, by = self.bed                      # in the dark: by feel, to where it was
+        x, y = body.position[0], body.position[1]
+        bearing = math.atan2(by - y, bx - x) - (body.heading + body.gaze[0])
+        bearing = (bearing + math.pi) % (2 * math.pi) - math.pi
+        distance = math.hypot(bx - x, by - y)
+        too_far = any("too far" in e for e in obs.events)
+        if distance < 1.8 and not too_far and abs(bearing) < 0.8:
+            return Action(verb="lie", target=ident)   # a bed is big: its edge is nearer
+        turn = max(min(bearing * 2.5, 1.0), -1.0)
+        # Slowly, in the dark: walking into furniture at a run is how bodies fall.
+        return Action(forward=0.5 if abs(bearing) < 0.4 else 0.0, turn=turn, target=ident)
 
 
 def relive_phase(trainer, recorder, rows: int = 4) -> Phase:
@@ -96,6 +127,7 @@ class Night:
     def tick(self, obs: Observation) -> Optional[Action]:
         """None while awake (the brain decides); otherwise the action to send."""
         if self.state == "awake":
+            self.bedtime.remember(obs)                # where its bed is, for the dark
             if not self.due():
                 return None
             self.state = "bedtime"

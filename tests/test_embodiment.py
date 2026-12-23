@@ -409,7 +409,8 @@ def test_it_lives_in_real_time_and_the_mind_page_shows_its_body(tmp_path, monkey
     from brain.interface.mindview import MindView
 
     monkeypatch.setattr(live_in_world, "world_factory",
-                        lambda spec, cfg, seed=0: (lambda i: FakeWorld(seed=4, chatter=0.4)))
+                        lambda spec, cfg, seed=0, realtime=False:
+                        (lambda i: FakeWorld(seed=4, chatter=0.4)))
     args = SimpleNamespace(
         world="fake", checkpoint=tmp_path / "brain.pt", state=tmp_path / "world.state",
         name="Kit", kind="being", window="01:00-05:00", corpora=tmp_path / "corpora",
@@ -433,3 +434,105 @@ def test_it_lives_in_real_time_and_the_mind_page_shows_its_body(tmp_path, monkey
     assert heard and said                     # Ada spoke; the self answered in the world
     living.save()
     view.close()
+
+
+# ------------------------------------------------------- the reference world
+# The fast reference world (``world.World``, docs/world.md) is the canonical meaning of
+# the contract; the body is tested against it as well as against the fake room.
+reference = pytest.importorskip("world.world", reason="the reference world (world.World)")
+
+
+def _reference_feeding_trial(policy, model, cfg, episodes: int = 30, ticks: int = 40,
+                             seed: int = 1000) -> float:
+    from brain.embodiment.reference import Feeding
+
+    rng = random.Random(seed)
+    actor = Actor(model, cfg) if policy != "random" else None
+    eaten = 0
+    for episode in range(episodes):
+        being = Being("kit", Feeding(seed=seed + episode, episode=10 ** 6),
+                      perceiver=Perceiver(cfg.scene_objects))
+        being.join()
+        if actor is not None:
+            actor.reset()
+        for _ in range(ticks):
+            if actor is None:
+                action, option = random_action(being.perceive(cfg), rng)
+                being.send(action, target_kind(option))
+            else:
+                actor.step([being], greedy=False)
+            if any(e.startswith("you ate") for e in being.observation.events):
+                eaten += 1
+                break
+    return eaten / episodes
+
+
+def test_a_hungry_body_learns_to_eat_in_the_reference_world():
+    """The same learning, in the reference world's kitchen: hungry, 1.2-3 m from the
+    apple on the table, it learns within 100 steps to walk up to the table and eat —
+    measured in kitchens of other seeds, acting alone, against a random policy.
+    (Measured while building this: 0.55 and 0.8 for two seeds against 0.25.)"""
+    from brain.embodiment.reference import Feeding
+
+    cfg = tiny("text,scene", sequence_length=8, learning_rate=1e-3, warmup_steps=5,
+               lifetime_experience_hours=1000.0, dropout=0.0, connectome=False,
+               scene_objects=8, text_tokens=16)
+    trainer = trainer_for(cfg, total_steps=10_000)
+    life = Life(trainer, [Feeding(seed=i) for i in range(4)], guidance=0.5)
+    life.run(100)
+    assert sum(b.world.ate for b in life.beings) > 0
+    learned = _reference_feeding_trial("sampled", trainer.model, cfg)
+    chance = _reference_feeding_trial("random", trainer.model, cfg)
+    assert learned >= 0.4 and learned >= chance + 0.2, (learned, chance)
+
+
+def test_the_mark_test_scorer_in_the_reference_world():
+    """``world.scenarios.MirrorMark`` (reflections hidden; it wakes with its back to the
+    mirror; a mark shows only within 1.5 m of the glass): the scorer passes the oracle
+    and fails random and always-touch policies there too."""
+    from brain.eval.embodied import plumbing
+
+    checked = plumbing(episodes=20, ticks=120, rooms="reference")
+    assert checked["oracle"].passed
+    assert checked["oracle"].rates == {"mirror": 1.0, "covered": 0.0, "invisible": 0.0}
+    assert not checked["random"].passed and not checked["always-touch"].passed
+
+
+def test_it_lives_in_the_reference_house():
+    """A few stretches of accelerated life in the full house (people and all), and a
+    night there: it finds the bed, lies down, sleeps, and wakes."""
+    from world import World
+
+    from brain.agency.night import Window
+    from brain.embodiment.night import Night
+
+    cfg = tiny("text,scene")
+    trainer = trainer_for(cfg)
+    life = Life(trainer, [World(seed=i, start="08:00") for i in range(2)], guidance=0.5)
+    metrics = life.run(2)[-1]
+    assert metrics["loss"] == metrics["loss"] and "efference" in metrics
+    world = World(seed=3, people=False, start="18:00")
+    being = Being("kit", world)
+    being.join()
+    world.place_agent("kit", 3.4, 6.2, math.pi)                  # in the bedroom, the bed ahead
+    being.observation = world.observe("kit")
+    now = [dt.datetime(2026, 12, 24, 0, 59)]
+    night = Night(Window(), lambda: {}, clock=lambda: now[0], log=lambda line: None)
+    assert night.tick(being.observation) is None                # awake, and it saw its bed
+    world.set_time(1.0)                                           # night: the house is dark
+    world.place_agent("kit", 3.4, 6.2, 0.0)                       # facing away, in the dark
+    being.observation = world.observe("kit")
+    assert not being.observation.seen
+    now[0] = dt.datetime(2026, 12, 24, 1, 0)
+    for _ in range(150):
+        being.send(night.tick(being.observation), "none")
+        if night.state == "sleeping":
+            break
+    assert being.observation.body.asleep and being.observation.body.posture == "lying"
+    night.wait(10)
+    for _ in range(4):
+        action = night.tick(being.observation)
+        if action is None:
+            break
+        being.send(action, "none")
+    assert night.state == "awake" and not being.observation.body.asleep

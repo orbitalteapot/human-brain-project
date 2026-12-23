@@ -823,8 +823,5 @@ class BodyView:
     def describe(self) -> str:
         return self._body.describe()
 
-    def world_body(self) -> Optional[Dict[str, object]]:                 # embodiment
-        return self._body.world_body()
-
     def snapshot(self) -> Dict[str, object]:
         return self._body.snapshot()
