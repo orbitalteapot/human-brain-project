@@ -1,0 +1,300 @@
+"""``RealisticWorld``: the ``WorldClient`` contract over the world server protocol.
+
+The realistic world (``world/realistic/``, a Godot project on a separate PC) speaks the
+reference world server's protocol (``world/server.py``), so a being's body uses it exactly
+like any other world::
+
+    from world.realistic_client import RealisticWorld
+    world = RealisticWorld("ws://worldpc:8800/ws", view_size=224)
+    obs = world.join("Ada")                    # Observation (with .view RGB bytes when rendered)
+    obs = world.act("Ada", Action(forward=1.0))
+    world.leave("Ada")
+
+It works against the reference server too. On top of the plain protocol it keeps a body
+connected: a dropped connection or a silent server is met by reconnecting and joining
+again with the same name (the server keeps a being's body while it is away), then the
+request is sent once more. ``timeout`` bounds every wait.
+
+The realistic world's extensions (ignored by the reference server, never sent to a being's
+own connection) are reached through a separate admin connection: ``hello``, ``scenario``,
+``scenario_result``, ``ask``, ``advance``, ``snapshot``, ``set_time``, ``log``, ``say_as``,
+``mark``, ``cover_mirror``, ``place``. ``audio=True`` asks for the owner's voice as sound: PCM16
+chunks heard by a body arrive in ``world.audio[name]`` as ``(meta, bytes)``.
+
+Protocol (JSON text frames; one binary frame with the view after an observation that has one)::
+
+    -> {"type": "join", "name": "Ada", "kind": "being", "view": 224}
+    <- {"type": "observation", "observation": {...}, "view": true}   then 224*224*3 RGB bytes
+    -> {"type": "act", "action": {...}}
+    <- {"type": "observation", ...}        after the tick that applied the action
+    -> {"type": "leave"}
+    <- {"type": "error", "error": "..."}   for a bad request
+
+Needs the ``websockets`` package (``pip install websockets``).
+"""
+
+from __future__ import annotations
+
+import itertools
+import json
+import time
+from dataclasses import fields
+from typing import Any, Dict, List, Optional, Tuple
+
+from .api import VERBS, Action, Body, Heard, Observation, Seen, Sound, WorldClient
+
+DEFAULT_PORT = 8800
+
+
+def normalize_url(url: str) -> str:
+    """``worldpc``, ``worldpc:8800`` or ``ws://worldpc:8800`` -> ``ws://worldpc:8800/ws``."""
+    url = url.strip()
+    if "://" not in url:
+        url = "ws://" + url
+    scheme, rest = url.split("://", 1)
+    host, _, path = rest.partition("/")
+    if ":" not in host.rsplit("]", 1)[-1]:
+        host = f"{host}:{DEFAULT_PORT}"
+    return f"{scheme}://{host}/{path or 'ws'}"
+
+
+def _keep(cls, data: Dict[str, Any]) -> Dict[str, Any]:
+    names = {f.name for f in fields(cls)}
+    return {k: v for k, v in data.items() if k in names}
+
+
+def observation_from(data: Dict[str, Any], view: Optional[bytes] = None) -> Observation:
+    """An Observation from the wire, tolerating fields a newer world may add."""
+    data = _keep(Observation, data)
+    data["seen"] = [_keep(Seen, s) for s in data.get("seen", [])]
+    data["heard"] = [_keep(Heard, h) for h in data.get("heard", [])]
+    data["sounds"] = [_keep(Sound, s) for s in data.get("sounds", [])]
+    data["body"] = _keep(Body, data.get("body", {}))
+    return Observation.from_dict(data, view=view)
+
+
+class WorldError(RuntimeError):
+    """The world refused a request (unknown verb, join first, ...)."""
+
+
+class RealisticWorld(WorldClient):
+    def __init__(self, url: str = "ws://127.0.0.1:8800/ws", view_size: int = 0, timeout: float = 30.0,
+                 reconnect: bool = True, retries: int = 5, backoff: float = 0.5, audio: bool = False,
+                 admin_token: str = ""):
+        self.url = normalize_url(url)
+        self.view_size = int(view_size)
+        self.timeout = float(timeout)
+        self.reconnect = reconnect
+        self.retries = int(retries)
+        self.backoff = float(backoff)
+        self.want_audio = audio
+        self.admin_token = admin_token
+        self._sockets: Dict[str, Any] = {}
+        self._kinds: Dict[str, str] = {}
+        self._admin = None
+        self._ids = itertools.count(1)
+        self.audio: Dict[str, List[Tuple[Dict[str, Any], bytes]]] = {}
+        self.reconnects = 0
+
+    # ------------------------------------------------------------ connection --
+    def _connect(self):
+        try:
+            from websockets.sync.client import connect
+        except ImportError as error:                       # pragma: no cover - environment
+            raise ImportError("the realistic world needs the 'websockets' package: pip install websockets") from error
+        # Entered as a context manager (newer websockets insist); closed by _close().
+        return connect(self.url, open_timeout=self.timeout, close_timeout=2.0, max_size=None).__enter__()
+
+    @staticmethod
+    def _close(socket) -> None:
+        try:
+            socket.close()
+        except Exception:
+            pass
+
+    def _receive(self, name: str) -> Observation:
+        socket = self._sockets[name]
+        while True:
+            raw = socket.recv(timeout=self.timeout)
+            if isinstance(raw, (bytes, bytearray)):
+                continue                                   # a stray binary frame: not ours to read
+            message = json.loads(raw)
+            kind = message.get("type")
+            if kind == "error":
+                raise WorldError(message.get("error", "error"))
+            if kind == "audio":
+                pcm = socket.recv(timeout=self.timeout)
+                if isinstance(pcm, str):
+                    pcm = pcm.encode("latin-1")
+                self.audio.setdefault(name, []).append((message, bytes(pcm)))
+                continue
+            if kind == "observation":
+                view: Optional[bytes] = None
+                if message.get("view"):
+                    view = socket.recv(timeout=self.timeout)
+                    if isinstance(view, str):
+                        view = view.encode("latin-1")
+                    view = bytes(view)
+                return observation_from(message["observation"], view=view)
+
+    def _join_message(self, name: str, kind: str) -> str:
+        message = {"type": "join", "name": name, "kind": kind, "view": self.view_size}
+        if self.want_audio:
+            message["audio"] = True
+        return json.dumps(message)
+
+    def _rejoin(self, name: str, again: bool = True) -> Observation:
+        """Connect (again) and take the body back: the world keeps a being's body while away."""
+        last: Optional[BaseException] = None
+        for attempt in range(max(1, self.retries)):
+            old = self._sockets.pop(name, None)
+            if old is not None:
+                self._close(old)
+            try:
+                socket = self._connect()
+                self._sockets[name] = socket
+                socket.send(self._join_message(name, self._kinds.get(name, "being")))
+                obs = self._receive(name)
+                self.reconnects += int(again)
+                return obs
+            except WorldError:
+                raise
+            except Exception as error:                     # OSError, ConnectionClosed, TimeoutError
+                last = error
+                time.sleep(self.backoff * (2 ** attempt))
+        raise ConnectionError(f"could not reach the world at {self.url}: {last}")
+
+    def _request(self, name: str, payload: str) -> Observation:
+        try:
+            self._sockets[name].send(payload)
+            return self._receive(name)
+        except WorldError:
+            raise
+        except Exception as error:
+            if not self.reconnect:
+                raise
+            self._rejoin(name)
+            self._sockets[name].send(payload)
+            return self._receive(name)
+
+    # --------------------------------------------------------- WorldClient --
+    def join(self, name: str, kind: str = "being") -> Observation:
+        if name in self._sockets:
+            self.disconnect(name)
+        self._kinds[name] = kind
+        if not self.reconnect:
+            socket = self._connect()
+            self._sockets[name] = socket
+            socket.send(self._join_message(name, kind))
+            return self._receive(name)
+        return self._rejoin(name, again=False)
+
+    def act(self, name: str, action: Action) -> Observation:
+        if action.verb not in VERBS:
+            raise ValueError(f"unknown verb {action.verb!r}; one of {VERBS}")
+        if name not in self._sockets:
+            raise WorldError(f"{name} has not joined")
+        return self._request(name, json.dumps({"type": "act", "action": action.to_dict()}))
+
+    def leave(self, name: str) -> None:
+        socket = self._sockets.pop(name, None)
+        self._kinds.pop(name, None)
+        if socket is None:
+            return
+        try:
+            socket.send(json.dumps({"type": "leave"}))
+            # Let the world close the connection itself: a close sent at once can overtake
+            # the "leave" (the Godot server then sees a dropped connection and keeps the body).
+            deadline = time.monotonic() + 2.0
+            while time.monotonic() < deadline:
+                socket.recv(timeout=max(0.01, deadline - time.monotonic()))
+        except Exception:
+            pass
+        finally:
+            self._close(socket)
+
+    def disconnect(self, name: str) -> None:
+        """Drop the connection but leave the body in the world (overnight, say)."""
+        socket = self._sockets.pop(name, None)
+        if socket is not None:
+            self._close(socket)
+
+    def close(self) -> None:
+        for name in list(self._sockets):
+            self.disconnect(name)
+        if self._admin is not None:
+            self._close(self._admin)
+            self._admin = None
+
+    # ------------------------------------------------- the world's extensions --
+    def _call(self, kind: str, **payload) -> Dict[str, Any]:
+        """One admin request on its own connection; returns the reply."""
+        message = {"type": kind, "id": next(self._ids), **payload}
+        if self.admin_token:
+            message["token"] = self.admin_token
+        for attempt in range(2):
+            try:
+                if self._admin is None:
+                    self._admin = self._connect()
+                self._admin.send(json.dumps(message))
+                deadline = time.monotonic() + self.timeout
+                while True:
+                    raw = self._admin.recv(timeout=max(0.01, deadline - time.monotonic()))
+                    if isinstance(raw, (bytes, bytearray)):
+                        continue
+                    reply = json.loads(raw)
+                    if reply.get("type") == "error" and reply.get("id") in (None, message["id"]):
+                        raise WorldError(reply.get("error", "error"))
+                    if reply.get("id") == message["id"]:
+                        return reply
+            except WorldError:
+                raise
+            except Exception:
+                if self._admin is not None:
+                    self._close(self._admin)
+                    self._admin = None
+                if attempt == 1 or not self.reconnect:
+                    raise
+        raise ConnectionError("unreachable")              # pragma: no cover
+
+    def hello(self) -> Dict[str, Any]:
+        return self._call("hello")
+
+    def scenario(self, name: str, **options) -> Dict[str, Any]:
+        return self._call("scenario", name=name, options=options)["result"]
+
+    def scenario_result(self) -> Dict[str, Any]:
+        reply = self._call("scenario_result")
+        return {**reply.get("result", {}), "done": reply.get("done", True)}
+
+    def ask(self, person: str, question: str, asker: str = "") -> str:
+        return self._call("ask", person=person, question=question, asker=asker)["text"]
+
+    def advance(self, seconds: float) -> int:
+        return int(self._call("advance", seconds=seconds)["tick"])
+
+    def snapshot(self) -> Dict[str, Any]:
+        return self._call("snapshot")["state"]
+
+    def set_time(self, hours: float, day: int = -1) -> float:
+        return float(self._call("set_time", hours=hours, day=day)["clock"])
+
+    def log(self, since: int = 0) -> List[list]:
+        return self._call("log", since=since)["entries"]
+
+    def say_as(self, name: str, text: str) -> bool:
+        return bool(self._call("say_as", name=name, text=text)["ok"])
+
+    def mark(self, name: str, text: str = "red spot", place: str = "forehead", visible: bool = True) -> bool:
+        return bool(self._call("mark", name=name, text=text, place=place, visible=visible)["ok"])
+
+    def cover_mirror(self, covered: bool = True) -> bool:
+        return bool(self._call("cover_mirror", covered=covered)["ok"])
+
+    def place(self, name: str, x: float, y: float, heading: Optional[float] = None) -> bool:
+        return bool(self._call("place", name=name, x=x, y=y, heading=heading)["ok"])
+
+
+def open_world(url: str, **options) -> RealisticWorld:
+    """A world at ``url`` (``--world ws://worldpc:8800``): the realistic or the reference one."""
+    return RealisticWorld(url, **options)

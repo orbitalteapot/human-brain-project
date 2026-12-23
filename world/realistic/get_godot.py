@@ -1,0 +1,117 @@
+"""Download the Godot engine for the world PC (official release, checked against its
+published SHA-512), into world/realistic/bin/.
+
+    python world/realistic/get_godot.py                    # latest stable, this OS
+    python world/realistic/get_godot.py --version 4.4.1    # a given version
+    python world/realistic/get_godot.py --platform windows # for another machine
+    python world/realistic/get_godot.py --print            # just say where it is / would be
+
+Godot is MIT-licensed (https://godotengine.org/license). The world needs Godot 4.4 or
+newer (Jolt physics is built in from 4.4; 4.3 also runs, with Godot Physics). No export
+templates are needed: the world runs from the project folder. On Ubuntu 25.10 and newer
+``sudo apt install godot`` also works (that is how the tests here run it).
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import platform
+import stat
+import sys
+import urllib.request
+import zipfile
+from pathlib import Path
+from typing import Optional
+
+HERE = Path(__file__).resolve().parent
+BIN = HERE / "bin"
+API = "https://api.github.com/repos/godotengine/godot/releases"
+UA = {"User-Agent": "hbp-realistic-world-get-godot/1.0"}
+MIN_VERSION = (4, 3)
+
+
+def _get(url: str) -> bytes:
+    with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=120) as r:
+        return r.read()
+
+
+def asset_name(version: str, plat: str) -> str:
+    if plat == "windows":
+        return f"Godot_v{version}-stable_win64.exe.zip"
+    if plat == "linux":
+        arch = "arm64" if platform.machine().lower() in ("aarch64", "arm64") else "x86_64"
+        return f"Godot_v{version}-stable_linux.{arch}.zip"
+    if plat == "macos":
+        return f"Godot_v{version}-stable_macos.universal.zip"
+    raise ValueError(plat)
+
+
+def this_platform() -> str:
+    return {"win32": "windows", "darwin": "macos"}.get(sys.platform, "linux")
+
+
+def find_binary(root: Path = BIN) -> Optional[Path]:
+    """The Godot executable get_godot.py put in bin/, if any."""
+    if not root.exists():
+        return None
+    for path in sorted(root.rglob("Godot_v*")):
+        if path.is_file() and (path.suffix in ("", ".exe") or ".x86_64" in path.name or ".arm64" in path.name) \
+                and "console" not in path.name.lower() and not path.name.endswith(".zip"):
+            return path
+    return None
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description="Download Godot for the realistic world.")
+    parser.add_argument("--version", default="latest", help="e.g. 4.4.1 (default: latest stable)")
+    parser.add_argument("--platform", default=this_platform(), choices=("linux", "windows", "macos"))
+    parser.add_argument("--print", action="store_true", help="only print the installed binary")
+    args = parser.parse_args(argv)
+    found = find_binary()
+    if args.print:
+        print(found or "not installed (run without --print)")
+        return 0 if found else 1
+    if args.version == "latest":
+        release = json.loads(_get(f"{API}/latest"))
+    else:
+        release = json.loads(_get(f"{API}/tags/{args.version}-stable"))
+    version = release["tag_name"].replace("-stable", "")
+    major_minor = tuple(int(x) for x in version.split(".")[:2])
+    if major_minor < MIN_VERSION:
+        print(f"Godot {version} is older than {MIN_VERSION}; pick a newer one", file=sys.stderr)
+        return 1
+    name = asset_name(version, args.platform)
+    assets = {a["name"]: a["browser_download_url"] for a in release.get("assets", [])}
+    if name not in assets:
+        print(f"no {name} in release {version}", file=sys.stderr)
+        return 1
+    sums = {}
+    if "SHA512-SUMS.txt" in assets:
+        for line in _get(assets["SHA512-SUMS.txt"]).decode().splitlines():
+            parts = line.split()
+            if len(parts) == 2:
+                sums[parts[1]] = parts[0]
+    print(f"Downloading {name} ...")
+    blob = _get(assets[name])
+    if name in sums and hashlib.sha512(blob).hexdigest() != sums[name]:
+        print("checksum mismatch: not installed", file=sys.stderr)
+        return 1
+    BIN.mkdir(parents=True, exist_ok=True)
+    zip_path = BIN / name
+    zip_path.write_bytes(blob)
+    with zipfile.ZipFile(zip_path) as z:
+        z.extractall(BIN)
+    zip_path.unlink()
+    exe = find_binary()
+    if exe and args.platform != "windows":
+        exe.chmod(exe.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    print(f"Godot {version} is at {exe}  (checksum {'verified' if name in sums else 'not published'})")
+    print(f"Run the world:  \"{exe}\" --path {HERE} -- --server")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
