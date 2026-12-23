@@ -21,13 +21,17 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 from typing import Dict, List, Optional, Tuple
 
-API_VERSION = 1
+API_VERSION = 2                    # 2: activities (verbs and Media); additive over 1
 TICK_SECONDS = 0.2                 # a being decides five times a second of world time
 
 # What a being can do with its hands and body, besides moving and speaking.
 VERBS: Tuple[str, ...] = (
     "none", "grab", "drop", "put", "open", "close", "eat", "drink", "sit", "lie", "stand",
     "sleep", "wake", "point", "wave", "touch",
+    # API 2 — activities: watching a screen, reading a held book, playing (a ball, a game),
+    # listening (music, a radio), cooking at the stove. Appended, so every earlier index
+    # keeps its meaning.
+    "watch", "read", "play", "listen", "cook",
 )
 
 
@@ -87,6 +91,30 @@ class Body:
 
 
 @dataclass
+class Media:
+    """What it takes in from an activity it is doing, and only while it is doing it.
+
+    A screen it is watching (``watch`` a TV within view and range), a page of a book it
+    holds and reads (``read``), music or a radio it listens to (``listen``). Egocentric
+    like everything else: nothing here if it looks away, walks off or closes the book.
+    The film's own frame, when there is one, travels as bytes beside the observation
+    (like ``view``), at ``frame_size`` x ``frame_size`` RGB; its sound as ``Heard`` with
+    speaker ``"film"`` (dialogue, from subtitles or the soundtrack) and ``Sound``s.
+    """
+
+    source: str                    # "screen" | "book" | "music"
+    title: str = ""                # what the owner's library calls it
+    item: str = ""                 # library id of the film, book or track
+    position: float = 0.0          # seconds into a film or track; page number in a book
+    duration: float = 0.0          # seconds, or pages
+    text: str = ""                 # the subtitle on screen now, or the page's text
+    playing: bool = True
+    frame: Optional[bytes] = None  # the film frame it is looking at, if a screen
+    frame_size: int = 0
+    shared_with: List[str] = field(default_factory=list)   # who is doing it with it
+
+
+@dataclass
 class Observation:
     agent: str
     tick: int
@@ -99,10 +127,13 @@ class Observation:
     events: List[str] = field(default_factory=list)    # what happened to it this tick
     view: Optional[bytes] = None   # first-person RGB, view_size x view_size x 3, if rendering
     view_size: int = 0
+    media: List[Media] = field(default_factory=list)   # API 2: activities it is doing
 
     def to_dict(self) -> Dict[str, object]:
         data = asdict(self)
         data.pop("view", None)
+        for media in data.get("media", []):
+            media.pop("frame", None)      # bytes travel beside the JSON, like the view
         return data
 
     @staticmethod
@@ -116,6 +147,7 @@ class Observation:
             if name in body:
                 body[name] = tuple(body[name])
         data["body"] = Body(**body)
+        data["media"] = [Media(**m) for m in data.get("media", [])]
         return Observation(**data, view=view)
 
 
