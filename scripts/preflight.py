@@ -9,14 +9,19 @@ to do? Every corpus but video downloads itself, so the answer should be "only vi
 
     python scripts/preflight.py
     python scripts/preflight.py --corpora corpora --days 14
+    python scripts/preflight.py --preset spark \
+        --set teacher=Qwen/Qwen2.5-7B-Instruct --set tokenizer=hf:Qwen/Qwen2.5-7B-Instruct
 """
 
 from __future__ import annotations
 
 import argparse
+import importlib
+import platform
 import shutil
 import sys
 from pathlib import Path
+from typing import Callable, Optional
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -143,6 +148,138 @@ def check_preset(report: Report, memory: float, preset: str | None) -> None:
                        f"Add --preset {suggested} to size the brain for this card.")
 
 
+def configured(preset: Optional[str], overrides):
+    """The Config a run with this ``--preset`` and ``--set`` would train.
+
+    Built the way the trainers build it, so the teacher checked here is the one they
+    will load. An unknown preset is left to ``check_preset`` to report rather than
+    ending the whole check here.
+    """
+    from brain.config import PRESETS, Config, apply_overrides, apply_preset
+
+    cfg = apply_preset(Config(), preset) if preset in PRESETS else Config()
+    return apply_overrides(cfg, overrides)
+
+
+def module_version(name: str) -> Optional[str]:
+    """The version of an importable module, "" if it has none, None if it will not import.
+
+    Anything an import raises counts as "will not import": bitsandbytes on a machine it
+    has no kernels for can fail with errors other than ImportError.
+    """
+    try:
+        module = importlib.import_module(name)
+    except Exception:  # noqa: BLE001
+        return None
+    return str(getattr(module, "__version__", ""))
+
+
+def teacher_cached(name: str) -> Optional[bool]:
+    """Whether a teacher can load without a download: a local folder, or already in the
+    Hugging Face cache. None when that cannot be told without the network."""
+    if Path(name).is_dir():
+        return True
+    try:
+        from huggingface_hub import try_to_load_from_cache
+    except Exception:  # noqa: BLE001
+        return None
+    try:
+        found = try_to_load_from_cache(repo_id=name, filename="config.json")
+    except Exception:  # noqa: BLE001 — a malformed name, say; the load will say more
+        return None
+    return isinstance(found, str)
+
+
+def check_teacher(
+    report: Report,
+    cfg,
+    architecture: Optional[str] = None,
+    version_of: Callable[[str], Optional[str]] = module_version,
+    cached: Callable[[str], Optional[bool]] = teacher_cached,
+) -> None:
+    """Will the teacher actually teach? Answered without downloading anything.
+
+    Every way a teacher fails is quiet by design. ``LanguageTeacher.load`` catches its
+    own errors and the run continues on the corpus alone; a vocabulary mismatch turns
+    distillation off with one line in a log. That is the right bargain on day nine and
+    the wrong one on day zero, when the cause is a missing package or a mistyped
+    tokenizer — so the failures that would silently cost the teacher are blocking here.
+    """
+    from brain.hardware import teacher_budget_note, teacher_tokenizer_problem
+
+    name = (cfg.teacher or "").strip()
+    if not name:
+        report.add(OK, "teacher", "none — language from the corpus alone")
+        return
+
+    problem = teacher_tokenizer_problem(name, cfg.tokenizer)
+    if problem:
+        report.add(FAIL, "teacher tokenizer",
+                   f"{cfg.tokenizer!r} is not hf:{name} — distillation would be off",
+                   f"Add --set tokenizer=hf:{name}. As it stands, {problem}.")
+    else:
+        report.add(OK, "teacher tokenizer", f"hf:{name} — distillation is defined")
+
+    # transformers builds the teacher and the brain's hf: tokenizer; accelerate places
+    # the teacher with device_map="auto", which OpenCore.load always asks for on a GPU.
+    for module, role in (("transformers", "loads the teacher and its tokenizer"),
+                         ("accelerate", "places the teacher on the GPU")):
+        version = version_of(module)
+        if version is None:
+            report.add(FAIL, module, f"does not import — it {role}",
+                       f"pip install {module}. Without it the teacher does not load and "
+                       f"the run carries on without one.")
+        else:
+            report.add(OK, module, version or "imports")
+
+    quantize = cfg.teacher_quantize
+    architecture = architecture or platform.machine()
+    bf16 = teacher_budget_note(name, "none")
+    if quantize not in {"none", "4bit", "8bit"}:
+        report.add(WARN, "teacher quantize", f"{quantize!r} is not none/4bit/8bit",
+                   f"Anything else loads unquantized in bf16: {bf16}. "
+                   f"Use --set teacher_quantize=4bit if that was meant.")
+    elif quantize == "none":
+        report.add(OK, "teacher quantize", f"none — {bf16}")
+    else:
+        version = version_of("bitsandbytes")
+        arm = architecture.lower() in {"aarch64", "arm64"}
+        if version is None:
+            report.add(
+                FAIL, "bitsandbytes",
+                f"does not import, and a {quantize} teacher needs it",
+                "transformers refuses the quantized load without it, and the run then "
+                "continues with no teacher. "
+                + ("pip install bitsandbytes (on aarch64 a wheel may not exist), "
+                   if arm else "pip install bitsandbytes, ")
+                + f"or --set teacher_quantize=none to load it in bf16 at ~2 bytes/param: "
+                  f"{bf16}.",
+            )
+        elif arm:
+            report.add(
+                WARN, "bitsandbytes",
+                f"{version or 'imports'} on aarch64 — {quantize} kernels proven only by a load",
+                f"On aarch64 its {quantize} path may be unavailable even though it imports. "
+                f"scripts/vram_probe.py with the same --set loads the teacher and measures "
+                f"it. If that load fails, --set teacher_quantize=none: bf16 costs ~2 "
+                f"bytes/param, {bf16}.",
+            )
+        else:
+            report.add(OK, "bitsandbytes",
+                       f"{version or 'imports'} · {teacher_budget_note(name, quantize)}")
+
+    where = cached(name)
+    if where is False:
+        report.add(
+            WARN, "teacher weights", f"{name} is not in the local Hugging Face cache",
+            f"It downloads at the first training step. Fetch it now (hf download {name}, "
+            f"or huggingface-cli download on an older hub): a download that fails then "
+            f"disables the teacher quietly, and the brain's hf: tokenizer cannot be built.",
+        )
+    elif where:
+        report.add(OK, "teacher weights", "available without a download")
+
+
 def check_disk(report: Report, corpora: Path, checkpoints: Path, smoke_test: bool = False) -> None:
     """Is there room for the corpora and the checkpoints?
 
@@ -248,6 +385,8 @@ def main() -> None:
     parser.add_argument("--corpora", type=Path, default=Path("corpora"))
     parser.add_argument("--checkpoints", type=Path, default=Path("checkpoints"))
     parser.add_argument("--preset", default=None)
+    parser.add_argument("--set", action="append", metavar="field=value",
+                        help="override any Config field, as for the trainers")
     parser.add_argument("--device", default="auto")
     parser.add_argument("--gpu-decode", action="store_true")
     parser.add_argument("--modern-text", action="store_true",
@@ -262,6 +401,7 @@ def main() -> None:
     report = Report()
     memory = check_gpu(report, args.device)
     check_preset(report, memory, args.preset)
+    check_teacher(report, configured(args.preset, args.set))
     check_disk(report, args.corpora, args.checkpoints, smoke_test=args.device == "cpu")
     check_decoding(report, args.gpu_decode)
     check_corpora(report, args.corpora, modern_text=args.modern_text)
@@ -278,6 +418,7 @@ def main() -> None:
         print("Ready.")
     print(f"\n  python run_pipeline.py --days {args.days:g}"
           + (f" --preset {args.preset}" if args.preset else "")
+          + "".join(f" --set {item}" for item in args.set or [])
           + (" --gpu-decode" if args.gpu_decode else ""))
 
 
