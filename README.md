@@ -375,6 +375,59 @@ identification across a whole cast, or reading text on screen. Those are separat
 capabilities, and claiming them because the pipeline could carry them would be the same
 mistake the previous version made.
 
+### After a life has been trained
+
+Grounded in the arithmetic above rather than in hope. The budget is a 3.94B brain, one
+pass of 1.97M steps, and a Spark holding maybe 25% MFU on a bandwidth-bound machine.
+
+| Run length | FLOPs | Compute-optimal size | What the 3.94B brain gets |
+|---|---|---|---|
+| 3 months | 2.5e20 | 1.4B | 10B tokens — 2.6 per parameter |
+| 6 months | 4.9e20 | 2.0B | 21B — 5.3 per parameter |
+| 12 months | 9.9e20 | 2.9B | 42B — 10.6 per parameter |
+| 24 months | 2.0e21 | 4.1B | 83B — 21 per parameter |
+
+Chinchilla wants about **79B tokens** for a model this size. So `--preset spark` is
+sized for a run of roughly **two years**, and is over-sized for anything shorter — at
+six months a 2B brain would learn more than this one. Drop to `--preset 32gb` scaled up,
+or accept that the first year is under-trained.
+
+**What should work, and work well.** Object perception and slot separation: 316M windows
+of one home is an enormous amount of visual data for a 112×112 model, and this is the
+part the architecture is strongest at. Recognising the people in that life, through the
+identity head and the invariance objective — the faces recur tens of thousands of times.
+Episodic recall, which you can read back in plain text. Word-to-object grounding for
+concrete, frequently-named things. Confidence that predicts its own errors above chance.
+
+**What will be poor.** Language. The context is **256 bytes — about 57 words** — and
+byte-level, and the text corpus is 29 GB of pre-1928 fiction, about 6.4B
+word-equivalent tokens against the 79B this model wants. One pass reads the whole
+corpus 1.1 times, so more passes mean re-reading rather than new material. Expect
+grammatical fragments and recognisable phrasing, not conversation. World knowledge will
+be that one life plus Victorian novels, which is a narrow and peculiar education.
+
+**What will not happen.** You will not get someone to talk to. The strongest honest
+claim available after a full run is a system with good perception of one environment,
+real episodic memory of it, grounded words for the things in it, and a calibrated sense
+of its own uncertainty.
+
+### The gap that scale does not close
+
+A child does not learn language from 175,000 hours of *watching*. They learn from being
+spoken to, corrected, and attended to jointly — interactive, social, feedback-driven
+exchange. This architecture is passive self-supervised prediction throughout: it learns
+to predict the next moment of a recording, and nothing in the training loop ever answers
+it.
+
+The curriculum reproduces the *schedule* of development and not its *mechanism*. That
+is the reason thirty years of recording will not produce what thirty years of childhood
+does, and no amount of compute or footage changes it. The inquiry cortex generates
+questions about what it cannot resolve, and during training nobody replies.
+
+Closing that gap means a loop where its questions get answered — a person, or another
+model, in the training loop rather than only at the interface. That is a different
+project from this one, and it is the one worth doing next.
+
 ---
 
 ## Senses only, and a self that is measured
