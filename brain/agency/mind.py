@@ -1188,7 +1188,6 @@ class Mind:
             "goal": asdict(self.goal) if self.goal else None,
             "instrument_log": self.instruments.log[-MAX_LOG:],
             "advisors": self.advisors.state(),
-            "tuning": self.tuner.state(),
         }
         partial = path.with_suffix(path.suffix + ".partial")
         torch.save(payload, partial)
@@ -1246,7 +1245,6 @@ class Mind:
         self.goal = Goal(**goal) if goal else None
         self.instruments.log = list(payload.get("instrument_log", []))
         self.advisors.load_state(payload.get("advisors", {}))
-        self.tuner.load_state(payload.get("tuning", {}))
         return {"restored": restored, "decisions": len(self.decisions)}
 
     def instrument_value(self) -> Dict[str, Dict[str, float]]:

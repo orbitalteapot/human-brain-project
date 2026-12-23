@@ -211,6 +211,12 @@ only if it passes, and reversible. The full account is in
   that passes is committed under the author `Self-change`. `/changes undo ID` reverts
   it. Nothing is pushed.
 
+- **Every night, 01:00–05:00** (`night.py` from cron): it consolidates what it was
+  told, **forms new connections between its regions** where the day's evidence says they
+  would help, prunes ones that never came to matter, and tunes its core. Each change is
+  measured that night and kept or undone, and it is finished before 05:00. See
+  [docs/night.md](docs/night.md).
+
 **Autonomy needs containment.** Containment uses Linux namespaces and is probed on
 every start. Where it does not hold, its changes and helpers wait for you instead.
 **What it cannot change:** the gate and the sandbox, how it is measured (evaluation

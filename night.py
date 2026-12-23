@@ -1,0 +1,138 @@
+"""The night: run it at 01:00 and it sleeps until it is done — before 05:00.
+
+    python night.py --checkpoint checkpoints/brain.pt --corpora corpora
+    python night.py ... --window 01:00-05:00            # the default
+    python night.py ... --wait                          # start now, sleep when the window opens
+
+Every night, in order, each with a share of the time left (``brain/agency/night.py``):
+
+1. **consolidate** what it was told in conversation into the weights, with replay of
+   what it already knew, undone if it forgot;
+2. **connect**: form new connections between regions where the day's evidence says
+   they would help, train them, keep them only if held-out text did not get worse, and
+   prune mature ones that never came to matter;
+3. **tune** its core the way it has learned works for it, or grow it.
+
+Each phase is measured and kept or undone on its own; the window's last 15 minutes are
+kept for measuring and saving, so it is finished before the window closes whenever it
+started. A night outside the window does nothing (use ``--wait`` to wait for it).
+
+Run it from cron or a systemd timer (docs/night.md):
+
+    0 1 * * *  cd /path/to/human-brain-project && python night.py --checkpoint ... --corpora ...
+
+It will not sleep a checkpoint a training run is writing. It loads the trainer exactly
+as ``sleep.py`` does; a night in which something was kept is saved with
+``trainer.save`` (validated, rotated, atomic).
+"""
+
+from __future__ import annotations
+
+import os
+
+os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
+
+import argparse
+import sys
+from pathlib import Path
+from typing import Optional, Sequence
+
+from brain import Brain
+from brain.agency.build import load_tuner, save_tuner
+from brain.agency.night import (
+    Window, connect_phase, consolidate_phase, remember_night, run_night, tonight, tune_phase,
+    wait_for,
+)
+from brain.agency.sleep import TRAINING_TOTAL_STEPS, text_root, training_on
+from brain.agency.tuning import Tuner
+from brain.cli import load_config, resolve_device
+from brain.curriculum import Curriculum
+from brain.memory import EpisodicStore
+from brain.runlock import acquire, choose_device, explain, release
+from brain.training import LifespanTrainer
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--checkpoint", type=Path, default=Path("checkpoints/brain.pt"))
+    parser.add_argument("--corpora", type=Path, default=Path("corpora"))
+    parser.add_argument("--journal", type=Path, default=None,
+                        help="default: <corpora>/text/learned/journal.txt, as talk.py writes it")
+    parser.add_argument("--state", type=Path, default=Path("checkpoints/mind.state"))
+    parser.add_argument("--window", default="01:00-05:00", help="local time, HH:MM-HH:MM")
+    parser.add_argument("--wait", action="store_true", help="wait for the window to open")
+    parser.add_argument("--batch-size", type=int, default=4)
+    parser.add_argument("--max-forgetting", type=float, default=0.02)
+    parser.add_argument("--memory-budget-gb", type=float, default=None,
+                        help="the most training memory growing its core may reach")
+    parser.add_argument("--total-steps", type=int, default=TRAINING_TOTAL_STEPS)
+    parser.add_argument("--device", default="auto")
+    parser.add_argument("--preset", default=None)
+    parser.add_argument("--set", action="append", metavar="field=value")
+    args = parser.parse_args(argv)
+
+    window = Window.parse(args.window)
+    if args.wait:
+        wait_for(window)
+    journal = args.journal or args.corpora / "text" / "learned" / "journal.txt"
+    busy = training_on(args.checkpoint)
+    if busy is not None:
+        print(f"Not sleeping: pid {busy.pid} is training {args.checkpoint}; its saves and a "
+              f"night's would race.")
+        return 1
+
+    cfg = load_config(args.checkpoint, args.set, args.preset)
+    choice, lock = choose_device(args.device, args.checkpoint.parent)
+    if lock is not None:
+        print(explain(lock, choice))
+    device = resolve_device(choice)
+    trainer = LifespanTrainer(Brain(cfg), cfg, device, total_steps=args.total_steps,
+                              curriculum=Curriculum(cfg))
+    if args.checkpoint.exists():
+        trainer.load(args.checkpoint)
+    episodes = args.state.with_suffix(".episodes")
+    episodic = EpisodicStore.load(episodes) if episodes.exists() else None
+    tuner = Tuner()
+    load_tuner(tuner, args.checkpoint)
+    if args.memory_budget_gb:
+        tuner.memory_budget_bytes = args.memory_budget_gb * 1e9
+
+    corpus = text_root(args.corpora)
+    common = dict(batch_size=args.batch_size, max_forgetting=args.max_forgetting)
+    began = tonight(journal)          # the later phases work on tonight's material too
+    phases = {
+        "consolidate": consolidate_phase(trainer, journal, corpus, episodic, trainer.self_model, **common),
+        "tune": tune_phase(trainer, journal, corpus, tuner, episodic, trainer.self_model,
+                           since=began, **common),
+    }
+    connect = connect_phase(trainer, journal, corpus, since=began, **common)
+    if connect is not None:
+        phases["connect"] = connect
+
+    if device.type == "cuda":
+        acquire(args.checkpoint.parent, stage="night", device=str(device),
+                checkpoint=str(args.checkpoint))
+    try:
+        report = run_night(phases, window)
+        remember_night(trainer.self_model, report,
+                       age_years=float(getattr(trainer, "age_years", 0.0) or 0.0))
+        print(report.describe())
+        if report.changed:
+            saved = trainer.save(args.checkpoint)
+            if not saved.get("saved"):
+                return 1
+            if episodic is not None:
+                episodic.save(episodes)
+            print(f"Saved {args.checkpoint} at step {trainer.steps}.")
+        else:
+            trainer.self_model.save(args.checkpoint.with_suffix(args.checkpoint.suffix + ".self.json"))
+        save_tuner(tuner, args.checkpoint)
+    finally:
+        if device.type == "cuda":
+            release(args.checkpoint.parent, device=str(device))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

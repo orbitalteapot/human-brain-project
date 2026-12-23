@@ -363,8 +363,13 @@ def sleep(
     seed: int = 0,
     log: Optional[Callable[[str], None]] = None,
     log_every: int = 25,
+    since: Optional[int] = None,
 ) -> Dict[str, object]:
     """Consolidate what the journal gained since the last sleep. Returns a report.
+
+    ``since`` trains on the journal from that byte offset instead of from the marker,
+    and leaves the marker where it is: a later phase of the same night (tuning, new
+    connections) works on what the night began with, after consolidation marked it.
 
     ``corpus`` is the ordinary text corpus (``corpora/text``); the journal is excluded
     from it wherever it lives. The budget is ``max_steps``, ``minutes``, or whichever
@@ -392,7 +397,7 @@ def sleep(
 
     # ---------------------------------------------------- what is new
     raw = journal.read_bytes() if journal.exists() else b""
-    offset = consolidated_offset(journal)
+    offset = consolidated_offset(journal) if since is None else max(int(since), 0)
     if offset > len(raw):
         say(f"The journal is shorter than its marker ({len(raw)} < {offset} bytes); "
             f"it was replaced, so all of it is new.")
@@ -514,8 +519,9 @@ def sleep(
     })
 
     if kept:
-        _write_marker(journal, end, report)
-        report["offset_after"] = end
+        if since is None:
+            _write_marker(journal, end, report)
+            report["offset_after"] = end
         report["told_episodes"] = _mark_consolidated(episodic)
         report["reason"] = "kept"
     else:

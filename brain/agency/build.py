@@ -154,7 +154,36 @@ def build_mind(
         print(f"Earlier conversations not restored: {remembered['reason']}")
     if mind.goal or mind.choose_goal():
         print(f"It is working on: {mind.goal.domain} — {mind.goal.reason}")
+    load_tuner(mind.tuner, checkpoint)
     return mind
+
+
+def tuning_path(checkpoint: Path) -> Path:
+    """What it has learned about training itself — shared by conversations and nights."""
+    checkpoint = Path(checkpoint)
+    return checkpoint.with_name(checkpoint.name + ".tuning.json")
+
+
+def load_tuner(tuner, checkpoint: Path) -> None:
+    import json
+
+    path = tuning_path(checkpoint)
+    if path.exists():
+        try:
+            tuner.load_state(json.loads(path.read_text(encoding="utf-8")))
+        except (OSError, ValueError, TypeError) as error:
+            print(f"Its tuning record could not be read ({error}); starting a new one.")
+
+
+def save_tuner(tuner, checkpoint: Path) -> None:
+    import json
+    import os
+
+    path = tuning_path(checkpoint)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_text(json.dumps(tuner.state(), indent=1), encoding="utf-8")
+    os.replace(temporary, path)
 
 
 def mind_path(checkpoint: Path) -> Path:
@@ -177,6 +206,7 @@ def save_mind(mind: Mind, checkpoint: Path) -> Path:
     mind.self_model.save(path)
     mind.toolbox.save_authored()
     mind.save(mind_path(checkpoint))
+    save_tuner(mind.tuner, checkpoint)
     write_logs = getattr(mind, "write_logs", None)
     if callable(write_logs):
         write_logs(str(checkpoint))

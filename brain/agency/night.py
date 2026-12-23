@@ -1,0 +1,211 @@
+"""The night: between 01:00 and 05:00 it sleeps — and by morning it is done.
+
+What it lived, heard and was told during the day reaches the brain at night, and the
+night is also when the brain changes shape. Nothing here waits for a week of training:
+every change made tonight is measured tonight and kept or undone before the window
+closes.
+
+**The phases, in order**, each given a share of the time that is left:
+
+1. **consolidate** — what it was told reaches the weights (``sleep.sleep``), with replay
+   of what it already knew and the forgetting guard.
+2. **connect** — new connections between regions: evidence gathered by replaying the
+   day with gradients, the most promising pathways formed (silent at birth), trained,
+   measured against held-out text, kept or taken out; mature pathways that never came
+   to matter are pruned (``regions/connectome.py``).
+3. **tune** — it trains its core the way it has learned works for it, or grows it
+   (``tuning.py``).
+
+**The deadline is hard.** Each phase stops at its budget; the last ``margin`` minutes
+before the window closes are kept for measuring and saving, so a night that started
+late, or a phase that ran long, never runs past the end. A phase with less than a minute
+left is skipped and says so. A phase that fails is reported and the night goes on: a
+bad dream does not cost the morning.
+
+**Every night is remembered** — in its autobiography, with what each phase did, so the
+self knows it slept and what changed in it.
+
+The window is the machine's local time; ``Window("01:00", "05:00")`` by default and any
+other the owner sets. A window may cross midnight (``23:30``–``04:00``).
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import time
+from dataclasses import dataclass, field
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
+
+DEFAULT_PHASES: Tuple[Tuple[str, float], ...] = (("consolidate", 0.30), ("connect", 0.45), ("tune", 0.25))
+MARGIN_MINUTES = 15.0
+
+
+@dataclass(frozen=True)
+class Window:
+    start: str = "01:00"
+    end: str = "05:00"
+
+    @staticmethod
+    def parse(text: str) -> "Window":
+        start, _, end = text.partition("-")
+        window = Window(start.strip(), end.strip())
+        window._times()                      # validates
+        return window
+
+    def _times(self) -> Tuple[dt.time, dt.time]:
+        try:
+            return (dt.datetime.strptime(self.start, "%H:%M").time(),
+                    dt.datetime.strptime(self.end, "%H:%M").time())
+        except ValueError as error:
+            raise ValueError(f"a night window is HH:MM-HH:MM, not {self.start}-{self.end}") from error
+
+    def contains(self, now: dt.datetime) -> bool:
+        start, end = self._times()
+        t = now.time()
+        return start <= t < end if start < end else (t >= start or t < end)
+
+    def closes(self, now: dt.datetime) -> dt.datetime:
+        """When the window that ``now`` is in (or the next one) closes."""
+        start, end = self._times()
+        close = dt.datetime.combine(now.date(), end)
+        if close <= now:
+            close += dt.timedelta(days=1)
+        return close
+
+    def opens(self, now: dt.datetime) -> dt.datetime:
+        start, _ = self._times()
+        opening = dt.datetime.combine(now.date(), start)
+        if opening <= now:
+            opening += dt.timedelta(days=1)
+        return opening
+
+    def __str__(self) -> str:
+        return f"{self.start}-{self.end}"
+
+
+@dataclass
+class NightReport:
+    window: str
+    began: str
+    ended: str = ""
+    phases: List[Dict[str, object]] = field(default_factory=list)
+    changed: bool = False                 # did anything kept change the brain
+
+    def describe(self) -> str:
+        lines = [f"Night {self.window}: slept {self.began} to {self.ended}"]
+        for phase in self.phases:
+            lines.append(f"  {phase['phase']:11s} {phase.get('minutes', 0):5.1f} min  {phase.get('summary', '')}")
+        return "\n".join(lines)
+
+
+Phase = Callable[[float], Dict[str, object]]   # minutes -> report with "summary", "kept"
+
+
+def run_night(phases: Dict[str, Phase], window: Window, *,
+              order: Sequence[Tuple[str, float]] = DEFAULT_PHASES,
+              margin: float = MARGIN_MINUTES,
+              clock: Callable[[], dt.datetime] = dt.datetime.now,
+              log: Callable[[str], None] = print) -> NightReport:
+    """Run the night's phases inside the window. ``phases`` maps a name to a callable
+    taking its time budget in minutes; a name without one is skipped and says why."""
+    began = clock()
+    report = NightReport(window=str(window), began=began.strftime("%H:%M"))
+    if not window.contains(began):
+        report.ended = began.strftime("%H:%M")
+        report.phases.append({"phase": "night", "minutes": 0.0,
+                              "summary": f"not inside {window}; it sleeps at night"})
+        return report
+    deadline = window.closes(began) - dt.timedelta(minutes=margin)
+    remaining_shares = [share for _, share in order]
+    for index, (name, share) in enumerate(order):
+        left = (deadline - clock()).total_seconds() / 60.0
+        weight = share / max(sum(remaining_shares[index:]), 1e-9)
+        budget = left * weight
+        if budget < 1.0:
+            report.phases.append({"phase": name, "minutes": 0.0,
+                                  "summary": "skipped: less than a minute left before morning"})
+            continue
+        run = phases.get(name)
+        if run is None:
+            report.phases.append({"phase": name, "minutes": 0.0, "summary": "not part of this brain yet"})
+            continue
+        log(f"[night] {name}: {budget:.0f} min (until {(clock() + dt.timedelta(minutes=budget)).strftime('%H:%M')})")
+        started = time.monotonic()
+        try:
+            result = dict(run(budget) or {})
+        except Exception as error:  # noqa: BLE001 — a bad dream does not cost the morning
+            result = {"summary": f"failed: {type(error).__name__}: {error}", "kept": False}
+        result.setdefault("summary", "")
+        result["phase"] = name
+        result["minutes"] = round((time.monotonic() - started) / 60.0, 2)
+        report.changed |= bool(result.get("kept"))
+        report.phases.append(result)
+        log(f"[night] {name}: {result['summary']}")
+    report.ended = clock().strftime("%H:%M")
+    return report
+
+
+def remember_night(self_model, report: NightReport, age_years: float = 0.0) -> None:
+    """The night goes into its autobiography."""
+    if self_model is None:
+        return
+    text = "; ".join(f"{p['phase']}: {p.get('summary', '')}" for p in report.phases)
+    remember = getattr(self_model, "remember_self", None)
+    if callable(remember):
+        remember(kind="sleep", text=f"I slept {report.began}–{report.ended}. {text}"[:600],
+                 state=None, age_years=age_years, salience=0.6 if report.changed else 0.3)
+
+
+# ------------------------------------------------------------------ phases
+def consolidate_phase(trainer, journal, corpus, episodic=None, self_model=None, **options) -> Phase:
+    from .sleep import describe, sleep
+
+    def run(minutes: float) -> Dict[str, object]:
+        report = sleep(trainer, journal, corpus, episodic, self_model, minutes=minutes, **options)
+        return {"summary": describe(report).splitlines()[0] if report else "", "kept": report.get("kept"),
+                "report": {k: v for k, v in report.items() if isinstance(v, (int, float, str, bool))}}
+    return run
+
+
+def tune_phase(trainer, journal, corpus, tuner, episodic=None, self_model=None,
+               temperature: float = 1.0, since: Optional[int] = None, **options) -> Phase:
+    """``since``: the journal offset the night began at, so tuning trains on tonight's
+    material even after consolidation marked it (``tonight(journal)``)."""
+    from .tuning import describe_round, tune
+
+    def run(minutes: float) -> Dict[str, object]:
+        plan, why = tuner.choose(trainer.model, trainer.cfg, temperature=temperature)
+        report = tune(trainer, plan, journal, corpus, episodic, self_model, minutes=minutes,
+                      since=since, **options)
+        if report.get("slept"):
+            tuner.credit(plan, report)
+        return {"summary": describe_round(report, why), "kept": report.get("kept"), "plan": plan}
+    return run
+
+
+def tonight(journal) -> int:
+    """Where tonight's material starts in the journal: the marker as the night begins."""
+    from .sleep import consolidated_offset
+
+    return consolidated_offset(journal)
+
+
+def connect_phase(trainer, journal, corpus, **options) -> Optional[Phase]:
+    """Forming and pruning connections, where the brain has a connectome."""
+    round_ = getattr(trainer, "connection_round", None)
+    if round_ is None or getattr(trainer.model, "connectome", None) is None:
+        return None
+
+    def run(minutes: float) -> Dict[str, object]:
+        return round_(journal, corpus, minutes=minutes, **options)
+    return run
+
+
+def wait_for(window: Window, clock: Callable[[], dt.datetime] = dt.datetime.now,
+             sleep: Callable[[float], None] = time.sleep, log: Callable[[str], None] = print) -> None:
+    now = clock()
+    if window.contains(now):
+        return
+    opening = window.opens(now)
+    log(f"Waiting until {opening.strftime('%H:%M')} to sleep.")
+    sleep(max((opening - now).total_seconds(), 0.0))
