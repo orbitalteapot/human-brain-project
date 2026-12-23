@@ -1,0 +1,160 @@
+"""The contract between the world and the beings that live in it.
+
+The world (``world/``) and the brain's body (``brain/embodiment/``) are built against
+this file and nothing else, so either side can change its insides freely. Everything
+here is plain data: it crosses a socket as JSON (``to_dict``/``from_dict``), and the
+being's view, when there is one, as raw bytes beside it.
+
+Units: metres, seconds, radians. Positions in an observation are **egocentric** — what
+a body can know from where it stands: ``bearing`` 0 is straight ahead, positive to the
+left; ``elevation`` positive up. Nothing in an observation tells a being anything its
+body could not sense: no object behind a wall, no thought of another agent, no global
+map. What it knows of the world beyond that it has to remember.
+
+A being acts by setting an ``Action`` every tick; the world applies it, physics and
+other agents move, and the next ``Observation`` says what that led to — including the
+``events`` its own actions caused, which is what a sense of agency is learned from.
+"""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field
+from typing import Dict, List, Optional, Tuple
+
+API_VERSION = 1
+TICK_SECONDS = 0.2                 # a being decides five times a second of world time
+
+# What a being can do with its hands and body, besides moving and speaking.
+VERBS: Tuple[str, ...] = (
+    "none", "grab", "drop", "put", "open", "close", "eat", "drink", "sit", "lie", "stand",
+    "sleep", "wake", "point", "wave", "touch",
+)
+
+
+@dataclass
+class Seen:
+    """One thing in view (line of sight, inside the field of view, lit enough)."""
+
+    id: str                        # stable while it exists: lets it re-identify things
+    kind: str                      # "cup", "apple", "door", "person", "mirror", ...
+    name: str = ""                 # a person's name, if it has been told / can read it
+    bearing: float = 0.0
+    elevation: float = 0.0
+    distance: float = 0.0
+    size: float = 0.0              # metres, rough
+    color: Tuple[float, float, float] = (0.5, 0.5, 0.5)
+    state: Dict[str, object] = field(default_factory=dict)   # open, lit, held_by, ...
+    reflection: bool = False       # seen in a mirror, not directly
+    marks: List[str] = field(default_factory=list)           # visible marks on a body
+
+
+@dataclass
+class Heard:
+    speaker: str                   # who, if the voice is known; "" if not
+    text: str
+    bearing: float = 0.0
+    distance: float = 0.0
+    loudness: float = 1.0
+    own: bool = False              # its own voice, heard back
+
+
+@dataclass
+class Sound:
+    kind: str                      # "footsteps", "door", "crash", "rain", ...
+    bearing: float = 0.0
+    distance: float = 0.0
+    loudness: float = 1.0
+
+
+@dataclass
+class Body:
+    """What it feels of itself: proprioception and interoception, in natural units."""
+
+    position: Tuple[float, float, float] = (0.0, 0.0, 0.0)   # its own, felt as such
+    heading: float = 0.0
+    gaze: Tuple[float, float] = (0.0, 0.0)                    # yaw, pitch relative to body
+    posture: str = "standing"      # standing | sitting | lying | fallen
+    speed: float = 0.0
+    holding: Optional[str] = None  # id of what is in its hand
+    touching: List[str] = field(default_factory=list)
+    energy: float = 1.0            # 0 starving .. 1 fed
+    rest: float = 1.0              # 0 exhausted .. 1 rested
+    health: float = 1.0
+    warmth: float = 0.5            # 0 cold .. 1 hot; 0.5 comfortable
+    pain: float = 0.0              # 0 none .. 1 severe, decays
+    asleep: bool = False
+    marks: List[str] = field(default_factory=list)            # felt only by touch
+
+
+@dataclass
+class Observation:
+    agent: str
+    tick: int
+    clock: float                   # world time of day in hours, 0..24
+    day: int
+    seen: List[Seen] = field(default_factory=list)
+    heard: List[Heard] = field(default_factory=list)
+    sounds: List[Sound] = field(default_factory=list)
+    body: Body = field(default_factory=Body)
+    events: List[str] = field(default_factory=list)    # what happened to it this tick
+    view: Optional[bytes] = None   # first-person RGB, view_size x view_size x 3, if rendering
+    view_size: int = 0
+
+    def to_dict(self) -> Dict[str, object]:
+        data = asdict(self)
+        data.pop("view", None)
+        return data
+
+    @staticmethod
+    def from_dict(data: Dict[str, object], view: Optional[bytes] = None) -> "Observation":
+        data = dict(data)
+        data["seen"] = [Seen(**{**s, "color": tuple(s.get("color", (0.5, 0.5, 0.5)))}) for s in data.get("seen", [])]
+        data["heard"] = [Heard(**h) for h in data.get("heard", [])]
+        data["sounds"] = [Sound(**s) for s in data.get("sounds", [])]
+        body = dict(data.get("body", {}))
+        for name in ("position", "gaze"):
+            if name in body:
+                body[name] = tuple(body[name])
+        data["body"] = Body(**body)
+        return Observation(**data, view=view)
+
+
+@dataclass
+class Action:
+    """One tick's intent. Every field is optional; the default is to stand still."""
+
+    forward: float = 0.0           # -1 back .. 1 walk forward
+    strafe: float = 0.0            # -1 right .. 1 left
+    turn: float = 0.0              # -1 right .. 1 left, scaled by max turn rate
+    look: Tuple[float, float] = (0.0, 0.0)   # change of gaze yaw, pitch (radians per tick)
+    verb: str = "none"             # one of VERBS
+    target: Optional[str] = None   # id of the thing the verb is for
+    say: Optional[str] = None      # words spoken aloud this tick (heard by those near)
+
+    def to_dict(self) -> Dict[str, object]:
+        return asdict(self)
+
+    @staticmethod
+    def from_dict(data: Dict[str, object]) -> "Action":
+        data = dict(data)
+        if "look" in data:
+            data["look"] = tuple(data["look"])
+        return Action(**data)
+
+
+class WorldClient:
+    """What a being's body needs from a world — in-process or over the network.
+
+    ``world.server`` serves this over a socket; ``world.World`` implements it in
+    process. A fake for tests implements the same three methods.
+    """
+
+    def join(self, name: str, kind: str = "being") -> Observation:          # pragma: no cover
+        raise NotImplementedError
+
+    def act(self, name: str, action: Action) -> Observation:                # pragma: no cover
+        """Set this tick's action; returns the observation after the world stepped."""
+        raise NotImplementedError
+
+    def leave(self, name: str) -> None:                                      # pragma: no cover
+        raise NotImplementedError
