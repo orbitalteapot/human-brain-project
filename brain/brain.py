@@ -117,6 +117,7 @@ class Brain(nn.Module):
         text_target: Optional[torch.Tensor] = None,
         narrative_state: Optional[torch.Tensor] = None,
         speak: bool = True,
+        previous_prediction: Optional[torch.Tensor] = None,
         **senses,
     ) -> Dict[str, torch.Tensor]:
         """One moment with **every region active at once**.
@@ -148,11 +149,15 @@ class Brain(nn.Module):
         memory, latent = outputs["memory"], outputs["memory_latent"]
         workspace_tokens = outputs["workspace_tokens"]
 
-        # Cerebellum: what is about to happen, and how wrong the last guess was.
+        # Cerebellum: what is about to happen, and how wrong the last guess was. The
+        # last guess is the caller's to carry (``previous_prediction``, this call's
+        # ``predicted_next`` passed back next time); scoring this moment's prediction
+        # of the next against this moment would grade the future against the present.
         outputs["predicted_next"] = self.cerebellum.predict_next_passive(memory)
-        outputs["surprise"] = self.cerebellum.surprise(
-            outputs["predicted_next"], outputs["workspace"]
-        )
+        if previous_prediction is not None and previous_prediction.shape == outputs["workspace"].shape:
+            outputs["surprise"] = self.cerebellum.surprise(previous_prediction, outputs["workspace"])
+        else:
+            outputs["surprise"] = outputs["workspace"].new_zeros(outputs["workspace"].shape[0]).float()
 
         # Association: which words are attached to which objects right now.
         grounding = self.association.ground_words_to_objects(

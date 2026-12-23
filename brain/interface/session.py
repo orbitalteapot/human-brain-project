@@ -72,6 +72,7 @@ class InteractionSession:
         # Without them goal congruence was fixed at zero in every conversation, so
         # nothing that happened while talking could register as going well or badly.
         self.curiosity = Curiosity()
+        self._predicted_next: Optional[torch.Tensor] = None
         self.goal_stream: Optional[str] = None
         self.last_understanding: Optional[float] = None
 
@@ -166,8 +167,17 @@ class InteractionSession:
         self.state.steps += 1
         self.last_outputs = outputs
 
-        predicted = self.model.cerebellum.predict_next_passive(outputs["memory"])
-        surprise = float(self.model.cerebellum.surprise(predicted, outputs["workspace"]).mean())
+        # Surprise is how wrong the LAST moment's prediction was about THIS one — what
+        # training scores (the prediction made at t against the workspace at t+1). It
+        # used to score this moment's prediction of the next against this moment, which
+        # is a prediction of the future graded against the present. The first moment of
+        # a conversation has nothing predicted, so nothing to be surprised by.
+        previous = self._predicted_next
+        if previous is not None and previous.shape == outputs["workspace"].shape:
+            surprise = float(self.model.cerebellum.surprise(previous, outputs["workspace"]).mean())
+        else:
+            surprise = 0.0
+        self._predicted_next = self.model.cerebellum.predict_next_passive(outputs["memory"]).detach()
 
         # The self-loop, live. What the dashboard reports as affect used to be a fixed
         # random function of memory — the amygdala's head took zero gradient from any

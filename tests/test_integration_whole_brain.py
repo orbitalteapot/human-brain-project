@@ -192,10 +192,14 @@ def test_narrative_state_reaches_the_workspace(brain, cfg):
 
 def test_surprise_drives_both_curiosity_and_segmentation(brain, cfg):
     """One signal, two consumers — they cannot disagree about what was surprising."""
+    # Surprise is how wrong the previous moment's prediction was about this one (what
+    # training scores), so the prediction is carried from one think to the next.
     inputs = senses(cfg)
     with torch.no_grad():
-        outputs = brain.think(text_target=inputs["text"], **inputs)
-    expected = brain.cerebellum.surprise(outputs["predicted_next"], outputs["workspace"])
+        before = brain.think(text_target=inputs["text"], **inputs)
+        outputs = brain.think(text_target=inputs["text"],
+                              previous_prediction=before["predicted_next"], **inputs)
+    expected = brain.cerebellum.surprise(before["predicted_next"], outputs["workspace"])
     assert torch.allclose(outputs["surprise"], expected)
 
 
