@@ -7,6 +7,7 @@ interface are two doors into one mind rather than two separate sessions.
 
     python chat.py
     python chat.py --voice open:Qwen/Qwen2.5-7B-Instruct --trace
+    python chat.py --aux        # also ask the small models on the owner's phones and PCs
 
 Each turn goes through the self, as in talk.py: its policy decides whether to look
 again, ask, consult a model, use a tool, recall or answer, and is trained on what those
@@ -53,7 +54,14 @@ def main() -> None:
                         help="what it learns by asking, for the next training run to read")
     parser.add_argument("--voice", default="", help="open:<model> that words its replies")
     parser.add_argument("--consult", action="append", default=[],
-                        help="open:<model> it may ask; repeatable")
+                        help="open:<model>, remote:<device|auto>:<model> or "
+                             "remote:<device>:aux:<NAME> it may ask; repeatable")
+    parser.add_argument("--aux", action="store_true",
+                        help="also offer every aux brain (a small model on an enrolled "
+                             "phone or PC, docs/distributed.md) whose device is "
+                             "connected, as a consultant named <device>/<NAME>")
+    parser.add_argument("--aux-wait", type=float, default=10.0, metavar="SECONDS",
+                        help="how long --aux waits for enrolled devices to connect")
     parser.add_argument("--deliberation", type=int, default=3,
                         help="actions it may take before answering")
     parser.add_argument("--learn-every", type=int, default=4,
@@ -92,8 +100,13 @@ def main() -> None:
         ear_backend="learned", state_path=args.state,
     )
     session.configure(sample_replies=args.sample, reply_max_bytes=args.max_len)
+    consult = list(args.consult)
+    if args.aux:
+        from brain.remote import with_aux
+
+        consult = with_aux(consult, True, args.aux_wait)
     mind = build_mind(session, checkpoint=args.checkpoint, voice=args.voice,
-                      consult=args.consult, workspace=args.workspace,
+                      consult=consult, workspace=args.workspace,
                       journal=args.journal, deliberation=args.deliberation, device=choice)
 
     if state.transcript:

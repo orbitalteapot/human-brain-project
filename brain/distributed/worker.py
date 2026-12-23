@@ -13,10 +13,19 @@ the connection drops it reconnects with exponential backoff and jitter.
 
 A worker never accepts connections and never runs anything that is not a registered
 task kind (``tasks.py``).
+
+**Aux brains.** ``aux`` lists the small models its owner runs on the device under
+llama.cpp or Ollama (``--aux NAME=llamacpp:http://127.0.0.1:PORT``; ``aux.py``). Each
+is checked to be on this device's loopback address when the worker starts — anything
+else stops it from starting — and their names become the only names a ``complete``
+task may ask for. The ``hello`` advertises them (name, backend, the model the server
+says it serves, and whether it answered), and heartbeats carry what the last request
+to each found.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import random
 import re
 import shutil
@@ -24,10 +33,11 @@ import tempfile
 import threading
 import time
 from pathlib import Path
-from typing import Callable, Dict, Optional, Tuple, Union
+from typing import Callable, Dict, Optional, Sequence, Tuple, Union
 
 from . import DEFAULT_BEACON_PORT, PROTOCOL_VERSION
 from . import tasks as task_registry
+from .aux import AuxBrains
 from .capabilities import battery as read_battery, probe
 from .devices import JoinCode, parse_address
 from .discovery import BeaconListener
@@ -56,10 +66,17 @@ class Worker:
         backoff: Tuple[float, float] = (1.0, 30.0),
         log: Optional[Callable[[str], None]] = None,
         models: Optional[object] = None,
+        aux: Optional[Sequence[object]] = None,
+        aux_options: Optional[dict] = None,
     ):
         require_psk()
         self.join = JoinCode.decode(join) if isinstance(join, str) else join
-        self.limits = (limits or Limits()).resolved()
+        # The owner's aux brains, checked (loopback only) before anything else happens:
+        # a bad one stops the worker here.
+        self.aux = aux if isinstance(aux, AuxBrains) else AuxBrains(
+            aux or (), **(aux_options or {}))
+        self.limits = dataclasses.replace(limits or Limits(),
+                                          aux=self.aux.names()).resolved()
         self.workdir = Path(workdir or Path.home() / ".brain" / "work").expanduser()
         (self.workdir / "tasks").mkdir(parents=True, exist_ok=True)
         if isinstance(coordinator, str):
@@ -213,6 +230,8 @@ class Worker:
     def _session(self, connection: Connection) -> None:
         self.connection = connection
         self.capabilities = probe(self.workdir, gpu=self.gpu_probe, power=self.power)
+        if len(self.aux):
+            self.capabilities["aux"] = self.aux.probe()
         reason = self.unavailable()
         connection.send(
             "hello", self.join.device_id, device=self.join.device_id,
@@ -252,10 +271,15 @@ class Worker:
                     self.log(f"not taking tasks: {reason}")
             with self._lock:
                 running = sorted(self.running)
+            extra = {}
+            if len(self.aux):
+                # What the last request to each aux brain found (healthy or not).
+                extra["aux"] = self.aux.describe()
+                self.capabilities["aux"] = extra["aux"]
             try:
                 connection.send("heartbeat", running=running,
                                 available=reason is None, reason=reason,
-                                battery=self.power())
+                                battery=self.power(), **extra)
             except (OSError, ValueError):
                 return
             self._stop.wait(self.heartbeat)
@@ -297,6 +321,7 @@ class Worker:
         task_registry.CANCEL.set(cancel)
         task_registry.CORES.set(int(self.capabilities.get("cpu_cores") or 1))
         task_registry.MODELS.set(self.models)
+        task_registry.AUX.set(self.aux)
         workdir = Path(tempfile.mkdtemp(prefix="task-", dir=self.workdir / "tasks"))
         started = time.monotonic()
         reply: dict

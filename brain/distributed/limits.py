@@ -19,6 +19,10 @@ taking work and says why in its heartbeat. A task already running is finished.
 ``models``      names of models this worker's owner allows it to host (none by default).
                 Nothing is hosted unless named here, exactly as the task names it;
                 a model may use the GPU only if ``gpu`` is also allowed.
+``aux``         names of the aux brains this worker's owner declared (``--aux
+                NAME=...``: a small model served on the device by llama.cpp or Ollama,
+                ``aux.py``). A ``complete`` task runs only for a name listed here; the
+                worker fills this in from the aux brains it was started with.
 ``max_tasks``   tasks run at once.
 """
 
@@ -96,6 +100,7 @@ class Limits:
     shared_folder: Optional[str] = None
     models: List[str] = field(default_factory=list)
     max_tasks: int = 1
+    aux: List[str] = field(default_factory=list)
 
     def __post_init__(self):
         if not (isinstance(self.max_cpu, (int, float)) and 0 < self.max_cpu <= 1):
@@ -107,6 +112,7 @@ class Limits:
             raise ValueError("max_tasks must be between 1 and 64")
         if self.shared_folder is not None and not isinstance(self.shared_folder, str):
             self.shared_folder = str(self.shared_folder)
+        self.aux = [str(name) for name in (self.aux or [])]
 
     def resolved(self) -> "Limits":
         """These limits with the shared folder made absolute, on the worker's own
@@ -168,6 +174,12 @@ class Limits:
         model = needs.get("model")
         if model and model not in self.models:
             return f"the owner has not allowed hosting {model!r}"
+        aux = needs.get("aux")
+        if aux:
+            if not self.aux:
+                return "the owner has not declared any aux brain"
+            if isinstance(aux, str) and aux not in self.aux:
+                return f"no aux brain named {aux!r} here"
         disk = needs.get("disk")
         if disk:
             if self.max_disk is not None and int(disk) > self.max_disk:

@@ -11,6 +11,11 @@
     python -m brain.distributed worker --join CODE --gpu --models Qwen/Qwen3.5-9B
     python -m brain.distributed worker --join - < code.txt   # keeps it out of `ps`
 
+    # a phone or CPU-only PC hosting a small model as an aux brain (llama.cpp / Ollama
+    # already running there, on this device's loopback address only):
+    python -m brain.distributed worker --join CODE --aux qwen=llamacpp:http://127.0.0.1:8080
+    python -m brain.distributed worker --join CODE --aux small=ollama:qwen2.5:1.5b
+
 On a phone (Termux) without torch, copy the ``brain/distributed`` folder and run it as
 a top-level package: ``python -m distributed worker --join CODE``. Android workers are
 charging-only unless ``--no-charging-only`` is given.
@@ -150,6 +155,12 @@ def cmd_worker(args) -> int:
         max_disk=parse_size(args.max_disk), shared_folder=args.shared,
         models=[m for m in (args.models or "").split(",") if m], max_tasks=args.tasks,
     )
+    # Aux brains are checked before anything else is touched: a URL that is not this
+    # device's loopback address stops the worker here (ValueError -> exit status 2).
+    from .aux import AuxBrains
+
+    aux = AuxBrains(args.aux or (), timeout=args.aux_timeout,
+                    max_new_tokens=args.aux_max_tokens)
     cores = os.cpu_count() or 1
     threads = str(limits.threads(cores))
     # Thread pools read these when first used; nothing has used them yet.
@@ -166,12 +177,17 @@ def cmd_worker(args) -> int:
 
     worker = Worker(join, limits=limits, workdir=args.workdir,
                     coordinator=args.coordinator, beacon_port=args.beacon_port,
-                    gpu_probe=not args.no_gpu_probe, log=log)
+                    gpu_probe=not args.no_gpu_probe, log=log, aux=aux)
     log(f"worker for device {join.device_id}: {threads} thread(s)"
         + (", GPU allowed" if limits.gpu else "")
         + (f", hours {limits.hours}" if limits.hours else "")
         + (", charging only" if limits.charging_only else "")
         + (f", shared folder {limits.shared_folder}" if limits.shared_folder else ""))
+    for entry in aux.probe():
+        brain = aux.get(entry["name"])
+        log(f"aux brain {entry['name']}: {brain.spec} -> "
+            + (f"{entry.get('model') or 'model unknown'}, answering" if entry["healthy"]
+               else f"not answering yet ({entry['detail']})"))
     signal.signal(signal.SIGTERM, lambda *_: worker.stop(timeout=0))
     try:
         worker.run()
@@ -243,6 +259,15 @@ def build_parser() -> argparse.ArgumentParser:
                              "as the trainer names them (e.g. Qwen/Qwen3.5-9B); needs "
                              "torch and the brain package; uses the GPU only with --gpu")
     worker.add_argument("--tasks", type=int, default=1, help="tasks at once (default 1)")
+    worker.add_argument("--aux", action="append", default=[], metavar="NAME=BACKEND:...",
+                        help="a small model served on this device, offered as an aux "
+                             "brain: NAME=llamacpp:http://127.0.0.1:PORT or "
+                             "NAME=ollama:MODEL[@http://127.0.0.1:11434]; loopback only; "
+                             "repeatable")
+    worker.add_argument("--aux-timeout", type=float, default=120.0, metavar="SECONDS",
+                        help="longest an aux brain may take to answer (default 120)")
+    worker.add_argument("--aux-max-tokens", type=int, default=512,
+                        help="most tokens an aux brain may be asked for (default 512)")
     worker.set_defaults(run=cmd_worker)
     return parser
 

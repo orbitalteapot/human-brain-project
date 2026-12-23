@@ -39,12 +39,14 @@ from .tools import ToolBox
 
 # --------------------------------------------------------------- instruments
 def load_instrument(spec: str, device: str):
-    """``open:<name>``, ``scratch:<preset>``, or ``remote:<device|auto>:<model>``. A
-    failure is reported, not fatal.
+    """``open:<name>``, ``scratch:<preset>``, ``remote:<device|auto>:<model>``, or
+    ``remote:<device>:aux:<NAME>``. A failure is reported, not fatal.
 
     ``remote:`` is a model hosted on another of the owner's machines. It is reached
     through ``brain.remote``, imported only for such a spec: what comes back can generate
     text with that one model, and nothing else — no other work, no choice of machine.
+    ``remote:<device>:aux:<NAME>`` is an aux brain: a small model a phone or CPU-only PC
+    serves there, which completes a text prompt (``complete``) and does nothing else.
     """
     kind, _, rest = spec.partition(":")
     try:
@@ -58,6 +60,14 @@ def load_instrument(spec: str, device: str):
     except Exception as error:
         print(f"  could not load {spec}: {type(error).__name__}: {error}")
         return None
+
+
+def consultant_name(spec: str, model) -> str:
+    """What the self calls a consultant: the name it gives itself as an advisor, if it
+    gives one (an aux brain: ``<device>/<NAME>``, the same however it was named on the
+    command line), else the spec it was loaded from."""
+    name = getattr(model, "advisor_name", None)
+    return name if isinstance(name, str) and name else spec
 
 
 # ---------------------------------------------------------------- the self
@@ -82,7 +92,9 @@ def build_mind(
     """The self on top of a live session, holding whatever instruments were named.
 
     ``voice`` and ``consult`` are specs (``open:<model>``, ``scratch:<preset>``,
-    ``remote:<device|auto>:<model>``);
+    ``remote:<device|auto>:<model>``, ``remote:<device>:aux:<NAME>``); a consultant is
+    known to the self by its spec, or by the name it gives itself as an advisor (an aux
+    brain: ``<device>/<NAME>``), which is what its standing is kept under;
     ``loader`` turns one into a model and exists so the assembly can be tested without
     downloading one. ``device`` defaults to the session's.
     """
@@ -98,8 +110,9 @@ def build_mind(
     for spec in consult:
         model = loader(spec, device)
         if model is not None:
-            consultants[spec] = model
-            print(f"  consult {spec}")
+            name = consultant_name(spec, model)
+            consultants[name] = model
+            print(f"  consult {name}" + ("" if name == spec else f"  ({spec})"))
     instruments = Instruments(voice=spoken, consultants=consultants)
 
     workspace = Path(workspace)
