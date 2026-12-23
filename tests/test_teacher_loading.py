@@ -323,3 +323,85 @@ def test_offloading_is_part_of_the_description():
     core = OpenCore(model, FakeTokenizer(), quantization="none", requested="4bit")
     text = core.describe()
     assert "asked for 4bit" in text and "offloaded to cpu" in text
+
+
+# ------------------------------------------------- the same token space, really
+class Vocabulary:
+    """A transformers-style tokenizer: only ``get_vocab`` matters here."""
+
+    def __init__(self, tokens):
+        self._vocab = {token: index for index, token in enumerate(tokens)}
+        self.vocab_size = len(tokens)
+
+    def get_vocab(self):
+        return dict(self._vocab)
+
+
+def wrapped(tokens):
+    """The way the data pipeline holds an hf: tokenizer: adapter -> HFTokenizer -> backend."""
+    return SimpleNamespace(vocab_size=len(tokens),
+                           _inner=SimpleNamespace(vocab_size=len(tokens), _backend=Vocabulary(tokens)))
+
+
+def teacher_speaking(tokens) -> LanguageTeacher:
+    teacher = LanguageTeacher(TeacherSpec(name=NAME))
+    teacher.core, teacher.tokenizer = FakeCausalLM(), SimpleNamespace(
+        vocab_size=len(tokens), _backend=Vocabulary(tokens))
+    return teacher
+
+
+def test_a_vocabulary_of_the_same_size_but_other_tokens_is_refused(capsys):
+    teacher = teacher_speaking(["<s>", "the", "cat", "sat"])
+    same = wrapped(["<s>", "the", "cat", "sat"])
+    permuted = wrapped(["<s>", "cat", "the", "sat"])       # same size, same tokens, other ids
+    other = wrapped(["<s>", "le", "chat", "assis"])
+    assert teacher.agrees_with(same)
+    assert not teacher.agrees_with(permuted)
+    assert not teacher.agrees_with(other)
+    # The size-only form still answers, and is exactly as weak as documented.
+    assert teacher.agrees_with(4) and not teacher.agrees_with(5)
+
+
+def test_a_vocabulary_that_cannot_be_read_is_not_trusted(capsys):
+    teacher = teacher_speaking(["<s>", "the", "cat", "sat"])
+    opaque = SimpleNamespace(vocab_size=4)
+    assert not teacher.agrees_with(opaque)
+    assert "cannot be shown to be the same" in capsys.readouterr().out
+    assert not teacher.agrees_with(opaque)                  # remembered, not re-printed
+    assert capsys.readouterr().out == ""
+
+
+# ------------------------------------------------------------ memory per step
+def test_the_reading_chunk_shrinks_with_the_vocabulary():
+    from brain.teacher import READING_CHUNK_BUDGET, reading_chunk
+
+    full = reading_chunk(10, 152_064)
+    assert 16 <= full <= 64
+    assert full * 10 * 152_064 * 4 * 5 <= READING_CHUNK_BUDGET
+    assert reading_chunk(10, 248_320) <= full
+    assert reading_chunk(2, 257) == 512                     # bytes: no reason to chunk finely
+
+
+def test_an_adaptive_chunk_computes_the_same_losses():
+    from brain.teacher import reading_losses
+
+    torch.manual_seed(0)
+    hidden = torch.randn(2, 40, 8)
+    head = nn.Linear(8, 30)
+    tokens = torch.randint(0, 30, (2, 40))
+    p = torch.rand(2, 39, 5).softmax(-1)
+    teacher = {"indices": torch.randint(0, 30, (2, 39, 5)), "probabilities": p, "temperature": 2.0}
+    adaptive = reading_losses(hidden, head, tokens, teacher=teacher)
+    fixed = reading_losses(hidden, head, tokens, teacher=teacher, chunk=7)
+    for key in ("language_model", "distillation"):
+        assert torch.allclose(adaptive[key], fixed[key], atol=1e-5)
+
+
+def test_targets_are_unchanged_by_taking_top_k_before_softening(hub):
+    teacher = LanguageTeacher.load(TeacherSpec(name=NAME, quantize="none", temperature=2.0))
+    tokens = torch.randint(0, VOCAB, (2, 6))
+    got = teacher.targets(tokens, k=5)
+    logits = teacher.logits(tokens).float() / 2.0
+    top = logits.topk(5, dim=-1)
+    assert torch.equal(got["indices"], top.indices)
+    assert torch.allclose(got["probabilities"], top.values.softmax(-1), atol=1e-6)

@@ -49,8 +49,10 @@ loaded into memory the brain needs.
 
 from __future__ import annotations
 
+import hashlib
+import json
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Sequence
+from typing import Dict, List, Optional, Sequence, Union
 
 import torch
 import torch.nn as nn
@@ -97,6 +99,10 @@ class LanguageTeacher:
         self.tokenizer = tokenizer
         self.core = None
         self._warned = False
+        # Verdicts of the strong vocabulary check, per student tokenizer. Hashing a
+        # 152k-token vocabulary takes a noticeable fraction of a second, and the trainer
+        # asks on every text step.
+        self._verdicts: Dict[int, tuple] = {}
 
     # --------------------------------------------------------------- loading
     @classmethod
@@ -195,32 +201,71 @@ class LanguageTeacher:
         the softmax copies. The top 64 tokens of a capable model carry nearly all its
         probability mass on prose, and are 2,400x smaller. Rows are run one at a time
         so the full-width logits of only one row ever exist.
+
+        Top-k is taken on the logits as the teacher produced them and only the ``k``
+        survivors are converted to float and divided by the temperature — dividing by a
+        positive constant does not change which tokens are on top. A full-width float
+        copy of a 4,096-token row over 152k tokens would be 2.5 GB, and the softened
+        copy another 2.5 GB, beside the teacher's own 1.2 GB of bf16 logits.
         """
         if not self.ready:
             return None
         temperature = self.spec.temperature if temperature is None else temperature
         indices, probabilities = [], []
         for row in tokens:
-            logits = self.logits(row.unsqueeze(0)).float() / temperature
+            logits = self.logits(row.unsqueeze(0))
             top = logits.topk(min(k, logits.shape[-1]), dim=-1)
-            indices.append(top.indices)
-            probabilities.append(top.values.softmax(dim=-1))
             del logits
+            indices.append(top.indices)
+            probabilities.append((top.values.float() / temperature).softmax(dim=-1))
         return {
             "indices": torch.cat(indices).to(tokens.device),
             "probabilities": torch.cat(probabilities).to(tokens.device),
             "temperature": temperature,
         }
 
-    def agrees_with(self, student_vocab: int) -> bool:
+    def agrees_with(self, student: Union[int, object]) -> bool:
         """Whether token-level distillation is even defined.
 
         Checked rather than assumed: a KL divergence between distributions over
         different vocabularies is meaningless, and the failure would be silent — the
         shapes only mismatch if you are lucky.
+
+        Pass the student's *tokenizer* for the check that means something: the two
+        vocabularies must be the same ``(token, id)`` pairs, compared by fingerprint.
+        Passing an ``int`` compares sizes only, which is the weak check — Mistral-7B
+        and Llama-2 both have 32,000 tokens and assign them differently, so a size
+        match would let distillation pull every id toward some other token's
+        probability, with nothing to show for it but a loss that never falls.
         """
         teacher_vocab = self.vocab_size()
-        return teacher_vocab is not None and teacher_vocab == student_vocab
+        if teacher_vocab is None:
+            return False
+        if isinstance(student, int):
+            return teacher_vocab == student
+        known = self._verdicts.get(id(student))
+        if known is not None and known[0] is student:
+            return known[1]
+        verdict = self._same_vocabulary(student, teacher_vocab)
+        self._verdicts[id(student)] = (student, verdict)   # holding it keeps the id unique
+        return verdict
+
+    def _same_vocabulary(self, student, teacher_vocab: int) -> bool:
+        if student is self.tokenizer:
+            return True
+        if getattr(student, "vocab_size", None) != teacher_vocab:
+            return False
+        ours, theirs = vocabulary_fingerprint(self.tokenizer), vocabulary_fingerprint(student)
+        if ours is None or theirs is None:
+            # Equal sizes prove nothing, so an unverifiable pair is refused — said once,
+            # since refusing silently would look exactly like a teacher that agreed.
+            print(
+                f"!! Cannot read the {'teacher' if ours is None else 'brain'}'s "
+                f"vocabulary, so the two token spaces cannot be shown to be the same. "
+                f"Distillation stays off rather than trust a matching size."
+            )
+            return False
+        return ours == theirs
 
     # ---------------------------------------------------------------- answers
     @torch.no_grad()
@@ -242,6 +287,29 @@ class LanguageTeacher:
             greedy=False, temperature=0.4, top_p=0.9,
         )
         return replies[0].strip().split("\n")[0] if replies else ""
+
+
+def vocabulary_fingerprint(tokenizer) -> Optional[str]:
+    """A hash of a tokenizer's ``(token, id)`` pairs, or None if it exposes none.
+
+    Looks through this repository's wrappers — the data pipeline's adapter
+    (``_inner``) and the core's tokenizers (``_backend``) — to whatever has
+    ``get_vocab``: a ``transformers`` tokenizer or a ``tokenizers.Tokenizer``, both of
+    which include added tokens such as ``<|vision|>``.
+    """
+    seen = 0
+    while tokenizer is not None and not hasattr(tokenizer, "get_vocab") and seen < 4:
+        inner = getattr(tokenizer, "_inner", None)
+        tokenizer = inner if inner is not None else getattr(tokenizer, "_backend", None)
+        seen += 1
+    if tokenizer is None or not hasattr(tokenizer, "get_vocab"):
+        return None
+    try:
+        vocabulary = tokenizer.get_vocab()
+    except Exception:
+        return None
+    pairs = sorted((int(index), str(token)) for token, index in vocabulary.items())
+    return hashlib.sha256(json.dumps(pairs).encode("utf-8")).hexdigest()
 
 
 def distillation_loss(
@@ -295,20 +363,39 @@ def align_vocabulary(logits: torch.Tensor, width: int) -> torch.Tensor:
     return torch.cat([logits, pad], dim=-1)
 
 
+# What one chunk of reading_losses may hold in logits and their working copies.
+READING_CHUNK_BUDGET = int(1.5 * 2 ** 30)
+
+
+def reading_chunk(batch: int, vocab: int, budget: int = READING_CHUNK_BUDGET) -> int:
+    """Positions per chunk so that a chunk's logits stay inside ``budget`` bytes.
+
+    A position costs about five float copies of a vocabulary-wide row per batch row:
+    the head's output, its float copy, the log-softmax, the softened logits and their
+    log-softmax. At full size — 10 rows, a 152k vocabulary — that is ~30 MB a
+    position, so a chunk is ~50 positions; a fixed 512 would hold ~15 GB forward and
+    more in the backward recompute. Never below 16 positions, which would spend the
+    step on loop overhead, nor above 512, past which nothing is gained.
+    """
+    per_position = max(1, batch * vocab * 4 * 5)
+    return max(16, min(512, budget // per_position))
+
+
 def reading_losses(
     hidden: torch.Tensor,
     head: nn.Module,
     tokens: torch.Tensor,
     teacher: Optional[Dict[str, torch.Tensor]] = None,
-    chunk: int = 512,
+    chunk: Optional[int] = None,
 ) -> Dict[str, torch.Tensor]:
     """Next-token cross-entropy and sparse distillation, one chunk of logits at a time.
 
     ``hidden`` ``[B, L, dim]`` is projected through ``head`` a slice of positions at a
     time inside activation checkpointing, so the forward pass keeps no logits and the
     backward pass rebuilds each slice when it needs it. Peak memory is one chunk of
-    logits rather than the whole sequence's — the difference, at full size with a
-    teacher's vocabulary, between a 6 GB transient and a 75 GB one.
+    logits rather than the whole sequence's: the whole sequence at full size with a
+    teacher's vocabulary would be well over 100 GB. ``chunk=None`` sizes the chunk to
+    the vocabulary (``reading_chunk``), holding a chunk to about 1.5 GB.
 
     Position ``t`` predicts token ``t + 1``, for the brain and the teacher alike.
 
@@ -321,6 +408,11 @@ def reading_losses(
     length = tokens.shape[1]
     targets = tokens[:, 1:]
     count = targets.numel()
+    if chunk is None:
+        vocab = getattr(head, "out_features", None)
+        if vocab is None and isinstance(getattr(head, "weight", None), torch.Tensor):
+            vocab = head.weight.shape[0]
+        chunk = reading_chunk(tokens.shape[0], vocab) if vocab else 512
     use_teacher = teacher is not None
     temperature = float(teacher["temperature"]) if use_teacher else 1.0
 
