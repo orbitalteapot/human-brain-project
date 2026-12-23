@@ -269,17 +269,19 @@ class AffectCore(nn.Module):
 
 # ------------------------------------------------------------------------ losses
 def prosody_loss(
-    predicted: torch.Tensor, mel: torch.Tensor,
+    predicted: torch.Tensor, mel: Optional[torch.Tensor],
     mask: Optional[torch.Tensor] = None,
     present: Optional[torch.Tensor] = None,
+    target: Optional[torch.Tensor] = None,
 ) -> torch.Tensor:
     """Ground affect in how things were said.
 
     Scored only on samples that actually contain speech; a silent window has no
     prosody, and training the head to predict the prosody of silence would teach it
-    that the average utterance is flat.
+    that the average utterance is flat. ``target`` is ``prosody_targets(mel, mask)``
+    already measured (by the ear, wherever it runs); otherwise it is measured here.
     """
-    target = prosody_targets(mel, mask).detach()
+    target = (prosody_targets(mel, mask) if target is None else target).detach()
     if present is not None:
         keep = present.reshape(-1).bool()
         if not bool(keep.any()):

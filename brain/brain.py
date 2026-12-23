@@ -29,6 +29,7 @@ import torch.nn as nn
 
 from .config import Config
 from .selfhood.system import SelfSystem
+from .regions import senses as sense_tokens
 from .regions import (
     AssociationCortex,
     AuditoryCortex,
@@ -281,6 +282,8 @@ class Brain(nn.Module):
         affect_gain: Optional[torch.Tensor] = None,
         decode_visual: bool = True,
         mask_audio: bool = True,
+        seen: Optional[Dict[str, torch.Tensor]] = None,
+        heard: Optional[Dict[str, torch.Tensor]] = None,
     ) -> Dict[str, torch.Tensor]:
         """One perceptual moment. ``language_gate`` scalar in [0,1] gates comprehension.
 
@@ -288,29 +291,32 @@ class Brain(nn.Module):
         Passing it puts "how am I" into the workspace beside "what do I see", which is
         the mechanism self-directed attention needs to exist at all. Omitting it falls
         back to the previous behaviour, so an older checkpoint still runs.
+
+        ``seen`` / ``heard`` are a sense's token sets (``brain/regions/senses.py``)
+        computed elsewhere — by that sense trained on another machine
+        (``brain/regionparallel``). Given, the sense does not run here and ``video`` /
+        ``audio`` may be None; everything after the senses is the same computation.
         """
-        batch = video.shape[0]
-        device, dtype = video.device, video.dtype
+        reference = video if video is not None else telemetry
+        batch = reference.shape[0]
+        device, dtype = reference.device, reference.dtype
 
-        # Top-down: what the brain was holding a moment ago shapes how it perceives this
-        # one. Descending connections outnumber ascending ones in real cortex, and
-        # without them the workspace only ever reads from perception, never writes to it.
+        # Top-down context: computed for a sense that runs here. A sense that runs
+        # elsewhere was given the same context, detached, by its caller.
         context = None
-        if memory is not None:
-            context = self.hippocampus.memory_to_latent(memory)
-            if narrative is not None:
-                context = context + narrative
-        # Affect modulates perception. This is the outlet that makes a feeling more
-        # than a readout: what the being felt a moment ago changes the gain on what it
-        # sees and hears now. Within a training sequence the moments share one graph,
-        # so the gain head is trained by whether that modulation helped.
-        if affect_gain is not None:
-            context = affect_gain if context is None else context + affect_gain
+        if seen is None or heard is None:
+            context = self.top_down_context(memory, narrative, affect_gain)
 
-        visual = self.visual_cortex(video, decode=decode_visual, modulation=context)
-        acoustic = self.auditory_cortex(
-            audio, lengths=audio_lengths, mask_input=mask_audio, modulation=context
-        )
+        visual = None
+        if seen is None:
+            visual = self.visual_cortex(video, decode=decode_visual, modulation=context)
+            seen = sense_tokens.vision_tokens(visual)
+        acoustic = None
+        if heard is None:
+            acoustic = self.auditory_cortex(
+                audio, lengths=audio_lengths, mask_input=mask_audio, modulation=context
+            )
+            heard = sense_tokens.hearing_tokens(acoustic)
 
         # A fully closed gate means the language cortex does not run. Zero-weighting it
         # instead would burn a forward and backward pass to produce no gradient, while
@@ -356,14 +362,14 @@ class Brain(nn.Module):
             self_tokens = self.self_system.tokens(interoception.to(dtype))
 
         workspace = self.prefrontal_cortex(
-            slots=visual["slots"][:, -1],
-            audio_frames=acoustic["frames"],
+            slots=seen["slots_last"],
+            audio_frames=heard["frames"],
             text_tokens=text_tokens,
             sensor=sensor_latent,
             brainstem=brainstem_latent,
             memory_tokens=recalled,
             self_tokens=self_tokens,
-            audio_padding=acoustic["padding_mask"],
+            audio_padding=heard["padding_mask"],
             text_padding=text_padding,
         )
         workspace_latent = workspace["latent"]
@@ -373,11 +379,15 @@ class Brain(nn.Module):
         drive = self.hypothalamus.regulate(new_memory)
 
         output: Dict[str, torch.Tensor] = {
-            "video": visual["latent"],
-            "audio": acoustic["latent"],
-            "audio_frames": acoustic["frames"],
-            "audio_padding": acoustic["padding_mask"],
-            "mel": acoustic["mel"],
+            "video": seen["latent"],
+            "slots_last": seen["slots_last"],
+            "slots_mean": seen["slots_mean"],
+            "slot_instability": seen["slot_instability"],
+            "identity_summary": seen["identity_summary"],
+            "audio": heard["latent"],
+            "audio_frames": heard["frames"],
+            "audio_padding": heard["padding_mask"],
+            "prosody": heard["prosody"],
             "text": language["latent"],
             "text_tokens": language["tokens"],
             "text_padding": text_padding,
@@ -385,21 +395,51 @@ class Brain(nn.Module):
             "workspace_tokens": workspace["tokens"],
             "memory": new_memory,
             "memory_latent": self.hippocampus.memory_to_latent(new_memory),
-            "object_slots": visual["slots"],
-            "identity": visual["identity"],
-            "patch_attention": visual["patch_attention"],
             "action_logits": action_logits,
             "value": value,
             "drive_delta": drive["drive_delta"],
             "expected_progress": drive["expected_progress"],
         }
-        if "mel_reconstruction" in acoustic:
-            output["mel_reconstruction"] = acoustic["mel_reconstruction"]
-            output["mel_mask"] = acoustic["mel_mask"]
+        if visual is not None:
+            # Everything vision computed, for the callers that run it here: its own
+            # objectives, the dashboard, and the conversation's recognition.
+            output["object_slots"] = visual["slots"]
+            output["identity"] = visual["identity"]
+            output["patch_attention"] = visual["patch_attention"]
+            if decode_visual:
+                output["visual_reconstruction"] = visual["reconstruction"]
+                output["decoder_masks"] = visual["decoder_masks"]
+                output["decoded_frames"] = visual["decoded_frames"]
+        if acoustic is not None:
+            output["mel"] = acoustic["mel"]
+            if "mel_reconstruction" in acoustic:
+                output["mel_reconstruction"] = acoustic["mel_reconstruction"]
+                output["mel_mask"] = acoustic["mel_mask"]
         if self_tokens is not None:
             output["self_tokens"] = self_tokens
-        if decode_visual:
-            output["visual_reconstruction"] = visual["reconstruction"]
-            output["decoder_masks"] = visual["decoder_masks"]
-            output["decoded_frames"] = visual["decoded_frames"]
         return output
+
+    def top_down_context(
+        self,
+        memory: Optional[torch.Tensor],
+        narrative: Optional[torch.Tensor] = None,
+        affect_gain: Optional[torch.Tensor] = None,
+    ) -> Optional[torch.Tensor]:
+        """What the brain was holding a moment ago, as the context the senses perceive in.
+
+        Top-down: descending connections outnumber ascending ones in real cortex, and
+        without them the workspace only ever reads from perception, never writes to it.
+        Affect modulates perception too: what the being felt a moment ago changes the
+        gain on what it sees and hears now. Within a training sequence the moments
+        share one graph, so the gain head is trained by whether that modulation helped
+        — for a sense that runs on this machine. A sense trained on another machine is
+        given this context detached (``docs/region-parallel.md``).
+        """
+        context = None
+        if memory is not None:
+            context = self.hippocampus.memory_to_latent(memory)
+            if narrative is not None:
+                context = context + narrative
+        if affect_gain is not None:
+            context = affect_gain if context is None else context + affect_gain
+        return context

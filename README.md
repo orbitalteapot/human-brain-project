@@ -133,6 +133,23 @@ leaves is let go, both are remembered in its autobiography, and how much of its 
 can use is two of its interoceptive channels. It knows its body; it cannot enroll,
 start or command any part of it. `/body` shows it.
 
+**One brain across several machines.** With the senses as frozen pretrained encoders
+(DINOv2 for vision, Whisper's encoder for hearing), any number of the owner's machines —
+small GPUs, or CPUs, slower — serve them as feature servers: `python -m
+brain.regionparallel host --join CODE --media <its copy of the corpus>` on each, and the
+coordinator's `FeaturePool` shards every batch's windows over them in proportion to
+their measured throughput, prefetches ahead, and re-shards when one leaves or joins.
+For a sense that trains away from the coordinator, `train.py --split` keeps the core (workspace,
+memory, self, choosing, reading, speaking, …) on the training machine and trains vision
+and hearing on the owner's enrolled GPU machines, each running `python -m
+brain.regionparallel host --join CODE --media <its copy of the corpus>`. Placement is
+computed from what each part measured (`--place vision=<device>` overrides it; `python
+scripts/preflight.py --split` shows it), frames never cross the network, a checkpoint is
+one `brain.pt` that loads on one machine, and a host that disappears pauses training
+(or, with `--fallback-local`, its sense comes back here). The one difference from
+training on one machine — the top-down context a remote sense receives is detached — is
+held exact by tests. See [docs/region-parallel.md](docs/region-parallel.md).
+
 In conversation: `/how` shows its measured state (and its body), `/body` the parts it
 is made of, `/goal` what it is working on, and `/value` how much each kind of action
 has helped it. `/pending` and `/show NAME` list the tools it wrote and their exact

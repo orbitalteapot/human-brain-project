@@ -310,6 +310,7 @@ class SelfSystem(nn.Module):
         mel: Optional[torch.Tensor] = None,
         mel_mask: Optional[torch.Tensor] = None,
         speech_present: Optional[torch.Tensor] = None,
+        prosody: Optional[torch.Tensor] = None,
     ) -> Tuple[torch.Tensor, Dict[str, float]]:
         """Every self-objective that has a label available this step.
 
@@ -332,9 +333,12 @@ class SelfSystem(nn.Module):
                 total = total + self.weights.error_forecast * value
                 metrics["self_error_forecast"] = float(value.detach())
 
-        if mel is not None:
+        if mel is not None or prosody is not None:
+            # ``prosody`` is the measured target itself (``prosody_targets``), as the
+            # ear hands it over (``brain/regions/senses.py``); ``mel`` is measured here.
             value = prosody_loss(
-                observation["affect"]["prosody"], mel, mel_mask, speech_present
+                observation["affect"]["prosody"], mel, mel_mask, speech_present,
+                target=prosody,
             )
             total = total + self.weights.prosody * value
             metrics["self_prosody"] = float(value.detach())

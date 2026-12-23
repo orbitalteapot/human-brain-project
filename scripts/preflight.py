@@ -11,6 +11,7 @@ to do? Every corpus but video downloads itself, so the answer should be "only vi
     python scripts/preflight.py --corpora corpora --days 14
     python scripts/preflight.py --preset spark \
         --set teacher=Qwen/Qwen2.5-7B-Instruct --set tokenizer=hf:Qwen/Qwen2.5-7B-Instruct
+    python scripts/preflight.py --preset spark --split --batch-size 10 --wait-hosts 30
 """
 
 from __future__ import annotations
@@ -380,6 +381,25 @@ def check_corpora(report: Report, corpora: Path, modern_text: bool = False) -> N
         )
 
 
+def check_split(report: Report, args) -> None:
+    """Where ``train.py --split`` would put each sense, and why (printed in full)."""
+    from brain.config import PRESETS
+    from brain.regionparallel.launch import preflight_plan
+
+    cfg = configured(args.preset, args.set)
+    batch = args.batch_size or (PRESETS[args.preset]["batch_size"] if args.preset in PRESETS else 4)
+    try:
+        lines = preflight_plan(cfg, batch=batch, overrides=args.place, wait=args.wait_hosts,
+                               device=None if args.device == "auto" else args.device)
+    except Exception as error:  # noqa: BLE001 — preflight reports, it does not crash
+        report.add(FAIL, "split plan", f"{type(error).__name__}: {error}")
+        return
+    print("\n".join(["", *lines]))
+    split = [line for line in lines if "→" in line and "this machine" not in line]
+    report.add(OK, "split plan", f"{len(split)} sense(s) on other parts; see the plan above"
+               if split else "every sense trains here")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Check the machine before a long run.")
     parser.add_argument("--corpora", type=Path, default=Path("corpora"))
@@ -392,6 +412,14 @@ def main() -> None:
     parser.add_argument("--modern-text", action="store_true",
                         help="report on the optional modern text corpus too")
     parser.add_argument("--days", type=float, default=14.0)
+    parser.add_argument("--split", action="store_true",
+                        help="report where train.py --split would train each sense")
+    parser.add_argument("--place", action="append", metavar="sense=device|local")
+    parser.add_argument("--batch-size", type=int, default=None,
+                        help="the batch the plan is sized for (default: the preset's)")
+    parser.add_argument("--wait-hosts", type=float, default=0.0,
+                        help="listen this long for region hosts (else: the devices' "
+                             "last status)")
     args = parser.parse_args()
 
     print("=" * 74)
@@ -405,6 +433,8 @@ def main() -> None:
     check_disk(report, args.corpora, args.checkpoints, smoke_test=args.device == "cpu")
     check_decoding(report, args.gpu_decode)
     check_corpora(report, args.corpora, modern_text=args.modern_text)
+    if args.split:
+        check_split(report, args)
     report.show()
     print("\nEvery corpus above is fetched automatically except video, which is yours.")
 
