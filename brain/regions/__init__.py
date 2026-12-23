@@ -8,6 +8,10 @@ sensory-sounding name. Both are absent by design.
 What remains is a being that sees and hears, and answers in text. ``AuditoryCortex`` is
 the ear and stays; ``LanguageProductionCortex`` is Broca's area and writes bytes, which
 is expression without a muscle anywhere in the path.
+
+(embodiment) A brain *given a body in a world* — the ``scene`` modality — has a motor
+cortex (``motor_cortex.py``), built for it alone by ``brain/embodiment/wiring.py`` and not
+exported here: every other brain is exactly as described above.
 """
 
 from .association_cortex import AssociationCortex

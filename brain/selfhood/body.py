@@ -78,6 +78,10 @@ from typing import Deque, Dict, List, Optional, Sequence, Tuple
 GIB = float(1 << 30)
 LOCAL = "this machine"
 KINDS = (LOCAL, "GPU PC", "CPU PC", "phone")
+# >>> embodiment: a body in a world (``world/api.py``, ``brain/embodiment/``) is a part
+# too — the one it acts with. Not a machine: no cores, no GPU, never compute.
+WORLD_BODY = "world body"
+# <<< embodiment
 #: Bulk work a part can do for the self's training, by task kind.
 WORK = {"transcode": "transcoding", "vocab_count": "vocabulary counting"}
 #: What a part is doing, by task kind, in words.
@@ -378,6 +382,8 @@ class Body:
         self.updated: Optional[float] = None
         self._senses: Dict[str, Tuple[bool, str]] = {}   # "sight"/"hearing" -> (usable, why)
         self._absent: Tuple[str, ...] = ()               # senses it was made without
+        self._world: Optional[Part] = None               # embodiment: its body in a world
+        self._feeling: Dict[str, object] = {}            # embodiment: that body, as felt
 
     # ---------------------------------------------------------------- update
     def update(self, status) -> List[BodyEvent]:
@@ -493,11 +499,47 @@ class Body:
         with self._lock:
             return {name: usable for name, (usable, _) in self._senses.items()}
 
+    # >>> embodiment ------------------------------------------------ a world body
+    def inhabit(self, world: str, name: str) -> BodyEvent:
+        """Its body in ``world`` (called ``name`` there) becomes one of its parts."""
+        with self._lock:
+            self._world = Part(name=f"{name} in {world}", kind=WORLD_BODY)
+            self._feeling = {}
+            self.version += 1
+            return self._event(self._world.name, "joined",
+                               f"I have a body in {world}; there I am {name}")
+
+    def feel(self, reading: Dict[str, object]) -> None:
+        """How its world body is now (posture, holding, energy, rest, warmth, pain,
+        health, asleep) — from its own proprioception and interoception."""
+        with self._lock:
+            if self._world is not None:
+                self._feeling = dict(reading)
+
+    def leave_world(self, why: str = "") -> Optional[BodyEvent]:
+        with self._lock:
+            if self._world is None or not self._world.connected:
+                return None
+            self._world = Part(**{**_fields(self._world), "connected": False,
+                                  "available": False, "why": why or None})
+            self.version += 1
+            return self._event(self._world.name, "left",
+                               f"{self._world.name} left: I am not in the world now")
+
+    def world_body(self) -> Optional[Dict[str, object]]:
+        with self._lock:
+            if self._world is None:
+                return None
+            return {"part": self._world.name, "connected": self._world.connected,
+                    **self._feeling}
+    # <<< embodiment
+
     # --------------------------------------------------------------- reading
     def parts(self) -> Tuple[Part, ...]:
-        """This machine first, then the owner's devices by name."""
+        """This machine first, then the owner's devices by name (then its world body)."""
         with self._lock:
-            return (self._local,) + tuple(self._parts[k] for k in sorted(self._parts))
+            return ((self._local,) + tuple(self._parts[k] for k in sorted(self._parts))
+                    + ((self._world,) if self._world is not None else ()))   # embodiment
 
     def part(self, name: str) -> Optional[Part]:
         return next((p for p in self.parts() if p.name == name), None)
@@ -595,7 +637,11 @@ class Body:
             lines = [f"My body has {len(parts)} parts; {usable} of them "
                      f"{'is' if usable == 1 else 'are'} usable now."]
         for part in parts:
-            lines.append(_sentence(part))
+            if part.kind != WORLD_BODY:                                  # embodiment
+                lines.append(_sentence(part))
+        felt = self.world_body()                                         # embodiment
+        if felt is not None:
+            lines.append(_world_sentence(felt))
         channels = self.channels()
         if len(parts) > 1:
             lines.append(f"I can use {channels['parts_available']:.0%} of my parts and "
@@ -628,9 +674,30 @@ class Body:
                 "current": list(part.current),
             })
         return {"parts": parts, "channels": self.channels(), "describe": self.describe(),
+                "world_body": self.world_body(),                         # embodiment
                 "senses": self.senses(), "absent": list(self.absent()),
                 "events": [asdict(e) for e in self.recent_events(8)],
                 "version": self.version, "updated": self.updated}
+
+
+# >>> embodiment
+def _world_sentence(felt: Dict[str, object]) -> str:
+    """Its world body in words, from what it feels of it (fields it has not felt are
+    left out)."""
+    if not felt.get("connected", True):
+        return f"My body {felt['part']} is not connected: I am not in that world now."
+    bits = []
+    if felt.get("asleep"):
+        bits.append("asleep")
+    elif felt.get("posture"):
+        bits.append(str(felt["posture"]))
+    if felt.get("holding"):
+        bits.append(f"holding {felt['holding']}")
+    for name in ("energy", "rest", "warmth", "pain", "health"):
+        if isinstance(felt.get(name), (int, float)):
+            bits.append(f"{name} {float(felt[name]):.2f}")
+    return f"I have a body: {felt['part']}" + (f" — {', '.join(bits)}." if bits else ".")
+# <<< embodiment
 
 
 def _fields(part: Part) -> dict:
@@ -755,6 +822,9 @@ class BodyView:
 
     def describe(self) -> str:
         return self._body.describe()
+
+    def world_body(self) -> Optional[Dict[str, object]]:                 # embodiment
+        return self._body.world_body()
 
     def snapshot(self) -> Dict[str, object]:
         return self._body.snapshot()

@@ -1,0 +1,127 @@
+"""The cerebellum's body model: what its own action will change, from the efference copy.
+
+Every action the motor cortex sends is copied here. From the state it is in, the things
+it sees and that copy, the cerebellum predicts the next moment — how each thing in view
+will have moved and changed, and how its own body will have — **twice**: once with the
+action it sent, once with no action at all. Both predictions are trained against what
+actually happened (``agency_loss``'s rule, ``brain/selfhood/agency.py``): where the
+action does not matter they converge, and only where it does can the one that knows it
+be better.
+
+That difference is its **sense of agency**, per thing:
+
+* ``control``  — before anything happens: how much of the change it predicts for a
+  thing is the action's doing (the two predictions apart, over their size);
+* ``realized`` — once the next moment arrives: how much knowing the action improved the
+  prediction of that thing. Turning its head moves everything it sees, and that is its
+  doing; a cup the person carries away moves the same way whatever it does, and that
+  is not. Measured by ``brain/eval/embodied.py`` against who really caused each change.
+
+The same pair, for its own body against another's, is body ownership: its efference
+copy predicts its own next posture and motion, and nobody else's.
+
+The copy and the no-action row start at zero, so at birth both predictions are the same
+and it claims no agency at all; anything it claims later was learned by being right.
+"""
+
+from __future__ import annotations
+
+from typing import Dict, Optional
+
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+from .senses import CHANGE, EFFERENCE, PROPRIOCEPTION
+
+
+class EfferenceModel(nn.Module):
+    def __init__(self, cfg, hidden: Optional[int] = None):
+        super().__init__()
+        dim, memory = cfg.model_dim, cfg.memory_dim
+        hidden = hidden or max(dim, 64)
+        self.copy = nn.Linear(len(EFFERENCE), memory)
+        nn.init.zeros_(self.copy.weight)
+        nn.init.zeros_(self.copy.bias)
+        self.null = nn.Parameter(torch.zeros(memory))
+        self.context = nn.Linear(memory, hidden)
+        width = dim + hidden + memory
+        self.thing = nn.Sequential(nn.Linear(width, hidden), nn.GELU(),
+                                   nn.Linear(hidden, len(CHANGE)))
+        self.body = nn.Sequential(nn.Linear(width, hidden), nn.GELU(),
+                                  nn.Linear(hidden, len(PROPRIOCEPTION)))
+
+    @property
+    def dtype(self) -> torch.dtype:
+        return self.null.dtype
+
+    def _predict(self, things, body, context, intent):
+        count = things.shape[1]
+        per_thing = torch.cat([things, context.unsqueeze(1).expand(-1, count, -1),
+                               intent.unsqueeze(1).expand(-1, count, -1)], dim=-1)
+        return self.thing(per_thing), self.body(torch.cat([body, context, intent], dim=-1))
+
+    def forward(self, things: torch.Tensor, body: torch.Tensor, memory: torch.Tensor,
+                action: torch.Tensor) -> Dict[str, torch.Tensor]:
+        """``things`` [B, N, D] and ``body`` [B, D] (the scene cortex's tokens),
+        ``memory`` [B, M], ``action`` [B, len(EFFERENCE)] the efference copy."""
+        dtype = self.dtype
+        things, body = things.to(dtype), body.to(dtype)
+        context = self.context(memory.to(dtype))
+        intent = self.copy(action.to(dtype))
+        null = self.null.to(dtype).expand_as(intent)
+        things_with, body_with = self._predict(things, body, context, intent)
+        things_without, body_without = self._predict(things, body, context, null)
+        return {"things": things_with, "things_null": things_without,
+                "body": body_with, "body_null": body_without,
+                "control": control(things_with, things_without),
+                "body_control": control(body_with, body_without)}
+
+
+def control(predicted: torch.Tensor, counterfactual: torch.Tensor) -> torch.Tensor:
+    """How much of the predicted change is the action's: in [0, 1), per row/thing."""
+    apart = (predicted.float() - counterfactual.float()).norm(dim=-1)
+    return apart / (apart + counterfactual.float().norm(dim=-1) + 1e-3)
+
+
+def realized(predicted: torch.Tensor, counterfactual: torch.Tensor,
+             actual: torch.Tensor) -> torch.Tensor:
+    """How much knowing the action improved the prediction, per row/thing, in [0, 1]."""
+    with_action = (predicted.float() - actual.float()).pow(2).mean(dim=-1)
+    without = (counterfactual.float() - actual.float()).pow(2).mean(dim=-1)
+    return ((without - with_action) / without.clamp_min(1e-8)).clamp(0.0, 1.0)
+
+
+@torch.no_grad()
+def felt_agency(model, outputs: Dict[str, torch.Tensor], copies: torch.Tensor):
+    """Predict, before the fact, what each being's action will change (``copies``: the
+    efference copies sent, ``[B, E]``). Returns a function of what then happened —
+    ``(changes [B, N, C], masks [B, N], body_changes [B, P])`` — giving each being's
+    **felt agency**: how much knowing its action improved the prediction of what changed
+    (things that changed, and its own body), in [0, 1]."""
+    predicted = model.cerebellum.efference(outputs["scene_tokens"], outputs["scene_body_token"],
+                                           outputs["memory"], copies.to(outputs["memory"].device))
+
+    def feel(changes, masks, body_changes) -> torch.Tensor:
+        device = predicted["things"].device
+        changes, masks = changes.to(device).float(), masks.to(device).float()
+        moved = masks * (changes.abs().sum(-1) > 1e-3).float()
+        things = realized(predicted["things"], predicted["things_null"], changes)
+        body = realized(predicted["body"], predicted["body_null"], body_changes.to(device))
+        total = (things * moved).sum(-1) + body
+        return (total / (moved.sum(-1) + 1.0)).cpu()
+
+    return feel
+
+
+def efference_loss(out: Dict[str, torch.Tensor], change: torch.Tensor, mask: torch.Tensor,
+                   body_change: torch.Tensor) -> torch.Tensor:
+    """Both predictions, scored against what happened (things in view at both ticks)."""
+    weights = mask.float().unsqueeze(-1)
+    count = weights.sum().clamp_min(1.0) * change.shape[-1]
+    target = change.float().detach()
+    things = sum((F.smooth_l1_loss(out[k].float(), target, reduction="none") * weights).sum()
+                 / count for k in ("things", "things_null"))
+    target = body_change.float().detach()
+    body = sum(F.smooth_l1_loss(out[k].float(), target) for k in ("body", "body_null"))
+    return 0.5 * (things + body)

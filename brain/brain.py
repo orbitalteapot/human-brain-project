@@ -7,7 +7,10 @@ information through the brain for a single perceptual moment.
 **There is no motor output of any kind.** No motor cortex, no vocal cortex, no larynx:
 the being sees and hears, and everything it emits it emits as text. That is a deliberate
 boundary, not an omission waiting to be filled — the only channels out are the words
-Broca's area writes and the questions the inquiry cortex asks.
+Broca's area writes and the questions the inquiry cortex asks. *Unless it is given a
+body:* a brain made with the ``scene`` modality lives in a world (``world/api.py``) and
+has a motor cortex that acts there (``brain/embodiment/``); every other brain is made
+exactly as described here.
 
 Two structural properties matter more than any individual module.
 
@@ -42,6 +45,7 @@ from .selfhood.system import SelfSystem
 from .regions import senses as sense_tokens
 from .regions.borrowed import BorrowedAuditoryCortex, BorrowedVisualCortex, blank_tokens
 from .regions.connectome import Wiring, for_brain as connectome_for   # connectome
+from .embodiment import wiring as embodied                            # embodiment
 from .regions import (
     AssociationCortex,
     AuditoryCortex,
@@ -66,6 +70,7 @@ TARGET_MODULES = (
     "thalamus",
     "brainstem",
     "prefrontal_cortex",
+    "scene_cortex",            # embodiment: absent (None) in a brain without a body
 )
 
 
@@ -135,6 +140,12 @@ class Brain(nn.Module):
         # Binding words to objects needs objects: none without sight.
         self.association = AssociationCortex(cfg) if sees else None
         self.inquiry = InquiryCortex(cfg)
+
+        # >>> embodiment: a body in a world — scene cortex, motor cortex, and the
+        # cerebellum's efference model — only for a brain made with ``scene``; None
+        # otherwise, and nothing else is made differently (brain/embodiment/wiring.py).
+        embodied.build(self, cfg)
+        # <<< embodiment
 
         # >>> connectome: the connections it forms between its regions
         # (brain/regions/connectome.py). Built last and drawing nothing from the random
@@ -265,6 +276,11 @@ class Brain(nn.Module):
             "hypothalamus": "drive_delta" in outputs,
             "inquiry": "question_prompt" in outputs,
             "language_production": "language_logits" in outputs,
+            # >>> embodiment
+            **({"scene_cortex": "scene" in outputs,
+                "motor_cortex": "scene_things" in outputs}
+               if getattr(self, "motor_cortex", None) is not None else {}),
+            # <<< embodiment
         }
 
     # ---------------------------------------------------------------- language
@@ -391,6 +407,7 @@ class Brain(nn.Module):
         heard: Optional[Dict[str, torch.Tensor]] = None,
         features: Optional[Dict[str, Dict[str, torch.Tensor]]] = None,
         previous: Optional[Dict[str, torch.Tensor]] = None,
+        world: Optional[Dict[str, torch.Tensor]] = None,                # embodiment
     ) -> Dict[str, torch.Tensor]:
         """One perceptual moment. ``language_gate`` scalar in [0,1] gates comprehension.
 
@@ -411,6 +428,11 @@ class Brain(nn.Module):
         ``previous`` is the last moment's ``output["sources"]`` (connectome): what the
         pathways it formed carry into this moment. None on a first moment, and with no
         pathways formed nothing is added — the moment is computed exactly as without.
+
+        ``world`` (a brain with a body): this moment of its life in a world, as
+        ``brain/embodiment/senses.py`` stacks it — the scene's tokens join the
+        workspace, and its body is felt. None, or a brain without a body: nothing
+        changes.
         """
         # >>> connectome
         wiring = Wiring.begin(self, previous)
@@ -469,6 +491,10 @@ class Brain(nn.Module):
             text_padding = torch.zeros(batch, text.shape[1], dtype=torch.bool, device=device)
             language = {"tokens": text_tokens, "latent": text_latent}
 
+        # >>> embodiment: the scene, and the body felt (brain/embodiment/wiring.py)
+        scene, interoception, drives = embodied.sense(self, world, interoception, drives)
+        # <<< embodiment
+
         # The thalamus relays the interoceptive state, not a zero vector. When no
         # state is supplied the caller's `sensors` is used, which preserves the old
         # contract for checkpoints and callers that predate the self-system.
@@ -511,6 +537,7 @@ class Brain(nn.Module):
             self_tokens=self_tokens,
             audio_padding=None if heard is None else heard["padding_mask"],
             text_padding=text_padding,
+            **embodied.extra(scene),                                    # embodiment
         )
         workspace_latent = workspace["latent"]
         new_memory = self.hippocampus(
@@ -582,6 +609,7 @@ class Brain(nn.Module):
             output["unavailable"] = tuple(unavailable)
         if self_tokens is not None:
             output["self_tokens"] = self_tokens
+        embodied.finish(output, workspace, scene)                       # embodiment
         # >>> connectome: what is read outside encode, and this moment's sources
         if wiring is not None:
             wiring.finish(self, output, seen=seen, heard=heard,

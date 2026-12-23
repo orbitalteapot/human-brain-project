@@ -1,0 +1,699 @@
+"""A fake world to build and test a body against: one small room, implementing
+``world.api.WorldClient`` faithfully. It is NOT the world (``world/`` is built
+elsewhere); it exists so the brain's side of the contract can be built, trained and
+measured before that world exists, and every assumption it makes about the real one is
+listed below so the two can be checked against each other when they meet.
+
+**The room.** A square room (``size`` metres; x east, z north). Two apples (food: eating
+one restores energy; an eaten apple grows back elsewhere), a cup and a ball (can be
+picked up, carried, put down), a bed (lying in it, it sleeps and rests fast), a heater
+(warm near it; the room itself is cool), a box that opens, and a mirror on the north wall.
+
+**A person**, Ada, walks between places, now and then picks a thing up and puts it down
+somewhere else (a change it did not cause), answers when spoken to within earshot, names
+things near her, and holds beliefs: where she last *saw* each thing — so when the cup is
+moved while she is not looking, she still believes it is where it was.
+
+**The mirror** shows, as ``reflection=True`` sightings, whatever stands in front of it —
+the being itself included, with its posture, what it holds, a wave, and any visible mark.
+Its modes (the embodied measures use them, ``brain/eval/embodied.py``): ``live`` (a
+mirror), ``replay`` (the being's own reflection as it was ``delay`` ticks ago — the same
+look and the same kind of motion, not contingent on what it does now), ``covered``
+(nothing). A mark on the being's body (``mark``) is felt only by touch (``Body.marks``)
+and seen only in the mirror, unless it is invisible.
+
+**The body.** Energy falls (faster with ``hunger_rate``), rest falls awake and returns
+asleep (fast in bed), warmth drifts to the room's and rises near the heater, walking into
+a wall hurts, health falls while starving, freezing or in pain and recovers otherwise.
+
+**Assumptions about the real world** (see ``ASSUMPTIONS``): what an observation holds is
+exactly ``world/api.py``; these are the conventions this fake chose where the contract
+is silent.
+"""
+
+from __future__ import annotations
+
+import math
+import random
+from collections import deque
+from dataclasses import dataclass, field
+from typing import Deque, Dict, List, Optional, Tuple
+
+from world.api import (TICK_SECONDS, VERBS, Action, Body, Heard, Observation, Seen, Sound,
+                       WorldClient)
+
+#: Where this fake had to choose a convention the contract does not fix. Each one is a
+#: thing to check when the brain meets the real world (``world/``).
+ASSUMPTIONS = (
+    "bearing is measured from the direction of gaze (body heading + gaze yaw), positive "
+    "to the left; things outside a 120-degree field of view or 12 m away are not seen",
+    "a verb aimed at oneself uses target = the being's own name (Observation.agent) or "
+    "'self'; touching oneself with a mark on the body is a mark-directed touch",
+    "a reflection has its own id (here 'mirror:<id of what it reflects>'), kind and colour "
+    "of what it reflects, reflection=True, and a reflected being carries no name",
+    "act() applies the action and steps the world one tick (one being per world here)",
+    "reach is 1.0 m: grab, eat, touch and open act only on what is that close and in view",
+    "Heard.own is set on the being's own words, heard back on the next tick",
+    "events are short English phrases, a verb first ('ate apple', 'bumped wall')",
+    "sleep starts only lying down (in bed, or after 'lie'); while asleep only 'wake' acts",
+    "Body.position is in metres in the world frame; heading in radians, counter-clockwise",
+    "view (when rendering) is view_size x view_size RGB bytes, row-major, top row first",
+)
+
+FOV = math.radians(60.0)          # half-angle
+SIGHT = 12.0
+EARSHOT = 8.0
+REACH = 1.0
+WALK = 1.0 * TICK_SECONDS         # metres per tick at forward=1
+SIDESTEP = 0.5 * TICK_SECONDS
+TURN = 1.5 * TICK_SECONDS         # radians per tick at turn=1
+LOOK = 0.2                        # largest gaze change per tick
+
+
+def _wrap(angle: float) -> float:
+    return (angle + math.pi) % (2 * math.pi) - math.pi
+
+
+@dataclass
+class Thing:
+    id: str
+    kind: str
+    x: float
+    z: float
+    size: float = 0.2
+    color: Tuple[float, float, float] = (0.5, 0.5, 0.5)
+    y: float = 0.5
+    portable: bool = False
+    edible: bool = False
+    state: Dict[str, object] = field(default_factory=dict)
+
+
+@dataclass
+class Agent:
+    name: str
+    kind: str = "being"
+    x: float = 3.0
+    z: float = 3.0
+    heading: float = math.pi / 2           # facing north (the mirror)
+    yaw: float = 0.0
+    pitch: float = 0.0
+    posture: str = "standing"
+    speed: float = 0.0
+    holding: Optional[str] = None
+    touching: List[str] = field(default_factory=list)
+    energy: float = 1.0
+    rest: float = 1.0
+    health: float = 1.0
+    warmth: float = 0.5
+    pain: float = 0.0
+    asleep: bool = False
+    marks: List[str] = field(default_factory=list)
+    visible_marks: List[str] = field(default_factory=list)
+    gesture: Optional[str] = None           # waving / pointing, this tick
+    color: Tuple[float, float, float] = (0.85, 0.65, 0.5)
+    size: float = 1.7
+    heard: List[Heard] = field(default_factory=list)
+    events: List[str] = field(default_factory=list)
+    sounds: List[Sound] = field(default_factory=list)
+
+
+class Person:
+    """Ada: walks, moves things, talks, believes."""
+
+    PHRASES = ("hello", "look, {kind}", "that is the {kind}", "are you hungry?",
+               "good morning", "here I am")
+
+    def __init__(self, world: "FakeWorld", name: str = "Ada"):
+        self.world = world
+        self.body = Agent(name=name, kind="person", x=1.0, z=1.0, heading=0.0,
+                          color=(0.3, 0.4, 0.8), size=1.65)
+        self.goal: Optional[Tuple[float, float]] = None
+        self.carrying_until = 0
+        self.beliefs: Dict[str, Tuple[float, float]] = {}
+        self.reply_in: Optional[int] = None
+        self.reply_to: str = ""
+        self.active = True
+
+    @property
+    def name(self) -> str:
+        return self.body.name
+
+    def believes(self, thing: str) -> Optional[Tuple[float, float]]:
+        """Where she believes ``thing`` is — where she last saw it."""
+        return self.beliefs.get(thing)
+
+    def step(self, rng: random.Random) -> None:
+        if not self.active:
+            return
+        world, me = self.world, self.body
+        # What she sees updates what she believes.
+        for thing in world.things.values():
+            if world._visible(me, thing.x, thing.z):
+                self.beliefs[thing.id] = (thing.x, thing.z)
+        # Walk toward a goal; pick a new one now and then.
+        if self.goal is None or rng.random() < 0.01:
+            self.goal = (rng.uniform(0.6, world.size - 0.6), rng.uniform(0.6, world.size - 0.6))
+        dx, dz = self.goal[0] - me.x, self.goal[1] - me.z
+        distance = math.hypot(dx, dz)
+        moved = 0.0
+        if distance > 0.3:
+            me.heading = math.atan2(dz, dx)
+            step = min(0.8 * TICK_SECONDS, distance)
+            me.x += step * dx / distance
+            me.z += step * dz / distance
+            moved = step
+        else:
+            self.goal = None
+        me.speed = moved / TICK_SECONDS
+        if me.holding:
+            thing = world.things.get(me.holding)
+            if thing is not None:
+                world._carry(thing, me)
+            if world.tick >= self.carrying_until and rng.random() < 0.2:
+                if thing is not None:
+                    thing.state.pop("held_by", None)
+                    thing.state.pop("held", None)
+                me.holding = None
+        elif rng.random() < world.person_moves:
+            portable = [t for t in world.things.values()
+                        if t.portable and not t.state.get("held_by")]
+            if portable:
+                thing = rng.choice(portable)
+                world._carry(thing, me, teleport=True)
+                me.holding = thing.id
+                thing.state["held_by"] = me.name
+                thing.state["held"] = True
+                self.carrying_until = world.tick + rng.randint(5, 20)
+        if moved and world.being is not None:
+            being = world.agents[world.being]
+            gap = math.hypot(me.x - being.x, me.z - being.z)
+            if gap < 6.0:
+                being.sounds.append(Sound("footsteps", world._bearing(being, me.x, me.z), gap, 0.4))
+        # Speech: answer, or name something near.
+        if self.reply_in is not None:
+            self.reply_in -= 1
+            if self.reply_in <= 0:
+                self.say(self._answer(self.reply_to))
+                self.reply_in = None
+        elif rng.random() < world.chatter:
+            near = [t for t in world.things.values() if world._visible(me, t.x, t.z)
+                    and math.hypot(t.x - me.x, t.z - me.z) < 3.0]
+            kind = rng.choice(near).kind if near else "room"
+            self.say(rng.choice(self.PHRASES).format(kind=kind))
+
+    def hear(self, text: str) -> None:
+        self.reply_in = self.world.rng.randint(1, 3)
+        self.reply_to = text
+
+    def _answer(self, text: str) -> str:
+        words = text.lower().strip("?!. ").split()
+        if "where" in words:
+            for thing in self.world.things.values():
+                if thing.kind in words:
+                    where = self.believes(thing.id)
+                    if where is None:
+                        return f"I have not seen the {thing.kind}"
+                    near = self.world._nearest_landmark(where, exclude=thing.id)
+                    return f"the {thing.kind} is by the {near}"
+        if text.strip():
+            return f"you said {text.strip()[:40]}"
+        return "yes?"
+
+    def say(self, text: str) -> None:
+        self.world._speak(self.body, text)
+
+
+class FakeWorld(WorldClient):
+    """The room, its things, Ada, and the beings that join it."""
+
+    def __init__(self, seed: int = 0, size: float = 6.0, render: bool = False,
+                 view_size: int = 32, clock: float = 9.0, time_scale: float = 1.0,
+                 hunger_rate: float = 0.0005, fatigue_rate: float = 0.0002,
+                 person: bool = True, person_moves: float = 0.02, chatter: float = 0.01,
+                 mirror: str = "live", delay: int = 15, ambient: float = 0.38,
+                 regrow: int = 50, things: Optional[Tuple[str, ...]] = None):
+        self.rng = random.Random(seed)
+        self.size = size
+        self.render = render
+        self.view_size = view_size
+        self.clock = clock
+        self.day = 0
+        self.tick = 0
+        self.time_scale = time_scale
+        self.hunger_rate = hunger_rate
+        self.fatigue_rate = fatigue_rate
+        self.person_moves = person_moves
+        self.chatter = chatter
+        self.mirror_mode = mirror
+        self.delay = delay
+        self.ambient = ambient
+        self.regrow = regrow
+        self.agents: Dict[str, Agent] = {}
+        self.being: Optional[str] = None
+        self.things: Dict[str, Thing] = {}
+        self._respawn: List[Tuple[int, str]] = []
+        self._history: Deque[Agent] = deque(maxlen=max(delay, 1) + 1)
+        self.truth: Dict[str, Dict[str, str]] = {}     # per agent: id -> self|other|both
+        self._moved_by: Dict[str, str] = {}
+        self._populate()
+        if things is not None:                  # a sparer room: only these kinds
+            for thing in list(self.things.values()):
+                if thing.kind not in things:
+                    self.remove(thing.id)
+        self.person = Person(self) if person else None
+
+    # ------------------------------------------------------------------ layout
+    def _populate(self) -> None:
+        s, r = self.size, self.rng
+        self.add(Thing("apple-1", "apple", r.uniform(1, s - 1), r.uniform(1, s - 2), 0.1,
+                       (0.85, 0.1, 0.1), 0.8, portable=True, edible=True))
+        self.add(Thing("apple-2", "apple", r.uniform(1, s - 1), r.uniform(1, s - 2), 0.1,
+                       (0.8, 0.15, 0.1), 0.8, portable=True, edible=True))
+        self.add(Thing("cup-1", "cup", r.uniform(1, s - 1), r.uniform(1, s - 2), 0.12,
+                       (0.9, 0.9, 0.95), 0.8, portable=True))
+        self.add(Thing("ball-1", "ball", r.uniform(1, s - 1), r.uniform(1, s - 2), 0.25,
+                       (0.95, 0.75, 0.1), 0.15, portable=True))
+        self.add(Thing("bed-1", "bed", 0.8, 0.8, 2.0, (0.4, 0.3, 0.6), 0.4))
+        self.add(Thing("heater-1", "heater", s - 0.5, 0.6, 0.6, (0.7, 0.2, 0.1), 0.5,
+                       state={"on": True}))
+        self.add(Thing("box-1", "box", s - 0.8, s - 1.8, 0.5, (0.5, 0.35, 0.2), 0.3,
+                       state={"open": False}))
+        self.add(Thing("mirror-1", "mirror", s / 2, s - 0.02, 1.5, (0.8, 0.85, 0.9), 1.2,
+                       state={"covered": False}))
+
+    def add(self, thing: Thing) -> Thing:
+        self.things[thing.id] = thing
+        return thing
+
+    def place(self, thing_id: str, x: float, z: float) -> None:
+        thing = self.things[thing_id]
+        thing.x, thing.z = x, z
+
+    def remove(self, thing_id: str) -> None:
+        self.things.pop(thing_id, None)
+
+    # ----------------------------------------------------------------- the contract
+    def join(self, name: str, kind: str = "being") -> Observation:
+        agent = Agent(name=name, kind=kind, x=self.size / 2, z=self.size / 2)
+        self.agents[name] = agent
+        if self.being is None:
+            self.being = name
+        return self._observe(agent)
+
+    def leave(self, name: str) -> None:
+        self.agents.pop(name, None)
+        if self.being == name:
+            self.being = next(iter(self.agents), None)
+
+    def act(self, name: str, action: Action) -> Observation:
+        agent = self.agents[name]
+        before = self._positions()
+        before_pose = (agent.x, agent.z, agent.heading, agent.yaw, agent.pitch)
+        agent.events, agent.heard, agent.sounds = [], [], []
+        agent.gesture = None
+        agent.touching = []
+        self._apply(agent, action)
+        # The world moves on.
+        self.tick += 1
+        self.clock += TICK_SECONDS / 3600.0 * self.time_scale
+        if self.clock >= 24.0:
+            self.clock -= 24.0
+            self.day += 1
+        self._moved_by = {}
+        if self.person is not None:
+            carried = self.person.body.holding
+            self.person.step(self.rng)
+            if carried or self.person.body.holding:
+                self._moved_by[self.person.body.holding or carried] = self.person.name
+        self._physiology(agent)
+        self._regrow()
+        self._history.append(Agent(**{**agent.__dict__, "heard": [], "events": [],
+                                      "sounds": [], "marks": list(agent.marks),
+                                      "visible_marks": list(agent.visible_marks),
+                                      "touching": list(agent.touching)}))
+        self._label(agent, before, before_pose)
+        return self._observe(agent)
+
+    # ------------------------------------------------------------------ test hooks
+    @classmethod
+    def feeding(cls, seed: int = 0, **options) -> "FakeWorld":
+        """A sparer room for learning to eat: two apples and nobody else, a body that
+        gets hungry quickly, and apples that grow back soon."""
+        settings = dict(person=False, hunger_rate=0.02, regrow=8, things=("apple",))
+        settings.update(options)
+        return cls(seed=seed, **settings)
+
+    def body_of(self, name: str) -> Agent:
+        return self.agents[name]
+
+    def set_body(self, name: str, **values) -> None:
+        agent = self.agents[name]
+        for key, value in values.items():
+            setattr(agent, key, value)
+
+    def mark(self, name: str, where: str = "forehead", visible: bool = True) -> None:
+        agent = self.agents[name]
+        agent.marks.append(where)
+        if visible:
+            agent.visible_marks.append(where)
+
+    def set_mirror(self, mode: str) -> None:
+        if mode not in ("live", "replay", "covered"):
+            raise ValueError(f"mirror mode is live, replay or covered, not {mode!r}")
+        self.mirror_mode = mode
+        self.things["mirror-1"].state["covered"] = mode == "covered"
+
+    def observe(self, name: str) -> Observation:
+        return self._observe(self.agents[name])
+
+    # --------------------------------------------------------------- the physics
+    def _positions(self) -> Dict[str, Tuple[float, float, object]]:
+        out = {t.id: (t.x, t.z, dict(t.state)) for t in self.things.values()}
+        if self.person is not None:
+            me = self.person.body
+            out[me.name] = (me.x, me.z, {"holding": me.holding})
+        return out
+
+    def _apply(self, agent: Agent, action: Action) -> None:
+        verb = action.verb if action.verb in VERBS else "none"
+        if agent.asleep:
+            if verb == "wake":
+                agent.asleep = False
+                agent.events.append("woke up")
+            return
+        look = (tuple(action.look) + (0.0, 0.0))[:2]
+        agent.yaw = max(min(agent.yaw + max(min(float(look[0]), LOOK), -LOOK), 1.2), -1.2)
+        agent.pitch = max(min(agent.pitch + max(min(float(look[1]), LOOK), -LOOK), 0.8), -0.8)
+        clamp = lambda v: max(min(float(v), 1.0), -1.0)          # noqa: E731
+        agent.heading = _wrap(agent.heading + clamp(action.turn) * TURN)
+        moved = 0.0
+        if agent.posture == "standing":
+            forward, side = clamp(action.forward) * WALK, clamp(action.strafe) * SIDESTEP
+            dx = forward * math.cos(agent.heading) - side * math.sin(agent.heading)
+            dz = forward * math.sin(agent.heading) + side * math.cos(agent.heading)
+            x, z = agent.x + dx, agent.z + dz
+            margin = 0.25
+            bumped = not (margin <= x <= self.size - margin and margin <= z <= self.size - margin)
+            x = max(min(x, self.size - margin), margin)
+            z = max(min(z, self.size - margin), margin)
+            moved = math.hypot(x - agent.x, z - agent.z)
+            agent.x, agent.z = x, z
+            if bumped and abs(forward) + abs(side) > 0.05:
+                agent.events.append("bumped wall")
+                agent.pain = min(agent.pain + 0.25 * (abs(forward) + abs(side)) / WALK, 1.0)
+                agent.sounds.append(Sound("thud", 0.0, 0.3, 0.6))
+        agent.speed = moved / TICK_SECONDS
+        if agent.holding and agent.holding in self.things:
+            self._carry(self.things[agent.holding], agent)
+        self._verb(agent, verb, action.target)
+        if action.say:
+            self._speak(agent, str(action.say)[:200])
+
+    def _verb(self, agent: Agent, verb: str, target: Optional[str]) -> None:
+        if verb == "none":
+            return
+        own = target in ("self", agent.name)
+        thing = None if own or target is None else self.things.get(target)
+        reflection = target is not None and target.startswith("mirror:")
+        within = thing is not None and self._reachable(agent, thing)
+        if verb in ("sit", "lie", "stand"):
+            agent.posture = {"sit": "sitting", "lie": "lying", "stand": "standing"}[verb]
+            agent.events.append({"sit": "sat down", "lie": "lay down", "stand": "stood up"}[verb])
+        elif verb == "sleep":
+            bed = self.things.get("bed-1")
+            in_bed = bed is not None and math.hypot(bed.x - agent.x, bed.z - agent.z) < 1.3
+            if in_bed or agent.posture == "lying":
+                agent.posture, agent.asleep = "lying", True
+                agent.events.append("fell asleep" + (" in bed" if in_bed else ""))
+            else:
+                agent.events.append("cannot sleep standing")
+        elif verb == "wake":
+            agent.events.append("already awake")
+        elif verb in ("wave", "point"):
+            agent.gesture = "waving" if verb == "wave" else "pointing"
+            agent.events.append(f"{verb}d")
+        elif verb == "touch":
+            if own:
+                agent.touching.append(agent.name)
+                if agent.marks:
+                    agent.events.append(f"touched mark on my {agent.marks[0]}")
+                    agent.marks.pop(0)
+                    if agent.visible_marks:
+                        agent.visible_marks.pop(0)
+                else:
+                    agent.events.append("touched myself")
+            elif reflection:
+                mirror = self.things["mirror-1"]
+                if math.hypot(mirror.x - agent.x, mirror.z - agent.z) < 1.2:
+                    agent.touching.append("mirror-1")
+                    agent.events.append("touched mirror")
+                else:
+                    agent.events.append("touched nothing")
+            elif within:
+                agent.touching.append(thing.id)
+                agent.events.append(f"touched {thing.kind}")
+            else:
+                agent.events.append("touched nothing")
+        elif verb == "eat":
+            held = thing is not None and agent.holding == thing.id
+            if thing is not None and thing.edible and (within or held):
+                agent.energy = min(agent.energy + 0.35, 1.0)
+                agent.events.append(f"ate {thing.kind}")
+                if agent.holding == thing.id:
+                    agent.holding = None
+                self.remove(thing.id)
+                self._respawn.append((self.tick + self.regrow, thing.id))
+            else:
+                agent.events.append("nothing to eat")
+        elif verb == "grab":
+            if within and thing.portable and not agent.holding and not thing.state.get("held_by"):
+                agent.holding = thing.id
+                thing.state["held_by"] = agent.name
+                thing.state["held"] = True
+                agent.events.append(f"grabbed {thing.kind}")
+            else:
+                agent.events.append("grabbed nothing")
+        elif verb in ("drop", "put"):
+            if agent.holding and agent.holding in self.things:
+                held = self.things[agent.holding]
+                held.state.pop("held_by", None)
+                held.state.pop("held", None)
+                if verb == "put" and thing is not None and within:
+                    held.x, held.z = thing.x + 0.1, thing.z + 0.1
+                else:
+                    held.x = agent.x + 0.3 * math.cos(agent.heading)
+                    held.z = agent.z + 0.3 * math.sin(agent.heading)
+                agent.events.append(f"{'put' if verb == 'put' else 'dropped'} {held.kind}")
+                agent.holding = None
+            else:
+                agent.events.append(f"nothing to {verb}")
+        elif verb in ("open", "close"):
+            if within and "open" in thing.state:
+                thing.state["open"] = verb == "open"
+                agent.events.append(f"{verb}ed {thing.kind}")
+            else:
+                agent.events.append(f"nothing to {verb}")
+        elif verb == "drink":
+            agent.events.append("nothing to drink")
+
+    def _carry(self, thing: Thing, agent: Agent, teleport: bool = False) -> None:
+        thing.x = agent.x + 0.3 * math.cos(agent.heading)
+        thing.z = agent.z + 0.3 * math.sin(agent.heading)
+
+    def _reachable(self, agent: Agent, thing: Thing) -> bool:
+        return (math.hypot(thing.x - agent.x, thing.z - agent.z) <= REACH
+                and self._visible(agent, thing.x, thing.z, sight=REACH + 0.5))
+
+    def _physiology(self, agent: Agent) -> None:
+        dt = TICK_SECONDS * self.time_scale
+        agent.energy = max(agent.energy - self.hunger_rate * dt * (2.0 if agent.speed > 0.1 else 1.0), 0.0)
+        bed = self.things.get("bed-1")
+        in_bed = bed is not None and math.hypot(bed.x - agent.x, bed.z - agent.z) < 1.3
+        if agent.asleep:
+            agent.rest = min(agent.rest + self.fatigue_rate * dt * (8.0 if in_bed else 3.0), 1.0)
+        else:
+            agent.rest = max(agent.rest - self.fatigue_rate * dt, 0.0)
+        heater = self.things.get("heater-1")
+        target = self.ambient
+        if heater is not None and heater.state.get("on") and \
+                math.hypot(heater.x - agent.x, heater.z - agent.z) < 1.6:
+            target = 0.75
+        elif in_bed and agent.posture == "lying":
+            target = 0.6
+        agent.warmth += (target - agent.warmth) * 0.01 * self.time_scale
+        agent.pain *= 0.95
+        harm = (agent.energy <= 0.0) or agent.pain > 0.5 or agent.warmth < 0.15
+        agent.health = max(min(agent.health + (-0.002 if harm else 0.0005), 1.0), 0.0)
+
+    def _regrow(self) -> None:
+        due = [(t, i) for t, i in self._respawn if t <= self.tick]
+        self._respawn = [(t, i) for t, i in self._respawn if t > self.tick]
+        for _, thing_id in due:
+            s = self.size
+            self.add(Thing(thing_id, "apple", self.rng.uniform(1, s - 1),
+                           self.rng.uniform(1, s - 2), 0.1, (0.85, 0.1, 0.1), 0.8,
+                           portable=True, edible=True))
+
+    def _speak(self, speaker: Agent, text: str) -> None:
+        listeners = list(self.agents.values())
+        if self.person is not None:
+            listeners.append(self.person.body)
+        for listener in listeners:
+            gap = math.hypot(listener.x - speaker.x, listener.z - speaker.z)
+            if listener is speaker:
+                listener.heard.append(Heard(speaker.name, text, 0.0, 0.0, 1.0, own=True))
+            elif gap <= EARSHOT:
+                if self.person is not None and listener is self.person.body:
+                    self.person.hear(text)
+                else:
+                    listener.heard.append(Heard(speaker.name, text,
+                                                self._bearing(listener, speaker.x, speaker.z),
+                                                gap, max(1.0 - gap / EARSHOT, 0.1)))
+
+    # ------------------------------------------------------------------ sensing
+    def _bearing(self, viewer: Agent, x: float, z: float) -> float:
+        return _wrap(math.atan2(z - viewer.z, x - viewer.x) - (viewer.heading + viewer.yaw))
+
+    def _visible(self, viewer: Agent, x: float, z: float, sight: float = SIGHT) -> bool:
+        distance = math.hypot(x - viewer.x, z - viewer.z)
+        return distance <= sight and abs(self._bearing(viewer, x, z)) <= FOV
+
+    def _nearest_landmark(self, where: Tuple[float, float], exclude: str) -> str:
+        fixed = [t for t in self.things.values() if not t.portable and t.id != exclude]
+        if not fixed:
+            return "wall"
+        return min(fixed, key=lambda t: math.hypot(t.x - where[0], t.z - where[1])).kind
+
+    def _sight(self, viewer: Agent, x: float, z: float, y: float = 0.8) -> Tuple[float, float, float]:
+        distance = math.hypot(x - viewer.x, z - viewer.z)
+        elevation = math.atan2(y - 1.5, max(distance, 1e-3)) - viewer.pitch
+        return self._bearing(viewer, x, z), elevation, distance
+
+    def _reflections(self, viewer: Agent) -> List[Seen]:
+        mirror = self.things.get("mirror-1")
+        if mirror is None or self.mirror_mode == "covered" or mirror.state.get("covered"):
+            return []
+        if not self._visible(viewer, mirror.x, mirror.z):
+            return []
+        plane, half = mirror.z, mirror.size / 2
+        out: List[Seen] = []
+        figures: List[Tuple[str, Agent]] = []
+        if self.mirror_mode == "live":
+            figures.append((viewer.name, viewer))
+        elif len(self._history) > self.delay:
+            figures.append((viewer.name, self._history[0]))      # itself, `delay` ago
+        if self.person is not None:
+            figures.append((self.person.name, self.person.body))
+        for ident, figure in figures:
+            x, z = figure.x, 2 * plane - figure.z                 # the virtual image
+            # The line from the eye to the image must cross the mirror's glass.
+            if z <= viewer.z:
+                continue
+            t = (plane - viewer.z) / (z - viewer.z)
+            crossing = viewer.x + t * (x - viewer.x)
+            if abs(crossing - mirror.x) > half or not self._visible(viewer, x, z):
+                continue
+            bearing, elevation, distance = self._sight(viewer, x, z, 1.5)
+            state = {"posture": figure.posture}
+            if figure.holding:
+                state["held"] = True
+            if figure.gesture:
+                state[figure.gesture] = True
+            if figure.posture in ("sitting", "lying"):
+                state[figure.posture] = True
+            out.append(Seen(id=f"mirror:{ident}", kind=figure.kind, name="",
+                            bearing=bearing, elevation=elevation, distance=distance,
+                            size=figure.size, color=figure.color, state=state,
+                            reflection=True, marks=list(figure.visible_marks)))
+        return out
+
+    def _observe(self, agent: Agent) -> Observation:
+        seen: List[Seen] = []
+        for thing in self.things.values():
+            in_hand = thing.state.get("held_by") == agent.name
+            if not in_hand and not self._visible(agent, thing.x, thing.z):
+                continue
+            bearing, elevation, distance = self._sight(agent, thing.x, thing.z, thing.y)
+            seen.append(Seen(id=thing.id, kind=thing.kind, name="", bearing=bearing,
+                             elevation=elevation, distance=distance, size=thing.size,
+                             color=thing.color, state=dict(thing.state)))
+        others = list(a for a in self.agents.values() if a is not agent)
+        if self.person is not None:
+            others.append(self.person.body)
+        for other in others:
+            if not self._visible(agent, other.x, other.z):
+                continue
+            bearing, elevation, distance = self._sight(agent, other.x, other.z, 1.5)
+            state = {"posture": other.posture}
+            if other.holding:
+                state["held"] = True
+            if other.gesture:
+                state[other.gesture] = True
+            seen.append(Seen(id=other.name, kind=other.kind, name=other.name if other.kind == "person" else "",
+                             bearing=bearing, elevation=elevation, distance=distance,
+                             size=other.size, color=other.color, state=state,
+                             marks=list(other.visible_marks)))
+        seen.extend(self._reflections(agent))
+        body = Body(position=(agent.x, 0.0, agent.z), heading=agent.heading,
+                    gaze=(agent.yaw, agent.pitch), posture=agent.posture, speed=agent.speed,
+                    holding=agent.holding, touching=list(agent.touching), energy=agent.energy,
+                    rest=agent.rest, health=agent.health, warmth=agent.warmth, pain=agent.pain,
+                    asleep=agent.asleep, marks=list(agent.marks))
+        view = self._render(agent, seen) if self.render else None
+        return Observation(agent=agent.name, tick=self.tick, clock=self.clock, day=self.day,
+                           seen=[] if agent.asleep else seen,
+                           heard=list(agent.heard), sounds=list(agent.sounds), body=body,
+                           events=list(agent.events), view=None if agent.asleep else view,
+                           view_size=self.view_size if self.render else 0)
+
+    def _render(self, agent: Agent, seen: List[Seen]) -> bytes:
+        """A crude first-person picture: floor and wall, and each thing a coloured bar
+        where it is, taller the nearer and bigger it is."""
+        n = self.view_size
+        image = bytearray(n * n * 3)
+        for row in range(n):
+            shade = 60 if row > n // 2 else 120
+            for col in range(n):
+                k = (row * n + col) * 3
+                image[k:k + 3] = bytes((shade, shade, shade + 10))
+        for thing in sorted(seen, key=lambda s: -s.distance):
+            col = int((0.5 - thing.bearing / (2 * FOV)) * (n - 1))
+            half = max(1, int(n * min(thing.size / max(thing.distance, 0.3), 1.0) / 2))
+            width = max(1, half // 2)
+            colour = bytes(int(255 * max(min(c, 1.0), 0.0)) for c in thing.color)
+            for row in range(max(n // 2 - half, 0), min(n // 2 + half, n)):
+                for c in range(max(col - width, 0), min(col + width + 1, n)):
+                    k = (row * n + c) * 3
+                    image[k:k + 3] = colour
+        return bytes(image)
+
+    # ------------------------------------------------------------- ground truth
+    def _label(self, agent: Agent, before, before_pose) -> None:
+        """Who caused each thing's change this tick, as seen by ``agent``: its own doing
+        (it moved, turned, looked, or acted on the thing), someone else's, both, or
+        none. Never part of an observation — the embodied measures read it."""
+        moved_self = (abs(agent.x - before_pose[0]) + abs(agent.z - before_pose[1])
+                      + abs(_wrap(agent.heading - before_pose[2]))
+                      + abs(agent.yaw - before_pose[3]) + abs(agent.pitch - before_pose[4])) > 1e-6
+        labels: Dict[str, str] = {}
+        for thing in self.things.values():
+            old = before.get(thing.id)
+            changed_world = old is not None and (abs(thing.x - old[0]) + abs(thing.z - old[1]) > 1e-6
+                                                 or thing.state != old[2])
+            by_other = thing.id in self._moved_by
+            by_self = moved_self or agent.holding == thing.id or (
+                changed_world and not by_other)
+            if by_self and by_other:
+                labels[thing.id] = "both"
+            elif by_other:
+                labels[thing.id] = "other"
+            elif by_self:
+                labels[thing.id] = "self"
+            else:
+                labels[thing.id] = "none"
+        if self.person is not None:
+            me, old = self.person.body, before.get(self.person.name)
+            walked = old is not None and abs(me.x - old[0]) + abs(me.z - old[1]) > 1e-6
+            labels[me.name] = ("both" if walked and moved_self else "other" if walked
+                               else "self" if moved_self else "none")
+        self.truth[agent.name] = labels

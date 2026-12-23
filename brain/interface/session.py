@@ -85,6 +85,12 @@ class InteractionSession:
         # The body schema (read-only), when the Mind has one: each moment perceives how
         # much of the body is usable. Without one the body reads whole, as in training.
         self.body = None
+        # >>> embodiment: living in a world (live_in_world.py sets these each tick): the
+        # moment's ``world`` tensors for ``Brain.encode``, and its world body's channels
+        # (energy, rest, warmth, pain, health) for the self-loop. None: no world.
+        self.world = None
+        self.world_body: Optional[Dict[str, float]] = None
+        # <<< embodiment
 
         # Borrowed senses: whether sight and hearing could be used at the last moment,
         # and who to tell when that changes (the owner's code sets ``senses_reporter``
@@ -190,6 +196,7 @@ class InteractionSession:
             decode_visual=False,
             mask_audio=False,
             previous=self.state.sources,                         # connectome
+            **({"world": self.world} if self.world is not None else {}),   # embodiment
         )
         self.state.memory = outputs["memory"]
         self.state.sources = outputs.get("sources")              # connectome
@@ -254,7 +261,8 @@ class InteractionSession:
             drives=self.state.drives,
             age_fraction=min(self.state.age_years / max(self.cfg.years, 1e-9), 1.0),
             boundary=False,
-            embodiment=self.body.channels() if self.body is not None else None,
+            embodiment=({**(self.body.channels() if self.body is not None else {}),
+                         **(self.world_body or {})} or None),             # embodiment
         )
         self.state.interoception = self.self_observation["tensor"].detach().cpu()
 

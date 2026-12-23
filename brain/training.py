@@ -28,6 +28,7 @@ import torch
 import torch.nn.functional as F
 
 from . import connectome_training as connectomics      # connectome
+from .embodiment import objective as embodied           # embodiment
 from .brain import TARGET_MODULES, Brain
 from .checkpoint import drop_mismatched_moments, load_compatible, load_newest_valid, safe_save
 from .config import Config, write_config_sidecar
@@ -428,6 +429,7 @@ class LifespanTrainer:
             memory_tokens=None,
             audio_padding=None if acoustic is None else acoustic["padding_mask"],
             text_padding=text_padding,
+            **embodied.target_tokens(regions, kwargs.get("world")),   # embodiment
         )["latent"]
 
     def _optimize(self, loss: torch.Tensor) -> float:
@@ -490,6 +492,7 @@ class LifespanTrainer:
             "media": self.media_step,
             "text": self.text_step,
             "speech": self.speech_step,
+            "world": self.media_step,   # embodiment: lived moments in a world, plus acting
         }.get(source)
         if handler is None:
             raise ValueError(f"no training step for corpus {source!r}")
@@ -937,6 +940,7 @@ class LifespanTrainer:
                     decode_visual=True,
                     **({"features": sources.window(features, index)} if self.borrowed else {}),
                     previous=previous,                                   # connectome
+                    **embodied.window(batch, index, self.device),        # embodiment
                 )
                 states.append(current)
                 memory = current["memory"]
@@ -1086,6 +1090,7 @@ class LifespanTrainer:
                     age_fraction=age.to(dtype),
                     language_gate=torch.full((batch_size, 1), perceive_text, device=self.device, dtype=dtype),
                     features=sources.window(features, index + 1),
+                    **embodied.window(batch, index + 1, self.device),    # embodiment
                 )
                 predicted = self.model.cerebellum.predict_next_passive(
                     states[index].get("cerebellum_input", states[index]["memory"]))  # connectome
@@ -1201,6 +1206,9 @@ class LifespanTrainer:
                     self.cfg.speech_grounding_weight * totals.get("grounding", 0.0) / count
                     + self.cfg.speech_production_weight * totals["production"] / count
                 )
+            # embodiment: acting, imitating and the efference copy's predictions, for
+            # moments lived in a world (nothing for any other batch).
+            loss = loss + embodied.objective(self, states, batch, self_metrics)
 
         grad_norm = self._optimize(loss)
         connectomics.end(self, probe)    # connectome: the step's evidence

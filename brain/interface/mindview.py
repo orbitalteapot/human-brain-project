@@ -57,6 +57,32 @@ CHANNELS = ("surprise", "learning_progress", "progress_error", "familiarity", "c
             "curiosity_drive", "boredom_drive", "sleep_pressure", "parts_available",
             "compute_available")
 
+# >>> embodiment: a brain with a body (``brain/embodiment/``) has two more regions on its
+# map — what it sees of the world, and what moves it — drawn only for such a brain.
+EMBODIED_REGIONS: Dict[str, Dict[str, object]] = {
+    "scene_cortex": {"label": "Scene", "x": 0.18, "y": 0.06, "group": "sense"},
+    "motor_cortex": {"label": "Motor", "x": 0.97, "y": 0.06, "group": "choose"},
+}
+EMBODIED_EDGES: List[List[str]] = [
+    ["scene_cortex", "prefrontal_cortex"], ["prefrontal_cortex", "motor_cortex"],
+    ["motor_cortex", "cerebellum"],
+]
+WORLD_CHANNELS = ("energy", "rest", "warmth", "pain", "health")
+
+
+def regions_of(brain) -> Dict[str, Dict[str, object]]:
+    """The map's regions for ``brain``: the embodied ones only when it has a body."""
+    if getattr(brain, "motor_cortex", None) is None:
+        return REGIONS
+    return {**REGIONS, **EMBODIED_REGIONS}
+
+
+def edges_of(brain) -> List[List[str]]:
+    if getattr(brain, "motor_cortex", None) is None:
+        return EDGES
+    return EDGES + EMBODIED_EDGES
+# <<< embodiment
+
 
 class RegionProbe:
     """Activity of each region, measured where its work actually runs.
@@ -123,7 +149,7 @@ class MindView:
         self._last_step = None
         self._file_body = None                    # a body read from status.json
         if session is not None:
-            self.probe = RegionProbe(session.model)
+            self.probe = RegionProbe(session.model, regions=regions_of(session.model))  # embodiment
 
     # -------------------------------------------------------------- pieces
     def _self(self) -> Optional[Dict[str, object]]:
@@ -132,10 +158,13 @@ class MindView:
         if not observation:
             return None
         state = observation["state"]
+        model = getattr(session, "model", None)
+        shown = CHANNELS + (WORLD_CHANNELS if getattr(model, "motor_cortex", None) is not None
+                            else ())                                     # embodiment
         out: Dict[str, object] = {
             "valence": float(state.valence), "arousal": float(state.arousal),
             "confidence": float(state.confidence),
-            "channels": {name: float(getattr(state, name, 0.0)) for name in CHANNELS},
+            "channels": {name: float(getattr(state, name, 0.0)) for name in shown},
             "describe": state.describe(),
         }
         try:
@@ -278,6 +307,15 @@ class MindView:
             if isinstance((r.get("capabilities") or {}).get("gpu"), dict) else None,
         } for r in rows], "updated": status.get("time")}
 
+    # >>> embodiment
+    def _world(self) -> Optional[Dict[str, object]]:
+        """Its body in a world, as the live loop (``live_in_world.py``) last set it on the
+        session: the action it sent, what it aimed at, its needs, the agency its
+        cerebellum attributes to what changed, what happened. Absent without a world."""
+        status = getattr(self.session, "embodied", None) if self.session is not None else None
+        return dict(status) if isinstance(status, dict) else None
+    # <<< embodiment
+
     # ------------------------------------------------------------ snapshot
     def snapshot(self) -> Dict[str, object]:
         regions = self.probe.snapshot() if self.probe is not None else {}
@@ -292,7 +330,9 @@ class MindView:
             absent = {}
         return {
             "time": time.time(),
-            "map": {"regions": REGIONS, "edges": EDGES, "absent": absent},
+            "map": {"regions": regions_of(getattr(self.session, "model", None)),     # embodiment
+                    "edges": edges_of(getattr(self.session, "model", None)), "absent": absent},
+            "world": self._world(),                                                # embodiment
             "activity": regions,
             "connections": self._connections(),
             "self": self._self(),

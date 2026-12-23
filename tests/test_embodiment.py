@@ -1,0 +1,435 @@
+"""A body in a world: senses, a motor cortex, living and learning, the night, the measures.
+
+Built against a FAKE world (``brain/embodiment/fake_world.py``, implementing
+``world.api.WorldClient``), never the real one. These hold:
+
+* an embodied brain (scene + text, with and without vision) has no dead parameter;
+* a hungry body learns to walk to food and eat it, on a CPU, beating a random policy;
+* the mirror mark test's scorer passes a synthetic oracle and fails random and
+  always-touch policies; the other three measures run and say what is held out;
+* a night in the world: to bed, asleep, the night's phases, awake;
+* checkpoints round-trip; a brain without a body is made and loads exactly as before.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import datetime as dt
+import math
+import random
+from types import SimpleNamespace
+
+import pytest
+import torch
+from torch.utils.data import DataLoader
+
+from brain import modalities
+from brain.brain import Brain
+from brain.checkpoint import load_compatible
+from brain.config import Config
+from brain.curriculum import Curriculum
+from brain.data import (LivedReadingDataset, MediaWindowDataset, SpeechCorpusDataset,
+                        TextCorpusDataset)
+from brain.embodiment.fake_world import ASSUMPTIONS, FakeWorld
+from brain.embodiment.life import Actor, Being, Life, Recorder, decide, live_tick, random_action, target_kind
+from brain.embodiment.senses import Perceiver, stack
+from brain.selfhood.interoception import CHANNELS, InteroceptiveEncoder, InteroceptiveState
+from brain.training import LifespanTrainer
+from world.api import Action, Observation
+
+EMBODIED = ("text,scene", "text,hearing,vision,scene")
+
+
+def tiny(made: str = "text,scene", **changes) -> Config:
+    cfg = dataclasses.replace(
+        Config(), modalities=made,
+        model_dim=64, transformer_heads=4, memory_dim=96,
+        transformer_layers=1, frame_encoder_layers=1, temporal_encoder_layers=1,
+        auditory_layers=1, text_encoder_layers=1, language_production_layers=1,
+        narrative_layers=1, video_frames=2, num_object_slots=3, image_size=32, patch_size=8,
+        workspace_audio_tokens=4, workspace_text_tokens=4, workspace_memory_tokens=2,
+        text_tokens=32, param_dtype="fp32", sequence_length=3, scene_objects=8,
+        negative_queue_size=64, warmup_steps=2, lifetime_experience_hours=1.0,
+    )
+    return dataclasses.replace(cfg, **changes)
+
+
+def trainer_for(cfg: Config, total_steps: int = 500) -> LifespanTrainer:
+    torch.manual_seed(0)
+    return LifespanTrainer(Brain(cfg), cfg, torch.device("cpu"), total_steps=total_steps,
+                           curriculum=Curriculum(cfg))
+
+
+def worlds(cfg: Config, count: int = 2, **options):
+    return [FakeWorld(seed=i, render="vision" in cfg.modalities, **options) for i in range(count)]
+
+
+# ------------------------------------------------------------------ made
+def test_the_scene_modality_gives_a_body_and_only_it_does():
+    bare = Brain(tiny("text"))
+    assert not hasattr(bare, "motor_cortex") and not hasattr(bare, "scene_cortex")
+    assert not hasattr(bare.cerebellum, "efference")
+    body = Brain(tiny("text,scene"))
+    assert body.motor_cortex is not None and body.scene_cortex is not None
+    assert body.cerebellum.efference is not None
+    assert modalities.embodied(tiny("text,scene")) and not modalities.embodied(Config())
+    assert Config().modalities == ("text", "hearing", "vision")      # never the default
+    assert tiny("scene,text").modalities == ("text", "scene")
+    with pytest.raises(ValueError):
+        tiny("scene")                                                 # text is never optional
+    # The connectome can grow pathways into and out of the body.
+    assert "motor" in body.connectome.targets and {"scene", "body"} <= set(body.connectome.sources)
+    assert "motor" not in bare.connectome.targets
+
+
+def test_seen_and_heard_words_share_the_lexicon():
+    """'cup' seen is read through the same lexicon rows as 'cup' heard."""
+    from brain.embodiment.scene import pool_words
+
+    cfg = tiny("text,scene")
+    brain = Brain(cfg)
+    world = FakeWorld(seed=1, person=False)
+    being = Being("kit", world)
+    being.join()
+    cup = world.things["cup-1"]
+    me = world.body_of("kit")
+    cup.x, cup.z = me.x, me.z + 1.0                                   # right in front of it
+    being.observation = world.observe("kit")
+    moment = Perceiver(cfg.scene_objects).moment(being.observation)
+    from brain.data.tokenizer import tokenizer_for
+
+    tokenizer = tokenizer_for(cfg)
+    inputs = stack([moment], tokenizer, cfg)
+    index = [t.kind for t in moment.tokens].index("cup")
+    heard = tokenizer.encode("cup", max_tokens=cfg.scene_word_tokens)
+    assert torch.equal(inputs["words"][0, index], heard)              # the same token ids
+    lexicon = brain.language_cortex.embedding
+    pooled = pool_words(lexicon, inputs["words"][0, index].unsqueeze(0), lexicon.padding_idx or 0)
+    rows = lexicon.weight[heard[heard.ne(tokenizer.pad_id)]]
+    assert torch.allclose(pooled[0], rows.mean(0))
+    scene = brain.scene_cortex({k: v for k, v in inputs.items()}, lexicon)
+    # (a layer norm's outputs sum to a constant: weigh them, or the gradient is zero)
+    torch.manual_seed(1)
+    (scene["tokens"][0, index] * torch.randn(cfg.model_dim)).sum().backward()
+    grad = lexicon.weight.grad
+    assert all(float(grad[i].abs().sum()) > 0 for i in heard[heard.ne(tokenizer.pad_id)].tolist())
+
+
+def test_the_body_is_felt_and_new_channels_start_with_no_effect():
+    assert CHANNELS[-5:] == ("energy", "rest", "warmth", "pain", "health")
+    brain = Brain(tiny("text")).eval()
+    calm = InteroceptiveState(confidence=0.7).to_tensor(1)
+    starving = InteroceptiveState(confidence=0.7, energy=0.0, rest=0.1, warmth=0.1, pain=0.9,
+                                  health=0.2).to_tensor(1)
+    with torch.no_grad():
+        assert torch.equal(brain.self_system.tokens(calm), brain.self_system.tokens(starving))
+    state = InteroceptiveState(energy=0.2, pain=0.5, warmth=0.2)
+    assert "hungry" in state.describe() and "in pain" in state.describe()
+    assert "cold" in state.describe()
+
+
+def test_a_brain_without_the_body_is_made_and_loads_exactly_as_before(monkeypatch):
+    """Adding the body changed nothing for a brain without one: the same random draws,
+    the same tensors (the five new interoceptive columns zero), and a checkpoint from
+    before loads with nothing skipped and perceives as it did."""
+    cfg = tiny("text,hearing,vision")
+    key = "self_system.encoder.projections.condition.0.weight"
+    before = ("sleep_pressure", "age_fraction", "parts_available", "compute_available")
+    with monkeypatch.context() as patch:
+        patch.setattr(InteroceptiveEncoder, "GROUPS",
+                      {**InteroceptiveEncoder.GROUPS, "condition": before})
+        patch.setattr(InteroceptiveEncoder, "APPENDED", {"condition": 2})
+        torch.manual_seed(0)
+        old = Brain(cfg).eval()
+    saved = old.state_dict()
+    torch.manual_seed(0)
+    new = Brain(cfg).eval()
+    assert set(new.state_dict()) == set(saved)
+    for name, tensor in new.state_dict().items():
+        if name == key:
+            assert torch.equal(tensor[:, :4], saved[key])
+            assert torch.count_nonzero(tensor[:, 4:]) == 0
+        else:
+            assert torch.equal(tensor, saved[name]), name
+    torch.manual_seed(5)
+    migrated = Brain(cfg).eval()
+    loaded, skipped, missing = load_compatible(migrated, saved)
+    assert not skipped and not missing and loaded == len(saved)
+    for values in ({}, {"energy": 0.1, "pain": 0.8, "health": 0.3}):
+        state = InteroceptiveState(confidence=0.8, surprise=0.3, sleep_pressure=0.6, **values)
+        wide = state.to_tensor(2)
+        with torch.no_grad():
+            assert torch.allclose(old.self_system.tokens(wide),          # reads none of them
+                                  migrated.self_system.tokens(wide))
+
+
+# ------------------------------------------------------------- dead parameters
+@pytest.mark.parametrize("made", EMBODIED)
+def test_no_parameter_is_dead_in_an_embodied_brain(made, video_file, text_dir, speech_dir):
+    cfg = tiny(made)
+    trainer = trainer_for(cfg)
+    trainer.curriculum.experience_seconds = cfg.target_experience_seconds * 0.9
+    life = Life(trainer, worlds(cfg, chatter=0.3, person_moves=0.2), guidance=0.5)
+    model = trainer.model
+    loaders = {"text": DataLoader(TextCorpusDataset(text_dir, cfg, sequence_length=2),
+                                  batch_size=2)}
+    if modalities.senses(cfg):
+        loaders["media"] = DataLoader(MediaWindowDataset(video_file, cfg, sequence_length=3,
+                                                         video=modalities.sees(cfg)), batch_size=2)
+    else:
+        loaders["media"] = DataLoader(LivedReadingDataset(text_dir, cfg, sequence_length=3),
+                                      batch_size=2)
+    if modalities.hears(cfg):
+        loaders["speech"] = DataLoader(SpeechCorpusDataset(speech_dir, cfg), batch_size=2,
+                                       collate_fn=SpeechCorpusDataset.collate)
+    reached = {name: False for name, p in model.named_parameters() if p.requires_grad}
+    for _ in range(3):
+        steps = [("world", None)] + [(source, loader) for source, loader in loaders.items()]
+        for source, loader in steps:
+            model.zero_grad(set_to_none=True)
+            metrics = (life.step() if source == "world"
+                       else trainer.step(source, next(iter(loader))))
+            assert all(v == v for v in metrics.values() if isinstance(v, float)), source
+            for name, parameter in model.named_parameters():
+                if parameter.grad is not None and float(parameter.grad.abs().sum()) > 0:
+                    reached[name] = True
+    dead = sorted(name for name, seen in reached.items() if not seen)
+    assert not dead, dead
+    assert any(name.startswith("motor_cortex.") for name in reached)
+    assert any(name.startswith("cerebellum.efference.") for name in reached)
+
+
+# ------------------------------------------------------------------ learning
+def _feeding_trial(policy, model, cfg, episodes: int = 20, ticks: int = 40, seed: int = 1000):
+    """Episodes from a fresh room: hungry, two apples somewhere ahead (1-3 m); did it
+    eat within ``ticks``?"""
+    rng = random.Random(seed)
+    eaten = 0
+    actor = Actor(model, cfg) if policy != "random" else None
+    for episode in range(episodes):
+        world = FakeWorld.feeding(seed=seed + episode)
+        being = Being("kit", world, perceiver=Perceiver(cfg.scene_objects))
+        being.join()
+        world.set_body("kit", energy=0.3)
+        me = world.body_of("kit")
+        for thing in world.things.values():
+            distance, angle = rng.uniform(1.0, 3.0), me.heading + rng.uniform(-0.8, 0.8)
+            thing.x = min(max(me.x + distance * math.cos(angle), 0.4), world.size - 0.4)
+            thing.z = min(max(me.z + distance * math.sin(angle), 0.4), world.size - 0.4)
+        being.observation = world.observe("kit")
+        if actor is not None:
+            actor.reset()
+        for _ in range(ticks):
+            if actor is None:
+                action, option = random_action(being.perceive(cfg), rng)
+                being.send(action, target_kind(option))
+            else:
+                actor.step([being], greedy=False)       # as it acts in life: sampled
+            if any(e.startswith("ate") for e in being.observation.events):
+                eaten += 1
+                break
+    return eaten / episodes
+
+
+def test_a_hungry_body_learns_to_walk_to_food_and_eat_it():
+    """Imitating a caregiver half the time and rewarded by its own hunger falling, a
+    hungry body learns — within 100 steps (3,200 ticks of life) on a CPU — to walk to an
+    apple and eat it, far more often than a random policy does. Measured in rooms it
+    never lived in, acting alone (no caregiver), sampling its actions as it does in life.
+    (Measured while building this: 0.65-1.0 across seeds against 0.05 for random.)"""
+    cfg = tiny("text,scene", sequence_length=8, learning_rate=1e-3, warmup_steps=5,
+               lifetime_experience_hours=1000.0, dropout=0.0, connectome=False,
+               scene_objects=6, text_tokens=16)
+    trainer = trainer_for(cfg, total_steps=10_000)
+    life = Life(trainer, [FakeWorld.feeding(seed=i) for i in range(4)], guidance=0.5)
+    for being in life.beings:
+        being.world.set_body(being.name, energy=0.3)
+    life.run(100)
+    learned = _feeding_trial("greedy", trainer.model, cfg)
+    chance = _feeding_trial("random", trainer.model, cfg)
+    assert learned >= 0.4 and learned >= chance + 0.3, (learned, chance)
+
+
+# ------------------------------------------------------------------ measures
+def test_the_mark_test_scorer_passes_an_oracle_and_fails_random_and_always_touch():
+    from brain.eval.embodied import plumbing
+
+    checked = plumbing(episodes=20, ticks=30)
+    assert checked["oracle"].passed
+    assert checked["oracle"].rates == {"mirror": 1.0, "covered": 0.0, "invisible": 0.0}
+    assert not checked["random"].passed
+    assert not checked["always-touch"].passed
+    assert checked["always-touch"].rates["covered"] == 1.0
+
+
+def test_the_mirror_shows_itself_its_mark_and_a_replay():
+    world = FakeWorld(seed=0, person=False)
+    being = Being("kit", world)
+    being.join()
+    world.mark("kit", "forehead", visible=True)
+    obs = world.observe("kit")
+    image = [s for s in obs.seen if s.reflection and s.id == "mirror:kit"]
+    assert image and image[0].marks == ["forehead"] and image[0].name == ""
+    assert obs.body.marks == ["forehead"]                     # felt, by touch only
+    after = world.act("kit", Action(verb="touch", target="kit"))
+    assert "touched mark on my forehead" in after.events and not after.body.marks
+    world.mark("kit", "cheek", visible=False)
+    assert not [s for s in world.observe("kit").seen if s.reflection][0].marks
+    world.set_mirror("covered")
+    assert not [s for s in world.observe("kit").seen if s.reflection]
+    world.set_mirror("replay")
+    for _ in range(world.delay + 2):
+        world.act("kit", Action(turn=0.1))
+    assert [s for s in world.observe("kit").seen if s.reflection]
+    assert len(ASSUMPTIONS) >= 5
+
+
+def test_the_four_measures_run_and_say_what_is_held_out():
+    from brain.eval.embodied import embodied_command, lines, run_battery
+
+    cfg = tiny("text,scene")
+    torch.manual_seed(0)
+    model = Brain(cfg)
+    battery = run_battery(model, cfg, episodes=2, with_plumbing=False)
+    for result in battery.results():
+        assert "held out" not in result.trained and result.held_out
+        assert isinstance(result.passed, bool)
+    assert 0.0 <= battery.mark.rates["mirror"] <= 1.0
+    assert battery.agency.self_changes > 0 and battery.agency.other_changes > 0
+    assert math.isfinite(battery.ownership.own_error) and battery.contingency.seen[0] > 0
+    text = "\n".join(lines(battery))
+    assert "(a) mirror mark test" in text and "(d) body ownership" in text
+    assert "held out:" in text and "trained:" in text
+    assert "no body" in embodied_command(Brain(tiny("text")), tiny("text"))[0]
+
+
+# ------------------------------------------------------------------ the night
+def test_a_night_in_the_world_bed_sleep_wake():
+    from brain.agency.night import Window
+    from brain.embodiment.night import Night
+
+    now = [dt.datetime(2026, 12, 24, 0, 59)]
+    world = FakeWorld(seed=0, person=False)
+    being = Being("kit", world)
+    being.join()
+    bed = world.things["bed-1"]
+    world.set_body("kit", x=bed.x + 2.0, z=bed.z + 0.3, heading=math.pi)
+    being.observation = world.observe("kit")
+    ran = []
+    night = Night(Window(), lambda: {"relive": lambda minutes: ran.append(minutes)
+                                     or {"summary": "relived the day", "kept": True}},
+                  clock=lambda: now[0], log=lambda line: None)
+    assert night.tick(being.observation) is None                # awake: the brain decides
+    now[0] = dt.datetime(2026, 12, 24, 1, 0)
+    events = []
+    for _ in range(200):
+        action = night.tick(being.observation)
+        being.send(action, "none")
+        events += being.observation.events
+        if night.state == "sleeping":
+            break
+    assert being.observation.body.asleep and "fell asleep in bed" in events
+    night.wait(10)
+    for _ in range(4):
+        action = night.tick(being.observation)
+        if action is None:
+            break
+        being.send(action, "none")
+    assert night.state == "awake" and not being.observation.body.asleep
+    assert being.observation.body.posture == "standing"
+    assert ran and night.report.phases[0]["phase"] == "relive"
+    assert {p["phase"] for p in night.report.phases} >= {"relive", "consolidate", "tune"}
+    now[0] = dt.datetime(2026, 12, 24, 3, 0)                    # done for tonight
+    assert night.tick(being.observation) is None
+
+
+def test_the_night_relives_the_day_it_lived():
+    from brain.embodiment.night import relive_phase
+
+    cfg = tiny("text,scene")
+    trainer = trainer_for(cfg)
+    world = FakeWorld(seed=2, chatter=0.2)
+    being = Being("kit", world, perceiver=Perceiver(cfg.scene_objects))
+    being.join()
+    actor = Actor(trainer.model, cfg)
+    recorder = Recorder(cfg, trainer.tokenizer.pad_id, "kit")
+    for _ in range(3 * cfg.sequence_length + 1):
+        moments, outputs = actor.perceive([being])
+        actions, chosen = decide(trainer.model, outputs, moments, trainer.tokenizer)
+        tick = live_tick(being, moments[0], actions[0], {k: v[0] for k, v in chosen.items()})
+        world_inputs = stack(moments, trainer.tokenizer, cfg)
+        recorder.add(tick, {k: v[0] for k, v in world_inputs.items()},
+                     trainer.tokenizer.encode(moments[0].heard_text))
+    steps = trainer.steps
+    report = relive_phase(trainer, recorder, rows=1)(1.0)
+    assert report["kept"] and trainer.steps == steps + 3
+    assert len(recorder) == 0 and "relived" in report["summary"]
+
+
+# ------------------------------------------------------------------ checkpoints
+def test_an_embodied_brain_round_trips_through_a_checkpoint(tmp_path):
+    from brain.config import read_config_sidecar
+
+    cfg = tiny("text,scene")
+    trainer = trainer_for(cfg)
+    life = Life(trainer, worlds(cfg), guidance=0.5)
+    life.run(2)
+    path = tmp_path / "brain.pt"
+    assert trainer.save(path)["saved"]
+    assert read_config_sidecar(path).modalities == ("text", "scene")
+    again = trainer_for(cfg)
+    again.load(path)
+    for name, tensor in trainer.model.state_dict().items():
+        assert torch.equal(tensor, again.model.state_dict()[name]), name
+    assert any(k.startswith("motor_cortex.") for k in again.model.state_dict())
+    assert any(k.startswith("cerebellum.efference.") for k in again.model.state_dict())
+    metrics = Life(again, worlds(cfg), guidance=0.0).step()
+    assert metrics["loss"] == metrics["loss"]
+
+
+def test_a_brain_gains_a_body_keeping_its_core(tmp_path, capsys):
+    from brain.modalities import change_modalities
+
+    plain = trainer_for(tiny("text"))
+    path = tmp_path / "plain.pt"
+    plain.save(path)
+    payload = torch.load(path, weights_only=False)
+    cfg = tiny("text,scene")
+    body = Brain(cfg)
+    payload = change_modalities(payload, cfg, body.state_dict().keys(), log=print)
+    loaded, skipped, missing = load_compatible(body, payload["model"])
+    assert not skipped and all(m.startswith(("scene_cortex.", "motor_cortex.",
+                                             "cerebellum.efference.")) for m in missing)
+    assert "GAINS scene" in capsys.readouterr().out
+
+
+# ------------------------------------------------------------------ living
+def test_it_lives_in_real_time_and_the_mind_page_shows_its_body(tmp_path, monkeypatch):
+    import live_in_world
+    from brain.interface.mindview import MindView
+
+    monkeypatch.setattr(live_in_world, "world_factory",
+                        lambda spec, cfg, seed=0: (lambda i: FakeWorld(seed=4, chatter=0.4)))
+    args = SimpleNamespace(
+        world="fake", checkpoint=tmp_path / "brain.pt", state=tmp_path / "world.state",
+        name="Kit", kind="being", window="01:00-05:00", corpora=tmp_path / "corpora",
+        journal=tmp_path / "journal.txt", workspace=tmp_path / "workspace", voice="",
+        consult=[], no_mind=False, fast=True, total_steps=100, seed=0)
+    cfg = tiny("text,scene")
+    living = live_in_world.Living(args, cfg, torch.device("cpu"))
+    view = MindView(session=living.session, mind=living.mind)
+    living.run(ticks=25)
+    snap = view.snapshot()
+    assert "motor_cortex" in snap["map"]["regions"] and "scene_cortex" in snap["map"]["regions"]
+    assert "motor_cortex" in snap["activity"]
+    world = snap["world"]
+    assert world["name"] == "Kit" and set(world["needs"]) >= {"hunger", "fatigue"}
+    assert world["action"]["verb"] in __import__("world.api", fromlist=["VERBS"]).VERBS
+    assert "energy" in snap["self"]["channels"]
+    assert len(living.recorder) == 25
+    assert "Kit in fake" in living.body.describe()
+    said = [t for t in living.session.state.transcript if t.speaker == "being"]
+    heard = [t for t in living.session.state.transcript if t.speaker == "Ada"]
+    assert heard and said                     # Ada spoke; the self answered in the world
+    living.save()
+    view.close()

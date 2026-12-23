@@ -98,11 +98,18 @@ class PrefrontalCortex(nn.Module):
         self_tokens: Optional[torch.Tensor] = None,
         audio_padding: Optional[torch.Tensor] = None,
         text_padding: Optional[torch.Tensor] = None,
+        extra_tokens: Optional[torch.Tensor] = None,                # embodiment
+        extra_padding: Optional[torch.Tensor] = None,               # embodiment
     ) -> Dict[str, torch.Tensor]:
         """``slots`` [B,K,D] · ``audio_frames`` [B,Ta,D] · ``text_tokens`` [B,Tt,D].
 
         ``slots`` / ``audio_frames`` are None in a brain made without that sense: the
-        workspace runs on the streams it has."""
+        workspace runs on the streams it has.
+
+        ``extra_tokens`` [B, E, D] (a body's scene, ``brain/embodiment/scene.py``) come
+        already tagged by the stream that made them and sit just before the last three
+        tokens (sensor, brainstem, CLS); ``extra_padding`` [B, E] marks the empty ones,
+        which nothing attends to. Without them the workspace is computed as always."""
         batch = text_tokens.shape[0]
         dtype = (slots if slots is not None else
                  audio_frames if audio_frames is not None else sensor).dtype
@@ -117,6 +124,16 @@ class PrefrontalCortex(nn.Module):
             parts.append(self._tagged(memory_tokens, "memory"))
         if self_tokens is not None and self_tokens.shape[1] > 0:
             parts.append(self._tagged(self_tokens, "self"))
+        # >>> embodiment
+        padding = None
+        if extra_tokens is not None and extra_tokens.shape[1] > 0:
+            before = sum(part.shape[1] for part in parts)
+            parts.append(extra_tokens.to(dtype))
+            if extra_padding is not None:
+                padding = torch.zeros(batch, before + extra_tokens.shape[1] + 3,
+                                      dtype=torch.bool, device=extra_tokens.device)
+                padding[:, before:before + extra_tokens.shape[1]] = extra_padding.bool()
+        # <<< embodiment
         parts.append(self._tagged(sensor.unsqueeze(1), "sensor"))
         parts.append(self._tagged(brainstem.unsqueeze(1), "brainstem"))
         parts.append(self._tagged(self.cls.expand(batch, -1, -1).to(dtype), "cls"))
@@ -129,7 +146,8 @@ class PrefrontalCortex(nn.Module):
             tokens.shape[1], tokens.shape[-1], tokens.device, dtype
         )
 
-        encoded = self.workspace(tokens)
+        encoded = (self.workspace(tokens) if padding is None                 # embodiment
+                   else self.workspace(tokens, src_key_padding_mask=padding))
         # The CLS token is the readout. Mean-pooling here would undo the whole point of
         # keeping the structure separate in the first place.
         return {"latent": self.norm(encoded[:, -1]), "tokens": encoded}

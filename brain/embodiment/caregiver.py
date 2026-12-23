@@ -1,0 +1,79 @@
+"""A scripted caregiver: what a parent's hand does for a body that cannot yet act.
+
+Early in life it guides: given what the being perceives (its own observation — nothing
+more), it says what to do about its needs — go to food and eat when hungry, to bed and
+sleep when tired (or when it is night), to the heater when cold — and otherwise to look
+about, turn toward someone speaking, and say hello. The being imitates it
+(``objective.py``) while the guidance lasts, and guidance fades with age (``life.py``).
+
+It sees only the observation, so it can only guide toward what is in view; to find
+something it is not seeing it turns and wanders, as the being would have to.
+"""
+
+from __future__ import annotations
+
+import math
+import random
+from typing import Optional
+
+from world.api import Action, Observation, Seen
+
+from .senses import MAX_LOOK, needs
+
+REACH = 0.9
+
+
+def _nearest(obs: Observation, kind: str) -> Optional[Seen]:
+    found = [s for s in obs.seen if s.kind == kind and not s.reflection]
+    return min(found, key=lambda s: s.distance) if found else None
+
+
+def approach(seen: Seen, near: float = REACH) -> Action:
+    """Turn toward ``seen`` and walk to it — attending to it all the way (the target is
+    what it is going for, before there is anything to do with it)."""
+    turn = max(min(seen.bearing * 2.5, 1.0), -1.0)
+    forward = 0.0
+    if seen.distance > near * 0.8:
+        forward = 1.0 if abs(seen.bearing) < 0.35 else (0.3 if abs(seen.bearing) < 0.8 else 0.0)
+    return Action(forward=forward, turn=turn, target=seen.id)
+
+
+def guide(obs: Observation, night: bool = False, rng: Optional[random.Random] = None) -> Action:
+    """The caregiver's action for this moment."""
+    rng = rng or random
+    body = obs.body
+    if body.asleep:
+        return Action(verb="wake") if not night and body.rest > 0.95 else Action()
+    need = needs(body)
+    goals = []
+    if night or need["fatigue"] > 0.7:
+        goals.append(("bed", "sleep", 1.2))
+    if need["hunger"] > 0.4:
+        goals.append(("apple", "eat", REACH))
+    if need["cold"] > 0.3:
+        goals.append(("heater", None, 1.4))
+    goals.sort(key=lambda g: -{"bed": need["fatigue"] + (1.0 if night else 0.0),
+                               "apple": need["hunger"], "heater": need["cold"]}[g[0]])
+    for kind, verb, near in goals:
+        seen = _nearest(obs, kind)
+        if seen is None:
+            continue
+        action = approach(seen, near)
+        if seen.distance <= near and abs(seen.bearing) < 0.7 and verb is not None:
+            action.verb, action.target = verb, seen.id
+        return action
+    if goals:                                    # what it needs is not in view: look for it
+        return Action(forward=0.3, turn=0.8)
+    if body.posture != "standing":
+        return Action(verb="stand")
+    for heard in obs.heard:
+        if not heard.own and heard.speaker:
+            return Action(turn=max(min(heard.bearing * 2.0, 1.0), -1.0), say="hello",
+                          look=(0.0, 0.0))
+    # Nothing needed: wander and look about, wave at whoever is in the mirror.
+    reflection = next((s for s in obs.seen if s.reflection and s.kind == "being"), None)
+    if reflection is not None and rng.random() < 0.1:
+        return Action(verb="wave")
+    return Action(forward=0.6 if rng.random() < 0.7 else 0.0,
+                  turn=rng.uniform(-0.6, 0.6),
+                  look=(rng.uniform(-MAX_LOOK, MAX_LOOK) * 0.5, 0.0))

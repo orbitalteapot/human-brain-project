@@ -61,6 +61,15 @@ def hears(cfg) -> bool:
     return "hearing" in present(cfg)
 
 
+# >>> embodiment
+def embodied(cfg) -> bool:
+    """Whether ``cfg``'s brain has a body in a world: the ``scene`` modality, its
+    scene cortex, and a motor cortex that acts (``brain/embodiment/``). Not a sense
+    here: no feature host, no region-parallel placement, no loader of its own."""
+    return "scene" in present(cfg)
+# <<< embodiment
+
+
 def senses(cfg) -> Tuple[str, ...]:
     """The senses ``cfg`` is made with (``hearing``, ``vision``)."""
     return tuple(m for m in present(cfg) if m in SENSES)

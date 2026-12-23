@@ -182,6 +182,15 @@
       <div id="tools"></div>
     </section>
 
+    <!-- embodiment: its body in a world (live_in_world.py); hidden without one -->
+    <section class="card c12" id="world-card" hidden aria-labelledby="h-world">
+      <h2 id="h-world">Body in the world</h2>
+      <p class="sub">What the motor cortex sent this moment, what it aimed at, what its body needs, and how much of what changed its cerebellum credits to its own action.</p>
+      <div class="sub" id="world-summary"></div>
+      <table id="world-needs" style="margin-top:8px"></table>
+      <div class="events" id="world-events"></div>
+    </section>
+
     <section class="card c12" aria-labelledby="h-body">
       <h2 id="h-body">Body</h2>
       <p class="sub">The parts it is made of — this machine and the devices you enrolled — what each offers it, and whether it can use each now. Measured, never read off a name. It knows them; it cannot enroll, start or command any of them.</p>
@@ -666,6 +675,27 @@ function drawTables(snap) {
   }
 }
 
+// ---------------------------------------------------------------- the world (embodiment)
+function drawWorld(world) {
+  const card = $("world-card");
+  card.hidden = !world;
+  if (!world) return;
+  const a = world.action || {};
+  const moving = ["forward", "strafe", "turn"].map((k) => `${k} ${signed(a[k] || 0, 2)}`).join(" · ");
+  $("world-summary").textContent = `${world.name || "it"} at ${world.clock || "–"}${world.asleep ? " · asleep" : ""}`
+    + ` · ${a.verb || "none"}${a.target ? " → " + a.target : ""} · ${moving}`
+    + (a.say ? ` · says “${a.say}”` : "")
+    + ` · agency ${fmt(world.agency, 2)} · value ${fmt(world.value, 2)}`;
+  const t = $("world-needs"); clear(t);
+  for (const [k, v] of Object.entries(world.needs || {})) {
+    const tr = document.createElement("tr");
+    tr.appendChild(html("td", k)); tr.appendChild(html("td", fmt(v, 2), "n"));
+    t.appendChild(tr);
+  }
+  const ev = $("world-events"); clear(ev);
+  for (const e of (world.events || []).slice(-6).reverse()) ev.appendChild(html("div", e, "row"));
+}
+
 // ---------------------------------------------------------------- loop
 function draw(snap) {
   last = snap;
@@ -674,6 +704,7 @@ function draw(snap) {
   $("meta").textContent = m ? `age ${fmt(m.age_years, 2)} years · ${m.episodes} episodes remembered` : "";
   drawBrain(snap); drawSelf(snap.self); drawChoosing(snap.choosing); drawAdvisors(snap.choosing);
   drawGoal(snap.choosing, snap.self); drawDialogue(m); drawMemory(m); drawBody(snap.body, snap.choosing); drawTools(snap.tools);
+  drawWorld(snap.world);   // embodiment
   if (!$("table-view").hidden) drawTables(snap);
 }
 async function refresh() {
