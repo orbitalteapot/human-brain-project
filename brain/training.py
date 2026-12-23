@@ -38,8 +38,6 @@ from .losses import (
     bits_per_byte,
     ctc_loss,
     effective_rank,
-    language_model_loss,
-    language_production_loss,
     masked_contrastive_loss,
     masked_mel_loss,
     masked_reconstruction_loss,
@@ -69,6 +67,12 @@ def experience_seconds(source: str, batch: Dict[str, object], cfg: Config) -> fl
     no duration of its own, so it is converted at a reading speed — 250 words per
     minute, at roughly five bytes a word — which is what makes an hour spent reading
     comparable to an hour spent watching.
+
+    The bytes are the ``text_bytes`` the loader measured when the batch carries them.
+    Counting tokens instead is right only for the byte vocabulary: a subword token is
+    about four bytes, so a teacher's vocabulary aged the being about four times too
+    slowly. Batches without ``text_bytes`` (built by hand, or by older code) still
+    count one byte a token.
     """
     explicit = batch.get("experience_seconds")
     if explicit is not None:
@@ -84,10 +88,14 @@ def experience_seconds(source: str, batch: Dict[str, object], cfg: Config) -> fl
         return 0.0
 
     if source == "text":
-        tokens = batch.get("text")
-        if tokens is None:
-            return 0.0
-        bytes_read = float(tokens.numel())
+        covered = batch.get("text_bytes")
+        if covered is not None:
+            bytes_read = float(torch.as_tensor(covered).sum())
+        else:
+            tokens = batch.get("text")
+            if tokens is None:
+                return 0.0
+            bytes_read = float(tokens.numel())
         return bytes_read / (BYTES_PER_WORD * WORDS_PER_MINUTE / 60.0)
 
     return 0.0

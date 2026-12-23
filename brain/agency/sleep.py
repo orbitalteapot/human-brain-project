@@ -145,6 +145,20 @@ def _windows_from_text(text: str, cfg, sequence_length: int, limit: int) -> List
     return windows
 
 
+def window_bytes(rows, cfg) -> torch.Tensor:
+    """UTF-8 bytes of prose covered by each ``[sequence_length, text_tokens]`` row.
+
+    The same rule ``TextCorpusDataset`` applies: one byte a non-pad token in the byte
+    vocabulary, the decoded text's UTF-8 length in any other.
+    """
+    tokenizer = tokenizer_for(cfg)
+    if isinstance(tokenizer, ByteTokenizer):
+        return torch.tensor([int((row != ByteTokenizer.PAD).sum()) for row in rows])
+    return torch.tensor([
+        len(tokenizer.decode(row.reshape(-1).tolist()).encode("utf-8")) for row in rows
+    ])
+
+
 def journal_windows(
     new: str, older: str, cfg, sequence_length: int
 ) -> List[torch.Tensor]:
@@ -454,6 +468,11 @@ def sleep(
             metrics = trainer.step("text", {
                 "text": text,
                 "text_present": torch.ones(text.shape[:2], dtype=torch.bool),
+                # The bytes of prose each row covers, as the loader reports them: the
+                # developmental clock counts reading by bytes, and under a subword
+                # vocabulary a token is ~4 of them, so counting tokens would age the
+                # being ~4x too slowly while it sleeps.
+                "text_bytes": window_bytes(rows, trainer.cfg),
             })
             losses.append(float(metrics["language_model"]))
             distilled.append(float(metrics.get("distillation", 0.0)))
