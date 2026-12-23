@@ -70,3 +70,4 @@ Thumbs.db
 # Film memories and evaluation output
 memories/
 filmqa_results.json
+.claude/worktrees/
