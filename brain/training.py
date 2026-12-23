@@ -224,19 +224,23 @@ class LifespanTrainer:
         # finish without one.
         self.teacher = LanguageTeacher.load(
             TeacherSpec(name=cfg.teacher, quantize=cfg.teacher_quantize,
-                        temperature=cfg.distillation_temperature)
+                        temperature=cfg.distillation_temperature,
+                        max_resident_gb=cfg.teacher_max_gb)
         )
         if self.teacher.ready:
-            student_vocab = self.model.language_production.head.out_features
-            if not self.teacher.agrees_with(student_vocab):
+            # Identity, not size: two tokenizers of the same size can assign every id to
+            # a different token, and distillation would then pull each id toward some
+            # other token's probability with nothing to show for it.
+            if not self.teacher.agrees_with(self.tokenizer):
                 print(
-                    f"!! Teacher vocabulary {self.teacher.vocab_size()} does not match "
-                    f"the brain's {student_vocab}. Token-level distillation is "
-                    f"undefined across vocabularies and is DISABLED.\n"
-                    f"   Set tokenizer='hf:{cfg.teacher}' to share a token space."
+                    f"!! The teacher's vocabulary is not the brain's ({cfg.tokenizer!r}). "
+                    f"Token-level distillation is undefined across vocabularies and is "
+                    f"DISABLED.\n   Use tokenizer='hf:{cfg.teacher}', or a sub: "
+                    f"vocabulary cut from it by scripts/build_vocabulary.py."
                 )
             else:
-                print(f"Teacher: {cfg.teacher} ({cfg.teacher_quantize}) · distilling from step 0")
+                # What actually loaded, which after a fallback is not what was asked for.
+                print(f"Teacher: {self.teacher.describe()} · distilling from step 0")
         self._learning_progress = 0.0
         self.correctness = CorrectnessLog()
         self.self_model = SelfModel()
@@ -990,7 +994,7 @@ class LifespanTrainer:
         broca = self.model.language_production
         gate = self.curriculum.gate("teacher")
         teaching = (
-            gate > 0.0 and self.teacher.ready and self.teacher.agrees_with(broca.vocab_size)
+            gate > 0.0 and self.teacher.ready and self.teacher.agrees_with(self.tokenizer)
         )
         # The teacher's top-k distribution over the same tokens. A soft distribution
         # carries far more per example than the one correct token does, which is the
@@ -1029,6 +1033,11 @@ class LifespanTrainer:
         # brain fourfold against every earlier run.
         report["bits_per_byte" if broca.vocab_size == ByteTokenizer.VOCAB_SIZE
                else "bits_per_token"] = bits
+        if targets is not None and "dropped_mass" in targets:
+            # How much of the teacher's belief fell on tokens the brain's cut vocabulary
+            # does not have. A few percent: the cut is sound. Tens: rebuild it with a
+            # lower --min-count.
+            report["teacher_dropped_mass"] = targets["dropped_mass"]
         return report
 
     # ------------------------------------------------------------ speech (ear)

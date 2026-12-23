@@ -1,6 +1,6 @@
 """Tokenization for the brain's language path.
 
-Two kinds, behind one interface, chosen by ``cfg.tokenizer``.
+Three kinds, behind one interface, chosen by ``cfg.tokenizer``.
 
 **byte** — the original scheme: 256 byte values plus a pad that doubles as
 end-of-utterance. Nothing is pretrained and nothing is borrowed. It is also the reason
@@ -13,6 +13,11 @@ context by roughly 4.5 for the same token budget, and — the reason it exists �
 the brain and a teacher model speak the same token space, which is what token-level
 distillation requires. You cannot take a KL divergence between distributions over
 different vocabularies.
+
+**A teacher's vocabulary, cut** (``sub:``) — the same token space with the rows this
+corpus never uses removed, so the brain does not pay for a 248k-row lexicon it will
+mostly never read. The teacher maps the brain's ids back to its own on the way in and
+gathers its logits to the kept ids on the way out (``brain/data/subvocab.py``).
 
 The factory is cached per specification so every caller gets the same instance without
 threading one through a dozen signatures. The cortices read ``vocab_size`` off it, so
@@ -86,14 +91,21 @@ def build_tokenizer(spec: str = "byte", max_tokens: int = 256):
         byte                  the 256-value byte vocabulary (default)
         bpe:<path>            a BPE vocabulary trained on your corpus
         hf:<model name>       the tokenizer belonging to an open-weights model
+        sub:<path.json>       a teacher's vocabulary cut to the tokens the corpus uses
+                              (``brain/data/subvocab.py``, built by
+                              ``scripts/build_vocabulary.py``)
 
-    The last two make the brain and a teacher share a token space, which is the
+    The last three make the brain and a teacher share a token space, which is the
     precondition for learning language from another model rather than from scratch.
+    ``sub:`` shares it by a recorded map rather than by identity: the brain's ids are
+    a subset of the teacher's, and the teacher translates on the way in and out.
     """
     spec = (spec or "byte").strip()
     key = (spec, max_tokens)
     if key in _CACHE:
-        return _CACHE[key]
+        built = _CACHE[key]
+        _activate(built)
+        return built
 
     kind, _, rest = spec.partition(":")
     if kind == "byte":
@@ -106,12 +118,35 @@ def build_tokenizer(spec: str = "byte", max_tokens: int = 256):
         from ..core.tokenizer import HFTokenizer
 
         built = _Adapter(HFTokenizer.load(rest), max_tokens)
+    elif kind == "sub":
+        from .subvocab import build_subvocab_tokenizer
+
+        built = build_subvocab_tokenizer(rest, max_tokens)
     else:
         raise ValueError(
-            f"unknown tokenizer {spec!r}; expected byte, bpe:<path>, or hf:<name>"
+            f"unknown tokenizer {spec!r}; expected byte, bpe:<path>, hf:<name>, "
+            f"or sub:<path>"
         )
     _CACHE[key] = built
     return built
+
+
+def _activate(built) -> None:
+    """Make a cached sub-vocabulary tokenizer's cut the one the teacher translates with.
+
+    The teacher finds the brain's sub-vocabulary in ``subvocab``'s registry, not through
+    this cache. Building registers it; a cache hit did not, so once anything cleared
+    the registry the cache would go on handing out the sub-vocabulary tokenizer while
+    the teacher no longer knew the cut — its width would read as the full vocabulary,
+    ``agrees_with`` would refuse, and distillation would stop with nothing but a
+    zero to show for it. Re-registering on every request keeps the two in step and
+    makes the tokenizer asked for last the one the teacher speaks.
+    """
+    subvocab = getattr(built, "subvocab", None)
+    if subvocab is not None:
+        from .subvocab import register
+
+        register(subvocab)
 
 
 def tokenizer_for(cfg):

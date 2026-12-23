@@ -51,8 +51,10 @@ class Config:
     #                     context at text_tokens=256, which is the ceiling on language.
     #   bpe:<path>        a BPE vocabulary trained on your own corpus
     #   hf:<model name>   the tokenizer belonging to a teacher model
+    #   sub:<path.json>   a teacher's vocabulary cut to the tokens the corpus uses
+    #                     (scripts/build_vocabulary.py); the teacher translates ids
     #
-    # The last two multiply the context by roughly 4.5 for the same token budget, and
+    # The last three multiply the context by roughly 4.5 for the same token budget, and
     # — the reason they exist — put the brain and a teacher in the same token space.
     # Token-level distillation is a KL divergence between two distributions, and that
     # is undefined across different vocabularies.
@@ -64,9 +66,15 @@ class Config:
     # discovered from 6.4B tokens of pre-1928 fiction. Empty disables it entirely.
     #
     # Token-level distillation needs a shared token space, so set `tokenizer` to
-    # `hf:<the same name>` when this is on.
+    # `hf:<the same name>` (or a `sub:` vocabulary cut from it) when this is on.
     teacher: str = ""
     teacher_quantize: str = "4bit"
+    # The most memory the teacher may occupy, in GB; 0 = no cap. A quantization that
+    # cannot be had falls back toward bf16, which is always bigger: a 7B teacher planned
+    # at 5 GB becomes 14 GB, harmless beside the brain on 128 GB and fatal on 16 GB. A
+    # cap turns the second case into a refusal with a reason (training continues on the
+    # corpus alone) instead of a teacher that takes the memory the brain needs.
+    teacher_max_gb: float = 0.0
     distillation_weight: float = 0.5
     distillation_temperature: float = 2.0
     # The teacher sends its top-k tokens per position, not its whole vocabulary: full
@@ -225,6 +233,10 @@ class Config:
             raise ValueError("decode_frames must be between 1 and video_frames")
         if self.sequence_length < 1:
             raise ValueError("sequence_length must be positive")
+        if self.teacher_max_gb < 0:
+            # Caught here rather than at load time, which is after the brain is built:
+            # a typo should not cost the minutes it takes to get there.
+            raise ValueError("teacher_max_gb must be 0 (no cap) or positive")
 
     @property
     def torch_dtype(self) -> torch.dtype:

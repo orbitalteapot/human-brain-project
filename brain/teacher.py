@@ -52,11 +52,15 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Sequence, Union
+from typing import Dict, Optional, Union
 
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+
+from .data.subvocab import (
+    dropped_mass, gather_teacher_logits, student_width, subvocabulary_for, teacher_logits,
+)
 
 
 @dataclass
@@ -171,7 +175,9 @@ class LanguageTeacher:
         return describe() if describe else f"{self.resident_gb:.1f} GB resident"
 
     def vocab_size(self) -> Optional[int]:
-        return getattr(self.tokenizer, "vocab_size", None) if self.ready else None
+        """The teacher's vocabulary as the brain sees it: the kept size when the brain
+        speaks a sub-vocabulary cut from it, the full size otherwise."""
+        return student_width(self.tokenizer) if self.ready else None
 
     # ---------------------------------------------------------- distillation
     @torch.no_grad()
@@ -187,8 +193,10 @@ class LanguageTeacher:
         """
         if not self.ready:
             return None
-        logits = self.core.forward(input_ids=tokens.to(self.core.device))
-        return align_vocabulary(logits, self.tokenizer.vocab_size)
+        # Under a sub-vocabulary the brain's ids are mapped to the teacher's on the way
+        # in and the logits gathered to the kept ids on the way out
+        # (brain/data/subvocab.py); otherwise this is exactly align_vocabulary.
+        return teacher_logits(self.core, tokens, self.tokenizer)
 
     @torch.no_grad()
     def targets(
@@ -211,18 +219,33 @@ class LanguageTeacher:
         if not self.ready:
             return None
         temperature = self.spec.temperature if temperature is None else temperature
-        indices, probabilities = [], []
+        subvocab = subvocabulary_for(self.tokenizer)
+        indices, probabilities, dropped = [], [], []
         for row in tokens:
-            logits = self.logits(row.unsqueeze(0))
+            if subvocab is None:
+                logits = self.logits(row.unsqueeze(0))
+            else:
+                # The full row is needed once, to measure how much of the teacher's
+                # belief fell on tokens the brain does not have: a few percent says the
+                # cut is sound, tens of percent says --min-count was set too high.
+                full = self.core.forward(
+                    input_ids=subvocab.to_teacher(row.unsqueeze(0)).to(self.core.device)
+                )
+                dropped.append(float(dropped_mass(full, subvocab, temperature).mean()))
+                logits = gather_teacher_logits(full, subvocab)
+                del full
             top = logits.topk(min(k, logits.shape[-1]), dim=-1)
             del logits
             indices.append(top.indices)
             probabilities.append((top.values.float() / temperature).softmax(dim=-1))
-        return {
+        out = {
             "indices": torch.cat(indices).to(tokens.device),
             "probabilities": torch.cat(probabilities).to(tokens.device),
             "temperature": temperature,
         }
+        if dropped:
+            out["dropped_mass"] = sum(dropped) / len(dropped)
+        return out
 
     def agrees_with(self, student: Union[int, object]) -> bool:
         """Whether token-level distillation is even defined.
@@ -253,6 +276,22 @@ class LanguageTeacher:
     def _same_vocabulary(self, student, teacher_vocab: int) -> bool:
         if student is self.tokenizer:
             return True
+        cut = getattr(student, "subvocab", None)
+        if cut is not None:
+            # A brain speaking a sub-vocabulary shares the teacher's token space by a
+            # recorded map, not by identity. It agrees only if that cut was taken from
+            # *this* teacher's tokenizer (fingerprint, checked by matches) and is the cut
+            # the teacher will translate with — otherwise logits would be gathered to a
+            # different id list than the brain reads. The generic fingerprint below would
+            # look through the wrapper to the teacher's own tokenizer and agree for the
+            # wrong reason, so this case is decided here.
+            active = subvocabulary_for(self.tokenizer)
+            return (
+                cut.matches(self.tokenizer)
+                and active is not None
+                and active.kept == cut.kept
+                and getattr(student, "vocab_size", None) == teacher_vocab
+            )
         if getattr(student, "vocab_size", None) != teacher_vocab:
             return False
         ours, theirs = vocabulary_fingerprint(self.tokenizer), vocabulary_fingerprint(student)
