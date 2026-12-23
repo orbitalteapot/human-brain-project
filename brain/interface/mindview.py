@@ -214,6 +214,32 @@ class MindView:
             "age_years": float(getattr(session.state, "age_years", 0.0)),
         }
 
+    def _connections(self) -> Optional[Dict[str, object]]:
+        """The connections it formed between its regions (``regions/connectome.py``):
+        each from the region its source summarises to the region(s) its target enters,
+        with how much it moved its target lately. Absent when the brain has no
+        connectome; an empty list when it has formed none yet."""
+        model = getattr(self.session, "model", None) if self.session is not None else None
+        connectome = getattr(model, "connectome", None)
+        if connectome is None:
+            return None
+        from ..regions.connectome import SOURCE_REGIONS, TARGET_REGIONS, unkey
+
+        born = connectome.born
+        formed = []
+        for name in connectome.pathways:
+            source, target = unkey(name)
+            formed.append({"name": name, "source": source, "target": target,
+                           "from": SOURCE_REGIONS.get(source),
+                           # only into regions this brain was made with
+                           "to": [r for r in TARGET_REGIONS.get(target, ())
+                                  if getattr(model, r, None) is not None],
+                           "contribution": float(connectome.contribution.get(name, 0.0)),
+                           "born": int(born.get(name, 0))})
+        return {"formed": formed, "max": connectome.max_pathways,
+                "events": [{"kind": e.kind, "pathway": e.pathway, "step": e.step}
+                           for e in connectome.events[-8:]]}
+
     def _status_file(self) -> Optional[dict]:
         path = self.devices_status
         if path is None or not Path(path).exists():
@@ -268,6 +294,7 @@ class MindView:
             "time": time.time(),
             "map": {"regions": REGIONS, "edges": EDGES, "absent": absent},
             "activity": regions,
+            "connections": self._connections(),
             "self": self._self(),
             "choosing": self._choosing(),
             "tools": self._tools(),

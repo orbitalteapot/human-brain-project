@@ -239,6 +239,21 @@ class Config:
     # once slot identity is carried across frames, so the objective needs a horizon.
     slot_prediction_horizon: int = 2
 
+    # >>> connectome (brain/regions/connectome.py, brain/connectome_training.py)
+    # New connections between regions: delayed low-rank pathways, born silent, formed
+    # where the gradient evidence says they would help and pruned when they never
+    # come to matter. Off, the brain is wired as it always was.
+    connectome: bool = True
+    connectome_rank: int = 64
+    connectome_max_pathways: int = 32
+    # Evidence is gathered on every Nth training step (0 = never in life training;
+    # the night still gathers its own). Cheap: a few dozen numbers per region.
+    connectome_evidence_every: int = 4
+    # Life training forms and prunes every N steps on the developmental clock;
+    # 0 = only at night (01:00-05:00, night.py).
+    connect_every: int = 0
+    # <<< connectome
+
     # Episodic memory.
     # Episodes the store holds at once. It allocates the whole bank up front, so this
     # is real memory: at model_dim 2816 in fp16 a million episodes is 5.6 GiB, which a

@@ -445,6 +445,15 @@ def test_no_parameter_is_dead(trainer, tiny, video_file, text_dir, speech_dir):
     # spuriously or force those pathways to be initialized in a way that destabilizes
     # the sensory cortices, which is the trade the zero-init exists to avoid.
     model = trainer.model
+    # New connections (brain/regions/connectome.py) are no parameters at all until they
+    # form — and one that has formed must learn. One into every target the brain has.
+    from brain.connectome_training import form
+
+    assert not list(model.connectome.parameters()), "a candidate is not a parameter"
+    formed = form(trainer, ["reading->senses", "workspace->thalamus", "vision->hippocampus",
+                            "hearing->cerebellum", "prediction->basal_ganglia",
+                            "choice->hypothalamus", "reading->self", "drives->production"])
+    assert {name.split("->")[1] for name in formed} == set(model.connectome.targets)
     # Every TRAINABLE parameter (grown senses: all of them; borrowed senses hold their
     # frozen encoders outside the brain — tests/test_borrowed_senses.py measures those).
     frozen = [name for name, p in model.named_parameters() if not p.requires_grad]

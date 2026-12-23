@@ -27,6 +27,7 @@ from typing import Dict, Iterable, Iterator, Optional, Tuple
 import torch
 import torch.nn.functional as F
 
+from . import connectome_training as connectomics      # connectome
 from .brain import TARGET_MODULES, Brain
 from .checkpoint import drop_mismatched_moments, load_compatible, load_newest_valid, safe_save
 from .config import Config, write_config_sidecar
@@ -298,6 +299,7 @@ class LifespanTrainer:
         self.correctness = CorrectnessLog()
         self.self_model = SelfModel()
         self.narrator = SelfNarrator()
+        connectomics.canonical(self)     # connectome: pathways it arrived with go last
 
     # ------------------------------------------------------------------- self
     def _self_state(self, batch_size: int, dtype) -> torch.Tensor:
@@ -501,6 +503,7 @@ class LifespanTrainer:
         # aged the being four to six times slower than intended, and the hours it
         # spent reading and listening counted as no experience at all.
         self.curriculum.observe(experience_seconds(source, batch, self.cfg))
+        connectomics.tick(self)          # connectome: forms and prunes every connect_every
         metrics.update(
             {
                 "source": source,
@@ -690,6 +693,12 @@ class LifespanTrainer:
         remote = regions.names()
         context = self.model.top_down_context(
             inputs["memory"], inputs["narrative"], inputs["affect_gain"])
+        # >>> connectome: pathways into the senses' context reach them here too
+        if getattr(self.model, "connectome", None) is not None and context is not None \
+                and inputs.get("previous"):
+            added = self.model.connectome.afferent(inputs["previous"]).get("senses")
+            context = context if added is None else context + added.to(context.dtype)
+        # <<< connectome
         regions.send_contexts(window, context)
         batch_size = inputs["text"].shape[0]
         here: Dict[str, dict] = {}
@@ -724,11 +733,16 @@ class LifespanTrainer:
                       else value[start:end])
                 for key, value in inputs.items() if key not in ("video", "audio")
             }
+            if not whole and sliced.get("previous"):                     # connectome
+                sliced["previous"] = {k: v[start:end] for k, v in sliced["previous"].items()}
             parts.append(self.model.encode(video=None, audio=None, **sliced,
                                            seen=given[VISION], heard=given[HEARING]))
         from .regionparallel.runner import merge_rows
 
         current = merge_rows(parts)
+        if len(parts) > 1 and parts[0].get("sources"):                   # connectome
+            current["sources"] = {k: torch.cat([part["sources"][k] for part in parts])
+                                  for k in parts[0]["sources"]}
         if VISION in here:
             visual = here[VISION]
             current.update(object_slots=visual["slots"], identity=visual["identity"],
@@ -886,6 +900,11 @@ class LifespanTrainer:
         affect_gain = None
         memory, narrative, resumed = self._resume_streams(batch, batch_size, dtype)
         store = self.episodic.active() if len(self.episodic) else None
+        # >>> connectome: last moment's sources for the pathways it formed (none at the
+        # first window), and on a sampled step the evidence for new ones.
+        previous = None
+        probe = connectomics.begin(self, remote)
+        # <<< connectome
 
         def accumulate(name: str, value: torch.Tensor) -> None:
             totals[name] = totals.get(name, 0.0) + value
@@ -917,9 +936,11 @@ class LifespanTrainer:
                     affect_gain=affect_gain,
                     decode_visual=True,
                     **({"features": sources.window(features, index)} if self.borrowed else {}),
+                    previous=previous,                                   # connectome
                 )
                 states.append(current)
                 memory = current["memory"]
+                previous = current.get("sources")                        # connectome
 
                 # The self-loop. Runs every window so affect and confidence track the
                 # sequence rather than being sampled once per batch.
@@ -936,7 +957,8 @@ class LifespanTrainer:
                 own_correct = own_evidence = None
                 if grounding_gate > 0.0:
                     described = self.model.language_production.describe_terms(
-                        current["memory_latent"], text[:, index], text_present[:, index],
+                        current.get("production_state", current["memory_latent"]),  # connectome
+                        text[:, index], text_present[:, index],
                         context=current["workspace_tokens"],
                     )
                     # Whether that answer was actually right — the label that turns a
@@ -1065,7 +1087,8 @@ class LifespanTrainer:
                     language_gate=torch.full((batch_size, 1), perceive_text, device=self.device, dtype=dtype),
                     features=sources.window(features, index + 1),
                 )
-                predicted = self.model.cerebellum.predict_next_passive(states[index]["memory"])
+                predicted = self.model.cerebellum.predict_next_passive(
+                    states[index].get("cerebellum_input", states[index]["memory"]))  # connectome
                 accumulate("world", F.smooth_l1_loss(predicted, target))
                 surprise[:, index] = self.model.cerebellum.surprise(predicted, target).detach()
 
@@ -1180,6 +1203,7 @@ class LifespanTrainer:
                 )
 
         grad_norm = self._optimize(loss)
+        connectomics.end(self, probe)    # connectome: the step's evidence
 
         with torch.no_grad():
             if self.sees and self.hears:
@@ -1638,6 +1662,13 @@ class LifespanTrainer:
             **self.regions.metrics(),
         }
 
+    # >>> connectome
+    def connection_round(self, journal, corpus, minutes: float, **options):
+        """The night's connect phase: new connections between its regions, formed on
+        evidence, trained, measured and kept or undone (brain/connectome_training.py)."""
+        return connectomics.connection_round(self, journal, corpus, minutes, **options)
+    # <<< connectome
+
     # --------------------------------------------------------------- persistence
     def _load_regions(self, checkpoint: dict) -> dict:
         """Take each sense's part out of a whole-brain checkpoint (to be handed to it
@@ -1718,6 +1749,9 @@ class LifespanTrainer:
             # fingerprints: the hosts are checked against them on resume. The
             # encoders' weights are never in this file.
             "senses": self.senses_record(),
+            # The connections it formed (which, in what order, how much each matters,
+            # the history); their weights are in "model".
+            "connectome": connectomics.state(self.model),
         }
         result = safe_save(payload, path, keep=keep, milestone=milestone)
         if not result["saved"]:
@@ -1830,6 +1864,10 @@ class LifespanTrainer:
             self._sense_digests.update({k: v for k, v in digests.items() if v})
             if self.sense_features is not None:
                 self.sense_features.expect(self._sense_digests)
+        # >>> connectome: the pathways it formed exist (model and optimizer, in the
+        # checkpoint's order) before their weights and moments load
+        connectomics.adopt(self, checkpoint)
+        # <<< connectome
         if self.regions is not None and self.regions.names():
             checkpoint = self._load_regions(checkpoint)
         loaded, skipped, missing = load_compatible(self.model, checkpoint["model"])

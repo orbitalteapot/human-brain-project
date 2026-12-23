@@ -73,3 +73,37 @@ def build_optimizer(
         torch.optim.AdamW(params, lr=lr, weight_decay=default_decay),
         "AdamW (fp32 state)",
     )
+
+
+# ------------------------------------------------- parameters joining a live trainer
+def attach_parameters(trainer, params) -> None:
+    """New parameters join a live trainer — a layer it grew, a connection it formed.
+
+    Matrices go to the decayed group and everything one-dimensional to the spared one,
+    as ``parameter_groups`` splits them; they are appended, so every existing
+    parameter keeps its place and its moments, and the new ones start with none. The
+    trainer's clipping list and its group names (how a checkpoint is laid out) follow.
+    """
+    params = [p for p in params if p.requires_grad]
+    groups = trainer.optimizer.param_groups
+    groups[0]["params"].extend(p for p in params if p.ndim > 1)
+    groups[1 if len(groups) > 1 else 0]["params"].extend(p for p in params if p.ndim <= 1)
+    if hasattr(trainer, "_trainable"):
+        trainer._trainable = list(trainer._trainable) + params
+    if hasattr(trainer, "_name_groups"):
+        trainer._group_names = trainer._name_groups(groups)
+
+
+def detach_parameters(trainer, params) -> None:
+    """Parameters leave a live trainer, with their optimizer state: the reverse of
+    ``attach_parameters``, leaving everything else as it was."""
+    params = list(params)
+    gone = {id(p) for p in params}
+    for group in trainer.optimizer.param_groups:
+        group["params"] = [p for p in group["params"] if id(p) not in gone]
+    for param in params:
+        trainer.optimizer.state.pop(param, None)
+    if hasattr(trainer, "_trainable"):
+        trainer._trainable = [p for p in trainer._trainable if id(p) not in gone]
+    if hasattr(trainer, "_name_groups"):
+        trainer._group_names = trainer._name_groups(trainer.optimizer.param_groups)

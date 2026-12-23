@@ -147,8 +147,10 @@ class AutonomyLoop:
             age_fraction=age, language_gate=torch.ones(batch, 1, device=self.device, dtype=dtype),
             memory=self.state.memory, episodic_store=episodic_store,
             decode_visual=False, mask_audio=False,
+            previous=self.state.sources,                         # connectome
         )
         self.state.memory = outputs["memory"]
+        self.state.sources = outputs.get("sources")              # connectome
         self.state.drives = (drives + 0.01 * outputs["drive_delta"]).clamp(0.0, 1.0)
         self.state.steps += 1
         self.awake_steps += 1
@@ -156,7 +158,8 @@ class AutonomyLoop:
 
     def observe_surprise(self, outputs: Dict[str, torch.Tensor], stream: str = "world") -> bool:
         """Feed prediction error to curiosity and segmentation; report a boundary."""
-        predicted = self.model.cerebellum.predict_next_passive(outputs["memory"])
+        predicted = self.model.cerebellum.predict_next_passive(
+            outputs.get("cerebellum_input", outputs["memory"]))  # connectome
         surprise = float(
             self.model.cerebellum.surprise(predicted, outputs["workspace"]).mean()
         )

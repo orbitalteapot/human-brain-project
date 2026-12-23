@@ -38,6 +38,8 @@ class MindState:
     # How it was. Persisted with the rest of the mind so reopening the interface
     # tomorrow continues a state, not merely a set of facts.
     interoception: Optional[torch.Tensor] = None
+    # The last moment's region summaries, for the connections it formed (connectome).
+    sources: Optional[Dict[str, torch.Tensor]] = None
     experience_seconds: float = 0.0
     steps: int = 0
     sleep_cycles: int = 0
@@ -64,6 +66,8 @@ class MindState:
             tensor = getattr(self, name)
             if tensor is not None:
                 setattr(self, name, tensor.to(device))
+        if self.sources:                                             # connectome
+            self.sources = {k: v.to(device) for k, v in self.sources.items()}
         return self
 
     def save(self, path: Union[str, Path]) -> None:
@@ -75,6 +79,8 @@ class MindState:
             "narrative": None if self.narrative is None else self.narrative.detach().cpu(),
             "drives": None if self.drives is None else self.drives.detach().cpu(),
             "interoception": None if self.interoception is None else self.interoception.detach().cpu(),
+            "sources": ({k: v.detach().cpu() for k, v in self.sources.items()}
+                        if self.sources else None),                  # connectome
             "experience_seconds": self.experience_seconds,
             "steps": self.steps,
             "sleep_cycles": self.sleep_cycles,
@@ -94,6 +100,7 @@ class MindState:
             narrative=payload.get("narrative"),
             drives=payload.get("drives"),
             interoception=payload.get("interoception"),
+            sources=payload.get("sources"),                          # connectome
             experience_seconds=float(payload.get("experience_seconds", 0.0)),
             steps=int(payload.get("steps", 0)),
             sleep_cycles=int(payload.get("sleep_cycles", 0)),

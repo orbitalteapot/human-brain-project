@@ -39,6 +39,8 @@ from typing import Callable, Dict, List, Optional, Tuple
 import torch
 import torch.nn as nn
 
+from ..optim import attach_parameters, detach_parameters
+
 
 @dataclass(frozen=True)
 class Plan:
@@ -196,13 +198,7 @@ def grow(trainer) -> Growth:
             param.requires_grad_(False)
         target["prefrontal_cortex"].workspace.layers.append(replica)
     params = [p for p in block.parameters() if p.requires_grad]
-    groups = trainer.optimizer.param_groups
-    groups[0]["params"].extend(p for p in params if p.ndim > 1)
-    groups[1 if len(groups) > 1 else 0]["params"].extend(p for p in params if p.ndim <= 1)
-    if hasattr(trainer, "_trainable"):
-        trainer._trainable = list(trainer._trainable) + params
-    if hasattr(trainer, "_name_groups"):
-        trainer._group_names = trainer._name_groups(groups)
+    attach_parameters(trainer, params)
     trainer.cfg.transformer_layers = len(workspace.layers)
     return Growth(block, replica, params)
 
@@ -217,15 +213,7 @@ def ungrow(trainer, growth: Growth) -> None:
         layers = target["prefrontal_cortex"].workspace.layers
         if layers[-1] is growth.replica:
             del layers[-1]
-    gone = {id(p) for p in growth.params}
-    for group in trainer.optimizer.param_groups:
-        group["params"] = [p for p in group["params"] if id(p) not in gone]
-    for param in growth.params:
-        trainer.optimizer.state.pop(param, None)
-    if hasattr(trainer, "_trainable"):
-        trainer._trainable = [p for p in trainer._trainable if id(p) not in gone]
-    if hasattr(trainer, "_name_groups"):
-        trainer._group_names = trainer._name_groups(trainer.optimizer.param_groups)
+    detach_parameters(trainer, growth.params)
     trainer.cfg.transformer_layers = len(workspace.layers)
 
 

@@ -584,7 +584,7 @@ class Mind:
     def decide(self) -> Dict[str, object]:
         """The self's policy, over what it can do, at the temperature its affect sets."""
         outputs = self.session.last_outputs
-        memory = outputs["memory"]
+        memory = outputs.get("choice_input", outputs["memory"])          # connectome
         observation = self.session.self_observation
         temperature = (
             float(observation["temperature"].detach().float().mean().clamp(0.25, 4.0))
@@ -977,7 +977,7 @@ class Mind:
         outputs = self.session.last_outputs
         settings = getattr(self.session, "settings", None) or {}
         ids = self.brain.speak(
-            outputs["memory_latent"],
+            outputs.get("production_state", outputs["memory_latent"]),     # connectome
             max_len=int(settings.get("reply_max_bytes", 120)),
             greedy=not bool(settings.get("sample_replies", True)),
             context=outputs["workspace_tokens"],

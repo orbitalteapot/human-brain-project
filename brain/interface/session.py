@@ -189,8 +189,10 @@ class InteractionSession:
             ),
             decode_visual=False,
             mask_audio=False,
+            previous=self.state.sources,                         # connectome
         )
         self.state.memory = outputs["memory"]
+        self.state.sources = outputs.get("sources")              # connectome
         self.state.steps += 1
         self.last_outputs = outputs
         self._report_senses(outputs)
@@ -205,7 +207,8 @@ class InteractionSession:
             surprise = float(self.model.cerebellum.surprise(previous, outputs["workspace"]).mean())
         else:
             surprise = 0.0
-        self._predicted_next = self.model.cerebellum.predict_next_passive(outputs["memory"]).detach()
+        self._predicted_next = self.model.cerebellum.predict_next_passive(
+            outputs.get("cerebellum_input", outputs["memory"])).detach()   # connectome
 
         # The self-loop, live. What the dashboard reports as affect used to be a fixed
         # random function of memory — the amygdala's head took zero gradient from any
@@ -218,7 +221,8 @@ class InteractionSession:
         self.last_understanding = None
         if text.strip():
             own_logits = self.model.language_logits(
-                outputs["memory_latent"], tokens, context=outputs["workspace_tokens"]
+                outputs.get("production_state", outputs["memory_latent"]),  # connectome
+                tokens, context=outputs["workspace_tokens"]
             )
             # How much of what it just heard it would have said itself — the same
             # score training records as grounded production, so competence measured
@@ -298,7 +302,7 @@ class InteractionSession:
 
         outputs = self.perceive(heard)
         reply_ids = self.model.speak(
-            outputs["memory_latent"],
+            outputs.get("production_state", outputs["memory_latent"]),     # connectome
             max_len=int(self.settings["reply_max_bytes"]),
             greedy=not self.settings["sample_replies"],
             # Attends the live workspace — the objects on camera and the words just
