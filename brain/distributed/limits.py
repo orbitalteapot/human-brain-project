@@ -17,6 +17,8 @@ taking work and says why in its heartbeat. A task already running is finished.
 ``max_disk``    bytes a single task may use in its work folder (input + output).
 ``shared_folder`` the one folder tasks may read by path. Nothing outside it, ever.
 ``models``      names of models this worker's owner allows it to host (none by default).
+                Nothing is hosted unless named here, exactly as the task names it;
+                a model may use the GPU only if ``gpu`` is also allowed.
 ``max_tasks``   tasks run at once.
 """
 
@@ -158,6 +160,11 @@ class Limits:
                 return "the owner has not allowed GPU work"
             if not capabilities.get("gpus"):
                 return "no GPU"
+        if needs.get("hosting"):
+            if not self.models:
+                return "the owner has not allowed hosting any model"
+            if not capabilities.get("hosting"):
+                return "cannot host models here (needs torch and the brain package)"
         model = needs.get("model")
         if model and model not in self.models:
             return f"the owner has not allowed hosting {model!r}"

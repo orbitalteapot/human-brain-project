@@ -23,6 +23,17 @@ Kinds:
 ``vocab_count``  token counts over shipped text with a shipped ``tokenizer.json``.
                  Deterministic: the same input gives byte-identical output anywhere,
                  so the coordinator can cross-check two devices.
+``teacher_targets``  a hosted language model's top-k next-token distribution over
+                 shipped student ids (the brain's teacher, run on another machine).
+``generate``     text from a hosted language model, for a prompt shipped as ids
+                 (a voice or consultant for ``Instruments``).
+
+The last two run only where the owner listed the model by name (``--models``) and the
+device can host one (torch and the brain package are installed); a GPU is used only if
+the owner also allowed GPU work. The model is loaded once and kept (``models.py``).
+What a kind needs is declared statically (``needs``) and, for these two, also derived
+from the parameters (``needs_for``: which model, whether a GPU was demanded), and the
+worker derives it itself rather than trusting the coordinator's copy.
 """
 
 from __future__ import annotations
@@ -54,6 +65,10 @@ CANCEL: contextvars.ContextVar[Optional[threading.Event]] = contextvars.ContextV
 #: Cores on this device, set by the worker so handlers can size thread pools.
 CORES: contextvars.ContextVar[int] = contextvars.ContextVar(
     "brain_distributed_cores", default=os.cpu_count() or 1)
+#: The worker's model cache (``models.ModelHost``), set for the thread running a task so
+#: a model is loaded once per worker and kept between tasks.
+MODELS: contextvars.ContextVar[Optional[Any]] = contextvars.ContextVar(
+    "brain_distributed_models", default=None)
 
 
 class TaskError(Exception):
@@ -81,6 +96,20 @@ class TaskKind:
     handler: Handler
     deterministic: bool = False
     needs: Dict[str, Any] = field(default_factory=dict)
+    #: Needs that depend on the parameters (which model; a GPU if one was demanded).
+    #: Evaluated by the coordinator to schedule and, independently, by the worker to
+    #: decline — the worker never relies on the coordinator's copy.
+    needs_for: Optional[Callable[[dict], Dict[str, Any]]] = None
+
+    def needs_of(self, params: Any) -> Dict[str, Any]:
+        """Static needs plus those derived from ``params``."""
+        derived = {}
+        if self.needs_for is not None and isinstance(params, dict):
+            try:
+                derived = dict(self.needs_for(params) or {})
+            except Exception:
+                derived = {}
+        return {**self.needs, **derived}
 
 
 KINDS: Dict[str, TaskKind] = {}
@@ -96,6 +125,7 @@ FORBIDDEN_WORDS = frozenset({
 
 def register(kind: str, *, deterministic: bool = False,
              needs: Optional[Dict[str, Any]] = None,
+             needs_for: Optional[Callable[[dict], Dict[str, Any]]] = None,
              registry: Optional[Dict[str, TaskKind]] = None):
     """Decorator: add ``handler`` as the implementation of ``kind``."""
     table = KINDS if registry is None else registry
@@ -107,7 +137,7 @@ def register(kind: str, *, deterministic: bool = False,
         raise ValueError(f"task kind {kind!r} is already registered")
 
     def wrap(handler: Handler) -> Handler:
-        table[kind] = TaskKind(kind, handler, deterministic, dict(needs or {}))
+        table[kind] = TaskKind(kind, handler, deterministic, dict(needs or {}), needs_for)
         return handler
 
     return wrap
@@ -153,6 +183,26 @@ class Params:
             return default
         if not isinstance(value, int) or isinstance(value, bool) or not low <= value <= high:
             raise Invalid(f"{name} must be an integer from {low} to {high}, not {value!r}")
+        return value
+
+    def number(self, name: str, low: float, high: float,
+               default: Optional[float] = None) -> float:
+        value = self._take(name)
+        if value is None:
+            if default is None:
+                raise Invalid(f"{name} is required")
+            return default
+        if (not isinstance(value, (int, float)) or isinstance(value, bool)
+                or value != value or not low <= value <= high):
+            raise Invalid(f"{name} must be a number from {low} to {high}, not {value!r}")
+        return float(value)
+
+    def flag(self, name: str, default: bool = False) -> bool:
+        value = self._take(name)
+        if value is None:
+            return default
+        if not isinstance(value, bool):
+            raise Invalid(f"{name} must be true or false, not {value!r}")
         return value
 
     def choice(self, name: str, options: Sequence, default=None):
@@ -452,3 +502,112 @@ def vocab_count(params: dict, body: bytes, workdir: Path, limits: Limits
             "vocab_size": tokenizer.get_vocab_size(), "chars": len(text),
             "tokenizer_sha256": digest}
     return meta, out
+
+
+# ------------------------------------------------------------ hosted models
+# The two kinds below compute with a language model the worker's owner chose to host.
+# Parameter checking is here, with every other kind's; loading, the wire format and
+# the arithmetic are in ``models.py``, which imports torch and the brain's model code
+# only when a model is first loaded.
+_MODEL_NAME = r"[A-Za-z0-9][A-Za-z0-9._/:@+=-]{0,511}"
+_DIGEST = r"[0-9a-f]{64}"
+
+
+def _model_needs(params: dict) -> Dict[str, Any]:
+    needs: Dict[str, Any] = {}
+    model = params.get("model")
+    if isinstance(model, str) and model:
+        needs["model"] = model
+    if params.get("device") == "gpu":
+        needs["gpu"] = True
+    return needs
+
+
+def _model_params(p: Params, limits: Limits) -> Tuple[str, str, str, str]:
+    """Which model, how stored, where, and the vocabulary the caller expects — checked,
+    including that this worker's owner allowed the model, before anything is loaded."""
+    from . import models
+
+    model = p.text("model", 512, pattern=_MODEL_NAME)
+    if model is None:
+        raise Invalid("model is required")
+    quantize = p.choice("quantize", models.QUANTIZE, "none")
+    placement = p.choice("device", models.PLACEMENTS, "auto")
+    fingerprint = p.text("tokenizer", 64, pattern=_DIGEST)
+    if fingerprint is None:
+        raise Invalid("tokenizer (the vocabulary fingerprint the caller expects) is required")
+    if model not in limits.models:
+        # Not permanent: another device's owner may have allowed it.
+        raise TaskError(f"the owner has not allowed hosting {model!r}")
+    return model, quantize, placement, fingerprint
+
+
+def _load(model: str, quantize: str, placement: str, limits: Limits):
+    """The model loaded on this worker — once; later tasks reuse it."""
+    from . import models
+
+    host = MODELS.get()
+    if host is None:
+        raise TaskError("this worker has no model host")
+    return host.get(model, quantize, models.placement(placement, limits))
+
+
+@register("teacher_targets", needs={"hosting": True}, needs_for=_model_needs)
+def teacher_targets(params: dict, body: bytes, workdir: Path, limits: Limits
+                    ) -> Tuple[dict, bytes]:
+    """Student ids ``[rows, length]`` in, the teacher's top-``k`` out.
+
+    Body: an optional sub-vocabulary JSON (``subvocab_bytes`` long, checked against
+    ``subvocab_sha256``) followed by the ids as little-endian int32. Result: indices as
+    int32 then probabilities as float16, both ``[rows, length, k]``.
+    """
+    from . import models
+
+    p = Params(params)
+    k = p.integer("k", 1, 4096, 64)
+    temperature = p.number("temperature", 0.05, 100.0, 2.0)
+    rows = p.integer("rows", 1, 4096)
+    length = p.integer("length", 1, models.MAX_TOKENS)
+    sub_bytes = p.integer("subvocab_bytes", 0, max(0, len(body)), 0)
+    sub_digest = p.text("subvocab_sha256", 64, pattern=_DIGEST)
+    model, quantize, placement, fingerprint = _model_params(p, limits)
+    p.done()
+    if rows * length > models.MAX_TOKENS:
+        raise Invalid(f"{rows} x {length} tokens exceeds {models.MAX_TOKENS:,} per task")
+    if len(body) != sub_bytes + 4 * rows * length:
+        raise Invalid(f"body is {len(body):,} bytes; expected {sub_bytes:,} + "
+                      f"4 x {rows} x {length}")
+    if bool(sub_bytes) != bool(sub_digest):
+        raise Invalid("subvocab_bytes and subvocab_sha256 come together")
+    raw = body[:sub_bytes]
+    if raw and hashlib.sha256(raw).hexdigest() != sub_digest:
+        raise Invalid("the sub-vocabulary does not match its sha256")
+    hosted = _load(model, quantize, placement, limits)
+    return models.serve_targets(hosted, body[sub_bytes:], rows, length, k, temperature,
+                                fingerprint, raw, sub_digest)
+
+
+@register("generate", needs={"hosting": True}, needs_for=_model_needs)
+def generate(params: dict, body: bytes, workdir: Path, limits: Limits
+             ) -> Tuple[dict, bytes]:
+    """A prompt as ids ``[rows, length]`` (little-endian int32) in, UTF-8 JSON
+    ``{"texts": [...]}`` out."""
+    from . import models
+
+    p = Params(params)
+    rows = p.integer("rows", 1, 16)
+    length = p.integer("length", 1, 1 << 16)
+    max_new_tokens = p.integer("max_new_tokens", 1, 4096, 128)
+    greedy = p.flag("greedy", False)
+    temperature = p.number("temperature", 0.0, 10.0, 0.7)
+    top_p = p.number("top_p", 0.0, 1.0, 0.9)
+    model, quantize, placement, fingerprint = _model_params(p, limits)
+    p.done()
+    if len(body) != 4 * rows * length:
+        raise Invalid(f"body is {len(body):,} bytes; expected 4 x {rows} x {length}")
+    if not greedy and (temperature <= 0.0 or top_p <= 0.0):
+        raise Invalid("sampling needs a positive temperature and top_p")
+    hosted = _load(model, quantize, placement, limits)
+    return models.serve_generate(hosted, body, rows, length, fingerprint,
+                                 max_new_tokens=max_new_tokens, greedy=greedy,
+                                 temperature=temperature, top_p=top_p)

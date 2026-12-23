@@ -45,6 +45,15 @@ is and what it measurably occupies. A 7B teacher in bf16 is about 14 GB: room to
 beside the brain on 128 GB, and more than a 16 GB card has. ``max_resident_gb`` is the
 line between those two cases — past it the teacher is refused with a reason rather than
 loaded into memory the brain needs.
+
+**Or on another machine.** ``name = "remote:<device|auto>:<model>"`` runs the teacher on
+one of the owner's enrolled devices (``brain/distributed``, ``docs/distributed.md``)
+instead of beside the brain: a 9B teacher on a 32 GB card gives the training machine
+~20 GB back. The brain's side keeps only the model's tokenizer — the vocabulary is
+still checked by identity here, and the worker refuses any request whose vocabulary
+fingerprint is not the one it loaded. ``request_targets`` asks for a batch's targets
+ahead of time (the trainer does so for the next batch while it trains this one), and a
+device that vanishes costs those steps their distillation, said once, never the run.
 """
 
 from __future__ import annotations
@@ -61,6 +70,87 @@ import torch.nn.functional as F
 from .data.subvocab import (
     dropped_mass, gather_teacher_logits, student_width, subvocabulary_for, teacher_logits,
 )
+
+#: ``remote:<device name | auto>:<model>`` — the teacher (or an instrument) on another of
+#: the owner's machines. The device is a name from ``python -m brain.distributed pair``
+#: (letters, digits, ``.``, ``_``, ``-``: never a colon), so the model is everything after
+#: the second colon.
+REMOTE_PREFIX = "remote:"
+
+
+def split_remote(name: str) -> Optional[tuple]:
+    """``"remote:pc-32gb:Qwen/Qwen3.5-9B"`` -> ``("pc-32gb", "Qwen/Qwen3.5-9B")``; None
+    for a name that is not remote. A remote name without a model is an error."""
+    if not isinstance(name, str) or not name.startswith(REMOTE_PREFIX):
+        return None
+    device, sep, model = name[len(REMOTE_PREFIX):].partition(":")
+    if not device or not sep or not model:
+        raise ValueError(f"{name!r}: expected remote:<device|auto>:<model>")
+    return device, model
+
+
+def parse_scratch(name: str) -> tuple:
+    """``scratch:<preset>:<seed>[:[bpe:]<tokenizer.json>]`` -> (preset, seed, path).
+
+    A teacher that needs no download: a small randomly initialised core whose weights
+    are fixed by the seed, so two machines build the same one. For tests and dry runs.
+    """
+    parts = name.split(":", 3)
+    if len(parts) < 3 or parts[0] != "scratch":
+        raise ValueError(f"{name!r}: expected scratch:<preset>:<seed>[:<tokenizer.json>]")
+    preset, seed = parts[1], parts[2]
+    try:
+        seed_value = int(seed)
+    except ValueError:
+        raise ValueError(f"{name!r}: the seed {seed!r} is not an integer") from None
+    path = parts[3] if len(parts) > 3 else ""
+    if path.startswith("bpe:"):
+        path = path[4:]
+    return preset, seed_value, path
+
+
+def model_tokenizer(name: str):
+    """The tokenizer of the model ``name`` names, loaded here without its weights —
+    what a remote teacher or instrument reads and writes ids in."""
+    from .core.tokenizer import BPETokenizer, ByteTokenizer, HFTokenizer
+
+    if name.startswith("scratch:"):
+        _, _, path = parse_scratch(name)
+        if not path:
+            return ByteTokenizer()
+        from pathlib import Path
+
+        if not Path(path).exists():
+            raise FileNotFoundError(f"tokenizer {path} does not exist")
+        return BPETokenizer.load(path)
+    return HFTokenizer.load(name)
+
+
+def build_named_core(name: str, *, quantize: str = "none", device: str = "auto",
+                     max_resident_gb: float = 0.0):
+    """The frozen core a teacher ``name`` names: open weights by model id, or
+    ``scratch:<preset>:<seed>[:<tokenizer.json>]``. The one path a local teacher and a
+    worker hosting it both load through, so the two compute the same thing."""
+    from .core.backend import CoreSpec, build_core
+
+    if name.startswith("scratch:"):
+        preset, seed, path = parse_scratch(name)
+        if path:
+            from pathlib import Path
+
+            if not Path(path).exists():
+                raise FileNotFoundError(f"tokenizer {path} does not exist")
+        with torch.random.fork_rng(devices=[]):
+            torch.manual_seed(seed)
+            core = build_core(CoreSpec(kind="scratch", preset=preset, tokenizer_path=path,
+                                       device=device))
+    else:
+        core = build_core(CoreSpec(kind="open", name=name, quantize=quantize, device=device,
+                                   max_resident_gb=max_resident_gb))
+    for parameter in core.parameters():
+        parameter.requires_grad_(False)
+    core.eval()
+    return core
 
 
 @dataclass
@@ -119,16 +209,13 @@ class LanguageTeacher:
         teacher = cls(spec)
         if not spec.enabled:
             return teacher
-        from .core.backend import CoreSpec, CoreTooLarge, build_core
+        if spec.name.startswith(REMOTE_PREFIX):
+            return cls._load_remote(teacher, spec)
+        from .core.backend import CoreTooLarge
 
         try:
-            core = build_core(
-                CoreSpec(kind="open", name=spec.name, quantize=spec.quantize,
-                         device=spec.device, max_resident_gb=spec.max_resident_gb)
-            )
-            for parameter in core.parameters():
-                parameter.requires_grad_(False)
-            core.eval()
+            core = build_named_core(spec.name, quantize=spec.quantize, device=spec.device,
+                                    max_resident_gb=spec.max_resident_gb)
             teacher.core = core
             teacher.tokenizer = core.tokenizer
         except CoreTooLarge as error:
@@ -148,9 +235,35 @@ class LanguageTeacher:
             print(f"Teacher {spec.name}: {teacher.describe()}")
         return teacher
 
+    @staticmethod
+    def _load_remote(teacher: "LanguageTeacher", spec: TeacherSpec) -> "LanguageTeacher":
+        """A teacher on one of the owner's other machines. Only its tokenizer is loaded
+        here; nothing is asked of the device until the first text step, so a device
+        that is not yet connected delays distillation, not the start of the run."""
+        try:
+            from .remote import RemoteTeacherCore
+
+            core = RemoteTeacherCore.from_spec(spec)
+        except Exception as error:
+            print(
+                f"Teacher {spec.name!r} is not available ({type(error).__name__}: {error}).\n"
+                f"  Training continues on the corpus alone."
+            )
+            return teacher
+        teacher.core = core
+        teacher.tokenizer = core.tokenizer
+        print(f"Teacher {spec.name}: {teacher.describe()}")
+        return teacher
+
     @property
     def ready(self) -> bool:
         return self.core is not None
+
+    @property
+    def remote(self) -> bool:
+        """Whether the teacher runs on another machine (its targets can be requested
+        ahead of time, and may not come)."""
+        return bool(getattr(self.core, "remote", False))
 
     @property
     def quantization(self) -> Optional[str]:
@@ -163,6 +276,8 @@ class LanguageTeacher:
         """Memory the teacher occupies, measured from its tensors, in GB."""
         if not self.ready:
             return None
+        if self.remote:
+            return 0.0             # its memory is on the other machine
         from .core.backend import GB, resident_bytes
 
         return resident_bytes(self.core) / GB
@@ -193,6 +308,10 @@ class LanguageTeacher:
         """
         if not self.ready:
             return None
+        if self.remote:
+            raise RuntimeError(
+                "a remote teacher sends its top-k (targets), never full logits: a text "
+                "step's logits over its vocabulary would be gigabytes on the wire")
         # Under a sub-vocabulary the brain's ids are mapped to the teacher's on the way
         # in and the logits gathered to the kept ids on the way out
         # (brain/data/subvocab.py); otherwise this is exactly align_vocabulary.
@@ -219,32 +338,62 @@ class LanguageTeacher:
         if not self.ready:
             return None
         temperature = self.spec.temperature if temperature is None else temperature
-        subvocab = subvocabulary_for(self.tokenizer)
-        indices, probabilities, dropped = [], [], []
-        for row in tokens:
-            if subvocab is None:
-                logits = self.logits(row.unsqueeze(0))
-            else:
-                # The full row is needed once, to measure how much of the teacher's
-                # belief fell on tokens the brain does not have: a few percent says the
-                # cut is sound, tens of percent says --min-count was set too high.
-                full = self.core.forward(
-                    input_ids=subvocab.to_teacher(row.unsqueeze(0)).to(self.core.device)
-                )
-                dropped.append(float(dropped_mass(full, subvocab, temperature).mean()))
-                logits = gather_teacher_logits(full, subvocab)
-                del full
-            top = logits.topk(min(k, logits.shape[-1]), dim=-1)
-            del logits
-            indices.append(top.indices)
-            probabilities.append((top.values.float() / temperature).softmax(dim=-1))
-        out = {
-            "indices": torch.cat(indices).to(tokens.device),
-            "probabilities": torch.cat(probabilities).to(tokens.device),
-            "temperature": temperature,
-        }
-        if dropped:
-            out["dropped_mass"] = sum(dropped) / len(dropped)
+        if self.remote:
+            return self.collect(self.request_targets(tokens, k, temperature),
+                                device=tokens.device)
+        out = top_k_targets(self.core, self.tokenizer, tokens, k, temperature,
+                            subvocabulary_for(self.tokenizer))
+        out["indices"] = out["indices"].to(tokens.device)
+        out["probabilities"] = out["probabilities"].to(tokens.device)
+        return out
+
+    def request_targets(self, tokens: torch.Tensor, k: int = 64,
+                        temperature: Optional[float] = None):
+        """``targets`` as a ``concurrent.futures.Future``, asked for now.
+
+        A remote teacher starts computing at once on its device and the future resolves
+        when the answer arrives (to None if no device can give one); pass it to
+        ``collect``. A local teacher computes here and returns a finished future, so a
+        caller need not know which it has.
+        """
+        import concurrent.futures
+
+        temperature = self.spec.temperature if temperature is None else temperature
+        if self.ready and self.remote:
+            return self.core.request(tokens, k, temperature,
+                                     subvocabulary_for(self.tokenizer))
+        future: concurrent.futures.Future = concurrent.futures.Future()
+        try:
+            future.set_result(self.targets(tokens, k, temperature))
+        except Exception as error:
+            future.set_exception(error)
+        return future
+
+    def discard(self, future) -> None:
+        """Withdraw a ``request_targets`` future that will not be collected."""
+        if future is None:
+            return
+        if self.ready and self.remote:
+            self.core.cancel(future)
+        else:
+            future.cancel()
+
+    def collect(self, future, device: Optional[torch.device] = None
+                ) -> Optional[Dict[str, torch.Tensor]]:
+        """The targets a ``request_targets`` future holds, waiting if they are not here
+        yet; None if they cannot be had (a remote device gone, or too slow). Never
+        raises for a remote failure: a missing teacher costs a step its distillation,
+        not the run."""
+        if future is None:
+            return None
+        if self.ready and self.remote:
+            out = self.core.wait(future)
+        else:
+            out = future.result()
+        if out is not None and device is not None:
+            out = dict(out)
+            out["indices"] = out["indices"].to(device, non_blocking=True)
+            out["probabilities"] = out["probabilities"].to(device, non_blocking=True)
         return out
 
     def agrees_with(self, student: Union[int, object]) -> bool:
@@ -263,6 +412,9 @@ class LanguageTeacher:
         """
         teacher_vocab = self.vocab_size()
         if teacher_vocab is None:
+            return False
+        if self.remote and getattr(self.core, "mismatch", None):
+            # The device hosting it loaded a model whose vocabulary is not this one.
             return False
         if isinstance(student, int):
             return teacher_vocab == student
@@ -326,6 +478,46 @@ class LanguageTeacher:
             greedy=False, temperature=0.4, top_p=0.9,
         )
         return replies[0].strip().split("\n")[0] if replies else ""
+
+
+@torch.no_grad()
+def top_k_targets(core, tokenizer, tokens: torch.Tensor, k: int, temperature: float,
+                  subvocab=None) -> Dict[str, torch.Tensor]:
+    """The teacher's top-``k`` softened distribution over ``tokens`` ``[B, L]``.
+
+    ``LanguageTeacher.targets`` and a worker hosting the teacher both compute this, so
+    the two agree by construction. ``subvocab`` is passed rather than looked up, because
+    a worker serves whichever cut the request carries (and may share a process with a
+    brain that registered another). Results stay on the core's device.
+    """
+    indices, probabilities, dropped = [], [], []
+    width = tokenizer.vocab_size
+    for row in tokens:
+        if subvocab is None:
+            logits = align_vocabulary(
+                core.forward(input_ids=row.unsqueeze(0).to(core.device)), width)
+        else:
+            # The full row is needed once, to measure how much of the teacher's belief
+            # fell on tokens the brain does not have: a few percent says the cut is
+            # sound, tens of percent says --min-count was set too high.
+            full = core.forward(
+                input_ids=subvocab.to_teacher(row.unsqueeze(0)).to(core.device)
+            )
+            dropped.append(float(dropped_mass(full, subvocab, temperature).mean()))
+            logits = gather_teacher_logits(full, subvocab)
+            del full
+        top = logits.topk(min(k, logits.shape[-1]), dim=-1)
+        del logits
+        indices.append(top.indices)
+        probabilities.append((top.values.float() / temperature).softmax(dim=-1))
+    out = {
+        "indices": torch.cat(indices),
+        "probabilities": torch.cat(probabilities),
+        "temperature": temperature,
+    }
+    if dropped:
+        out["dropped_mass"] = sum(dropped) / len(dropped)
+    return out
 
 
 def vocabulary_fingerprint(tokenizer) -> Optional[str]:

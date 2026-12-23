@@ -31,6 +31,12 @@ and the two digests compared; a disagreement is recorded against both devices, s
 device is connected the result is returned unverified (``verified = None``) rather than
 held hostage.
 
+**Placement.** ``needs={"device": NAME}`` restricts a task to one enrolled device (by
+name or id) — how ``remote:<device>:<model>`` pins a teacher to the card it was put
+on. ``capable(kind, params, needs)`` names the connected devices that could take a task
+right now, so a caller that must not wait (a training step) can tell "slow" from
+"nobody is there".
+
 **Status.** ``status()`` is a row per enrolled device: connection, capabilities,
 limits, current tasks, throughput, link speed, failures, disagreements, revocation. The
 coordinator also writes it to ``status.json`` beside the registry so ``python -m
@@ -277,7 +283,7 @@ class Coordinator:
         body = bytes(body or b"")
         if len(body) > self.max_body:
             raise ValueError(f"body of {len(body):,} bytes exceeds {self.max_body:,}")
-        job_needs = {**spec.needs, **(needs or {})}
+        job_needs = {**spec.needs_of(params), **(needs or {})}
         if params.get("path") is not None:
             job_needs["shared_folder"] = True
         if verify is None:
@@ -649,9 +655,34 @@ class Coordinator:
                 if now - started > limit:
                     job.speculated = True
 
+    @staticmethod
+    def _placed(session: _Session, needs: dict) -> bool:
+        """Whether ``needs`` pins the task to a device other than this one."""
+        wanted = needs.get("device")
+        return not wanted or wanted in (session.device.name, session.device.id)
+
+    def capable(self, kind: str, params: Optional[dict] = None,
+                needs: Optional[dict] = None) -> List[str]:
+        """Names of connected, available devices that could run this task now (busy or
+        not): the kind is in their hello, their owner's limits admit its needs, and it
+        is not pinned elsewhere."""
+        try:
+            spec = task_registry.get(kind)
+        except task_registry.Invalid:
+            return []
+        wanted = {**spec.needs_of(dict(params or {})), **(needs or {})}
+        with self._lock:
+            return sorted(
+                s.device.name for s in self.sessions.values()
+                if not s.closing and s.available and kind in s.kinds
+                and self._placed(s, wanted)
+                and s.limits.admits(wanted, s.capabilities) is None)
+
     def _eligible(self, session: _Session, job: _Job, now: float, strict: bool) -> bool:
         device_id = session.device.id
         if session.closing or not session.available:
+            return False
+        if not self._placed(session, job.needs):
             return False
         if len(session.running) >= session.limits.max_tasks:
             return False
@@ -672,6 +703,7 @@ class Coordinator:
         """Whether any connected device other than the first could run the check."""
         for session in self.sessions.values():
             if (session.device.id != job.first_device and job.kind in session.kinds
+                    and self._placed(session, job.needs)
                     and session.limits.admits(job.needs, session.capabilities) is None):
                 return True
         return False

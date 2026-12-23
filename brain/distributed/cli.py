@@ -8,6 +8,7 @@
 
     # on the device, as its owner:
     python -m brain.distributed worker --join CODE --cpu 0.5 --hours 22:00-07:00
+    python -m brain.distributed worker --join CODE --gpu --models Qwen/Qwen3.5-9B
     python -m brain.distributed worker --join - < code.txt   # keeps it out of `ps`
 
 On a phone (Termux) without torch, copy the ``brain/distributed`` folder and run it as
@@ -235,7 +236,9 @@ def build_parser() -> argparse.ArgumentParser:
     worker.add_argument("--shared", default=None,
                         help="the one folder tasks may read files from by path")
     worker.add_argument("--models", default=None,
-                        help="comma-separated models this device may host")
+                        help="comma-separated models this device may host, named exactly "
+                             "as the trainer names them (e.g. Qwen/Qwen3.5-9B); needs "
+                             "torch and the brain package; uses the GPU only with --gpu")
     worker.add_argument("--tasks", type=int, default=1, help="tasks at once (default 1)")
     worker.set_defaults(run=cmd_worker)
     return parser

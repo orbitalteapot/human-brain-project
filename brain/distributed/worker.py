@@ -55,6 +55,7 @@ class Worker:
         max_body: int = DEFAULT_MAX_BODY,
         backoff: Tuple[float, float] = (1.0, 30.0),
         log: Optional[Callable[[str], None]] = None,
+        models: Optional[object] = None,
     ):
         require_psk()
         self.join = JoinCode.decode(join) if isinstance(join, str) else join
@@ -75,6 +76,13 @@ class Worker:
         self.max_body = max_body
         self.backoff = backoff
         self.log = log or (lambda message: None)
+        # Models this worker hosts, loaded on first use and kept for the life of the
+        # process — across reconnects, since a reload costs minutes.
+        if models is None:
+            from .models import ModelHost
+
+            models = ModelHost()
+        self.models = models
 
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
@@ -266,8 +274,11 @@ class Worker:
             if refusal is None:
                 kind = self.kinds.get(header.get("kind"))
                 if kind is not None:
+                    # Its own reading of what the task needs (which model, a GPU) over
+                    # whatever the coordinator says it needs: never fewer checks.
                     refusal = self.limits.admits(
-                        {**kind.needs, **(header.get("needs") or {})}, self.capabilities)
+                        {**(header.get("needs") or {}), **kind.needs_of(header.get("params"))},
+                        self.capabilities)
             if refusal is not None:
                 self.declined += 1
                 connection.send("result", task_id, ok=False, declined=True, error=refusal)
@@ -285,6 +296,7 @@ class Worker:
                   cancel: threading.Event) -> None:
         task_registry.CANCEL.set(cancel)
         task_registry.CORES.set(int(self.capabilities.get("cpu_cores") or 1))
+        task_registry.MODELS.set(self.models)
         workdir = Path(tempfile.mkdtemp(prefix="task-", dir=self.workdir / "tasks"))
         started = time.monotonic()
         reply: dict

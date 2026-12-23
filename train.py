@@ -114,7 +114,10 @@ def main() -> None:
     started, last = time.time(), time.time()
     stopping = False
     try:
-        for source, batch in sampler:
+        # One batch ahead when the teacher is remote: the next text batch's targets are
+        # computed on the teacher's machine while this one trains (see
+        # LifespanTrainer.lookahead). With a local teacher this is the sampler itself.
+        for source, batch in trainer.lookahead(sampler):
             # Controls arrive from the dashboard and are honoured between steps, so a
             # click never interrupts a backward pass or a checkpoint write.
             if publisher is not None:

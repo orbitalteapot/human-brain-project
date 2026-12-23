@@ -39,9 +39,19 @@ from .tools import ToolBox
 
 # --------------------------------------------------------------- instruments
 def load_instrument(spec: str, device: str):
-    """``open:<name>`` or ``scratch:<preset>``. A failure is reported, not fatal."""
+    """``open:<name>``, ``scratch:<preset>``, or ``remote:<device|auto>:<model>``. A
+    failure is reported, not fatal.
+
+    ``remote:`` is a model hosted on another of the owner's machines. It is reached
+    through ``brain.remote``, imported only for such a spec: what comes back can generate
+    text with that one model, and nothing else — no other work, no choice of machine.
+    """
     kind, _, rest = spec.partition(":")
     try:
+        if kind == "remote":
+            from ..remote import remote_instrument
+
+            return remote_instrument(spec)
         if kind == "open":
             return build_core(CoreSpec(kind="open", name=rest, quantize="4bit", device=device))
         return build_core(CoreSpec(kind="scratch", preset=rest or "tiny", device=device))
@@ -71,7 +81,8 @@ def build_mind(
 ) -> Mind:
     """The self on top of a live session, holding whatever instruments were named.
 
-    ``voice`` and ``consult`` are specs (``open:<model>``, ``scratch:<preset>``);
+    ``voice`` and ``consult`` are specs (``open:<model>``, ``scratch:<preset>``,
+    ``remote:<device|auto>:<model>``);
     ``loader`` turns one into a model and exists so the assembly can be tested without
     downloading one. ``device`` defaults to the session's.
     """

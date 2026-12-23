@@ -61,19 +61,59 @@ def test_nothing_under_agency_imports_the_distributed_layer():
         assert "distributed" not in path.read_text(encoding="utf-8"), path
 
 
+def _module_level_imports(path: Path, package: str):
+    """The imports that run when the module is imported: everything outside a function
+    body (a class body runs at import, a method body does not)."""
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    stack = list(tree.body)
+    while stack:
+        node = stack.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            continue
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            yield from _imports_of(ast.Module(body=[node], type_ignores=[]), package)
+            continue
+        stack.extend(ast.iter_child_nodes(node))
+
+
+def _imports_of(tree, package: str):
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                yield alias.name
+        elif isinstance(node, ast.ImportFrom):
+            if node.level:
+                base = package.split(".")
+                base = base[: len(base) - node.level + 1]
+                yield ".".join(base + ([node.module] if node.module else []))
+            else:
+                yield node.module or ""
+
+
 def test_the_distributed_layer_imports_only_the_standard_library_and_itself():
-    allowed_lazy = {"tokenizers", "torch"}     # optional, imported inside functions
+    """At import time: the standard library and itself, nothing else — a phone with
+    neither torch nor the brain runs it. Inside functions, called only on a device that
+    has them: torch and tokenizers (optional), and the brain's model code, which a worker
+    hosting a teacher loads its model through (``models.py``)."""
+    allowed_lazy = {"tokenizers", "torch"}
+    allowed_brain = ("brain.teacher", "brain.data.subvocab")
     stdlib = set(sys.stdlib_module_names)
     for path in sorted(PACKAGE.glob("*.py")):
+        for module in _module_level_imports(path, "brain.distributed"):
+            top = module.split(".")[0]
+            assert module.startswith("brain.distributed") or top in stdlib, (
+                f"{path.name} imports {module} at module level")
         for module in _imports(path, "brain.distributed"):
             top = module.split(".")[0]
             if module.startswith("brain.distributed") or top in stdlib:
+                continue
+            if module.startswith(allowed_brain):
                 continue
             assert top in allowed_lazy, f"{path.name} imports {module}"
 
 
 def test_no_task_kind_runs_supplied_code_or_commands():
-    assert set(tasks.KINDS) == {"transcode", "vocab_count"}
+    assert set(tasks.KINDS) == {"transcode", "vocab_count", "teacher_targets", "generate"}
     for name, kind in tasks.KINDS.items():
         assert not set(name.split("_")) & tasks.FORBIDDEN_WORDS
         source = inspect.getsource(kind.handler)
@@ -110,3 +150,57 @@ def test_package_runs_standalone_without_torch_or_the_brain(tmp_path):
                           text=True, timeout=60, cwd=tmp_path)
     assert done.returncode == 0, done.stderr
     assert '"loaded": []' in done.stdout
+
+
+def test_the_agency_reaches_remote_models_only_through_one_owner_named_adapter():
+    """``load_instrument`` may hand the self a model on another machine — when the owner
+    typed ``--voice remote:...``. It does so through ``brain/remote.py``, which lives
+    outside ``brain/agency`` (so nothing there names the layer, which the test above
+    still checks word for word) and outside ``brain/distributed`` (it needs the brain's
+    tokenizers, which the layer must not import). Sound because: it is the only module
+    outside the layer that imports it; the agency imports it lazily, only for a
+    ``remote:`` spec; and what it returns offers ``generate_text`` with the owner's model
+    on the owner's device — not ``submit``, not a device, not enrollment."""
+    brain_root = ROOT / "brain"
+    importers = set()
+    for path in sorted(brain_root.rglob("*.py")):
+        if PACKAGE in path.parents:
+            continue
+        package = ".".join(path.relative_to(ROOT).with_suffix("").parts[:-1])
+        if any(m == "brain.distributed" or m.startswith("brain.distributed.")
+               for m in _imports(path, package)):
+            importers.add(path.relative_to(ROOT).as_posix())
+    assert importers == {"brain/remote.py"}, importers
+
+    # The agency names the adapter only inside load_instrument, never at import time.
+    for path in sorted((brain_root / "agency").rglob("*.py")):
+        package = "brain.agency"
+        assert "brain.remote" not in set(_module_level_imports(path, package)), path
+    build = ast.parse((brain_root / "agency" / "build.py").read_text(encoding="utf-8"))
+    loader = next(n for n in build.body
+                  if isinstance(n, ast.FunctionDef) and n.name == "load_instrument")
+    assert "brain.remote" in set(_imports_of(loader, "brain.agency"))
+
+    # Nothing of it is loaded by importing the agency.
+    probe = textwrap.dedent("""
+        import json, sys
+        import brain.agency.build, brain.agency.mind, brain.agency.tools
+        import brain.agency.sleep
+        print(json.dumps(sorted(m for m in sys.modules
+                                if m.startswith(("brain.distributed", "brain.remote")))))
+    """)
+    done = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True,
+                          timeout=120, cwd=ROOT)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip().splitlines()[-1] == "[]"
+
+    # What the self would hold: text generation. The coordinator it submits to is a
+    # private attribute the owner's code set — and code the being writes never runs in
+    # this process at all (brain/agency/tools.py runs it in a fresh interpreter).
+    from brain.remote import RemoteModel
+
+    public = {name for name in dir(RemoteModel) if not name.startswith("_")}
+    assert "generate_text" in public
+    assert not public & {"submit", "coordinator", "pair", "revoke", "use", "register"}
+    source = inspect.getsource(RemoteModel.__init__)
+    assert "self._coordinator =" in source and "self.coordinator =" not in source

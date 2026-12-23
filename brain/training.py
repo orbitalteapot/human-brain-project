@@ -21,7 +21,7 @@ import os
 import time
 from dataclasses import asdict
 from pathlib import Path
-from typing import Dict, Optional
+from typing import Dict, Iterable, Iterator, Optional, Tuple
 
 import torch
 import torch.nn.functional as F
@@ -985,11 +985,56 @@ class LifespanTrainer:
         )
 
     # ------------------------------------------------------- text (read/write)
-    def text_step(self, batch: Dict[str, object]) -> Dict[str, float]:
-        """Next-byte modelling over contiguous prose — reading for its own sake."""
-        tokens = batch["text"].to(self.device, non_blocking=True)
+    @staticmethod
+    def _text_tokens(batch: Dict[str, object]) -> torch.Tensor:
+        tokens = batch["text"]
         if tokens.dim() == 3:  # [B, S, L] -> one unbroken stretch per sample
             tokens = tokens.reshape(tokens.shape[0], -1)
+        return tokens
+
+    def _teaching(self) -> bool:
+        return (self.curriculum.gate("teacher") > 0.0 and self.teacher.ready
+                and self.teacher.agrees_with(self.tokenizer))
+
+    def lookahead(self, batches: Iterable[Tuple[str, Dict[str, object]]]
+                  ) -> Iterator[Tuple[str, Dict[str, object]]]:
+        """``batches``, drawn one ahead so a remote teacher works while the brain does.
+
+        When the teacher runs on another machine, the next text batch's targets are
+        requested the moment that batch is drawn — before the current batch trains — and
+        the request rides along in the batch (``teacher_targets``) for ``text_step`` to
+        collect. The teacher's forward pass for batch N+1 then overlaps the brain's step
+        on batch N, and a step costs about max(step, teacher) instead of their sum. With
+        a local teacher, or none, ``batches`` pass through untouched and nothing is
+        drawn early.
+        """
+        if not (self.teacher.ready and self.teacher.remote):
+            yield from batches
+            return
+        iterator = iter(batches)
+        try:
+            pending = self._request_ahead(next(iterator))
+        except StopIteration:
+            return
+        for item in iterator:
+            upcoming = self._request_ahead(item)
+            yield pending
+            pending = upcoming
+        yield pending
+
+    def _request_ahead(self, item):
+        source, batch = item
+        if source == "text" and isinstance(batch, dict) and "teacher_targets" not in batch \
+                and self._teaching():
+            batch["teacher_targets"] = self.teacher.request_targets(
+                self._text_tokens(batch), k=self.cfg.distillation_top_k,
+                temperature=self.cfg.distillation_temperature)
+        return item
+
+    def text_step(self, batch: Dict[str, object]) -> Dict[str, float]:
+        """Next-byte modelling over contiguous prose — reading for its own sake."""
+        tokens = self._text_tokens(batch).to(self.device, non_blocking=True)
+        requested = batch.pop("teacher_targets", None) if isinstance(batch, dict) else None
 
         broca = self.model.language_production
         gate = self.curriculum.gate("teacher")
@@ -1000,11 +1045,18 @@ class LifespanTrainer:
         # carries far more per example than the one correct token does, which is the
         # whole reason this is worth a forward pass. Computed before the brain's own
         # pass and outside autocast: it takes no gradient and owns its own precision.
-        targets = (
-            self.teacher.targets(tokens, k=self.cfg.distillation_top_k,
-                                 temperature=self.cfg.distillation_temperature)
-            if teaching else None
-        )
+        # Asked for ahead of time when the teacher is remote (``lookahead``): then this
+        # only collects it, waiting if it is not here yet. None if it cannot be had.
+        waited = time.monotonic()
+        if not teaching:
+            self.teacher.discard(requested)
+            targets = None
+        elif requested is not None:
+            targets = self.teacher.collect(requested, device=tokens.device)
+        else:
+            targets = self.teacher.targets(tokens, k=self.cfg.distillation_top_k,
+                                           temperature=self.cfg.distillation_temperature)
+        waited = time.monotonic() - waited
 
         with self._autocast():
             # Hidden states once; logits a chunk at a time. With a teacher's
@@ -1038,6 +1090,11 @@ class LifespanTrainer:
             # does not have. A few percent: the cut is sound. Tens: rebuild it with a
             # lower --min-count.
             report["teacher_dropped_mass"] = targets["dropped_mass"]
+        if teaching and self.teacher.remote:
+            # Seconds this step stood waiting for a remote teacher: near zero when its
+            # work overlapped the previous step, as it should.
+            report["teacher_wait"] = waited
+            report["teacher_missing"] = 0.0 if targets is not None else 1.0
         return report
 
     # ------------------------------------------------------------ speech (ear)

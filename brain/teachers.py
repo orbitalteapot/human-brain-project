@@ -32,7 +32,13 @@ class TeacherChoice:
 
     def tokenizer(self, vocabulary: Optional[str] = None) -> str:
         """The brain's tokenizer spec: the trimmed vocabulary if one was built."""
-        return f"sub:{vocabulary}" if vocabulary else f"hf:{self.name}"
+        if vocabulary:
+            return f"sub:{vocabulary}"
+        # A teacher on another machine (remote:<device>:<model>) speaks its model's
+        # vocabulary like a local one.
+        model = self.name.split(":", 2)[2] if self.name.startswith("remote:") \
+            and self.name.count(":") >= 2 else self.name
+        return f"hf:{model}"
 
 
 # Beside a brain that fills most of the machine, the teacher gets what is left.

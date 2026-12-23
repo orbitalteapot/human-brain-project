@@ -2,7 +2,9 @@
 
 ``probe(workdir)`` returns a JSON-ready dict: CPU cores, RAM, GPUs (through torch, only
 if torch is importable — a phone has none and needs none), whether ffmpeg is on PATH,
-whether the ``tokenizers`` package is importable (``vocab_count`` needs it), free disk
+whether the ``tokenizers`` package is importable (``vocab_count`` needs it), whether a
+language model could be hosted (torch and the brain package importable: ``hosting``),
+free disk
 in the work folder, platform, architecture, Python version, and battery state.
 
 Battery: Linux and Android expose ``/sys/class/power_supply/*/{type,status,capacity}``;
@@ -178,6 +180,16 @@ def battery(root: Path = POWER_SUPPLY, termux: str = "termux-battery-status") ->
     return {"present": None, "charging": None, "percent": None, "source": None}
 
 
+def can_host_models() -> bool:
+    """torch and the brain's model code are both importable — looked up, not imported.
+    A phone running this folder on its own has neither."""
+    try:
+        return (importlib.util.find_spec("torch") is not None
+                and importlib.util.find_spec("brain") is not None)
+    except (ImportError, ValueError):
+        return False
+
+
 def probe(workdir: Optional[Path] = None, *, gpu: bool = True,
           power: Optional[Callable[[], dict]] = None) -> dict:
     workdir = Path(workdir) if workdir is not None else Path.cwd()
@@ -191,6 +203,7 @@ def probe(workdir: Optional[Path] = None, *, gpu: bool = True,
         "gpus": gpus(gpu),
         "ffmpeg": shutil.which("ffmpeg") is not None,
         "tokenizers": importlib.util.find_spec("tokenizers") is not None,
+        "hosting": can_host_models(),
         "disk_free": disk_free,
         "platform": sys.platform,
         "system": platform.system(),
