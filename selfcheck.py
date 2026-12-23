@@ -215,6 +215,12 @@ def main() -> None:
             print(line)
         print("                (injection detection runs on the live brain: /aware in talk.py)")
 
+    from brain.agency.practice import practice_lines
+
+    for line in practice_lines(log_path(args.checkpoint, None, ".practice.jsonl"),
+                               log_path(args.checkpoint, None, ".selfother.jsonl")):
+        print(line)
+
     print(
         "\nWhat this cannot tell you: whether anything it does constitutes experience.\n"
         "No measure here could detect that, and none is claimed to.\n"

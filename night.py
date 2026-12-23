@@ -8,10 +8,13 @@ Every night, in order, each with a share of the time left (``brain/agency/night.
 
 1. **consolidate** what it was told in conversation into the weights, with replay of
    what it already knew, undone if it forgot;
-2. **connect**: form new connections between regions where the day's evidence says
+2. **practice**: answer checkable questions — who said it, how it knows, what it was
+   told, what it read, what someone who did not see believes — and learn from the right
+   answers and from whether its confidence was right, undone if it forgot;
+3. **connect**: form new connections between regions where the day's evidence says
    they would help, train them, keep them only if held-out text did not get worse, and
    prune mature ones that never came to matter;
-3. **tune** its core the way it has learned works for it, or grow it.
+4. **tune** its core the way it has learned works for it, or grow it.
 
 Each phase is measured and kept or undone on its own; the window's last 15 minutes are
 kept for measuring and saving, so it is finished before the window closes whenever it
@@ -43,6 +46,7 @@ from brain.agency.night import (
     Window, connect_phase, consolidate_phase, remember_night, run_night, tonight, tune_phase,
     wait_for,
 )
+from brain.agency.practice import practice_phase
 from brain.agency.sleep import TRAINING_TOTAL_STEPS, text_root, training_on
 from brain.agency.tuning import Tuner
 from brain.cli import load_config, resolve_device
@@ -103,6 +107,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     began = tonight(journal)          # the later phases work on tonight's material too
     phases = {
         "consolidate": consolidate_phase(trainer, journal, corpus, episodic, trainer.self_model, **common),
+        "practice": practice_phase(trainer, journal, corpus, episodic, trainer.self_model,
+                                   state=args.state, logs=args.checkpoint, **common),
         "tune": tune_phase(trainer, journal, corpus, tuner, episodic, trainer.self_model,
                            since=began, **common),
     }

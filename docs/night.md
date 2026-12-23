@@ -8,14 +8,30 @@ window closes.
 
 | Phase | Share of the night | What it does | Kept only if |
 |---|---|---|---|
-| **consolidate** | 30% | What it was told reaches the weights, mixed with replay of what it already knew | Held-out text got no worse than 2% |
-| **connect** | 45% | **New connections form between regions** where the evidence says they would help; mature ones that never came to matter are pruned | As above, for the round that trained them |
-| **tune** | 25% | It trains its core the way it has learned works for it, or grows a workspace layer | As above |
+| **consolidate** | 20% | What it was told reaches the weights, mixed with replay of what it already knew | Held-out text got no worse than 2% |
+| **practice** | 30% | It answers checkable questions — who said it, how it knows, what it was told, what it read, what someone who did not see believes — by its own likelihood, then learns the right answers, its self-predictions, and when its confidence is right | As above; its confidence training only if its error on held-back items did not rise |
+| **connect** | 30% | **New connections form between regions** where the evidence says they would help; mature ones that never came to matter are pruned | As above, for the round that trained them |
+| **tune** | 20% | It trains its core the way it has learned works for it, or grows a workspace layer | As above |
 
 Each phase gets its share of the time *left*, so a phase that runs long leaves the
 others less, not the morning. The last 15 minutes are kept for measuring and saving. A
 phase with under a minute left is skipped and says so. A phase that fails is reported,
 and the night goes on.
+
+## Practice
+
+Practice is the main training for the self (`brain/agency/practice.py`). Every question
+is multiple choice, so it is answered from the first night by the likelihood its own
+language gives each option; its confidence is its metacognition head reading that
+answer. Each family has structures it practises and structures it never does — second-
+order belief and deception for false belief, quotes cut to fragments, things you said in
+conversation for "how do you know", the reverse direction for told facts, continuing a
+passage, and "will I ask for help?". `/selfother` in `talk.py` measures only those, each
+against controls (chance; true-belief versions where answering "where it was" is wrong;
+the options shuffled; for self-prediction, an observer who knows only the item type and
+the same words with its self taken out), and reports what it practised separately, as
+practised. `/practice [N]` practises while you watch. `selfcheck.py` reads both logs
+(`<checkpoint>.practice.jsonl`, `.selfother.jsonl`).
 
 ## Setting it up
 

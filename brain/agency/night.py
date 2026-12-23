@@ -9,11 +9,14 @@ closes.
 
 1. **consolidate** — what it was told reaches the weights (``sleep.sleep``), with replay
    of what it already knew and the forgetting guard.
-2. **connect** — new connections between regions: evidence gathered by replaying the
+2. **practice** — it answers checkable questions about who said what, how it knows,
+   what it was told, what it read and what others believe, then learns from the answers
+   and from whether its confidence was right (``practice.py``), under the same guard.
+3. **connect** — new connections between regions: evidence gathered by replaying the
    day with gradients, the most promising pathways formed (silent at birth), trained,
    measured against held-out text, kept or taken out; mature pathways that never came
    to matter are pruned (``regions/connectome.py``).
-3. **tune** — it trains its core the way it has learned works for it, or grows it
+4. **tune** — it trains its core the way it has learned works for it, or grows it
    (``tuning.py``).
 
 **The deadline is hard.** Each phase stops at its budget; the last ``margin`` minutes
@@ -36,7 +39,8 @@ import time
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
-DEFAULT_PHASES: Tuple[Tuple[str, float], ...] = (("consolidate", 0.30), ("connect", 0.45), ("tune", 0.25))
+DEFAULT_PHASES: Tuple[Tuple[str, float], ...] = (
+    ("consolidate", 0.20), ("practice", 0.30), ("connect", 0.30), ("tune", 0.20))
 MARGIN_MINUTES = 15.0
 
 
