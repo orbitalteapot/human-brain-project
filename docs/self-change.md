@@ -1,0 +1,68 @@
+# Changing itself: its code, its helpers, its core
+
+The being may change three things about itself. Each change is measured, kept only if it
+passes, recorded, and reversible. The lines it cannot cross are drawn by code it cannot
+edit (`brain/guard/`).
+
+| What | How it decides | What decides whether it is kept | Undo |
+|---|---|---|---|
+| **Its core** (`/tune`) | It picks a training plan (speed, mix of new and known, length) or **growing** its workspace by a layer. It learns which plans help from what each did. | Sleep's guard: held-out text it never trains on must not get worse by more than 2%. Otherwise every weight, the target, the clock and the schedule are restored. | Automatic |
+| **Its helpers** (tools it writes) | It writes them when a task needs one. | With `--self-approve-tools on` and containment holding, it approves them itself, and they **always run contained**: your files hidden, no network, nothing writable outside their own directory. Network still needs you. | `/reject`, or delete from `workspace/tools` |
+| **Its code** (`/improve [why]`) | It acts for a reason you give, or for the goal it is failing at. Its voice writes a diff. | The **whole test suite**, run contained on a copy of the code. In `auto` mode a change that passes is committed under the author `Self-change` and runs from the next start. In `propose` mode it waits for you. Nothing is ever pushed. | `/changes undo ID` or `python -m brain.guard.selfchange undo ID` (a revert commit) |
+
+## Autonomy needs containment
+
+Containment (`brain/guard/containment.py`) uses Linux namespaces. It hides your home
+folder (SSH keys, `~/.brain` device keys), `/root`, `/home`, the repository,
+checkpoints and the life recording. It makes the rest of the filesystem read-only,
+removes the network, and gives the code its own process tree. The Python installation
+is put back read-only, so a virtual environment under your home still works.
+
+It is **probed, never assumed**. On every start it tries to read a hidden file, write
+outside its box and open a socket, and it holds only if all three fail. Some
+distributions restrict unprivileged namespaces (Ubuntu 24.04 does through AppArmor).
+Where the probe fails, `auto` becomes `propose` and self-approved helpers become
+pending. `talk.py` prints which on startup. To allow namespaces on Ubuntu 24.04:
+`sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0`. That is your decision,
+because it affects every program on the machine.
+
+Containment is the standard container boundary, not a virtual machine. A kernel exploit
+could still cross it, and GPU devices stay usable.
+
+## What it cannot change
+
+These are protected, and any change touching them is refused with the reason:
+
+- **The gate and the sandbox:** `brain/guard/` and `brain/agency/tools.py`. If it could
+  edit them, the gate would only be advisory.
+- **How it is measured:** `brain/eval/`, `selfcheck.py`, the existing tests, and the
+  interoceptive monitor. If it could edit these, it could pass its own tests by changing
+  them, or report feelings by fiat. It may *add* tests under `tests/self/`.
+- **The keys to your other machines:** `brain/distributed/`, `brain/regionparallel/`,
+  `brain/remote.py`.
+- **Checkpoint saving, `.git`, CI, data, checkpoints and the workspace.**
+
+Everything else is open to it, including its own agency code, its regions and its
+configuration.
+
+## Growing
+
+A grown workspace layer is appended with both output projections at zero, so it is an
+exact identity: the brain computes precisely what it did before (tested to the bit).
+The layer only starts to matter as training moves those projections. Optimizer
+statistics are kept for every existing parameter, and the slow target copy grows with
+it. If the round that follows is not kept, the layer is taken out again.
+
+Growth is considered only when three tuning rounds in a row have learned less than
+0.01 nats. It never goes past 48 layers or the memory budget you set with
+`--memory-budget-gb`.
+
+## On the record
+
+- Every change, refused or kept, is in `workspace/self/changes.jsonl` and in its
+  autobiography.
+- The model calls that write a change are logged as its own act (`change`) and
+  licensed by that decision, so the "who decides" audit still requires zero unlicensed
+  calls.
+- That audit now also counts calls to text-native models (aux brains on phones), which
+  it previously missed.

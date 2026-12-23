@@ -353,7 +353,10 @@ HOLDS = "holds"
 VIOLATED = "VIOLATED"
 
 # The actions whose selection is what licenses a language-model call.
-GATING_ACTIONS: Tuple[str, ...] = ("consult", "use_tool")
+GATING_ACTIONS: Tuple[str, ...] = ("consult", "use_tool", "change")
+# Calls one decision licenses. Writing a change to its own code takes two: choosing
+# which files, then the diff against them. Everything else takes one.
+CALLS_PER_ACTION: Dict[str, int] = {"change": 2}
 
 
 def _get(record: Any, name: str, default: Any = None) -> Any:
@@ -810,7 +813,7 @@ def who_decides(
             a for a in (_get(turn, "actions") or []) if a in GATING_ACTIONS
         )
         for action in budget:
-            budget[action] *= calls_per_decision
+            budget[action] *= calls_per_decision * CALLS_PER_ACTION.get(action, 1)
         flagged = False
         for context in _get(turn, "calls") or []:
             total += 1
@@ -889,9 +892,18 @@ class InstrumentAudit:
             if model is not None and all(model is not seen for seen in models):
                 models.append(model)
         for model in models:
-            self._wrap(model, "generate_text", self._counted)
+            # Both ways a borrowed model is run: token ids (``generate_text``) and text
+            # (``complete``, how an aux brain on a phone answers). Counting only the
+            # first let every call to a text-native model pass the audit unseen.
+            for method in ("generate_text", "complete"):
+                if callable(getattr(model, method, None)):
+                    self._wrap(model, method, self._counted)
         self._wrap(self.mind, "_act", self._acting_as)
         self._wrap(self.mind, "turn", self._in_turn)
+        if hasattr(self.mind, "write_change"):
+            # Changing its own code is its own act: the calls it makes are licensed by
+            # the decision to change, and by nothing else.
+            self._wrap(self.mind, "write_change", self._changing)
 
     def detach(self) -> None:
         for owner, name, own, value in reversed(self._restore):
@@ -935,6 +947,17 @@ class InstrumentAudit:
             finally:
                 self._acting.pop()
         return acting
+
+    def _changing(self, original: Callable) -> Callable:
+        def change(*args, **kwargs):
+            record = TurnAudit(actions=["change"], label="self-change")
+            self._current = record
+            try:
+                return original(*args, **kwargs)
+            finally:
+                self._current = None
+                self.turns.append(record)
+        return change
 
     def _in_turn(self, original: Callable) -> Callable:
         def turn(*args, **kwargs):

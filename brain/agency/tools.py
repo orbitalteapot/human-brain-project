@@ -150,6 +150,8 @@ class Tool:
     authored: bool = False          # written by the being rather than shipped
     approved: bool = True
     source: str = ""                # the code, for an authored tool
+    contained: bool = False         # runs inside containment.py's namespaces, always
+    approved_by: str = "owner"      # "owner", or "self" for a tool it approved itself
 
     def signature(self) -> str:
         arguments = ", ".join(f"{k}: {v}" for k, v in self.parameters.items())
@@ -180,6 +182,10 @@ class ToolBox:
         self._stuck: Dict[str, threading.Thread] = {}
         self._approved_here: set = set()        # names that went through approve()
         self.refused: Dict[str, str] = {}        # why restore() passed a tool over
+        # The owner's choice: may the being approve its own helpers? Only ever takes
+        # effect where containment holds, and such tools always run contained.
+        self.self_approval = False
+        self.hidden: List[Path] = []             # paths a contained tool must never see
 
     # ------------------------------------------------------------- registry
     def register(self, tool: Tool) -> None:
@@ -431,6 +437,30 @@ class ToolBox:
         self._approved_here.add(name)
         return tool
 
+    def self_approve(self, name: str) -> Tool:
+        """The being approves a helper it wrote — only where the owner allowed it and
+        containment holds, and never with the network.
+
+        The tool is checked and then always run inside ``containment.py``: your files
+        hidden, nothing writable but its own directory, no network, its own process
+        tree. That is what makes it safe to skip the person: a helper approved this way
+        can compute and write its own files, and nothing else.
+        """
+        from ..guard import containment
+
+        if not self.self_approval:
+            raise PermissionError("the owner has not allowed it to approve its own tools")
+        held, why = containment.available()
+        if not held:
+            raise PermissionError(f"containment does not hold on this machine ({why})")
+        tool = self.pending.get(name)
+        if tool is None:
+            raise KeyError(f"no pending tool named {name!r}")
+        tool.contained = True
+        approved = self.approve(name, needs_network=False)
+        approved.approved_by = "self"
+        return approved
+
     def reject(self, name: str) -> None:
         self.pending.pop(name, None)
 
@@ -465,6 +495,7 @@ class ToolBox:
                     "sha256": _digest(tool.source), "description": tool.description,
                     "parameters": dict(tool.parameters),
                     "needs_network": bool(tool.needs_network),
+                    "contained": bool(tool.contained), "approved_by": tool.approved_by,
                 }
             else:
                 path = waiting
@@ -507,7 +538,20 @@ class ToolBox:
                     continue
                 self.propose(name, description, source, **parameters)
                 proposed = True
-                self.approve(name, needs_network=network)
+                if entry.get("contained"):
+                    # A tool it approved itself comes back only as it was approved:
+                    # contained, and only where containment still holds.
+                    from ..guard import containment
+
+                    held, why = containment.available()
+                    if not held:
+                        raise ValueError(f"it was approved to run contained, and containment "
+                                         f"does not hold here ({why})")
+                    self.pending[name].contained = True
+                    self.approve(name, needs_network=False)
+                    self.tools[name].approved_by = str(entry.get("approved_by", "self"))
+                else:
+                    self.approve(name, needs_network=network)
                 restored.append(name)
             except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
                 if proposed:
@@ -577,11 +621,19 @@ class ToolBox:
         plumbing = Path(tempfile.mkdtemp(prefix="tool-run-"))
         try:
             result_path = plumbing / "result.json"
+            argv = [sys.executable, "-I", "-u", "-c", _RUNNER]
+            seen_result = str(result_path)
+            if tool.contained:
+                from ..guard import containment
+
+                argv = containment.command(argv, directory, hide=self.hidden,
+                                           tmp_size="256m", writable=[plumbing])
+                seen_result = containment.inside(1) + "/result.json"
             request = {
                 "name": tool.name, "source": tool.source, "arguments": arguments,
                 "check": check, "limits": self._limits(),
                 "isolate_network": not tool.needs_network,
-                "result_path": str(result_path), "output_limit": OUTPUT_LIMIT,
+                "result_path": seen_result, "output_limit": OUTPUT_LIMIT,
             }
             with tempfile.TemporaryFile(dir=plumbing) as stdin, \
                     tempfile.TemporaryFile(dir=plumbing) as stdout, \
@@ -591,7 +643,7 @@ class ToolBox:
                 started = time.monotonic()
                 try:
                     process = subprocess.Popen(
-                        [sys.executable, "-I", "-u", "-c", _RUNNER],
+                        argv,
                         stdin=stdin, stdout=stdout, stderr=stderr, cwd=str(directory),
                         env=self._environment(tool, directory), close_fds=True,
                         start_new_session=(os.name == "posix"),

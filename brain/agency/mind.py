@@ -174,8 +174,9 @@ class Instruments:
 
     def word(self, prompt: str, max_new_tokens: int = 200, purpose: str = "reply") -> str:
         """The voice producing text. ``purpose`` is ``reply`` or ``question``
-        (expression) or ``tool`` (a tool-call proposal, only under ``use_tool``)."""
-        if purpose not in EXPRESSION and purpose != "tool":
+        (expression), ``tool`` (a tool-call proposal, only under ``use_tool``) or
+        ``change`` (a change to its own code, only under ``change``)."""
+        if purpose not in EXPRESSION and purpose not in ("tool", "change"):
             raise ValueError(f"unknown purpose {purpose!r}")
         if self.voice is None:
             return ""
@@ -404,6 +405,13 @@ class Mind:
         self._asked: str = ""
         self._heard: str = ""
         self._step = 0
+        # How it tunes its core, learned from what each way of training did for it, and
+        # the gate its changes to its own code go through (set by whoever runs it).
+        from .tuning import Tuner
+
+        self.tuner = Tuner()
+        self.selfchange = None
+        self.last_change = None
         # What its own speech wrote (the draft, before any borrowed voice words the
         # reply): the self-recognition measure reads these, never templates or a voice.
         self.own_words: List[str] = []
@@ -701,6 +709,8 @@ class Mind:
         previous = self.instruments.acting
         self.instruments.acting = action
         try:
+            if action == "change":
+                return self._change_own_code(heard)
             if action == "consult":
                 topic = heard.strip() or (self.goal.domain if self.pursuing else "what I am looking at")
                 question = (
@@ -792,7 +802,80 @@ class Mind:
             self._record("writing_tools", 0.0)
             return f"[write_tool failed] {_said(error)}"
         self._record("writing_tools", 1.0)
+        if getattr(self.toolbox, "self_approval", False):
+            try:
+                self.toolbox.self_approve(name)
+            except Exception as error:  # noqa: BLE001 — a refusal is reported back
+                return (f"[wrote tool {name}] it could not approve it itself ({_said(error)}); "
+                        f"waiting for your approval (/approve {name})")
+            self.self_model.remember_self(
+                kind="change", text=f"I wrote a helper, {name}, and approved it myself; it runs contained",
+                state=self.state(), age_years=self.session.state.age_years, salience=0.5)
+            return f"[wrote tool {name}] approved by itself; runs contained, without network"
         return f"[wrote tool {name}] waiting for your approval (/approve {name})"
+
+    # ------------------------------------------------------------ changing
+    def write_change(self, reason: str = "") -> str:
+        """Change its own code, for ``reason`` or for the goal it is failing at.
+
+        Its own act, recorded like a chosen action: the voice writes the diff under
+        ``change``, the instrument log says so, and the gate (``selfchange.py``) decides
+        whether it is kept. Returns what happened, in a line.
+        """
+        self._account_for_calls_outside_turns()
+        mark = self.instruments.calls
+        try:
+            return self._act("change", reason, [], [])
+        finally:
+            entries = self.instruments.since(mark)
+            self._calls_accounted = self.instruments.calls
+            if entries:
+                self._unwritten_row("instruments",
+                                    self._instrument_record(["change"], entries, "self-change"))
+
+    def _change_own_code(self, reason: str) -> str:
+        from ..guard.selfchange import editable_files, extract_diff
+
+        gate = self.selfchange
+        if gate is None:
+            return "[change] it has no way to change its code here (no gate is set up)"
+        if self.instruments.voice is None:
+            return "[change] it has no voice to write code with"
+        why = reason.strip() or (
+            f"I am trying to get better at {self.goal.domain} ({self.goal.reason}) and "
+            f"progress is {self.progress_on_goal():+.1%}" if self.goal else "")
+        if not why:
+            return "[change] it has no reason to change itself yet: no request and no goal"
+        catalogue = "\n".join(f"  {path} — {summary}" for path, summary in editable_files(gate.repo))
+        choice = self.instruments.word(
+            f"You are helping a developing mind change its own code. Its reason: {why}\n"
+            f"Files it may change:\n{catalogue}\n"
+            f'Answer with JSON only: {{"files": [up to two paths from the list]}}.',
+            max_new_tokens=120, purpose="change")
+        picked = _first_json(choice) or {}
+        files = [f for f in (picked.get("files") or []) if isinstance(f, str)]
+        files = [f for f in files if (gate.repo / f).is_file()][:2]
+        if not files:
+            return "[change] the voice did not pick a file it may change"
+        sources = "\n\n".join(f"=== {f} ===\n{(gate.repo / f).read_text(encoding='utf-8')}" for f in files)
+        answer = self.instruments.word(
+            f"Reason for the change: {why}\n\n{sources}\n\n"
+            "Write the smallest change that serves the reason, as a unified diff against "
+            "these files (paths a/<path> and b/<path>), in one ```diff block. The whole test "
+            "suite must still pass. You may add tests under tests/self/.",
+            max_new_tokens=1500, purpose="change")
+        diff = extract_diff(answer)
+        if not diff:
+            return "[change] the voice wrote no diff"
+        change = gate.propose(why, diff)
+        self.last_change = change
+        self.self_model.remember_self(
+            kind="change",
+            text=f"I tried to change my own code ({', '.join(change.files) or 'nothing'}) because "
+                 f"{why[:120]}: {change.status} — {change.detail[:120]}",
+            state=self.state(), age_years=self.session.state.age_years,
+            salience=0.8 if change.status == "applied" else 0.4)
+        return f"[change {change.id}] {change.status}: {change.detail}"
 
     def _call_tool(self, name: object, args: object) -> str:
         if not isinstance(name, str) or not name:
@@ -1105,6 +1188,7 @@ class Mind:
             "goal": asdict(self.goal) if self.goal else None,
             "instrument_log": self.instruments.log[-MAX_LOG:],
             "advisors": self.advisors.state(),
+            "tuning": self.tuner.state(),
         }
         partial = path.with_suffix(path.suffix + ".partial")
         torch.save(payload, partial)
@@ -1162,6 +1246,7 @@ class Mind:
         self.goal = Goal(**goal) if goal else None
         self.instruments.log = list(payload.get("instrument_log", []))
         self.advisors.load_state(payload.get("advisors", {}))
+        self.tuner.load_state(payload.get("tuning", {}))
         return {"restored": restored, "decisions": len(self.decisions)}
 
     def instrument_value(self) -> Dict[str, Dict[str, float]]:

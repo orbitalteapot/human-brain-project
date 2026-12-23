@@ -1,0 +1,357 @@
+"""Self-change: it may rewrite its own code — through a gate it cannot rewrite.
+
+The owner's decision is that the being may change its own code and helpers. This is how
+that is done so that every change is tested, recorded and reversible, and so that the
+things that make its self-knowledge *mean* something stay out of its reach.
+
+**The path of a change.** A change is a unified diff, written by an instrument it
+consults (as its replies are) for a reason it states — normally a goal it is failing
+to make progress on. The gate then:
+
+1. **Checks what it touches.** Only text files inside the repository; no renames onto
+   protected paths, no symlinks, no mode changes, nothing in the protected set below.
+2. **Applies it to a fresh copy** of the code (a git worktree at the current commit),
+   never to the running code.
+3. **Runs the whole test suite on the copy, contained** (``containment.py``): your
+   files hidden, no network, nothing writable outside the copy, a time limit. The tests
+   it is judged by are the existing ones, which it cannot edit; it may add its own
+   under ``tests/self/``.
+4. **Keeps it or not.** In ``auto`` mode a change that passed is committed to the
+   current branch under its own author (``Self-change``) with its reason and the gate's
+   record, and runs from the next start. In ``propose`` mode it waits for you.
+   Nothing is ever pushed.
+
+**Autonomy needs containment.** ``auto`` only takes effect where ``containment.available()``
+holds; elsewhere the gate would have to run code nobody read with your permissions, so
+the change waits for you instead and says why.
+
+**What it cannot change** (``PROTECTED``) — not because it might be clumsy, but
+because a self that can edit these can make any claim about itself true:
+
+* this gate and the containment it relies on, and the tool sandbox and its approval
+  rules (``tools.py``) — or the gate is advisory;
+* how it is measured — ``brain/eval/``, ``selfcheck.py``, the existing tests, and the
+  interoceptive monitor that turns its state into numbers — or it could pass its own
+  tests by changing them, and report feelings by fiat;
+* the device layer — enrolment, keys, the distributed and region-parallel code — which
+  holds the keys to your other machines;
+* checkpoint saving, the version control directory, and data.
+
+**Undo** is ``undo(change_id)``: a revert commit, also under ``Self-change``, so the
+history shows both. A change that breaks the next start can be undone from the command
+line without the brain running (``python -m brain.guard.selfchange undo ID``).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import uuid
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Dict, List, Optional, Sequence, Tuple, Union
+
+from . import containment
+
+PROTECTED: Tuple[str, ...] = (
+    "brain/guard/",
+    "brain/agency/tools.py",
+    "brain/eval/",
+    "selfcheck.py",
+    "tests/",
+    "conftest.py",
+    "pytest.ini",
+    "pyproject.toml",
+    "setup.cfg",
+    "brain/selfhood/interoception.py",
+    "brain/distributed/",
+    "brain/regionparallel/",
+    "brain/remote.py",
+    "brain/checkpoint.py",
+    ".git",
+    ".github/",
+    ".claude/",
+    "workspace/",
+    "checkpoints/",
+    "corpora/",
+    "data/",
+)
+OWN_TESTS = "tests/self/"           # the one place under tests/ it may add files
+AUTHOR = "Self-change <self-change@brain.local>"
+MODES = ("auto", "propose", "off")
+
+
+@dataclass
+class Change:
+    id: str
+    reason: str
+    diff: str
+    files: List[str] = field(default_factory=list)
+    status: str = "new"               # new | refused | failed | passed | applied | undone
+    detail: str = ""
+    tests: str = ""                   # the tail of the contained test run
+    commit: str = ""
+    created: float = field(default_factory=time.time)
+    decided: float = 0.0
+
+
+def _git(repo: Path, *args: str, input: Optional[str] = None, check: bool = True,
+         env: Optional[Dict[str, str]] = None) -> subprocess.CompletedProcess:
+    full_env = dict(os.environ)
+    full_env.update(env or {})
+    return subprocess.run(["git", "-C", str(repo), *args], input=input, text=True,
+                          capture_output=True, check=check, env=full_env)
+
+
+def is_protected(path: str) -> bool:
+    while path.startswith("./"):
+        path = path[2:]
+    if path.startswith(OWN_TESTS) and not path.startswith(OWN_TESTS + "conftest"):
+        return False
+    return any(path == p.rstrip("/") or path.startswith(p if p.endswith("/") else p + "/")
+               or path == p for p in PROTECTED)
+
+
+def touched(repo: Path, diff: str) -> Tuple[List[str], str]:
+    """The paths a diff touches, or a reason to refuse it outright."""
+    check = _git(repo, "apply", "--numstat", "--summary", "-", input=diff, check=False)
+    if check.returncode != 0:
+        return [], f"not a patch git can read: {check.stderr.strip()[:200]}"
+    paths: List[str] = []
+    for line in check.stdout.splitlines():
+        parts = line.split("\t")
+        if len(parts) == 3:
+            added, removed, name = parts
+            if added == "-" or removed == "-":
+                return [], f"binary change to {name}"
+            if " => " in name or "{" in name:
+                return [], f"renames are not allowed ({name})"
+            paths.append(name)
+        elif line.strip().startswith(("mode change", "rename", "copy")):
+            return [], f"mode changes, renames and copies are not allowed ({line.strip()})"
+        elif "mode 120000" in line:
+            return [], "symlinks are not allowed"
+    if not paths:
+        return [], "the patch changes nothing"
+    for name in paths:
+        if name.startswith("/") or ".." in Path(name).parts:
+            return [], f"{name} is outside its code"
+        if is_protected(name):
+            return [], f"{name} is protected: {protection_reason(name)}"
+    return paths, ""
+
+
+def protection_reason(path: str) -> str:
+    if path.startswith(("brain/eval/", "tests/", "selfcheck.py", "brain/selfhood/interoception")):
+        return "it is how it is measured"
+    if path.startswith(("brain/guard/", "brain/agency/tools")):
+        return "it is the gate and the sandbox"
+    if path.startswith(("brain/distributed", "brain/regionparallel", "brain/remote")):
+        return "it holds the keys to your other machines"
+    return "it is the owner's"
+
+
+class SelfChange:
+    """The gate, with a record of every change it has seen."""
+
+    def __init__(self, repo: Union[str, Path], mode: str = "auto",
+                 record: Optional[Union[str, Path]] = None, timeout: float = 3600.0,
+                 test_command: Optional[Sequence[str]] = None):
+        if mode not in MODES:
+            raise ValueError(f"mode must be one of {MODES}")
+        self.repo = Path(repo).resolve()
+        self.mode = mode
+        self.timeout = timeout
+        self.record_path = Path(record) if record else self.repo / "workspace" / "self" / "changes.jsonl"
+        self.candidates = self.repo / "workspace" / "self" / "candidates"
+        self.test_command = list(test_command) if test_command else [
+            sys.executable, "-E", "-s", "-m", "pytest", "tests", "-q", "-x", "-p", "no:cacheprovider"]
+        self.changes: Dict[str, Change] = {}
+        self._load()
+
+    # ------------------------------------------------------------- record
+    def _load(self) -> None:
+        if self.record_path.exists():
+            for line in self.record_path.read_text(encoding="utf-8").splitlines():
+                if line.strip():
+                    row = json.loads(line)
+                    self.changes[row["id"]] = Change(**row)
+
+    def _save(self, change: Change) -> None:
+        self.changes[change.id] = change
+        self.record_path.parent.mkdir(parents=True, exist_ok=True)
+        with self.record_path.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(asdict(change)) + "\n")
+
+    def effective_mode(self) -> Tuple[str, str]:
+        if self.mode != "auto":
+            return self.mode, ""
+        held, why = containment.available()
+        if not held:
+            return "propose", f"containment is not available on this machine ({why}), so changes wait for you"
+        return "auto", ""
+
+    # --------------------------------------------------------------- gate
+    def propose(self, reason: str, diff: str) -> Change:
+        """Run a change through the gate. Returns it with its status and the evidence."""
+        if not diff.endswith("\n"):
+            diff += "\n"
+        change = Change(id=uuid.uuid4().hex[:10], reason=reason.strip()[:2000], diff=diff)
+        if self.mode == "off":
+            return self._decide(change, "refused", "self-change is switched off by the owner")
+        files, refusal = touched(self.repo, diff)
+        change.files = files
+        if refusal:
+            return self._decide(change, "refused", refusal)
+
+        head = _git(self.repo, "rev-parse", "HEAD").stdout.strip()
+        where = self.candidates / change.id
+        where.parent.mkdir(parents=True, exist_ok=True)
+        _git(self.repo, "worktree", "add", "--detach", str(where), head)
+        try:
+            applied = _git(where, "apply", "--whitespace=nowarn", "-", input=diff, check=False)
+            if applied.returncode != 0:
+                return self._decide(change, "refused", f"does not apply: {applied.stderr.strip()[:300]}")
+            mode, why = self.effective_mode()
+            if mode == "auto":
+                result = containment.run(
+                    self.test_command, where, hide=[self.repo], timeout=self.timeout,
+                    env={"OMP_NUM_THREADS": "1", "MKL_NUM_THREADS": "1", "PYTHONDONTWRITEBYTECODE": "1"},
+                    tmp_size="4g")
+                change.tests = (result.stdout + "\n" + result.stderr)[-3000:]
+                if result.timed_out:
+                    return self._decide(change, "failed", f"the tests did not finish in {self.timeout:.0f} s")
+                if result.returncode != 0:
+                    return self._decide(change, "failed", "the tests failed on the changed code")
+                change.detail = f"passed the whole test suite, contained (against {head[:10]})"
+                change.status = "passed"
+                return self._apply(change, head)
+            change.detail = why or "waiting for the owner"
+            return self._decide(change, "new", change.detail)
+        finally:
+            _git(self.repo, "worktree", "remove", "--force", str(where), check=False)
+            shutil.rmtree(where, ignore_errors=True)
+
+    def _decide(self, change: Change, status: str, detail: str) -> Change:
+        change.status, change.detail, change.decided = status, detail, time.time()
+        self._save(change)
+        return change
+
+    def _apply(self, change: Change, gated_head: str) -> Change:
+        head = _git(self.repo, "rev-parse", "HEAD").stdout.strip()
+        if head != gated_head:
+            return self._decide(change, "failed",
+                                "the code moved while it was being tested; propose it again")
+        dirty = _git(self.repo, "status", "--porcelain", "--", *change.files).stdout.strip()
+        if dirty:
+            return self._decide(change, "failed",
+                                "the owner has uncommitted edits in those files; not overwriting them")
+        applied = _git(self.repo, "apply", "--index", "--whitespace=nowarn", "-", input=change.diff, check=False)
+        if applied.returncode != 0:
+            return self._decide(change, "failed", f"did not apply to the live code: {applied.stderr[:200]}")
+        message = (f"Self-change: {change.reason.splitlines()[0][:72] if change.reason else change.id}\n\n"
+                   f"{change.reason}\n\nGate: {change.detail}\nSelf-Change-Id: {change.id}\n")
+        name, email = AUTHOR[:-1].split(" <")
+        _git(self.repo, "commit", "-q", "--no-verify", "-m", message, "--", *change.files,
+             env={"GIT_AUTHOR_NAME": name, "GIT_AUTHOR_EMAIL": email,
+                  "GIT_COMMITTER_NAME": name, "GIT_COMMITTER_EMAIL": email})
+        change.commit = _git(self.repo, "rev-parse", "HEAD").stdout.strip()
+        return self._decide(change, "applied", change.detail + "; committed, runs from the next start")
+
+    # ------------------------------------------------------------- owner
+    def pending(self) -> List[Change]:
+        return [c for c in self.changes.values() if c.status == "new"]
+
+    def approve(self, change_id: str) -> Change:
+        """The owner applies a waiting change (after reading it with ``show``)."""
+        change = self.changes[change_id]
+        if change.status != "new":
+            raise ValueError(f"change {change_id} is {change.status}, not waiting")
+        head = _git(self.repo, "rev-parse", "HEAD").stdout.strip()
+        change.detail = "applied by the owner"
+        return self._apply(change, head)
+
+    def undo(self, change_id: str) -> Change:
+        change = self.changes[change_id]
+        if change.status != "applied" or not change.commit:
+            raise ValueError(f"change {change_id} is {change.status}; only applied changes can be undone")
+        name, email = AUTHOR[:-1].split(" <")
+        env = {"GIT_AUTHOR_NAME": name, "GIT_AUTHOR_EMAIL": email,
+               "GIT_COMMITTER_NAME": name, "GIT_COMMITTER_EMAIL": email}
+        reverted = _git(self.repo, "revert", "--no-edit", change.commit, check=False, env=env)
+        if reverted.returncode != 0:
+            _git(self.repo, "revert", "--abort", check=False)
+            raise RuntimeError(f"could not undo {change_id} cleanly: {reverted.stderr[:300]}")
+        return self._decide(change, "undone", f"reverted {change.commit[:10]}")
+
+    def describe(self, limit: int = 10) -> str:
+        mode, why = self.effective_mode()
+        lines = [f"Self-change: {mode}" + (f" ({why})" if why else "")]
+        for change in sorted(self.changes.values(), key=lambda c: c.created)[-limit:]:
+            lines.append(f"  {change.id}  {change.status:8s}  {', '.join(change.files)[:60]}  "
+                         f"— {change.reason.splitlines()[0][:60] if change.reason else ''}")
+            if change.status in ("refused", "failed", "new"):
+                lines.append(f"              {change.detail[:110]}")
+        return "\n".join(lines)
+
+
+def editable_files(repo: Union[str, Path], limit: int = 200) -> List[Tuple[str, str]]:
+    """The Python files it may change, each with the first line of its docstring."""
+    repo = Path(repo)
+    listed = _git(repo, "ls-files", "*.py", check=False).stdout.splitlines()
+    out: List[Tuple[str, str]] = []
+    for path in sorted(listed):
+        if is_protected(path):
+            continue
+        try:
+            text = (repo / path).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        summary = ""
+        match = re.match(r'\s*(?:"""|\'\'\')\s*(.*)', text)
+        if match:
+            summary = match.group(1).strip().rstrip('"').rstrip("'")[:100]
+        out.append((path, summary))
+    return out[:limit]
+
+
+DIFF = re.compile(r"```(?:diff|patch)?\s*\n(.*?)```", re.DOTALL)
+
+
+def extract_diff(text: str) -> str:
+    """The unified diff in an instrument's answer (fenced or bare)."""
+    for block in DIFF.findall(text or ""):
+        if "--- " in block and "+++ " in block:
+            return block
+    index = (text or "").find("--- ")
+    return text[index:] if index >= 0 and "+++ " in text else ""
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Review or undo the being's changes to its code.")
+    parser.add_argument("action", choices=["list", "show", "approve", "undo"])
+    parser.add_argument("change", nargs="?")
+    parser.add_argument("--repo", default=".")
+    args = parser.parse_args(argv)
+    gate = SelfChange(args.repo, mode="propose")
+    if args.action == "list":
+        print(gate.describe(limit=50))
+    elif args.action == "show":
+        change = gate.changes[args.change]
+        print(f"{change.id} [{change.status}] {change.reason}\n\n{change.diff}\n{change.detail}\n{change.tests[-1500:]}")
+    elif args.action == "approve":
+        print(gate.approve(args.change).detail)
+    else:
+        print(gate.undo(args.change).detail)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

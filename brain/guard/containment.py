@@ -1,0 +1,234 @@
+"""Containment: code the being wrote runs where it cannot reach your things.
+
+The tool sandbox (``tools.py``) bounds mistakes but, as it says itself, is not a
+boundary against code written to get out: the child runs as your user and an absolute
+path reaches your files. That was acceptable while a person read every tool before it
+ran. It is not acceptable once the being may approve its own helpers and test changes
+to its own code without anyone reading them first, so this module draws a real line,
+using the kernel's namespaces (``unshare``):
+
+* **Nothing of yours is visible.** Your home directory (SSH keys, the enrolment keys in
+  ``~/.brain``, credentials), ``/root``, ``/home``, and every path the caller names —
+  the repository, checkpoints, the life recording — are covered by empty in-memory
+  filesystems. The Python installation is put back read-only, so the interpreter and
+  its packages still work even when they live under your home.
+* **Nothing is writable but its box** and a private, size-limited ``/tmp``. The rest of
+  the filesystem is mounted read-only.
+* **No network**: an empty network namespace, with only a loopback that is down.
+* **Its own process tree**: a PID namespace, killed as a whole when the call ends.
+
+What it does not do: it is not a virtual machine. Code that exploits a kernel bug can
+still escape, and devices under ``/dev`` (a GPU) stay usable. It is the standard
+container boundary, and it is checked on every machine before it is relied on:
+``available()`` runs a probe that tries to read a hidden file, write outside the box
+and open a socket, and reports unavailable if any of those succeed. Where the kernel
+does not allow unprivileged namespaces (some distributions restrict them), the probe
+fails and the callers fall back to asking a person — autonomy is only granted where
+containment actually holds.
+"""
+
+from __future__ import annotations
+
+import functools
+import os
+import shutil
+import site
+import subprocess
+import sys
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Dict, List, Optional, Sequence, Tuple
+
+# The prelude runs as root inside the new user namespace (mapped to your user outside),
+# so it can mount, but only within that namespace. Arguments: box, then a count of
+# keep paths and the paths, then a count of hide paths and the paths, then the command.
+PRELUDE = r"""
+set -u
+BOX="$1"; shift
+TMP_SIZE="$1"; shift
+NKEEP="$1"; shift
+KEEP=""; i=0
+while [ "$i" -lt "$NKEEP" ]; do KEEP="$KEEP
+$1"; shift; i=$((i+1)); done
+NHIDE="$1"; shift
+HIDE=""; i=0
+while [ "$i" -lt "$NHIDE" ]; do HIDE="$HIDE
+$1"; shift; i=$((i+1)); done
+NWRITE="$1"; shift
+WRITE=""; i=0
+while [ "$i" -lt "$NWRITE" ]; do WRITE="$WRITE
+$1"; shift; i=$((i+1)); done
+
+mount --make-rprivate / || exit 90
+# Staging: the box and the kept paths are bound here before anything is hidden.
+mount -t tmpfs -o size=1m,mode=0755 none /mnt || exit 91
+mkdir -p /mnt/box /mnt/keep /mnt/w && mount --bind "$BOX" /mnt/box || exit 92
+n=0
+while IFS= read -r w; do
+  [ -z "$w" ] && continue
+  n=$((n+1)); mkdir -p "/mnt/w/$n" && mount --bind "$w" "/mnt/w/$n" || exit 89
+done <<EOF
+$WRITE
+EOF
+n=0
+while IFS= read -r k; do
+  [ -z "$k" ] && continue
+  n=$((n+1)); mkdir -p "/mnt/keep/$n" && mount --rbind "$k" "/mnt/keep/$n" || exit 93
+done <<EOF
+$KEEP
+EOF
+mount -o remount,bind,ro / || exit 94
+while IFS= read -r h; do
+  [ -z "$h" ] && continue
+  if [ -d "$h" ]; then mount -t tmpfs -o size=1m,mode=0755 none "$h" || exit 95; fi
+done <<EOF
+$HIDE
+EOF
+# Put each kept path back where it was, read-only, where hiding covered it.
+n=0
+while IFS= read -r k; do
+  [ -z "$k" ] && continue
+  n=$((n+1))
+  if [ -z "$(ls -A "$k" 2>/dev/null)" ]; then
+    mkdir -p "$k" && mount --rbind "/mnt/keep/$n" "$k" && mount -o remount,bind,ro "$k" || exit 96
+  fi
+done <<EOF
+$KEEP
+EOF
+# The covers themselves become read-only: nothing it writes lands anywhere but its box.
+while IFS= read -r h; do
+  [ -z "$h" ] && continue
+  if [ -d "$h" ]; then mount -o remount,bind,ro "$h" || exit 97; fi
+done <<EOF
+$HIDE
+EOF
+mount -o remount,ro /mnt || exit 98
+mount -t tmpfs -o "size=$TMP_SIZE,mode=1777" none /tmp || exit 99
+export HOME=/mnt/box TMPDIR=/tmp
+cd /mnt/box || exit 100
+exec "$@"
+"""
+
+# What the probe does inside: each line must FAIL for containment to count as holding.
+PROBE = r"""
+import os, socket, sys
+failures = []
+secret = sys.argv[1]
+try:
+    open(secret).read(); failures.append("read a hidden file")
+except OSError:
+    pass
+try:
+    open(sys.argv[2], "w").write("x"); failures.append("wrote outside the box")
+except OSError:
+    pass
+try:
+    socket.create_connection(("1.1.1.1", 53), 1); failures.append("opened a network connection")
+except OSError:
+    pass
+try:
+    open("probe-ok", "w").write("ok")
+except OSError:
+    failures.append("could not write its own box")
+print("|".join(failures) or "held")
+"""
+
+
+@dataclass
+class Contained:
+    returncode: int
+    stdout: str
+    stderr: str
+    timed_out: bool = False
+
+
+def python_paths() -> List[Path]:
+    """Where the interpreter and its packages live — kept visible, read-only."""
+    paths = {Path(sys.prefix), Path(sys.base_prefix), Path(sys.exec_prefix),
+             Path(os.path.realpath(sys.executable)).parent}
+    for entry in list(site.getsitepackages()) + [site.getusersitepackages()]:
+        paths.add(Path(entry))
+    existing = sorted({p.resolve() for p in paths if p.exists()}, key=lambda p: len(p.parts))
+    kept: List[Path] = []
+    for path in existing:                      # a parent covers its children
+        if not any(path == k or k in path.parents for k in kept):
+            kept.append(path)
+    return kept
+
+
+def default_hidden() -> List[Path]:
+    return [Path(p) for p in {str(Path.home()), "/root", "/home"} if Path(p).exists()]
+
+
+def command(argv: Sequence[str], box: Path, hide: Sequence[Path] = (),
+            tmp_size: str = "1g", writable: Sequence[Path] = ()) -> List[str]:
+    """The full argv that runs ``argv`` contained, with ``box`` as its working directory.
+
+    ``writable`` are further directories it may write, seen inside at ``/mnt/w/1``,
+    ``/mnt/w/2``, … in order (``inside(i)``) — for plumbing such as a result file.
+    """
+    keep = [str(p) for p in python_paths()]
+    hidden = [str(Path(p).resolve()) for p in list(default_hidden()) + list(hide) if Path(p).exists()]
+    unshare = shutil.which("unshare") or "unshare"
+    flags = ["--user", "--map-root-user", "--mount", "--net", "--pid", "--fork", "--kill-child"]
+    return ([unshare, *flags, "sh", "-c", PRELUDE, "contain", str(Path(box).resolve()), tmp_size,
+             str(len(keep)), *keep, str(len(hidden)), *hidden,
+             str(len(writable)), *[str(Path(w).resolve()) for w in writable], *argv])
+
+
+def inside(index: int) -> str:
+    """Where the ``index``-th (from 1) ``writable`` directory appears inside."""
+    return f"/mnt/w/{index}"
+
+
+def run(argv: Sequence[str], box: Path, hide: Sequence[Path] = (), timeout: float = 600.0,
+        env: Optional[Dict[str, str]] = None, input: Optional[str] = None,
+        tmp_size: str = "1g") -> Contained:
+    """Run ``argv`` contained. The environment is only what is passed, plus PATH."""
+    box = Path(box)
+    box.mkdir(parents=True, exist_ok=True)
+    clean = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "LANG": "C.UTF-8"}
+    clean.update(env or {})
+    try:
+        done = subprocess.run(command(argv, box, hide, tmp_size), input=input, env=clean,
+                              capture_output=True, text=True, timeout=timeout,
+                              start_new_session=True)
+        return Contained(done.returncode, done.stdout, done.stderr)
+    except subprocess.TimeoutExpired as expired:
+        return Contained(-9, (expired.stdout or b"").decode("utf-8", "replace")
+                         if isinstance(expired.stdout, bytes) else (expired.stdout or ""),
+                         "timed out", timed_out=True)
+
+
+def _probe_root() -> Path:
+    """A real, normally writable place outside the box for the probe to aim at."""
+    for candidate in (Path("/var/tmp"), Path.home() / ".cache", Path(tempfile.gettempdir())):
+        if candidate.is_dir() and os.access(candidate, os.W_OK):
+            return candidate
+    return Path(tempfile.gettempdir())
+
+
+@functools.lru_cache(maxsize=1)
+def available() -> Tuple[bool, str]:
+    """Does containment hold on this machine? Probed, never assumed."""
+    if shutil.which("unshare") is None:
+        return False, "the unshare command is not installed"
+    with tempfile.TemporaryDirectory(prefix="contain-probe-", dir=_probe_root()) as scratch:
+        scratch = Path(scratch)
+        secret_dir = scratch / "secret"
+        secret_dir.mkdir()
+        (secret_dir / "key").write_text("not for the box")
+        outside = scratch / "outside.txt"
+        box = scratch / "box"
+        box.mkdir()
+        result = run([sys.executable, "-I", "-c", PROBE, str(secret_dir / "key"), str(outside)],
+                     box, hide=[secret_dir], timeout=60, tmp_size="16m")
+        if result.returncode != 0:
+            return False, f"namespaces are not allowed here ({(result.stderr or '').strip()[-200:]})"
+        verdict = result.stdout.strip().splitlines()[-1] if result.stdout.strip() else ""
+        if verdict != "held":
+            return False, f"containment did not hold: {verdict or 'no answer from the probe'}"
+        if outside.exists() or not (box / "probe-ok").exists():
+            return False, "containment did not hold: the filesystem view was wrong"
+        return True, "held: hidden files unreadable, nothing writable outside its box, no network"

@@ -647,9 +647,13 @@ def sleep_live(
     self_model=None,
     loaded_steps: Optional[int] = None,
     total_steps: int = TRAINING_TOTAL_STEPS,
+    run: Optional[Callable] = None,
     **options,
 ) -> Dict[str, object]:
     """Sleep the brain a conversation is using, then hand it back awake.
+
+    ``run`` replaces the sleep itself with another measured round over the same
+    trainer — ``tuning.tune`` with a plan the self chose — called as ``sleep`` is.
 
     A trainer is built around the live brain for the length of the sleep and dropped
     afterwards, so a conversation does not carry an optimizer's memory between sleeps.
@@ -694,8 +698,8 @@ def sleep_live(
         del live
         if self_model is not None:
             trainer.self_model = self_model
-        report = sleep(trainer, journal, text_root(corpora), episodic,
-                       trainer.self_model, **options)
+        report = (run or sleep)(trainer, journal, text_root(corpora), episodic,
+                                trainer.self_model, **options)
         report["checkpoint_steps"] = loaded_steps
         if report["kept"]:
             saved = trainer.save(checkpoint)

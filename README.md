@@ -194,21 +194,29 @@ under 4-bit.
 
 ---
 
-## Tools it writes
+## Changing itself
 
-It can write tools as well as use them. **Nothing it writes runs until a person
-approves it.** Approval is recorded in a hash manifest that only `approve()` writes, so
-no text the model produces can approve itself. Changing an approved file afterwards
-voids the approval. Approved tools run in a separate process with:
+It may change its own core, its helpers and its code. Each change is measured, kept
+only if it passes, and reversible. The full account is in
+[docs/self-change.md](docs/self-change.md).
 
-- a timeout, its own working directory, and memory and file-size limits;
-- JSON in and out;
-- no network unless you granted it when approving, using an empty network namespace
-  where the kernel allows one.
+- **`/tune`**: it picks how to train its core, or to **grow** its workspace by a layer
+  that starts as an exact identity. It learns which plans help it. A round that makes
+  it forget held-out text is undone.
+- **Helpers it writes** may be approved by itself (`--self-approve-tools on`, the
+  default). They then always run *contained*: your files hidden, no network, nothing
+  writable outside their own directory. Network access still needs you.
+- **`/improve [why]`**: its voice writes a change to its own code. The whole test
+  suite runs on a copy, contained. In `--self-change auto` (the default), a change
+  that passes is committed under the author `Self-change`. `/changes undo ID` reverts
+  it. Nothing is pushed.
 
-**This is not a security boundary.** The tool runs as your user and can reach anything
-your user can by absolute path. Run the whole thing as a user that owns nothing you
-would miss.
+**Autonomy needs containment.** Containment uses Linux namespaces and is probed on
+every start. Where it does not hold, its changes and helpers wait for you instead.
+**What it cannot change:** the gate and the sandbox, how it is measured (evaluation
+code, existing tests, the interoceptive monitor), the keys to your other machines,
+checkpoint saving and data. A self that could edit those could make any claim about
+itself true.
 
 ---
 
@@ -493,6 +501,25 @@ Or grow two cortices at once, which one card cannot do:
 python train_reading.py corpora/text  --preset 32gb --device cuda:0
 python train_vision.py  corpora/video --preset 16gb --device cuda:1
 ```
+
+---
+
+## Is it aware of itself?
+
+`/aware` in `talk.py` runs four tests on the live brain. Each is checked against a
+control. None of them can say whether anything is experienced, and none claims to.
+
+| Test | Passes when | Control |
+|---|---|---|
+| **Injection** | Something planted in one stream (noise, amplification, a real percept from another moment) is detected from its self-state alone, **on kinds of injection and moments the reader never saw**, and the stream is named | The same moment lived twice from an identical snapshot; shuffled-label readers |
+| **Privileged self-knowledge** | Its self-state predicts its next choice better than everything a watcher sees: recent words, last action, position in the turn, elapsed time | Shuffled self-states; at least 100 decisions |
+| **Self-recognition** | Its own drafts are more predictable to it than other people's words (necessary, never sufficient) | Shuffled labels |
+| **Attribution** | Cued by a question, memory returns who told it | Base rate of the commonest source |
+
+Baseline on an untrained and on a briefly trained brain: planted perturbations do
+reach the self-state, while detection on unseen kinds, naming the stream and
+privileged self-knowledge are all at chance. Training for introspection comes next.
+`selfcheck.py` reads privileged self-knowledge from the decision log without a GPU.
 
 ---
 

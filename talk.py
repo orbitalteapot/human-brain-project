@@ -40,6 +40,10 @@ Commands, typed at the prompt:
   /value            how much each kind of action has actually helped it
   /advisors         which consultants it has asked, per domain, and what each answer did
   /aware            the self-awareness tests, each against a control (takes a minute)
+  /tune [MINUTES]   it chooses how to train its core (or to grow it), measured and undone if it harms
+  /tuning           what each way of training has done for it
+  /improve [WHY]    it changes its own code, for WHY or for its goal; tested contained, then kept
+  /changes          its changes to its own code; /changes show|approve|undo ID
   /tools            what it can do
   /pending          tools it wrote that are waiting for you
   /show NAME        read the source of a pending tool before deciding
@@ -90,6 +94,15 @@ def main() -> None:
     parser.add_argument("--aux-wait", type=float, default=10.0, metavar="SECONDS",
                         help="how long --aux waits for enrolled devices to connect")
     parser.add_argument("--device", default="auto")
+    parser.add_argument("--self-change", choices=["auto", "propose", "off"], default="auto",
+                        help="may it change its own code? auto: changes that pass the whole "
+                             "test suite, run contained, are kept (only where containment "
+                             "holds; elsewhere they wait for you). Default auto")
+    parser.add_argument("--self-approve-tools", choices=["on", "off"], default="on",
+                        help="may it approve helpers it wrote? They then always run contained, "
+                             "without network; only where containment holds. Default on")
+    parser.add_argument("--memory-budget-gb", type=float, default=None,
+                        help="the most training memory growing its core may reach")
     parser.add_argument("--deliberation", type=int, default=3,
                         help="actions it may take before answering")
     parser.add_argument("--learn-every", type=int, default=4,
@@ -139,6 +152,22 @@ def main() -> None:
     toolbox, self_model = mind.toolbox, mind.self_model
     felt = mind.body.recent_events(1)[-1].seq if mind.body.recent_events(1) else 0
 
+    # What it may change about itself — the owner's settings, never its own.
+    from brain.guard import containment
+    from brain.guard.selfchange import SelfChange
+
+    repo = Path(__file__).resolve().parent
+    toolbox.self_approval = args.self_approve_tools == "on"
+    toolbox.hidden = [p for p in (args.checkpoint.resolve().parent, args.corpora.resolve(), repo)
+                      if p.exists()]
+    mind.selfchange = SelfChange(repo, mode=args.self_change) if (repo / ".git").exists() else None
+    if args.memory_budget_gb:
+        mind.tuner.memory_budget_bytes = args.memory_budget_gb * 1e9
+    held, why = containment.available()
+    if args.self_change == "auto" or toolbox.self_approval:
+        print(f"Containment {'holds' if held else 'does NOT hold'}: {why}"
+              + ("" if held else " — its changes and helpers will wait for you."))
+
     show_trace = True
     turns = 0
     print("\nTalk to it. /help for commands.\n")
@@ -173,6 +202,46 @@ def main() -> None:
                               f"mean effect on confidence {row['mean_reward']:+.4f}")
                 elif command == "advisors":
                     print(mind.advisors.describe())
+                elif command == "tune":
+                    from brain.agency.tuning import describe_round, tune
+
+                    observation = session.self_observation
+                    temperature = (float(observation["temperature"].float().mean())
+                                   if observation is not None else 1.0)
+                    plan, why = mind.tuner.choose(brain, cfg, temperature=temperature)
+                    print(f"It chose to tune with '{plan}' ({why}).")
+                    try:
+                        report = sleep_live(
+                            brain, cfg, device, args.checkpoint, args.corpora, args.journal,
+                            episodic=episodic, self_model=self_model, loaded_steps=loaded_steps,
+                            log=print, minutes=float(argument) if argument else DEFAULT_MINUTES,
+                            run=lambda trainer, *rest, **options: tune(trainer, plan, *rest, **options),
+                        )
+                    except ValueError as error:
+                        print(f"Not tuning: {error}")
+                        continue
+                    loaded_steps = report.get("checkpoint_steps", loaded_steps)
+                    if report.get("slept"):
+                        mind.tuner.credit(plan, report)
+                    print(describe_round(report, why))
+                elif command == "tuning":
+                    print(mind.tuner.describe())
+                elif command == "improve":
+                    print(mind.write_change(argument))
+                elif command == "changes":
+                    action, _, ident = argument.partition(" ")
+                    gate = mind.selfchange
+                    if gate is None:
+                        print("Self-change is not set up.")
+                    elif action == "show" and ident in gate.changes:
+                        change = gate.changes[ident]
+                        print(f"{change.id} [{change.status}] {change.reason}\n\n{change.diff}\n{change.detail}")
+                    elif action == "approve" and ident:
+                        print(gate.approve(ident).detail)
+                    elif action == "undo" and ident:
+                        print(gate.undo(ident).detail)
+                    else:
+                        print(gate.describe())
                 elif command == "aware":
                     from brain.eval.awareness import awareness_lines, run_battery
 
