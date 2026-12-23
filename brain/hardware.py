@@ -34,6 +34,7 @@ Turning it off to "use the memory" is the trade run backwards.
 from __future__ import annotations
 
 import platform
+import re
 from dataclasses import dataclass
 from typing import Optional
 
@@ -200,3 +201,74 @@ def loader_settings(machine: Optional[Machine] = None) -> dict:
         "pin_memory": machine.is_gpu and not machine.unified,
         "persistent_workers": True,
     }
+
+
+# ------------------------------------------------------------------ teacher
+# A frozen teacher (brain/teacher.py) sits beside the brain for the whole run, and it is
+# not small: 5 GB for a 7B model at 4-bit, 60 GB and more for a large one in bf16. These
+# helpers answer the questions that can be asked before it is loaded. They live here
+# rather than in a script so that preflight and the memory probe give the same answer.
+
+# Rough resident bytes per parameter of an open-weights teacher, by how it is loaded.
+# NOT measured here — scripts/vram_probe.py loads the teacher and measures it. bf16 is two
+# bytes exactly. NF4 with double quantization is about half a byte, but bitsandbytes
+# leaves the input embedding and the output layer in bf16, and over a 150k-token
+# vocabulary those are a large share of a small model: about 0.7 bytes/param on average
+# for a 7B (arithmetic on Qwen2.5-7B's shapes gives ~5.5 GB), nearer 0.55 for a 70B. int8
+# likewise lands a little over one. The figures are the small-model end, so they lean high.
+TEACHER_BYTES_PER_PARAM = {"none": 2.0, "8bit": 1.2, "4bit": 0.7}
+
+
+def teacher_parameters_from_name(name: str) -> Optional[float]:
+    """The parameter count a model's name advertises, or None if it does not say.
+
+    ``Qwen/Qwen2.5-7B-Instruct`` -> 7e9, ``Qwen2.5-0.5B`` -> 5e8, ``Qwen3-30B-A3B`` -> 3e10.
+    A name is a claim, not a measurement; it is used only to put a rough size on a
+    warning before anything is downloaded. For a mixture of experts the advertised
+    figure is the total, which is the one that occupies memory, and the ``A3B`` active
+    count is skipped because it follows a letter.
+    """
+    stem = name.rstrip("/").split("/")[-1]
+    match = re.search(r"(?<![A-Za-z0-9.])(\d+(?:\.\d+)?)([BbMm])(?![A-Za-z])", stem)
+    if match is None:
+        return None
+    scale = 1e9 if match.group(2) in "Bb" else 1e6
+    return float(match.group(1)) * scale
+
+
+def teacher_budget_note(name: str, quantize: str) -> str:
+    """One line on what a teacher will hold resident, labelled as the estimate it is."""
+    # Anything but 4bit/8bit loads unquantized (brain/core/backend.py: OpenCore.load).
+    quantize = quantize if quantize in TEACHER_BYTES_PER_PARAM else "none"
+    per = TEACHER_BYTES_PER_PARAM[quantize]
+    label = {"none": "bf16", "8bit": "8-bit", "4bit": "4-bit"}[quantize]
+    params = teacher_parameters_from_name(name)
+    if params is None:
+        return f"~{per:g} bytes/param in {label}; its size is not in its name"
+    gib = params * per / 2**30
+    return (
+        f"~{gib:.1f} GiB" if gib < 10 else f"~{gib:.0f} GiB"
+    ) + f" in {label} for {params / 1e9:g}B parameters (estimated from its name)"
+
+
+def teacher_tokenizer_problem(teacher: str, tokenizer: str) -> Optional[str]:
+    """Why distillation would be off with this pairing, or None if it is defined.
+
+    Distillation is a KL divergence between the brain's next-token distribution and the
+    teacher's, which is undefined unless both are over the same vocabulary. The trainer
+    checks this and, on a mismatch, prints one line and carries on WITHOUT distilling —
+    the right bargain mid-fortnight, and a silent waste of a resident 5-60 GB model if
+    it is the state the run starts in. The only spelling that guarantees a shared token
+    space is the teacher's own tokenizer, so that is what is required.
+    """
+    teacher = (teacher or "").strip()
+    if not teacher:
+        return None
+    tokenizer = (tokenizer or "byte").strip()
+    if tokenizer == f"hf:{teacher}":
+        return None
+    return (
+        f"tokenizer is {tokenizer!r} but the teacher is {teacher!r}; only hf:{teacher} "
+        f"guarantees the shared vocabulary distillation needs, and without one the "
+        f"trainer turns distillation off and the resident teacher teaches nothing"
+    )
