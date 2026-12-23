@@ -27,6 +27,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+from .. import modalities
 from ..config import Config
 
 
@@ -42,8 +43,12 @@ class Hippocampus(nn.Module):
         # Recall heads: read stored modality content back out of the trace. Deeper than
         # a single projection, because a linear map from the trace makes the memory
         # reconstruction objective almost free to satisfy and therefore uninformative.
-        self.reconstruct_video_latent = self._recall_head(cfg.memory_dim, dim)
-        self.reconstruct_audio = self._recall_head(cfg.memory_dim, dim)
+        # Only for the senses the brain is made with (``brain/modalities.py``): there
+        # is nothing to recall of a sense it does not have.
+        if modalities.sees(cfg):
+            self.reconstruct_video_latent = self._recall_head(cfg.memory_dim, dim)
+        if modalities.hears(cfg):
+            self.reconstruct_audio = self._recall_head(cfg.memory_dim, dim)
         self.reconstruct_text = self._recall_head(cfg.memory_dim, dim)
 
         # Retrieval: query the episodic store, project what comes back into workspace

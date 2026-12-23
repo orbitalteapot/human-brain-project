@@ -39,6 +39,7 @@ from typing import Optional
 import torch
 import torch.nn as nn
 
+from .. import modalities
 from ..config import Config
 from .modulation import TopDownModulation
 
@@ -55,18 +56,23 @@ class Thalamus(nn.Module):
         )
         if getattr(cfg, "senses", "grown") == "pretrained":
             # Identity at first (zero-initialised), as the grown senses' modulation is.
-            self.vision_gain = TopDownModulation(dim)
-            self.hearing_gain = TopDownModulation(dim)
+            # One per sense the brain is made with (``brain/modalities.py``).
+            if modalities.sees(cfg):
+                self.vision_gain = TopDownModulation(dim)
+            if modalities.hears(cfg):
+                self.hearing_gain = TopDownModulation(dim)
 
     def attend(self, seen: dict, heard: dict, context: Optional[torch.Tensor]):
         """The borrowed senses' tokens as the workspace receives them: each sense's
         slots / frames under a gain and shift set by the top-down ``context``. The
         senses' own token sets are left as they were (what the world was, for the
         objectives that score it); only what enters the workspace is attended."""
-        if context is None or not hasattr(self, "vision_gain"):
+        if context is None:
             return seen, heard
-        seen = dict(seen, slots_last=self.vision_gain(seen["slots_last"], context))
-        heard = dict(heard, frames=self.hearing_gain(heard["frames"], context))
+        if seen is not None and hasattr(self, "vision_gain"):
+            seen = dict(seen, slots_last=self.vision_gain(seen["slots_last"], context))
+        if heard is not None and hasattr(self, "hearing_gain"):
+            heard = dict(heard, frames=self.hearing_gain(heard["frames"], context))
         return seen, heard
 
     def forward(self, sensors: torch.Tensor) -> torch.Tensor:

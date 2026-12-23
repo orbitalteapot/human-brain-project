@@ -4,7 +4,9 @@ The page at ``/mind`` polls ``/api/mind`` and draws what this returns. Every num
 read from something measured — the regions' activity through forward hooks, the self's
 interoceptive state, the policy's own distribution, the Mind's records — and nothing is
 computed here for the sake of the picture. When a piece is absent (no Mind, no enrolled
-devices, nothing perceived yet) it is reported absent rather than drawn as zero.
+devices, nothing perceived yet) it is reported absent rather than drawn as zero — and a
+region the brain was made without (``map.absent``: a sense left out of its modalities)
+is drawn as absent, never as idle.
 
 ``body`` is the self's body schema (``brain/selfhood/body.py``): the Mind's own when it
 has one; otherwise, when a coordinator in another process writes ``status.json``, a
@@ -253,9 +255,18 @@ class MindView:
     # ------------------------------------------------------------ snapshot
     def snapshot(self) -> Dict[str, object]:
         regions = self.probe.snapshot() if self.probe is not None else {}
+        # Regions this brain was made without are absent, which the page draws as such
+        # — not as idle, and not as "not running now".
+        cfg = getattr(self.session, "cfg", None)
+        if cfg is not None:
+            from ..modalities import absent_regions
+
+            absent = absent_regions(cfg)
+        else:
+            absent = {}
         return {
             "time": time.time(),
-            "map": {"regions": REGIONS, "edges": EDGES},
+            "map": {"regions": REGIONS, "edges": EDGES, "absent": absent},
             "activity": regions,
             "self": self._self(),
             "choosing": self._choosing(),

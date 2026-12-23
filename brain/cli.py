@@ -76,6 +76,18 @@ def load_config(
                 from .config import BORROWED
 
                 cfg = replace(cfg, image_size=BORROWED["image_size"])
+        if cfg.modalities != stored.modalities:
+            # What it takes in may change too: a sense gained is built fresh, one removed
+            # is dropped, and the core keeps every weight (the trainer's load says so).
+            from . import modalities
+
+            gained = [m for m in cfg.modalities if m not in stored.modalities]
+            lost = [m for m in stored.modalities if m not in cfg.modalities]
+            print(f"Modalities: {modalities.text(stored.modalities)} → "
+                  f"{modalities.text(cfg.modalities)}. The core is kept"
+                  + (f"; {modalities.text(gained)} is new and starts untrained" if gained else "")
+                  + (f"; {modalities.text(lost)} is removed and its weights dropped"
+                     if lost else "") + ".")
         if cfg.tokenizer != stored.tokenizer:
             # The language heads are vocab x model_dim. A different vocabulary makes them
             # a different shape, load_compatible skips them with one line in the log, and
@@ -121,6 +133,15 @@ def load_config(
                 print(f"  vocabulary for life: {cfg.tokenizer}"
                       + ("" if trimmed else "  (run scripts/build_vocabulary.py first to "
                          "cut it to your corpus)"))
+    if preset and cfg.modalities != Config().modalities:
+        # The preset's note is for a brain with every sense; say what this one costs.
+        from . import modalities
+
+        try:
+            print(f"  made with {modalities.describe_run(cfg, PRESETS[preset]['batch_size'])}")
+        except Exception as error:     # never stop a run over a report
+            print(f"  made with {modalities.text(cfg.modalities)} (size not estimated: "
+                  f"{type(error).__name__})")
     return cfg
 
 
@@ -146,6 +167,10 @@ def common_arguments(parser: argparse.ArgumentParser, checkpoint: str) -> argpar
     parser.add_argument(
         "--set", action="append", metavar="field=value", help="override any Config field"
     )
+    # What it is made to take in: --modalities text[,hearing[,vision]] (as --set).
+    from . import modalities
+
+    modalities.add_argument(parser)
     # Borrowed senses (senses=pretrained): where their frozen encoders run.
     from .regionparallel.launch import add_feature_arguments
 

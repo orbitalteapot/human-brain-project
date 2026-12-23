@@ -5,7 +5,7 @@ import json
 import typing
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional, Sequence, Union
+from typing import Optional, Sequence, Tuple, Union
 
 import torch
 
@@ -17,10 +17,18 @@ PARAM_DTYPES = {"fp32": torch.float32, "bf16": torch.bfloat16}
 
 
 SENSES = ("grown", "pretrained")
+#: What a brain can be built to take in. Text is always there; the senses are optional
+#: (``brain/modalities.py``).
+MODALITIES = ("text", "hearing", "vision")
 
 
 @dataclass
 class Config:
+    # What the brain is made to take in: text always, hearing and vision by choice. A
+    # modality left out is not built at all — no region, no parameter, no loader for it
+    # (``brain/modalities.py``). The default is all three.
+    modalities: Tuple[str, ...] = MODALITIES
+
     # Where seeing and hearing come from.
     #
     #   grown        the senses are grown from the life like everything else: vision
@@ -287,6 +295,15 @@ class Config:
             # Caught here rather than at load time, which is after the brain is built:
             # a typo should not cost the minutes it takes to get there.
             raise ValueError("teacher_max_gb must be 0 (no cap) or positive")
+        self.modalities = parse_modalities(self.modalities)
+
+    @property
+    def has_vision(self) -> bool:
+        return "vision" in self.modalities
+
+    @property
+    def has_hearing(self) -> bool:
+        return "hearing" in self.modalities
 
     @property
     def borrowed_senses(self) -> bool:
@@ -327,8 +344,8 @@ class Config:
     def workspace_tokens(self) -> int:
         """Slots + audio + text + retrieved memory + self + sensor + brainstem + CLS."""
         return (
-            self.num_object_slots
-            + self.workspace_audio_tokens
+            (self.num_object_slots if self.has_vision else 0)
+            + (self.workspace_audio_tokens if self.has_hearing else 0)
             + self.workspace_text_tokens
             + self.workspace_memory_tokens
             + self.workspace_self_tokens
@@ -476,6 +493,24 @@ PRESETS = {
         "note": "17M · for checking the plumbing works, not for learning anything",
     },
 }
+
+
+def parse_modalities(value) -> Tuple[str, ...]:
+    """``"text,hearing"``, a list, or a tuple to the canonical tuple (in ``MODALITIES``
+    order). Text is always among them: the language path is the core's, not a sense."""
+    if isinstance(value, str):
+        items = [part.strip().lower() for part in value.replace("+", ",").split(",")]
+    else:
+        items = [str(part).strip().lower() for part in (value or ())]
+    items = [item for item in items if item]
+    unknown = sorted(set(items) - set(MODALITIES))
+    if unknown:
+        raise ValueError(f"unknown modalities {unknown}; choose from {MODALITIES} "
+                         f"(text always, hearing and vision optional)")
+    if "text" not in items:
+        raise ValueError("modalities must include text: reading and writing are the "
+                         "core's, and every brain has them (e.g. text,hearing)")
+    return tuple(m for m in MODALITIES if m in items)
 
 
 def apply_preset(cfg: "Config", name: str) -> "Config":

@@ -41,7 +41,10 @@ from brain.cli import common_arguments, format_metrics, load_config, resolve_dev
 from brain.curriculum import Curriculum
 from brain.hardware import loader_settings
 from brain.runlock import acquire, release
-from brain.data import MediaWindowDataset, MixedCorpusSampler, SpeechCorpusDataset, TextCorpusDataset
+from brain.data import (
+    LivedReadingDataset, MediaWindowDataset, MixedCorpusSampler, SpeechCorpusDataset,
+    TextCorpusDataset,
+)
 from brain.eval import CollapseMonitor
 from brain.regionparallel.launch import (
     add_split_arguments, corpus_roots, start_features, start_split,
@@ -61,13 +64,29 @@ def build_corpora(root: Path, cfg, args, frames: bool = True):
     """Whatever subdirectories exist become the diet; missing ones are simply absent.
 
     ``frames=False`` when borrowed senses are served by feature hosts: they read the
-    pixels from their own copies, so this machine decodes no frame into memory."""
+    pixels from their own copies, so this machine decodes no frame into memory.
+
+    Only what the brain is made to take in (``cfg.modalities``): without sight the
+    life's video stream is never decoded (its sound and transcripts are the media);
+    without hearing there is no speech corpus; with text alone the lived experience is
+    reading (``LivedReadingDataset``) and nothing in video/ is read at all."""
+    from brain import modalities
+
+    sees, hears = modalities.sees(cfg), modalities.hears(cfg)
     loaders = {}
-    if (root / "video").is_dir() or root.suffix.lower() in MediaWindowDataset.SUPPORTED:
+    if not (sees or hears):
+        if (root / "text").is_dir():
+            loaders["media"] = DataLoader(
+                LivedReadingDataset(root / "text", cfg, sequence_length=cfg.sequence_length,
+                                    seed=1),
+                batch_size=args.batch_size, num_workers=max(args.workers // 2, 0),
+                pin_memory=_PIN, drop_last=True,
+            )
+    elif (root / "video").is_dir() or root.suffix.lower() in MediaWindowDataset.SUPPORTED:
         media_root = root / "video" if (root / "video").is_dir() else root
         loaders["media"] = DataLoader(
             MediaWindowDataset(media_root, cfg, sequence_length=cfg.sequence_length,
-                               frames=frames),
+                               frames=frames and sees, video=sees),
             batch_size=args.batch_size, num_workers=args.workers,
             pin_memory=_PIN, drop_last=True,
             persistent_workers=args.workers > 0,
@@ -78,7 +97,7 @@ def build_corpora(root: Path, cfg, args, frames: bool = True):
             batch_size=args.batch_size, num_workers=max(args.workers // 2, 0),
             pin_memory=_PIN, drop_last=True,
         )
-    if (root / "speech").is_dir():
+    if (root / "speech").is_dir() and hears:
         loaders["speech"] = DataLoader(
             SpeechCorpusDataset(root / "speech", cfg),
             batch_size=args.batch_size, num_workers=max(args.workers // 2, 0),
@@ -116,7 +135,9 @@ def main() -> None:
     # Borrowed senses: their frozen encoders on the feature hosts (or here, only when
     # the owner said --encode-on-coordinator).
     features = None
-    if cfg.senses == "pretrained":
+    from brain import modalities
+
+    if cfg.senses == "pretrained" and modalities.senses(cfg):   # none: no host needed
         features, region_server = start_features(args, cfg, device,
                                                  corpus_roots(args.corpora)[0])
 
@@ -144,6 +165,8 @@ def main() -> None:
     # rather than in jumps at stage boundaries.
     sampler = MixedCorpusSampler(loaders, curriculum.diet)
     print(f"Corpora: {', '.join(sorted(loaders))} · stage {curriculum.stage.name}")
+    print(f"Made with {modalities.text(modalities.present(cfg))}"
+          + "".join(f" · {line}" for line in modalities.made_without(modalities.absent(cfg))))
 
     monitor = CollapseMonitor()
     publisher = None

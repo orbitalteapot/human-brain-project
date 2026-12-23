@@ -17,6 +17,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+from .. import modalities
 from ..config import Config
 
 
@@ -24,8 +25,12 @@ class AssociationCortex(nn.Module):
     def __init__(self, cfg: Config):
         super().__init__()
         dim = cfg.model_dim
-        self.video_projector = nn.Linear(dim, dim)
-        self.audio_projector = nn.Linear(dim, dim)
+        # Audio-visual alignment needs both senses; binding words to objects needs
+        # sight. A brain made without sight has no association cortex at all
+        # (``Brain.__init__``, ``brain/modalities.py``).
+        if modalities.sees(cfg) and modalities.hears(cfg):
+            self.video_projector = nn.Linear(dim, dim)
+            self.audio_projector = nn.Linear(dim, dim)
         self.text_projector = nn.Linear(dim, dim)
         self.object_projector = nn.Linear(dim, dim)
         self.word_query = nn.Linear(dim, dim)

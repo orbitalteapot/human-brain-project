@@ -47,6 +47,7 @@ from .losses import (
     variance_covariance,
 )
 from .curiosity import Curiosity
+from . import modalities
 from .regions import senses as sense_tokens
 from .regions import sources
 from .regions.basal_ganglia import mask_actions
@@ -141,6 +142,9 @@ class LifespanTrainer:
                 "frozen encoders served by the feature hosts (--feature-hosts), and their "
                 "trainable parts stay here with the core.")
         self.sense_features = features
+        # What it is made to take in (``brain/modalities.py``): a sense it was made
+        # without has no loader, no objective and no step here.
+        self.sees, self.hears = modalities.sees(cfg), modalities.hears(cfg)
         if features is not None:
             # A brain shared with a conversation keeps the source it was given there.
             model.feature_source = features
@@ -322,7 +326,8 @@ class LifespanTrainer:
         """The modules the EMA copy here mirrors: every one on the path to a workspace
         state, less the senses trained elsewhere (their copy is kept where they are)."""
         split = set(self.regions.order) if self.regions is not None else set()
-        return tuple(name for name in TARGET_MODULES if name not in split)
+        return tuple(name for name in TARGET_MODULES if name not in split
+                     and getattr(self.model, name, None) is not None)
 
     def _name_groups(self, groups):
         """Each optimizer group's parameters by name — how a checkpoint is assembled
@@ -376,19 +381,23 @@ class LifespanTrainer:
         remote = self._remote()
         regions = self.target
         features = kwargs.get("features")
-        if self.borrowed:
+        slots = acoustic = None      # a sense it was made without has no target tokens
+        if not self.sees:
+            pass
+        elif self.borrowed:
             # The EMA copy of the trainable parts, on the same frozen features.
             slots = sense_tokens.vision_target_tokens(regions["visual_cortex"](
                 features=features["vision"], decode=False))["slots_last"]
-            acoustic = sense_tokens.hearing_target_tokens(regions["auditory_cortex"](
-                None, mask_input=False, features=features["hearing"]))
         elif VISION in remote:
             slots = self.regions.target(window, VISION)["slots_last"]
         else:
             slots = sense_tokens.vision_target_tokens(
                 regions["visual_cortex"](kwargs["video"], decode=False))["slots_last"]
-        if self.borrowed:
+        if not self.hears:
             pass
+        elif self.borrowed:
+            acoustic = sense_tokens.hearing_target_tokens(regions["auditory_cortex"](
+                None, mask_input=False, features=features["hearing"]))
         elif HEARING in remote:
             acoustic = self.regions.target(window, HEARING)
         else:
@@ -401,18 +410,21 @@ class LifespanTrainer:
             text_padding = language["padding_mask"]
         else:
             shape = (kwargs["text"].shape[0], kwargs["text"].shape[1], self.cfg.model_dim)
-            text_tokens = torch.zeros(shape, device=self.device, dtype=slots.dtype)
+            like = slots if slots is not None else (
+                acoustic["frames"] if acoustic is not None else None)
+            text_tokens = torch.zeros(shape, device=self.device,
+                                      dtype=self.cfg.torch_dtype if like is None else like.dtype)
             text_padding = torch.zeros(shape[:2], dtype=torch.bool, device=self.device)
         return regions["prefrontal_cortex"](
             slots=slots,
-            audio_frames=acoustic["frames"],
+            audio_frames=None if acoustic is None else acoustic["frames"],
             text_tokens=text_tokens,
             sensor=regions["thalamus"](kwargs["sensors"]),
             brainstem=regions["brainstem"](
                 kwargs["telemetry"], kwargs["drives"], kwargs["age_fraction"]
             ),
             memory_tokens=None,
-            audio_padding=acoustic["padding_mask"],
+            audio_padding=None if acoustic is None else acoustic["padding_mask"],
             text_padding=text_padding,
         )["latent"]
 
@@ -686,6 +698,9 @@ class LifespanTrainer:
         for micro, (start, end) in enumerate(regions.partition):
             given: Dict[str, dict] = {}
             for region in sense_tokens.SENSES:
+                if getattr(self.model, region, None) is None:
+                    given[region] = None           # made without it: no tokens at all
+                    continue
                 if region in remote:
                     given[region] = regions.tokens(window, micro, region)
                     continue
@@ -739,21 +754,27 @@ class LifespanTrainer:
         if self.borrowed:
             from .regions.borrowed import masked_feature_loss
 
-            out.update(sense_tokens.borrowed_vision_objectives(
-                current["visual_reconstruction"], current["visual_target"],
-                current["decoder_masks"], current["identity"]))
-            out["audio_recon"] = masked_feature_loss(
-                current["audio_reconstruction"], current["audio_target"],
-                current["audio_mask"], current.get("audio_padding"))
+            if self.sees:
+                out.update(sense_tokens.borrowed_vision_objectives(
+                    current["visual_reconstruction"], current["visual_target"],
+                    current["decoder_masks"], current["identity"]))
+            if self.hears:
+                out["audio_recon"] = masked_feature_loss(
+                    current["audio_reconstruction"], current["audio_target"],
+                    current["audio_mask"], current.get("audio_padding"))
             return out
-        if VISION in remote:
+        if not self.sees:
+            pass
+        elif VISION in remote:
             out.update(self.regions.objectives(index, VISION))
         else:
             out.update(sense_tokens.vision_objectives(
                 current["visual_reconstruction"], current["decoded_frames"],
                 current["decoder_masks"], current["identity"],
                 video[:, index].to(self.cfg.torch_dtype)))
-        if HEARING in remote:
+        if not self.hears:
+            pass
+        elif HEARING in remote:
             out.update(self.regions.objectives(index, HEARING))
         else:
             out.update(sense_tokens.hearing_objectives(
@@ -831,13 +852,16 @@ class LifespanTrainer:
         # Borrowed senses: the frozen encoders' features for every window of the batch,
         # from the feature hosts (waiting — paused — while none serves an encoder). The
         # frames are not needed here at all; the sound only for the measured mel.
-        features = self._media_features(batch) if self.borrowed else None
-        video = None if (VISION in remote or self.borrowed) else \
+        features = (self._media_features(batch)
+                    if self.borrowed and (self.sees or self.hears) else None)
+        video = None if (VISION in remote or self.borrowed or not self.sees) else \
             batch["video"].to(self.device, non_blocking=True)
-        audio = None if HEARING in remote else batch["audio"].to(self.device, non_blocking=True)
+        audio = None if (HEARING in remote or not self.hears) else \
+            batch["audio"].to(self.device, non_blocking=True)
         text = batch["text"].to(self.device, non_blocking=True)
         sensors = batch["sensors"].to(self.device, non_blocking=True)
-        audio_present = batch["audio_present"].to(self.device, dtype=torch.bool)
+        audio_present = (batch["audio_present"].to(self.device, dtype=torch.bool)
+                         if self.hears else None)
         text_present = batch["text_present"].to(self.device, dtype=torch.bool)
 
         batch_size, length = text.shape[0], text.shape[1]
@@ -845,6 +869,9 @@ class LifespanTrainer:
         telemetry, drives, age = self._context(batch_size)
         gates = self.curriculum.gates()
         grounding_gate = gates["grounding"]
+        # What it reads is perceived under the grounding gate — except by a brain made
+        # without any sense, for which reading is the whole of what it perceives.
+        perceive_text = grounding_gate if (self.sees or self.hears) else 1.0
         dtype = self.cfg.torch_dtype
 
         totals: Dict[str, torch.Tensor] = {}
@@ -867,7 +894,7 @@ class LifespanTrainer:
             self.regions.begin(batch, length)
         with self._autocast():
             for index in range(length):
-                gate = torch.full((batch_size, 1), grounding_gate, device=self.device, dtype=dtype)
+                gate = torch.full((batch_size, 1), perceive_text, device=self.device, dtype=dtype)
                 perceive = (functools.partial(self._encode_split, index) if remote
                             else self.model.encode)
                 current = perceive(
@@ -965,42 +992,42 @@ class LifespanTrainer:
                 for name, value in self._sense_objectives(index, current, video).items():
                     accumulate(name, value)
 
-                accumulate(
-                    "audio_visual",
-                    masked_contrastive_loss(
-                        self.model.association.video_projector(current["video"]),
-                        self.model.association.audio_projector(current["audio"]),
-                        audio_present[:, index],
-                        self.cfg.contrastive_temperature,
-                        self.audiovisual_queue.negatives(),
-                    ),
-                )
+                if self.sees and self.hears:
+                    accumulate(
+                        "audio_visual",
+                        masked_contrastive_loss(
+                            self.model.association.video_projector(current["video"]),
+                            self.model.association.audio_projector(current["audio"]),
+                            audio_present[:, index],
+                            self.cfg.contrastive_temperature,
+                            self.audiovisual_queue.negatives(),
+                        ),
+                    )
 
                 # Memory is asked what it saw, what it heard, and what was said. The
                 # third was built and never scored — 5.5M parameters that could not
                 # learn, on the one modality a question is most likely to be about.
-                accumulate(
-                    "memory_recall",
-                    (
-                        F.smooth_l1_loss(
-                            self.model.hippocampus.reconstruct_video_latent(current["memory"]),
-                            current["video"].detach(),
-                        )
-                        + masked_reconstruction_loss(
-                            self.model.hippocampus.reconstruct_audio(current["memory"]),
-                            current["audio"],
-                            audio_present[:, index],
-                        )
-                        + masked_reconstruction_loss(
-                            self.model.hippocampus.reconstruct_text(current["memory"]),
-                            current["text"],
-                            text_present[:, index],
-                        )
-                    )
-                    / 3.0,
-                )
+                # Only of the senses it has: nothing is recalled of one it lacks.
+                recalled = []
+                if self.sees:
+                    recalled.append(F.smooth_l1_loss(
+                        self.model.hippocampus.reconstruct_video_latent(current["memory"]),
+                        current["video"].detach(),
+                    ))
+                if self.hears:
+                    recalled.append(masked_reconstruction_loss(
+                        self.model.hippocampus.reconstruct_audio(current["memory"]),
+                        current["audio"],
+                        audio_present[:, index],
+                    ))
+                recalled.append(masked_reconstruction_loss(
+                    self.model.hippocampus.reconstruct_text(current["memory"]),
+                    current["text"],
+                    text_present[:, index],
+                ))
+                accumulate("memory_recall", sum(recalled) / float(len(recalled)))
 
-                if grounding_gate > 0.0:
+                if grounding_gate > 0.0 and self.sees:   # words to objects: needs sight
                     grounded = self.model.association.ground_words_to_objects(
                         current["slots_mean"], current["text_tokens"], current["text_padding"]
                     )
@@ -1014,6 +1041,7 @@ class LifespanTrainer:
                             self.grounding_queue.negatives(),
                         ),
                     )
+                if grounding_gate > 0.0:
                     # Conditioned on the whole workspace, so describing a scene can
                     # attend to the object being described rather than working from one
                     # pooled summary of everything at once. Computed in the self-loop
@@ -1034,7 +1062,7 @@ class LifespanTrainer:
                     telemetry=telemetry.to(dtype),
                     drives=drives.to(dtype),
                     age_fraction=age.to(dtype),
-                    language_gate=torch.full((batch_size, 1), grounding_gate, device=self.device, dtype=dtype),
+                    language_gate=torch.full((batch_size, 1), perceive_text, device=self.device, dtype=dtype),
                     features=sources.window(features, index + 1),
                 )
                 predicted = self.model.cerebellum.predict_next_passive(states[index]["memory"])
@@ -1044,7 +1072,8 @@ class LifespanTrainer:
             # Slot dynamics across *windows*, not frames. Within a window slot identity
             # is chained, so a one-step objective would be solved by the identity map;
             # across windows the slots are recomputed and prediction is real work.
-            horizon = min(self.cfg.slot_prediction_horizon, max(length - 1, 1))
+            horizon = (min(self.cfg.slot_prediction_horizon, max(length - 1, 1))
+                       if self.sees else 0)   # objects to predict exist only with sight
             for step in range(1, horizon + 1):
                 if length - step < 1:
                     break
@@ -1090,22 +1119,23 @@ class LifespanTrainer:
 
             count = float(length)
             # Grown vision rebuilds pixels; borrowed vision rebuilds the frozen features.
-            seeing = (self.cfg.feature_reconstruction_weight * totals["features"]
+            # A sense it was made without contributes no term (``.get``: none ran).
+            seeing = (self.cfg.feature_reconstruction_weight * totals.get("features", 0.0)
                       if self.borrowed else
-                      self.cfg.pixel_reconstruction_weight * totals["pixels"])
+                      self.cfg.pixel_reconstruction_weight * totals.get("pixels", 0.0))
             loss = (
                 seeing / count
-                + self.cfg.audio_reconstruction_weight * totals["audio_recon"] / count
+                + self.cfg.audio_reconstruction_weight * totals.get("audio_recon", 0.0) / count
                 + self.cfg.world_loss_weight * totals.get("world", 0.0) / max(count - 1, 1)
                 + self.cfg.slot_dynamics_weight * totals.get("slots", 0.0)
-                + self.cfg.audiovisual_alignment_weight * totals["audio_visual"] / count
+                + self.cfg.audiovisual_alignment_weight * totals.get("audio_visual", 0.0) / count
                 + self.cfg.memory_reconstruction_weight * totals["memory_recall"] / count
-                + self.cfg.mask_entropy_weight * totals["mask_entropy"] / count
-                + self.cfg.slot_usage_weight * totals["slot_usage"] / count
+                + self.cfg.mask_entropy_weight * totals.get("mask_entropy", 0.0) / count
+                + self.cfg.slot_usage_weight * totals.get("slot_usage", 0.0) / count
                 + self.cfg.variance_weight * variance
                 + self.cfg.covariance_weight * covariance
                 + self.cfg.narrative_weight * totals.get("narrative", 0.0)
-                + self.cfg.identity_weight * totals["identity"] / count
+                + self.cfg.identity_weight * totals.get("identity", 0.0) / count
             )
 
             # The self-objectives. Each is skipped when its label is absent rather than
@@ -1140,22 +1170,23 @@ class LifespanTrainer:
             loss = loss + 0.05 * totals["drive"]
             self_metrics["drive_forecast"] = float(totals["drive"].detach())
 
-            inquiry = self._inquiry_loss(states)
+            inquiry = self._inquiry_loss(states, surprise)
             loss = loss + self.cfg.inquiry_weight * inquiry
             self_metrics["inquiry"] = float(inquiry.detach())
             if grounding_gate > 0.0:
                 loss = loss + grounding_gate * (
-                    self.cfg.speech_grounding_weight * totals["grounding"] / count
+                    self.cfg.speech_grounding_weight * totals.get("grounding", 0.0) / count
                     + self.cfg.speech_production_weight * totals["production"] / count
                 )
 
         grad_norm = self._optimize(loss)
 
         with torch.no_grad():
-            self.audiovisual_queue.enqueue(
-                self.model.association.audio_projector(states[-1]["audio"])
-            )
-            if grounding_gate > 0.0:
+            if self.sees and self.hears:
+                self.audiovisual_queue.enqueue(
+                    self.model.association.audio_projector(states[-1]["audio"])
+                )
+            if grounding_gate > 0.0 and self.sees:
                 self.grounding_queue.enqueue(
                     self.model.association.text_projector(states[-1]["text"])
                 )
@@ -1184,18 +1215,20 @@ class LifespanTrainer:
             )
 
         seen_name = "features" if self.borrowed else "pixels"
+        zero = torch.zeros(())
         return {
             "loss": float(loss.detach()),
-            seen_name: float(totals[seen_name].detach()) / count,
-            "audio_recon": float(totals["audio_recon"].detach()) / count,
+            **({seen_name: float(totals[seen_name].detach()) / count} if self.sees else {}),
+            **({"audio_recon": float(totals["audio_recon"].detach()) / count}
+               if self.hears else {}),
             "world": float(totals.get("world", torch.zeros(())).detach()) / max(count - 1, 1),
             "slots": float(totals.get("slots", torch.zeros(())).detach()),
-            "audio_visual": float(totals["audio_visual"].detach()) / count,
+            "audio_visual": float(totals.get("audio_visual", zero).detach()) / count,
             "grounding": float(totals.get("grounding", torch.zeros(())).detach()) / count,
             "production": float(totals.get("production", torch.zeros(())).detach()) / count,
             "memory_recall": float(totals["memory_recall"].detach()) / count,
             "narrative": float(totals.get("narrative", torch.zeros(())).detach()),
-            "identity": float(totals["identity"].detach()) / count,
+            "identity": float(totals.get("identity", zero).detach()) / count,
             "resumed": resumed,
             **self_metrics,
             "workspace_std": float(spread),
@@ -1244,7 +1277,7 @@ class LifespanTrainer:
             reward.reshape(-1),
         )
 
-    def _inquiry_loss(self, states):
+    def _inquiry_loss(self, states, surprise: Optional[torch.Tensor] = None):
         """Train ``worth`` against the uncertainty reduction that actually followed.
 
         The module's docstring always claimed it was "trained by whether the answer
@@ -1256,6 +1289,11 @@ class LifespanTrainer:
         """
         if len(states) < 2:
             return torch.zeros((), device=self.device)
+        if not self.sees:
+            # No objects: what it asks about is what it heard or read, and the label is
+            # how much of the world model's error about it the next window resolved.
+            return modalities.inquiry_without_sight(
+                self.model, states, surprise, self._recent_surprise(surprise.shape[0]))
 
         total = torch.zeros((), device=self.device)
         for index in range(len(states) - 1):
@@ -1345,7 +1383,8 @@ class LifespanTrainer:
                 source=paths[row] if isinstance(paths, (list, tuple)) else "media",
                 # Keyed separately so "have I seen this before" is answerable from
                 # appearance alone, not from the whole multimodal mixture.
-                visual=states[column]["identity_summary"][row],
+                visual=(states[column]["identity_summary"][row]
+                        if "identity_summary" in states[column] else None),
             )
 
     def _trace(self, latent: torch.Tensor) -> torch.Tensor:
@@ -1525,6 +1564,9 @@ class LifespanTrainer:
     # ------------------------------------------------------------ speech (ear)
     def speech_step(self, batch: Dict[str, object]) -> Dict[str, float]:
         """CTC over transcribed speech: the objective that turns sound into words."""
+        if not self.hears:
+            raise ValueError("this brain was made without hearing: it has no speech step "
+                             "(there is no ear to train)")
         if self.regions is not None and HEARING in self.regions.names():
             return self._speech_elsewhere(batch)
         audio = batch["audio"].to(self.device, non_blocking=True)
@@ -1695,6 +1737,18 @@ class LifespanTrainer:
         self.self_model.save(path.with_suffix(path.suffix + ".self.json"))
         return result
 
+    def _whole_keys(self):
+        """The state-dict keys of the whole brain this trainer holds (with the senses
+        trained elsewhere, by their usual names)."""
+        keys = set(self.model.state_dict())
+        if self.regions is not None:
+            from .regionparallel.runner import build_region
+
+            for region in self.regions.names():
+                with torch.device("meta"):
+                    keys |= {f"{region}.{k}" for k in build_region(region, self.cfg).state_dict()}
+        return keys
+
     def _moments_by_name(self, checkpoint: dict) -> Optional[dict]:
         """The checkpoint's optimizer state re-laid for this trainer's groups by
         parameter name — every core parameter keeps its moments when the senses
@@ -1761,7 +1815,9 @@ class LifespanTrainer:
         from .checkpoint import replace_senses
 
         checkpoint = replace_senses(checkpoint, getattr(self.cfg, "senses", "grown"))
-        if "senses_replaced" in checkpoint and checkpoint.get("optimizer"):
+        checkpoint = modalities.change_modalities(checkpoint, self.cfg, self._whole_keys())
+        if ("senses_replaced" in checkpoint or "modalities_changed" in checkpoint) \
+                and checkpoint.get("optimizer"):
             # The core keeps its Adam moments: matched by parameter name against the
             # layout of the brain that wrote them, not by position.
             checkpoint["optimizer"] = self._moments_by_name(checkpoint)

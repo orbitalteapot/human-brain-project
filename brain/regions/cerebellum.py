@@ -18,6 +18,7 @@ from typing import Dict
 import torch
 import torch.nn as nn
 
+from .. import modalities
 from ..config import Config
 
 
@@ -50,9 +51,10 @@ class Cerebellum(nn.Module):
         )
         # One head per step of the horizon: predicting two windows ahead is a genuinely
         # different function from predicting one, and sharing weights blurs them.
+        # Objects to predict exist only with sight (``brain/modalities.py``).
         self.slot_dynamics = nn.ModuleList(
             nn.Sequential(nn.Linear(dim, 2 * dim), nn.GELU(), nn.Linear(2 * dim, dim))
-            for _ in range(self.horizon)
+            for _ in range(self.horizon if modalities.sees(cfg) else 0)
         )
 
     def _deliberate(self, memory: torch.Tensor) -> torch.Tensor:
@@ -65,6 +67,8 @@ class Cerebellum(nn.Module):
 
     def predict_slots(self, slots: torch.Tensor, steps: int = 1) -> torch.Tensor:
         """Predict slot state ``steps`` windows ahead (1-indexed)."""
+        if not self.slot_dynamics:
+            raise ValueError("this brain was made without sight: there are no slots to predict")
         if not 1 <= steps <= self.horizon:
             raise ValueError(f"steps must be in 1..{self.horizon}")
         return self.slot_dynamics[steps - 1](slots)

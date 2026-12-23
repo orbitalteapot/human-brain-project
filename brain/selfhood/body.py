@@ -52,6 +52,15 @@ body runs (a feature host), never this machine. When no part serves one, the own
 code says so with ``sense(name, available=False, why=...)``: the self is told — an
 ``unavailable`` event (and ``returned`` when a part serves it again), a sentence in
 ``describe()`` — rather than this machine running the encoder in its place.
+
+**Absent senses.** A sense the brain was made without (``cfg.modalities``,
+``brain/modalities.py``) is not unavailable — there is nothing to wait for. The owner's
+code says so once with ``made_without(...)``: ``describe()`` then says "I do not see; I
+was made without sight", ``snapshot()`` lists it under ``absent``, and a report that
+such a sense is dark or back is not taken (it records nothing, and raises no event).
+Absent senses are not parts: ``parts_available`` and ``compute_available`` read the
+machines exactly as before, so a brain made without sight does not feel itself
+diminished by what it never had.
 """
 
 from __future__ import annotations
@@ -368,6 +377,7 @@ class Body:
         self.version = 0
         self.updated: Optional[float] = None
         self._senses: Dict[str, Tuple[bool, str]] = {}   # "sight"/"hearing" -> (usable, why)
+        self._absent: Tuple[str, ...] = ()               # senses it was made without
 
     # ---------------------------------------------------------------- update
     def update(self, status) -> List[BodyEvent]:
@@ -440,11 +450,32 @@ class Body:
         """What the self holds: this body, read-only."""
         return BodyView(self)
 
+    def made_without(self, names) -> None:
+        """The senses the brain was made without (``vision``/``sight``, ``hearing``):
+        absent by design, not unavailable — set once by the owner's code."""
+        from ..modalities import WORD
+
+        words = tuple(sorted({WORD.get(str(n), str(n)) for n in names or ()}))
+        with self._lock:
+            if words != self._absent:
+                self.version += 1
+            self._absent = words
+            for word in words:
+                self._senses.pop(word, None)
+
+    def absent(self) -> Tuple[str, ...]:
+        """The senses it was made without, in its own words (``sight``, ``hearing``)."""
+        with self._lock:
+            return self._absent
+
     def sense(self, name: str, available: bool, why: str = "") -> Optional[BodyEvent]:
         """Whether a sense (``sight``, ``hearing``) can be used now — set by the owner's
         code when no part serves its encoder, or one does again. An event only on a
-        change, so a sense that stays dark is said once."""
+        change, so a sense that stays dark is said once. A sense it was made without
+        is not reported on at all."""
         with self._lock:
+            if name in self._absent:
+                return None
             before = self._senses.get(name)
             self._senses[name] = (bool(available), why)
             if before is not None and before[0] == bool(available):
@@ -573,6 +604,9 @@ class Body:
             dark = [(n, why) for n, (usable, why) in sorted(self._senses.items()) if not usable]
         for name, why in dark:
             lines.append(f"My {name} is unavailable now" + (f": {why}." if why else "."))
+        from ..modalities import made_without
+
+        lines.extend(made_without(self.absent()))
         return " ".join(lines)
 
     def snapshot(self) -> Dict[str, object]:
@@ -594,7 +628,7 @@ class Body:
                 "current": list(part.current),
             })
         return {"parts": parts, "channels": self.channels(), "describe": self.describe(),
-                "senses": self.senses(),
+                "senses": self.senses(), "absent": list(self.absent()),
                 "events": [asdict(e) for e in self.recent_events(8)],
                 "version": self.version, "updated": self.updated}
 

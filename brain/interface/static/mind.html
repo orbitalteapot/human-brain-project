@@ -281,10 +281,13 @@ function drawBrain(snap) {
   const W = 1000, H = 520, pad = 50;
   const pos = (r) => [pad + r.x * (W - 2 * pad), pad + r.y * (H - 2 * pad)];
   const regions = snap.map.regions, activity = snap.activity || {};
+  const absent = snap.map.absent || {};   // regions this brain was made without
   for (const [a, b] of snap.map.edges) {
     if (!regions[a] || !regions[b]) continue;
     const [x1, y1] = pos(regions[a]), [x2, y2] = pos(regions[b]);
-    el("line", { x1, y1, x2, y2, stroke: css("--axis"), "stroke-width": 1 }, svg);
+    const gone = absent[a] !== undefined || absent[b] !== undefined;
+    el("line", gone ? { x1, y1, x2, y2, stroke: css("--grid"), "stroke-width": 1, "stroke-dasharray": "3 4" }
+                    : { x1, y1, x2, y2, stroke: css("--axis"), "stroke-width": 1 }, svg);
   }
   let top = null;
   for (const [name, r] of Object.entries(regions)) {
@@ -295,6 +298,16 @@ function drawBrain(snap) {
     const [x, y] = pos(r);
     const a = activity[name];
     const g = el("g", { class: "node" }, svg);
+    if (absent[name] !== undefined) {   // made without it: absent, not idle
+      el("circle", { cx: x, cy: y, r: 36, class: "hit" }, g);
+      el("circle", { cx: x, cy: y, r: 27, fill: "none", class: "body", stroke: css("--grid"), "stroke-width": 1, "stroke-dasharray": "4 4" }, g);
+      const label = el("text", { x, y: y + 46, "text-anchor": "middle", class: "secondary" }, g);
+      label.textContent = r.label;
+      const note = el("text", { x, y: y + 60, "text-anchor": "middle", class: "secondary", style: "font-size:10px" }, g);
+      note.textContent = "absent";
+      hoverable(g, () => "absent", () => `${r.label} · ${absent[name]}`);
+      continue;
+    }
     el("circle", { cx: x, cy: y, r: 36, class: "hit" }, g);
     const measured = a !== undefined;
     const fill = measured ? seq(a) : "none";
@@ -615,7 +628,7 @@ function drawTables(snap) {
     wrap.appendChild(t); box.appendChild(wrap);
   };
   const regions = snap.map.regions;
-  table("Region activity", Object.keys(regions).map((k) => [regions[k].label, fmt((snap.activity || {})[k])]));
+  table("Region activity", Object.keys(regions).map((k) => [regions[k].label, (snap.map.absent || {})[k] !== undefined ? "absent" : fmt((snap.activity || {})[k])]));
   if (snap.self) table("The self", [["valence", signed(snap.self.valence, 3)], ["arousal", fmt(snap.self.arousal, 3)], ["confidence", fmt(snap.self.confidence, 3)], ...Object.entries(snap.self.channels).map(([k, v]) => [k.replace(/_/g, " "), fmt(v, 3)])]);
   if (snap.choosing) {
     table("Action probabilities", ACTIONS.map((a) => [a, fmt((snap.choosing.probabilities || {})[a], 3)]));

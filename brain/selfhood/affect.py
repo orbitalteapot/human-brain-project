@@ -170,7 +170,12 @@ class AffectCore(nn.Module):
         model_dim: int,
         hidden: int = 512,
         prosody_dim: int = 4,
+        prosody: bool = True,
+        gain: bool = True,
     ):
+        """``prosody`` / ``gain``: whether the brain has hearing to ground prosody in,
+        and any sense for the gain to act on (``brain/modalities.py``); a head with
+        nothing to read or drive is not built."""
         super().__init__()
         self.trunk = nn.Sequential(
             nn.Linear(memory_dim + len(APPRAISALS), hidden),
@@ -184,7 +189,8 @@ class AffectCore(nn.Module):
         self.arousal_head = nn.Sequential(nn.Linear(hidden, 1), nn.Sigmoid())
 
         # Grounding: predict the prosody of what was heard. Measurable target.
-        self.prosody_head = nn.Linear(hidden, prosody_dim)
+        if prosody:
+            self.prosody_head = nn.Linear(hidden, prosody_dim)
         # Self-prediction: forecast the next step's appraisal variables. The label
         # arrives one step later for free, which is what makes it self-supervised.
         self.appraisal_forecast = nn.Linear(hidden, len(APPRAISALS))
@@ -201,9 +207,10 @@ class AffectCore(nn.Module):
         # Causal outlet 2: top-down gain on the sensory cortices. Zero-initialized so
         # it starts as the identity and has to earn its influence — the same discipline
         # TopDownModulation uses.
-        self.gain_head = nn.Linear(outlet, model_dim)
-        nn.init.zeros_(self.gain_head.weight)
-        nn.init.zeros_(self.gain_head.bias)
+        if gain:
+            self.gain_head = nn.Linear(outlet, model_dim)
+            nn.init.zeros_(self.gain_head.weight)
+            nn.init.zeros_(self.gain_head.bias)
         # Causal outlet 3: exploration temperature for action selection.
         self.temperature_head = nn.Sequential(nn.Linear(outlet, 1), nn.Softplus())
 
@@ -221,16 +228,19 @@ class AffectCore(nn.Module):
         arousal = self.arousal_head(hidden).squeeze(-1)
         # Everything the affect *does*, it does through valence and arousal.
         felt = torch.cat([hidden, valence.unsqueeze(-1), arousal.unsqueeze(-1)], dim=-1)
-        return {
+        out = {
             "valence": valence,
             "arousal": arousal,
-            "prosody": self.prosody_head(hidden),
             "appraisal_forecast": self.appraisal_forecast(hidden),
             "salience": self.salience_head(felt).squeeze(-1),
-            "gain": self.gain_head(felt),
             # Centred on 1.0: neutral affect leaves action selection exactly as it was.
             "temperature": 1.0 + self.temperature_head(felt).squeeze(-1) - 0.6931472,
         }
+        if hasattr(self, "prosody_head"):
+            out["prosody"] = self.prosody_head(hidden)
+        if hasattr(self, "gain_head"):
+            out["gain"] = self.gain_head(felt)
+        return out
 
     def appraise(
         self,

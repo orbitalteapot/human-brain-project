@@ -82,11 +82,14 @@ class SelfSystem(nn.Module):
         action_dim: int = 7,
         dropout: float = 0.0,
         weights: Optional[SelfWeights] = None,
+        prosody: bool = True,
+        gain: bool = True,
     ):
         super().__init__()
         self.weights = weights or SelfWeights()
         self.encoder = InteroceptiveEncoder(model_dim, dropout=dropout)
-        self.affect = AffectCore(memory_dim=memory_dim, model_dim=model_dim)
+        self.affect = AffectCore(memory_dim=memory_dim, model_dim=model_dim,
+                                 prosody=prosody, gain=gain)
         self.metacognition = Metacognition(memory_dim=memory_dim)
         self.agency = AgencyModel(memory_dim=memory_dim, action_dim=action_dim)
 
@@ -262,7 +265,7 @@ class SelfSystem(nn.Module):
             "affect_targets": targets,
             # The three causal outlets, named so a caller cannot use them by accident.
             "salience": affect["salience"],
-            "gain": affect["gain"],
+            "gain": affect.get("gain"),
             "temperature": affect["temperature"],
         }
 
@@ -333,7 +336,7 @@ class SelfSystem(nn.Module):
                 total = total + self.weights.error_forecast * value
                 metrics["self_error_forecast"] = float(value.detach())
 
-        if mel is not None or prosody is not None:
+        if (mel is not None or prosody is not None) and "prosody" in observation["affect"]:
             # ``prosody`` is the measured target itself (``prosody_targets``), as the
             # ear hands it over (``brain/regions/senses.py``); ``mel`` is measured here.
             value = prosody_loss(

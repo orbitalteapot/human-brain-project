@@ -37,6 +37,7 @@ import torch.nn as nn
 
 from .config import Config
 from .data.tokenizer import ByteTokenizer
+from . import modalities
 from .selfhood.system import SelfSystem
 from .regions import senses as sense_tokens
 from .regions.borrowed import BorrowedAuditoryCortex, BorrowedVisualCortex, blank_tokens
@@ -76,13 +77,17 @@ class Brain(nn.Module):
 
         # Sensory cortices: grown from the life, or trainable cortex above frozen
         # pretrained encoders that run on the feature hosts.
+        # Only the senses it is made with exist (``brain/modalities.py``): an absent
+        # one is None — no region, no parameter — and everything downstream runs on the
+        # streams there are.
         self.borrowed = getattr(cfg, "senses", "grown") == "pretrained"
+        sees, hears = modalities.sees(cfg), modalities.hears(cfg)
         if self.borrowed:
-            self.visual_cortex = BorrowedVisualCortex(cfg)
-            self.auditory_cortex = BorrowedAuditoryCortex(cfg)
+            self.visual_cortex = BorrowedVisualCortex(cfg) if sees else None
+            self.auditory_cortex = BorrowedAuditoryCortex(cfg) if hears else None
         else:
-            self.visual_cortex = VisualCortex(cfg)
-            self.auditory_cortex = AuditoryCortex(cfg)
+            self.visual_cortex = VisualCortex(cfg) if sees else None
+            self.auditory_cortex = AuditoryCortex(cfg) if hears else None
         # Where raw frames and sound become frozen features when a caller hands this
         # brain raw input (a conversation, the autonomy loop): a feature host, or this
         # machine only when its owner said so. Not a module: nothing of it is saved.
@@ -120,11 +125,14 @@ class Brain(nn.Module):
             memory_dim=cfg.memory_dim,
             action_dim=cfg.action_dim,
             dropout=cfg.dropout,
+            prosody=hears,
+            gain=sees or hears,
         )
 
         # Forward models, binding, and asking.
         self.cerebellum = Cerebellum(cfg)
-        self.association = AssociationCortex(cfg)
+        # Binding words to objects needs objects: none without sight.
+        self.association = AssociationCortex(cfg) if sees else None
         self.inquiry = InquiryCortex(cfg)
 
     # ------------------------------------------------------------------ memory
@@ -161,7 +169,8 @@ class Brain(nn.Module):
         if senses.get("interoception") is None:
             from .selfhood import InteroceptiveState
 
-            reference = senses["video"]
+            reference = senses.get("video")
+            reference = senses["telemetry"] if reference is None else reference
             senses["interoception"] = InteroceptiveState().to_tensor(
                 reference.shape[0], reference.device, reference.dtype
             )
@@ -181,11 +190,12 @@ class Brain(nn.Module):
             outputs["surprise"] = outputs["workspace"].new_zeros(outputs["workspace"].shape[0]).float()
 
         # Association: which words are attached to which objects right now.
-        grounding = self.association.ground_words_to_objects(
-            outputs["object_slots"], outputs["text_tokens"], outputs["text_padding"]
-        )
-        outputs["word_object_alignment"] = grounding["alignment"]
-        outputs["binding_strength"] = grounding["binding_strength"]
+        if self.association is not None and "object_slots" in outputs:
+            grounding = self.association.ground_words_to_objects(
+                outputs["object_slots"], outputs["text_tokens"], outputs["text_padding"]
+            )
+            outputs["word_object_alignment"] = grounding["alignment"]
+            outputs["binding_strength"] = grounding["binding_strength"]
 
         # Basal ganglia: what to do about any of it.
         outputs["policy"] = self.basal_ganglia.policy(memory)
@@ -210,8 +220,12 @@ class Brain(nn.Module):
             outputs["confidence"] = observation["metacognition"]["confidence"]
 
         # Inquiry: what it cannot resolve, and how much that is worth asking about.
-        entity, slot_index = self.inquiry.most_uncertain_slot(outputs["object_slots"])
-        question = self.inquiry(latent, entity, kind="object")
+        if "object_slots" in outputs:
+            entity, slot_index = self.inquiry.most_uncertain_slot(outputs["object_slots"])
+            kind = "object"
+        else:   # made without sight: what it heard or read is what it can ask about
+            entity, slot_index, kind = outputs.get("audio", outputs["text"]), None, "word"
+        question = self.inquiry(latent, entity, kind=kind)
         outputs["question_prompt"] = question["prompt"]
         outputs["question_worth"] = question["worth"]
         outputs["uncertain_slot"] = slot_index
@@ -277,6 +291,8 @@ class Brain(nn.Module):
         A borrowed ear hears through its frozen encoder's host; with none available it
         hears nothing (one blank frame), rather than this machine running the encoder.
         """
+        if self.auditory_cortex is None:
+            raise RuntimeError("this brain was made without hearing: it has no ear")
         if self.borrowed:
             features = self._fetch("hearing", waveform, long=True)
             if features is None:
@@ -307,29 +323,31 @@ class Brain(nn.Module):
         features = dict(features or {})
         unavailable = []
         visual = seen = acoustic = heard = None
+        sees, hears = self.visual_cortex is not None, self.auditory_cortex is not None
         vision = features.get("vision")
-        if vision is None:
+        if vision is None and sees:
             vision = self._fetch("vision", video)
-        if vision is not None:
+        if vision is not None and sees:
             visual = self.visual_cortex(features=vision, decode=decode_visual)
             seen = sense_tokens.vision_tokens(visual)
         hearing = features.get("hearing")
-        if hearing is None:
+        if hearing is None and hears:
             hearing = self._fetch("hearing", audio)
-        if hearing is not None:
+        if hearing is not None and hears:
             acoustic = self.auditory_cortex(audio, lengths=audio_lengths,
                                             mask_input=mask_audio, features=hearing)
             heard = sense_tokens.hearing_tokens(acoustic)
-        for name, value in (("vision", seen), ("hearing", heard)):
-            if value is None:
+        # A sense it was made without is absent, not unavailable: no tokens at all.
+        for name, value, has in (("vision", seen, sees), ("hearing", heard, hears)):
+            if value is None and has:
                 if self.training:
                     raise RuntimeError(
                         f"no {name} features for a training step: borrowed senses are "
                         f"never trained blind (the trainer waits for a feature host)")
                 unavailable.append(name)
-        if seen is None:
+        if seen is None and sees:
             seen = blank_tokens(self.cfg, batch, device, dtype, "vision")
-        if heard is None:
+        if heard is None and hears:
             heard = blank_tokens(self.cfg, batch, device, dtype, "hearing")
         return visual, seen, acoustic, heard, unavailable
 
@@ -405,10 +423,10 @@ class Brain(nn.Module):
             # be modulated, so the context sets a gain on each sense's tokens here.
             attended_seen, attended_heard = self.thalamus.attend(seen, heard, context)
         else:
-            if seen is None:
+            if seen is None and self.visual_cortex is not None:
                 visual = self.visual_cortex(video, decode=decode_visual, modulation=context)
                 seen = sense_tokens.vision_tokens(visual)
-            if heard is None:
+            if heard is None and self.auditory_cortex is not None:
                 acoustic = self.auditory_cortex(
                     audio, lengths=audio_lengths, mask_input=mask_audio, modulation=context
                 )
@@ -458,15 +476,16 @@ class Brain(nn.Module):
         if interoception is not None:
             self_tokens = self.self_system.tokens(interoception.to(dtype))
 
+        # A sense the brain was made without hands the workspace no stream at all.
         workspace = self.prefrontal_cortex(
-            slots=attended_seen["slots_last"],
-            audio_frames=attended_heard["frames"],
+            slots=None if attended_seen is None else attended_seen["slots_last"],
+            audio_frames=None if attended_heard is None else attended_heard["frames"],
             text_tokens=text_tokens,
             sensor=sensor_latent,
             brainstem=brainstem_latent,
             memory_tokens=recalled,
             self_tokens=self_tokens,
-            audio_padding=heard["padding_mask"],
+            audio_padding=None if heard is None else heard["padding_mask"],
             text_padding=text_padding,
         )
         workspace_latent = workspace["latent"]
@@ -475,16 +494,23 @@ class Brain(nn.Module):
         action_logits, value = self.basal_ganglia(new_memory)
         drive = self.hypothalamus.regulate(new_memory)
 
-        output: Dict[str, torch.Tensor] = {
-            "video": seen["latent"],
-            "slots_last": seen["slots_last"],
-            "slots_mean": seen["slots_mean"],
-            "slot_instability": seen["slot_instability"],
-            "identity_summary": seen["identity_summary"],
-            "audio": heard["latent"],
-            "audio_frames": heard["frames"],
-            "audio_padding": heard["padding_mask"],
-            "prosody": heard["prosody"],
+        output: Dict[str, torch.Tensor] = {}
+        if seen is not None:
+            output.update({
+                "video": seen["latent"],
+                "slots_last": seen["slots_last"],
+                "slots_mean": seen["slots_mean"],
+                "slot_instability": seen["slot_instability"],
+                "identity_summary": seen["identity_summary"],
+            })
+        if heard is not None:
+            output.update({
+                "audio": heard["latent"],
+                "audio_frames": heard["frames"],
+                "audio_padding": heard["padding_mask"],
+                "prosody": heard["prosody"],
+            })
+        output.update({
             "text": language["latent"],
             "text_tokens": language["tokens"],
             "text_padding": text_padding,
@@ -496,7 +522,7 @@ class Brain(nn.Module):
             "value": value,
             "drive_delta": drive["drive_delta"],
             "expected_progress": drive["expected_progress"],
-        }
+        })
         if visual is not None:
             # Everything vision computed, for the callers that run it here: its own
             # objectives, the dashboard, and the conversation's recognition.
@@ -509,7 +535,7 @@ class Brain(nn.Module):
                 output["decoded_frames"] = visual["decoded_frames"]
                 if "feature_target" in visual:
                     output["visual_target"] = visual["feature_target"]
-        elif self.borrowed:
+        elif self.borrowed and seen is not None:
             # Sight unavailable: no objects to report, of the right shape.
             output["object_slots"] = seen["slots_last"].unsqueeze(1)
             output["identity"] = seen["identity_summary"][:, None, None].expand(

@@ -137,7 +137,9 @@ def main() -> None:
     # With none serving, that sense is unavailable and its body says so; this machine
     # runs an encoder only with --encode-on-coordinator.
     feature_server = None
-    if getattr(cfg, "senses", "grown") == "pretrained":
+    from brain import modalities
+
+    if getattr(cfg, "senses", "grown") == "pretrained" and modalities.senses(cfg):
         from brain.regionparallel.launch import start_features
 
         brain.feature_source, feature_server = start_features(args, cfg, device, None, raw_only=True)
@@ -157,6 +159,10 @@ def main() -> None:
         consult = with_aux(consult, True, args.aux_wait)
     # Its body: this machine, and the owner's enrolled devices as they connect.
     nerves = embody()
+    # A sense this brain was made without is absent from its body, not dark.
+    from brain.modalities import absent
+
+    nerves.body.made_without(absent(cfg))
     mind = build_mind(session, checkpoint=args.checkpoint, voice=args.voice,
                       consult=consult, workspace=args.workspace,
                       journal=args.journal, deliberation=args.deliberation, device=choice,

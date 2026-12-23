@@ -14,6 +14,7 @@ to do? Every corpus but video downloads itself, so the answer should be "only vi
     python scripts/preflight.py --preset spark --split --batch-size 10 --wait-hosts 30
     python scripts/preflight.py --preset spark --feature-hosts            # borrowed senses
     python scripts/preflight.py --preset 16gb --encode-on-coordinator     # one machine
+    python scripts/preflight.py --preset spark --modalities text,hearing  # no sight
 """
 
 from __future__ import annotations
@@ -124,9 +125,19 @@ def check_gpu(report: Report, device: str) -> float:
     return memory
 
 
-def check_preset(report: Report, memory: float, preset: str | None) -> None:
-    from brain.config import PRESETS
+def check_preset(report: Report, memory: float, preset: str | None, cfg=None) -> None:
+    from brain.config import MODALITIES, PRESETS
 
+    if preset in PRESETS and cfg is not None and cfg.modalities != MODALITIES:
+        # The preset's note is for a brain with every sense; this one is smaller.
+        from brain import modalities
+
+        try:
+            report.add(OK, "preset", f"{preset} made with "
+                       + modalities.describe_run(cfg, PRESETS[preset]["batch_size"]))
+        except OSError as error:      # a teacher's vocabulary that cannot be read here
+            report.add(WARN, "preset", f"{preset} made with {modalities.text(cfg.modalities)}"
+                       f" — size not estimated ({str(error)[:100]})")
     if memory <= 0:
         return
     suggested = (
@@ -317,7 +328,12 @@ def check_disk(report: Report, corpora: Path, checkpoints: Path, smoke_test: boo
             report.add(OK, label, f"{free:.0f} GiB free")
 
 
-def check_decoding(report: Report, gpu_decode: bool) -> None:
+def check_decoding(report: Report, gpu_decode: bool, cfg=None) -> None:
+    from brain import modalities
+
+    if cfg is not None and not modalities.senses(cfg):
+        report.add(OK, "media decode", "nothing to decode — made with text alone")
+        return
     try:
         import av
     except ImportError:
@@ -326,6 +342,10 @@ def check_decoding(report: Report, gpu_decode: bool) -> None:
         return
     report.add(OK, "PyAV", f"{av.__version__}")
 
+    if cfg is not None and not modalities.sees(cfg):
+        report.add(OK, "video decode", "no frame is decoded — made without sight; only "
+                                       "the life's sound is read")
+        return
     if not gpu_decode:
         report.add(OK, "video decode", "CPU (use --gpu-decode with few workers to offload)")
         return
@@ -343,7 +363,7 @@ def check_decoding(report: Report, gpu_decode: bool) -> None:
                    "Harmless. Raise --workers to keep the GPU fed.")
 
 
-def check_corpora(report: Report, corpora: Path, modern_text: bool = False) -> None:
+def check_corpora(report: Report, corpora: Path, modern_text: bool = False, cfg=None) -> None:
     """Present or not, and — the part worth knowing before a fortnight — automatic or not.
 
     Only one line here should ever ask anything of the owner. Everything the fetcher
@@ -354,10 +374,17 @@ def check_corpora(report: Report, corpora: Path, modern_text: bool = False) -> N
         report.add(WARN, "corpora", f"could not read the fetcher: {_FETCHER_ERROR}",
                    "Check scripts/fetch_corpora.py imports cleanly.")
 
+    from brain import modalities
+
+    sees = cfg is None or modalities.sees(cfg)
+    hears = cfg is None or modalities.hears(cfg)
     pending = 0.0
     for name in SOURCES:
-        status = status_of(name, corpora)
         label = f"corpus: {name}"
+        if name == "speech" and not hears:
+            report.add(OK, label, "not needed — made without hearing")
+            continue
+        status = status_of(name, corpora)
         if status.optional and not modern_text and not status.present:
             report.add(OK, label, "not requested — add --modern-text for modern prose")
             continue
@@ -377,6 +404,10 @@ def check_corpora(report: Report, corpora: Path, modern_text: bool = False) -> N
         report.add(OK, "auto-fetch", f"~{pending:.0f} GiB downloads by itself before training")
 
     video = corpora / "video"
+    if not (sees or hears):
+        report.add(OK, "corpus: video", "not needed — made with text alone: it lives by "
+                                        "reading")
+        return
     # The same set the loader and the pipeline use — a preflight that cannot see .mov
     # footage reports an empty folder to someone who has already filled it.
     files = sorted(p for p in video.rglob("*")
@@ -384,7 +415,8 @@ def check_corpora(report: Report, corpora: Path, modern_text: bool = False) -> N
     if files:
         transcripts = sum(1 for f in files if f.with_suffix(".transcript.jsonl").exists())
         report.add(OK, "corpus: video", f"{len(files)} files, {transcripts} transcribed "
-                                        "(yours — never fetched)")
+                                        "(yours — never fetched)"
+                   + ("" if sees else "; only their sound is read (made without sight)"))
         if transcripts < len(files):
             report.add(WARN, "transcripts", f"{len(files) - transcripts} without one",
                        f"python transcribe.py {video} — needed for word-to-object grounding.")
@@ -410,9 +442,18 @@ def check_senses(report: Report, cfg, encode_here: bool = False, batch: int = 4,
     from brain.regions.frozen import specs_for
     from brain.regions.sources import describe_choice
 
+    from brain import modalities
+
+    if cfg.modalities != ("text", "hearing", "vision"):
+        absent = modalities.absent(cfg)
+        report.add(OK, "modalities", f"{modalities.text(modalities.present(cfg))} — "
+                   + "; ".join(f"made without {modalities.WORD[m]}" for m in absent)
+                   + f"; feature hosts: {modalities.hosts_needed(cfg).strip()}")
     if cfg.senses != "pretrained":
-        report.add(OK, "senses", "grown — vision from pixels, hearing from the waveform, "
-                                 "every weight trained here")
+        report.add(OK, "senses", "grown — " + (", ".join(
+            {"vision": "vision from pixels", "hearing": "hearing from the waveform"}[m]
+            for m in modalities.senses(cfg)) or "none: it reads")
+            + ", every weight trained here")
         return
     try:
         memory = training_memory(cfg, batch, encoders_here=encode_here)
@@ -426,8 +467,13 @@ def check_senses(report: Report, cfg, encode_here: bool = False, batch: int = 4,
         return
     report.add(OK, "senses", f"borrowed — {memory['trainable'] / 1e9:.2f}B trainable here, "
                              f"{memory['frozen_parameters'] / 1e6:.0f}M frozen elsewhere")
-    report.add(OK, "frozen encoders", describe_choice(encode_here, not encode_here or bool(enrolled)))
-    if not encode_here and enrolled == 0:
+    if not modalities.senses(cfg):
+        report.add(OK, "frozen encoders", "none — made with text alone, no feature host "
+                                          "is needed")
+    else:
+        report.add(OK, "frozen encoders",
+                   describe_choice(encode_here, not encode_here or bool(enrolled)))
+    if not encode_here and enrolled == 0 and modalities.senses(cfg):
         report.add(WARN, "feature hosts", "no device is enrolled to serve the encoders",
                    "Enrol one (python -m brain.distributed pair) and start it with "
                    "python -m brain.regionparallel host --join CODE --media <its corpus "
@@ -479,6 +525,9 @@ def main() -> None:
     parser.add_argument("--preset", default=None)
     parser.add_argument("--set", action="append", metavar="field=value",
                         help="override any Config field, as for the trainers")
+    from brain import modalities
+
+    modalities.add_argument(parser)
     parser.add_argument("--device", default="auto")
     parser.add_argument("--gpu-decode", action="store_true")
     parser.add_argument("--modern-text", action="store_true",
@@ -504,7 +553,7 @@ def main() -> None:
 
     report = Report()
     memory = check_gpu(report, args.device)
-    check_preset(report, memory, args.preset)
+    check_preset(report, memory, args.preset, configured(args.preset, args.set))
     check_teacher(report, configured(args.preset, args.set))
     from brain.config import PRESETS
 
@@ -521,8 +570,9 @@ def main() -> None:
                                            if args.preset in PRESETS else 4),
                  enrolled=enrolled)
     check_disk(report, args.corpora, args.checkpoints, smoke_test=args.device == "cpu")
-    check_decoding(report, args.gpu_decode)
-    check_corpora(report, args.corpora, modern_text=args.modern_text)
+    check_decoding(report, args.gpu_decode, configured(args.preset, args.set))
+    check_corpora(report, args.corpora, modern_text=args.modern_text,
+                  cfg=configured(args.preset, args.set))
     if args.split:
         check_split(report, args)
     report.show()
@@ -538,7 +588,9 @@ def main() -> None:
         print("Ready.")
     print(f"\n  python run_pipeline.py --days {args.days:g}"
           + (f" --preset {args.preset}" if args.preset else "")
-          + "".join(f" --set {item}" for item in args.set or [])
+          + "".join(f" --set {item}" for item in args.set or [] if not item.startswith("modalities="))
+          + "".join(f" --modalities {item.split('=', 1)[1]}" for item in args.set or []
+                    if item.startswith("modalities="))
           + (" --gpu-decode" if args.gpu_decode else "")
           + (" --encode-on-coordinator" if args.encode_on_coordinator else ""))
 

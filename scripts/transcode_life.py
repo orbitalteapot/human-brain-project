@@ -61,6 +61,13 @@ pixels^0.75 — so ``archive_estimate``: ~80 MB per hour at 128p (14 TB for 175,
 hours), ~200 MB per hour at 256p (~35 TB), audio included. The feature hosts each read
 their own copy, so it is that size on every host that serves vision.
 
+**The sound only** (``--modalities text,hearing``). A brain made without sight never
+decodes a frame, so no video is transcoded at all: each file becomes its 16 kHz mono
+sound in an MP4 with no video stream (15-30 MB an hour at 32-64 kbit/s AAC — 2.5-5 TB
+for the 175,000-hour life, against ~14 TB at 128p), with the transcript beside it, which
+is everything a hearing-only brain's loader reads. With ``--modalities text`` there is nothing to transcode: that brain lives by
+reading, and refuses here.
+
 This is lossy and it does not touch the originals. Keep them.
 """
 
@@ -184,13 +191,24 @@ def has_audio(source: Path) -> Optional[bool]:
         return None          # unreadable here: no grounds to call the output short
 
 
-def check_output(path: Path, height: int, rate: int, source: Path) -> Optional[str]:
+def check_output(path: Path, height: int, rate: int, source: Path,
+                 video: bool = True) -> Optional[str]:
     """What is wrong with a transcoded file, or None: it must decode, its short side
-    must be ``height``, and its audio (if the source has any) ``rate`` Hz mono."""
+    must be ``height``, and its audio (if the source has any) ``rate`` Hz mono.
+    ``video=False`` (the sound only): no video stream, and the sound must be there."""
     try:
         info = probe(path)
     except Exception as error:
         return f"the output does not decode: {str(error)[:200]}"
+    if not video:
+        if info["width"] is not None:
+            return "the output kept a video stream"
+        if info["rate"] is None:
+            return "the output has no sound"
+        if info["rate"] != rate or info["channels"] != 1:
+            return (f"the output's audio is {info['rate']} Hz x {info['channels']}, "
+                    f"not {rate} Hz mono")
+        return None
     if info["width"] is None:
         return "the output has no video"
     short = min(info["width"], info["height"])
@@ -206,22 +224,30 @@ def check_output(path: Path, height: int, rate: int, source: Path) -> Optional[s
 
 
 # ---------------------------------------------------------------- transcoding
-def transcode(source: Path, destination: Path, height: int, crf: int, rate: int) -> dict:
+def transcode(source: Path, destination: Path, height: int, crf: int, rate: int,
+              video: bool = True) -> dict:
     """One file, on this machine. Returns what happened, rather than raising, so one
-    bad file in two hundred thousand does not end the run."""
+    bad file in two hundred thousand does not end the run. ``video=False``: the sound
+    only (``-vn``) — no frame is decoded or encoded."""
     destination.parent.mkdir(parents=True, exist_ok=True)
     if destination.exists() and destination.stat().st_size > 0:
         return {"path": str(source), "skipped": True, "bytes": destination.stat().st_size}
+    if not video and has_audio(source) is False:
+        return {"path": str(source), "error": "no sound to keep (made without sight, "
+                                              "only the sound is read)"}
 
     partial = partial_for(destination)
-    command = [
-        "ffmpeg", "-nostdin", "-loglevel", "error", "-y",
-        "-i", str(source),
+    picture = ([
         # Scale the SHORT side, whichever it is, and keep the aspect. -2 keeps the
         # other side even, which H.264 requires.
         "-vf", f"scale='if(gt(iw,ih),-2,{height})':'if(gt(iw,ih),{height},-2)'",
         "-c:v", "libx264", "-preset", "veryfast", "-crf", str(crf),
         "-pix_fmt", "yuv420p",
+    ] if video else ["-vn"])
+    command = [
+        "ffmpeg", "-nostdin", "-loglevel", "error", "-y",
+        "-i", str(source),
+        *picture,
         "-c:a", "aac", "-b:a", "64k", "-ac", "1", "-ar", str(rate),
         "-movflags", "+faststart",
         str(partial),
@@ -234,7 +260,7 @@ def transcode(source: Path, destination: Path, height: int, crf: int, rate: int)
     if done.returncode != 0 or not partial.exists():
         partial.unlink(missing_ok=True)
         return {"path": str(source), "error": (done.stderr or "ffmpeg failed").strip()[:200]}
-    problem = check_output(partial, height, rate, source)
+    problem = check_output(partial, height, rate, source, video=video)
     if problem:
         partial.unlink(missing_ok=True)
         return {"path": str(source), "error": problem}
@@ -381,7 +407,7 @@ def run_local(files: List[Path], args) -> List[dict]:
     with ThreadPoolExecutor(max_workers=args.workers) as pool:
         futures = {
             pool.submit(transcode, f, target_for(f, args.corpus, args.out),
-                        args.height, args.crf, args.rate): f
+                        args.height, args.crf, args.rate, getattr(args, "video", True)): f
             for f in files
         }
         for future in as_completed(futures):
@@ -498,6 +524,11 @@ def build_parser() -> argparse.ArgumentParser:
                         help="files transcoded at once on this machine (0 with "
                              "--distributed: only on the devices)")
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--modalities", default="text,hearing,vision",
+                        metavar="text[,hearing[,vision]]",
+                        help="what the brain is made to take in: without vision only the "
+                             "sound is kept (no video is transcoded); with text alone "
+                             "there is nothing to transcode")
     parser.add_argument("--distributed", action="store_true",
                         help="also transcode on the owner's enrolled devices")
     parser.add_argument("--shared-root", type=Path, default=None,
@@ -518,6 +549,21 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Optional[Sequence[str]] = None, *, coordinator=None) -> int:
     args = build_parser().parse_args(argv)
+    from brain.config import parse_modalities
+
+    try:
+        made = parse_modalities(args.modalities)
+    except ValueError as error:
+        raise SystemExit(f"--modalities: {error}")
+    if "vision" not in made and "hearing" not in made:
+        raise SystemExit("Made with text alone, the brain reads no footage: there is "
+                         "nothing to transcode.")
+    args.video = "vision" in made
+    if not args.video and args.distributed:
+        raise SystemExit("--modalities without vision keeps only the sound: no video is "
+                         "encoded, and the work is reading the archive, not computing on "
+                         "it. Run it on the machine that holds the archive, without "
+                         "--distributed.")
 
     if args.height is None:
         args.height = RESOLUTIONS[args.resolution]
@@ -549,10 +595,16 @@ def main(argv: Optional[Sequence[str]] = None, *, coordinator=None) -> int:
         raise SystemExit(f"No media under {args.corpus}")
 
     source_bytes = sum(f.stat().st_size for f in files if f.exists())
-    print(f"{len(files):,} files · {source_bytes/1e12:.2f} TB · -> {args.out} at {args.height}p")
-    print(f"  at {args.height}p an hour of the life is ~{archive_estimate(args.height, 1) / 1e6:.0f} MB; "
-          f"the {LIFE_HOURS:,}-hour life would be ~{archive_estimate(args.height) / 1e12:.0f} TB "
-          f"(~{archive_estimate(128) / 1e12:.0f} TB at 128p)")
+    if not args.video:
+        print(f"{len(files):,} files · {source_bytes/1e12:.2f} TB · -> {args.out}, the sound "
+              f"only (made without sight: no video is transcoded)")
+        print(f"  an hour of the life's sound is ~{AUDIO_BYTES_PER_HOUR / 1e6:.0f} MB; the "
+              f"{LIFE_HOURS:,}-hour life would be ~{AUDIO_BYTES_PER_HOUR * LIFE_HOURS / 1e12:.1f} TB")
+    else:
+        print(f"{len(files):,} files · {source_bytes/1e12:.2f} TB · -> {args.out} at {args.height}p")
+        print(f"  at {args.height}p an hour of the life is ~{archive_estimate(args.height, 1) / 1e6:.0f} MB; "
+              f"the {LIFE_HOURS:,}-hour life would be ~{archive_estimate(args.height) / 1e12:.0f} TB "
+              f"(~{archive_estimate(128) / 1e12:.0f} TB at 128p)")
     if args.distributed:
         if args.shared_root is not None:
             print(f"  distributed: workers read from the shared folder {args.shared_root} "

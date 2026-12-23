@@ -96,7 +96,10 @@ class MediaReader:
         key = str(path)
         iterator, position = self._decoders.pop(key, (None, 0))
         if iterator is None or position > start:
-            iterator, position = decode_media_windows(path, self.cfg), 0
+            from ..modalities import sees
+
+            # Decoded as the coordinator decodes them: without sight, sound only.
+            iterator, position = decode_media_windows(path, self.cfg, video=sees(self.cfg)), 0
         out = []
         while len(out) < count:
             window = next(iterator, None)

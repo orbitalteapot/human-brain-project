@@ -126,8 +126,9 @@ class AutonomyLoop:
         text: torch.Tensor,
         episodic_store: Optional[torch.Tensor] = None,
     ) -> Dict[str, torch.Tensor]:
-        """One waking moment. Inference only — learning happens during sleep."""
-        batch = video.shape[0]
+        """One waking moment. Inference only — learning happens during sleep.
+        ``video`` / ``audio`` are None for a sense the brain was made without."""
+        batch = text.shape[0]
         dtype = self.cfg.torch_dtype
         sensors = torch.zeros(batch, self.cfg.sensor_dim, device=self.device, dtype=dtype)
         telemetry = torch.zeros(batch, self.cfg.telemetry_dim, device=self.device, dtype=dtype)
@@ -140,7 +141,8 @@ class AutonomyLoop:
                          device=self.device, dtype=dtype)
 
         outputs = self.model.encode(
-            video=video.to(dtype), audio=audio.to(dtype), text=text,
+            video=None if video is None else video.to(dtype),
+            audio=None if audio is None else audio.to(dtype), text=text,
             sensors=sensors, telemetry=telemetry, drives=drives.to(dtype),
             age_fraction=age, language_gate=torch.ones(batch, 1, device=self.device, dtype=dtype),
             memory=self.state.memory, episodic_store=episodic_store,

@@ -381,6 +381,24 @@ python scripts/index_corpus.py corpora/video --write-config checkpoints/brain.pt
 python run_pipeline.py --days 60 --preset spark --gpu-decode --workers 8
 ```
 
+### Senses are optional
+
+The goal is a self that knows itself, and that does not have to come through video.
+`--modalities` says what the brain is made to take in — `text` alone, `text,hearing`,
+or `text,hearing,vision` (the default). A sense left out is not built at all: no
+region, no parameter, no feature host, no loader, and nothing in the core that only
+served it (`brain/modalities.py`). Without sight no video frame is ever decoded and
+`transcode_life.py --modalities text,hearing` keeps only the sound; with text alone
+the brain lives by reading. Its body says "I do not see; I was made without sight",
+not that its sight is unavailable. A brain can gain a sense later — the same command
+with `--modalities text,hearing,vision` on its checkpoint keeps every weight and
+optimizer moment of the core and builds the new sense fresh.
+
+```bash
+python run_pipeline.py --days 30 --preset spark --modalities text,hearing
+python scripts/preflight.py --preset spark --modalities text   # what it costs, what it needs
+```
+
 ### Why step 1 is not optional
 
 | | 1080p archive | transcoded to 128p |

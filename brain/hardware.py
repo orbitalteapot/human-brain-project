@@ -319,15 +319,22 @@ def training_memory(cfg, batch: int, eight_bit: bool = True, encoders_here: bool
         narrative = NarrativeCortex(cfg)
     unique = {id(p): p for p in list(brain.parameters()) + list(narrative.parameters())}
     trainable = sum(p.numel() for p in unique.values() if p.requires_grad)
-    mirrored = sum(p.numel() for name in TARGET_MODULES
+    mirrored = sum(p.numel() for name in TARGET_MODULES if getattr(brain, name, None) is not None
                    for p in {id(q): q for q in getattr(brain, name).parameters()}.values())
     weights = 2.0 if cfg.param_dtype == "bf16" else 4.0
     state = trainable * (2 * weights + (2.0 if eight_bit else 8.0)) + mirrored * 2.0
     windows = batch * cfg.sequence_length
-    activations = ACTIVATION_PER_WINDOW * (cfg.model_dim / 1152) ** 0.6 * windows
+    # The per-window figure was measured on a brain with every sense; one made without
+    # some (``cfg.modalities``) holds activations in proportion to the forward compute
+    # it still does, measured (``brain.modalities.compute_share``; 1.0 for all three).
+    from .modalities import compute_share
+
+    share = compute_share(cfg)
+    activations = ACTIVATION_PER_WINDOW * (cfg.model_dim / 1152) ** 0.6 * windows * share
     episodic = cfg.episodic_capacity * (cfg.model_dim + cfg.identity_dim) * 2.0
     out = {"trainable": trainable, "state_gb": state / 1e9,
-           "activations_gb": activations / 1e9, "episodic_gb": episodic / 1e9}
+           "activations_gb": activations / 1e9, "episodic_gb": episodic / 1e9,
+           "compute_share": share}
     if getattr(cfg, "senses", "grown") == "pretrained":
         from .regions.frozen import feature_bytes, spec_parameters, specs_for
 
@@ -335,6 +342,7 @@ def training_memory(cfg, batch: int, eight_bit: bool = True, encoders_here: bool
         per_window = sum(feature_bytes(spec, cfg) for spec in specs.values())
         out["features_gb"] = per_window * windows * (feature_depth + 1) / 1e9
         out["frozen_parameters"] = sum(spec_parameters(s) or 0 for s in specs.values())
+        out["encoders"] = sorted(specs)        # the hosts needed: one per sense it has
         out["encoders_gb"] = (out["frozen_parameters"] * 2.0 / 1e9) if encoders_here else 0.0
     out["teacher_gb"] = float(teacher_gb)
     out["total_gb"] = sum(v for k, v in out.items() if k.endswith("_gb"))

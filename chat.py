@@ -107,6 +107,10 @@ def main() -> None:
         consult = with_aux(consult, True, args.aux_wait)
     # Its body: this machine, and the owner's enrolled devices as they connect.
     nerves = embody()
+    # A sense this brain was made without is absent from its body, not dark.
+    from brain.modalities import absent
+
+    nerves.body.made_without(absent(cfg))
     mind = build_mind(session, checkpoint=args.checkpoint, voice=args.voice,
                       consult=consult, workspace=args.workspace,
                       journal=args.journal, deliberation=args.deliberation, device=choice,

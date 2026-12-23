@@ -10,6 +10,7 @@ to be started once and left alone for a fortnight.
     python run_pipeline.py --days 14 --own-senses yes  # also train its own ear
     python run_pipeline.py --days 14 --distributed    # count the vocabulary on the
                                                       # owner's enrolled devices too
+    python run_pipeline.py --days 14 --modalities text,hearing   # made without sight
 
 **Transcoding is not a stage.** Shrinking a 1080p archive to the 128p the brain looks at
 (``scripts/transcode_life.py``, which can also run on the owner's enrolled devices with
@@ -75,6 +76,26 @@ STAGES = [
 
 # Stages behind the confirmation gate: expensive, and Whisper already covers hearing.
 OWN_SENSES = {"hearing", "remerge"}
+
+# What each stage needs the brain to be made with (``--modalities``); a stage for a sense
+# it is made without is skipped, said plainly, and its share of the time goes to the
+# lifecycle, which trains everything the brain does have.
+STAGE_NEEDS = {"vision": "vision", "hearing": "hearing", "remerge": "hearing"}
+SENSE_WORDS = {"vision": "sight", "hearing": "hearing"}
+ALL_MODALITIES = ("text", "hearing", "vision")
+
+
+def modalities_of(overrides) -> tuple:
+    """The modalities named among ``--set`` pairs (``--modalities`` adds one), parsed
+    without importing torch; all three when none is named. Validated by the trainers."""
+    found = ALL_MODALITIES
+    for item in overrides or ():
+        key, sep, raw = str(item).partition("=")
+        if sep and key.strip() == "modalities":
+            named = {part.strip().lower() for part in raw.replace("+", ",").split(",")}
+            found = tuple(m for m in ALL_MODALITIES if m in named | {"text"})
+    return found
+
 
 # Kept in step with brain/data/media.py, but spelled out here so the pipeline stays
 # importable without torch — `--plan` and `--status` must answer instantly.
@@ -303,7 +324,12 @@ class Pipeline:
         self.milestones = self.checkpoints / "milestones"
         self.state_path = self.checkpoints / "pipeline.state.json"
         self.state = PipelineState.load(self.state_path)
+        self.modalities = modalities_of(getattr(args, "set", None))
         self.budget = {name: share * args.days * 24 for name, share, _ in STAGES}
+        for name in stages_skipped(self.modalities):
+            # Its time goes to the lifecycle, the stage that trains the whole brain.
+            self.budget["lifecycle"] += self.budget[name] if name not in OWN_SENSES else 0.0
+            self.budget[name] = 0.0
 
         # Chosen once, for every stage: the teacher's tokenizer becomes the brain's
         # vocabulary for life, so the organs trained separately and the brain they are
@@ -319,6 +345,13 @@ class Pipeline:
             self.vocabulary = None                      # the full vocabulary, chosen deliberately
         else:
             self.vocabulary = Path(vocabulary)
+
+    def absent_reason(self, name: str) -> Optional[str]:
+        """Why stage ``name`` does not run for this brain, or None."""
+        needed = STAGE_NEEDS.get(name)
+        if needed is None or needed in self.modalities:
+            return None
+        return f"made without {SENSE_WORDS[needed]}"
 
     def teacher_overrides(self) -> List[str]:
         """``--set`` lines that pin the teacher and vocabulary for every stage."""
@@ -385,7 +418,8 @@ class Pipeline:
         fetcher = load_fetcher()
         base = [PYTHON, "scripts/fetch_corpora.py", "--root", str(self.corpora)]
         shards = self.args.modern_text_shards
-        wanted = [("text", True), ("speech", self.args.own_senses == "yes")]
+        wanted = [("text", True),
+                  ("speech", self.args.own_senses == "yes" and "hearing" in self.modalities)]
         if self.args.modern_text:
             wanted.append(("modern_text", False))
 
@@ -410,7 +444,11 @@ class Pipeline:
         cannot do for you, and finding it undone is much cheaper before the downloads
         than after them.
         """
-        problem = None if self.args.allow_no_video else video_problem(self.corpora)
+        # With text alone the life's footage is not read at all; with hearing only its
+        # sound is, so it is still the one corpus the owner supplies.
+        senseless = not ({"hearing", "vision"} & set(self.modalities))
+        problem = (None if (self.args.allow_no_video or senseless)
+                   else video_problem(self.corpora))
         if problem:
             banner("No footage yet — stopping before anything is downloaded")
             print(problem)
@@ -579,6 +617,12 @@ class Pipeline:
             if stage.status == "skipped":
                 print(f"\n[{name}] skipped earlier — skipping")
                 continue
+            absent = self.absent_reason(name)
+            if absent is not None:
+                stage.status, stage.note = "skipped", absent
+                self.state.save(self.state_path)
+                print(f"\n[{name}] skipped — {absent}")
+                continue
 
             if name in OWN_SENSES:
                 if self.state.own_senses is None:
@@ -665,6 +709,10 @@ class Pipeline:
         for name, share, description in STAGES:
             hours = self.budget[name]
             gate = "  (asks first)" if name in OWN_SENSES else ""
+            absent = self.absent_reason(name)
+            if absent is not None:
+                print(f"{name:<12} {'—':>9}  skipped: {absent}")
+                continue
             print(f"{name:<12} {hours:>8.1f}h  {description}{gate}")
         print("-" * 68)
         print(f"{'total':<12} {sum(self.budget.values()):>8.1f}h")
@@ -675,8 +723,31 @@ class Pipeline:
             print(f"vocabulary  {self.vocabulary or 'the teacher’s full vocabulary'} — fixed for life"
                   + (" · counted here and on the enrolled devices"
                      if getattr(self.args, "distributed", False) else ""))
-        print("transcoding not a stage: run scripts/transcode_life.py ARCHIVE --out "
-              f"{self.corpora / 'video'} [--distributed] first, on the originals")
+        print(f"modalities  {', '.join(self.modalities)}")
+        if not ({"hearing", "vision"} & set(self.modalities)):
+            print("transcoding none: made with text alone, the footage is not read")
+        elif "vision" not in self.modalities:
+            print("transcoding not a stage: run scripts/transcode_life.py ARCHIVE --out "
+                  f"{self.corpora / 'video'} --modalities text,hearing first — the sound "
+                  "only, no video is transcoded")
+        else:
+            print("transcoding not a stage: run scripts/transcode_life.py ARCHIVE --out "
+                  f"{self.corpora / 'video'} [--distributed] first, on the originals")
+
+
+def stages_skipped(modalities) -> List[str]:
+    """The stages a brain made with ``modalities`` does not run."""
+    return [name for name, needed in STAGE_NEEDS.items() if needed not in modalities]
+
+
+class _ModalitiesFlag(argparse.Action):
+    """``--modalities X`` is ``--set modalities=X`` for every stage (as in brain/cli.py,
+    without importing torch)."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        items = list(getattr(namespace, self.dest, None) or [])
+        items.append(f"modalities={values}")
+        setattr(namespace, self.dest, items)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -721,6 +792,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--vocabulary", default=None,
                         help="trimmed vocabulary path (default checkpoints/vocabulary.json); "
                              "'none' keeps the teacher's full vocabulary")
+    parser.add_argument("--modalities", dest="set", action=_ModalitiesFlag,
+                        default=argparse.SUPPRESS, metavar="text[,hearing[,vision]]",
+                        help="what the brain is made to take in (default all three); "
+                             "stages for a sense it is made without are skipped")
     parser.add_argument("--set", action="append", metavar="field=value",
                         help="override any Config field, passed to every trainer")
     parser.add_argument("--distributed", action="store_true",

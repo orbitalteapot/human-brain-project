@@ -20,6 +20,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Dict, List
 
+from . import modalities
 from .config import Config
 
 # Objectives, and the age window over which each fades in. Every one of them is about
@@ -78,6 +79,11 @@ _RAMPS = {
 }
 
 
+# The sense each gate and each corpus needs; the rest need nothing but text.
+_NEEDS = {"vision": "vision", "audio": "hearing", "hearing": "hearing"}
+_CORPUS_NEEDS = {"speech": "hearing"}
+
+
 class Curriculum:
     """Translates simulated age into gate weights and a corpus diet."""
 
@@ -106,9 +112,12 @@ class Curriculum:
 
     # ------------------------------------------------------------------- gates
     def gate(self, name: str) -> float:
-        """Weight in [0, 1] for one objective at the current age."""
+        """Weight in [0, 1] for one objective at the current age. The gate of a sense
+        the brain was made without is closed at every age (``brain/modalities.py``)."""
         if name not in _RAMPS:
             raise KeyError(f"unknown gate {name!r}; expected one of {GATES}")
+        if _NEEDS.get(name) is not None and _NEEDS[name] not in modalities.present(self.cfg):
+            return 0.0
         start, full = _RAMPS[name]
         age = self.age_years
         # A degenerate ramp means "on from birth" — seeing and hearing are not waited
@@ -141,8 +150,17 @@ class Curriculum:
         return current
 
     def diet(self) -> Dict[str, float]:
-        """Corpus mixing weights for the current stage, for MixedCorpusSampler."""
-        return dict(self.stage.diet)
+        """Corpus mixing weights for the current stage, for MixedCorpusSampler.
+
+        A corpus for a sense the brain was made without is not in it: no speech for a
+        brain without hearing. ``media`` — lived experience, through the whole brain —
+        is in every diet: film for a brain that sees, the life's sound and what was
+        said for one that only hears, and reading taken as experience for one made with
+        text alone (``brain/data/reading.py``). So no stage ever waits for a corpus the
+        brain cannot take in."""
+        made = modalities.present(self.cfg)
+        return {name: weight for name, weight in self.stage.diet.items()
+                if _CORPUS_NEEDS.get(name) is None or _CORPUS_NEEDS[name] in made}
 
     # ------------------------------------------------------------- persistence
     def state(self) -> Dict[str, float]:

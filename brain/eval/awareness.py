@@ -237,6 +237,7 @@ def injection_trials(
     trial, so the only difference between the two runs is the injection itself.
     """
     generator = torch.Generator().manual_seed(seed)
+    streams = [s for s in streams if s not in ("vision", "hearing") or s in getattr(session.cfg, "modalities", (s,))]  # a sense it was made without has no stream to inject into
     bank = _capture_bank(session, [m[-1] for m in moments])
     trials: List[InjectionTrial] = []
     start = _Snapshot(session)

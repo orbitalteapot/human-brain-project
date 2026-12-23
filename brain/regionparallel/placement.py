@@ -175,12 +175,17 @@ def _flops_at(cfg, width: int) -> Dict[str, float]:
         audio = torch.randn(1, small.audio_samples) * 0.1
         text = torch.randint(1, 200, (1, small.text_tokens))
         counted = {}
-        with FlopCounterMode(display=False) as counter:
-            brain.visual_cortex(video, decode=True)
-        counted[senses.VISION] = counter.get_total_flops()
-        with FlopCounterMode(display=False) as counter:
-            brain.auditory_cortex(audio)
-        counted[senses.HEARING] = counter.get_total_flops()
+        # Only the senses the brain is made with (``brain/modalities.py``).
+        video = video if brain.visual_cortex is not None else None
+        audio = audio if brain.auditory_cortex is not None else None
+        if video is not None:
+            with FlopCounterMode(display=False) as counter:
+                brain.visual_cortex(video, decode=True)
+            counted[senses.VISION] = counter.get_total_flops()
+        if audio is not None:
+            with FlopCounterMode(display=False) as counter:
+                brain.auditory_cortex(audio)
+            counted[senses.HEARING] = counter.get_total_flops()
         with FlopCounterMode(display=False) as counter:
             out = brain.encode(
                 video=video, audio=audio, text=text,
@@ -192,7 +197,7 @@ def _flops_at(cfg, width: int) -> Dict[str, float]:
                 out["memory_latent"], text, torch.ones(1, dtype=torch.bool),
                 context=out["workspace_tokens"])
         total = counter.get_total_flops()
-    counted["core"] = max(total - counted[senses.VISION] - counted[senses.HEARING], 0.0)
+    counted["core"] = max(total - sum(counted.values()), 0.0)
     return counted
 
 
@@ -226,6 +231,8 @@ def region_costs(cfg, batch: int, eight_bit: Optional[bool] = None) -> Dict[str,
     total = sum(flops.values()) or 1.0
     out = {}
     for region in senses.SENSES:
+        if region not in flops:          # made without it: nothing to place
+            continue
         share = flops[region] / total
         out[region] = RegionCost(
             region=region, parameters=counts[region],
@@ -285,7 +292,8 @@ def plan_placement(body, cfg, overrides: Optional[Dict[str, str]] = None,
     # The work that stays here grows as senses stay; start with the core.
     staying = costs["core"].flops
 
-    ordered = sorted(senses.SENSES, key=lambda r: costs[r].flops, reverse=True)
+    ordered = sorted((r for r in senses.SENSES if r in costs),
+                     key=lambda r: costs[r].flops, reverse=True)
     for region in ordered:
         cost = costs[region]
         about = (f"{_count_text(cost.parameters)} parameters, {cost.share:.0%} of forward "

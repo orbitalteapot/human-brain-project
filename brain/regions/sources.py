@@ -245,15 +245,20 @@ def synthetic_features(cfg, rows: int, length: int,
     without an encoder: what ``scripts/vram_probe.py`` measures the coordinator with
     (the encoders are on the hosts, so their memory is not this machine's)."""
     specs = frozen.specs_for(cfg)
-    vision, hearing = specs[frozen.VISION], specs[frozen.HEARING]
-    side, width = frozen.grid_side(vision), frozen.feature_width(vision)
     frames = cfg.video_frames
 
     def draw(*shape):
         return torch.randn(*shape, generator=generator).to(torch.float16)
 
-    return {frozen.VISION: {"patches": draw(rows, length, frames, side * side, width),
-                            "cls": draw(rows, length, frames, width)},
-            frozen.HEARING: {"frames": draw(rows, length, frozen.frames_per_window(hearing),
-                                            frozen.feature_width(hearing))}}
+    out: Features = {}
+    if frozen.VISION in specs:       # only the senses the brain is made with
+        vision = specs[frozen.VISION]
+        side, width = frozen.grid_side(vision), frozen.feature_width(vision)
+        out[frozen.VISION] = {"patches": draw(rows, length, frames, side * side, width),
+                              "cls": draw(rows, length, frames, width)}
+    if frozen.HEARING in specs:
+        hearing = specs[frozen.HEARING]
+        out[frozen.HEARING] = {"frames": draw(rows, length, frozen.frames_per_window(hearing),
+                                              frozen.feature_width(hearing))}
+    return out
 

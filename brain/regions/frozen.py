@@ -351,7 +351,8 @@ def samples_per_frame(spec: dict, sample_rate: int = 16_000) -> float:
 
 
 def specs_for(cfg) -> Dict[str, dict]:
-    """The two encoders a configuration's borrowed senses read, as specs.
+    """The encoders a configuration's borrowed senses read, as specs — one per sense it
+    is made with (``cfg.modalities``).
 
     ``cfg.vision_encoder`` / ``cfg.hearing_encoder`` are a model name (the owner's
     DINOv2-B and Whisper large-v3-turbo by default), ``stand-in[:width[:seed]]`` (a small
@@ -359,9 +360,14 @@ def specs_for(cfg) -> Dict[str, dict]:
     downloaded), or a spec as JSON. The vision encoder reads frames at
     ``cfg.image_size``; hearing reads the configured window."""
     image, seconds = int(cfg.image_size), float(cfg.window_seconds)
+    from ..modalities import senses
+
+    made_with = senses(cfg)    # a sense it was made without has no encoder, no host
     out = {}
     for modality, field, kind, pool in ((VISION, "vision_encoder", "dinov2", cfg.vision_pool),
                                         (HEARING, "hearing_encoder", "whisper", cfg.hearing_pool)):
+        if modality not in made_with:
+            continue
         value = str(getattr(cfg, field) or "").strip()
         if value.startswith("{"):
             spec = json.loads(value)

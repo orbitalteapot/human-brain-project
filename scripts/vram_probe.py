@@ -204,26 +204,35 @@ def media_batch(
     """One media batch, shaped as the media loader delivers it.
 
     With borrowed senses served by hosts, as the coordinator receives it: no frames
-    (its loader decodes none) and the hosts' features beside the batch."""
-    if cfg.senses == "pretrained" and not encode_here:
+    (its loader decodes none) and the hosts' features beside the batch. A brain made
+    without a sense (``cfg.modalities``) gets no input for it: no frames without
+    sight, no sound without hearing, and with text alone a passage of reading."""
+    from brain import modalities
+
+    if cfg.senses == "pretrained" and not encode_here and modalities.senses(cfg):
         from brain.regions.sources import synthetic_features
 
         out = media_batch(cfg, batch, sequence, vocab_size, pad_id, generator,
                           encode_here=True)
-        out["video"] = torch.zeros(batch, sequence, 0)
+        if modalities.sees(cfg):
+            out["video"] = torch.zeros(batch, sequence, 0)
         out["features"] = synthetic_features(cfg, batch, sequence, generator)
         return out
-    return {
-        "video": torch.rand(batch, sequence, cfg.video_frames, 3, cfg.image_size,
-                            cfg.image_size, generator=generator),
-        "audio": torch.randn(batch, sequence, cfg.audio_samples, generator=generator) * 0.1,
+    out = {}
+    if modalities.sees(cfg):
+        out["video"] = torch.rand(batch, sequence, cfg.video_frames, 3, cfg.image_size,
+                                  cfg.image_size, generator=generator)
+    if modalities.hears(cfg):
+        out["audio"] = torch.randn(batch, sequence, cfg.audio_samples, generator=generator) * 0.1
+    out.update({
         "text": synthetic_tokens((batch, sequence, cfg.text_tokens), vocab_size, pad_id,
                                  generator),
         "sensors": torch.zeros(batch, sequence, cfg.sensor_dim),
-        "audio_present": torch.ones(batch, sequence, dtype=torch.bool),
+        "audio_present": torch.full((batch, sequence), modalities.hears(cfg), dtype=torch.bool),
         "text_present": torch.ones(batch, sequence, dtype=torch.bool),
         "experience_seconds": torch.tensor(float(batch * sequence * cfg.window_seconds)),
-    }
+    })
+    return out
 
 
 def text_batch(
@@ -511,6 +520,9 @@ def main() -> None:
         help="override any Config field, as for the trainers; naming model_dim or "
              "sequence_length pins it",
     )
+    from brain import modalities as _modalities
+
+    _modalities.add_argument(parser)
     parser.add_argument("--target-params", type=float, default=0.0,
                         help="pin the width to a parameter count instead of searching")
     parser.add_argument("--sequence", type=int, default=0,
@@ -565,7 +577,11 @@ def main() -> None:
     print(f"vocabulary: {vocab:,} tokens ({cfg.tokenizer}) · {cfg.text_tokens} tokens/window")
     print(f"episodic store: measured full ({cfg.episodic_capacity:,} episodes) · "
           f"curriculum: every gate open")
-    if cfg.senses == "pretrained":
+    from brain import modalities as _modalities
+
+    print(f"modalities: {_modalities.text(_modalities.present(cfg))}"
+          + "".join(f" · {line}" for line in _modalities.made_without(_modalities.absent(cfg))))
+    if cfg.senses == "pretrained" and _modalities.senses(cfg):
         from brain.regions.sources import describe_choice
 
         print(f"senses: borrowed — frozen encoders on "

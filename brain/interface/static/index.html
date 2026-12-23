@@ -279,7 +279,19 @@ $('recall').onclick = async () => {
 };
 
 (async () => {
-  try { await startCamera(); await startMic(); }
+  // A sense it was made without has no device here: no camera without sight, no
+  // microphone without hearing, and nothing is asked of the browser for it.
+  let made = ['text', 'hearing', 'vision'];
+  try { made = (await (await fetch('/api/state')).json()).modalities || made; } catch (err) {}
+  const absent = [['vision', ['cam', 'camera'], 'sight'], ['hearing', ['mic', 'microphone'], 'hearing']]
+    .filter(([sense]) => !made.includes(sense));
+  for (const [, ids] of absent)
+    for (const id of ids) (id === 'cam' || id === 'mic' ? $(id) : $(id).closest('.card')).style.display = 'none';
+  if (absent.length) $('status').textContent = `made without ${absent.map(a => a[2]).join(' and ')}`;
+  try {
+    if (made.includes('vision')) await startCamera();
+    if (made.includes('hearing')) await startMic();
+  }
   catch (err) { $('status').textContent = 'camera/mic denied — text still works'; }
   await listDevices();
   connect();

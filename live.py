@@ -110,7 +110,9 @@ def main() -> None:
     # host's encoder. With none serving one, that sense is unavailable and the being is
     # told so — this machine runs a frozen encoder only with --encode-on-coordinator.
     feature_server = None
-    if cfg.senses == "pretrained":
+    from brain import modalities
+
+    if cfg.senses == "pretrained" and modalities.senses(cfg):   # made with none: no host
         from brain.regionparallel.launch import start_features
 
         model.feature_source, feature_server = start_features(
@@ -143,6 +145,10 @@ def main() -> None:
     # Its body: this machine, and the owner's enrolled devices as they connect. The
     # Body panel at /mind draws it.
     nerves = embody()
+    # A sense this brain was made without is absent from its body, not dark.
+    from brain.modalities import absent
+
+    nerves.body.made_without(absent(cfg))
     mind = build_mind(session, checkpoint=args.checkpoint, voice=args.voice,
                       consult=consult, workspace=args.workspace,
                       journal=args.journal, deliberation=args.deliberation, device=choice,

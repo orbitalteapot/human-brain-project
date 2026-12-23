@@ -20,6 +20,7 @@ from typing import Deque, Dict, List, Optional
 import numpy as np
 import torch
 
+from .. import modalities
 from ..config import Config
 from ..curiosity import Curiosity
 from ..data.tokenizer import ByteTokenizer, tokenizer_for
@@ -58,8 +59,13 @@ class InteractionSession:
             percentile=cfg.event_boundary_percentile, min_windows=cfg.event_min_windows
         )
 
-        self.ear = build_ear(ear_backend, model=model, cfg=cfg, device=device)
-        self.learned_ear = build_ear("learned", model=model, cfg=cfg, device=device)
+        # Only the senses it was made with have a device here (``brain/modalities.py``):
+        # no microphone and no ear without hearing, no camera without sight.
+        self.sees, self.hears = modalities.sees(cfg), modalities.hears(cfg)
+        self.ear = (build_ear(ear_backend, model=model, cfg=cfg, device=device)
+                    if self.hears else None)
+        self.learned_ear = (build_ear("learned", model=model, cfg=cfg, device=device)
+                            if self.hears else None)
 
         self.settings: Dict[str, object] = {
             "ear_backend": ear_backend,
@@ -92,13 +98,19 @@ class InteractionSession:
 
     # ------------------------------------------------------------------ senses
     def see(self, frame: np.ndarray) -> None:
-        """Accept one camera frame, ``[H, W, 3]`` uint8 or float."""
+        """Accept one camera frame, ``[H, W, 3]`` uint8 or float. Made without sight,
+        it has no camera: the frame is not taken."""
+        if not self.sees:
+            return
         if frame.dtype == np.uint8:
             frame = frame.astype(np.float32) / 255.0
         self.frames.append(np.ascontiguousarray(frame.transpose(2, 0, 1), dtype=np.float32))
 
     def listen(self, chunk: np.ndarray, sample_rate: int) -> None:
-        """Accept a microphone chunk (mono float32)."""
+        """Accept a microphone chunk (mono float32). Made without hearing, it has no
+        microphone: the sound is not taken."""
+        if not self.hears:
+            return
         self.audio.append(chunk.astype(np.float32))
 
     def _video_tensor(self) -> torch.Tensor:
@@ -126,6 +138,9 @@ class InteractionSession:
         it is how you watch the real one come along, and comparing them is itself the
         progress readout.
         """
+        if self.ear is None:
+            return {"text": "", "backend": "none", "learned": "",
+                    "absent": "made without hearing"}
         if not self.audio:
             return {"text": "", "backend": "none", "learned": ""}
         waveform = np.concatenate(list(self.audio))
@@ -145,8 +160,8 @@ class InteractionSession:
         batch = 1
 
         outputs = self.model.encode(
-            video=self._video_tensor().to(dtype),
-            audio=self._audio_tensor().to(dtype),
+            video=self._video_tensor().to(dtype) if self.sees else None,
+            audio=self._audio_tensor().to(dtype) if self.hears else None,
             text=tokens,
             sensors=torch.zeros(batch, self.cfg.sensor_dim, device=self.device, dtype=dtype),
             telemetry=torch.zeros(batch, self.cfg.telemetry_dim, device=self.device, dtype=dtype),
@@ -243,7 +258,8 @@ class InteractionSession:
             self.episodic.write(
                 self.model.hippocampus.summarize(outputs["memory"][0]),
                 text=text, salience=surprise, age_years=self.state.age_years, source="live",
-                visual=outputs["identity"][0, -1].mean(dim=0),
+                visual=(outputs["identity"][0, -1].mean(dim=0)
+                        if "identity" in outputs else None),
             )
         return outputs
 
@@ -260,6 +276,8 @@ class InteractionSession:
             return
         dark = set(outputs.get("unavailable", ()) or ())
         for modality, word in self.SENSE_WORDS.items():
+            if modality not in modalities.senses(self.cfg):
+                continue                 # absent by design, never "unavailable"
             usable = modality not in dark
             if self._sense_state.get(word) == usable:
                 continue
@@ -390,7 +408,7 @@ class InteractionSession:
             if key in self.settings:
                 self.settings[key] = value
 
-        if "ear_backend" in changes:
+        if "ear_backend" in changes and self.hears:
             self.ear = build_ear(
                 str(changes["ear_backend"]), model=self.model, cfg=self.cfg, device=self.device
             )
@@ -416,5 +434,6 @@ class InteractionSession:
             "turns": len(self.state.transcript),
             "events": self.segmenter.boundaries,
             "settings": dict(self.settings),
-            "ear": self.ear.name,
+            "ear": self.ear.name if self.ear is not None else "none",
+            "modalities": list(modalities.present(self.cfg)),
         }

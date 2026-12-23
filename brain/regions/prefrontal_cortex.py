@@ -19,6 +19,7 @@ from typing import Dict, Optional
 import torch
 import torch.nn as nn
 
+from .. import modalities
 from ..config import Config
 from ._encoder import build_encoder, sinusoidal_position
 
@@ -62,9 +63,14 @@ class PrefrontalCortex(nn.Module):
         self.cfg = cfg
         dim = cfg.model_dim
 
-        self.audio_pool = PerceiverPool(
-            dim, cfg.workspace_audio_tokens, cfg.transformer_heads, cfg.dropout
-        )
+        # The pool over sound exists only in a brain made with hearing; a brain made
+        # without a sense has no stream for it (``brain/modalities.py``). The modality
+        # table below keeps a row for every stream a brain can have, so a sense gained
+        # later leaves it whole; an absent stream's row is never read.
+        if modalities.hears(cfg):
+            self.audio_pool = PerceiverPool(
+                dim, cfg.workspace_audio_tokens, cfg.transformer_heads, cfg.dropout
+            )
         self.text_pool = PerceiverPool(
             dim, cfg.workspace_text_tokens, cfg.transformer_heads, cfg.dropout
         )
@@ -83,8 +89,8 @@ class PrefrontalCortex(nn.Module):
 
     def forward(
         self,
-        slots: torch.Tensor,
-        audio_frames: torch.Tensor,
+        slots: Optional[torch.Tensor],
+        audio_frames: Optional[torch.Tensor],
         text_tokens: torch.Tensor,
         sensor: torch.Tensor,
         brainstem: torch.Tensor,
@@ -93,15 +99,20 @@ class PrefrontalCortex(nn.Module):
         audio_padding: Optional[torch.Tensor] = None,
         text_padding: Optional[torch.Tensor] = None,
     ) -> Dict[str, torch.Tensor]:
-        """``slots`` [B,K,D] · ``audio_frames`` [B,Ta,D] · ``text_tokens`` [B,Tt,D]."""
-        batch = slots.shape[0]
-        dtype = slots.dtype
+        """``slots`` [B,K,D] · ``audio_frames`` [B,Ta,D] · ``text_tokens`` [B,Tt,D].
 
-        parts = [
-            self._tagged(slots, "slots"),
-            self._tagged(self.audio_pool(audio_frames, audio_padding), "audio"),
-            self._tagged(self.text_pool(text_tokens, text_padding), "text"),
-        ]
+        ``slots`` / ``audio_frames`` are None in a brain made without that sense: the
+        workspace runs on the streams it has."""
+        batch = text_tokens.shape[0]
+        dtype = (slots if slots is not None else
+                 audio_frames if audio_frames is not None else sensor).dtype
+
+        parts = []
+        if slots is not None:
+            parts.append(self._tagged(slots, "slots"))
+        if audio_frames is not None:
+            parts.append(self._tagged(self.audio_pool(audio_frames, audio_padding), "audio"))
+        parts.append(self._tagged(self.text_pool(text_tokens, text_padding), "text"))
         if memory_tokens is not None and memory_tokens.shape[1] > 0:
             parts.append(self._tagged(memory_tokens, "memory"))
         if self_tokens is not None and self_tokens.shape[1] > 0:

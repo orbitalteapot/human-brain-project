@@ -164,7 +164,7 @@ def hardware_decoder(enabled: bool):
 
 
 def decode_media_windows(
-    path: Union[str, Path], cfg: Config, frames: bool = True
+    path: Union[str, Path], cfg: Config, frames: bool = True, video: bool = True
 ) -> Iterator[Dict[str, object]]:
     """Yield consecutive perceptual windows from one media file, in order.
 
@@ -176,7 +176,13 @@ def decode_media_windows(
     unsupported codec, which ``allow_software_fallback`` does not cover — the file is
     decoded again on the CPU and hardware decoding is switched off for the rest of the
     run. Slow training is recoverable; silently training on an empty corpus is not.
+
+    ``video=False`` (a brain made without sight): the video stream is never decoded —
+    not a frame — and the windows are cut on the sound's own timestamps.
     """
+    if not video:
+        yield from _decode(path, cfg, None, False, video=False)
+        return
     if getattr(cfg, "gpu_decode", False) and hardware_decoder(True) is not None:
         produced = False
         for window in _decode(path, cfg, hardware_decoder(True), frames):
@@ -193,7 +199,7 @@ def decode_media_windows(
 
 
 def _decode(path: Union[str, Path], cfg: Config, accelerator,
-            keep_frames: bool = True) -> Iterator[Dict[str, object]]:
+            keep_frames: bool = True, video: bool = True) -> Iterator[Dict[str, object]]:
     """``keep_frames=False``: every frame is still decoded — window boundaries are the
     same whatever is kept — but none is converted, cropped or kept. The coordinator of a
     run with borrowed senses on feature hosts needs no pixels: the hosts read them."""
@@ -214,14 +220,22 @@ def _decode(path: Union[str, Path], cfg: Config, accelerator,
         return
 
     try:
-        if not container.streams.video:
-            return
-        video_stream = container.streams.video[0]
-        video_stream.thread_type = "AUTO"
         audio_stream = container.streams.audio[0] if container.streams.audio else None
+        if not video:
+            # Without sight only the sound is read: no video packet is decoded, and a
+            # file with no sound has nothing for this brain.
+            if audio_stream is None:
+                return
+            video_stream = None
+        elif not container.streams.video:
+            return
+        else:
+            video_stream = container.streams.video[0]
+            video_stream.thread_type = "AUTO"
 
         duration = float(container.duration / av.time_base) if container.duration else 0.0
-        scaled = _scaled_size(video_stream.width or size, video_stream.height or size, size)
+        scaled = (_scaled_size(video_stream.width or size, video_stream.height or size, size)
+                  if video_stream is not None else (size, size))
 
         resampler = None
         if audio_stream is not None:
@@ -229,7 +243,8 @@ def _decode(path: Union[str, Path], cfg: Config, accelerator,
                 format="flt", layout="mono", rate=cfg.sample_rate
             )
 
-        streams = [video_stream] + ([audio_stream] if audio_stream is not None else [])
+        streams = ([video_stream] if video_stream is not None else []) \
+            + ([audio_stream] if audio_stream is not None else [])
         window_index = 0
         frames: List[np.ndarray] = []
         chunks: List[np.ndarray] = []
@@ -300,11 +315,15 @@ class MediaWindowDataset(IterableDataset):
         sequence_length: int = 8,
         repeat: bool = True,
         frames: bool = True,
+        video: bool = True,
     ):
         """``frames=False``: windows without pixels (``video`` is empty) — for a
-        coordinator whose borrowed senses' features come from feature hosts."""
+        coordinator whose borrowed senses' features come from feature hosts.
+        ``video=False``: a brain made without sight — the video stream is not decoded at
+        all (windows carry the sound and what was said; ``video`` is empty)."""
         super().__init__()
-        self.frames = frames
+        self.frames = frames and video
+        self.video = video
         if sequence_length < 1:
             raise ValueError("sequence_length must be positive")
         self.root = Path(root)
@@ -350,7 +369,8 @@ class MediaWindowDataset(IterableDataset):
                 stream = f"{path}#{viewing}"
                 pending: List[Dict[str, object]] = []
                 chunk = 0
-                for window in decode_media_windows(path, self.cfg, frames=self.frames):
+                for window in decode_media_windows(path, self.cfg, frames=self.frames,
+                                                   video=self.video):
                     pending.append(window)
                     if len(pending) == self.sequence_length:
                         yield self._collate(pending, path, stream, chunk)
