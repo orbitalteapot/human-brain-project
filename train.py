@@ -7,6 +7,12 @@ you less to look at while you wait.
 
     python train.py corpora/ --viz
     python train.py corpora/ --viz --set model_dim=1792 --batch-size 8
+
+One brain across several machines (docs/region-parallel.md): the core here, the senses
+on the owner's enrolled devices, placed from what each one measured.
+
+    python train.py corpora/ --preset spark --split
+    python train.py corpora/ --preset spark --split --place vision=pc32 --fallback-local
 """
 
 from __future__ import annotations
@@ -29,6 +35,7 @@ from brain.hardware import loader_settings
 from brain.runlock import acquire, release
 from brain.data import MediaWindowDataset, MixedCorpusSampler, SpeechCorpusDataset, TextCorpusDataset
 from brain.eval import CollapseMonitor
+from brain.regionparallel.launch import add_split_arguments, start_split
 from brain.training import LifespanTrainer
 
 # Pinned host memory exists so the copy to the device can overlap compute. On a unified
@@ -75,18 +82,28 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Train the whole brain over its lifecycle.")
     parser.add_argument("corpora", type=Path, help="folder holding video/ text/ speech/")
     common_arguments(parser, "checkpoints/brain.pt")
+    add_split_arguments(parser)
     args = parser.parse_args()
 
     cfg = load_config(args.checkpoint, args.set, getattr(args, 'preset', None),
                       teacher=args.teacher, vocabulary=args.vocabulary)
     device = resolve_device(args.device)
 
+    # --split: the core here, each sense the plan places elsewhere on its region host.
+    regions = plan = region_server = None
+    if args.split:
+        regions, plan, region_server = start_split(args, cfg, device, args.corpora,
+                                                   batch=args.batch_size)
+
     curriculum = Curriculum(cfg)
     trainer = LifespanTrainer(
         Brain(cfg), cfg, device,
         total_steps=args.max_steps or 200_000,
         curriculum=curriculum,
+        regions=regions,
     )
+    if plan is not None:
+        trainer.fallback_rows = plan.fallback_rows
     if args.checkpoint.exists():
         trainer.load(args.checkpoint)
 
@@ -152,10 +169,11 @@ def main() -> None:
             if trainer.steps % args.log_every == 0:
                 rate = args.log_every / max(time.time() - last, 1e-6)
                 last = time.time()
+                waits = tuple(k for k in metrics if k.startswith("split_") and "wait" in k)
                 print(
                     f"step={trainer.steps} age={curriculum.age_years:.4f}y "
                     f"[{curriculum.stage.name}] src={source} "
-                    f"{format_metrics(metrics, LOGGED)} {rate:.2f} steps/s"
+                    f"{format_metrics(metrics, LOGGED + waits)} {rate:.2f} steps/s"
                 )
                 if publisher is not None:
                     publisher.publish(
@@ -182,6 +200,10 @@ def main() -> None:
         trainer.save(args.checkpoint)
         hours = (time.time() - started) / 3600
         print(f"Saved {args.checkpoint} at step {trainer.steps} after {hours:.2f}h.")
+        if trainer.regions is not None:
+            trainer.regions.close()
+        if region_server is not None:
+            region_server.stop()
 
 
 if __name__ == "__main__":

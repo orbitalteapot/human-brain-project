@@ -154,6 +154,9 @@ class Part:
     charging: Optional[bool] = None
     percent: Optional[int] = None
     offers: Tuple[Offer, ...] = ()
+    #: Sustained matmul throughput the part measured on its own GPU (or CPU), in
+    #: TFLOPS — reported by a region host (``brain/regionparallel``); None if unmeasured.
+    throughput: Optional[float] = None
     connected: bool = True
     available: bool = True
     why: Optional[str] = None                    # why it is unavailable, in short words
@@ -282,6 +285,14 @@ def _offers(name: str, row: dict, capabilities: dict) -> Tuple[Offer, ...]:
     return tuple(offers)
 
 
+def _throughput(capabilities: dict) -> Optional[float]:
+    measured = capabilities.get("throughput")
+    value = measured.get("tflops") if isinstance(measured, dict) else None
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not value > 0:
+        return None
+    return float(value)
+
+
 def _part(name: str, capabilities: dict, *, local: bool = False, row: Optional[dict] = None
           ) -> Part:
     row = row or {}
@@ -306,6 +317,7 @@ def _part(name: str, capabilities: dict, *, local: bool = False, row: Optional[d
         charging=charging if isinstance(charging, bool) else None,
         percent=_int(power.get("percent")),
         offers=() if local else _offers(name, row, capabilities),
+        throughput=_throughput(capabilities),
         connected=True,
         available=available,
         why=None if available else (why_not(row.get("reason")) or None),
@@ -540,6 +552,7 @@ class Body:
                 "why": part.why, "cores": part.cores, "cpu_share": part.cpu_share,
                 "memory": part.memory,
                 "gpus": [{"name": n, "memory": m} for n, m in part.gpus],
+                "throughput": part.throughput,
                 "battery": ({"present": part.battery_present, "charging": part.charging,
                              "percent": part.percent}
                             if part.battery_present is not None else None),
@@ -571,6 +584,8 @@ def _compute(part: Part) -> List[str]:
         bits.append(f"{_gib(part.memory)} of memory")
     for name, memory in part.gpus:
         bits.append(f"{name}" + (f" with {_gib(memory)}" if memory else ""))
+    if part.throughput:
+        bits.append(f"{part.throughput:g} TFLOPS measured")
     if part.gpus and not part.local and not part.gpu_allowed:
         bits.append("its GPU not lent to me")
     if part.battery_present is True:

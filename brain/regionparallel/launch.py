@@ -1,0 +1,125 @@
+"""``train.py --split`` and ``scripts/preflight.py --split``: the owner's switches.
+
+    python train.py corpora/ --preset spark --split
+    python train.py corpora/ --preset spark --split --place vision=pc32 --place hearing=local
+    python train.py corpora/ --preset spark --split --fallback-local
+
+``--split`` opens the region port (TLS-PSK, enrolled devices only), waits for the
+region hosts the owner started, measures this machine, builds the body from what every
+part measured, plans placement (``placement.py``), prints the plan with its reasons and
+trains: the core here, each placed sense on its host. A sense the plan keeps here is
+trained here exactly as without ``--split``.
+"""
+
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+from typing import Callable, Optional, Tuple
+
+import torch
+
+from .server import DEFAULT_REGION_PORT
+
+
+def add_split_arguments(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
+    group = parser.add_argument_group("region-parallel training (docs/region-parallel.md)")
+    group.add_argument("--split", action="store_true",
+                       help="train senses on the owner's enrolled devices (region hosts)")
+    group.add_argument("--place", action="append", metavar="sense=device|local",
+                       help="override placement: vision=<device>, hearing=local, ...")
+    group.add_argument("--fallback-local", action="store_true",
+                       help="if a region host disappears, train its sense here at a "
+                            "smaller batch instead of pausing until it returns")
+    group.add_argument("--region-port", type=int, default=DEFAULT_REGION_PORT,
+                       help=f"TLS-PSK port region hosts connect to (default {DEFAULT_REGION_PORT})")
+    group.add_argument("--micro-batches", type=int, default=2, choices=(1, 2, 3, 4),
+                       help="micro-batches a window is pipelined in (default 2)")
+    group.add_argument("--wait-hosts", type=float, default=60.0,
+                       help="seconds to wait for enrolled region hosts to connect")
+    return parser
+
+
+def corpus_roots(root: Path) -> Tuple[Optional[Path], Optional[Path]]:
+    """The media and speech roots ``train.py``'s loaders read, for window ids."""
+    root = Path(root)
+    media = root / "video" if (root / "video").is_dir() else (root if root.is_file() else None)
+    speech = root / "speech" if (root / "speech").is_dir() else None
+    return media, speech
+
+
+def gather_body(server, device: torch.device, wait: float, log: Callable[[str], None]):
+    """This machine (its throughput measured) and every region host that connected."""
+    from ..remote import local_capabilities
+    from .placement import body_with_throughput
+
+    enrolled = [d for d in server.registry.devices() if not d.revoked]
+    if enrolled and wait > 0:
+        log(f"Region port {server.address[0]}:{server.address[1]} (TLS-PSK): waiting up to "
+            f"{wait:.0f} s for region hosts — {len(enrolled)} device(s) enrolled.")
+        live = server.wait_for(len(enrolled), wait)
+        log(f"  {live} region host(s) connected.")
+    body = body_with_throughput(local_capabilities(), device)
+    body.update(server.status())
+    return body
+
+
+def start_split(args, cfg, device: torch.device, corpora: Path, *, batch: int,
+                log: Callable[[str], None] = print):
+    """(regions or None, plan, server) for a ``--split`` run."""
+    from ..distributed.devices import Registry
+    from .placement import parse_overrides, plan_placement
+    from .regionset import RegionSet
+    from .server import RegionServer
+
+    server = RegionServer(Registry(), port=args.region_port, log=log).start()
+    body = gather_body(server, device, args.wait_hosts, log)
+    plan = plan_placement(body, cfg, parse_overrides(args.place), batch=batch)
+    for line in plan.describe():
+        log(line)
+    remote = plan.remote()
+    if not remote:
+        log("Every sense trains here: nothing is split.")
+        return None, plan, server
+    media, speech = corpus_roots(corpora)
+    regions = RegionSet(
+        cfg, device, remote, server=server, micro_batches=args.micro_batches,
+        media_root=media, speech_root=speech,
+        on_lost="local" if args.fallback_local else "pause",
+        connect_timeout=max(args.wait_hosts, 1.0), recompute=plan.recompute(), log=log)
+    return regions, plan, server
+
+
+def preflight_plan(cfg, *, batch: int, overrides=None, wait: float = 0.0,
+                   port: int = DEFAULT_REGION_PORT, status_path: Optional[Path] = None,
+                   device: Optional[str] = None) -> list:
+    """The plan a ``--split`` run would make, as lines: from region hosts connecting
+    within ``wait`` seconds, else from the last status the task coordinator wrote."""
+    import json
+
+    from ..distributed.devices import Registry
+    from .placement import body_with_throughput, parse_overrides, plan_placement
+    from ..remote import local_capabilities
+
+    registry = Registry()
+    lines = []
+    body = None
+    if wait > 0:
+        from .server import RegionServer
+
+        with RegionServer(registry, port=port, log=lambda _: None) as server:
+            body = gather_body(server, torch.device(device or "cpu"), wait, lines.append)
+    if body is None:
+        body = body_with_throughput(local_capabilities(), device)
+        path = status_path or registry.path.with_name("status.json")
+        if Path(path).exists():
+            try:
+                body.update(json.loads(Path(path).read_text()))
+                lines.append(f"Parts from {path} (as the device workers last measured "
+                             f"them; region hosts measure throughput when they start).")
+            except (OSError, ValueError) as error:
+                lines.append(f"Could not read {path}: {error}")
+        else:
+            lines.append("No device has reported yet: the plan is this machine alone.")
+    plan = plan_placement(body, cfg, parse_overrides(overrides), batch=batch)
+    return lines + plan.describe()

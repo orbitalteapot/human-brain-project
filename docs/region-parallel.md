@@ -1,8 +1,11 @@
-# One brain across several machines — design
+# One brain across several machines
 
 The owner's proposal: give the core — workspace, memory, self, choosing — the whole
-DGX Spark, and run the other regions on other machines. Measured here first, because
-whether it pays depends on where the weight and the work actually are.
+DGX Spark, and run the other regions on other machines. It was measured first, because
+whether it pays depends on where the weight and the work actually are; it is now built
+(`brain/regionparallel/`, `train.py --split`), held equal to the one-machine step by
+tests, and measured on localhost. What is left to verify on the real machines is listed
+at the end.
 
 ## Where the brain is heavy (measured)
 
@@ -10,73 +13,224 @@ At the `spark` preset (model_dim 2816, 4.11B parameters):
 
 | Region | Parameters | Share | Training state | Forward compute* |
 |---|---|---|---|---|
-| Vision | 1.10B | 27% | 8.1 GB | **~74%** |
+| Vision | 1.10B | 27% | 8.1 GB | **~72%** |
 | Speaking (Broca) | 0.78B | 19% | 5.8 GB | ~14% |
-| Hearing | 0.67B | 16% | 5.0 GB | small |
+| Hearing | 0.67B | 16% | 5.0 GB | ~1.4% |
 | Workspace | 0.66B | 16% | 4.9 GB | ~3% |
 | Reading | 0.51B | 12% | 3.8 GB | ~8% |
 | Memory, prediction, self, association, curiosity, choosing, drives, thalamus, brainstem | 0.40B together | 10% | 3.0 GB | a few % |
 
-\* FLOPs of one forward pass with full-size inputs (8 frames of 112 px, 256 tokens) at
-model_dim 512; the shares at full width are of the same order, because the per-region
-token counts (1,568 patch tokens for vision against ~50 workspace tokens) drive them.
+\* FLOPs of one forward pass per window with the run's real token counts (8 frames of
+112 px, 2 s of audio, 256 text tokens), counted by PyTorch's FLOP counter at widths 128
+and 256 and extrapolated to 2816 (`placement.region_costs`, which `--split` runs every
+time): vision 71.5%, the core 27.1%, hearing 1.4%. The first version of this document
+said ~74% from one width; the two agree.
 
-Weights and optimizer are ~30 GB of the ~96 GB a Spark job can use; the rest is
-activations, and activations follow compute. **Vision is where the Spark's time and
-memory go.** The core the owner wants to grow is about a tenth of the parameters and a
-few percent of the compute.
+**Vision is where the Spark's time and memory go.** The core the owner wants to grow is
+about a tenth of the parameters and a little over a quarter of the compute.
 
-## What crosses the network
+## What was built
 
-Regions meet in the workspace through small token sets, not by sharing layers. Vision
-hands the workspace its object slots: 12 × 2,816 numbers per window = **68 KB** in bf16.
-A step of 160 windows sends ~11 MB forward and ~11 MB of gradients back: **~0.2 s on
-1 GbE**, ~0.5 s on Wi-Fi, against a step of roughly 24 s. The top-down context the core
-sends back to a sense is under 1 MB a step. Video frames never cross the network: the
-vision machine reads the transcoded archive from its own disk or shared storage.
+| Piece | Where | What it does |
+|---|---|---|
+| The token sets | `brain/regions/senses.py` | exactly what each sense hands the core, and its local objectives — one definition for one machine and for a host |
+| `Brain.encode(seen=, heard=)` | `brain/brain.py` | the rest of the brain runs on a sense's tokens computed elsewhere; `top_down_context` is the context a sense perceives in |
+| `RegionRunner` | `regionparallel/runner.py` | a sense trained where it runs: module, EMA copy, optimizer, schedule, local objectives, optional per-window recompute |
+| wire format | `regionparallel/wire.py` | named tensors to bytes and back; blobs for whole states (sha256-checked, loaded `weights_only`) |
+| handles | `regionparallel/handles.py` | `LocalRegion` (in-process harness) and `RemoteRegion` (a host), one interface; `RegionLost` |
+| `RegionSet` | `regionparallel/regionset.py` | what `LifespanTrainer` drives: begin, contexts out, tokens in as leaves, gradients streamed back during the core's backward, global clip, pause / fall back |
+| region port | `regionparallel/server.py` | TLS-PSK on 47476 (enrolled, unrevoked devices only; `region_hello` as that device) — the device layer's transport and framing, nothing new on the wire |
+| region host | `regionparallel/host.py` | `python -m brain.regionparallel host --join CODE --media … [--speech …]`: connects out, measures itself, reads its own corpus copy, trains its sense |
+| placement | `regionparallel/placement.py` | `plan_placement(body, cfg)` from measured capabilities only |
+| checkpoints | `regionparallel/assemble.py` | one `brain.pt` in the single-machine layout, assembled by parameter name, and split back |
+| entry points | `train.py --split`, `scripts/preflight.py --split` | `--place sense=device\|local`, `--fallback-local`, `--micro-batches`, `--region-port`, `--wait-hosts` |
+
+## What crosses the network (measured)
+
+Regions meet in the workspace through token sets, not by sharing layers, and frames
+never cross: each host reads the windows a step names from its own copy of the corpus
+(path relative to the corpus root, the file's size — a different file under the same
+name is refused, not trained on — and the chunk). What crosses, per window and row:
+
+* **vision → core**: the scene latent, the last frame's 12 slots (the workspace, slot
+  dynamics) and the 12 slots averaged over the window (word-to-object grounding and the
+  question inquiry asks — they need the window, not one frame), plus two readings without
+  gradient (each slot's instability, the identity summary episodic memory keys on);
+  the EMA copy's last-frame slots for the world model's target; the four local
+  objectives' values.
+* **core → vision**: the context (one vector), and the gradient for the three token sets.
+* **hearing**: the latent and its 41 encoded frames each way (the workspace pools them
+  with its own learned queries, so all 41 are needed), the EMA copy's frames, and the
+  measured prosody target (4 numbers) instead of the 161×80 mel.
+
+Counted byte for byte by the tests at a tiny width, then measured with real decoded
+frames at the real frame geometry (8×112 px, 12 slots, 2 s of audio; width 256, fp32,
+batch 2 × 3 windows): vision 159,744 B out / 206,160 B in per step, hearing 264,192 B
+out / 426,092 B in — exactly the accounting. The same frames as float32 would have been
+7.2 MB (video) and 0.8 MB (audio) per step. At the `spark` preset (bf16, 160 windows):
+
+| | per window, out / in | per step, out / in | on 1 GbE |
+|---|---|---|---|
+| vision | 146 KB / 205 KB | 23 MB / 33 MB | ~0.3 s |
+| hearing | 242 KB / 453 KB | 39 MB / 73 MB | ~0.6 s |
+
+That is about 2.5× the first estimate here (68 KB per window), for the window-mean slots
+and the EMA target the core also needs, and hearing is heavier on the wire than vision.
+Against a step of roughly 24 s it is still small, and most of it overlaps compute:
+tokens stream per micro-batch while the core runs the previous one, and gradients stream
+during the core's backward (below).
 
 ## Placement — computed, not configured
 
-From each enrolled device's measured capabilities (the body schema): the heaviest
-region goes to the strongest GPU that can hold it, and so on down; the core always
-stays on the coordinator. With the owner's machines this comes out as:
+`plan_placement(body, cfg)` reads only what each part of the body measured about itself
+(`brain/selfhood/body.py`): its GPUs' memory, whether its owner lends the GPU, whether it
+is usable now, and the matmul throughput a region host measures on its own device when it
+starts (a new `throughput` field of a part). A name is never read; a test renames every
+part and gets the same assignment by measurement. The rule:
 
-| Machine | Regions | Why |
-|---|---|---|
-| DGX Spark | workspace, memory, self, choosing, prediction, drives, thalamus, brainstem, association, curiosity, reading, speaking | the core, plus language, which the teacher distils into |
-| 32 GB GPU PC | vision | ~74% of the compute; 8 GB of state plus activations with checkpointing |
-| 16 GB GPU PC | hearing, and the teacher at 4-bit (~5.5 GB for 9B) | both fit; hearing is light |
-| CPU PCs | decoding and transcoding the archive, vocabulary counting, aux brains | no training |
-| Phones | aux brains | no training |
+* the core always stays here: workspace, memory, self, choosing, prediction, drives,
+  thalamus, brainstem, association, curiosity, reading, speaking (`--place` refuses them);
+* the heaviest sense first, to the strongest part that can hold it (strongest by
+  measured throughput when every candidate has one, else by GPU memory), one sense per
+  part, never a part without a lent GPU or not usable now — so CPU PCs and phones never
+  train a sense;
+* "holds it" is training state plus activations under 80% of its largest GPU. A host
+  keeps every window's activations until the core's backward reaches it; if that does
+  not fit but one window does, the sense is placed with **per-window recompute** (each
+  window's forward runs again, from the same random state, when its gradient arrives:
+  +1/3 of that sense's compute, one window's activations);
+* where both this machine and the part measured their throughput, the sense moves only
+  if the step gets faster.
 
-**What it buys:** with vision off the Spark, the step time becomes the slower of the
-two machines rather than their sum — roughly 3–4× more steps per day if the 32 GB card
-keeps pace — or the same speed with a core several times larger. The memory vision's
-activations held becomes room for the core, including a frozen large language model
-inside it if that option is taken.
+With the owner's machines as the body would measure them (Spark 128 GB; a 32 GB and a
+16 GB GPU PC; CPU PCs; phones) the plan is the one this document proposed:
+
+```
+core     → this machine: workspace, memory, self, choosing, prediction, drives, thalamus, …
+vision   → <the 32 GB PC>: 1.10B parameters, 72% of forward compute, needs ~37.5 GiB
+           (8.2 state + 29.3 activations at 160 windows/step); its GPU has 32 GiB —
+           enough with one window's activations at a time (~11.9 GiB; …+1/3 of this
+           sense's compute); measured 200.0 TFLOPS against this machine's 100.0:
+           step ~48% of its time here
+hearing  → <the 16 GB PC>: 0.67B parameters, 1% of forward compute, needs ~5.6 GiB …
+```
+
+(The TFLOPS there are illustrative inputs to the rule; the real ones are measured when
+each host starts.) `python scripts/preflight.py --preset spark --split --wait-hosts 30`
+prints the plan for the machines actually connected; `train.py --split` prints it before
+training. The owner overrides with `--place vision=<device>` / `--place hearing=local`.
 
 ## How a step works
 
-1. Each region machine reads its own modality for the step's windows (the same window
-   ids, from the shared index).
-2. Per window: the region runs forward with the core's top-down context from the
-   previous window and sends its tokens; the core runs. The batch is split into 2–4
-   micro-batches and pipelined, so neither machine waits for the other.
-3. After the core's backward, it sends each region the gradient of the loss with
-   respect to that region's tokens; the region adds its own local objectives
-   (reconstruction, identity, CTC), runs backward and steps its own optimizer.
-4. Checkpoints are taken at the same step on every machine and assembled into one
-   `brain.pt`, so a brain trained across machines can be loaded on one.
+1. The coordinator's loader draws batches one ahead; a host is told the next batch's
+   window ids at once and decodes them from its own disk while the current step trains.
+2. Per window: the core computes the top-down context and sends it, **detached**, per
+   micro-batch (2–4). The host runs the sense on micro-batch `m` and sends its tokens;
+   the core encodes `m` while the host computes `m + 1`. With the window's last
+   micro-batch the host computes its local objectives over the whole batch (pixels,
+   decoder masks, slot usage, identity; masked mel) and sends their values. The core's
+   per-window self-loop needs the whole batch, so the window ends there; while the core
+   finishes it the host computes the EMA copy's target tokens.
+3. Every token the core received is a leaf tied into the loss by an exact zero, so each
+   gets a gradient and a hook ships it to its host **during** the core's backward; the
+   host runs each window's backward (its tokens' gradients plus its local objectives) as
+   soon as the window's gradients are in.
+4. Each host sends its squared gradient norm; the core clips by the norm over all of
+   them and its own — the single-machine global clip — and sends the coefficient with
+   the step. Each side steps AdamW, the schedule and its EMA copy. Text steps tick the
+   hosts' schedule and EMA copy (as one machine's optimizer does for a parameter without
+   gradient); speech steps run on hearing's host from its own speech corpus copy.
+5. At a save, every host writes its sense at that step to `<workdir>/region-<sense>.pt`
+   and sends it; the coordinator assembles one `brain.pt` in the single-machine layout
+   (model, EMA copy, optimizer state by parameter name). It loads on one machine with
+   nothing converted, and a split run loads it and hands each host its part.
 
-**Trade-off, chosen deliberately:** the top-down context a remote sense receives is
-detached — the sense still learns to use it, but the core no longer receives gradient
-through it telling it what context would have helped that sense. Everything else is
-the same computation as on one machine. A test will hold the one-machine and the
-split-brain gradients equal on every parameter except that path.
+## The equivalence, and where it is not exact
 
-**If a region machine disappears**, training pauses and resumes when it returns (or the
-owner moves the region back to the Spark at a smaller batch); it never continues with a
-sense silently missing.
+`tests/test_region_parallel.py` runs one media step three ways — on one machine, on one
+machine with the split senses' context detached, and with the senses split off
+in-process behind the wire format — with every random mask, slot noise and dropout in
+play, for vision, hearing and both:
 
-Traffic uses the existing encrypted transport between enrolled devices. Nothing here
-lets the being place, move or start regions; placement is the owner's training run.
+* the loss and every reported objective: **identical** (bit for bit);
+* every parameter not upstream of the split sense's context (found by walking the
+  one-machine step's autograd graph): the one-machine gradient;
+* every parameter upstream of it: the gradient of the one-machine step with that
+  context detached; the context's producers (`hippocampus.memory_to_latent`) differ from
+  the one-machine step, so the path is real and is what was cut;
+* per-window recompute and 2–3 micro-batches change nothing (micro-batches with random
+  draws off, since they are drawn per micro-batch);
+* the clip, AdamW, schedule and EMA pull move every weight as one optimizer would;
+* over the network (`tests/test_region_hosts.py`, hosts in a second process on
+  127.0.0.1): the same losses, gradient norms and Adam moments as that reference, two
+  steps running, both senses on two hosts and a speech step on hearing's.
+
+Not exact, and why:
+
+1. **The top-down context's gradient.** The trade-off chosen in the design: a split-off
+   sense still learns to use the context, but nothing upstream of the context learns
+   from how it helped that sense — the hippocampal projection, the narrative state, the
+   previous windows' workspace, *and through them the earlier windows' senses
+   themselves*. In the test's tiny brain that is 126–137 of ~296 parameters whose
+   gradient differs (by the share of their gradient that came that way).
+2. **The affect gain head learns nothing from media steps when both senses are split.**
+   Its only outlet is that context. A test holds this, so it cannot change unnoticed;
+   with one sense split it still learns through the other.
+3. **Floating-point summation order.** A host accumulates its sense's gradient window
+   by window, the single step in one backward; gradients agree to ~1e-7 relative in
+   fp32, and the clip norm is summed per side (each tensor's norm in fp32).
+4. **Random draws** are the host's own, not the coordinator's stream, and micro-batches
+   draw per micro-batch: the same distribution, not the same numbers.
+5. **bf16 autocast on the GPUs** was not run here (no GPU); a GPU without bf16 refuses
+   `--split` rather than need a loss scale shared across machines.
+
+## If a region host disappears
+
+Training **pauses**: the step is abandoned everywhere (the self-system's running
+statistics, calibration record and competence are restored to before it), the pause is
+said once, and the trainer waits for that device. A host whose process outlived the
+connection says in its hello that it still holds the sense at the core's step, and
+training carries on with nothing re-sent; a host that lost it is sent the sense's last
+saved state (aligned to the core's step, which is said, with how many steps of the
+sense's learning were lost). `--fallback-local` instead moves the sense back here from
+that state — module, EMA copy, and its Adam moments merged into a rebuilt optimizer —
+and media steps shrink to the rows this machine can hold with it (from the plan's
+estimate; half the batch without one). There is no path on which a step runs without a
+sense it was given; tests kill a host process mid-run for both.
+
+## Measured on localhost
+
+CPU only, one thread per process, the coordinator and two hosts sharing four cores;
+width 256 with the real frame geometry; batch 2 × 3 windows:
+
+| | step | core waited | host idle | host busy |
+|---|---|---|---|---|
+| one machine | 3.6–4.4 s | — | — | — |
+| vision on a host, 1 micro-batch | 3.8 s | 3.3 s on vision | 0.14 s | 3.6 s |
+| vision on a host, 2 micro-batches | 4.0 s | 3.5 s on vision | 0.14 s | 3.8 s |
+| vision and hearing on two hosts, 2 micro-batches | 3.7 s | 3.3 s on vision, 0.002 s on hearing | vision 0.11 s, hearing 3.4 s | vision 3.5 s, hearing 0.3 s |
+
+So the step is the slower side, as designed: the vision host is never idle, the core
+waits for it, and hearing's host waits for both. On this machine vision is ~80% of the
+step, the hosts' compute and decoders contend for four cores, and the one-machine
+timing varies ±10% between runs, so this shows *who waits for whom*, not the speed-up:
+that depends on the real GPUs (the plan estimates it from their measured throughput).
+At batch 2, two micro-batches are single rows and run less efficiently on a CPU; their
+gain is on a GPU at batch 10. `train.py --split` logs `split_<sense>_core_wait`,
+`split_<sense>_host_wait` and the bytes each way every step.
+
+## Only on the real machines
+
+* the step-time gain: the measured matmul TFLOPS is a proxy, and the Spark is
+  bandwidth-bound; the logged waits will say which side is the bottleneck;
+* the activation estimate behind "fits" (161 MB/window at width 1152, scaled) — the
+  authority is a real step on the 32 GB card, with and without per-window recompute;
+* bf16 autocast on both sides and the 8-bit optimizer state assembled across machines
+  (assembly is by parameter name and was tested with fp32 AdamW);
+* throughput over the real LAN or Wi-Fi, and that streaming gradients during the
+  core's backward overlaps on CUDA as it does on CPU;
+* decoding on the hosts keeping up (each host decodes the whole window to stay aligned
+  with the coordinator's loader, so hearing's host decodes video too).
+
+Nothing here lets the being place, move or start regions; placement is the owner's
+training run, and nothing under `brain/agency` imports `brain.regionparallel` (tested).

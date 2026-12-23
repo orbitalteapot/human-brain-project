@@ -66,3 +66,13 @@ class InquiryCortex(nn.Module):
             index = slots.float().var(dim=1).mean(dim=-1).argmax(dim=-1)
         chosen = slots[torch.arange(slots.shape[0], device=slots.device), :, index].mean(dim=1)
         return chosen, index
+
+    @staticmethod
+    def most_uncertain_of(
+        instability: torch.Tensor, slots_mean: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """``most_uncertain_slot`` from what vision hands the core: each slot's
+        instability ``[B, K]`` and its mean over the window ``[B, K, D]``."""
+        index = instability.argmax(dim=-1)
+        chosen = slots_mean[torch.arange(slots_mean.shape[0], device=slots_mean.device), index]
+        return chosen, index

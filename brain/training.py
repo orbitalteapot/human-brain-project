@@ -16,6 +16,7 @@ text: the being has no motor system to supervise.
 
 from __future__ import annotations
 
+import functools
 import math
 import os
 import time
@@ -46,7 +47,9 @@ from .losses import (
     variance_covariance,
 )
 from .curiosity import Curiosity
+from .regions import senses as sense_tokens
 from .regions.basal_ganglia import mask_actions
+from .regions.senses import HEARING, VISION
 from .memory.episodic import familiarity
 from .teacher import LanguageTeacher, TeacherSpec, reading_losses
 from .memory import EpisodicStore, NarrativeCortex, batch_boundaries
@@ -117,7 +120,11 @@ class LifespanTrainer:
         total_steps: int = 200_000,
         curriculum: Optional[Curriculum] = None,
         episodic: Optional[EpisodicStore] = None,
+        regions=None,
     ):
+        """``regions``: a ``brain.regionparallel.RegionSet`` — the senses it names are
+        trained elsewhere (another machine, or the in-process harness) and this trainer
+        holds the core. None trains the whole brain here, as always."""
         self.cfg = cfg
         self.device = device
         self.model = model.to(device=device, dtype=cfg.torch_dtype)
@@ -126,6 +133,19 @@ class LifespanTrainer:
         # activations then meet bf16 weights inside the GRU kernel. Keep it in fp32 so
         # the intent there actually holds.
         self.model.hippocampus.memory_cell.float()
+
+        # Senses trained elsewhere leave the core's Brain before the optimizer and the
+        # EMA copy are built, so neither holds a parameter of theirs.
+        self.regions = regions
+        self.total_steps = total_steps
+        self.media_rows: Optional[int] = None    # media rows per step, when a sense
+        initial_regions: Dict[str, dict] = {}    # came back to this machine
+        if regions is not None:
+            from .regionparallel.regionset import Elsewhere, initial_state
+
+            for name in regions.order:
+                initial_regions[name] = initial_state(name, getattr(self.model, name))
+                setattr(self.model, name, Elsewhere(name, regions.where(name)))
         self.narrative = None   # set below; the cell is floated once it exists
         self.curriculum = curriculum or Curriculum(cfg)
 
@@ -140,7 +160,7 @@ class LifespanTrainer:
 
         # A target that is not the online network. Without it the world-model objective
         # is minimized by making the workspace constant.
-        self.target = EmaTarget(self.model, TARGET_MODULES, cfg.ema_momentum).to(
+        self.target = EmaTarget(self.model, self._target_modules(), cfg.ema_momentum).to(
             device=device, dtype=cfg.torch_dtype
         )
 
@@ -155,6 +175,7 @@ class LifespanTrainer:
             p for p in self.narrative.parameters() if p.requires_grad and p.ndim <= 1
         ]
         trainable = groups[0]["params"] + groups[1]["params"]
+        self._group_names = self._name_groups(groups)
         self.optimizer, optimizer_name = build_optimizer(
             groups, cfg.learning_rate, cfg.weight_decay, cfg.use_8bit_optimizer
         )
@@ -169,6 +190,13 @@ class LifespanTrainer:
         self.scaler = torch.amp.GradScaler(
             device.type, enabled=(self.amp_dtype == torch.float16)
         )
+        if regions is not None:
+            if self.amp_dtype == torch.float16:
+                raise RuntimeError(
+                    "This GPU has no bf16. A sense trained on another machine would need "
+                    "one loss scale shared across machines, which is not built; train "
+                    "without --split here.")
+            regions.attach(initial_regions, total_steps, steps=0)
         # Say what the state actually costs. build_optimizer falls back silently from
         # bitsandbytes to torchao to plain AdamW, and plain AdamW keeps fp32 moments —
         # 13.4 bytes per parameter against 7.4. The presets are sized for the 8-bit
@@ -269,6 +297,22 @@ class LifespanTrainer:
         """See ``brain.memory.episodic.familiarity`` — one definition for life and talk."""
         return familiarity(self.model, current["memory_latent"], self.episodic)
 
+    def _target_modules(self):
+        """The modules the EMA copy here mirrors: every one on the path to a workspace
+        state, less the senses trained elsewhere (their copy is kept where they are)."""
+        split = set(self.regions.order) if self.regions is not None else set()
+        return tuple(name for name in TARGET_MODULES if name not in split)
+
+    def _name_groups(self, groups):
+        """Each optimizer group's parameters by name — how a checkpoint is assembled
+        from, and split between, a core and the senses trained elsewhere."""
+        names = {id(p): n for n, p in self.model.named_parameters()}
+        names.update({id(p): f"narrative.{n}" for n, p in self.narrative.named_parameters()})
+        return [[names[id(p)] for p in group["params"]] for group in groups]
+
+    def _remote(self) -> tuple:
+        return self.regions.names() if self.regions is not None else ()
+
     def _pick_amp_dtype(self) -> torch.dtype:
         if self.device.type != "cuda":
             return torch.float32
@@ -302,11 +346,24 @@ class LifespanTrainer:
         return self._telemetry(batch_size), self._drives_for(batch_size), age
 
     @torch.no_grad()
-    def _target_workspace(self, **kwargs) -> torch.Tensor:
-        """Workspace latent from the EMA copy — the world model's prediction target."""
+    def _target_workspace(self, window: Optional[int] = None, **kwargs) -> torch.Tensor:
+        """Workspace latent from the EMA copy — the world model's prediction target.
+
+        A sense trained elsewhere keeps its EMA copy there and sends its target tokens
+        for ``window``; they are asked for in the order the senses run here.
+        """
+        remote = self._remote()
         regions = self.target
-        visual = regions["visual_cortex"](kwargs["video"], decode=False)
-        acoustic = regions["auditory_cortex"](kwargs["audio"], mask_input=False)
+        if VISION in remote:
+            slots = self.regions.target(window, VISION)["slots_last"]
+        else:
+            slots = sense_tokens.vision_target_tokens(
+                regions["visual_cortex"](kwargs["video"], decode=False))["slots_last"]
+        if HEARING in remote:
+            acoustic = self.regions.target(window, HEARING)
+        else:
+            acoustic = sense_tokens.hearing_target_tokens(
+                regions["auditory_cortex"](kwargs["audio"], mask_input=False))
         gate = kwargs["language_gate"]
         if float(gate.reshape(-1)[0]) > 0.0:
             language = regions["language_cortex"](kwargs["text"])
@@ -314,10 +371,10 @@ class LifespanTrainer:
             text_padding = language["padding_mask"]
         else:
             shape = (kwargs["text"].shape[0], kwargs["text"].shape[1], self.cfg.model_dim)
-            text_tokens = torch.zeros(shape, device=self.device, dtype=visual["latent"].dtype)
+            text_tokens = torch.zeros(shape, device=self.device, dtype=slots.dtype)
             text_padding = torch.zeros(shape[:2], dtype=torch.bool, device=self.device)
         return regions["prefrontal_cortex"](
-            slots=visual["slots"][:, -1],
+            slots=slots,
             audio_frames=acoustic["frames"],
             text_tokens=text_tokens,
             sensor=regions["thalamus"](kwargs["sensors"]),
@@ -330,6 +387,8 @@ class LifespanTrainer:
         )["latent"]
 
     def _optimize(self, loss: torch.Tensor) -> float:
+        if self.regions is not None:
+            return self._optimize_split(loss)
         self.optimizer.zero_grad(set_to_none=True)
         self.scaler.scale(loss).backward()
         # Unscale before clipping, or the clip threshold is applied to scaled gradients
@@ -342,6 +401,37 @@ class LifespanTrainer:
         self.target.update(self.model)
         self.steps += 1
         return float(norm)
+
+    def _optimize_split(self, loss: Optional[torch.Tensor],
+                        elsewhere: Optional[Dict[str, float]] = None) -> float:
+        """``_optimize`` with senses trained elsewhere: the same global clip — the norm
+        over the core's gradients and every sense's together — and one step everywhere.
+
+        The core's backward streams each token gradient to its sense as it is computed
+        (``RegionSet.tie``/hooks); ``finish_backward`` waits for the senses' own
+        backward and their squared norms. ``elsewhere`` is those norms when the sense
+        did the whole step itself (a speech step on hearing).
+        """
+        from .regionparallel.runner import squared_norm
+
+        self.optimizer.zero_grad(set_to_none=True)
+        if loss is not None:
+            self.regions.tie(loss).backward()
+        norms = dict(elsewhere or {})
+        if loss is not None:
+            norms.update(self.regions.finish_backward())
+        total = math.sqrt(squared_norm(self._trainable) + sum(norms.values()))
+        coefficient = self.cfg.grad_clip / (total + 1e-6)
+        if coefficient < 1.0:
+            for param in self._trainable:
+                if param.grad is not None:
+                    param.grad.mul_(coefficient)
+        self.optimizer.step()
+        self.scheduler.step()
+        self.target.update(self.model)
+        self.steps += 1
+        self.regions.step(min(coefficient, 1.0), self.steps)
+        return total
 
     def _autocast(self):
         return torch.autocast(
@@ -360,7 +450,10 @@ class LifespanTrainer:
         if handler is None:
             raise ValueError(f"no training step for corpus {source!r}")
         self.model.train()
-        metrics = handler(batch)
+        if source == "media" and self.media_rows is not None:
+            metrics = self._in_parts(handler, batch)
+        else:
+            metrics = self._attempt(handler, batch)
         # Age advances on everything experienced, not on film alone. Only media_step
         # used to report, so a reading-stage diet — where film is 15-25% of steps —
         # aged the being four to six times slower than intended, and the hours it
@@ -377,6 +470,122 @@ class LifespanTrainer:
         )
         self.metrics = metrics
         return metrics
+
+    def _attempt(self, handler, batch) -> Dict[str, float]:
+        """One step; with senses trained elsewhere, a sense that vanishes mid-step
+        abandons the step everywhere and it is taken again once the sense is back (or
+        once it trains here, with ``--fallback-local``) — never without it."""
+        if self.regions is None:
+            return handler(batch)
+        from .regionparallel.handles import RegionLost
+
+        while True:
+            saved = self._life_snapshot()
+            try:
+                return handler(batch)
+            except RegionLost as lost:
+                self.optimizer.zero_grad(set_to_none=True)
+                self._restore_life(saved)
+                state = self.regions.recover(lost)
+                if state is not None:
+                    self._adopt_local(lost.region, state)
+                    if self.media_rows is not None and handler == self.media_step:
+                        return self._in_parts(handler, batch)
+
+    def _in_parts(self, handler, batch) -> Dict[str, float]:
+        """A media batch in steps of ``media_rows`` rows: a sense moved back to this
+        machine costs it the memory it took elsewhere, so the step is smaller."""
+        from .regionparallel.corpus import rows_of
+
+        rows = int(batch["text"].shape[0])
+        metrics: Dict[str, float] = {}
+        for start in range(0, rows, self.media_rows):
+            metrics = self._attempt(handler, rows_of(batch, start, start + self.media_rows))
+        return metrics
+
+    def _life_snapshot(self) -> dict:
+        """What a media step changes before its optimizer step, so an abandoned step
+        leaves the being as it was."""
+        import copy
+
+        system = self.model.self_system
+        return {
+            "buffers": {k: v.detach().clone() for k, v in system.named_buffers()},
+            "self_system": copy.deepcopy(system.state()),
+            "last_appraisal": getattr(system, "_last_appraisal", None),
+            "correctness": copy.deepcopy(self.correctness.state()),
+            "competence": copy.deepcopy(self.self_model.competence),
+        }
+
+    def _restore_life(self, saved: dict) -> None:
+        system = self.model.self_system
+        for name, value in system.named_buffers():
+            if name in saved["buffers"]:
+                value.copy_(saved["buffers"][name])
+        system.load_state(saved["self_system"])
+        system._last_appraisal = saved["last_appraisal"]
+        self.correctness.load_state(saved["correctness"])
+        self.self_model.competence = saved["competence"]
+
+    def _adopt_local(self, region: str, state: dict) -> None:
+        """``--fallback-local``: train ``region`` on this machine again, from ``state``.
+
+        Its module returns to the Brain, its EMA copy to the target, and the optimizer
+        is rebuilt over the whole brain with every parameter's moments carried over —
+        the core's from the running optimizer, the sense's from ``state``. Media steps
+        shrink to ``fallback_rows`` (the regions set says how many) so the memory the
+        sense used elsewhere fits here.
+        """
+        from .regionparallel import assemble
+        from .regionparallel.runner import build_region
+
+        module = build_region(region, self.cfg).to(device=self.device, dtype=self.cfg.torch_dtype)
+        module.load_state_dict(state["module"])
+        setattr(self.model, region, module)
+        replica = build_region(region, self.cfg).to(device=self.device, dtype=self.cfg.torch_dtype)
+        prefix = f"modules_.{region}."
+        replica.load_state_dict({k[len(prefix):]: v for k, v in state["target"].items()
+                                 if k.startswith(prefix)})
+        for param in replica.parameters():
+            param.requires_grad_(False)
+        self.target.modules_[region] = replica
+        self.target.module_names = tuple(sorted(set(self.target.module_names) | {region},
+                                                key=TARGET_MODULES.index))
+
+        core_state = self.optimizer.state_dict()
+        scheduler_state = self.scheduler.state_dict()
+        groups = parameter_groups(self.model, self.cfg.weight_decay)
+        groups[0]["params"] += [p for p in self.narrative.parameters() if p.requires_grad and p.ndim > 1]
+        groups[1]["params"] += [p for p in self.narrative.parameters() if p.requires_grad and p.ndim <= 1]
+        names = self._name_groups(groups)
+        self.optimizer, _ = build_optimizer(
+            groups, self.cfg.learning_rate, self.cfg.weight_decay, self.cfg.use_8bit_optimizer)
+        merged = assemble.merge_optimizer_states(
+            [(self._group_names, core_state)]
+            + ([(state["optimizer_names"], state["optimizer"])] if state.get("optimizer") else []),
+            names)
+        self.optimizer.load_state_dict(merged)
+        self._group_names = names
+        self._trainable = groups[0]["params"] + groups[1]["params"]
+        self.scheduler = warmup_cosine(
+            self.optimizer, self.cfg.warmup_steps, self.total_steps, self.cfg.min_learning_rate_ratio)
+        self.scheduler.load_state_dict(scheduler_state)
+        if not self.regions.names():
+            self.regions = None
+        self.media_rows = self._fallback_rows(region)
+
+    #: Media rows per step once a sense has come back to this machine: an int, a
+    #: callable of the sense, or None for half the batch (``train.py`` sets it from
+    #: the placement's estimate of what the sense costs here).
+    fallback_rows = None
+
+    def _fallback_rows(self, region: str) -> int:
+        rows = self.fallback_rows(region) if callable(self.fallback_rows) else self.fallback_rows
+        if not rows:
+            rows = max(1, int(getattr(self, "_last_media_rows", 2)) // 2)
+        if self.media_rows is not None:
+            rows = min(rows, self.media_rows)
+        return max(1, int(rows))
 
     # --------------------------------------------------------- film continuity
     def _resume_streams(self, batch: Dict[str, object], batch_size: int, dtype):
@@ -426,17 +635,112 @@ class LifespanTrainer:
             for key in list(self.streams)[: len(self.streams) - self.stream_limit]:
                 del self.streams[key]
 
+    # ------------------------------------------------ senses trained elsewhere
+    def _encode_split(self, window: int, **inputs) -> Dict[str, torch.Tensor]:
+        """``Brain.encode`` for one window when senses are trained elsewhere.
+
+        The context goes to them detached; a sense still trained here runs on the whole
+        batch with the context as it is (its gradient path intact), in the order the
+        single-machine encode runs them. Then the batch is encoded a micro-batch at a
+        time as each one's tokens arrive — while the sense computes the next.
+        """
+        regions = self.regions
+        remote = regions.names()
+        context = self.model.top_down_context(
+            inputs["memory"], inputs["narrative"], inputs["affect_gain"])
+        regions.send_contexts(window, context)
+        batch_size = inputs["text"].shape[0]
+        here: Dict[str, dict] = {}
+        here_tokens: Dict[str, dict] = {}
+        parts = []
+        for micro, (start, end) in enumerate(regions.partition):
+            given: Dict[str, dict] = {}
+            for region in sense_tokens.SENSES:
+                if region in remote:
+                    given[region] = regions.tokens(window, micro, region)
+                    continue
+                if micro == 0:
+                    if region == VISION:
+                        output = self.model.visual_cortex(
+                            inputs["video"], decode=inputs.get("decode_visual", True),
+                            modulation=context)
+                    else:
+                        output = self.model.auditory_cortex(
+                            inputs["audio"], lengths=inputs.get("audio_lengths"),
+                            mask_input=inputs.get("mask_audio", True), modulation=context)
+                    here[region] = output
+                    here_tokens[region] = sense_tokens.tokens(region, output)
+                whole = (start, end) == (0, batch_size)
+                given[region] = {k: (v if whole or v is None else v[start:end])
+                                 for k, v in here_tokens[region].items()}
+            whole = (start, end) == (0, batch_size)
+            sliced = {
+                key: (value if whole or key == "episodic_store" or not torch.is_tensor(value)
+                      else value[start:end])
+                for key, value in inputs.items() if key not in ("video", "audio")
+            }
+            parts.append(self.model.encode(video=None, audio=None, **sliced,
+                                           seen=given[VISION], heard=given[HEARING]))
+        from .regionparallel.runner import merge_rows
+
+        current = merge_rows(parts)
+        if VISION in here:
+            visual = here[VISION]
+            current.update(object_slots=visual["slots"], identity=visual["identity"],
+                           patch_attention=visual["patch_attention"])
+            if "reconstruction" in visual:
+                current.update(visual_reconstruction=visual["reconstruction"],
+                               decoder_masks=visual["decoder_masks"],
+                               decoded_frames=visual["decoded_frames"])
+        if HEARING in here:
+            acoustic = here[HEARING]
+            current["mel"] = acoustic["mel"]
+            if "mel_reconstruction" in acoustic:
+                current.update(mel_reconstruction=acoustic["mel_reconstruction"],
+                               mel_mask=acoustic["mel_mask"])
+        return current
+
+    def _sense_objectives(self, index: int, current: Dict[str, torch.Tensor],
+                          video: Optional[torch.Tensor]) -> Dict[str, torch.Tensor]:
+        """Each sense's own objectives for window ``index`` — computed here for a sense
+        that runs here, received as values from one that runs elsewhere."""
+        remote = self._remote()
+        out: Dict[str, torch.Tensor] = {}
+        if VISION in remote:
+            out.update(self.regions.objectives(index, VISION))
+        else:
+            out.update(sense_tokens.vision_objectives(
+                current["visual_reconstruction"], current["decoded_frames"],
+                current["decoder_masks"], current["identity"],
+                video[:, index].to(self.cfg.torch_dtype)))
+        if HEARING in remote:
+            out.update(self.regions.objectives(index, HEARING))
+        else:
+            out.update(sense_tokens.hearing_objectives(
+                current["mel_reconstruction"], current["mel"], current["mel_mask"]))
+        return out
+
     # ------------------------------------------------------- media (sequences)
     def media_step(self, batch: Dict[str, object]) -> Dict[str, float]:
-        """Truncated BPTT over consecutive windows of lived experience."""
-        video = batch["video"].to(self.device, non_blocking=True)
-        audio = batch["audio"].to(self.device, non_blocking=True)
+        """Truncated BPTT over consecutive windows of lived experience.
+
+        With senses trained elsewhere (``self.regions``) the computation is the same:
+        their frames stay where they are read, each window's context goes to them
+        detached, their tokens come back and the rest of the brain runs on them, and
+        their local objectives arrive as values (their gradient is taken where they
+        are). Only the context's gradient into the core is lost — the one documented
+        difference, held exact by ``tests/test_region_parallel.py``.
+        """
+        remote = self._remote()
+        video = None if VISION in remote else batch["video"].to(self.device, non_blocking=True)
+        audio = None if HEARING in remote else batch["audio"].to(self.device, non_blocking=True)
         text = batch["text"].to(self.device, non_blocking=True)
         sensors = batch["sensors"].to(self.device, non_blocking=True)
         audio_present = batch["audio_present"].to(self.device, dtype=torch.bool)
         text_present = batch["text_present"].to(self.device, dtype=torch.bool)
 
-        batch_size, length = video.shape[0], video.shape[1]
+        batch_size, length = text.shape[0], text.shape[1]
+        self._last_media_rows = batch_size
         telemetry, drives, age = self._context(batch_size)
         gates = self.curriculum.gates()
         grounding_gate = gates["grounding"]
@@ -458,12 +762,16 @@ class LifespanTrainer:
         def accumulate(name: str, value: torch.Tensor) -> None:
             totals[name] = totals.get(name, 0.0) + value
 
+        if remote:
+            self.regions.begin(batch, length)
         with self._autocast():
             for index in range(length):
                 gate = torch.full((batch_size, 1), grounding_gate, device=self.device, dtype=dtype)
-                current = self.model.encode(
-                    video=video[:, index].to(dtype),
-                    audio=audio[:, index].to(dtype),
+                perceive = (functools.partial(self._encode_split, index) if remote
+                            else self.model.encode)
+                current = perceive(
+                    video=None if video is None else video[:, index].to(dtype),
+                    audio=None if audio is None else audio[:, index].to(dtype),
                     text=text[:, index],
                     sensors=sensors[:, index].to(dtype),
                     telemetry=telemetry.to(dtype),
@@ -549,25 +857,11 @@ class LifespanTrainer:
                 observation["error"] = None if own_correct is None else 1.0 - own_correct
                 self_observations.append(observation)
 
-                decoded = current["decoded_frames"]
-                accumulate(
-                    "pixels",
-                    F.smooth_l1_loss(current["visual_reconstruction"], video[:, index, decoded].to(dtype)),
-                )
-                accumulate(
-                    "audio_recon",
-                    masked_mel_loss(
-                        current["mel_reconstruction"], current["mel"], current["mel_mask"]
-                    ),
-                )
-
-                entropy, usage = object_mask_regularization(current["decoder_masks"])
-                accumulate("mask_entropy", entropy)
-                accumulate("slot_usage", usage)
-                # The same object at two moments of the window is a free positive pair —
-                # different pose, different light, same thing. This is what makes the
-                # identity embedding invariant rather than a pixel-similarity check.
-                accumulate("identity", identity_invariance_loss(current["identity"]))
+                # The senses' own objectives: pixels, decoder masks, slot usage and
+                # identity for vision, masked mel for hearing. A sense trained elsewhere
+                # scored them there and sends their values; their gradient is its own.
+                for name, value in self._sense_objectives(index, current, video).items():
+                    accumulate(name, value)
 
                 accumulate(
                     "audio_visual",
@@ -606,7 +900,7 @@ class LifespanTrainer:
 
                 if grounding_gate > 0.0:
                     grounded = self.model.association.ground_words_to_objects(
-                        current["object_slots"], current["text_tokens"], current["text_padding"]
+                        current["slots_mean"], current["text_tokens"], current["text_padding"]
                     )
                     accumulate(
                         "grounding",
@@ -630,8 +924,9 @@ class LifespanTrainer:
             surprise = torch.zeros(batch_size, length, device=self.device)
             for index in range(length - 1):
                 target = self._target_workspace(
-                    video=video[:, index + 1].to(dtype),
-                    audio=audio[:, index + 1].to(dtype),
+                    window=index + 1,
+                    video=None if video is None else video[:, index + 1].to(dtype),
+                    audio=None if audio is None else audio[:, index + 1].to(dtype),
                     text=text[:, index + 1],
                     sensors=sensors[:, index + 1].to(dtype),
                     telemetry=telemetry.to(dtype),
@@ -653,13 +948,13 @@ class LifespanTrainer:
                 predicted = torch.stack(
                     [
                         self.model.cerebellum.predict_slots(
-                            states[i]["object_slots"][:, -1], steps=step
+                            states[i]["slots_last"], steps=step
                         )
                         for i in range(length - step)
                     ]
                 )
                 actual = torch.stack(
-                    [states[i + step]["object_slots"][:, -1].detach() for i in range(length - step)]
+                    [states[i + step]["slots_last"].detach() for i in range(length - step)]
                 )
                 accumulate("slots", F.smooth_l1_loss(predicted, actual))
 
@@ -798,6 +1093,7 @@ class LifespanTrainer:
             "workspace_std": float(spread),
             "workspace_rank": float(rank),
             "grad_norm": grad_norm,
+            **(self.regions.metrics() if remote and self.regions is not None else {}),
         }
 
     def _policy_loss(self, states, observations=None):
@@ -855,14 +1151,16 @@ class LifespanTrainer:
 
         total = torch.zeros((), device=self.device)
         for index in range(len(states) - 1):
-            slots = states[index]["object_slots"]
-            entity, chosen = self.model.inquiry.most_uncertain_slot(slots)
+            # Each slot's instability across the window, as vision measured it, and its
+            # mean over the window: the question is about the least stable one.
+            before = states[index]["slot_instability"]
+            entity, chosen = self.model.inquiry.most_uncertain_of(
+                before, states[index]["slots_mean"])
             question = self.model.inquiry(states[index]["memory_latent"], entity)
 
             with torch.no_grad():
-                before = slots.float().var(dim=1).mean(dim=-1)
-                after = states[index + 1]["object_slots"].float().var(dim=1).mean(dim=-1)
-                rows = torch.arange(slots.shape[0], device=slots.device)
+                after = states[index + 1]["slot_instability"]
+                rows = torch.arange(before.shape[0], device=before.device)
                 # How much the uncertainty about *that* slot fell. Normalized, so the
                 # target is "what fraction of the confusion resolved" rather than a
                 # quantity that shrinks with the model over a lifetime.
@@ -898,8 +1196,7 @@ class LifespanTrainer:
                 actual_next_memory=(
                     following["memory"].detach() if following is not None else None
                 ),
-                mel=states[index].get("mel"),
-                mel_mask=states[index].get("mel_mask"),
+                prosody=states[index].get("prosody"),
             )
             total = total + value
             merged = metrics
@@ -940,7 +1237,7 @@ class LifespanTrainer:
                 source=paths[row] if isinstance(paths, (list, tuple)) else "media",
                 # Keyed separately so "have I seen this before" is answerable from
                 # appearance alone, not from the whole multimodal mixture.
-                visual=states[column]["identity"][row, -1].mean(dim=0),
+                visual=states[column]["identity_summary"][row],
             )
 
     def _trace(self, latent: torch.Tensor) -> torch.Tensor:
@@ -1010,8 +1307,13 @@ class LifespanTrainer:
         on batch N, and a step costs about max(step, teacher) instead of their sum. With
         a local teacher, or none, ``batches`` pass through untouched and nothing is
         drawn early.
+
+        Senses trained on other machines are told the next media batch's windows the
+        same way (``RegionSet.prefetch``), so each host decodes them from its own copy
+        while this step trains instead of at the start of the next.
         """
-        if not (self.teacher.ready and self.teacher.remote):
+        remote_senses = self.regions is not None and self.regions.prefetching()
+        if not ((self.teacher.ready and self.teacher.remote) or remote_senses):
             yield from batches
             return
         iterator = iter(batches)
@@ -1027,6 +1329,8 @@ class LifespanTrainer:
 
     def _request_ahead(self, item):
         source, batch = item
+        if source == "media" and isinstance(batch, dict) and self.regions is not None:
+            self.regions.prefetch(batch)
         if source == "text" and isinstance(batch, dict) and "teacher_targets" not in batch \
                 and self._teaching():
             batch["teacher_targets"] = self.teacher.request_targets(
@@ -1034,7 +1338,7 @@ class LifespanTrainer:
                 temperature=self.cfg.distillation_temperature)
         return item
 
-    def text_step(self, batch: Dict[str, object]) -> Dict[str, float]:
+    def _text_step(self, batch: Dict[str, object]) -> Dict[str, float]:
         """Next-byte modelling over contiguous prose — reading for its own sake."""
         tokens = self._text_tokens(batch).to(self.device, non_blocking=True)
         requested = batch.pop("teacher_targets", None) if isinstance(batch, dict) else None
@@ -1103,6 +1407,8 @@ class LifespanTrainer:
     # ------------------------------------------------------------ speech (ear)
     def speech_step(self, batch: Dict[str, object]) -> Dict[str, float]:
         """CTC over transcribed speech: the objective that turns sound into words."""
+        if self.regions is not None and HEARING in self.regions.names():
+            return self._speech_elsewhere(batch)
         audio = batch["audio"].to(self.device, non_blocking=True)
         # Characters for CTC (see AuditoryCortex.ctc_head). Batches from before the
         # split carry only "text", which was characters then.
@@ -1114,21 +1420,9 @@ class LifespanTrainer:
             encoded = self.model.auditory_cortex(
                 audio.to(self.cfg.torch_dtype), lengths=audio_lengths, mask_input=True
             )
-            frames = encoded["frames"]
-            input_lengths = torch.tensor(
-                [self.model.auditory_cortex.frames_for(int(n)) for n in audio_lengths],
-                device=self.device,
-            ).clamp(max=frames.shape[1])
-
-            hearing = ctc_loss(
-                self.model.auditory_cortex.log_probs(frames),
-                text,
-                input_lengths,
-                text_lengths,
-            )
-            reconstruction = masked_mel_loss(
-                encoded["mel_reconstruction"], encoded["mel"], encoded["mel_mask"]
-            )
+            terms = sense_tokens.speech_objectives(
+                self.model.auditory_cortex, encoded, text, audio_lengths, text_lengths)
+            hearing, reconstruction = terms["ctc"], terms["audio_recon"]
             loss = (
                 self.cfg.hearing_weight * hearing
                 + self.cfg.audio_reconstruction_weight * reconstruction
@@ -1145,7 +1439,71 @@ class LifespanTrainer:
             "grad_norm": grad_norm,
         }
 
+    def text_step(self, batch: Dict[str, object]) -> Dict[str, float]:
+        if self.regions is not None:
+            self.regions.check()        # a sense lost at the last step pauses this one
+        return self._text_step(batch)
+
+    def _speech_elsewhere(self, batch: Dict[str, object]) -> Dict[str, float]:
+        """A speech step on hearing trained elsewhere: it reads the utterances from its
+        own corpus copy, scores CTC and masked mel, and runs its backward; this side
+        clips by the global norm (hearing's is the only gradient), steps the schedule
+        and the EMA copy, and keeps the episode."""
+        result = self.regions.speech(batch)
+        grad_norm = self._optimize_split(None, elsewhere={HEARING: result["squared_norm"]})
+        heard_surprisal = float(result["ctc"])
+        self._remember_heard(
+            batch, {"latent": result["latent"].to(self.device, self.cfg.torch_dtype)},
+            heard_surprisal)
+        self._hearing_threshold = 0.99 * self._hearing_threshold + 0.01 * heard_surprisal
+        return {
+            "loss": float(result["loss"]),
+            "ctc": float(result["ctc"]),
+            "audio_recon": float(result["audio_recon"]),
+            "grad_norm": grad_norm,
+            **self.regions.metrics(),
+        }
+
     # --------------------------------------------------------------- persistence
+    def _load_regions(self, checkpoint: dict) -> dict:
+        """Take each sense's part out of a whole-brain checkpoint (to be handed to it
+        once the core's part has loaded) and return the core's part."""
+        from .regionparallel import assemble
+
+        names = self.regions.names()
+        steps = int(checkpoint.get("steps", 0))
+        core_model, region_models = assemble.model_parts(checkpoint["model"], names)
+        core_target, region_targets = assemble.target_parts(checkpoint.get("target") or {}, names)
+        optimizer = checkpoint.get("optimizer")
+        full = assemble.layout(self.cfg) if optimizer else None
+        self._region_parts = {}
+        for region in names:
+            if not region_models[region]:
+                continue                       # a checkpoint from before this sense
+            part = {"region": region, "steps": steps, "module": region_models[region],
+                    "target": region_targets[region] or None,
+                    "scheduler": checkpoint.get("scheduler")}
+            if optimizer:
+                own = assemble.region_layout(region, self.cfg)
+                try:
+                    part["optimizer"] = assemble.merge_optimizer_states([(full, optimizer)], own)
+                    part["optimizer_names"] = own
+                except ValueError as error:
+                    print(f"{region}: optimizer state not carried ({error}); it starts fresh.")
+            self._region_parts[region] = part
+        out = dict(checkpoint)
+        out["model"] = core_model
+        if "target" in checkpoint:
+            out["target"] = core_target
+        if optimizer:
+            try:
+                out["optimizer"] = assemble.merge_optimizer_states(
+                    [(full, optimizer)], self._group_names)
+            except ValueError as error:
+                print(f"Optimizer state not carried ({error}); starting fresh.")
+                out.pop("optimizer")
+        return out
+
     def save(self, path: Path, keep: int = 3, milestone: Optional[Path] = None) -> dict:
         """Validated, rotated, atomic.
 
@@ -1155,12 +1513,13 @@ class LifespanTrainer:
         """
         path = Path(path)
         write_config_sidecar(self.cfg, path)
+        model_state, target_state, optimizer_state = self._whole_state()
         payload = {
             "config": asdict(self.cfg),
-            "model": self.model.state_dict(),
+            "model": model_state,
             "narrative": self.narrative.state_dict(),
-            "target": self.target.state_dict(),
-            "optimizer": self.optimizer.state_dict(),
+            "target": target_state,
+            "optimizer": optimizer_state,
             "scheduler": self.scheduler.state_dict(),
             "scaler": self.scaler.state_dict(),
             "curriculum": self.curriculum.state(),
@@ -1200,6 +1559,41 @@ class LifespanTrainer:
         self.self_model.save(path.with_suffix(path.suffix + ".self.json"))
         return result
 
+    def _whole_state(self):
+        """The model, EMA copy and optimizer state of the whole brain, in the
+        single-machine layout — assembled from the senses trained elsewhere, at this
+        step, when there are any (``brain/regionparallel/assemble.py``)."""
+        if self.regions is None or not self.regions.names():
+            return (self.model.state_dict(), self.target.state_dict(),
+                    self.optimizer.state_dict())
+        from .regionparallel import assemble
+        from .regionparallel.handles import RegionLost
+
+        while True:
+            try:
+                gathered = self.regions.gather(self.steps)
+                break
+            except RegionLost as lost:
+                # A save waits for the sense like a step does — or, with
+                # --fallback-local, takes it back here — and is never written without it.
+                state = self.regions.recover(lost)
+                if state is not None:
+                    self._adopt_local(lost.region, state)
+                if self.regions is None or not self.regions.names():
+                    return self._whole_state()
+        model_state = self.model.state_dict()
+        target_state = self.target.state_dict()
+        optimizer_state = self.optimizer.state_dict()
+        parts = [(self._group_names, optimizer_state)]
+        if gathered:
+            for region, state in gathered.items():
+                model_state.update({f"{region}.{k}": v for k, v in state["module"].items()})
+                target_state.update(state["target"])
+                if state.get("optimizer"):
+                    parts.append((state["optimizer_names"], state["optimizer"]))
+        return model_state, target_state, assemble.merge_optimizer_states(
+            parts, assemble.layout(self.cfg))
+
     def load(self, path: Path) -> None:
         path = Path(path)
         checkpoint, source = load_newest_valid(path, map_location=self.device)
@@ -1208,6 +1602,8 @@ class LifespanTrainer:
             return
         if source != path:
             print(f"Recovered from {source.name} — the newest generation was unusable.")
+        if self.regions is not None and self.regions.names():
+            checkpoint = self._load_regions(checkpoint)
         loaded, skipped, missing = load_compatible(self.model, checkpoint["model"])
         if skipped or missing:
             print(
@@ -1219,7 +1615,7 @@ class LifespanTrainer:
         if "target" in checkpoint:
             load_compatible(self.target, checkpoint["target"])
         else:
-            self.target = EmaTarget(self.model, TARGET_MODULES, self.cfg.ema_momentum).to(
+            self.target = EmaTarget(self.model, self._target_modules(), self.cfg.ema_momentum).to(
                 device=self.device, dtype=self.cfg.torch_dtype
             )
 
@@ -1238,6 +1634,9 @@ class LifespanTrainer:
 
         self.curriculum.load_state(checkpoint.get("curriculum", {}))
         self.steps = int(checkpoint.get("steps", 0))
+        if self.regions is not None and self.regions.names():
+            self.regions.load(self._region_parts, self.steps)
+            self._region_parts = {}
         drives = checkpoint.get("drives")
         self.drives = None if drives is None else drives.to(self.device)
 
