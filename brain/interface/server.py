@@ -122,6 +122,7 @@ def create_app(
     mind=None,
     checkpoint: Optional[Path] = None,
     learn_every: int = 4,
+    devices_status: Optional[Path] = None,
 ):
     """Build the FastAPI app. ``session`` is an InteractionSession in live mode.
 
@@ -141,6 +142,15 @@ def create_app(
     app.state.mode = mode
     app.state.mind = mind
     app.state.turns = 0
+    # The picture at /mind. Its forward hooks only read activations the brain computes
+    # anyway, so watching costs nothing the being would notice.
+    from .mindview import MindView
+
+    if devices_status is None:
+        default = Path.home() / ".brain" / "status.json"
+        devices_status = default if default.exists() else None
+    app.state.view = MindView(session=session, mind=mind, devices_status=devices_status) \
+        if session is not None else None
 
     # Every handler that touches the session or the mind is `async def` on purpose:
     # they run one at a time on the event loop. A plain `def` would be sent to a thread
@@ -194,6 +204,17 @@ def create_app(
     async def index() -> str:
         page = _STATIC / ("dashboard.html" if mode == "training" else "index.html")
         return page.read_text(encoding="utf-8")
+
+    @app.get("/mind", response_class=HTMLResponse)
+    async def mind_page() -> str:
+        """A live picture of the brain, the self, its choices and its helpers."""
+        return (_STATIC / "mind.html").read_text(encoding="utf-8")
+
+    @app.get("/api/mind")
+    async def mind_snapshot() -> JSONResponse:
+        if app.state.view is None:
+            return JSONResponse({"error": "no live session to show"}, status_code=404)
+        return JSONResponse(app.state.view.snapshot())
 
     @app.get("/api/state")
     async def state() -> JSONResponse:

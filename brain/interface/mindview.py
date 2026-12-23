@@ -1,0 +1,239 @@
+"""One snapshot of everything worth seeing: the brain, the self, its choices, its helpers.
+
+The page at ``/mind`` polls ``/api/mind`` and draws what this returns. Every number is
+read from something measured — the regions' activity through forward hooks, the self's
+interoceptive state, the policy's own distribution, the Mind's records — and nothing is
+computed here for the sake of the picture. When a piece is absent (no Mind, no enrolled
+devices, nothing perceived yet) it is reported absent rather than drawn as zero.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from collections import deque
+from pathlib import Path
+from typing import Deque, Dict, List, Optional
+
+# Where each region sits on the map, roughly as information flows: senses on the left,
+# the workspace and memory in the middle, the self and choosing on the right. The edges
+# are the main paths in Brain.encode, not a claim about anatomy.
+REGIONS: Dict[str, Dict[str, object]] = {
+    "visual_cortex":       {"label": "Vision",            "x": 0.08, "y": 0.22, "group": "sense"},
+    "auditory_cortex":     {"label": "Hearing",           "x": 0.08, "y": 0.50, "group": "sense"},
+    "language_cortex":     {"label": "Reading",           "x": 0.08, "y": 0.78, "group": "sense"},
+    "thalamus":            {"label": "Thalamus",          "x": 0.28, "y": 0.50, "group": "relay"},
+    "brainstem":           {"label": "Brainstem",         "x": 0.28, "y": 0.90, "group": "relay"},
+    "prefrontal_cortex":   {"label": "Workspace",         "x": 0.47, "y": 0.42, "group": "core"},
+    "association":         {"label": "Association",       "x": 0.47, "y": 0.14, "group": "core"},
+    "hippocampus":         {"label": "Memory",            "x": 0.47, "y": 0.74, "group": "memory"},
+    "cerebellum":          {"label": "Prediction",        "x": 0.66, "y": 0.14, "group": "core"},
+    "hypothalamus":        {"label": "Drives",            "x": 0.66, "y": 0.90, "group": "self"},
+    "self_system":         {"label": "Self",              "x": 0.70, "y": 0.58, "group": "self"},
+    "inquiry":             {"label": "Curiosity",         "x": 0.86, "y": 0.22, "group": "choose"},
+    "basal_ganglia":       {"label": "Choosing",          "x": 0.88, "y": 0.50, "group": "choose"},
+    "language_production": {"label": "Speaking",          "x": 0.88, "y": 0.80, "group": "choose"},
+}
+EDGES: List[List[str]] = [
+    ["visual_cortex", "thalamus"], ["auditory_cortex", "thalamus"],
+    ["language_cortex", "thalamus"], ["thalamus", "prefrontal_cortex"],
+    ["brainstem", "prefrontal_cortex"], ["visual_cortex", "association"],
+    ["language_cortex", "association"], ["association", "prefrontal_cortex"],
+    ["prefrontal_cortex", "hippocampus"], ["hippocampus", "prefrontal_cortex"],
+    ["prefrontal_cortex", "cerebellum"], ["prefrontal_cortex", "self_system"],
+    ["self_system", "prefrontal_cortex"], ["hypothalamus", "self_system"],
+    ["self_system", "basal_ganglia"], ["prefrontal_cortex", "basal_ganglia"],
+    ["prefrontal_cortex", "inquiry"], ["hippocampus", "language_production"],
+    ["prefrontal_cortex", "language_production"],
+]
+
+CHANNELS = ("surprise", "learning_progress", "progress_error", "familiarity", "control",
+            "curiosity_drive", "boredom_drive", "sleep_pressure")
+
+
+class RegionProbe:
+    """Activity of each region, measured where its work actually runs.
+
+    ``BrainProbe`` hooks each region's ``forward``. Several regions do their work
+    through other methods — the self through ``observe``, prediction through
+    ``predict_next_passive``, association through its projectors — so their
+    ``forward`` never runs and a forward-only probe reads them as idle, which a picture
+    would then show as a quiet self. Here each region's own module *and* its direct
+    submodules are hooked, and a region reports the latest of whichever ran.
+
+    A region nothing has measured is absent from the snapshot, never zero: the page
+    draws it as "not measured", because idle and unobserved are different claims.
+    Values are normalized to each region's decaying recent peak, as BrainProbe does.
+    """
+
+    def __init__(self, brain, regions=REGIONS, smoothing: float = 0.98):
+        from ..instrumentation import _mean_abs
+
+        self._mean_abs = _mean_abs
+        self._raw: Dict[str, float] = {}
+        self._peak: Dict[str, float] = {}
+        self._smoothing = smoothing
+        self._handles = []
+        for name in regions:
+            module = getattr(brain, name, None)
+            if module is None:
+                continue
+            for part in [module, *module.children()]:
+                self._handles.append(part.register_forward_hook(self._hook(name)))
+
+    def _hook(self, name: str):
+        def hook(_module, _inputs, output) -> None:
+            value = self._mean_abs(output)
+            if value == value:                    # NaN guard
+                self._raw[name] = value
+        return hook
+
+    def snapshot(self) -> Dict[str, float]:
+        out: Dict[str, float] = {}
+        for name, value in self._raw.items():
+            peak = max(self._peak.get(name, 1e-6) * self._smoothing, value, 1e-6)
+            self._peak[name] = peak
+            out[name] = min(value / peak, 1.0)
+        return out
+
+    def remove(self) -> None:
+        for handle in self._handles:
+            handle.remove()
+        self._handles.clear()
+
+
+class MindView:
+    """Holds the probe and the short histories the page draws as trails."""
+
+    def __init__(self, session=None, mind=None, devices_status: Optional[Path] = None,
+                 history: int = 120):
+        self.session = session
+        self.mind = mind
+        self.devices_status = devices_status
+        self.probe = None
+        self.affect_trail: Deque[Dict[str, float]] = deque(maxlen=history)
+        self.confidence_trail: Deque[float] = deque(maxlen=history)
+        self._last_step = None
+        if session is not None:
+            self.probe = RegionProbe(session.model)
+
+    # -------------------------------------------------------------- pieces
+    def _self(self) -> Optional[Dict[str, object]]:
+        session = self.session
+        observation = getattr(session, "self_observation", None) if session else None
+        if not observation:
+            return None
+        state = observation["state"]
+        out: Dict[str, object] = {
+            "valence": float(state.valence), "arousal": float(state.arousal),
+            "confidence": float(state.confidence),
+            "channels": {name: float(getattr(state, name, 0.0)) for name in CHANNELS},
+            "describe": state.describe(),
+        }
+        try:
+            from ..selfhood.affect import AffectCore
+
+            affect = AffectCore.to_affect(observation["affect"])
+            out["mood"] = affect.describe()
+            out["appraisal"] = {"novelty": affect.novelty, "goal_congruence": affect.goal_congruence,
+                                "certainty": affect.certainty, "control": affect.control}
+        except Exception:
+            out["mood"] = ""
+        step = getattr(getattr(session, "state", None), "steps", None)
+        if step != self._last_step:
+            self._last_step = step
+            self.affect_trail.append({"valence": out["valence"], "arousal": out["arousal"]})
+            self.confidence_trail.append(out["confidence"])
+        out["trail"] = list(self.affect_trail)
+        out["confidence_trail"] = list(self.confidence_trail)
+        return out
+
+    def _choosing(self) -> Optional[Dict[str, object]]:
+        mind = self.mind
+        if mind is None:
+            return None
+        recent = mind.decisions[-12:]
+        last = recent[-1] if recent else None
+        goal = None
+        if mind.goal is not None:
+            goal = {"domain": mind.goal.domain, "reason": mind.goal.reason,
+                    "progress": mind.progress_on_goal(), "wanting": bool(mind.want)}
+        return {
+            "probabilities": dict(last.probabilities) if last else {},
+            "recent": [{"action": d.action, "instrument": d.instrument,
+                        "before": d.confidence_before, "after": d.confidence_after,
+                        "reward": d.reward, "time": d.timestamp} for d in recent],
+            "value": mind.instrument_value(),
+            "goal": goal,
+            "advisors": mind.advisors.state(),
+            "consultants": sorted(mind.instruments.consultants),
+            "voice": mind.instruments.voice is not None,
+        }
+
+    def _tools(self) -> Optional[Dict[str, object]]:
+        mind = self.mind
+        if mind is None:
+            return None
+        box = mind.toolbox
+        return {
+            "pending": [{"name": t.name, "description": t.description,
+                         "parameters": t.parameters, "source": t.source}
+                        for t in sorted(box.pending.values(), key=lambda t: t.name)],
+            "approved": [{"name": t.name, "network": bool(getattr(t, "needs_network", False)),
+                          "authored": bool(getattr(t, "authored", False))}
+                         for t in sorted(box.tools.values(), key=lambda t: t.name)],
+        }
+
+    def _memory(self) -> Optional[Dict[str, object]]:
+        session = self.session
+        if session is None:
+            return None
+        # The store is a ring buffer: unfilled slots are None, and slot order is not
+        # time order once it wraps. Most recent first, by when each was written.
+        stored = [e for e in getattr(session.episodic, "episodes", []) if e is not None]
+        episodes = sorted(stored, key=lambda e: e.timestamp)[-8:]
+        dialogue = session.state.recent_dialogue(8) if hasattr(session.state, "recent_dialogue") else []
+        return {
+            "episodes": len(session.episodic),
+            "recent": [{"text": e.text[:160], "source": e.source or "seen",
+                        "age_years": e.age_years, "salience": e.salience}
+                       for e in reversed(episodes)],
+            "dialogue": [{"speaker": t.speaker, "text": t.text[:300]} for t in dialogue],
+            "age_years": float(getattr(session.state, "age_years", 0.0)),
+        }
+
+    def _devices(self) -> Optional[Dict[str, object]]:
+        path = self.devices_status
+        if path is None or not Path(path).exists():
+            return None
+        try:
+            status = json.loads(Path(path).read_text())
+        except (OSError, ValueError):
+            return None
+        rows = status.get("devices", status if isinstance(status, list) else [])
+        return {"devices": [{
+            "name": r.get("name"), "connected": bool(r.get("connected")),
+            "revoked": bool(r.get("revoked")), "kinds": r.get("kinds", []),
+            "current": r.get("current", []), "done": r.get("done", 0),
+            "failed": r.get("failed", 0), "reason": r.get("reason"),
+            "gpu": ((r.get("capabilities") or {}).get("gpu") or {}).get("name")
+            if isinstance((r.get("capabilities") or {}).get("gpu"), dict) else None,
+        } for r in rows], "updated": status.get("time")}
+
+    # ------------------------------------------------------------ snapshot
+    def snapshot(self) -> Dict[str, object]:
+        regions = self.probe.snapshot() if self.probe is not None else {}
+        return {
+            "time": time.time(),
+            "map": {"regions": REGIONS, "edges": EDGES},
+            "activity": regions,
+            "self": self._self(),
+            "choosing": self._choosing(),
+            "tools": self._tools(),
+            "memory": self._memory(),
+            "devices": self._devices(),
+        }
+
+    def close(self) -> None:
+        if self.probe is not None:
+            self.probe.remove()
