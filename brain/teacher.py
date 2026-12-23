@@ -35,6 +35,16 @@ language, which is exactly the thing the corpus cannot supply.
 
 On a 128 GB machine a 7B teacher at 4-bit is about 5 GB beside a 70 GB brain. The cost
 is a forward pass per text step, no backward.
+
+**What it loaded as is reported, not assumed.** 4-bit needs bitsandbytes, which has
+historically had no aarch64 wheel — and the 128 GB machine is aarch64. If a failed
+4-bit load meant no teacher, the brain would learn language from the corpus alone for
+months with one line in a log to say so. So the core falls back, 4-bit to 8-bit to
+unquantized, printing each step and why, and the teacher prints once what it actually
+is and what it measurably occupies. A 7B teacher in bf16 is about 14 GB: room to spare
+beside the brain on 128 GB, and more than a 16 GB card has. ``max_resident_gb`` is the
+line between those two cases — past it the teacher is refused with a reason rather than
+loaded into memory the brain needs.
 """
 
 from __future__ import annotations
@@ -49,13 +59,25 @@ import torch.nn.functional as F
 
 @dataclass
 class TeacherSpec:
-    """Which model teaches, and how hard."""
+    """Which model teaches, and how hard.
+
+    ``quantize`` is what is asked for. If it cannot be had the core falls back toward
+    unquantized and says so, and ``LanguageTeacher.quantization`` is what it got.
+
+    ``max_resident_gb`` is the most the teacher may occupy; 0 means no cap. The teacher
+    shares its memory with the brain — on unified memory, with the operating system and
+    every data-loader worker as well — and a fallback is always *bigger* than what was
+    asked for. A 7B teacher that was planned at 5 GB and falls back to 14 GB is harmless
+    on 128 GB and fatal on 16 GB, so the cap turns the second case into a refusal with a
+    reason, checked before loading where the size can be estimated.
+    """
 
     name: str = ""                  # "" disables the teacher entirely
-    quantize: str = "4bit"          # none | 4bit | 8bit
+    quantize: str = "4bit"          # none | 4bit | 8bit — falls back toward none
     device: str = "auto"
     temperature: float = 2.0        # softens both distributions before the KL
     max_answer_tokens: int = 64
+    max_resident_gb: float = 0.0    # refuse a teacher bigger than this; 0 = no cap
 
     @property
     def enabled(self) -> bool:
@@ -87,29 +109,60 @@ class LanguageTeacher:
         teacher = cls(spec)
         if not spec.enabled:
             return teacher
-        try:
-            from .core.backend import CoreSpec, build_core
+        from .core.backend import CoreSpec, CoreTooLarge, build_core
 
+        try:
             core = build_core(
                 CoreSpec(kind="open", name=spec.name, quantize=spec.quantize,
-                         device=spec.device)
+                         device=spec.device, max_resident_gb=spec.max_resident_gb)
             )
             for parameter in core.parameters():
                 parameter.requires_grad_(False)
             core.eval()
             teacher.core = core
             teacher.tokenizer = core.tokenizer
+        except CoreTooLarge as error:
+            print(
+                f"Teacher {spec.name!r} refused: {error}\n"
+                f"  Training continues on the corpus alone, without the language the "
+                f"teacher was there to give."
+            )
         except Exception as error:
             print(
                 f"Teacher {spec.name!r} did not load ({type(error).__name__}: {error}).\n"
                 f"  Training continues on the corpus alone — which, for language, is "
                 f"the thing the teacher was there to fix."
             )
+        else:
+            # Once, and measured: what it is, not what the config asked for.
+            print(f"Teacher {spec.name}: {teacher.describe()}")
         return teacher
 
     @property
     def ready(self) -> bool:
         return self.core is not None
+
+    @property
+    def quantization(self) -> Optional[str]:
+        """What the teacher's weights are stored as — ``4bit``, ``8bit`` or ``none`` —
+        which after a fallback is not what ``spec.quantize`` asked for."""
+        return getattr(self.core, "quantization", "none") if self.ready else None
+
+    @property
+    def resident_gb(self) -> Optional[float]:
+        """Memory the teacher occupies, measured from its tensors, in GB."""
+        if not self.ready:
+            return None
+        from .core.backend import GB, resident_bytes
+
+        return resident_bytes(self.core) / GB
+
+    def describe(self) -> str:
+        """What the teacher loaded as and what it costs, e.g. ``4-bit NF4, 4.6 GB resident``."""
+        if not self.ready:
+            return "not loaded"
+        describe = getattr(self.core, "describe", None)
+        return describe() if describe else f"{self.resident_gb:.1f} GB resident"
 
     def vocab_size(self) -> Optional[int]:
         return getattr(self.tokenizer, "vocab_size", None) if self.ready else None
