@@ -29,6 +29,13 @@ because it affects every program on the machine.
 Containment is the standard container boundary, not a virtual machine. A kernel exploit
 could still cross it, and GPU devices stay usable.
 
+**A kept code change is not contained once it runs.** Containment covers *testing* a
+change. After it is kept, it runs at the next start as part of the brain, with the
+brain's permissions. The gate guards that point: the change passed the whole suite,
+it cannot touch the protected set, it is on the record, and one command reverts it.
+For a stronger line, run with `--self-change propose`, which leaves every change for
+you to read. Or run `talk.py` as a user that owns nothing you would miss.
+
 ## What it cannot change
 
 These are protected, and any change touching them is refused with the reason:
