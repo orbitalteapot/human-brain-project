@@ -27,11 +27,25 @@ by the vocabulary, not the corpus. ``--max-bytes`` reads a sample instead of
 everything, drawn from every root in turn so a small root (a life's transcripts) is not
 crowded out by a large one (a library). The thresholds table it prints is the trade-off
 to choose ``--min-count`` from: kept rows against how many extra positions the cut costs.
+
+**On the owner's other machines** (``--distributed``): the corpus is still read here,
+in the same order and with the same sample, but the blocks are packed into shards
+(``--shard-bytes``) and each shard is counted wherever there is room — by this machine
+(``--local-workers``) or as a ``vocab_count`` task, shipped with the teacher's
+``tokenizer.json``, on an enrolled device (``docs/distributed.md``). A shard keeps its
+blocks apart, so each is cut and encoded exactly as here, and the counts are summed
+here: the result is byte-identical to counting alone. Before anything is sent, the
+shipped tokenizer is checked to give this tokenizer's ids on a sample; if it does not,
+everything is counted here. A shard a device fails, or answers wrongly, is counted here.
+
+    python scripts/build_vocabulary.py --teacher hf:Qwen/Qwen3.5-9B corpora/text \\
+        corpora/video --distributed
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import itertools
 import json
 import os
@@ -41,7 +55,7 @@ import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, Iterator, List, Optional, Sequence
+from typing import Dict, Iterator, List, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -243,18 +257,50 @@ def _clip(block: str, limit: int) -> str:
     return text[: cut + 1] if cut > limit // 2 else text
 
 
+def blocks(tallies: Sequence[Tally], listings: Sequence[List[Path]],
+           limits: Sequence[Optional[int]]) -> Iterator[tuple]:
+    """``(root index, path, block)`` in counting order, each block clipped to what is
+    left of its root's quota. Each root's ``files`` and ``bytes`` are kept as it goes —
+    the reading, and so the sample, is the same however the blocks are counted."""
+    for index, (tally, files, limit) in enumerate(zip(tallies, listings, limits)):
+        for path in files:
+            if limit is not None and tally.bytes >= limit:
+                break
+            tally.files += 1
+            for block in read_text(path):
+                if limit is not None:
+                    block = _clip(block, limit - tally.bytes)
+                yield index, path, block
+                tally.bytes += len(block.encode("utf-8"))
+                if limit is not None and tally.bytes >= limit:
+                    break
+
+
+def count_block(vocab: _Vocabulary, block: str, width: int) -> np.ndarray:
+    """Token counts of one block: cut into pieces, encoded as one parallel batch."""
+    ids = vocab.encode_many(split_pieces(block))
+    flat = np.fromiter(itertools.chain.from_iterable(ids), dtype=np.int64)
+    if not flat.size:
+        return np.zeros(width, dtype=np.int64)
+    return np.bincount(flat, minlength=width)[:width].astype(np.int64, copy=False)
+
+
 def count_corpus(
     tokenizer,
     roots: Sequence[Path],
     max_bytes: Optional[int] = None,
     seed: int = 0,
     report_every: float = 15.0,
+    coordinator=None,
+    shard_bytes: int = 16_000_000,
+    local_workers: int = 1,
 ) -> List[Tally]:
     """Count teacher token usage under every root, streaming.
 
     With a byte budget each root reads up to its share (``quotas``), its files drawn in
     a seeded random order so a sample spans the whole root rather than its
-    alphabetically first books.
+    alphabetically first books. With a ``coordinator`` the counting is shared with the
+    owner's enrolled devices (``count_distributed``); the counts are the same.
     """
     vocab = _Vocabulary(tokenizer)
     width = int(tokenizer.vocab_size)
@@ -269,34 +315,171 @@ def count_corpus(
         print(f"  {tally.root}: {len(files):,} readable files")
     sizes = [sum(_size(p) for p in files) for files in listings] if max_bytes else []
     limits = quotas(sizes, max_bytes) if max_bytes else [None] * len(tallies)
+    stream = blocks(tallies, listings, limits)
+
+    if coordinator is not None:
+        sample = _sample(listings)
+        shipped = shippable_tokenizer(tokenizer, sample)
+        if shipped is None:
+            print("  the tokenizer cannot be shipped so that a device's ids are this "
+                  "machine's ids; counting here alone")
+        else:
+            count_distributed(vocab, tallies, stream, coordinator, shipped,
+                              shard_bytes=shard_bytes, local_workers=local_workers,
+                              report_every=report_every)
+            return tallies
 
     started = last = time.time()
-    for tally, files, limit in zip(tallies, listings, limits):
-        for path in files:
-            if limit is not None and tally.bytes >= limit:
-                break
-            tally.files += 1
-            for block in read_text(path):
-                if limit is not None:
-                    block = _clip(block, limit - tally.bytes)
-                ids = vocab.encode_many(split_pieces(block))
-                flat = np.fromiter(itertools.chain.from_iterable(ids), dtype=np.int64)
-                if flat.size:
-                    tally.counts += np.bincount(flat, minlength=width)[:width]
-                tally.bytes += len(block.encode("utf-8"))
-                now = time.time()
-                if now - last >= report_every:
-                    last = now
-                    total = sum(t.bytes for t in tallies)
-                    tokens = sum(t.tokens for t in tallies)
-                    print(
-                        f"  {total / 1e6:,.0f} MB · {tokens / 1e6:,.1f}M tokens · "
-                        f"{total / 1e6 / max(now - started, 1e-9):,.1f} MB/s · {path.name}",
-                        flush=True,
-                    )
-                if limit is not None and tally.bytes >= limit:
-                    break
+    for index, path, block in stream:
+        tally = tallies[index]
+        tally.counts += count_block(vocab, block, width)
+        now = time.time()
+        if now - last >= report_every:
+            last = now
+            total = sum(t.bytes for t in tallies) + len(block.encode("utf-8"))
+            tokens = sum(t.tokens for t in tallies)
+            print(
+                f"  {total / 1e6:,.0f} MB · {tokens / 1e6:,.1f}M tokens · "
+                f"{total / 1e6 / max(now - started, 1e-9):,.1f} MB/s · {path.name}",
+                flush=True,
+            )
     return tallies
+
+
+# ---------------------------------------------------------- counting elsewhere
+def _sample(listings: Sequence[List[Path]], chars: int = 1 << 16) -> str:
+    """Text to check a shipped tokenizer on: the start of each root's first file, and
+    a line of scripts and symbols the corpus may not have."""
+    parts = ["Ellingsworth's 1987 summer — ø, é, ß, 日本語, Ελληνικά, кириллица, "
+             "\t tabs\tand  spaces,\r\nCRLF, emoji 🙂, <tags> & {braces}\n\n\n"]
+    for files in listings:
+        for path in files[:1]:
+            parts.append(next(iter(read_text(path)), "")[:chars])
+    return "\n".join(parts)
+
+
+def shippable_tokenizer(tokenizer, sample: str) -> Optional[Tuple[bytes, bool]]:
+    """``(tokenizer.json bytes, add_special_tokens)`` with which a worker's
+    ``tokenizers`` gives exactly the ids ``_Vocabulary.encode_many`` gives here — or
+    None when that cannot be had (checked on ``sample``, not assumed).
+
+    A ``BPETokenizer`` is a ``tokenizers.Tokenizer`` already, encoded with its defaults.
+    A ``transformers`` tokenizer is its Rust backend called with
+    ``add_special_tokens=False`` and no truncation or padding, which is how it is called
+    here.
+    """
+    vocab = _Vocabulary(tokenizer)
+    try:
+        from tokenizers import Tokenizer
+
+        if vocab.raw:
+            raw, special = vocab.backend.to_str(), True
+        else:
+            backend = getattr(vocab.backend, "backend_tokenizer", None)
+            if backend is None:
+                return None
+            data = json.loads(backend.to_str())
+            data["truncation"] = None
+            data["padding"] = None
+            raw, special = json.dumps(data, ensure_ascii=False), False
+        rebuilt = Tokenizer.from_str(raw)
+        pieces = split_pieces(sample)
+        theirs = [e.ids for e in rebuilt.encode_batch(pieces, add_special_tokens=special)]
+        if theirs != vocab.encode_many(pieces):
+            return None
+        return raw.encode("utf-8"), special
+    except Exception as error:
+        print(f"  could not prepare the tokenizer for shipping: {error}", file=sys.stderr)
+        return None
+
+
+MAX_SHARD_BLOCKS = 1024     # a shard's block lengths travel in the task's header
+
+
+def shards(stream: Iterator[tuple], shard_bytes: int) -> Iterator[Tuple[int, List[str]]]:
+    """Consecutive blocks of one root, up to about ``shard_bytes`` characters."""
+    root, pending, size = None, [], 0
+    for index, _path, block in stream:
+        if pending and (index != root or size + len(block) > shard_bytes
+                        or len(pending) >= MAX_SHARD_BLOCKS):
+            yield root, pending
+            pending, size = [], 0
+        root = index
+        pending.append(block)
+        size += len(block)
+    if pending:
+        yield root, pending
+
+
+def count_distributed(vocab: _Vocabulary, tallies: Sequence[Tally], stream: Iterator[tuple],
+                      coordinator, shipped: Tuple[bytes, bool], *, shard_bytes: int,
+                      local_workers: int, report_every: float = 15.0) -> None:
+    """Map: shards counted here and on enrolled devices. Reduce: summed here, into each
+    root's array, in whatever order they finish (integer sums: the order is moot)."""
+    from brain.distributed import tasks
+    from brain.distributed.fanout import Fanout
+
+    raw, special = shipped
+    digest = hashlib.sha256(raw).hexdigest()
+    width = len(tallies[0].counts) if tallies else 0
+
+    def here(shard) -> np.ndarray:
+        counts = np.zeros(width, dtype=np.int64)
+        for block in shard[1]:
+            counts += count_block(vocab, block, width)
+        return counts
+
+    def there(shard):
+        params, body = tasks.pack_vocab_count(raw, shard[1], add_special_tokens=special)
+        return params, body, None
+
+    def received(result) -> Optional[np.ndarray]:
+        """A device's counts as an array, or None if they cannot be right."""
+        if result.verified is False or (result.meta or {}).get("tokenizer_sha256") != digest:
+            return None
+        try:
+            pairs = json.loads(result.body.decode("utf-8"))["counts"]
+            ids = np.array([int(i) for i, _ in pairs], dtype=np.int64)
+            values = np.array([int(c) for _, c in pairs], dtype=np.int64)
+        except (ValueError, KeyError, TypeError):
+            return None
+        if ids.size and (ids.min() < 0 or ids.max() >= width or values.min() < 0):
+            return None
+        if int(values.sum()) != int((result.meta or {}).get("tokens", -1)):
+            return None
+        counts = np.zeros(width, dtype=np.int64)
+        np.add.at(counts, ids, values)
+        return counts
+
+    fan = Fanout(coordinator, "vocab_count", local=here if local_workers else None,
+                 local_workers=local_workers, remote=there, fallback=True,
+                 lookahead=max(2, local_workers) + 4,
+                 on_wait=lambda text: print(f"  ({text})"))
+    started = last = time.time()
+    by_device: Dict[str, int] = {}
+    for outcome in fan.run(shards(stream, shard_bytes)):
+        root, texts = outcome.item
+        if outcome.error is not None:
+            raise RuntimeError(f"a shard could not be counted: {outcome.error}")
+        counts = outcome.value if not outcome.remote else received(outcome.value)
+        device = outcome.device
+        if counts is None:
+            print(f"  {device} answered a shard wrongly; counting it here", file=sys.stderr)
+            counts, device = here(outcome.item), "local"
+        tallies[root].counts += counts
+        by_device[device] = by_device.get(device, 0) + sum(len(t) for t in texts)
+        now = time.time()
+        if now - last >= report_every:
+            last = now
+            total = sum(t.bytes for t in tallies)
+            tokens = sum(t.tokens for t in tallies)
+            print(f"  {total / 1e6:,.0f} MB read · {tokens / 1e6:,.1f}M tokens counted · "
+                  + " · ".join(f"{name} {chars / 1e6 / max(now - started, 1e-9):,.1f} "
+                               f"MB/s" for name, chars in sorted(by_device.items())),
+                  flush=True)
+    if by_device:
+        print("  counted: " + " · ".join(f"{name} {chars / 1e6:,.1f} M chars"
+                                         for name, chars in sorted(by_device.items())))
 
 
 def _size(path: Path) -> int:
@@ -349,7 +532,7 @@ def _teacher_spec_for(spec: str, out: Path) -> str:
         return f"bpe:{path}"
 
 
-def main(argv: Optional[Sequence[str]] = None) -> int:
+def main(argv: Optional[Sequence[str]] = None, *, coordinator=None) -> int:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
@@ -363,9 +546,25 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--model-dim", type=int, default=2816,
                         help="the brain's width, for the parameter arithmetic (default 2816)")
     parser.add_argument("--seed", type=int, default=0, help="sampling order with --max-bytes")
+    parser.add_argument("--distributed", action="store_true",
+                        help="also count on the owner's enrolled devices (same result)")
+    parser.add_argument("--shard-bytes", type=float, default=16e6,
+                        help="text per shard with --distributed (default 16e6 characters)")
+    parser.add_argument("--local-workers", type=int, default=1,
+                        help="shards counted at once on this machine with --distributed "
+                             "(each already uses every core; 0: only on the devices)")
+    parser.add_argument("--devices", type=Path, default=None,
+                        help="device registry (default ~/.brain/devices.json)")
+    parser.add_argument("--port", type=int, default=None,
+                        help="coordinator port (default $BRAIN_COORDINATOR_PORT or 47475)")
+    parser.add_argument("--wait-for-devices", type=float, default=15.0, metavar="SECONDS",
+                        help="with --distributed, how long to wait for enrolled workers "
+                             "to connect before counting (more may join later)")
     args = parser.parse_args(argv)
     if args.min_count < 1:
         parser.error("--min-count must be at least 1")
+    if args.local_workers < 0 or args.shard_bytes < 1:
+        parser.error("--local-workers must be 0 or more, --shard-bytes positive")
     max_bytes = int(args.max_bytes) if args.max_bytes else None
 
     print(f"Teacher tokenizer {args.teacher}")
@@ -376,9 +575,26 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     print(f"  {width:,} tokens · 256 byte tokens and {len(always['special'])} specials "
           f"always kept")
 
-    print("\nCounting" + (f" a sample of about {max_bytes:,} bytes" if max_bytes else ""))
+    print("\nCounting" + (f" a sample of about {max_bytes:,} bytes" if max_bytes else "")
+          + (" here and on the owner's enrolled devices" if args.distributed else ""))
     started = time.time()
-    tallies = count_corpus(tokenizer, args.roots, max_bytes=max_bytes, seed=args.seed)
+    own = args.distributed and coordinator is None
+    if own:
+        from brain.distributed.fanout import owner_coordinator
+
+        coordinator = owner_coordinator(args.devices, args.port)
+    try:
+        if args.distributed:
+            from brain.distributed.fanout import wait_for_devices
+
+            wait_for_devices(coordinator, "vocab_count", args.wait_for_devices)
+        tallies = count_corpus(
+            tokenizer, args.roots, max_bytes=max_bytes, seed=args.seed,
+            coordinator=coordinator if args.distributed else None,
+            shard_bytes=int(args.shard_bytes), local_workers=args.local_workers)
+    finally:
+        if own:
+            coordinator.stop()
     counts = np.sum([t.counts for t in tallies], axis=0)
     total_bytes = sum(t.bytes for t in tallies)
     total_tokens = int(counts.sum())

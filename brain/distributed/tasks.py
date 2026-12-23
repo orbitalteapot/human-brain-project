@@ -22,7 +22,9 @@ Kinds:
                  path inside the shared folder.
 ``vocab_count``  token counts over shipped text with a shipped ``tokenizer.json``.
                  Deterministic: the same input gives byte-identical output anywhere,
-                 so the coordinator can cross-check two devices.
+                 so the coordinator can cross-check two devices. ``segments`` (byte
+                 lengths) ships several texts in one task, each cut and encoded on its
+                 own exactly as ``scripts/build_vocabulary.py`` cuts its blocks.
 ``teacher_targets``  a hosted language model's top-k next-token distribution over
                  shipped student ids (the brain's teacher, run on another machine).
 ``generate``     text from a hosted language model, for a prompt shipped as ids
@@ -196,6 +198,18 @@ class Params:
                 or value != value or not low <= value <= high):
             raise Invalid(f"{name} must be a number from {low} to {high}, not {value!r}")
         return float(value)
+
+    def integers(self, name: str, low: int, high: int, max_items: int
+                 ) -> Optional[List[int]]:
+        value = self._take(name)
+        if value is None:
+            return None
+        if not isinstance(value, list) or len(value) > max_items:
+            raise Invalid(f"{name} must be a list of at most {max_items} integers")
+        for item in value:
+            if not isinstance(item, int) or isinstance(item, bool) or not low <= item <= high:
+                raise Invalid(f"{name} must hold integers from {low} to {high}")
+        return list(value)
 
     def flag(self, name: str, default: bool = False) -> bool:
         value = self._take(name)
@@ -459,12 +473,34 @@ def split_pieces(text: str, size: int = _PIECE_CHARS) -> List[str]:
     return pieces
 
 
-def pack_vocab_count(tokenizer_json: bytes, text: str) -> Tuple[dict, bytes]:
-    """The (params, body) for a ``vocab_count`` task."""
+#: Texts one ``vocab_count`` task may carry (their lengths travel in the header).
+MAX_SEGMENTS = 2048
+
+
+def pack_vocab_count(tokenizer_json: bytes, text, *, add_special_tokens: bool = True
+                     ) -> Tuple[dict, bytes]:
+    """The (params, body) for a ``vocab_count`` task.
+
+    ``text`` is one string, or a list of strings that are cut and encoded separately
+    (``segments``), as the corpus script cuts each block it reads. ``add_special_tokens``
+    False encodes as a ``transformers`` tokenizer called with
+    ``add_special_tokens=False`` does; it is sent only when False, so a worker that
+    predates it still takes the default.
+    """
     tokenizer_json = bytes(tokenizer_json)
     params = {"tokenizer_bytes": len(tokenizer_json),
               "tokenizer_sha256": hashlib.sha256(tokenizer_json).hexdigest()}
-    return params, tokenizer_json + text.encode("utf-8")
+    if isinstance(text, str):
+        payload = text.encode("utf-8")
+    else:
+        parts = [part.encode("utf-8") for part in text]
+        if len(parts) > MAX_SEGMENTS:
+            raise ValueError(f"{len(parts)} texts in one task; at most {MAX_SEGMENTS}")
+        params["segments"] = [len(part) for part in parts]
+        payload = b"".join(parts)
+    if not add_special_tokens:
+        params["add_special_tokens"] = False
+    return params, tokenizer_json + payload
 
 
 def unpack_counts(body: bytes) -> Dict[int, int]:
@@ -480,26 +516,38 @@ def vocab_count(params: dict, body: bytes, workdir: Path, limits: Limits
     p = Params(params)
     size = p.integer("tokenizer_bytes", 1, len(body))
     expected = p.text("tokenizer_sha256", 64, pattern=r"[0-9a-f]{64}")
+    segments = p.integers("segments", 0, len(body), MAX_SEGMENTS)
+    special = p.flag("add_special_tokens", True)
     p.done()
     raw, text_bytes = body[:size], body[size:]
     digest = hashlib.sha256(raw).hexdigest()
     if expected is not None and digest != expected:
         raise Invalid("tokenizer.json does not match its sha256")
+    if segments is None:
+        segments = [len(text_bytes)]
+    elif sum(segments) != len(text_bytes):
+        raise Invalid(f"segments add up to {sum(segments):,} bytes; the text is "
+                      f"{len(text_bytes):,}")
     tokenizer = _tokenizer(raw, digest)
-    text = text_bytes.decode("utf-8", errors="replace")
+    texts, offset = [], 0
+    for length in segments:
+        texts.append(text_bytes[offset:offset + length].decode("utf-8", errors="replace"))
+        offset += length
     counts: Dict[int, int] = {}
-    pieces = split_pieces(text)
+    pieces = [piece for text in texts for piece in split_pieces(text)]
     cancel = CANCEL.get()
     for start in range(0, len(pieces), 16):
         if cancel is not None and cancel.is_set():
             raise Cancelled("cancelled")
-        for encoding in tokenizer.encode_batch(pieces[start:start + 16]):
+        for encoding in tokenizer.encode_batch(pieces[start:start + 16],
+                                               add_special_tokens=special):
             for token in encoding.ids:
                 counts[token] = counts.get(token, 0) + 1
     ordered = sorted(counts.items())
     out = json.dumps({"counts": ordered}, separators=(",", ":")).encode("utf-8")
     meta = {"tokens": sum(counts.values()), "distinct": len(counts),
-            "vocab_size": tokenizer.get_vocab_size(), "chars": len(text),
+            "vocab_size": tokenizer.get_vocab_size(),
+            "chars": sum(len(text) for text in texts), "segments": len(texts),
             "tokenizer_sha256": digest}
     return meta, out
 

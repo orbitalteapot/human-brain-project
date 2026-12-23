@@ -299,6 +299,9 @@ consolidation. What it was not written for is the *size*.
 ```bash
 # 1. Shrink the archive to what the brain actually looks at. Do this first.
 python scripts/transcode_life.py /archive/life --out corpora/video --workers 16
+#    ...or with the owner's enrolled devices too, reading it from shared storage
+#    (docs/distributed.md):
+#    python scripts/transcode_life.py /nas/life --out corpora/video --distributed --shared-root /nas
 
 # 2. Transcribe it. Dialogue is what binds words to things.
 python transcribe.py corpora/video/

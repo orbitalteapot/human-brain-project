@@ -35,7 +35,27 @@ held hostage.
 name or id) — how ``remote:<device>:<model>`` pins a teacher to the card it was put
 on. ``capable(kind, params, needs)`` names the connected devices that could take a task
 right now, so a caller that must not wait (a training step) can tell "slow" from
-"nobody is there".
+"nobody is there". ``capacity(kind, params, needs)`` counts the task slots those
+devices offer the kind, so a caller with many items (a corpus script) hands out only
+as many as can start, and ``withdraw(task_id)`` takes back one no device has started.
+
+**Model hosts are kept for their models.** A model task (``teacher_targets``,
+``generate``: any kind that needs ``hosting``) is waited on — a training step stands
+still for its targets — while every other kind is bulk work that can go anywhere. So a
+device that can host models is *reserved* while
+
+1. it is running a model task, or
+2. it was leased one, or returned one, less than ``model_reserve`` seconds ago
+   (default 300: longer than the gap between a run's text steps, so a teacher in use
+   stays reserved for the whole run), or
+3. a model task it could run is waiting.
+
+A reserved device is leased model tasks only; other kinds go to other devices, or wait.
+An idle host — no model task for ``model_reserve`` seconds — takes bulk work like any
+device. And when a model task arrives for a host whose every slot is taken by bulk
+work, one bulk task there is cancelled and queued again (``preempt`` in the events;
+it is not counted as a failure) and the model task gets the slot as soon as the worker
+confirms it stopped. Model tasks are also considered before any other kind.
 
 **Status.** ``status()`` is a row per enrolled device: connection, capabilities,
 limits, current tasks, throughput, link speed, failures, disagreements, revocation. The
@@ -114,6 +134,7 @@ class _Job:
     declined: Dict[str, float] = field(default_factory=dict)
     attempts: int = 0
     speculated: bool = False
+    model: bool = False                                             # needs a hosted model
     first: Optional[TaskResult] = None                              # awaiting a check
     first_device: Optional[str] = None
     done: bool = False
@@ -141,7 +162,13 @@ class _Session:
         self.last_seen = time.monotonic()
         self.last_assigned = 0.0
         self.running: Set[str] = set()
+        #: Bulk tasks cancelled to make room for a model task: still in ``running``
+        #: (the slot is the worker's until it says the task stopped), no longer leased.
+        self.preempting: Set[str] = set()
         self.closing = False
+        self.hosts_models = any(
+            bool(((info or {}).get("needs") or {}).get("hosting"))
+            for info in self.kinds.values())
 
 
 def _percentile(values: Sequence[float], q: float) -> float:
@@ -173,6 +200,7 @@ class Coordinator:
         verify_fraction: float = 0.05,
         straggler_factor: float = 2.0,
         min_samples: int = 5,
+        model_reserve: float = 300.0,
         max_body: int = DEFAULT_MAX_BODY,
         max_handshakes: int = 64,
         status_path: Optional[Path] = None,
@@ -195,6 +223,7 @@ class Coordinator:
         self.verify_fraction = verify_fraction
         self.straggler_factor = straggler_factor
         self.min_samples = min_samples
+        self.model_reserve = float(model_reserve)
         self.max_body = max_body
         self.status_path = (Path(status_path) if status_path is not None
                             else registry.path.with_name("status.json"))
@@ -216,6 +245,9 @@ class Coordinator:
         self.refused = 0
         self.errors: List[str] = []
         self._deferred: List[tuple] = []
+        self._cancels: List[Tuple[str, List[str]]] = []      # sent after a scheduling pass
+        #: When each device was last leased, or last returned, a model task.
+        self._model_last: Dict[str, float] = {}
         #: The last few hundred scheduling events, for the owner and for debugging:
         #: (time, event, device, task, detail).
         self.events: "collections.deque" = collections.deque(maxlen=500)
@@ -293,6 +325,7 @@ class Coordinator:
             body=body, needs=job_needs, deterministic=spec.deterministic,
             future=concurrent.futures.Future(), created=time.monotonic(),
             verify=bool(verify and spec.deterministic),
+            model=bool(job_needs.get("hosting")),
         )
         job.future.task_id = job.id  # type: ignore[attr-defined]
         with self._lock:
@@ -312,6 +345,21 @@ class Coordinator:
             self.jobs.pop(task_id, None)
         job.future.cancel()
         self._send_cancels(task_id, leases)
+        return True
+
+    def withdraw(self, task_id: str) -> bool:
+        """Take back a task that no device is running, as if it had never been
+        submitted: its future is cancelled and True is returned. False when a device is
+        running it (or checking it), or it is finished — the caller then waits for it.
+        """
+        with self._lock:
+            job = self.jobs.get(task_id)
+            if job is None or job.done or job.leases or job.first is not None:
+                return False
+            job.done = True
+            self.jobs.pop(task_id, None)
+            self._event("withdrawn", "", task_id, "")
+        job.future.cancel()
         return True
 
     def revoke(self, name_or_id: str) -> Device:
@@ -428,10 +476,13 @@ class Coordinator:
                 + (f" {header.get('error')}"[:200] if header.get("error") else ""))
             stats = self._stats(device_id)
             job = self.jobs.get(task_id)
+            session.preempting.discard(task_id)
             if job is None or task_id not in session.running:
                 session.running.discard(task_id)
                 return                   # late: cancelled, or another device won
             session.running.discard(task_id)
+            if job.model:
+                self._model_last[device_id] = time.monotonic()
             started = job.leases.pop(device_id, time.monotonic())
             seconds = time.monotonic() - started
             stats["busy_seconds"] += seconds
@@ -580,6 +631,7 @@ class Coordinator:
                     elif len(job.failures) >= self.max_attempts and not job.leases:
                         self._fail(job)
             session.running.clear()
+            session.preempting.clear()
         self._flush()
         self._wake.set()
 
@@ -608,6 +660,10 @@ class Coordinator:
                 self._stragglers(now)
                 assigned = self._assign(now)
                 self._flush()
+                with self._lock:
+                    cancels, self._cancels = self._cancels, []
+                for task_id, devices in cancels:
+                    self._send_cancels(task_id, devices)
                 for session, job in assigned:
                     self._send_task(session, job)
                 if now - last_beat >= self.heartbeat:
@@ -678,6 +734,89 @@ class Coordinator:
                 and self._placed(s, wanted)
                 and s.limits.admits(wanted, s.capabilities) is None)
 
+    def capacity(self, kind: str, params: Optional[dict] = None,
+                 needs: Optional[dict] = None) -> int:
+        """Task slots that connected, available devices offer this kind right now
+        (busy or not): ``max_tasks`` of each capable device, not counting, for any kind
+        but a model task, a device kept for model tasks."""
+        try:
+            spec = task_registry.get(kind)
+        except task_registry.Invalid:
+            return 0
+        params = dict(params or {})
+        wanted = {**spec.needs_of(params), **(needs or {})}
+        if params.get("path") is not None:
+            wanted["shared_folder"] = True
+        model = bool(wanted.get("hosting"))
+        now = time.monotonic()
+        with self._lock:
+            waiting = self._waiting_models()
+            return sum(
+                s.limits.max_tasks for s in self.sessions.values()
+                if not s.closing and s.available and kind in s.kinds
+                and self._placed(s, wanted)
+                and s.limits.admits(wanted, s.capabilities) is None
+                and (model or self._reservation(s, now, waiting) is None))
+
+    # ------------------------------------------------------- model reservation
+    def _fits(self, session: _Session, job: _Job) -> bool:
+        """Whether this device could run this job at all (slots and timing aside)."""
+        return (job.kind in session.kinds and self._placed(session, job.needs)
+                and session.device.id != job.first_device
+                and session.limits.admits(job.needs, session.capabilities) is None)
+
+    def _waiting_models(self) -> List[_Job]:
+        return [j for j in self.jobs.values()
+                if j.model and not j.done and len(j.leases) < j.wanted]
+
+    def _reservation(self, session: _Session, now: float,
+                     waiting: Sequence[_Job]) -> Optional[str]:
+        """Why this device is kept for model tasks right now, or None (the rule is in
+        the module docstring)."""
+        if not session.hosts_models:
+            return None
+        for task_id in session.running:
+            job = self.jobs.get(task_id)
+            if job is not None and job.model:
+                return "serving a model task"
+        last = self._model_last.get(session.device.id)
+        if last is not None and now - last < self.model_reserve:
+            return f"served a model task {now - last:.0f} s ago"
+        for job in waiting:
+            if self._fits(session, job):
+                return "a model task is waiting for it"
+        return None
+
+    def _preempt_for(self, job: _Job, sessions: Sequence[_Session], now: float) -> None:
+        """Make room for a waiting model task: cancel one bulk task on a full device
+        that could serve it. Nothing is cancelled while room is already being made."""
+        full = []
+        for session in sessions:
+            if (session.closing or not session.available or not self._fits(session, job)
+                    or session.device.id in job.leases
+                    or now - job.declined.get(session.device.id, float("-inf"))
+                    < max(self.heartbeat, 1.0)):
+                continue
+            if session.preempting:
+                return
+            if len(session.running) < session.limits.max_tasks:
+                continue          # a free slot it is not eligible for for another reason
+            bulk = [t for t in session.running
+                    if t in self.jobs and not self.jobs[t].model
+                    and session.device.id in self.jobs[t].leases]
+            if bulk:
+                full.append((session, bulk))
+        if not full:
+            return
+        session, bulk = min(full, key=lambda pair: (len(pair[0].running), pair[0].device.name))
+        device_id = session.device.id
+        # The most recently started: the least work thrown away.
+        victim = self.jobs[max(bulk, key=lambda t: self.jobs[t].leases[device_id])]
+        victim.leases.pop(device_id, None)
+        session.preempting.add(victim.id)
+        self._event("preempt", session.device.name, victim.id, f"for {job.kind} {job.id}")
+        self._cancels.append((victim.id, [device_id]))
+
     def _eligible(self, session: _Session, job: _Job, now: float, strict: bool) -> bool:
         device_id = session.device.id
         if session.closing or not session.available:
@@ -700,12 +839,19 @@ class Coordinator:
         return session.limits.admits(job.needs, session.capabilities) is None
 
     def _could_check(self, job: _Job) -> bool:
-        """Whether any connected device other than the first could run the check."""
+        """Whether any connected device other than the first could run the check (a
+        device kept for model tasks does not check bulk work)."""
+        now = time.monotonic()
+        waiting = None
         for session in self.sessions.values():
             if (session.device.id != job.first_device and job.kind in session.kinds
                     and self._placed(session, job.needs)
                     and session.limits.admits(job.needs, session.capabilities) is None):
-                return True
+                if job.model or not session.hosts_models:
+                    return True
+                waiting = self._waiting_models() if waiting is None else waiting
+                if self._reservation(session, now, waiting) is None:
+                    return True
         return False
 
     def _assign(self, now: float) -> List[Tuple[_Session, _Job]]:
@@ -714,27 +860,39 @@ class Coordinator:
             sessions = list(self.sessions.values())
             if not sessions:
                 return out
-            for job in sorted(self.jobs.values(), key=lambda j: j.created):
+            reserved: Optional[Set[str]] = None
+            # Model tasks first: a training step is waiting on them.
+            for job in sorted(self.jobs.values(), key=lambda j: (not j.model, j.created)):
                 if job.done or len(job.leases) >= job.wanted:
                     continue
                 if job.first is not None and not self._could_check(job):
                     self._finish(job, job.first)
                     continue
+                if not job.model and reserved is None:
+                    # Every model task has been placed (or cannot be) by now.
+                    waiting = self._waiting_models()
+                    reserved = {s.device.id for s in sessions
+                                if self._reservation(s, now, waiting) is not None}
                 chosen = None
                 for strict in (True, False):
                     if strict is False and job.leases:
                         break     # a duplicate goes only to a device not avoided
-                    candidates = [s for s in sessions if self._eligible(s, job, now, strict)]
+                    candidates = [s for s in sessions if self._eligible(s, job, now, strict)
+                                  and (job.model or s.device.id not in reserved)]
                     if candidates:
                         chosen = min(candidates, key=lambda s: (
                             len(s.running), s.last_assigned, s.device.name))
                         break
                 if chosen is None:
+                    if job.model and not job.leases:
+                        self._preempt_for(job, sessions, now)
                     continue
                 chosen.running.add(job.id)
                 chosen.last_assigned = now
                 job.leases[chosen.device.id] = now
                 job.attempts += 1
+                if job.model:
+                    self._model_last[chosen.device.id] = now
                 self._event("lease", chosen.device.name, job.id,
                             "check" if job.first is not None else
                             ("speculative" if len(job.leases) > 1 else ""))
@@ -760,7 +918,9 @@ class Coordinator:
     # -------------------------------------------------------------------- status
     def status(self) -> List[dict]:
         rows = []
+        now = time.monotonic()
         with self._lock:
+            waiting = self._waiting_models()
             for device in self.registry.devices():
                 session = self.sessions.get(device.id)
                 stats = dict(self._stats(device.id))
@@ -790,6 +950,8 @@ class Coordinator:
                     "link_mbit": (round(stats["link_bytes"] * 8 / stats["link_seconds"] / 1e6,
                                         1) if stats["link_seconds"] else None),
                     "last_error": stats["last_error"],
+                    "reserved": (self._reservation(session, now, waiting)
+                                 if session else None),
                 }
                 rows.append(row)
         return rows
@@ -845,6 +1007,8 @@ def format_status(rows: Sequence[dict]) -> str:
         else:
             battery = f"{power.get('percent', '?')}%{'+' if power.get('charging') else ''}"
         note = row.get("reason") or row.get("last_error") or ""
+        if row.get("reserved") and row.get("connected"):
+            note = f"kept for models ({row['reserved']}) " + note
         if row.get("disagreements"):
             note = f"{row['disagreements']} disagreement(s) " + note
         lines.append((
