@@ -391,9 +391,11 @@ Every item must be true, checked by a person, and written down:
       person (a person walking up from every side, including behind it).
 - [ ] **A person supervises at all times**, within reach of the e-stop, and the first
       sessions are with adults only who know what it is and have consented.
-- [ ] **Self-change is limited to `propose`** while it has a body (the default with
-      `--world robot:`). The safety layer and the owner's safety file are protected and
-      outside its reach (`tests/test_robot_bridge.py` checks the gate).
+- [ ] **The self-change mode is chosen and written down.** In a robot body it defaults to
+      `propose` (every change waits for you); the owner has decided that `auto` may be
+      switched on, with a warning. Whichever mode is chosen, the safety layer and the
+      owner's safety file are protected and outside its reach (`tests/test_robot_bridge.py`
+      checks the gate), so no change of its own can loosen them.
 - [ ] **The safety file is the real home's**, kept outside the repository, owner-only,
       and named by a driver configuration that is also outside it.
 - [ ] **The sim-to-real comparison has been read**, and no flagged gap is about safety
