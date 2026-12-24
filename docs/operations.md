@@ -658,8 +658,7 @@ cd /srv/hbp/code && git pull && .venv/bin/pip install -r requirements.txt
 # 2. the life's clone: stop it, read what it changed itself, then bring yours in
 sudo systemctl stop hbp-life
 sudo -u hbp-life git -C $L log --oneline -10
-sudo -u hbp-life git -C $L -c safe.directory=/srv/hbp/code \
-    -c user.name=Owner -c user.email=owner@localhost pull --no-rebase --no-edit
+sudo -u hbp-life git -C $L -c user.name=Owner -c user.email=owner@localhost pull --no-rebase --no-edit
 # 3. start everything on the new code, and check
 sudo systemctl restart hbp-record hbp-research-page hbp-coordinator
 sudo systemctl start hbp-life

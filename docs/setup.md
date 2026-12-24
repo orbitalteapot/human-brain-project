@@ -354,10 +354,13 @@ key and prints the line for the other machine, and installs the system units
 GPU PC's hosts, aux phones; or pair them again as `hbp-life`). Log out and in once: you
 joined `hbp-research`. The life's code changes only in its own clone; you bring your
 changes to it with `sudo -u hbp-life git -C /srv/hbp/life/human-brain-project -c
-safe.directory=/srv/hbp/code -c user.name=Owner -c user.email=owner@localhost pull
---no-rebase --no-edit` (once the life has commits of its own, git makes a merge commit
-and needs a name for it), and read its own with `sudo -u hbp-life git -C ... log`
-(never run git in its clone as yourself: its `.git` is the life's to write).
+user.name=Owner -c user.email=owner@localhost pull --no-rebase --no-edit` (once the life
+has commits of its own, git makes a merge commit and needs a name for it), and read its
+own with `sudo -u hbp-life git -C ... log` (never run git in its clone as yourself: its
+`.git` is the life's to write). git reads `/srv/hbp/code`, which is yours, for the life
+only because `accounts.sh` lists it as trusted in the life's own `~/.gitconfig`
+(`safe.directory`; a `-c safe.directory=...` on the command line does not reach a local
+clone or pull).
 
 **The anchors' other machine** (any Linux box but the Spark: the GPU PC, a NAS): an
 account that keeps an append-only log, and the Spark's key, which may only append to it

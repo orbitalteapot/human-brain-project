@@ -154,10 +154,14 @@ run install -d -o root -g root -m 0755 "$ETC"
 # The life's own clone of the code: it may change it (self-change commits here); the
 # owner's checkout stays the owner's. Updated by the owner with (a merge commit once the life
 # has commits of its own, so git needs a name for it):
-#   sudo -u hbp-life git -C $LIFE_REPO -c safe.directory=$CODE \
-#       -c user.name=Owner -c user.email=owner@localhost pull --no-rebase --no-edit
+#   sudo -u hbp-life git -C $LIFE_REPO -c user.name=Owner -c user.email=owner@localhost \
+#       pull --no-rebase --no-edit
+# git reads another account's repository only if the reader trusts it (safe.directory), and
+# for a local clone or pull only from the reader's own ~/.gitconfig (a -c on the command
+# line does not reach the side that reads $CODE): the life trusts the owner's checkout there.
+as hbp-life sh -c 'git config --global --get-all safe.directory 2>/dev/null | grep -qxF "$1" || git config --global --add safe.directory "$1"' sh "$CODE/.git"
 if [ ! -d "$LIFE_REPO/.git" ]; then
-    as hbp-life git -c safe.directory="$CODE" clone --quiet --no-local "$CODE" "$LIFE_REPO"
+    as hbp-life git clone --quiet --no-local "$CODE" "$LIFE_REPO"
 fi
 
 # ------------------------------------------------------------------ an earlier checkout's data

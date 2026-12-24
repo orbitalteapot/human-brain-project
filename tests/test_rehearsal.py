@@ -44,3 +44,18 @@ def test_accounts_sh_says_what_is_missing_instead_of_stopping():
     assert "command -v ssh-keygen" in script and "apt install openssh-client" in script
     # No systemd running: the units are copied, and it says nothing loads them.
     assert "[ -d /run/systemd/system ]" in script
+
+
+def test_the_life_trusts_the_owners_checkout_in_its_own_gitconfig(tmp_path):
+    # git (2.43 with Ubuntu's fixes, and upstream from 2.45.1) refuses a local clone of a
+    # repository another account owns unless the reader's own config trusts it; a
+    # `-c safe.directory=...` does not reach the side that reads it. The life's clone and every
+    # pull of the owner's changes into it failed with "dubious ownership".
+    out = _dry_accounts(tmp_path).splitlines()
+    code = tmp_path / "hbp" / "code"
+    trust = next(i for i, line in enumerate(out) if "safe.directory" in line and str(code / ".git") in line)
+    clone = next(i for i, line in enumerate(out) if line.startswith("+ ") and " clone " in line and str(code) in line)
+    assert trust < clone and "runuser -u hbp-life" in out[trust] and "git config --global" in out[trust]
+    for doc in ("docs/setup.md", "docs/operations.md", "deploy/accounts.sh"):
+        text = (REPO / doc).read_text()
+        assert not re.search(r'-c\s+safe\.directory=["$/]', text), doc
