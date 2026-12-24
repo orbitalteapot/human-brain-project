@@ -400,7 +400,8 @@ def test_a_brain_gains_a_body_keeping_its_core(tmp_path, capsys):
     payload = change_modalities(payload, cfg, body.state_dict().keys(), log=print)
     loaded, skipped, missing = load_compatible(body, payload["model"])
     assert not skipped and all(m.startswith(("scene_cortex.", "motor_cortex.",
-                                             "cerebellum.efference.")) for m in missing)
+                                             "cerebellum.efference.",
+                                             "social.")) for m in missing)    # friendship
     assert "GAINS scene" in capsys.readouterr().out
 
 

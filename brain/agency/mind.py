@@ -344,6 +344,26 @@ class Goal:
     started: float = field(default_factory=time.time)
 
 
+def _bonds_of(session):
+    """The bonds kept beside the session's people memory (``brain/selfhood/bonds.py``),
+    shared by everything that runs on this session; None without a life memory."""
+    found = getattr(session, "bonds", None)
+    if found is not None:
+        return found
+    life = getattr(session, "life", None)
+    root = getattr(life, "root", None)
+    if root is None:
+        return None
+    from ..selfhood.bonds import beside_people
+
+    found = beside_people(root / "people")
+    owner = getattr(getattr(life, "people", None), "owner", None)
+    if owner is not None:
+        found.enrol_owner(owner.pid)              # its person: a warm start
+    session.bonds = found
+    return found
+
+
 # ------------------------------------------------------------------------- mind
 class Mind:
     """A self that decides what to do, including when to pick up a borrowed model.
@@ -423,6 +443,7 @@ class Mind:
         self._unwritten: Dict[str, List[Dict[str, object]]] = {
             "decisions": [], "competence": [], "instruments": [],
             "thoughts": [],         # >>> think: its inner speech (brain/agency/thinking.py) <<<
+            "requests": [],         # friendship: what it was asked and what it chose
         }
         self._calls_accounted = self.instruments.calls
 
@@ -437,6 +458,19 @@ class Mind:
             self.brain.basal_ganglia.parameters(), lr=policy_learning_rate,
         )
         _install_builtin_tools(self)
+        # >>> friendship (docs/friendship.md): every request is a choice it may decline,
+        # weighed against its own needs, wants and plans (brain/agency/requests.py); its
+        # bonds (brain/selfhood/bonds.py) — the life memory's, when there is one; who a
+        # speaker is to it (``who``: speaker -> (bond key, name)); what it is absorbed in
+        # (``doing``: () -> (phrase, 0..1, activity verb)). Nothing rewards complying.
+        from .requests import Requests
+
+        self.requests = Requests()
+        self.bonds = _bonds_of(session)
+        self.who: Optional[Callable[[str], tuple]] = None
+        self.doing: Optional[Callable[[], tuple]] = None
+        self.last_request = None
+        # <<< friendship
         if body is not None:
             # Each moment's perception reads how much of the body is usable.
             session.body = body
@@ -645,6 +679,12 @@ class Mind:
             on_heard(self.session, speaker, heard)                         # life memory
         self._perceive(heard)
         self.choose_goal()
+        # >>> friendship: a request is weighed as a choice; who is asking, and how they
+        # seem to feel now (its reading of them, when it perceives them)
+        asker = self._asker(speaker)
+        request_choice = self._weigh_request(heard, asker)
+        feeling = self._their_feeling(asker)
+        # <<< friendship
 
         learned: List[str] = []          # what consulting brought in, this turn only
         found: List[str] = []            # what tools returned, this turn only
@@ -675,6 +715,12 @@ class Mind:
             reward = after - before
             if self.want:
                 reward += 0.5 * self.progress_on_goal()
+            # >>> friendship: their feeling better or worse matters by how close it is to
+            # them (empathy by closeness); nothing here pays for agreeing or complying
+            feeling_now = self._their_feeling(asker)
+            reward += self._empathy(asker, feeling, feeling_now)
+            feeling = feeling_now if feeling_now is not None else feeling
+            # <<< friendship
             asked, self._asked = self._asked, ""
             if choice["action"] == "consult" and asked:
                 # The advisor is judged by what its answer did to the self's
@@ -695,6 +741,10 @@ class Mind:
             if draft.strip():
                 self.own_words = (self.own_words + [draft.strip()])[-200:]
             reply = self._reply(heard, learned, found, draft=draft)
+        if request_choice is not None:
+            # friendship: its choice about the request, in words rendered from what it
+            # chose and measured — never a borrowed voice's, which could agree for it
+            reply = request_choice.said
         self.session.state.remember_turn("being", reply, time.time(),
                                          self.session.state.age_years)
         on_said(self.session, reply)                                       # life memory
@@ -709,7 +759,96 @@ class Mind:
             "wanting": self.want,
             "deliberation": trace,
             "learned": learned,
+            **({"request": request_choice.as_dict()} if request_choice is not None else {}),
         }
+
+    # ------------------------------------------------------------- friendship
+    def _asker(self, speaker: str) -> tuple:
+        """``(bond key, name)`` of whoever is speaking: ``who`` when the owner's code says,
+        else the person the life memory recognised, else the name given."""
+        if self.who is not None:
+            try:
+                found = self.who(speaker)
+                if found and found[0]:
+                    return tuple(found)
+            except Exception:  # noqa: BLE001 — not knowing who is a result, not a crash
+                pass
+        life = getattr(self.session, "life", None)
+        recognition = getattr(life, "speaker", None) if life is not None else None
+        person = getattr(recognition, "person", None)
+        if person is not None and getattr(person, "pid", ""):
+            return person.pid, person.name or ""
+        name = "" if speaker in ("", "you", "someone") else speaker
+        return (name, name) if name else ("", "")
+
+    def situation(self):
+        """What it measures in itself now, for weighing a request (``requests.Situation``)."""
+        from .requests import Situation
+
+        doing, engaged, activity = ("", 0.0, "")
+        if self.doing is not None:
+            try:
+                doing, engaged, activity = self.doing()
+            except Exception:  # noqa: BLE001
+                doing, engaged, activity = ("", 0.0, "")
+        observation = self.session.self_observation
+        temperature = (float(observation["temperature"].detach().float().mean().clamp(0.25, 4.0))
+                       if observation is not None and "temperature" in observation else 1.0)
+        body = getattr(self.session, "world_body", None) or {}
+        needs = {"hunger": 1.0 - float(body["energy"]) if "energy" in body else 0.0,
+                 "fatigue": 1.0 - float(body["rest"]) if "rest" in body else 0.0,
+                 "pain": float(body.get("pain", 0.0))}
+        situation = Situation.of(self.state(), needs=needs, doing=doing, engaged=engaged,
+                                 activity=activity,
+                                 want=self.goal.domain if self.pursuing is not None else "")
+        situation.temperature = temperature
+        return situation
+
+    def _weigh_request(self, heard: str, asker: tuple):
+        """Its choice about a request in ``heard`` (``requests.Choice``), or None."""
+        from .requests import detect
+
+        request = detect(heard)
+        if request is None:
+            return None
+        request.who, request.label = asker[0], asker[1]
+        bond = None
+        if self.bonds is not None and request.who:
+            owner = getattr(getattr(getattr(self.session, "life", None), "people", None), "owner", None)
+            bond = self.bonds.meet(request.who, owner=owner is not None and owner.pid == request.who)
+        choice = self.requests.weigh(request, self.situation(), bond)
+        self.last_request = choice
+        row = choice.as_dict()
+        row["situation"] = asdict(self.situation())
+        self._unwritten_row("requests", row)
+        return choice
+
+    def _their_feeling(self, asker: tuple) -> Optional[float]:
+        """Its reading of how the asker feels now (``empathy.estimate_of``), or None."""
+        from ..selfhood.empathy import estimate_of
+
+        if not asker or not asker[0]:
+            return None
+        world = getattr(self.session, "world", None)
+        key = asker[0]
+        found = estimate_of(self.session.last_outputs, world, key)
+        if found is None and asker[1] and asker[1] != key:
+            found = estimate_of(self.session.last_outputs, world, asker[1])
+        return found
+
+    def _empathy(self, asker: tuple, before: Optional[float], after: Optional[float]) -> float:
+        """``EMPATHY x care x`` the change in how the asker seems to feel."""
+        from ..selfhood.empathy import EMPATHY
+
+        if before is None or after is None or self.bonds is None or not asker or not asker[0]:
+            return 0.0
+        return EMPATHY * self.bonds.care(asker[0]) * (after - before)
+
+    def helped(self, their_change: Optional[float] = None, own_cost: Optional[float] = None) -> None:
+        """What helping with the last request it chose to help with did (the life calls
+        this when the errand ends): learned as what helping does, never as reward."""
+        if self.last_request is not None:
+            self.requests.outcome(self.last_request, their_change, own_cost)
 
     # -------------------------------------------------------------- actions
     def _act(self, action: str, heard: str, learned: List[str],
@@ -1186,7 +1325,8 @@ class Mind:
         """
         self._account_for_calls_outside_turns()
         paths: Dict[str, Path] = {}
-        for kind in ("decisions", "competence", "instruments", "thoughts"):   # think
+        for kind in ("decisions", "competence", "instruments", "thoughts",   # think
+                     "requests"):                                                # friendship
             path = Path(f"{prefix}.{kind}.jsonl")
             rows = self._unwritten.setdefault(kind, [])
             if rows:

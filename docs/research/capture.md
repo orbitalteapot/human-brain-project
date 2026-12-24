@@ -144,7 +144,23 @@ brain was not perceiving); **+** `via` (`page` for the page's `/api/say` and mic
 `turn`, `guided` **+** `look` (`[yaw, pitch]`), `own` (`{verb}`: the verb it chose itself,
 when a caregiver's hand was sent instead — not its target, which can be a person and is
 sealed only in `target`), `by: "night"` (the night's routine: to bed, waking; recorded
-only when it does something, not each tick it rests).
+only when it does something, not each tick it rests), `by: "errand"` (a step of
+something it chose to help with, carried out by its skills: `docs/friendship.md`).
+
+**`request`** — friendship (`docs/friendship.md`). There are four kinds, told apart by
+`direction`:
+
+- `"asked"`: someone asked it to do something. `who` is the asker. The row holds `text`
+  (their words), `kind`, `action`, `thing`, `effort`, its `choice` (`help`, `later` or
+  `decline`), the `reason` it gave and `because` (the factor that weighed most), `values`
+  and `probabilities` of the three options, the `terms` it weighed, its `care` for the
+  asker, `reply` (what it said) and `answers` (the `heard` row).
+- `"kept_later"`: it came back to a request it had put off.
+- `"proposed"`: it proposed something itself (`to`, `what`, `reply`).
+- `"done"`: an errand ended (`completed`, `their_change`: how much better the asker seemed
+  to feel).
+
+`brain.research.analysis.request_table` counts these per person.
 
 **`world`** — `text`, `kind`: `kind: "event"` for each event its observation reports
 ("you picked up the cup"); `kind: "media"` when what it watches, reads or listens to
@@ -164,6 +180,7 @@ tick computed (no extra forward pass):
 | **+** `body` | the world body's felt channels (`energy`, `rest`, `warmth`, `pain`, `health`) |
 | **+** `value`, `agency` | the motor critic's value of the moment; the agency its cerebellum felt for its last action |
 | **+** `learning` | whether what it lives now may be learned from (false inside a `learn: false` session) |
+| **+** `bonds`, `felt_for_others` | its bonds by the names it knows: `{name: {warmth, trust, familiarity, hurt, care}}` for the closest and most familiar dozen (sealed, forgettable: `record.MAY_NAME`); how the people it cares about seem to feel, care-weighted (`docs/friendship.md`) |
 
 While the night's routine has its body, a `state` row holds only the body's part (needs,
 body, asleep, night, place, posture, holding): the brain is not running. In `talk.py` a

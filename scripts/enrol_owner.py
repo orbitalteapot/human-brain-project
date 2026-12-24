@@ -250,9 +250,18 @@ def main(argv=None) -> int:
                                  appearance_vector=look, embed=embed, made_up=made_up,
                                  relation=args.relation)
         memory.save(root)
+        if args.role == "owner":
+            # Friendship (docs/friendship.md): its bond with its person starts warm, as a
+            # child's with the one who raises it; anyone else's starts neutral when met.
+            from brain.selfhood.bonds import beside_people
+
+            bonds = beside_people(root)
+            bonds.enrol_owner(owner.pid)
+            bonds.save()
         views = len(memory.banks.get(owner.pid, {}).get("voice", []))
         if args.role == "owner":
-            print(f"Enrolled {owner.name} as its person ({owner.relation_to_me}).")
+            print(f"Enrolled {owner.name} as its person ({owner.relation_to_me}); "
+                  f"its bond with you starts warm.")
         else:
             print(f"Enrolled {owner.name} ({args.role}"
                   + (f"; to it: {owner.relation_to_me}" if owner.relation_to_me else "") + ").")

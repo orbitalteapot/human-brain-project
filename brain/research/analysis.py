@@ -37,6 +37,8 @@ are not independent; the reports print that caveat beside the numbers.
 
 from __future__ import annotations
 
+from collections import Counter
+
 import datetime as dt
 import json
 import math
@@ -514,7 +516,8 @@ def _states(rows: List[Dict[str, Any]]) -> pd.DataFrame:
     for column in AFFECT:
         frame[column] = pd.to_numeric(frame[column], errors="coerce")
     for column in frame.columns:
-        if column.split(".")[0] in ("needs", "interoception", "policy", "regions") and \
+        if column.split(".")[0] in ("needs", "interoception", "policy", "regions",
+                                    "bonds") and \
                 frame[column].dtype == object:
             numeric = pd.to_numeric(frame[column], errors="coerce")
             if numeric.notna().sum() == frame[column].notna().sum():
@@ -1007,6 +1010,52 @@ def _sample_durations(states: pd.DataFrame, max_gap: Optional[float]) -> Tuple[p
     last = [min(float(np.median(steps)), max_gap)] if len(steps) else [0.0] * len(times)
     durations = np.concatenate([np.minimum(steps, max_gap), last])
     return states.assign(duration=durations), float(max_gap)
+
+
+def request_table(data: Union[ResearchData, Iterable[Dict[str, Any]]]) -> pd.DataFrame:
+    """Friendship (``docs/friendship.md``): per person, the requests they made of it and
+    what it chose — ``asked``, ``help``, ``later``, ``decline``, ``help_rate`` — the reasons
+    it gave (``because``: the most frequent), the put-off requests it came back to
+    (``kept_later``) and how often it proposed something to them itself
+    (``proposed_to``). From a loaded record (its ``request`` rows) or raw rows. Its bond
+    with each person over time is in the ``states`` table (``bonds.<name>.<number>``)."""
+    if isinstance(data, ResearchData):
+        frame = data.events[data.events["kind"] == "request"] if len(data.events) else data.events
+        rows = [{"who": r.get("who"), "data": {k[5:]: v for k, v in r.items()
+                                               if isinstance(k, str) and k.startswith("data.")}}
+                for r in frame.to_dict("records")]
+    else:
+        rows = [r for r in data if r.get("kind") == "request"]
+    table: Dict[str, Dict[str, Any]] = {}
+
+    def entry(who: Any) -> Dict[str, Any]:
+        name = str(who or "")
+        return table.setdefault(name, {"who": name, "asked": 0, "help": 0, "later": 0, "decline": 0,
+                                       "kept_later": 0, "proposed_to": 0, "_because": Counter()})
+    for row in rows:
+        data_ = row.get("data") or {}
+        direction = data_.get("direction")
+        if direction == "asked":
+            item = entry(row.get("who"))
+            item["asked"] += 1
+            choice = data_.get("choice")
+            if choice in ("help", "later", "decline"):
+                item[choice] += 1
+            if choice != "help" and data_.get("because"):
+                item["_because"][str(data_["because"])] += 1
+        elif direction == "kept_later":
+            entry(row.get("who"))["kept_later"] += 1
+        elif direction == "proposed" and isinstance(data_.get("to"), str) and data_.get("to"):
+            entry(data_["to"])["proposed_to"] += 1
+    records = []
+    for item in table.values():
+        because = item.pop("_because")
+        item["help_rate"] = round(item["help"] / item["asked"], 4) if item["asked"] else float("nan")
+        item["because"] = because.most_common(1)[0][0] if because else ""
+        records.append(item)
+    columns = ["who", "asked", "help", "later", "decline", "help_rate", "because", "kept_later",
+               "proposed_to"]
+    return pd.DataFrame.from_records(records, columns=columns)
 
 
 def time_in_place(data: ResearchData, max_gap: Optional[float] = None) -> pd.DataFrame:
