@@ -12,7 +12,7 @@ goes through the life's research API (`contract.md`, section 3). The code is
 
 - **Your join token.** Nobody can join the world under your name but you. When the owner
   adds you (`python -m brain.research.participants add Anna --role researcher
-  --consent-version 1`), you are given a *join token*, a file
+  --consent-version 2`), you are given a *join token*, a file
   (`research/join/R01.token` on the Spark, owner-only). Keep your copy owner-only
   (`chmod 600`) and give it to the visit client with `--join-token-file`. Without it, the
   world refuses to let anyone in under a registered researcher's name, and refuses you

@@ -47,7 +47,15 @@ class Entity:
 
 
 class EntityStore:
-    """Identities, each backed by several exemplar embeddings."""
+    """Identities, each backed by several exemplar embeddings.
+
+    The bank holds ``capacity`` identities at most, and its memory is taken as they come:
+    ``FIRST`` rows, doubled when a new identity needs the next (a bank made whole was
+    4,096 x 16 x ``dim`` floats, 33.5 MB, in every session and fork however few it knew).
+    """
+
+    #: Identities held before the first new one that needs more (then doubled each time).
+    FIRST = 64
 
     def __init__(
         self,
@@ -65,9 +73,22 @@ class EntityStore:
         self.threshold = threshold
         self.device = torch.device(device)
 
-        self.bank = torch.zeros(capacity, exemplars, dim, device=self.device)
-        self.filled = torch.zeros(capacity, dtype=torch.long, device=self.device)
+        rows = min(capacity, self.FIRST)
+        self.bank = torch.zeros(rows, exemplars, dim, device=self.device)
+        self.filled = torch.zeros(rows, dtype=torch.long, device=self.device)
         self.entities: List[Entity] = []
+
+    def reserve(self, rows: int) -> None:
+        """Hold at least ``rows`` identities (at most ``capacity``), doubling."""
+        rows = min(int(rows), self.capacity)
+        held = int(self.bank.shape[0])
+        if rows <= held:
+            return
+        size = min(self.capacity, max(rows, 2 * held))
+        bank = torch.zeros(size, self.exemplars, self.dim, dtype=self.bank.dtype, device=self.bank.device)
+        filled = torch.zeros(size, dtype=self.filled.dtype, device=self.filled.device)
+        bank[:held], filled[:held] = self.bank, self.filled
+        self.bank, self.filled = bank, filled
 
     def __len__(self) -> int:
         return len(self.entities)
@@ -127,6 +148,7 @@ class EntityStore:
             identifier=len(self.entities), encounters=1, first_seen=now, last_seen=now,
             contexts=[context] if context else [],
         )
+        self.reserve(len(self.entities) + 1)
         self.entities.append(fresh)
         self._add_exemplar(fresh.identifier, embedding)
         return fresh, score, True
@@ -217,6 +239,7 @@ class EntityStore:
             payload["threshold"], device=device,
         )
         bank = payload["bank"]
+        store.reserve(bank.shape[0])
         store.bank[: bank.shape[0]] = bank.to(store.device)
         store.filled[: bank.shape[0]] = payload["filled"].to(store.device)
         store.entities = [Entity(**record) for record in payload["entities"]]

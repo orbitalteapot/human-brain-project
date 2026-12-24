@@ -13,3 +13,9 @@ HBP=/home/owner/human-brain-project
 # decision, docs/research/governance.md). Restarted if it stops, as the life is.
 @reboot      cd $HBP && sleep 120 && nohup .venv/bin/python -m brain.research.page --root research --port 8090 --allow-identified >> checkpoints/research-page.log 2>&1 &
 */10 * * * * cd $HBP && pgrep -f brain.research.page >/dev/null || (nohup .venv/bin/python -m brain.research.page --root research --port 8090 --allow-identified >> checkpoints/research-page.log 2>&1 &)
+# The record's daily anchor on another machine (here a folder mounted from it; or --ssh USER@HOST)
+# and, each Sunday, the whole walk of its chain through every anchor (brain/research/anchor.py,
+# brain/research/verified.py: the daily one confirms closed days by their digest). Uncomment
+# with your own place for the anchors:
+# 10 6 * * *  cd $HBP && .venv/bin/python -m brain.research.anchor push --root research --to /mnt/anchors >> checkpoints/anchor.log 2>&1
+# 20 7 * * 0  cd $HBP && nice -n 19 ionice -c 3 .venv/bin/python -m brain.research.anchor check --full --root research --to /mnt/anchors >> checkpoints/anchor.log 2>&1

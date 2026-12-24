@@ -37,7 +37,8 @@ the life's folders yourself (they are its own), so give its files by absolute pa
 | always | the research page, port 8090 | `hbp-research-page.service` |
 | 01:00-05:00 | its night, inside the life (diary, relive, consolidate, practice, connect, tune, improve) | (`hbp-life`) |
 | 05:30 | the daily battery on a fork of the newest checkpoint, on the CPU | `hbp-battery.timer` |
-| 06:10 (up to 10 min later) | the daily anchor: the record's newest hash to another machine | `hbp-anchor.timer` |
+| 06:10 (up to 10 min later) | the daily anchor: the record's newest hash and its verified prefix's to another machine, after a routine check of the chain | `hbp-anchor.timer` |
+| Sunday 07:20 (up to 10 min later) | the record's whole walk: every row, through every anchor | `hbp-verify.timer` |
 
 On the world PC: `hbp-world.service` (user unit) and the person-runner (`python -m
 world.people_host`, started by hand, [setup.md](setup.md) step 3). On the GPU PC:
@@ -138,7 +139,7 @@ sudo du -sh /srv/hbp/research $L/checkpoints $L/experiments $L/workspace $L/corp
 | What | Grows by |
 |---|---|
 | the record (`/srv/hbp/research/days`) | 0.43-0.58 GB a day at one state sample a second ([research/capture.md](research/capture.md), "Cost"): about 160-210 GB a year. Never delete or compress day files: the chain is read from `.jsonl` |
-| the checkpoints | rewritten each night (the brain with its optimizer state, about 40 GB for `spark-donor`), plus its logs and memory |
+| the checkpoints | rewritten each night (the brain with its optimizer state, about 40 GB for `spark-donor`), plus its logs and memory. Nothing it remembers is rewritten whole: the logs beside the checkpoint hold a day each, their earlier days kept in `<checkpoint>.logs/`; its conversation is appended to `memory/episodes/transcripts/`; its decisions to `<checkpoint>.mind.decisions.log` (the newest 20,000) |
 | battery experiments (`$L/experiments/battery-*`) | records only; the last 7 are kept |
 | research forks (`$L/experiments/<id>`) | the record of each run; a fork's copy of the life (the weights without optimizer state, its memory) only while it runs, or for a kept fork (`--keep`: the newest two), section 7 |
 
@@ -155,7 +156,11 @@ It says which anchors hold and, if one does not, between which rows history chan
 where the two logs disagree.
 
 **The whole chain.** `.venv/bin/python -m brain.research --root /srv/hbp/research verify`
-(it reads the whole record; it takes a while on a long life).
+checks it the routine way: closed days the anchored verified prefix vouches for by their
+digest, the rest row by row (minutes, even on a long life). `verify --full` reads every
+row (hours on a long life); `hbp-verify.timer` does that each Sunday through the other
+machine's anchors, and `system_check` says when it last did (`docs/research/capture.md`,
+"Checking the chain").
 
 **The welfare rules against the week.** `... welfare --root /srv/hbp/research replay`
 says what the rules would have raised. Use it before you change a threshold (section 5).
@@ -348,7 +353,7 @@ text and what they agreed may be recorded.
 
 ```bash
 sudo -u hbp-record /srv/hbp/code/.venv/bin/python -m brain.research.participants --root /srv/hbp/research \
-    add Anna --role researcher --consent-version 1 --date 2027-01-05 --recorded words,voice,face,movement
+    add Anna --role researcher --consent-version 2 --date 2027-01-05 --recorded words,voice,face,movement
 ```
 
 - The name is the name they will visit under (`--name` in the visit client). It is
@@ -468,7 +473,9 @@ What forgetting removes and what it cannot reach is in
        --root /srv/hbp/research --key /srv/hbp/record/.ssh/hbp-anchor --ssh hbp-anchor@<anchor machine>
    ```
 
-   Forgetting keeps every hash, so every anchor still holds. Then write the visitors file
+   Forgetting keeps every hash, so every anchor still holds. The closed days it rewrote are
+   walked row by row (the writer gave them new entries in the verified prefix and said so in
+   a `record.verified` row) until the next anchor vouches for them. Then write the visitors file
    again, which no longer lists them (it is the record account's to write: the withdrawal
    says so if it could not), copy it to the world PC and start the household's runner there:
 
@@ -516,6 +523,19 @@ they read and sign the consent text again, and you register them as anyone new
 (`participants add NAME --role researcher --consent-version N`). They get a new pseudonym
 and a new join token; the old pseudonym stays with what was forgotten and is never given
 back. Copy the visitors file to the world PC again.
+
+### When the consent text changes
+
+When `docs/research/consent.md` gets a new version (version 2, December 2026, says that a
+salted digest of a withdrawn person's name is kept), everyone who agreed to an older one
+reads it and agrees again before their next session; until then a session that names them
+is refused, saying why, and `participants list` marks their consent `(old)`. Record it, as
+the record's account, keeping their pseudonym and token:
+
+```bash
+sudo -u hbp-record /srv/hbp/code/.venv/bin/python -m brain.research.participants --root /srv/hbp/research \
+    consent R01 --consent-version 2
+```
 
 A withdrawal made before names were kept this way left no digest: their name would be
 taken for a stranger's. Add it, as the record's account, and copy the visitors file:

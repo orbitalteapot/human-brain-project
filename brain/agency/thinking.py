@@ -290,6 +290,10 @@ def record(mind, thought: Thought) -> None:
     kept = mind.__dict__.setdefault("thoughts", [])
     kept.append(thought)
     del kept[:-MAX_THOUGHTS]
+    queue = getattr(mind, "_unwritten_row", None)
+    if callable(queue):                 # the Mind's own queue: bounded, flushed when full
+        queue("thoughts", thought.row())
+        return
     unwritten = getattr(mind, "_unwritten", None)
     if isinstance(unwritten, dict):
         rows = unwritten.setdefault("thoughts", [])

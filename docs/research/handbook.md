@@ -3,7 +3,7 @@
 This handbook is for a researcher who visits the entity and analyses what happened. It
 goes task by task, from consent to the study report, with the exact commands. The
 detail behind each step is in the part it links to ([README.md](README.md) lists them
-all). Written on 24 December 2026, for consent text version 1.
+all). Written on 24 December 2026, for consent text version 2.
 
 **Names used here.** `spark` is the DGX Spark, where the entity's brain lives and the
 record is kept. `worldpc` is the PC that serves the house. Put the real addresses of your
@@ -48,8 +48,12 @@ night" or "open too long" (section 5).
 
 The owner does this with you once, before your first visit.
 
-1. **Read the consent text**, [consent.md](consent.md) (version 1). Tick what may be
-   recorded about you: words, voice, face, movement. Sign the last page.
+1. **Read the consent text**, [consent.md](consent.md) (version 2). Tick what may be
+   recorded about you: words, voice, face, movement. Sign the last page. When the text
+   changes, you read it and agree again before your next session: until the owner records
+   that, a session that names you is refused, saying so (version 2 added that a salted
+   fingerprint of a withdrawn person's name is kept; if you agreed to version 1, read it
+   again).
 2. **The owner registers you** on the Spark. You get a pseudonym (`R01`, `R02`, ... for
    researchers; `G01`, ... for guests) that is never given to anyone else. The name you
    are registered under is the name you visit under, so choose it now. The owner's steps
@@ -175,7 +179,8 @@ watching."). Two things guard against that:
   Below 0.5 the line is *unsure*: your talk log says
   `(voice, confidence 0.42: unsure)`, the session report says `speech 0.42, unsure`, and
   the entity hears the line marked unclear and a little quieter. It still hears it: an
-  unsure line is never dropped once the host passed it.
+  unsure line is never dropped once the host passed it. If it answers, it answers
+  "(unclear) your words", so it may ask you again; and an unsure line never names it.
 
 The confidence says how sure the recogniser was, not that the words are right. A sure
 line can still be a mishearing, and an unsure one can be exactly what you said. When it
@@ -456,7 +461,7 @@ With an account in `hbp-research` (or by the owner), the same from the command l
 
 ```bash
 cd /srv/hbp/code && . .venv/bin/activate
-python -m brain.research --root /srv/hbp/research verify          # walk the chain
+python -m brain.research --root /srv/hbp/research verify          # check the chain (--full: every row)
 python -m brain.research --root /srv/hbp/research head            # seq and hash, to note as an anchor
 python -m brain.research --root /srv/hbp/research sessions
 python -m brain.research.report s-20270105-140200-a1b2 --root /srv/hbp/research --out session.html
@@ -572,6 +577,7 @@ notes that carry their name or pseudonym (consent.md, "What being forgotten cann
 | You see | It means | Do |
 |---|---|---|
 | `refused` when you join the house | wrong or missing join token, or a name other than the one it was issued for | check `--name` and `--join-token-file`; ask the owner for a new token |
+| `... consented to version 1 of the consent text; it is now version 2` | the consent text changed since you agreed | read the new text and agree again; the owner records it (`participants consent`), same pseudonym |
 | `... withdrew from the research and was forgotten` | the name is one of someone who withdrew (a join or a session) | they take part again only by consenting again; the owner registers them anew |
 | `HTTP 401, the token was refused` | wrong research token | copy `research.token` again |
 | 403 | not on the home network, a name the page does not accept, a participant who withdrew, or one of the household and a registered person under one name | use the Spark's address or short name; name the participants as the registry has them |

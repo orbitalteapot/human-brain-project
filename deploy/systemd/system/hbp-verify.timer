@@ -1,0 +1,10 @@
+[Unit]
+Description=Human Brain Project: the research record's whole walk, each Sunday at 07:20
+
+[Timer]
+OnCalendar=Sun *-*-* 07:20:00
+RandomizedDelaySec=10min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

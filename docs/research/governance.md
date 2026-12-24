@@ -11,7 +11,7 @@ Researchers visit the entity in its house and analyse the record afterwards
 | File | What it is |
 |---|---|
 | `brain/research/participants.py` | the registry `research/participants.json`, and the command line `python -m brain.research.participants add\|list\|show\|withdraw\|refuse` |
-| `docs/research/consent.md` | the consent text participants read (version 1) |
+| `docs/research/consent.md` | the consent text participants read (version 2) |
 | `brain/research/governance.py` | forgetting a person across every store, and checking it |
 | `brain/research/welfare.py` | the welfare rules, attached to the record as a listener; `python -m brain.research.welfare defaults\|alerts\|replay` |
 | `scripts/enrol_owner.py --role researcher` | a researcher's voice and look, enrolled into the people memory |
@@ -22,8 +22,8 @@ Researchers visit the entity in its house and analyse the record afterwards
 person, keyed by their name as the world knows them (a visitor's `--name`).
 
 ```
-python -m brain.research.participants add Anna --role researcher --consent-version 1
-python -m brain.research.participants add Teo-visitor --role guest --consent-version 1 --recorded words,movement
+python -m brain.research.participants add Anna --role researcher --consent-version 2
+python -m brain.research.participants add Teo-visitor --role guest --consent-version 2 --recorded words,movement
 python -m brain.research.participants add Mara --role household
 python -m brain.research.participants list
 python -m brain.research.participants show R01 --holdings   # what is kept about her, per store
@@ -42,7 +42,7 @@ python -m brain.research.participants show R01 --holdings   # what is kept about
   voice (signature and voice print) and by name from their first visit:
 
   ```
-  python -m brain.research.participants add Anna --role researcher --consent-version 1 \
+  python -m brain.research.participants add Anna --role researcher --consent-version 2 \
       -- --voice anna.wav --encode-on-coordinator
   ```
 
@@ -113,7 +113,18 @@ is not one.
   cannot reach.
 
 Its version is `CONSENT_VERSION` in `participants.py` (a test keeps the two in step). If the
-text changes, raise both, and new consents record the new version.
+text changes, raise both. New consents record the new version (`participants add` takes
+only the current one). A researcher or guest who agreed to an older version takes part
+again only once they have read the new one and agreed: until then a session that names
+them is refused, saying so, and `participants list` marks their consent `(old)`. The owner
+records it, keeping their entry and pseudonym, with
+
+```bash
+python -m brain.research.participants consent R01 --consent-version 2   # --recorded as before
+```
+
+The consent before is kept in their entry's `consent_history`. Version 2 (December 2026)
+added that a salted digest of a withdrawn person's name is kept (decision 10, below).
 
 The owner has decided two of the three blanks: data is kept **for the life of the
 project** (withdrawal possible at any time), and **researchers follow the household's
@@ -151,7 +162,7 @@ the writer's socket and on the life pass's standard input.
 | 1. Plan | the writer (`hbp-record`) | Finds them in the registry and gathers their words from the record. From now until step 4 ends, it **refuses any new row that names them**, whoever sends it. |
 | 2. Gather | the life pass (`hbp-life`) | Adds every alias the people memory has for them, and their words from the life's stores. The writer then gathers the record's words again for the new names. |
 | 3. **The life pass** | `hbp-life`, through `sudo -u hbp-life` | The life's own stores and its forks (the table below, all but the record and the registry). Then their checks and a scan of their bytes. It never touches the record's folder. |
-| 4. **The record pass** | inside the writer process, under the record's lock | Rows, redacted copies, session files, world snapshots (`replay.py`, when present), the forks' records it keeps (`research/experiments/<id>/`), other files in `research/`. Then the `forget` row, carrying the life pass's counts, and only then the registry and their join token. Then the chain, the redactions and a scan of `research/`. |
+| 4. **The record pass** | inside the writer process, under the record's lock | Rows, redacted copies, session files, world snapshots (`replay.py`, when present), the forks' records it keeps (`research/experiments/<id>/`), other files in `research/`. Each closed day it rewrites is walked again and gets a new entry in the verified prefix, said in a `record.verified` row. Then the `forget` row, carrying the life pass's counts, and only then the registry and their join token. Then the chain, the redactions and a scan of `research/`. |
 
 The writer's `forget` operation (`brain/research/recorder.py`) is the owner's alone: the
 writer reads the caller's account from the socket (`SO_PEERCRED`) and refuses the life's.
@@ -268,7 +279,7 @@ not where someone else said the same thing.
 | Moment vectors (`memory/episodes`) | The hippocampal summaries of every changed row are zeroed and unlinked. |
 | **The people memory** (`memory/people`) | Their record (name, aliases, facts, relationships), every view of their voice, look and face, their voice prints with the thresholds kept for them, and their token (`PeopleMemory.forget`). Other people's facts and relationships that name them are redacted. Ids are never reused. |
 | The diary (`<checkpoint>.diary.jsonl`, `.md`) | Entries redacted, and the readable diary rewritten. |
-| The Mind's transcripts (`*.state`) | Their turns removed, and their name and words taken out of the rest. |
+| The Mind's transcripts (`*.state`, their turns in `memory/episodes/transcripts/`) | Their turns removed, and their name and words taken out of the rest. |
 | Episodic stores (`*.episodes`) | Every episode that names or quotes them is removed: text, vector and visual signature. |
 | Entity store (`*.entities`) | The entity named for them: name, contexts and every stored face view. |
 | Their bond (`memory/people/bonds.json`, `brain/selfhood/bonds.py`) | How warm it felt toward them and how far it trusted them: all of it removed. |
@@ -281,7 +292,8 @@ not where someone else said the same thing.
 
 **Then it checks**:
 
-- the chain verifies;
+- the chain verifies (the routine check: the closed days it rewrote are walked row by row,
+  the others confirmed by their digest; `capture.md`, "Checking the chain");
 - every redacted copy matches its `forget` row;
 - the lifelog's word index has no entry for their name or id;
 - neither a word search nor a meaning search for their sentences finds them;
@@ -512,9 +524,9 @@ These changes are additive and reported:
    protocol run with neither `--fork` nor `--live` runs on a fork.
 8. **Stopping the household's runner before a withdrawal**, so their memories are not
    written back. The household pass on the world PC refuses while it runs (above).
-10. **Open: whether the consent text says that a digest of a withdrawn person's name is
-    kept.** Since `docs/soak.md` J, withdrawing keeps a salted digest of their name
-    ("Someone who withdrew", above), so they are not taken in again as a stranger.
-    `consent.md` version 1 says their name is removed. Saying it there changes the text,
-    so its version is raised with `CONSENT_VERSION` (above, "Consent"). The owner
-    decides.
+10. **The consent text says that a salted digest of a withdrawn person's name is kept**
+    (decided). Since `docs/soak.md` J, withdrawing keeps one ("Someone who withdrew",
+    above), so they are not taken in again as a stranger. `consent.md` version 1 said
+    their name is removed; the owner chose to say so in the text, which is now version 2
+    (`CONSENT_VERSION`), and to ask everyone who agreed to version 1 to read it and agree
+    again before their next session (above, "Consent").

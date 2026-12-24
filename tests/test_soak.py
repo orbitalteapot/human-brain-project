@@ -8,7 +8,13 @@
   (forks: the battery, protocols, studies) kept, one more each time;
 * (``BRAIN_SLOW_TESTS=1``) one simulated day of the soak with everything on: infancy, the
   battery, the anchor, a research session through the API, a protocol on a fork, a
-  withdrawal (stop, forget, restart), the night with self-change through the gate.
+  withdrawal (stop, forget, restart), the night with self-change through the gate;
+* what a life adds to all its life stays on disk, not in memory (finding B): its
+  decisions, its replies, the index of its moment vectors; its transcript is appended at
+  a save, not rewritten; the logs beside its checkpoint are kept a day a file;
+* the episodic and entity stores take memory as they fill, not when they are made (F);
+* turns in the world train the policy as turns on the page do, but not while a research
+  session asks not to be learned from (I).
 """
 
 from __future__ import annotations
@@ -285,3 +291,322 @@ def test_a_fork_lets_go_of_its_films_and_of_the_welfare_global(tmp_path):
     assert not films, "a film is still open"
     decoders = {t for t in threading.enumerate() if t.name.startswith("av:")}
     assert not decoders - decoders_before
+
+
+# ------------------------------------------------------------------ F: stores that grow as they fill
+def test_an_episodic_store_takes_memory_as_it_fills_with_the_same_ring():
+    """A store made whole was 5.4 GB on the Spark's preset before a moment was in it, and a
+    night held four (finding F). It grows by doubling now; what it holds, finds and
+    overwrites once full is the ring's as before."""
+    from brain.memory.episodic import EpisodicStore
+
+    store = EpisodicStore(64, capacity=250_000, identity_dim=128)
+    assert store.vectors.shape[0] <= 1024 and store.visual.shape[0] <= 1024
+    assert len(store.episodes) <= 1024
+
+    class Small(EpisodicStore):
+        FIRST = 2
+
+    torch.manual_seed(0)
+    ring, written = Small(4, capacity=7, identity_dim=3), []
+    for i in range(18):
+        vector = torch.randn(4)
+        ring.write(vector, text=f"moment {i}", timestamp=float(i), visual=torch.randn(3) if i % 2 else None)
+        written.append(vector.half())
+        assert ring.allocated == min(7, max(2, 1 << (min(i + 1, 7) - 1).bit_length()))
+    assert len(ring) == 7 and ring.pointer == 18 % 7
+    for slot in range(7):                      # the oldest overwritten, slot by slot
+        newest = max(i for i in range(18) if i % 7 == slot)
+        assert torch.equal(ring.vectors[slot], written[newest]) and ring.episodes[slot].text == f"moment {newest}"
+    assert ring.search(written[17].float(), top_k=1)[0].text == "moment 17"
+    assert [e.text for e in ring.recent(3)] == ["moment 15", "moment 16", "moment 17"]
+
+
+def test_an_old_episodic_file_loads_into_a_store_that_grows(tmp_path):
+    """A file saved by a ring made whole (its rows the ring's, or the count it held) loads,
+    and the store goes on as the ring would have."""
+    from dataclasses import asdict
+
+    from brain.memory.episodic import Episode, EpisodicStore
+
+    rows = 5
+    payload = {"dim": 4, "identity_dim": 3, "capacity": 5, "pointer": 2, "count": rows,
+               "vectors": torch.arange(20, dtype=torch.float16).reshape(5, 4),
+               "visual": torch.ones(5, 3, dtype=torch.float16), "has_visual": torch.ones(5, dtype=torch.bool),
+               "episodes": [asdict(Episode(index=i, timestamp=float(i), age_years=0.0, salience=0.0,
+                                           text=f"e{i}")) for i in range(rows)]}
+    torch.save(payload, tmp_path / "world.episodes")
+    store = EpisodicStore.load(tmp_path / "world.episodes")
+    assert len(store) == 5 and store.allocated == 5 and torch.equal(store.active(), payload["vectors"])
+    store.write(torch.full((4,), 9.0), text="new")             # overwrites slot 2, the oldest
+    assert store.episodes[2].text == "new" and store.pointer == 3
+
+
+def test_an_entity_store_takes_memory_as_it_meets_them():
+    from brain.memory import EntityStore
+
+    torch.manual_seed(0)
+    store = EntityStore(dim=128)                    # was 4096 x 16 x 128 floats from the start
+    assert store.bank.shape[0] <= 64
+    for _ in range(100):
+        store.observe(torch.nn.functional.normalize(torch.randn(128), dim=-1))
+    assert len(store) == 100 and 100 <= store.bank.shape[0] <= 200
+    assert store.match(store.bank[42, 0])[0].identifier == 42
+
+
+# ------------------------------------------------------------------ B: what a life adds to
+def test_the_moment_index_is_read_from_its_file_not_kept_in_memory(tmp_path):
+    """``EpisodeVectors.slot`` was a dict entry per moment of the whole life (~100 B each,
+    for as long as the process lived). Rows are appended in order, so a row is found by
+    bisection over ``rows.i64``, stepping over forgotten ones."""
+    import tracemalloc
+
+    import numpy as np
+
+    from brain.memory.recollection import EpisodeVectors
+
+    vectors = EpisodeVectors(tmp_path, 4)
+    vectors.CACHE, vectors.CHUNK = 8, 16
+    tracemalloc.start()
+    before = tracemalloc.take_snapshot()
+    for row in range(0, 60_000, 3):
+        vectors.add(row, np.full(4, row % 1000, np.float32))
+    grown = sum(s.size_diff for s in tracemalloc.take_snapshot().compare_to(before, "filename"))
+    tracemalloc.stop()
+    assert grown < 300_000, grown                    # a dict of 20,000 moments is ~2 MB
+    assert vectors.forget(list(range(300, 3000, 3)) + [1, 2]) == 900
+    again = EpisodeVectors(tmp_path, 4)
+    again.CHUNK = 16
+    for row in (0, 297, 300, 2997, 3000, 59_997):
+        found = again.get(row)
+        assert (found is None) == (300 <= row < 3000), row
+        if found is not None:
+            assert found[0] == row % 1000
+    assert again.get(1) is None and again.get(60_000) is None
+    assert len(again.slot) == 20_000 - 900 and 3000 in again.slot and 300 not in again.slot
+
+
+def _decision(i):
+    from brain.agency.mind import Decision
+
+    return Decision(action=("attend", "consult", "use_tool")[i % 3], probability=0.5,
+                    confidence_before=0.1, confidence_after=0.2, reward=0.01 * i, heard=f"line {i}",
+                    self_state={"arousal": i / 100}, probabilities={"attend": 0.5})
+
+
+def test_a_mind_keeps_its_newest_decisions_in_memory_and_the_rest_beside_mind_pt(tmp_path):
+    """``Mind.decisions`` was a list of every choice since the process started, ~2.4 KB
+    each (6-110 MB a day on the Spark). It keeps the newest ``hot`` in memory now; the
+    rest of the ``MAX_DECISIONS`` the measures read are appended to a file beside
+    ``mind.pt``, and read back with the same results as the list."""
+    from dataclasses import asdict
+
+    from brain import Brain
+    from brain.agency.mind import Mind, decisions_path
+    from brain.eval.awareness import privileged_self_knowledge
+    from brain.interface import InteractionSession
+
+    cfg = tiny("text")
+    torch.manual_seed(0)
+    session = InteractionSession(Brain(cfg).eval(), cfg, torch.device("cpu"), ear_backend="learned")
+    mind = Mind(session)
+    home = tmp_path / "life.pt.mind.pt"
+    mind.load(home)                                            # no mind.pt yet: its home
+    mind.decisions.keep, mind.decisions.hot = 300, 16
+    made = [_decision(i) for i in range(1000)]
+    for decision in made:
+        mind.decisions.append(decision)
+    assert len(mind.decisions) == 1000 and mind.decisions.in_memory <= 16 + 64
+    kept = made[-300:]
+    assert [d.heard for d in mind.decisions] == [d.heard for d in kept]
+    assert [d.heard for d in mind.decisions[-12:]] == [d.heard for d in made[-12:]]
+    assert [d.heard for d in mind.decisions[990:]] == [d.heard for d in made[990:]]
+    assert mind.decisions[800].heard == "line 800"
+    rows = [asdict(d) for d in mind.decisions]
+    assert privileged_self_knowledge(rows, shuffles=2) == privileged_self_knowledge(
+        [asdict(d) for d in kept], shuffles=2)
+    table = {}
+    for d in kept:
+        table.setdefault(d.action, []).append(d.reward)
+    assert mind.instrument_value() == {a: {"times": len(r), "mean_reward": sum(r) / len(r)}
+                                       for a, r in table.items()}
+    assert len(decisions_path(home).read_text().splitlines()) <= 2 * 300
+    mind.save(home)
+    import brain.agency.mind as M
+
+    later = Mind(InteractionSession(Brain(cfg).eval(), cfg, torch.device("cpu"), ear_backend="learned"))
+    later.decisions.keep = 300
+    later.load(home)
+    assert len(later.decisions) == 1000 and [d.heard for d in later.decisions] == [d.heard for d in kept]
+    # A mind.pt from before keeps its decisions in its list: they start the file.
+    payload = torch.load(home, weights_only=False)
+    payload.pop("decision_log"), payload.pop("decision_count")
+    payload["decisions"] = [asdict(d) for d in made[:40]]
+    torch.save(payload, tmp_path / "old.pt.mind.pt")
+    older = Mind(InteractionSession(Brain(cfg).eval(), cfg, torch.device("cpu"), ear_backend="learned"))
+    older.load(tmp_path / "old.pt.mind.pt")
+    assert len(older.decisions) == 40 and older.decisions[-1].heard == "line 39"
+    assert M.MAX_DECISIONS == 20_000
+
+
+def test_the_logs_beside_the_checkpoint_are_kept_a_day_a_file(tmp_path):
+    """``<checkpoint>.decisions.jsonl`` and the rest were one file each for the whole life,
+    copied into every fork. A row appended on a later day moves the file aside whole, to
+    ``<checkpoint>.logs/<kind>/<day>.jsonl``; ``load_records`` reads the days back in
+    order. A fork leaves the logs and their days out, but copies the Mind's decisions,
+    which its battery reads."""
+    import time as clock
+
+    from brain.agency import logs
+    from brain.eval.selfhood import load_records
+    from brain.research.fork import Source
+
+    checkpoint = tmp_path / "life.pt"
+    checkpoint.write_bytes(b"weights")
+    path = tmp_path / "life.pt.decisions.jsonl"
+    logs.append(path, [{"n": 0}, {"n": 1}])
+    yesterday = clock.time() - 86_400
+    os.utime(path, (yesterday, yesterday))
+    logs.append(path, [{"n": 2}])                             # today: yesterday's file moves aside
+    kept = tmp_path / "life.pt.logs" / "decisions" / f"{clock.strftime('%Y-%m-%d', clock.localtime(yesterday))}.jsonl"
+    assert kept.read_text().count("\n") == 2 and path.read_text().count("\n") == 1
+    logs.append(path, [{"n": 3}], limit=1)                     # past the size: a second file today
+    assert [row["n"] for row in load_records(path)] == [0, 1, 2, 3]
+    assert logs.rotate(path, now=clock.time() + 86_400) is not None    # tomorrow, nothing written yet
+    assert not path.exists()
+    assert [row["n"] for row in load_records(path)] == [0, 1, 2, 3]
+    logs.append(path, [{"n": 4}])
+    from brain.agency.mind import decisions_path
+
+    (tmp_path / "life.pt.mind.pt").write_bytes(b"policy")
+    decisions_path(tmp_path / "life.pt.mind.pt").write_text('{"n": 0}\n')
+    copied = {to for _, to in Source.of(checkpoint, state=tmp_path / "world.state").files()}
+    assert not [to for to in copied if ".logs" in to or to.endswith(".jsonl")]   # logs: a fork's nights only
+    assert f"checkpoints/{decisions_path(checkpoint.name + '.mind.pt').name}" in copied   # its battery reads them
+
+
+def test_log_rows_waiting_for_a_save_are_written_not_dropped(tmp_path, monkeypatch):
+    """At most ``MAX_LOG`` rows of each kind wait in memory for ``write_logs``; the oldest
+    used to give way, which a talkative day on the Spark passes before its night's save."""
+    import brain.agency.mind as M
+    from brain import Brain
+    from brain.eval.selfhood import load_records
+    from brain.interface import InteractionSession
+
+    monkeypatch.setattr(M, "MAX_LOG", 10)
+    cfg = tiny("text")
+    mind = M.Mind(InteractionSession(Brain(cfg).eval(), cfg, torch.device("cpu"), ear_backend="learned"))
+    mind.load(tmp_path / "life.pt.mind.pt", checkpoint=tmp_path / "life.pt")
+    for i in range(35):
+        mind._unwritten_row("competence", {"i": i})
+    assert len(mind._unwritten["competence"]) < 10
+    mind.write_logs(tmp_path / "life.pt")
+    assert [row["i"] for row in load_records(tmp_path / "life.pt.competence.jsonl")] == list(range(35))
+
+
+def test_a_save_appends_the_turns_said_since_the_last_one(tmp_path):
+    """The transcript was pickled whole into the state file at every save (and filtered
+    whole at every night). Its turns are appended to a file of their own now; the state
+    file stays small and says how much of it is its own, so a crash between the two
+    leaves the turns the previous state file counts."""
+    from brain.memory.state import MindState, transcripts_folder
+
+    path = tmp_path / "world.state"
+    state = MindState()
+    for i in range(2000):
+        state.remember_turn("Ada" if i % 2 else "being", f"line {i} of a long conversation", float(i))
+    state.save(path)
+    small = path.stat().st_size
+    (turns,) = transcripts_folder(path).iterdir()
+    before = turns.stat().st_size
+    state.remember_turn("Ada", "one more", 2001.0)
+    state.save(path)
+    assert path.stat().st_size < small + 64 and small < 20_000         # not the conversation
+    assert list(transcripts_folder(path).iterdir()) == [turns]
+    assert turns.stat().st_size - before == len(b'{"speaker": "Ada", "text": "one more", "timestamp": 2001.0, '
+                                                b'"age_years": 0.0}\n')
+    with open(turns, "ab") as handle:                     # a save that crashed half-way
+        handle.write(b'{"speaker": "Ada", "text": "never saved", "timestamp": 1.0}\n{"spe')
+    again = MindState.load(path)
+    assert [t.text for t in again.transcript] == [t.text for t in state.transcript]
+    again.transcript = [t for t in again.transcript if t.speaker != "Ada"]   # forgetting her
+    again.save(path)
+    assert not any(b"Ada" in f.read_bytes() for f in transcripts_folder(path).iterdir())
+    assert len(MindState.load(path).transcript) == 1000
+
+
+def test_an_old_state_file_with_its_turns_inside_still_loads(tmp_path):
+    from dataclasses import asdict
+
+    from brain.memory.state import MindState, Turn, transcripts_folder
+
+    turns = [Turn("Ada", f"line {i}", float(i)) for i in range(5)]
+    torch.save({"memory": None, "narrative": None, "drives": None, "experience_seconds": 7.0,
+                "steps": 3, "sleep_cycles": 1, "transcript": [asdict(t) for t in turns],
+                "segmenter": {}, "curiosity": {}}, tmp_path / "world.state")
+    state = MindState.load(tmp_path / "world.state")
+    assert [t.text for t in state.transcript] == [t.text for t in turns] and state.steps == 3
+    state.remember_turn("being", "hello", 6.0)
+    state.save(tmp_path / "world.state")
+    assert [t.text for t in MindState.load(tmp_path / "world.state").transcript][-2:] == ["line 4", "hello"]
+    assert len(list(transcripts_folder(tmp_path / "world.state").iterdir())) == 1
+
+
+def test_the_replies_kept_in_memory_are_the_newest_counted_from_the_first(tmp_path, monkeypatch):
+    """``Living.replies`` kept every answer for as long as the process lived; each is in the
+    transcript, the lifelog and the record too. It keeps the newest now, and ``len`` still
+    counts them all, so ``replies[seen:]`` (``ForkLife``, the tests) is what came since."""
+    import live_in_world
+
+    monkeypatch.setattr(live_in_world, "world_factory",
+                        lambda spec, cfg, seed=0, realtime=False, **_: (lambda i: FakeWorld(seed=4, chatter=0.9)))
+    args = SimpleNamespace(
+        world="fake", checkpoint=tmp_path / "brain.pt", state=tmp_path / "world.state", name="Kit",
+        kind="being", window="01:00-05:00", corpora=tmp_path / "corpora", journal=tmp_path / "journal.txt",
+        workspace=tmp_path / "workspace", voice="", consult=[], no_mind=False, fast=True, total_steps=100,
+        seed=0, owner="Owner")
+    torch.manual_seed(0)
+    living = live_in_world.Living(args, tiny("text,scene"), torch.device("cpu"))
+    living.replies.keep = 8
+    seen, answered = 0, []
+    for _ in range(30):
+        living.run(ticks=3)                       # fewer than 8 come between two reads
+        answered += living.replies[seen:]
+        seen = len(living.replies)
+    assert len(answered) == len(living.replies) >= 30                # none missed, none twice
+    assert len(living.replies._items) <= 8 + 64 and list(living.replies) == answered[-8:]
+    assert living.replies[-1] == answered[-1]
+    living.close()
+
+
+# ------------------------------------------------------------------ I: turns in the world train the policy
+def test_turns_in_the_world_train_the_policy_unless_a_session_asks_not_to(tmp_path, monkeypatch):
+    """Only a turn on the page (and ``talk.py``'s) called ``Mind.improve``; turns in the world
+    only queued their inputs, so what it learned about when to think, ask or consult came
+    from the page alone. They train it every ``learn_every`` turns now, with the same
+    minimum batch, and not while a research session that asked not to be learned from is
+    open."""
+    from test_research_capture import _living
+
+    living = _living(tmp_path, monkeypatch, world=lambda: FakeWorld(seed=4, chatter=0.9))
+    mind = living.mind
+    ganglia = mind.brain.basal_ganglia
+    weights = {k: v.detach().clone() for k, v in ganglia.state_dict().items()}
+    living.run(ticks=60)
+    assert living.policy_updates > 0, "its turns in the world trained it"
+    assert any(not torch.equal(weights[k], v) for k, v in ganglia.state_dict().items())
+    assert len(mind._pending_states) < 8
+    seen = len(living.replies)
+    quiet = living.research.begin("a quiet visit", learn=False)
+    updates = living.policy_updates
+    steps = int(mind.optimizer.state[next(iter(ganglia.parameters()))]["step"])
+    living.run(ticks=60)
+    assert len(living.replies) > seen, "it was spoken to in the quiet session"
+    assert living.policy_updates == updates, "nothing trained it in the quiet session"
+    assert int(mind.optimizer.state[next(iter(ganglia.parameters()))]["step"]) == steps
+    living.research.end(quiet)
+    living.run(ticks=2)
+    assert len(mind._pending_states) <= 2                       # the quiet turns were dropped
+    living.run(ticks=60)
+    assert living.policy_updates > updates
+    living.close()

@@ -38,7 +38,19 @@ class Episode:
 
 
 class EpisodicStore:
-    """Fixed-capacity ring of episode vectors, persisted alongside their text."""
+    """A ring of up to ``capacity`` episode vectors, persisted alongside their text.
+
+    The ring's memory is taken as it fills, not when it is made: it starts at ``FIRST``
+    rows and doubles (up to ``capacity``) when a write needs the next row. Until it is
+    full the ring is a prefix of rows ``[0, count)`` either way, and once it is full the
+    whole capacity is held and the oldest row is overwritten, as before; so what is
+    written, searched, recognised and saved is the same. A store made whole up front was
+    5.4 GB on the Spark's preset (1,000,000 x (2,560 + 128) halves) before a moment was in
+    it, and a night held four: the live session's, the night trainer's, and the throwaway
+    sessions of practice and improve (``docs/soak.md``, finding F)."""
+
+    #: Rows held before the first write that needs more (then doubled each time).
+    FIRST = 1024
 
     def __init__(
         self,
@@ -53,17 +65,38 @@ class EpisodicStore:
         self.identity_dim = identity_dim or dim
         self.capacity = capacity
         self.device = torch.device(device)
-        self.vectors = torch.zeros(capacity, dim, dtype=torch.float16, device=self.device)
+        rows = min(capacity, self.FIRST)
+        self.vectors = torch.zeros(rows, dim, dtype=torch.float16, device=self.device)
         # A separate visual signature per episode. The main vector mixes every modality,
         # which is right for "what was happening" and wrong for "have I seen this face
         # before" — a familiar face in an unfamiliar room would not match on the mixture.
         self.visual = torch.zeros(
-            capacity, self.identity_dim, dtype=torch.float16, device=self.device
+            rows, self.identity_dim, dtype=torch.float16, device=self.device
         )
-        self.has_visual = torch.zeros(capacity, dtype=torch.bool, device=self.device)
-        self.episodes: List[Optional[Episode]] = [None] * capacity
+        self.has_visual = torch.zeros(rows, dtype=torch.bool, device=self.device)
+        self.episodes: List[Optional[Episode]] = [None] * rows
         self.pointer = 0
         self.count = 0
+
+    @property
+    def allocated(self) -> int:
+        """Rows held in memory now (at most ``capacity``)."""
+        return int(self.vectors.shape[0])
+
+    def reserve(self, rows: int) -> None:
+        """Hold at least ``rows`` rows (at most ``capacity``): doubled, the rows already
+        written copied across. Rows past ``count`` are zero, as in a ring made whole."""
+        rows = min(int(rows), self.capacity)
+        held = self.allocated
+        if rows <= held:
+            return
+        size = min(self.capacity, max(rows, 2 * held))
+        for name in ("vectors", "visual", "has_visual"):
+            old = getattr(self, name)
+            new = torch.zeros((size,) + tuple(old.shape[1:]), dtype=old.dtype, device=old.device)
+            new[:held] = old
+            setattr(self, name, new)
+        self.episodes.extend([None] * (size - held))
 
     def __len__(self) -> int:
         return self.count
@@ -89,6 +122,8 @@ class EpisodicStore:
             raise ValueError(f"expected a {self.dim}-d episode vector, got {vector.numel()}")
 
         slot = self.pointer
+        if slot >= self.allocated:
+            self.reserve(slot + 1)
         self.vectors[slot] = vector.to(self.vectors.dtype).to(self.device)
         self.has_visual[slot] = visual is not None
         if visual is not None:
@@ -176,21 +211,8 @@ class EpisodicStore:
             return 0
 
         survivors = sorted(stored, key=lambda e: e.salience, reverse=True)[:keep]
-        vectors = torch.zeros_like(self.vectors)
-        visual = torch.zeros_like(self.visual)
-        has_visual = torch.zeros_like(self.has_visual)
-        episodes: List[Optional[Episode]] = [None] * self.capacity
-        for position, episode in enumerate(sorted(survivors, key=lambda e: e.timestamp)):
-            vectors[position] = self.vectors[episode.index]
-            visual[position] = self.visual[episode.index]
-            has_visual[position] = self.has_visual[episode.index]
-            episode.index = position
-            episodes[position] = episode
-
         dropped = len(stored) - len(survivors)
-        self.vectors, self.visual, self.has_visual = vectors, visual, has_visual
-        self.episodes = episodes
-        self.count, self.pointer = len(survivors), len(survivors) % self.capacity
+        self._keep_only(survivors)
         return dropped
 
     def forget(self, drop: Callable[[Episode], bool]) -> int:
@@ -202,10 +224,19 @@ class EpisodicStore:
         survivors = [e for e in stored if not drop(e)]
         if len(survivors) == len(stored):
             return 0
-        vectors = torch.zeros_like(self.vectors)
-        visual = torch.zeros_like(self.visual)
-        has_visual = torch.zeros_like(self.has_visual)
-        episodes: List[Optional[Episode]] = [None] * self.capacity
+        self._keep_only(survivors)
+        return len(stored) - len(survivors)
+
+    def _keep_only(self, survivors: List[Episode]) -> None:
+        """The ring rebuilt from ``survivors``, in their order in time, from row 0; held
+        at the size they need (it grows again as it is written)."""
+        size = min(self.capacity, max(self.FIRST, len(survivors)))
+        vectors = torch.zeros((size,) + tuple(self.vectors.shape[1:]), dtype=self.vectors.dtype,
+                              device=self.vectors.device)
+        visual = torch.zeros((size,) + tuple(self.visual.shape[1:]), dtype=self.visual.dtype,
+                             device=self.visual.device)
+        has_visual = torch.zeros(size, dtype=self.has_visual.dtype, device=self.has_visual.device)
+        episodes: List[Optional[Episode]] = [None] * size
         for position, episode in enumerate(sorted(survivors, key=lambda e: e.timestamp)):
             vectors[position] = self.vectors[episode.index]
             visual[position] = self.visual[episode.index]
@@ -215,7 +246,6 @@ class EpisodicStore:
         self.vectors, self.visual, self.has_visual = vectors, visual, has_visual
         self.episodes = episodes
         self.count, self.pointer = len(survivors), len(survivors) % self.capacity
-        return len(stored) - len(survivors)
 
     # ------------------------------------------------------------- persistence
     def save(self, path: Union[str, Path]) -> None:
@@ -249,6 +279,9 @@ class EpisodicStore:
         store = cls(payload["dim"], payload["capacity"], device=device,
                     identity_dim=payload.get("identity_dim"))
         vectors = payload["vectors"]
+        # Only the rows the file holds are taken (it holds what was written, or the whole
+        # ring once it was full; a file from before growing on demand loads the same).
+        store.reserve(max(int(vectors.shape[0]), int(payload["pointer"])))
         store.vectors[: vectors.shape[0]] = vectors.to(store.vectors.dtype).to(store.device)
         if "visual" in payload:
             visual = payload["visual"]

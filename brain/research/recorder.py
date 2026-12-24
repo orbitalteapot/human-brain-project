@@ -27,9 +27,15 @@ checked against what the life sealed, and its ``replay`` row written here;
 operations: ``resume`` (lift the welfare pause before the entity's next night). Anyone
 else is refused before a byte of theirs is read. Nobody may write the rows that are the
 writer's own (``RESERVED``: ``record.open``, ``day.begin``, ``session.begin``/``end``
-other than through ``begin``/``end``, ``welfare``, ``welfare.resume``, ``forget``):
-welfare rows come from the rules running here, and a ``forget`` row only from the record
-pass, which runs here too (below).
+other than through ``begin``/``end``, ``welfare``, ``welfare.resume``, ``forget``,
+``record.verified``): welfare rows come from the rules running here, and a ``forget`` row
+only from the record pass, which runs here too (below), as does the ``record.verified`` row
+that says which closed days it rewrote and walked again (``verified.py``).
+
+**As it starts** the writer checks the chain it continues, beside its serving, the routine
+way (``verify(incremental=True)``: closed days the anchored verified prefix vouches for by
+their digest, the rest row by row). It says the verdict in its log and in ``hello``
+(``"chain"``); a broken chain is said in the record too, in a ``note`` row.
 
 **Forgetting runs here** (the owner's ``forget``; ``governance.py``, "Two passes"): the
 record pass is done inside this process, under the record's lock, so no account but this
@@ -126,8 +132,8 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple, Union
 
 from .record import (DEFAULT_ROOT, GENESIS, RESUME, ParticipantRefused, ResearchPaused,
-                     ResearchRecord, _clean, file_mode, list_sessions, private_folder, provenance,
-                     shared_with_group, verify)
+                     ResearchRecord, Verdict, _clean, file_mode, list_sessions, private_folder,
+                     provenance, shared_with_group, verify)
 
 PathLike = Union[str, Path]
 
@@ -156,7 +162,7 @@ ADMIN_CLIENTS = 4
 #: Rows only the writer writes: welfare rows come from the rules running here, sessions
 #: open and close through ``begin``/``end``, forgetting runs with the writer stopped.
 RESERVED = frozenset({"record.open", "day.begin", "session.begin", "session.end", "welfare",
-                      RESUME, "forget"})
+                      RESUME, "forget", "record.verified"})
 WRITES = frozenset({"event", "begin", "end", "mark", "note", "resume", "replay"})
 ADMIN = frozenset({"resume", "forget"})
 _HEADER = struct.Struct(">I")
@@ -325,7 +331,8 @@ class Recorder:
     ``life_uids`` may write; ``admin_uids`` may write and lift the welfare pause; anyone
     else is refused. ``credentials(conn)`` gives a connection's (pid, uid, gid) — the
     kernel's (``SO_PEERCRED``) unless a test injects its own. ``welfare``: attach the
-    welfare rules (``welfare_config``, default ``<root>/welfare.toml``)."""
+    welfare rules (``welfare_config``, default ``<root>/welfare.toml``). ``check_chain``:
+    check the chain it continues as it starts (``chain``: the verdict, None until then)."""
 
     def __init__(self, root: PathLike, socket_path: PathLike, life_uids: Iterable[int],
                  admin_uids: Iterable[int] = (), welfare: bool = True,
@@ -333,7 +340,8 @@ class Recorder:
                  clock: Callable[[], float] = time.time, max_clients: int = MAX_CLIENTS,
                  idle_seconds: float = IDLE_SECONDS, io_seconds: float = IO_SECONDS,
                  max_request: int = MAX_REQUEST, socket_mode: int = 0o666,
-                 credentials: Callable[[socket.socket], Tuple[int, int, int]] = peer_credentials):
+                 credentials: Callable[[socket.socket], Tuple[int, int, int]] = peer_credentials,
+                 check_chain: bool = True):
         self.root = Path(root)
         self.socket_path = Path(socket_path)
         if len(os.fsencode(str(self.socket_path))) > 107:
@@ -377,6 +385,32 @@ class Recorder:
         self._deposits: Dict[int, Dict[str, Any]] = {}
         self._deposit_lock = threading.Lock()
         shutil.rmtree(self.root / "experiments" / ".incoming", ignore_errors=True)   # left by a stop
+        #: The chain it continues, as checked when it started (None while that runs).
+        self.chain: Optional[Verdict] = None
+        if check_chain:
+            threading.Thread(target=self._check_chain, daemon=True, name="recorder-chain").start()
+
+    def _check_chain(self) -> None:
+        """Check the chain this writer continues, once, beside serving (it can take minutes
+        on a long life): said in the log, and a broken chain in the record, in a ``note``."""
+        try:
+            verdict = verify(self.root, live=True, incremental=True)
+        except Exception as error:  # noqa: BLE001 — a check that cannot run is said; the writer goes on
+            self.log(f"[recorder] the chain it continues could not be checked: {type(error).__name__}: {error}")
+            return
+        self.chain = verdict
+        if verdict.ok:
+            self.log(f"[recorder] the chain it continues: {verdict.describe()}")
+            return
+        self.log(f"[recorder] the chain it continues is BROKEN: {verdict.problem}")
+        with self.record._lock:
+            if self.record.closed:
+                return
+            try:
+                self.record.note(f"the record's writer found the chain it continues broken as it started: "
+                                 f"{verdict.problem[:500]}")
+            except Exception as error:  # noqa: BLE001 — the log has said it
+                self.log(f"[recorder] that could not be said in the record: {error}")
 
     # -------------------------------------------------------------- serving
     def bind(self) -> "Recorder":
@@ -608,7 +642,8 @@ class Recorder:
                 "uid": peer.uid, "welfare": self.monitor is not None and self.monitor.enabled,
                 "shared": shared_with_group(self.root),
                 "writer": {"pid": os.getpid(), "uid": os.getuid() if hasattr(os, "getuid") else None},
-                "allowed": {"life": sorted(self.life_uids), "admin": sorted(self.admin_uids)}}
+                "allowed": {"life": sorted(self.life_uids), "admin": sorted(self.admin_uids)},
+                "chain": self.chain.describe() if self.chain is not None else "being checked"}
 
     def _op_event(self, peer: Peer, request: Dict[str, Any]) -> Dict[str, Any]:
         kind = _text(request, "kind", limit=64, required=True)
@@ -1217,6 +1252,7 @@ def _status(args) -> int:
         print(json.dumps({"root": hello.get("root"), "you": {"uid": hello.get("uid"), "role": hello.get("role")},
                           "writer": hello.get("writer"), "allowed": hello.get("allowed"),
                           "welfare": hello.get("welfare"), "shared": hello.get("shared"),
+                          "chain": hello.get("chain"),
                           "head": {"seq": record.seq - 1, "hash": record.prev, "day": record._day},
                           "open_sessions": sorted(record.open_sessions), "paused": record.paused},
                          indent=1))

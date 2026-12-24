@@ -90,7 +90,51 @@ a Unix socket.
 
 Each day `hbp-anchor.timer` appends the record's newest `{seq, hash, t, day}` to a log on
 another machine (`brain/research/anchor.py`), and `python -m brain.research.anchor check`
-walks the chain through every anchor: a rewrite since one is reported plainly.
+checks the chain through every anchor: a rewrite since one is reported plainly.
+
+## Checking the chain: routine and whole
+
+The whole walk reads and hashes every row of the life, about 22 µs a row: at the Spark's
+~0.9 million rows a day, about two hours after a year (`docs/soak.md`, finding C). So the
+routine checks do not walk what is already verified (`brain/research/verified.py`):
+
+* **The verified prefix** (`research/verified.jsonl`, beside the local anchors) holds one
+  entry per closed day: its size, the SHA-256 of its bytes, its rows, its first seq, its link
+  to the day before and its last hash. Each daily anchor also carries the hash of the
+  prefix's newest entry (`"verified"`), and an entry counts only as far as an anchor vouches
+  for it (`docs/security-review.md`, M8, says why and what it catches).
+* **A routine check** confirms each closed day the anchored prefix holds by its digest
+  (hashing runs at about 1 GB/s, against about 25 MB/s for reading rows) and walks row by
+  row only the rest: today's file, and yesterday's until the next anchor. It is what each
+  anchor push and check, `analysis.load` and the research page, `python -m brain.research
+  verify`, governance's checks after forgetting, the writer as it starts, and `system_check`
+  do. Without an anchored prefix (a new record, or one never anchored) it is the whole walk.
+* **The push** adds an entry for each day it walked that has closed since, and commits to
+  the prefix in its anchor. **Forgetting** rewrites closed days: the writer walks each again,
+  adds an entry for its new bytes, and says so in a `record.verified` row; those days are
+  walked row by row until the next push.
+* **The whole walk** stays: `python -m brain.research verify --full`,
+  `python -m brain.research.anchor check --full` (and `push --full`), and `record.verify(root)`
+  itself, unchanged. `hbp-verify.timer` runs `anchor check --full` each Sunday at 07:20, as
+  `hbp-record` at idle priority, keeps its result in the prefix (a `full` entry), and
+  `system_check` warns when the last is more than 8 days old.
+
+Measured on a synthetic record of 1,000,011 rows over ten days (made with the record's own
+API: an `action` row a tick, a `world` row on most ticks, a `state` row every third, some
+words; 630 MB), on this repository's shared 4-core machine:
+
+| | before | after |
+|---|---|---|
+| `verify` (the whole walk) | 24.8 s | 23.7-31.6 s (the same code path; the machine's load varies) |
+| `anchor push` | 35.3-35.9 s (two walks) | 31.2 s the first time (no prefix yet: the whole walk), then 2.1 s |
+| `anchor check` | 26.3 s | 1.8 s |
+| `analysis.check` (each report, export and page refresh) | 25.2 s | 2.0 s |
+| `anchor check --full` | | 33.5 s |
+
+The routine check's 2 s are 0.6 s of hashing the nine closed days (566 MB, 930 MB/s) and
+1.6 s of walking the last day's 62,000 rows (25 µs a row). On the Spark, after a year (~180
+GB, ~330 million rows), a routine check is about 3 minutes of hashing and half a minute of
+rows, against two hours.
 
 ## Flags
 
@@ -327,7 +371,7 @@ way the day reaches the night:
 | **the relived day** (`relive`: the Recorder's stretches, trained through the world step) | no tick goes to the Recorder while learning is off. At each switch the stretch in progress is dropped (shorter than a stretch, it can be neither closed nor trained) and the next one starts fresh, so memory is not carried across the gap (`Recorder.gap`). |
 | **the journal** (`consolidate`, `tune`, `connect`, `improve`, `practice`'s told family; and a full training run) | what it is told (`Mind._learn`) and its naming go to `journal.txt.unlearned` beside the journal instead. Not a text file, so neither the night nor a training run ever reads it; it is kept, so its owner can decide later. |
 | **practice drawn from its conversation** (`practice` and `improve` make questions from the transcript in `--state`) | at night the life writes `<state>.learnable`, the state without the turns spoken inside any `learn: false` session (by their timestamps against the sessions' spans), and gives that to `practice` and `improve`. |
-| **the policy, by day** | while learning is off the page's every-fourth-turn policy update is skipped (and `talk.py`'s), and the Mind's queued policy rewards are dropped at each switch, so no turn inside the session trains it; `talk.py`'s `/practice` and `/selfother` are not logged for the night's calibration. |
+| **the policy, by day** | while learning is off the every-fourth-turn policy update is skipped, for turns in the world (`Living._learn_from_turns`) as for turns on the page (and `talk.py`'s), and the Mind's queued policy rewards are dropped at each switch, so no turn inside the session trains it; `talk.py`'s `/practice` and `/selfother` are not logged for the night's calibration. |
 
 What was lived is still **recorded** (every row, with the session's id) and
 **remembered**: its life memory (lifelog, people, the diary written from them), episodic
@@ -404,6 +448,18 @@ policy, ~25 interoceptive channels and ~16 regions). Day files are plain JSON li
 `record.rows` and `verify` read only `.jsonl`, so a compressed day has to be unpacked to
 be read.
 
+**Compressing closed days: measured, not done.** On a 62.7 MB day of the synthetic record
+above, `gzip -1` gives 18.8 MB (3.3x) in 0.5 s, `-6` 15.6 MB (4.0x) in 1.5 s, `-9` 15.3 MB
+in 3.2 s; unpacking takes 0.22-0.28 s. Hashing the packed file would take a quarter of the
+time (0.015 s against 0.058 s), so a routine check after a year would hash ~45 GB instead of
+~180 GB; reading every row from a packed day took 1.05 s against 0.64 s (+60% on reading,
+about +18% on the whole walk). It would save ~135 GB a year on the Spark. It is not done:
+every reader of `days/*.jsonl` would have to read it (rows, the pause, analysis, replay,
+exports, a fork's copy, the writer's resume and deposit), forgetting would have to unpack,
+rewrite and pack each day it touches, and governance's scan for a forgotten name reads the
+files' bytes, where a packed day hides it. A disk that compresses (btrfs or ZFS with zstd)
+gets most of the space without any of that.
+
 ## Tests
 
 `tests/test_research_capture.py`: a life in the fake world writes every kind above and the
@@ -427,6 +483,9 @@ record.
 identical to the in-process record's, the writer's refusals, `SO_PEERCRED`, welfare and the
 pause in the writer, bounded messages, a short life recording through it, the daily
 anchors, the accounts script and the system units.
+
+`tests/test_research_verified.py`: the routine check against the whole walk, and each
+tamper it must catch (`docs/security-review.md`, M8, "The verified prefix").
 
 `tests/test_research_join.py` (where capture meets protocols and governance): the API
 takes a protocol's rows and only those; sustained pain ends the session with reason

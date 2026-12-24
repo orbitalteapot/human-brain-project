@@ -31,9 +31,12 @@ What it checks (each only where the role needs it):
 * **the life's own account** (on the Spark, once ``deploy/accounts.sh`` installed the
   system units): the life runs as ``hbp-life`` and cannot read the owner's tokens and
   keys; the record is owned by ``hbp-record``; the record's writer runs as ``hbp-record``,
-  lets only the life's account write and refuses every other (``SO_PEERCRED``); and the
+  lets only the life's account write and refuses every other (``SO_PEERCRED``); the
   newest daily anchor on another machine's log (``brain/research/anchor.py``) is under 26
-  hours old;
+  hours old; the record's chain holds, checked the routine way against the local copy of
+  the anchors (closed days the verified prefix vouches for by their digest,
+  ``brain/research/verified.py``), and its last whole walk (``hbp-verify.timer``) is under
+  8 days old and found it intact;
 * **withdrawals** (on the Spark, either setup) — every withdrawal finished: none stopped
   part-way (and, for one that did, how many files this account can read still hold their
   name), a ``forget`` row for everyone marked withdrawn, no join token or visitors-file
@@ -533,6 +536,8 @@ LIFE_ACCOUNT, RECORD_ACCOUNT, READERS = "hbp-life", "hbp-record", "hbp-research"
 SYSTEM_UNITS = Path("/etc/systemd/system")
 RECORD_ROOT = Path("/srv/hbp/research")
 ANCHOR_HOURS = 26.0
+#: The record's last whole walk (hbp-verify.timer, weekly) should be younger than this.
+FULL_WALK_DAYS = 8.0
 
 
 def account(name: str):
@@ -704,6 +709,8 @@ def check_accounts(checklist: Checklist, record_root: Path = RECORD_ROOT,
     anchors = Path(anchors) if anchors is not None else record_root / "anchors.jsonl"
     if installed or anchors.exists():
         _check_anchor(checklist, anchors, now)
+    if (record_root / "days").is_dir():
+        _check_chain(checklist, record_root, anchors, now, weekly=installed)
 
 
 def _check_record_owner(checklist: Checklist, root: Path, life, record_account,
@@ -841,6 +848,48 @@ def _check_anchor(checklist: Checklist, path: Path, now: Optional[float]) -> Non
                       f"the newest anchor (row {newest['seq']}) is {age:.1f} hours old{extra}",
                       "python -m brain.research.anchor check --root ... --ssh ...: compare with the "
                       "other machine's log" if problems else "")
+
+
+def _check_chain(checklist: Checklist, root: Path, anchors: Path, now: Optional[float],
+                 weekly: bool = False) -> None:
+    """The record's chain, checked the routine way through the local copy of the anchors
+    (closed days the verified prefix vouches for by their digest, the rest row by row),
+    and its last whole walk (``hbp-verify.timer``; ``weekly``: that timer is installed, so
+    a missing or old one is said)."""
+    from brain.research import verified
+    from brain.research.anchor import parse, read_text, standing
+
+    try:
+        given, _ = parse(read_text(anchors))
+    except OSError:
+        given = []
+    held, _ = standing(given)
+    began = time.monotonic()
+    walked = verified.walk(root, live=True, anchors=held)
+    verdict = walked.as_verdict()
+    fix = ("python -m brain.research.anchor check --root ... --ssh ... (it says between which anchors "
+           "history changed; docs/research/capture.md)")
+    if not verdict.ok:
+        checklist.add("record's chain", FAIL, verdict.describe()[:400], fix)
+        return
+    said = f"intact: {verdict.rows} rows ({walked.how()})"
+    full = walked.prefix.newest_full()
+    if full is None:
+        if weekly:
+            checklist.add("record's chain", WARN, said + "; no whole walk kept yet",
+                          "sudo systemctl enable --now hbp-verify.timer (each Sunday: anchor check --full)")
+        else:
+            checklist.add("record's chain", OK, said)
+        return
+    days = ((time.time() if now is None else now) - float(full.get("t") or 0)) / 86400.0
+    when = f"the last whole walk, {days:.1f} days ago"
+    if not full.get("ok"):
+        checklist.add("record's chain", FAIL, f"{said}; but {when}, found: {str(full.get('problem'))[:300]}", fix)
+    elif weekly and days > FULL_WALK_DAYS:
+        checklist.add("record's chain", WARN, f"{said}; {when}, found it intact: older than "
+                      f"{FULL_WALK_DAYS:g} days", "is hbp-verify.timer running? journalctl -u hbp-verify")
+    else:
+        checklist.add("record's chain", OK, f"{said}; {when}, found it intact ({time.monotonic() - began:.1f} s)")
 
 
 # ------------------------------------------------------------------ its computer

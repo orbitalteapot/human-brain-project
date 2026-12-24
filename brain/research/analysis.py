@@ -13,10 +13,12 @@ can run while the life is writing. ``docs/research/analysis.md`` is the walk-thr
     an.latency(data)                    # heard from a person -> its next words to them
     an.marker_locked(data, ["valence"]) # state around each marker, averaged
 
-**Verification comes first.** ``load`` walks the whole chain (``record.verify``) and
-refuses a record that does not verify (``BrokenRecord``) unless asked with
-``allow_broken=True``; then every row after the break carries ``verified=False``. A
-last line the life is still writing is not a break (``check``).
+**Verification comes first.** ``load`` checks the whole chain (``record.verify``, the
+routine way: closed days the anchored verified prefix vouches for are confirmed by their
+digest, the rest walked row by row; ``verified.py``) and refuses a record that does not
+verify (``BrokenRecord``) unless asked with ``allow_broken=True``; then every row after the
+break carries ``verified=False``. A last line the life is still writing is not a break
+(``check``).
 
 **Tables** (one row per record row unless said otherwise; every table has ``seq``,
 ``t`` (Unix seconds, UTC), ``datetime`` (UTC), ``day``, ``sessions`` (the open
@@ -87,11 +89,13 @@ class BrokenRecord(RuntimeError):
 
 
 # ------------------------------------------------------------------ the chain
-def check(root: PathLike = DEFAULT_ROOT, anchor: Optional[str] = None) -> Verdict:
+def check(root: PathLike = DEFAULT_ROOT, anchor: Optional[str] = None, full: bool = False) -> Verdict:
     """``record.verify`` as for a record being written: a last line the life is still
     writing (the newest day file's final line, not yet ended by a newline) is not a
-    break; the verdict covers the rows before it, as ``record.rows`` reads them."""
-    return verify(root, anchor=anchor, live=True)
+    break; the verdict covers the rows before it, as ``record.rows`` reads them. Closed
+    days the anchored verified prefix vouches for are confirmed by their digest
+    (``incremental``); ``full``: every row is walked."""
+    return verify(root, anchor=anchor, live=True, incremental=not full)
 
 
 def head(root: PathLike = DEFAULT_ROOT) -> Dict[str, Any]:

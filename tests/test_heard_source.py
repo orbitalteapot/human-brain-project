@@ -84,3 +84,42 @@ def test_a_line_it_was_unsure_of_reaches_it_marked_and_quieter():
     before = Perceiver().moment(_obs(Heard("Anna", "hello", 0.0, 1.0, 0.8)))
     assert before.heard_text == "Anna: hello"                                 # an old line: as ever
     assert before.tokens[0].features == Perceiver().moment(_obs(lines[0])).tokens[0].features
+
+
+def test_a_line_it_was_unsure_of_is_answered_as_unclear_and_never_names_it(tmp_path, monkeypatch):
+    """Its owner's "your name is ..." recognised from a voice it was unsure of does not
+    name it (a misheard line must not rename it), and the Mind hears the line marked
+    unclear, so it may ask again; heard clearly, the same words name it."""
+    from brain.embodiment.fake_world import FakeWorld
+    from test_research_capture import _living
+
+    def visit(confidence):
+        class Visit(FakeWorld):
+            def rename(self, old, new):                   # as the real worlds do
+                agent = self.agents.pop(old)
+                agent.name, self.agents[new] = new, agent
+                self.being = new if self.being == old else self.being
+
+            def act(self, name, action):
+                obs = super().act(name, action)
+                if obs.tick == 2:
+                    obs.heard.append(Heard("Owner", "your name is Wren", distance=1.0,
+                                           source="speech", confidence=confidence))
+                return obs
+        return Visit
+
+    unclear = _living(tmp_path / "unclear", monkeypatch, world=lambda: visit(0.2)(seed=4, chatter=0.0),
+                      name=None)
+    unclear.run(ticks=6)
+    turns = [t.text for t in unclear.mind.session.state.transcript if t.speaker == "Owner"]
+    name = unclear.identity.name
+    unclear.close()
+    assert name != "Wren"
+    assert any(t == "(unclear) your name is Wren" for t in turns), turns
+
+    clear = _living(tmp_path / "clear", monkeypatch, world=lambda: visit(0.9)(seed=4, chatter=0.0),
+                    name=None)
+    clear.run(ticks=6)
+    name = clear.identity.name
+    clear.close()
+    assert name == "Wren"
