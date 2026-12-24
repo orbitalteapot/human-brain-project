@@ -101,7 +101,8 @@ class RobotWorld(WorldClient):
     ``depth``: give the camera's depth beside the view (``Observation.depth``, API 3);
     ``sensors``: the body's sensors (``world/sensors.py``: a name, a section, a spec), what
     its readings are felt by (default: its body file's, ``body``); ``body``: the body it is
-    (``world/bodies``: a name or a ``BodySpec``; default the driver's ``body_spec``)."""
+    (``world/bodies``: a name or a ``BodySpec``; default the driver's, ``body_spec`` or the
+    simulated robot's ``body``)."""
 
     def __init__(self, driver: RobotDriver, safety: Union[SafetyLayer, SafetyConfig, None] = None,
                  perception: Optional[Perception] = None, view_size: int = 0, audio: bool = False,
@@ -109,7 +110,10 @@ class RobotWorld(WorldClient):
                  transcriber: Optional[Callable[[bytes, int], List[Heard]]] = None,
                  log: Callable[[str], None] = print, depth: bool = False, sensors=None, body=None):
         self.driver = driver
-        body = body if body is not None else getattr(driver, "body_spec", None)
+        if body is None:                              # the driver's body file, if it has one
+            body = getattr(driver, "body_spec", None)
+            if body is None and hasattr(getattr(driver, "body", None), "sensor_spec"):
+                body = driver.body                        # the simulated robot's (sim_driver.py)
         if body is not None and not hasattr(body, "sensor_spec"):
             from ..bodies import load_body
 
@@ -169,8 +173,8 @@ class RobotWorld(WorldClient):
         ``sim_options``: more of the simulated body's options (a script's start), ignored
         by a real driver; ``trace``: instead of the configuration's; ``depth``: depth
         beside the view; ``sensors`` and ``body``: the body's sensors and body file
-        (default: the configuration's ``[body] name`` and ``[body] sensors``, else the
-        driver's body)."""
+        (default: the configuration's ``[body] sensors`` and ``[body] name``, else the
+        driver's body: the simulated robot's ``[driver.options] body``)."""
         import tomllib
 
         path = Path(path)
@@ -180,6 +184,10 @@ class RobotWorld(WorldClient):
         section = config.get("driver", {})
         kind = str(section.get("kind", "sim"))
         options = dict(section.get("options", {}))
+        body_file = options.get("body")
+        if kind == "sim" and isinstance(body_file, str) and (body_file.endswith(".json") or "/" in body_file) \
+                and not Path(body_file).expanduser().is_absolute():
+            options["body"] = str(here / body_file)   # a body file beside the configuration
         if kind == "sim" and sim_options:
             options.update(sim_options)
         driver = _driver(kind, options, seed=seed + index, view=view_size)
@@ -345,10 +353,9 @@ class RobotWorld(WorldClient):
         arm_busy = self._running.get("arm") is not None and self._running["arm"].name in (
             "reach", "grasp", "place", "open", "close", "touch")
         if not base_busy and not arm_busy and (verb_skill is None or verb_skill.channel != "base"):
-            walk, back, strafe, turn = self.speeds
-            vx = float(action.forward) * (walk if action.forward >= 0 else back)
-            vy = float(action.strafe) * strafe
-            wz = float(action.turn) * turn
+            vx = float(action.forward) * (WALK_SPEED if action.forward >= 0 else BACK_SPEED)
+            vy = float(action.strafe) * STRAFE_SPEED
+            wz = float(action.turn) * TURN_RATE
             vx = vx if abs(vx) >= DEADBAND[0] else 0.0
             vy = vy if abs(vy) >= DEADBAND[0] else 0.0
             wz = wz if abs(wz) >= DEADBAND[1] else 0.0
@@ -368,12 +375,22 @@ class RobotWorld(WorldClient):
 
     @property
     def speeds(self) -> Tuple[float, float, float, float]:
-        """Walking, backwards, sideways (m/s) and turning (rad/s) at a full command: its
-        body file's (as the worlds move a being in that body), else the reference body's."""
+        """Walking, backwards, sideways (m/s) and turning (rad/s) at a full command as its
+        body moves (its body file's, as the worlds move a being in that body; else the
+        reference body's). The bridge asks the reference body's of the safety layer, which
+        holds a body to its own and the owner's limits."""
         spec = self.body_spec
         if spec is None:
             return WALK_SPEED, BACK_SPEED, STRAFE_SPEED, TURN_RATE
         return spec.walk_speed, spec.back_speed, spec.strafe_speed, spec.turn_rate
+
+    def expected(self, velocity: Tuple[float, float, float]) -> Tuple[float, float, float]:
+        """What a walk command does in its own body: the reference body's velocity the
+        bridge asks for, at this body's speeds (a full command walks at its walk speed)."""
+        walk, back, strafe, turn = self.speeds
+        vx, vy, wz = velocity
+        return (vx * (walk / WALK_SPEED if vx >= 0 else back / BACK_SPEED),
+                vy * strafe / STRAFE_SPEED, wz * turn / TURN_RATE)
 
     def _verb_skill(self, verb: str, target: Optional[Target]) -> Optional[Skill]:
         if verb in ("none", ""):
@@ -391,9 +408,11 @@ class RobotWorld(WorldClient):
 
     def _submit(self, skill: Skill) -> None:
         if skill.origin == "being" and skill.name not in ("say", "play_audio"):
-            asked = tuple(skill.velocity)
+            # Clipped: the walk sent is not what this command does in its own body (a slow
+            # body's walk is its walk, not a clip); refused: nothing was done.
+            wanted = self.expected(tuple(skill.velocity))
             refused = self._submit_skill(skill)
-            clipped = skill.name == "walk" and any(abs(a - b) > CLIPPED for a, b in zip(asked, skill.velocity))
+            clipped = skill.name == "walk" and any(abs(a - b) > CLIPPED for a, b in zip(wanted, skill.velocity))
             if refused or clipped:
                 self._limited = True                  # the body did not do what was sent
             return

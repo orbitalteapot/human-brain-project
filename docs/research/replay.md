@@ -28,7 +28,10 @@ snapshots = replay.wire(record, world)      # ... and snapshots.close() when the
 
 and closes the writer when the life ends (a segment still open then is sealed and gets
 its `replay` row before `life.stop`). A world it cannot record (the fake room, a robot
-body) gets nothing.
+body) gets nothing. When the record is written by its writer process
+(`--research-socket`, `brain/research/recorder.py`), the life cannot write into the
+record's folder: the snapshot files stay in the life's own research folder
+(`--research-root`, `replay/`), and their rows name them by absolute path.
 
 - **The reference world in process.** `wire` attaches a `SnapshotWriter` that writes to
   the record's `replay/` folder (`research/replay/`) while a research session is open.

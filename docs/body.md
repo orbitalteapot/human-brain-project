@@ -219,18 +219,21 @@ What the body then does differently:
 The bridge (`world/robot/bridge.py`) maps the contract's verbs to a robot's skills:
 `go_to` → `walk_to`, `stop` → `stop`, `grab` → `grasp`, `put` → `place`, `drop` →
 `release`, `lie` → `rest`, `open`, `close`, `sit`, `stand`, `touch` as they are. It
-knows the body it drives from its configuration (`[body] name = "optimus_like"` in
-`sim.toml`, or `RobotWorld(body=...)`): a full command walks at the body file's speeds,
-its readings are felt by the body file's sensors, and it exposes the body as
-`body_spec`, so a life does not move it twice (`docs/body-change.md`). Its
-simulated robot (`world/robot/sim_driver.py`) should take its figures from the body file
-rather than its own constants: `load_body("optimus_like")` → `walk_speed`, `back_speed`,
-`strafe_speed`, `turn_rate`, `reach`, `reach_angle`, `gaze_yaw_limit`, `gaze_pitch_limit`,
-`eye_height`, `mass`, `hand_payload` and `carry_limit` (the grip limits),
-`battery.capacity_wh` and `battery.watts` (its drain), `skills` (its `DURATIONS`: grasp ←
-`grab`, place ← `put`, release ← `drop`, rest ← `lie`, reach ← part of `grab`), the grasp
-chance (`BodySpec.grasp_chance`) for its `failures`, and `world/bodies/objects.json` for its
-`MASSES`; or simply join its `World` with `body="optimus_like"`.
+knows the body it drives (`RobotWorld(body=...)`, a configuration's `[body] name`, else
+its driver's: the simulated robot's `body` in `sim.toml`): a full command walks at the
+body file's speeds, its readings are felt by the body file's sensors (`[body] sensors` or
+`RobotWorld(sensors=...)` chooses others), and it exposes the body as `body_spec`, so a
+life does not move it twice (`docs/body-change.md`). Its
+simulated robot (`world/robot/sim_driver.py`) lives in a body file too (`body` in
+`world/robot/sim.toml`, default `optimus_like`): it joins its `World` in that body, so the
+world's skills time its grasp, place, release, open, close, sit, stand and rest (`grab`,
+`put`, `drop`, `open`/`open_lid`, `close`/`close_lid`, `sit`, `stand`, `lie`), decide
+whether a grasp holds and refuse what is out of reach or too heavy; its walking and turning
+are held to `walk_speed`, `back_speed`, `strafe_speed` and `turn_rate`, a reach skill to
+`reach`, `reach_angle` and `reach_high` (taking a `touch`'s time), its head to the gaze
+limits; its camera is at `eye_height`, its contact forces use `mass`, what its hands feel
+is `objects.json`'s masses, and its battery drains by `battery.watts` from
+`battery.capacity_wh`. It keeps no figures of its own (`docs/robot.md`).
 
 ## The figure in the realistic world
 

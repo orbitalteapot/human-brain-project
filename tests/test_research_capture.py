@@ -646,3 +646,36 @@ def test_talk_goes_on_unrecorded_while_a_life_writes_the_record(tmp_path, capsys
         assert "not recorded there" in capsys.readouterr().out
     finally:
         holder.close()
+
+
+def test_talk_holding_the_record_has_the_welfare_rules_watching(tmp_path):
+    """As the life does: the conversation's state rows are watched by the welfare rules, and
+    a rule that ends sessions ends the one that is open; rules that cannot be read stop it
+    before it starts."""
+    import talk
+    from brain.research import welfare
+    from brain.research.record import session_info
+
+    root = tmp_path / "research"
+    root.mkdir()
+    (root / "welfare.toml").write_text(           # a rule that fires on any two state rows
+        '[rules.test]\nkind = "below"\nchannel = "agency"\nbelow = 100.0\nclear = 101.0\n'
+        'seconds = 0.0\nmin_samples = 2\nend_sessions = true\n')
+    args = SimpleNamespace(checkpoint=tmp_path / "ck" / "brain.pt", research_root=root,
+                           no_research=False, research_state_hz=1.0)
+    capture = talk.open_research(args)
+    try:
+        assert capture is not None and capture.welfare is not None and welfare.current() is capture.welfare
+        assert capture.welfare.observe in capture.record.listeners
+        sid = capture.record.begin("a talk", participants=[{"name": "Anna", "role": "researcher"}])
+        for _ in range(3):
+            capture.state({"valence": -0.5, "arousal": 0.9, "agency": 0.1})
+        assert sid not in capture.record.open_sessions
+    finally:
+        capture.close()
+    assert session_info(root, sid)["end_reason"] == "welfare"
+    assert [r["data"]["rule"] for r in rows(root, kinds=["welfare"])] == ["test"]
+    assert verify(root).ok
+    (root / "welfare.toml").write_text("[rules.pain]\nthreshold = 2.0\n")      # not a chance
+    with pytest.raises(SystemExit, match="welfare rules cannot be read"):
+        talk.open_research(args)

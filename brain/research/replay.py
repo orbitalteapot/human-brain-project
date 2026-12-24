@@ -78,8 +78,11 @@ def seal(record: ResearchRecord, segments: Iterable[Dict[str, Any]], **extra: An
     entries); returns the rows. ``extra`` goes into each row's data (``supersedes``,
     ``reason``)."""
     out = []
+    # The record's own folder: a life whose record is written by another process
+    # (``recorder.RemoteRecord``) keeps its snapshots in its own folder, named absolutely.
+    base = getattr(record, "record_root", None) or record.root
     for info in segments:
-        data = {"path": _relative(record.root, info.get("path") or info["file"]), "file": info["file"],
+        data = {"path": _relative(base, info.get("path") or info["file"]), "file": info["file"],
                 "hash": info["sha256"], "bytes": info.get("bytes"), "frames": info.get("frames"),
                 "keyframes": info.get("keyframes"), "first_tick": info.get("first_tick"),
                 "last_tick": info.get("last_tick"), "t0": info.get("t0"), "t1": info.get("t1"),

@@ -10,21 +10,24 @@
 kind = "sim"                   # sim | ros2 | package.module:Class
 
 [driver.options]               # SimDriver's arguments (world/robot/sim_driver.py)
+body = "optimus_like"          # its body file: world/bodies/<name>.json, or a path (relative to
+                               # this file): height and eye height, reach, hands, what it lifts
+                               # and carries, speeds, turn rate, how long each skill takes, how
+                               # often a grasp holds, its battery (docs/body.md). The owner's
+                               # safety limits below may be stricter than the body.
 people = true                  # the household lives there too
 start = "08:00"
-eye_height = 1.6               # the head camera above the floor, metres
-battery = 1.0
-# durations = { grasp = 0.8, open = 1.0 }   # seconds a skill takes
-# failures = { grasp = 0.1 }                # the chance a skill fails
+battery = 1.0                  # its charge at first
+# charge_hours = 1.5                        # the dock: hours for a full charge
 # at = [8.5, 6.9, 1.5708]                   # where it stands at first: x, y, heading
 
-[body]                         # the body it is (world/bodies/NAME.json, docs/body.md): its
-name = "optimus_like"          # walk at a full command, and the sensors its readings are felt
-# sensors = "optimus_like"     # by (world/sensors.py; default: the body file's own)
+[body]                         # the bridge's view of the body (docs/body.md, docs/senses.md):
+# name = "optimus_like"        # the body file, when the driver does not say (a real robot's)
+# sensors = "current"          # what its readings are felt by (default: the body file's own)
 
 [perception]
 detector = "standin"           # standin | none | package.module:Class
-eye_height = 1.6
+# eye_height = 1.6             # the camera above the floor; default: the body file's
 min_confidence = 0.3
 
 [perception.options]           # the stand-in detector: how imperfect it is

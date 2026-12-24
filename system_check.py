@@ -27,7 +27,13 @@ What it checks (each only where the role needs it):
   ``llama-server``;
 * **the visitors' words** — on the GPU PC the ASR host (``python -m world.asr_host``)
   answers a second of sound with JSON; on the world PC the world says (admin ``hello``)
-  whether it was started with ``--asr`` and kept the address (home network only).
+  whether it was started with ``--asr`` and kept the address (home network only);
+* **the life's own account** (on the Spark, once ``deploy/accounts.sh`` installed the
+  system units): the life runs as ``hbp-life`` and cannot read the owner's tokens and
+  keys; the record is owned by ``hbp-record``; the record's writer runs as ``hbp-record``,
+  lets only the life's account write and refuses every other (``SO_PEERCRED``); and the
+  newest daily anchor on another machine's log (``brain/research/anchor.py``) is under 26
+  hours old.
 
 Exit status 1 when anything is red. Nothing here changes anything.
 """
@@ -378,11 +384,16 @@ def check_schedule(checklist: Checklist, crontab: Optional[str] = None,
                and ("run_life.py" in line or "night.py" in line or "live_in_world.py" in line)]
     if systemctl is None:
         def systemctl(unit: str) -> str:
-            try:
-                return subprocess.run(["systemctl", "--user", "is-enabled", unit],
-                                      capture_output=True, text=True, timeout=10).stdout.strip()
-            except (OSError, subprocess.TimeoutExpired):
-                return ""
+            found = ""
+            for scope in (["--user"], []):         # your units, or the system's (deploy/accounts.sh)
+                try:
+                    found = subprocess.run(["systemctl", *scope, "is-enabled", unit],
+                                           capture_output=True, text=True, timeout=10).stdout.strip()
+                except (OSError, subprocess.TimeoutExpired):
+                    found = ""
+                if found == "enabled":
+                    break
+            return found
     units = [u for u in ("hbp-life.service", "hbp-night.timer") if systemctl(u) == "enabled"]
     if entries or units:
         checklist.add("night schedule", OK, "; ".join(units + [e.strip()[:90] for e in entries]))
@@ -390,6 +401,261 @@ def check_schedule(checklist: Checklist, crontab: Optional[str] = None,
         checklist.add("night schedule", FAIL, "no cron entry or systemd unit runs the life or the night",
                       "Install deploy/systemd/hbp-life.service (the life sleeps 01:00-05:00 "
                       "inside it), or deploy/cron/hbp.cron for night.py: see docs/setup.md.")
+
+
+# ------------------------------------------------------------------ the life's own account
+LIFE_ACCOUNT, RECORD_ACCOUNT, READERS = "hbp-life", "hbp-record", "hbp-research"
+SYSTEM_UNITS = Path("/etc/systemd/system")
+RECORD_ROOT = Path("/srv/hbp/research")
+ANCHOR_HOURS = 26.0
+
+
+def account(name: str):
+    """(uid, set of gids) of an account, or None when there is no such account."""
+    import pwd
+
+    try:
+        entry = pwd.getpwnam(name)
+    except KeyError:
+        return None
+    try:
+        gids = set(os.getgrouplist(name, entry.pw_gid))
+    except OSError:
+        gids = {entry.pw_gid}
+    return entry.pw_uid, gids
+
+
+def readable_by(path: Path, uid: int, gids, bit: int = 4) -> bool:
+    """Whether an account could read ``path`` by its mode bits and its folders' (ACLs and
+    sandboxes aside): every folder above searchable, the file itself readable."""
+    def allows(info, want: int) -> bool:
+        if uid == 0:
+            return True
+        if info.st_uid == uid:
+            return bool((info.st_mode >> 6) & want)
+        if info.st_gid in gids:
+            return bool((info.st_mode >> 3) & want)
+        return bool(info.st_mode & want)
+
+    path = Path(path).absolute()
+    try:
+        for folder in reversed(path.parents):
+            if not allows(folder.stat(), 1):
+                return False
+        return allows(path.stat(), bit)
+    except OSError:
+        return False
+
+
+def _unit(unit: str) -> dict:
+    try:
+        out = subprocess.run(["systemctl", "show", unit, "-p", "User", "-p", "MainPID", "-p",
+                              "ProtectHome", "-p", "ActiveState", "-p", "LoadState"],
+                             capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return {}
+    return dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
+
+
+def _process_uid(pid: int) -> Optional[int]:
+    try:
+        for line in Path(f"/proc/{pid}/status").read_text().splitlines():
+            if line.startswith("Uid:"):
+                return int(line.split()[1])
+    except (OSError, ValueError, IndexError):
+        return None
+    return None
+
+
+def check_accounts(checklist: Checklist, record_root: Path = RECORD_ROOT,
+                   socket_path: Optional[str] = None, anchors: Optional[Path] = None,
+                   owner_paths: Optional[List[Path]] = None, unit_dir: Path = SYSTEM_UNITS,
+                   unit: Callable[[str], dict] = _unit, lookup: Callable[[str], object] = account,
+                   process_uid: Callable[[int], Optional[int]] = _process_uid,
+                   readable: Callable[..., bool] = readable_by, now: Optional[float] = None) -> None:
+    """The life under its own account and the record under another (docs/security-review.md,
+    H1 and M8): which account the life runs as, what of the owner's it could read, who owns
+    the record, whom the record's writer lets write, and how old the newest anchor is."""
+    installed = (Path(unit_dir) / "hbp-life.service").exists()
+    life = lookup(LIFE_ACCOUNT)
+    record_account = lookup(RECORD_ACCOUNT)
+    if not installed:
+        checklist.add("life's account", SKIP, "the life's system units are not installed: it runs as "
+                      "your own account (single-user). sudo deploy/accounts.sh --owner $USER "
+                      "--install-units separates it (docs/setup.md)")
+    else:
+        props = unit("hbp-life.service")
+        if life is None:
+            checklist.add("life's account", FAIL, f"there is no account {LIFE_ACCOUNT}",
+                          "sudo deploy/accounts.sh --owner $USER")
+        elif props.get("User") != LIFE_ACCOUNT:
+            checklist.add("life's account", FAIL, f"hbp-life.service runs as {props.get('User') or 'root'!r}",
+                          "sudo deploy/accounts.sh --owner $USER --install-units (User=hbp-life)")
+        else:
+            pid = int(props.get("MainPID") or 0)
+            running = process_uid(pid) if pid else None
+            if pid and running == life[0]:
+                checklist.add("life's account", OK, f"the life runs as {LIFE_ACCOUNT} (pid {pid})")
+            elif pid and running is not None:
+                checklist.add("life's account", FAIL, f"the life (pid {pid}) runs as uid {running}, not "
+                              f"{LIFE_ACCOUNT} ({life[0]})", "sudo systemctl restart hbp-life.service")
+            else:
+                checklist.add("life's account", WARN, f"hbp-life.service runs as {LIFE_ACCOUNT}, but is "
+                              f"not running now", "sudo systemctl enable --now hbp-life.service")
+            home = Path.home()
+            paths = owner_paths if owner_paths is not None else [home / ".config" / "hbp", home / ".brain"]
+            if props.get("ProtectHome") in ("yes", "tmpfs", "true"):
+                checklist.add("owner's tokens", OK, f"the life cannot see /home at all "
+                              f"(ProtectHome={props['ProtectHome']})")
+            else:
+                exposed = []
+                for root in paths:
+                    files = [root] if root.is_file() else [p for p in root.rglob("*") if p.is_file()] \
+                        if root.is_dir() else []
+                    exposed += [p for p in files if readable(p, life[0], life[1])]
+                if exposed:
+                    checklist.add("owner's tokens", FAIL, f"{LIFE_ACCOUNT} could read {len(exposed)} of "
+                                  f"your files there, e.g. {exposed[0]}",
+                                  "chmod -R go-rwx ~/.config/hbp ~/.brain, and ProtectHome=yes in "
+                                  "hbp-life.service")
+                else:
+                    checklist.add("owner's tokens", OK, f"{LIFE_ACCOUNT} can read none of "
+                                  f"{', '.join(str(p) for p in paths)}")
+    record_root = Path(record_root)
+    if installed or record_root.exists():
+        _check_record_owner(checklist, record_root, life, record_account, readable)
+    if installed or socket_path:
+        _check_writer(checklist, socket_path or os.environ.get("HBP_RECORD_SOCKET") or
+                      "/run/hbp-record/record.sock", life, record_account)
+    anchors = Path(anchors) if anchors is not None else record_root / "anchors.jsonl"
+    if installed or anchors.exists():
+        _check_anchor(checklist, anchors, now)
+
+
+def _check_record_owner(checklist: Checklist, root: Path, life, record_account,
+                        readable: Callable[..., bool] = readable_by) -> None:
+    import grp
+    import pwd
+
+    if not (root / "days").is_dir():
+        checklist.add("record's owner", FAIL, f"{root} holds no record (no days/ folder)",
+                      "sudo systemctl enable --now hbp-record.service (it makes it)")
+        return
+    newest = sorted((root / "days").glob("*.jsonl"))[-1:] or [root / "days"]
+    wrong = []
+    for path in [root, root / "days", *newest]:
+        info = path.stat()
+        try:
+            owner = pwd.getpwuid(info.st_uid).pw_name
+        except KeyError:
+            owner = str(info.st_uid)
+        try:
+            group = grp.getgrgid(info.st_gid).gr_name
+        except KeyError:
+            group = str(info.st_gid)
+        if owner != RECORD_ACCOUNT or info.st_mode & 0o007:
+            wrong.append(f"{path} is {owner}:{group} {stat_mode(info.st_mode)}")
+    if wrong:
+        checklist.add("record's owner", FAIL, "; ".join(wrong[:2]),
+                      "sudo deploy/accounts.sh --owner $USER (re-applies hbp-record:hbp-research, 2750/0640)")
+        return
+    if life is not None and any(readable(p, life[0], life[1]) for p in newest if p.is_file()):
+        checklist.add("record's owner", FAIL, f"{LIFE_ACCOUNT} could read the record's files",
+                      f"sudo gpasswd -d {LIFE_ACCOUNT} {READERS}; sudo deploy/accounts.sh --owner $USER")
+        return
+    checklist.add("record's owner", OK, f"{root} is {RECORD_ACCOUNT}'s, read by {READERS}; "
+                  f"{LIFE_ACCOUNT} cannot read it")
+
+
+def stat_mode(mode: int) -> str:
+    return f"{mode & 0o7777:04o}"
+
+
+def _check_writer(checklist: Checklist, socket_path: str, life, record_account) -> None:
+    import socket as sockets
+    import struct
+
+    conn = sockets.socket(sockets.AF_UNIX, sockets.SOCK_STREAM)
+    conn.settimeout(10.0)
+    try:
+        conn.connect(socket_path)
+    except OSError as error:
+        conn.close()
+        checklist.add("record's writer", FAIL, f"{socket_path} does not answer ({error})",
+                      "sudo systemctl enable --now hbp-record.service; journalctl -u hbp-record")
+        return
+    try:
+        _pid, uid, _gid = struct.unpack("3i", conn.getsockopt(sockets.SOL_SOCKET, sockets.SO_PEERCRED,
+                                                              struct.calcsize("3i")))
+        if record_account is not None and uid != record_account[0]:
+            checklist.add("record's writer", FAIL, f"the writer at {socket_path} runs as uid {uid}, not "
+                          f"{RECORD_ACCOUNT} ({record_account[0]})",
+                          "sudo deploy/accounts.sh --owner $USER --install-units (User=hbp-record)")
+            return
+        from brain.research.recorder import MAX_REPLY, receive_message, send_message
+
+        send_message(conn, {"op": "hello", "provenance": {}})
+        reply = receive_message(conn, MAX_REPLY) or {}
+    except (OSError, ValueError, RuntimeError) as error:
+        checklist.add("record's writer", FAIL, f"{socket_path}: {type(error).__name__}: {error}")
+        return
+    finally:
+        conn.close()
+    me = os.getuid()
+    if not reply.get("ok"):
+        kind = (reply.get("error") or {}).get("type")
+        if kind == "Refused":
+            checklist.add("record's writer", OK, f"runs as {RECORD_ACCOUNT}, and refuses this account "
+                          f"(uid {me}), as it refuses every account but the life's and the owner's")
+        else:
+            checklist.add("record's writer", FAIL, f"it answered: {reply.get('error')}")
+        return
+    hello = reply.get("result") or {}
+    allowed = hello.get("allowed") or {}
+    writers = set(allowed.get("life") or [])
+    expected = {life[0]} if life is not None else set()
+    problems = []
+    if life is not None and writers != expected:
+        problems.append(f"it lets uid(s) {sorted(writers)} write, not only {LIFE_ACCOUNT} ({life[0]})")
+    if life is not None and life[0] in set(allowed.get("admin") or []):
+        problems.append(f"{LIFE_ACCOUNT} may lift the welfare pause")
+    if not hello.get("welfare"):
+        problems.append("it watches no welfare rules")
+    if problems:
+        checklist.add("record's writer", FAIL, "; ".join(problems),
+                      "the writer's --life-user/--admin-user in hbp-record.service and HBP_OWNER in "
+                      "/etc/hbp/record.env")
+        return
+    checklist.add("record's writer", OK, f"runs as {RECORD_ACCOUNT}; only {LIFE_ACCOUNT} writes, you (uid "
+                  f"{me}, {hello.get('role')}) may also resume; any other account is refused (SO_PEERCRED); "
+                  f"welfare watched there")
+
+
+def _check_anchor(checklist: Checklist, path: Path, now: Optional[float]) -> None:
+    from brain.research.anchor import parse, read_text
+
+    try:
+        found, problems = parse(read_text(path), str(path))
+    except OSError as error:
+        checklist.add("daily anchor", FAIL, f"{path}: {error}")
+        return
+    fix = ("ANCHOR_TARGETS in /etc/hbp/record.env; sudo systemctl enable --now hbp-anchor.timer; "
+           "sudo systemctl start hbp-anchor.service; journalctl -u hbp-anchor")
+    if not found:
+        checklist.add("daily anchor", FAIL, f"no anchor in {path} yet: nothing shows the record was not "
+                      f"rewritten", fix)
+        return
+    newest = max(found, key=lambda a: float(a["t"]))
+    age = ((time.time() if now is None else now) - float(newest["t"])) / 3600.0
+    if age > ANCHOR_HOURS:
+        checklist.add("daily anchor", FAIL, f"the newest anchor (row {newest['seq']}) is {age:.0f} hours "
+                      f"old", fix)
+    else:
+        extra = f"; {len(problems)} line(s) that are not anchors" if problems else ""
+        checklist.add("daily anchor", WARN if problems else OK,
+                      f"the newest anchor (row {newest['seq']}) is {age:.1f} hours old{extra}",
+                      "python -m brain.research.anchor check --root ... --ssh ...: compare with the "
+                      "other machine's log" if problems else "")
 
 
 def check_disk(checklist: Checklist, checkpoints: Path, needed_gb: float = 60.0) -> None:
@@ -611,6 +877,9 @@ def run_checks(args, cfg=None) -> Checklist:
         _guard(checklist, "disk", lambda: check_disk(checklist, args.checkpoint.parent))
         _guard(checklist, "memory budget", lambda: check_memory(
             checklist, cfg, args.batch_size, args.encode_on_coordinator))
+        _guard(checklist, "life's account", lambda: check_accounts(
+            checklist, getattr(args, "record_root", RECORD_ROOT), getattr(args, "record_socket", None),
+            getattr(args, "anchors", None)))
     if world_pc:
         _guard(checklist, "godot", lambda: check_godot(checklist))
         _guard(checklist, "assets", lambda: check_assets(checklist))
@@ -650,6 +919,13 @@ def main(argv=None) -> int:
     parser.add_argument("--asr", default=None,
                         help=f"the ASR host to probe (gpu role default {ASR_URL}; on the world "
                              "PC, the address the world was given)")
+    parser.add_argument("--record-root", type=Path, default=RECORD_ROOT,
+                        help=f"the research record written by its own account (default {RECORD_ROOT})")
+    parser.add_argument("--record-socket", default=None,
+                        help="the record's writer (default $HBP_RECORD_SOCKET, else "
+                             "/run/hbp-record/record.sock)")
+    parser.add_argument("--anchors", type=Path, default=None,
+                        help="the local copy of the daily anchors (default <record-root>/anchors.jsonl)")
     parser.add_argument("--no-color", action="store_true")
     from brain import modalities
 

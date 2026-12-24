@@ -91,7 +91,8 @@ life owns the record's writer lock, so every write while it lives goes through t
   ignored.
 - `POST /api/research/rows` (added by protocols, `docs/research/protocols.md`) takes only
   the rows a protocol or the daily battery writes from outside the life: `scenario`,
-  `measure`, `protocol.step`, `perturbation` and `experiment`. The server hands the body to
+  `measure`, `protocol.step`, `perturbation`, `experiment`, `household` (a protocol set the
+  household's mode, `household.md`), and a study's `prereg` and `coding` (`rigour.md`). The server hands the body to
   `brain.research.rows.accept(record, body)`, which checks it and writes it; a refusal is
   400 with its reason. Every other row is the life's own, or has its own call.
 - `GET /api/research/alerts`: the newest welfare alerts, newest last (`governance.md`,

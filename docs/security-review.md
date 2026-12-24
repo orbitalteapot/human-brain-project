@@ -23,7 +23,7 @@ may change its unprotected code and write helper tools (`docs/self-change.md`).
 
 | ID | Severity | Finding | Status |
 |----|----------|---------|--------|
-| H1 | high | The being's own code runs uncontained in the living process: the protected set is enforced on diffs, not at run time | accepted for now; owner's decision, recommendations below |
+| H1 | high | The being's own code runs uncontained in the living process: the protected set is enforced on diffs, not at run time | mitigated (owner's decision): the life runs as its own account `hbp-life`; the record is written by another (`hbp-record`); the code it runs in the life stays uncontained there |
 | H2 | high | Self-change gate: a path git quotes (`"world/\303\251.py"`) passed the protected-path check | fixed |
 | H3 | high | Containment: host `/dev/shm` writable, `/run` sockets (session bus, user systemd) and host processes visible, only `/` read-only | fixed |
 | H4 | high | Forgetting unpickled any small file beside the checkpoint that held the person's name: a file the being's code wrote ran as the owner | fixed |
@@ -36,7 +36,7 @@ may change its unprotected code and write helper tools (`docs/self-change.md`).
 | M5 | medium | Library: the sound route took any rate (a billion Hz: gigabytes) | fixed |
 | M6 | medium | Reference world server: no home-network check at all; WebSocket hijacking from any page | fixed |
 | M7 | medium | Self-change: `conftest.py` below `tests/self/`, the owner's toolchain (requirements, `.gitmodules`, coding-assistant instruction files, ...), submodules and `scripts/enrol_owner.py` were open to it | fixed |
-| M8 | medium | The record's hash chain has no key: whoever can write the folder can rewrite and recompute all of it | accepted; anchors and a separate writer recommended |
+| M8 | medium | The record's hash chain has no key: whoever can write the folder can rewrite and recompute all of it | mitigated: a separate writer process (the life cannot write the folder) and daily anchors on another machine (a rewrite by anyone is caught) |
 | M9 | medium | The record's folder and files were made with the default umask (0755/0644): other accounts could read people's words | fixed |
 | M10 | medium | Life page (`brain/interface/server.py`): no token or Host check; `/api/pipeline?path=` reads any JSON file (the participants registry: real names) | for the merge |
 | L1 | low | `owner_token` followed symbolic links and reused a token file others could read | fixed |
@@ -56,7 +56,7 @@ What was checked and found sound is listed after the findings.
 
 ## High
 
-### H1. The being's code runs uncontained once it is committed (accepted for now)
+### H1. The being's code runs uncontained once it is committed (mitigated: its own account)
 
 **Where:** `brain/guard/selfchange.py` (the gate), `run_life.py` / `live_in_world.py` (the
 living process).
@@ -77,8 +77,48 @@ key.
 `brain/agency/mind.py`) that opens `research/days/...` when `"pytest" not in sys.modules`
 is not refused by `touched()`, passes the contained test run, and runs at the next start.
 
-**Status: accepted for now — it needs a design decision.** Recommendations, strongest
-first:
+**Status: mitigated, as the owner decided** (recommendations 1 and 2 below, and M8's
+anchors), in `deploy/accounts.sh`, `deploy/systemd/system/`, `brain/research/recorder.py`
+and `brain/research/anchor.py` (`docs/setup.md`, step 5):
+
+* **The life runs as `hbp-life`**, a system account that owns `/srv/hbp/life` and nothing
+  else: its own clone of the code (its self-change commits there, and stays automatic),
+  its checkpoints, workspace and corpora. Its units have `ProtectHome=yes` (the owner's
+  home, `~/.config/hbp`, `~/.brain/devices.json` are not there for it), `ProtectSystem=strict`
+  with only `/srv/hbp/life` writable, `NoNewPrivileges`, `PrivateTmp`, the record, the
+  record's account's home and `/etc/hbp/record.env` inaccessible, and home addresses only
+  (`IPAddressDeny=any` with the private ranges allowed). Its settings (`/etc/hbp/life.env`)
+  are root's, readable by it. It gets its own copy of what it legitimately uses: the
+  world's admin token, the research API's token, and (if the owner gives one) a device
+  registry of the devices that serve it. It runs the owner's `.venv`, which it cannot
+  change (no `.pth` of its own in the interpreter that the writer runs).
+* **The record is written by `hbp-record`** (`recorder.py`), which owns `/srv/hbp/research`
+  (folders 2750, files 0640, group `hbp-research`: the owner and the research page read it).
+  The life sends rows over a Unix socket; the writer reads the peer's uid from the kernel
+  (`SO_PEERCRED`) and lets only `hbp-life` write and the owner also `resume`; it keeps the
+  rows that are its own (`record.open`, sessions other than through begin/end, `welfare`,
+  `welfare.resume`, `forget`), gives each row its time, runs the welfare rules and holds
+  the welfare pause itself, returns rows without their salts, bounds every message, and
+  has no network (`PrivateNetwork=yes`). It runs the owner's checkout (`/srv/hbp/code`), not
+  the life's clone. The life can add rows (and lie in them, as before); it can no longer
+  change a row already written, read what others said, read the participants registry, or
+  forget anyone.
+* **Each day the record's head is copied to another machine** (M8, below).
+* `system_check.py --role spark` checks all of it: the life runs as `hbp-life`, it cannot
+  read the owner's tokens, the record is `hbp-record`'s, the writer runs as `hbp-record` and
+  refuses any other account, and the newest anchor is under 26 hours old.
+
+What remains: the being's code still runs uncontained *inside the life's account* — it can
+do anything `hbp-life` can (its own files, the world's admin token, the home network, its
+devices; a `night` report row it writes lifts the welfare pause early, since the writer
+cannot know the night happened). Recommendation 4 below stands, and matters more now:
+whoever loads the life's files (the owner's tools, `participants withdraw`) runs what the
+life wrote. Forgetting and enrolling span both accounts' stores; `docs/setup.md` gives the
+procedure (both stopped, an anchor pushed first, the record lent to `hbp-life` for that run,
+`anchor check` after); a forget split into two passes, one per account, would remove the
+lending. A single-user setup (the user units, no `accounts.sh`) is as before.
+
+The original recommendations, strongest first:
 
 1. Run the life as its own OS account that owns nothing else: no read access to
    `research/` (or only through a writer process, below), to token files, to `~/.brain`,
@@ -337,19 +377,33 @@ world is the owner's, not the research world.
 submodules refused. **Tests:** `tests/test_security_selfchange.py::test_the_owners_toolchain_and_test_collection_are_protected`,
 `::test_a_submodule_is_refused`, `::test_its_own_code_and_tests_still_pass_the_gate`.
 
-### M8. The chain has no key (accepted)
+### M8. The chain has no key (mitigated: a separate writer, daily anchors)
 
 **Where:** `brain/research/record.py`. Each row's hash is SHA-256 of its contents and the
 previous hash, from a fixed genesis. Anyone who can write `research/` can rewrite any rows
 and recompute every hash after them; `verify()` without an anchor then reports the chain
 intact. With H1, the being's code can.
 
-**Status: accepted** — a key held by the writing process would be readable by the code
-that runs in it. What makes the chain mean something is an anchor kept elsewhere:
-`verify(anchor=...)` must find a head hash copied earlier. Recommendations: researchers
-copy the head hash (the page shows it) into their notes at each visit; better, the research
-API (or a cron job under another account) appends `head.json` to a log off the Spark
-(another machine, or a write-once store) every few minutes; best, H1's separate writer.
+**Status: mitigated** (the owner's decision) — a key held by the writing process would be
+readable by the code that runs in it, so the chain stays keyless, and two things make it
+mean something:
+
+* **A separate writer** (H1): the life's account cannot write the record's folder at all.
+* **Daily anchors elsewhere** (`brain/research/anchor.py`, `hbp-anchor.timer`, as
+  `hbp-record`): each day `{seq, hash, t, day}` of the newest row is appended to a log on
+  another machine through an SSH key whose only command (`deploy/anchor-append.sh`, via
+  `restrict,command=` in `authorized_keys`) appends one checked line or reads the log
+  (`chattr +a` makes it append-only even for its owner), or to a folder mounted from
+  elsewhere; and to a local copy. `push` first checks that the chain passes through every
+  anchor known, and refuses to vouch for a rewritten record. `anchor check` (any time)
+  walks the chain through every anchor, each at its row (`verify(anchors=...)`), says
+  plainly which anchor first no longer holds and so between which rows history changed,
+  and where the local copy and the other machine disagree.
+
+What remains: rows written since the last anchor can be rewritten by whoever can write the
+folder (now only `hbp-record`, root, and a run of `withdraw` while the record is lent)
+until the next anchor; an anchor more often (the timer's `OnCalendar`) narrows that.
+Researchers may still copy the head hash (the page shows it) into their notes.
 
 ### M9. The record was readable by other accounts (fixed)
 
@@ -461,12 +515,12 @@ can keep a CPU busy; cache by time as well as by size if the record grows large.
   ids. Uvicorn trusts `X-Forwarded-For` only from 127.0.0.1 (its default), so the address
   check cannot be spoofed by a header from the network; the ASR host and Godot use the
   socket's own address.
-* **Participants registry** (`participants.py`): written 0600 through a temporary file.
+* **Participants registry** (`participants.py`): written 0600 through a temporary file (0640 in a record shared with its readers' group, H1).
 * **Distributed** (`brain/distributed/`): TLS 1.3 with a per-device pre-shared key, no
   unencrypted fallback; secrets 0600 in a 0700 folder via `mkstemp`; frame sizes checked
   before reading; no task kind that runs code (names like `run`, `shell`, `exec` cannot be
-  registered); task paths confined to the shared folder. (The life can read
-  `~/.brain/devices.json` as the same user: H1.)
+  registered); task paths confined to the shared folder. (Run as the owner, the life could
+  read `~/.brain/devices.json`: H1. Under its own account it has a registry of its own.)
 * **No pickle from the network:** the services parse JSON and WAV only.
 * **Tokens are git-ignored** (`research/`, `world/.admin-token`,
   `world/realistic/.admin-token`); programs print the token file's path, never the token.
@@ -536,3 +590,19 @@ was run.
 All pass, but one: `test_world_server.py::test_the_world_runs_much_faster_than_real_time`,
 a throughput benchmark (at least 1000 ticks a second), measured 591 on a shared machine
 with a load average of 9 to 12. It runs `World` alone, which this review did not change.
+
+H1 and M8, as the owner decided them: `tests/test_research_recorder.py` — the life's rows
+through the writer are the rows it would write itself; the writer's consequences (welfare
+rows, sessions it ended) reach the life's listeners; the writer keeps its own kinds and the
+owner's `resume`; an account that is neither the life's nor the owner's is refused
+(`SO_PEERCRED`), roles come from the peer's account; welfare runs in the writer, ends
+sessions and holds the pause, which only the owner's account lifts; a withdrawn
+participant is refused there; messages are bounded and a stalled client blocks nobody; a
+dead writer fails a request and the next connects again; a short life records through the
+writer and its research API answers; a life refuses a missing writer or one without
+welfare; a record shared with its readers' group is 0750/0640; anchors are pushed through
+the real forced command, checked, and a rewrite since an anchor (which `verify` alone does
+not see) is caught and located, a push then refused; the accounts script passes `bash -n`
+(and `shellcheck` where installed) and its dry run never touches the life's files as root;
+the system units confine each account and pass `systemd-analyze verify`; `system_check`
+sees the accounts, the writer and the anchor's age.

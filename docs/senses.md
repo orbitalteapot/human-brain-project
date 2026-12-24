@@ -342,7 +342,8 @@ The bridge's `Sensing` maps onto the contract like this:
 
 `RobotWorld.from_config(path, depth=..., sensors=...)` (and `RobotWorld(..., depth=,
 sensors=, body=)`) asks for depth and names the sensors; by default they are the body
-file's (`[body] name` in the configuration, `sim.toml`: `optimus_like`). A tick on which
+file's (the driver's body: the simulated robot's `body` in `sim.toml`, `optimus_like`; or
+`[body] name` for a driver that does not say). A tick on which
 the safety layer refused a command or clipped its walk says so in `Observation.limited`
 (never perceived): the embodiment objective leaves that tick out of the efference loss,
 so the forward model does not learn that its commands sometimes do nothing.

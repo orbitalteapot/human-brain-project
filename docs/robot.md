@@ -165,11 +165,27 @@ channel replaces the old one, which ends `cancelled`.
 
 **Drivers:**
 
-* **`SimDriver`** (`sim_driver.py`): a humanoid in the reference world. Skills have
-  durations and failure chances, velocities have a time-to-live, and it has its own
-  deadman. Masses of things, a battery that drains with walking and charges at rest,
-  motor heat, injectable faults, an e-stop and a resume button. People all round are
-  read from the world. It is conservative: it sees through walls.
+* **`SimDriver`** (`sim_driver.py`): a humanoid in the reference world, **in the body
+  its body file describes** (`body`, default `optimus_like`: `world/bodies/<name>.json`
+  or a path; `docs/body.md`). The agent joins the world in that body, so the file is
+  the one place its figures live: height and eye height (the head camera, and
+  perception's default), reach and how high it reaches, two hands, what one hand holds
+  and what it carries and lifts, its walking, backing, side-stepping and turning speeds,
+  its neck's limits. Its skills are the world's own (`world/skills.py`): each takes the
+  file's time (a grasp 2 s, opening a door 2.5 s, sitting down 3 s; a squat to the floor
+  more), a grasp holds with the file's chance (by shape, size and weight), a door or lid
+  may stick, and what is out of reach, too high or too heavy is refused at once; the legs
+  hold still while the hands work. What the wrist feels is the world's own mass of the
+  thing (`world/bodies/objects.json`). Its battery is the file's (capacity, and the draw
+  of standing, walking, working with its hands, sitting, resting); it charges while it
+  rests (`charge_hours`, the dock's figure). `walk_to` slows as it arrives (never faster
+  than it can stop in the way left, as a robot's navigation does, so the safety layer's
+  look-ahead does not stop it short of a counter by a wall). Velocities have a
+  time-to-live, and it has its own deadman. Motor heat, injectable faults, an e-stop and a resume button. People
+  all round are read from the world. It is conservative: it sees through walls. The
+  owner's safety limits stay the owner's and may be stricter than the body (the safety
+  file's 0.6 m/s binds a body that could walk faster). Another robot is another body
+  file, nothing in the driver.
   **Not simulated:** balance, falls from the legs themselves, joint torques, depth
   images (detections carry their distance), raw microphone sound, and a charging dock.
 * **`Ros2Driver`** (`ros2_driver.py`): the skeleton below.
@@ -270,9 +286,10 @@ The life attaches its record to the bridge (`RobotWorld.attach_record`).
 [driver]
 kind = "sim"            # sim | ros2 | package.module:Class
 [driver.options]        # the driver's arguments
+body = "optimus_like"   # sim: its body file (world/bodies/<name>.json, or a path beside this file)
 [perception]
 detector = "standin"    # standin | none | package.module:Class
-eye_height = 1.6
+# eye_height = 1.6      # default: the driver's (the sim's: its body file's)
 [perception.options]    # the detector's arguments
 [safety]
 config = "safety.toml"  # the owner's limits (relative to this file)
@@ -332,8 +349,8 @@ seconds; `velocity` as body-frame vx, vy, wz; `results` only on the tick a skill
 
 1. **Grow it up in the realistic house first.** The house must be a faithful copy of
    the real home, and the realistic world's body must match the robot's body: camera
-   height, reach, speed, hands. (The body spec in `world/bodies*` is being written
-   alongside this.)
+   height, reach, speed, hands. That body is a body file (`world/bodies/`,
+   `docs/body.md`); the worlds and the simulated robot read the same one.
 2. **Draw the real home in the safety file.** Copy `world/robot/safety.toml` outside
    the repository (owner-only). Set the boundary, every stair and the hob, the
    fireplace, and anything else that should be a keep-out zone, in the robot's map
@@ -348,7 +365,9 @@ seconds; `velocity` as body-frame vx, vy, wz; `results` only on the tick a skill
    the stand-in's on recorded frames.
 5. **Measure the gap.** Run the skill scripts on the real body (`sim2real run`) with no
    brain attached, then `sim2real compare`. Either close the large gaps in the
-   simulated body (durations, failure chances, speeds, noise) or know them.
+   simulated body or know them: skill times, grasp chances, speeds, battery draw are in
+   its body file (correct the file, and the worlds and the simulated robot follow), the
+   perception noise in the driver configuration.
 6. **Let it live there**, supervised:
 
         python live_in_world.py --world robot:/etc/hbp/robot.toml --checkpoint checkpoints/brain.pt
