@@ -32,6 +32,8 @@ themselves), and then, store by store:
   text, JSON or small torch file beside the checkpoint or in the record's folder.
 * **the world snapshots** (``research/replay/``, ``brain/research/replay.py``): their body and
   its track leave every frame; each rewritten file gets a ``replay`` row superseding its old hash.
+* **its bond with them** (``memory/people/bonds.json``, ``brain/selfhood/bonds.py``):
+  how warm it felt toward them, how far it trusted them, all of it, removed.
 * **the registry**: ``withdrawn`` set, the entry re-keyed ``[forgotten] R01``.
 
 Then it checks: the chain and every redacted copy verify, the lifelog's indexes find
@@ -827,6 +829,26 @@ def _people(people, stores: Stores, person: _Person, dry_run: bool) -> Dict[str,
     return counts
 
 
+# ------------------------------------------------------------------ bonds
+def _bonds(stores: Stores, person: _Person, dry_run: bool) -> Dict[str, int]:
+    """Their bond (``brain/selfhood/bonds.py``: ``memory/people/bonds.json``, by the
+    people memory's id — and by name, for one made before they were recognised)."""
+    from brain.selfhood.bonds import BONDS_FILE, Bonds
+
+    counts = {"bonds": 0}
+    path = stores.memory / "people" / BONDS_FILE if stores.memory is not None else None
+    if path is None or not path.exists():
+        return counts
+    bonds = Bonds.load(path)
+    keys = [key for key, _ in bonds if key in person.pids or person.is_name(key)]
+    counts["bonds"] = len(keys)
+    if not dry_run and keys:
+        for key in keys:
+            bonds.forget(key)
+        bonds.save(path)
+    return counts
+
+
 # ------------------------------------------------------------------ beside the checkpoint
 def _diary(stores: Stores, person: _Person, dry_run: bool) -> Dict[str, int]:
     from brain.memory import diary
@@ -1199,7 +1221,8 @@ def forget_person(who: str, stores: Optional[Stores] = None, *, also: Sequence[s
         report.stores["people_memory"] = _people(people, stores, person, True)
         for name, part in (("diary", _diary), ("transcripts", _transcripts),
                            ("episodic", _episodic), ("entities", _entities),
-                           ("household_memories", _household), ("journal", _journal)):
+                           ("household_memories", _household), ("journal", _journal),
+                           ("bonds", _bonds)):
             report.stores[name] = part(stores, person, True)
         report.stores["other_files"] = _other_files(stores, person, True, rewrite_limit)
         from .replay import forget as forget_in_replays            # the world snapshots (replay.py)
@@ -1233,7 +1256,8 @@ def forget_person(who: str, stores: Optional[Stores] = None, *, also: Sequence[s
             report.stores["people_memory"] = _people(people, stores, person, False)
             for name, part in (("diary", _diary), ("transcripts", _transcripts),
                                ("episodic", _episodic), ("entities", _entities),
-                               ("household_memories", _household), ("journal", _journal)):
+                               ("household_memories", _household), ("journal", _journal),
+                           ("bonds", _bonds)):
                 report.stores[name] = part(stores, person, False)
             report.stores["other_files"] = _other_files(stores, person, False, rewrite_limit)
             from .replay import forget as forget_in_replays        # the world snapshots (replay.py)

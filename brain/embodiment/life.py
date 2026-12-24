@@ -227,6 +227,8 @@ def encode_inputs(cfg, device, tokenizer, moments: Sequence[Moment], beings: Seq
     tokens = torch.stack([tokenizer.encode(m.heard_text) for m in moments]).to(device)
     sees, hears = "vision" in cfg.modalities, "hearing" in cfg.modalities
     world = {k: v.to(device) for k, v in stack(moments, tokenizer, cfg).items()}
+    from ..selfhood import empathy                       # friendship: bonds, cues, said
+    world.update({k: v.to(device) for k, v in empathy.stack(moments, beings, tokenizer, cfg).items()})
     inputs = dict(
         video=torch.stack([b.video(cfg) for b in beings]).to(device, dtype) if sees else None,
         audio=torch.zeros(batch, cfg.audio_samples, device=device, dtype=dtype) if hears else None,
@@ -334,6 +336,8 @@ def live_tick(being: Being, moment: Moment, sent: Action, chosen: Dict[str, torc
     option = moment.option_of(sent.target)
     spoke_before = being.spoke_at
     after = being.send(sent, target_kind(option))
+    from ..selfhood.bonds import friendship_of           # friendship: its bonds, lived
+    friendship_of(being).lived(moment.observation, after, sent)
     reward = HOMEOSTASIS * (moment.drive - drive(after.body))
     reward += activities.reward(being, after)        # API 2: learning progress, company
     answered = any(h.text and not h.own and h.speaker != "film" for h in after.heard)

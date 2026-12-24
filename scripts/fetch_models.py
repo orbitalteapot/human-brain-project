@@ -21,7 +21,8 @@ Roles:
   and the teacher's weights (``--teacher``, default the Spark's teacher, Qwen3.5-9B).
 * ``spark`` (the brain): the teacher's tokenizer and config (the teacher runs on the GPU
   PC, but the brain speaks its vocabulary), and the donor's weights when the preset
-  inherits language (``--preset spark-donor``: Qwen3.5-2B).
+  inherits language (``--preset spark-donor``: Qwen3.5-2B-Base, the plain pretrained
+  model; ``--preset spark-donor-chat``: the chat model Qwen3.5-2B — docs/friendship.md).
 * ``all``: both, for a single machine that serves everything.
 """
 

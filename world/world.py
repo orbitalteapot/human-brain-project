@@ -1720,7 +1720,25 @@ class World(WorldClient):
             state["speaking"] = True
         if other.asleep:
             state["asleep"] = True
+        mood = getattr(self.people.get(other.id), "mood", None)          # friendship: a face
+        if mood is not None and not other.asleep:
+            state["expression"] = mood.expression()
         return state
+
+    def moods(self, observer: Optional[str] = None) -> Dict[str, float]:
+        """How each person of the house feels (valence, -1 .. 1), by id and by name: the
+        world's truth, for training the being's reading of others
+        (``brain/selfhood/empathy.py``, ``world/moods.py``). Never part of an observation."""
+        out: Dict[str, float] = {}
+        for agent_id, person in self.people.items():
+            mood = getattr(person, "mood", None)
+            if mood is None:
+                continue
+            out[agent_id] = float(mood.valence)
+            name = getattr(getattr(person, "agent", None), "name", "")
+            if name:
+                out[name] = float(mood.valence)
+        return out
 
     def _marks_seen(self, other: Agent, facing: float, distance: float) -> List[str]:
         if distance > MARK_SIGHT:

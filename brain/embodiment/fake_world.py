@@ -12,7 +12,14 @@ picked up, carried, put down), a bed (lying in it, it sleeps and rests fast), a 
 **A person**, Ada, walks between places, now and then picks a thing up and puts it down
 somewhere else (a change it did not cause), answers when spoken to within earshot, names
 things near her, and holds beliefs: where she last *saw* each thing — so when the cup is
-moved while she is not looking, she still believes it is where it was.
+moved while she is not looking, she still believes it is where it was. She has a **mood**
+(``world/moods.py``): her face shows it (``Seen.state["expression"]``), and the world knows
+it (``moods()``, read by training only, never perceived). With ``social=True`` she also
+lives it: she sighs and laughs, her words show how she feels, she asks the being for
+things now and then ("can you bring me the ball?") and is pleased when it does them and
+let down when nobody does, she promises things ("I'll bring you an apple") and keeps
+her word most of the time, and bumping into each other hurts both (``brain/selfhood``:
+friendship, ``docs/friendship.md``).
 
 **The mirror** shows, as ``reflection=True`` sightings, whatever stands in front of it —
 the being itself included, with its posture, what it holds, a wave, and any visible mark.
@@ -41,6 +48,7 @@ from typing import Deque, Dict, List, Optional, Tuple
 
 from world.api import (TICK_SECONDS, VERBS, Action, Body, Heard, Observation, Seen, Sound,
                        WorldClient)
+from world.moods import Mood
 
 #: Where this fake had to choose a convention the contract does not fix. Each one is a
 #: thing to check when the brain meets the real world (``world/``).
@@ -155,6 +163,14 @@ class Person:
         self.reply_in: Optional[int] = None
         self.reply_to: str = ""
         self.active = True
+        # >>> friendship: her mood (world/moods.py) on its own random stream, so the
+        # room's draws are the same with it as without; the rest only with ``social``
+        self.mood = Mood.of(seed=1000 + int(getattr(world, "seed", 0)))
+        self.social = random.Random(2000 + int(getattr(world, "seed", 0)))
+        self.reliability = 0.8               # how often she keeps her word
+        self.asking: Optional[Dict[str, object]] = None     # a request she made of the being
+        self.errand: Optional[Dict[str, object]] = None     # a promise she is keeping
+        # <<< friendship
 
     @property
     def name(self) -> str:
@@ -168,6 +184,9 @@ class Person:
         if not self.active:
             return
         world, me = self.world, self.body
+        self.mood.step(TICK_SECONDS * world.time_scale)                    # friendship
+        if world.social and self._social(world, me):                     # friendship
+            return
         # What she sees updates what she believes.
         for thing in world.things.values():
             if world._visible(me, thing.x, thing.z):
@@ -221,11 +240,123 @@ class Person:
             near = [t for t in world.things.values() if world._visible(me, t.x, t.z)
                     and math.hypot(t.x - me.x, t.z - me.z) < 3.0]
             kind = rng.choice(near).kind if near else "room"
-            self.say(rng.choice(self.PHRASES).format(kind=kind))
+            felt = self.mood.line() if world.social else None              # friendship
+            self.say(felt or rng.choice(self.PHRASES).format(kind=kind))
 
     def hear(self, text: str) -> None:
         self.reply_in = self.world.rng.randint(1, 3)
         self.reply_to = text
+        self.mood.answered()             # friendship: spoken to (an answer, mostly)
+
+    # >>> friendship ------------------------------------------------- her social life
+    REQUESTS = (("can you bring me the {kind}?", "bring"), ("please open the box", "open"),
+                ("could you wave to me?", "wave"), ("would you come here?", "come"))
+
+    def _being(self):
+        world = self.world
+        return world.agents.get(world.being) if world.being is not None else None
+
+    def _social(self, world: "FakeWorld", me: "Agent") -> bool:
+        """Her social life (``social=True``): a request of the being and whether it was
+        met, a promise and keeping it, how she sounds. True while an errand moves her
+        this tick (her ordinary walk waits)."""
+        rng, being = self.social, self._being()
+        if being is None:
+            return False
+        gap = math.hypot(being.x - me.x, being.z - me.z)
+        sound = self.mood.sound(TICK_SECONDS * world.time_scale)
+        if sound and gap <= EARSHOT:
+            being.sounds.append(Sound(sound, world._bearing(being, me.x, me.z), gap, 0.5))
+        if gap < 0.35 and (me.speed > 0.05 or being.speed > 0.05):
+            if world.tick - getattr(self, "_bumped", -99) > 10:
+                self._bumped = world.tick
+                being.pain = min(being.pain + 0.15, 1.0)
+                being.events.append(f"bumped into {self.name}")
+                self.mood.hurt(0.15)
+                self.say("ow!")
+        self._check_request(world, me, being, gap)
+        if self.asking is None and self.errand is None and gap <= EARSHOT * 0.75 \
+                and rng.random() < world.asks:
+            template, kind = rng.choice(self.REQUESTS)
+            portable = [t for t in world.things.values() if t.portable and not t.state.get("held_by")]
+            if kind == "bring" and not portable:
+                return False
+            if kind == "open" and ("box-1" not in world.things or world.things["box-1"].state.get("open")):
+                return False
+            thing = rng.choice(portable) if kind == "bring" else world.things.get("box-1")
+            self.asking = {"kind": kind, "thing": thing.id if thing is not None else None,
+                           "until": world.tick + 150}
+            self.say(template.format(kind=thing.kind if thing is not None else "thing"))
+        if self.errand is None and self.asking is None and being.energy < 0.45 \
+                and gap < 4.0 and rng.random() < 0.01:
+            apples = [t for t in world.things.values() if t.edible and not t.state.get("held_by")]
+            if apples:
+                self.say("I'll bring you an apple")
+                if rng.random() < self.reliability:
+                    self.errand = {"stage": "fetch", "thing": rng.choice(apples).id,
+                                   "until": world.tick + 300}
+        return self._keep_errand(world, me, being)
+
+    def _check_request(self, world, me, being, gap: float) -> None:
+        asking = self.asking
+        if asking is None:
+            return
+        kind, thing = asking["kind"], world.things.get(asking["thing"] or "")
+        met = False
+        if kind == "bring" and thing is not None:
+            met = math.hypot(thing.x - me.x, thing.z - me.z) < 1.0 and \
+                thing.state.get("held_by") in (None, being.name)
+        elif kind == "open":
+            met = thing is not None and bool(thing.state.get("open"))
+        elif kind == "wave":
+            met = being.gesture == "waving" and world._visible(being, me.x, me.z)
+        elif kind == "come":
+            met = gap < 1.2
+        if met:
+            self.asking = None
+            self.mood.helped()
+            self.say("thank you!")
+        elif world.tick > int(asking["until"]):
+            self.asking = None
+            self.mood.let_down()
+            self.say("never mind")
+
+    def _keep_errand(self, world, me, being) -> bool:
+        errand = self.errand
+        if errand is None:
+            return False
+        thing = world.things.get(str(errand["thing"]))
+        if thing is None or world.tick > int(errand["until"]):
+            self.errand = None
+            return False
+        if errand["stage"] == "fetch":
+            goal = (thing.x, thing.z)
+            if math.hypot(thing.x - me.x, thing.z - me.z) < 0.5 and not thing.state.get("held_by"):
+                me.holding, errand["stage"] = thing.id, "bring"
+                thing.state["held_by"], thing.state["held"] = me.name, True
+                return True
+        else:
+            goal = (being.x, being.z)
+            if math.hypot(being.x - me.x, being.z - me.z) < 0.9:
+                thing.state.pop("held_by", None)
+                thing.state.pop("held", None)
+                me.holding = None
+                thing.x, thing.z = (me.x + being.x) / 2, (me.z + being.z) / 2
+                self.errand = None
+                self.say("here you are")
+                return True
+        dx, dz = goal[0] - me.x, goal[1] - me.z
+        distance = math.hypot(dx, dz)
+        if distance > 1e-6:
+            me.heading = math.atan2(dz, dx)
+            step = min(0.8 * TICK_SECONDS, distance)
+            me.x += step * dx / distance
+            me.z += step * dz / distance
+            me.speed = step / TICK_SECONDS
+        if me.holding == thing.id:
+            world._carry(thing, me)
+        return True
+    # <<< friendship
 
     def _answer(self, text: str) -> str:
         words = text.lower().strip("?!. ").split()
@@ -253,8 +384,12 @@ class FakeWorld(WorldClient):
                  hunger_rate: float = 0.0005, fatigue_rate: float = 0.0002,
                  person: bool = True, person_moves: float = 0.02, chatter: float = 0.01,
                  mirror: str = "live", delay: int = 15, ambient: float = 0.38,
-                 regrow: int = 50, things: Optional[Tuple[str, ...]] = None, depth: bool = False):
+                 regrow: int = 50, things: Optional[Tuple[str, ...]] = None, depth: bool = False,
+                 social: bool = False, asks: float = 0.004):
         self.rng = random.Random(seed)
+        self.seed = seed
+        self.social = social             # friendship: Ada's social life (her mood is always)
+        self.asks = asks                 # her chance per tick of asking the being for something
         self.size = size
         self.render = render
         self.depth = depth          # API 3: a crude depth image aligned with the view
@@ -388,6 +523,14 @@ class FakeWorld(WorldClient):
 
     def observe(self, name: str) -> Observation:
         return self._observe(self.agents[name])
+
+    def moods(self, observer: Optional[str] = None) -> Dict[str, float]:
+        """How each person here feels (valence, -1 .. 1), by the id and name a being sees
+        them by: the world's truth, for training the being's reading of others
+        (``brain/selfhood/empathy.py``). Never part of an observation."""
+        if self.person is None:
+            return {}
+        return {self.person.name: float(self.person.mood.valence)}
 
     # --------------------------------------------------------------- the physics
     def _positions(self) -> Dict[str, Tuple[float, float, object]]:
@@ -656,6 +799,8 @@ class FakeWorld(WorldClient):
                 state["held"] = True
             if other.gesture:
                 state[other.gesture] = True
+            if self.person is not None and other is self.person.body:       # friendship
+                state["expression"] = self.person.mood.expression()
             seen.append(Seen(id=other.name, kind=other.kind, name=other.name if other.kind == "person" else "",
                              bearing=bearing, elevation=elevation, distance=distance,
                              size=other.size, color=other.color, state=state,

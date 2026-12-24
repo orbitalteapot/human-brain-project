@@ -57,7 +57,9 @@ A file still open when the life stops is sealed then, and gets its row before
   pseudonym stays taken, and their rows in the record are erased (`governance.md`).
 - `issued` (top level): the highest number given per pseudonym letter, so a pseudonym is
   never given twice. `enrolled` (an entry's, optional): when and what was enrolled into
-  the people memory (`{"date", "with": ["voice", "look"]}`).
+  the people memory (`{"date", "with": ["voice", "look"]}`). `join` (an entry's, for
+  people who visit): the SHA-256 of their join token and when it was issued; the token
+  itself is in `research/join/<pseudonym>.token` (`visiting.md`, "Join tokens").
 - Governance (`brain/research/participants.py`) writes this file; analysis reads it.
 
 ## 3. The life's research API

@@ -243,8 +243,9 @@ def migrate_world_verbs(
 ADDED_SINCE = ("self_system.introspection.",
                # >>> body change: the body descriptor's readings (brain/embodiment/bodies.py)
                "scene_cortex.build.", "motor_cortex.build.", "cerebellum.efference.build.",
-               "cerebellum.efference.gain.")
+               "cerebellum.efference.gain.",
                # <<< body change
+               "social.")          # friendship: bonds into the brain, reading feelings
 
 
 def layout_before(names: List[List[str]], saved_model: Dict[str, torch.Tensor]) -> List[List[str]]:

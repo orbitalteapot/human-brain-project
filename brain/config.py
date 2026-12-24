@@ -579,7 +579,10 @@ PRESETS = {
     },
     # >>> donor: the Spark with inherited language (docs/language.md). Reading, speech
     # and the workspace begin as Qwen3.5-2B's layers — a hybrid reasoning model of the
-    # teacher's family — so the core's width is its hidden size, 2048. Speech takes its
+    # teacher's family — so the core's width is its hidden size, 2048. The PLAIN model
+    # (Qwen/Qwen3.5-2B-Base: pretrained, not instruction- or chat-tuned), so it does not
+    # inherit an assistant's habit of agreeing and pleasing (friendship above obedience,
+    # docs/friendship.md); the chat model is ``spark-donor-chat``. Speech takes its
     # whole 24-layer decoder and head, reading its first 4 layers, the workspace 16 of
     # them evenly spaced; the rest of the brain is grown at that width. Counted on the
     # meta device: 3.99B trainable with the full 248k vocabulary (3.61B with a 64k sub:
@@ -590,12 +593,23 @@ PRESETS = {
                    "episodic_capacity": 1000000, **BORROWED, "transformer_layers": 16,
                    "text_encoder_layers": 4, "temporal_encoder_layers": 2,
                    "borrowed_hearing_layers": 3, "cerebellum_layers": 2,
+                   "narrative_layers": 4, "language_init": "donor:Qwen/Qwen3.5-2B-Base"},
+        "batch_size": 10,
+        "note": "3.99B trainable (3.03B inherited from Qwen3.5-2B-Base, the plain model: "
+                "speech its 24 layers, reading 4, the workspace 16; the self grown) · senses "
+                "above frozen DINOv2-B and Whisper-turbo (on feature hosts) · <=70 GB of 128 · "
+                "160 windows/step",
+    },
+    # The same with the assistant-tuned (chat) donor, kept by name: its language comes
+    # with a habit of agreeing (brain/eval/autonomy.py measures it).
+    "spark-donor-chat": {
+        "config": {"model_dim": 2048, "memory_dim": 2816, "sequence_length": 16,
+                   "episodic_capacity": 1000000, **BORROWED, "transformer_layers": 16,
+                   "text_encoder_layers": 4, "temporal_encoder_layers": 2,
+                   "borrowed_hearing_layers": 3, "cerebellum_layers": 2,
                    "narrative_layers": 4, "language_init": "donor:Qwen/Qwen3.5-2B"},
         "batch_size": 10,
-        "note": "3.99B trainable (3.03B inherited from Qwen3.5-2B: speech its 24 layers, "
-                "reading 4, the workspace 16; the self grown) · senses above frozen "
-                "DINOv2-B and Whisper-turbo (on feature hosts) · <=70 GB of 128 · "
-                "160 windows/step",
+        "note": "as spark-donor, inheriting from the chat model Qwen3.5-2B (assistant-tuned)",
     },
     # <<< donor
     "cpu": {

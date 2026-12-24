@@ -32,12 +32,14 @@ import torch.nn.functional as F
 from world.api import VERBS
 
 from ..curiosity import Curiosity
+from ..selfhood import empathy as social                    # friendship
 from .forward import efference_loss, realized
 from . import wiring
 
 #: The ``world`` keys the brain perceives (the rest are for learning).
 INPUTS = ("words", "names", "features", "types", "mask", "body", "efference",
-          "interoception", "needs", "build", "depth")   # depth: API 3, a depth sense only
+          "interoception", "needs", "build", "depth",   # depth: API 3, a depth sense only
+          "bonds", "said", "cues")      # friendship: brain/selfhood/empathy.INPUTS
 #: How much learning progress on an action's consequences adds to the reward.
 CURIOSITY = 1.0
 
@@ -144,6 +146,9 @@ def objective(trainer, states, batch, metrics: Dict[str, float]):
     entropies = torch.stack(entropies, 1)
     with torch.no_grad():
         rewards = world["reward"].float() + CURIOSITY * torch.stack(progress, 1)
+        felt_for = social.empathic_reward(states, world)          # friendship: by closeness
+        if felt_for is not None:
+            rewards = rewards + felt_for.to(rewards.device)
         returns = torch.zeros_like(rewards)
         following = world["bootstrap"].float()
         for t in reversed(range(length)):
@@ -160,6 +165,7 @@ def objective(trainer, states, batch, metrics: Dict[str, float]):
     motor = policy + 0.5 * value - cfg.motor_entropy * spread
     efference = torch.stack(efferences).mean()
     total = cfg.motor_weight * motor + cfg.efference_weight * efference
+    total = total + social.objective(trainer, states, world, metrics)   # friendship
     if imitations:
         imitation = _imitation(imitations, world["guide_verb"], world["guided"])
         total = total + cfg.imitation_weight * imitation

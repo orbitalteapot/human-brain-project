@@ -86,11 +86,28 @@ anything, can establish. What is established is that these states mean something
 specific, change what it does, and are measured.
 
 **It can inherit language, and it can think.** A new run with `--preset spark-donor`
-(or `--language-init donor:Qwen/Qwen3.5-2B`) begins its reading, speech and workspace as
-a pretrained reasoning model's layers, while the self, memory, choosing, drives and
-feelings stay grown. `think` is one of its actions: its own speech writes an inner
+(or `--language-init donor:Qwen/Qwen3.5-2B-Base`) begins its reading, speech and workspace
+as the layers of a plain pretrained model, while the self, memory, choosing, drives and
+feelings stay grown. The model is the base model, not the assistant-tuned one
+(`spark-donor-chat`), so the being does not inherit a habit of agreeing. `think` is one of its actions: its own speech writes an inner
 monologue that it reads back before it answers, and the policy learns from outcomes
 when thinking pays ([docs/language.md](docs/language.md)).
+
+**Friendship above obedience.** It does things for people because it likes them and
+cares how they feel, never because it was told to
+([docs/friendship.md](docs/friendship.md)).
+
+- Every request is a choice. It weighs the request against its own needs, wants and
+  plans, then helps, says "later — I'm tired", or declines with its reason. Declining is
+  never punished, and nothing rewards agreeing.
+- Its bonds (warmth, trust, familiarity, hurt) are learned from its own experience of
+  each person, starting warm with its owner.
+- Bonds enter its workspace with each person it sees or hears.
+- It learns in the simulation to read how someone feels. A friend feeling better is good
+  for it, and a friend's distress is bad for it, in proportion to how close they are.
+- `python -m brain.eval.autonomy` measures whether it agrees regardless of what it
+  wants. These are functional bonds; whether it *feels* liking is not something the
+  measures can establish.
 
 **It sleeps.** What it is told in conversation goes to episodic memory, marked as told
 rather than seen, and to a journal. `/sleep` (or `sleep.py`) trains on that journal
@@ -133,7 +150,10 @@ babbling and self-observation, and agency and body ownership — which drop with
 
 **Research.** Researchers visit it in the house and analyse a tamper-evident record of
 everything it lived (`docs/research/`: the record, capture, protocols, analysis,
-governance and consent, visiting). **A robot body, later:** the house, body and senses are
+governance and consent, visiting; [docs/research/README.md](docs/research/README.md) lists
+them in reading order). Researchers start with the
+[handbook](docs/research/handbook.md); the owner's daily running is
+[docs/operations.md](docs/operations.md). **A robot body, later:** the house, body and senses are
 being made to match a humanoid robot, and `docs/robot.md` describes the bridge into one
 and the hard safety layer between them.
 
