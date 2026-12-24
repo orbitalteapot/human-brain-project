@@ -23,6 +23,7 @@ const Minds = preload("res://scripts/minds.gd")
 const Activities = preload("res://scripts/activities.gd")
 const Skills = preload("res://scripts/skills.gd")
 const Sensors = preload("res://scripts/sensors.gd")     # API 3: a robot's senses
+const House = preload("res://scripts/house.gd")
 
 signal ticked(tick: int)
 
@@ -71,6 +72,7 @@ var _bodies_root: Node3D
 var activities = null            # API 2: scripts/activities.gd (the television, books, radio, games, stove)
 var skills = null                # API 3: scripts/skills.gd (a being's body and its skills)
 var body_spec: Dictionary = {}   # the body a being joins in unless it asks for another (--body)
+var house: Dictionary = {}        # which house this is and today's variation (scripts/house.gd)
 
 
 # ------------------------------------------------------------------------- set up --
@@ -96,8 +98,7 @@ func setup(options: Dictionary) -> void:
 	if body_spec.has("error"):
 		push_error("--body: " + str(body_spec["error"]) + "; a being lives in the human_adult body")
 		body_spec = Skills.load_body("human_adult")
-	layout = Layout.new()
-	layout.load_file()
+	layout = House.prepare(self, opts)         # the designed house or an imported home, varied if asked
 	furniture = layout.furniture
 	doors = layout.doors
 	mirrors = layout.mirrors
@@ -139,7 +140,8 @@ func setup(options: Dictionary) -> void:
 			people[agent.id] = person
 		for person in people.values():
 			person.settle()
-	sky.update(clock(), day_of_year(), raining())
+	House.styled(self)                       # the day's materials and light (sky.update)
+	House.logged(self)
 	for line in assets.log_lines:
 		print(line)
 
@@ -543,6 +545,7 @@ func _step() -> void:
 	tick += 1
 	if clock_mode == "sim":
 		sim_seconds += C.TICK_SECONDS
+	House.daily(self)                        # a new day: the house varied anew (when --vary)
 	for person in people.values():
 		person.agent.action = person.decide()
 	for a in agents.values():
@@ -2387,5 +2390,5 @@ func snapshot() -> Dictionary:
 		speech.append({"tick": s[0], "speaker": s[1], "text": s[2]})
 	return {"tick": tick, "clock": C.r4(clock()), "day": day(), "day_of_year": day_of_year(), "sun": C.r4(sun()),
 		"raining": raining(), "agents": list, "things": thing_list, "doors": door_list, "mirrors": mirror_list,
-		"fires": fires, "speech": speech, "lockstep": lockstep,
+		"fires": fires, "speech": speech, "lockstep": lockstep, "house": House.key(self),
 		"activities": activities.snapshot() if activities != null else null}

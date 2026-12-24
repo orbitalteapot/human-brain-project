@@ -139,6 +139,8 @@ Server options (after `--`):
 | `--admin-token-file PATH` | where a token the world makes is kept (default `world/realistic/.admin-token`, mode 0600) |
 | `--library URL` | the owner's library service (`python -m world.library serve`, see "Activities") |
 | `--body NAME` | the body a being lives in unless it joins with another (`"body"` in its join): `world/bodies/NAME.json`, `human_adult` by default, `optimus_like` for a humanoid robot's — its figure, eye height, reach, speeds and skills that take time and can fail (`docs/body.md`) |
+| `--home NAME` | an imported scan of the owner's home (`homes/NAME/house.json`, made by `python -m world.realistic.import_home`) instead of the designed house (`docs/houses.md`) |
+| `--vary [--vary-seed N] [--vary-level 0..1] [--vary-every day\|start]` | the house varied each world day: light, materials, furniture places, clutter, doors, curtains (`variation.json`; the same record the reference world computes; reported in `hello` as `house`) |
 
 **The being's eyes need a GPU display.** `--headless` runs the whole world, including
 people, physics, sight, hearing and scenarios, but renders nothing, so observations come

@@ -127,10 +127,13 @@ class LifeSchedule:
 
 
 # ------------------------------------------------------------------ worlds
-def reference_worlds(cfg, beings: int, seed: int = 0, body: Optional[str] = None) -> List[object]:
+def reference_worlds(cfg, beings: int, seed: int = 0, body: Optional[str] = None, house=None
+                     ) -> List[object]:
     """Its copies of the house: the first a kitchen that resets (learning to eat), the
     rest the whole house with the household in it. With vision, every one renders.
-    ``body``: the body it lives in (``world/bodies``; default the reference body)."""
+    ``body``: the body it lives in (``world/bodies``; default the reference body).
+    ``house`` (--home / --vary, ``live_in_world.house_options``): the whole-house copies
+    are that home, or varied (docs/houses.md); the kitchen stays the designed one."""
     from world import World
 
     from .reference import Feeding
@@ -142,6 +145,12 @@ def reference_worlds(cfg, beings: int, seed: int = 0, body: Optional[str] = None
     for index in range(max(int(beings), 1)):
         if index == 0 and beings > 1:
             out.append(Feeding(seed=seed, eyes=renders, view_size=size, body=body))
+        elif house is not None and (house.home or house.vary):
+            from world.homes import household_for, place_for
+
+            out.append(World(seed=seed + index, start="07:00", eyes=renders, view_size=size,
+                             place=place_for(house.home, house.vary, house.vary_seed + index, house.vary_level),
+                             people=household_for(house.home), body=body))
         else:
             out.append(World(seed=seed + index, start="07:00", eyes=renders, view_size=size, body=body))
         world = getattr(out[-1], "world", out[-1])

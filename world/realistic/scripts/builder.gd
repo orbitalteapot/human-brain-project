@@ -16,6 +16,10 @@ var fires: Dictionary = {}        # furniture id -> {light, particles, embers}
 var colliders: Dictionary = {}    # instance id -> {id, kind}
 var fills: Array = []             # [{light, daylight}] daylight bounced indoors (no baked GI)
 var screens: Dictionary = {}      # API 2: television id -> its picture's material (the film drawn on it)
+var floors: Dictionary = {}       # room name -> its floor meshes (the day's floor material: house.gd)
+var curtains: Dictionary = {}     # window id -> {a, b, left, right, inside: Vector2}
+var furniture_bodies: Dictionary = {}
+var scan: Node3D = null           # an imported home's scanned mesh, when it shows that
 
 
 func build(parent: Node3D, the_layout, the_assets, high_quality: bool) -> Node3D:
@@ -24,6 +28,8 @@ func build(parent: Node3D, the_layout, the_assets, high_quality: bool) -> Node3D
 	root = Node3D.new()
 	root.name = "Place"
 	parent.add_child(root)
+	if layout.data.has("scan_mesh"):
+		_scan_mesh(layout.data["scan_mesh"])  # first: if it cannot be loaded, the walls are drawn
 	_ground()
 	_floors_and_ceilings()
 	for piece in layout.pieces:
@@ -72,7 +78,9 @@ func _ground() -> void:
 	var mi = MeshInstance3D.new()
 	mi.mesh = plane
 	mi.material_override = assets.material("grass", null, 1.0)
-	mi.position = Vector3(6, -0.002, 0)
+	var middle = C.v2(layout.data.get("scenery", {}).get("ground_centre", [6.0, 0.0]))
+	mi.position = C.p2g(middle.x, middle.y, -0.002)
+	body.position = C.p2g(middle.x - 6.0, middle.y, 0.0)
 	root.add_child(mi)
 	# A gravel path from the gate to the front door.
 	var path: Array = layout.data.get("scenery", {}).get("path", [])
@@ -99,8 +107,11 @@ func _floors_and_ceilings() -> void:
 		var w = float(r[2]) - float(r[0])
 		var d = float(r[3]) - float(r[1])
 		var c = Vector2((float(r[0]) + float(r[2])) * 0.5, (float(r[1]) + float(r[3])) * 0.5)
-		var floor_mat = assets.material(str(zone.get("floor", "floor_wood")), null)
-		Props.box(Vector3(w, 0.04, d), floor_mat, C.p2g(c.x, c.y, -0.02), root)
+		var floor_mat = assets.material(str(zone.get("floor", "floor_wood")), null, 1.0,
+			C.color_of(zone["floor_shade"]) if zone.has("floor_shade") else null)
+		var floor_mesh = Props.box(Vector3(w, 0.04, d), floor_mat, C.p2g(c.x, c.y, -0.02), root)
+		floor_mesh.set_meta("floor_of", str(zone["name"]))
+		floors.get_or_add(str(zone["name"]), []).append(floor_mesh)
 		var ceil = Props.box(Vector3(w, 0.1, d), assets.material("ceiling"), C.p2g(c.x, c.y, layout.wall_height + 0.05), root)
 		ceil.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		# Long rooms (the hall) get a fill at each end, so a face at the mirror is lit.
@@ -142,7 +153,8 @@ func _outside_sign(a: Vector2, b: Vector2) -> float:
 	var dir = (b - a).normalized()
 	var normal = Vector2(-dir.y, dir.x)
 	var mid = (a + b) * 0.5
-	return 1.0 if (mid + normal * 0.3).distance_to(Vector2(6, 4)) > mid.distance_to(Vector2(6, 4)) else -1.0
+	var middle: Vector2 = layout.centre()
+	return 1.0 if (mid + normal * 0.3).distance_to(middle) > mid.distance_to(middle) else -1.0
 
 
 func _mirror_wall(a: Vector2, b: Vector2) -> bool:
@@ -151,6 +163,21 @@ func _mirror_wall(a: Vector2, b: Vector2) -> bool:
 		if absf(a.y - b.y) < 0.01 and absf(a.y - m["a"].y) < 0.01:
 			return true
 		if absf(a.x - b.x) < 0.01 and absf(a.x - m["a"].x) < 0.01:
+			return true
+		if _on_mirror_line(a, m) and _on_mirror_line(b, m):
+			return true                          # a wall at another angle (an imported home's)
+	return false
+
+
+func _on_mirror_line(p: Vector2, m: Dictionary) -> bool:
+	var dir: Vector2 = (m["b"] - m["a"]).normalized()
+	var rel: Vector2 = p - m["a"]
+	return absf(rel.x * dir.y - rel.y * dir.x) < 0.02
+
+
+func _on_any_mirror_line(p: Vector2) -> bool:
+	for id in layout.mirrors:
+		if _on_mirror_line(p, layout.mirrors[id]):
 			return true
 	return false
 
@@ -213,6 +240,8 @@ func _piece(piece: Dictionary) -> void:
 		for p in [a, b, mid]:
 			var post = Props.box(Vector3(0.05, top_z - layout.window_sill, 0.06), frame, C.p2g(p.x, p.y, (layout.window_sill + top_z) * 0.5), root)
 			post.rotation.y = yaw
+		if layout.data.has("curtains"):
+			_curtain(piece)
 	elif kind == "door":
 		_door(piece)
 	elif kind == "arch":
@@ -239,13 +268,16 @@ func _corners() -> void:
 			var mat = assets.material("wall_exterior" if style == "exterior" else "wall_plaster")
 			# A hair thinner than the walls, so no face of it lies in a wall's face.
 			var col = Props.box(Vector3(t * 0.96, layout.wall_height - 0.004, t * 0.96), mat, C.p2g(p.x, p.y, layout.wall_height * 0.5), root)
-			col.layers = C.bit(C.V_MIRROR_WALL) if p.y >= 7.99 else C.bit(C.V_WORLD)
+			col.layers = C.bit(C.V_MIRROR_WALL) if _on_any_mirror_line(p) else C.bit(C.V_WORLD)
+			col.visible = bool(layout.data.get("walls_visible", true))
 			var body = _static("corner_" + k, "corner", "wall", C.L_WORLD | C.L_PARTITIONS)
 			root.add_child(body)
 			_shape(body, Vector3(t, layout.wall_height, t), C.p2g(p.x, p.y, layout.wall_height * 0.5))
 
 
 func _wall_visual(a: Vector2, b: Vector2, z0: float, z1: float, style: String, full: bool, layers: int) -> void:
+	if not bool(layout.data.get("walls_visible", true)) and style != "fence":
+		return                                   # the scanned mesh shows this wall (collision stays)
 	var t: float = layout.wall_thickness
 	var extend = 0.0
 	if style == "fence":
@@ -382,18 +414,144 @@ func set_mirror_covered(id: String, covered: bool) -> void:
 func _furniture(furn: Dictionary) -> void:
 	var body = _static("furniture_" + str(furn["id"]), str(furn["id"]), str(furn["kind"]), C.L_WORLD)
 	root.add_child(body)
+	furniture_bodies[furn["id"]] = body
 	for b in furn["boxes"]:
 		var c = Vector2((float(b[0]) + float(b[2])) * 0.5, (float(b[1]) + float(b[3])) * 0.5)
 		var top = float(b[4])
 		_shape(body, Vector3(float(b[2]) - float(b[0]), top, float(b[3]) - float(b[1])), C.p2g(c.x, c.y, top * 0.5))
-	var visual = Props.furniture(furn, assets)
-	root.add_child(visual)
-	furniture_nodes[furn["id"]] = visual
+	_furniture_visual(furn)
 	if bool(furn.get("fire", false)):
 		_fire(furn)
+
+
+func _furniture_visual(furn: Dictionary) -> void:
+	var visual: Node3D = null
+	if str(furn.get("visual", "")) == "scan" and scan != null:
+		visual = Node3D.new()                    # the scanned mesh shows it
+		visual.name = "furn_" + str(furn["id"])
+	elif str(furn.get("mesh", "")) != "":
+		visual = _own_mesh(furn)
+	if visual == null:
+		visual = Props.furniture(furn, assets)
+	root.add_child(visual)
+	furniture_nodes[furn["id"]] = visual
 	var picture = visual.find_child("screen", true, false)
 	if picture != null:
 		screens[furn["id"]] = picture.material_override
+
+
+func _own_mesh(furn: Dictionary) -> Node3D:
+	# An imported home's own mesh for a piece (homes/NAME/meshes/...), fitted to its box.
+	var path = str(furn["mesh"])
+	if not path.is_absolute_path() and not path.begins_with("res://"):
+		path = layout.dir.path_join(path)
+	var model: Node3D = assets.load_file_scene(path)
+	if model == null:
+		return null
+	var root_node = Node3D.new()
+	root_node.name = "furn_" + str(furn["id"])
+	var centre: Vector2 = furn["center"]
+	root_node.position = C.p2g(centre.x, centre.y, 0.0)
+	var ext: Array = furn["extent"]
+	var holder = Node3D.new()
+	holder.add_child(model)
+	assets.fit(model, Vector3(float(ext[2]) - float(ext[0]), float(furn["top"]), float(ext[3]) - float(ext[1])), false)
+	root_node.add_child(holder)
+	return root_node
+
+
+func rebuild_furniture(id: String, furn: Dictionary, delta: Vector2 = Vector2.ZERO) -> void:
+	# A piece moved or recoloured by the day's variation: its body moves, its visual is redrawn.
+	if furniture_bodies.has(id) and delta != Vector2.ZERO:
+		furniture_bodies[id].position += Vector3(delta.x, 0.0, -delta.y)
+	if furniture_nodes.has(id):
+		var old: Node3D = furniture_nodes[id]
+		old.get_parent().remove_child(old)
+		old.queue_free()
+	var had_screen = screens.has(id)
+	var picture_texture = screens[id].albedo_texture if had_screen else null
+	_furniture_visual(furn)
+	if had_screen and screens.has(id) and picture_texture != null:
+		screens[id].albedo_texture = picture_texture
+		screens[id].albedo_color = Color.WHITE
+
+
+func restyle(the_layout) -> void:
+	# The day's materials: every surface drawn with its role's material again (the role may
+	# be drawn with another fetched material today, and shaded), each room's floor its own.
+	for n in root.find_children("*", "MeshInstance3D", true, false):
+		var mi: MeshInstance3D = n
+		if mi.has_meta("floor_of"):
+			var zone: Dictionary = the_layout.zone(str(mi.get_meta("floor_of")))
+			mi.material_override = assets.material(str(zone.get("floor", "floor_wood")), null, 1.0,
+				C.color_of(zone["floor_shade"]) if zone.has("floor_shade") else null)
+			continue
+		var mat = mi.material_override
+		if mat != null and mat.has_meta("role"):
+			mi.material_override = assets.material(str(mat.get_meta("role")),
+				mat.get_meta("tint") if mat.has_meta("tint") else null, float(mat.get_meta("scale", 1.0)),
+				mat.get_meta("shade") if mat.has_meta("shade") else null)
+
+
+func _curtain(piece: Dictionary) -> void:
+	# Two curtains inside a window, drawn back to the day's share (visual only: sight and
+	# light in the logic pass the window as before).
+	var a: Vector2 = piece["a"]
+	var b: Vector2 = piece["b"]
+	var dir = (b - a).normalized()
+	var normal = Vector2(-dir.y, dir.x)
+	var s = _outside_sign(a, b) if piece.get("style", "") == "exterior" else 1.0
+	var inside = -normal * s * (layout.wall_thickness * 0.5 + 0.06)
+	var cloth = assets.material("linen", Color(0.82, 0.76, 0.66))
+	var z0 = layout.window_sill - 0.15
+	var z1 = minf(layout.window_top + 0.15, layout.wall_height - 0.05)
+	var panels = []
+	for i in 2:
+		var mi = Props.box(Vector3(1.0, z1 - z0, 0.03), cloth, Vector3.ZERO, root)
+		mi.rotation.y = dir.angle()
+		panels.append(mi)
+	curtains[piece["id"]] = {"a": a, "b": b, "inside": inside, "z0": z0, "z1": z1, "left": panels[0], "right": panels[1]}
+	set_curtains(str(piece["id"]), float(layout.curtains.get(piece["id"], 1.0)))
+
+
+func set_curtains(id: String, share_open: float) -> void:
+	if not curtains.has(id):
+		return
+	var c: Dictionary = curtains[id]
+	var a: Vector2 = c["a"]
+	var b: Vector2 = c["b"]
+	var length = a.distance_to(b)
+	var dir = (b - a).normalized()
+	var w = maxf(0.12, (1.0 - clampf(share_open, 0.0, 1.0)) * 0.5 * length + 0.06)
+	var z = (float(c["z0"]) + float(c["z1"])) * 0.5
+	var left: Vector2 = a + dir * (w * 0.5 - 0.06) + c["inside"]
+	var right: Vector2 = b - dir * (w * 0.5 - 0.06) + c["inside"]
+	c["left"].scale = Vector3(w, 1.0, 1.0)
+	c["left"].position = C.p2g(left.x, left.y, z)
+	c["right"].scale = Vector3(w, 1.0, 1.0)
+	c["right"].position = C.p2g(right.x, right.y, z)
+
+
+func _scan_mesh(spec: Dictionary) -> void:
+	# An imported home's scanned mesh, placed as the importer aligned it (rotated about the
+	# vertical, scaled, moved): plan = rotate(scale * (x, -z)) + offset, height = scale * y + offset z.
+	var path = str(spec.get("file", ""))
+	if not path.is_absolute_path() and not path.begins_with("res://"):
+		path = layout.dir.path_join(path)
+	var model: Node3D = assets.load_file_scene(path)
+	if model == null:
+		push_warning("the scanned mesh %s could not be loaded; the house is drawn from its description" % path)
+		layout.data["walls_visible"] = true
+		return
+	var holder = Node3D.new()
+	holder.name = "scan"
+	var off: Array = spec.get("offset", [0.0, 0.0, 0.0])
+	holder.position = C.p2g(float(off[0]), float(off[1]), float(off[2]) if off.size() > 2 else 0.0)
+	holder.rotation.y = deg_to_rad(float(spec.get("rotation_deg", 0.0)))
+	holder.scale = Vector3.ONE * float(spec.get("scale", 1.0))
+	holder.add_child(model)
+	root.add_child(holder)
+	scan = holder
 
 
 func set_screen(id: String, image) -> void:
@@ -420,6 +578,12 @@ func _fire(furn: Dictionary) -> void:
 	var ext: Array = furn["extent"]
 	var back_x = float(ext[0]) + 0.55
 	var pos = C.p2g(back_x, centre.y, top + 0.12)
+	if furn.get("facing", null) != null:
+		# A hearth facing elsewhere (an imported home's): the fire 0.55 m in from its back.
+		var dir = Vector2(cos(float(furn["facing"])), sin(float(furn["facing"])))
+		var depth = absf(dir.x) * (float(ext[2]) - float(ext[0])) + absf(dir.y) * (float(ext[3]) - float(ext[1]))
+		var spot: Vector2 = centre - dir * (depth * 0.5) + dir * minf(0.55, depth * 0.9)
+		pos = C.p2g(spot.x, spot.y, top + 0.12)
 	var light = OmniLight3D.new()
 	light.light_color = Color(1.0, 0.55, 0.25)
 	light.light_energy = 2.2
@@ -467,11 +631,12 @@ func set_fire(id: String, lit: bool) -> void:
 		fires[id]["flames"].visible = lit
 
 
-func daylight(level: float, gi: bool) -> void:
+func daylight(level: float, gi: bool, tint: Color = Color(0.95, 0.97, 1.0)) -> void:
 	# What daylight bounces round a room through its windows and doors; with real-time GI
 	# (SDFGI) the engine does most of it and the fill is only a touch.
 	for f in fills:
 		var light: OmniLight3D = f["light"]
+		light.light_color = tint
 		light.light_energy = (0.35 if gi else 1.1) * level * float(f["daylight"])
 		light.visible = light.light_energy > 0.01
 

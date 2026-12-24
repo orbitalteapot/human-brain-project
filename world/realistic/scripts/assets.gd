@@ -12,6 +12,10 @@ var _materials: Dictionary = {}
 var _models: Dictionary = {}
 var _textures: Dictionary = {}
 var log_lines: Array = []
+# The day's variation (scripts/house.gd): a role drawn with another fetched material, and a
+# colour shade per role; empty when the house is not varied.
+var remap: Dictionary = {}
+var role_shades: Dictionary = {}
 
 # Placeholder looks for each material role: colour, roughness, metallic.
 const LOOKS := {
@@ -34,6 +38,21 @@ const LOOKS := {
 	"stone": [Color(0.5, 0.48, 0.45), 0.9, 0.0],
 	"bark": [Color(0.3, 0.22, 0.15), 0.95, 0.0],
 	"leaves": [Color(0.22, 0.42, 0.16), 0.8, 0.0],
+	# Alternatives the house's variation swaps in (variation.json; fetched like the rest).
+	"floor_wood_dark": [Color(0.34, 0.22, 0.14), 0.5, 0.0],
+	"floor_oak": [Color(0.68, 0.52, 0.34), 0.55, 0.0],
+	"floor_carpet": [Color(0.5, 0.46, 0.42), 1.0, 0.0],
+	"floor_tiles_dark": [Color(0.32, 0.33, 0.34), 0.3, 0.0],
+	"wall_paint": [Color(0.86, 0.89, 0.9), 0.85, 0.0],
+	"wall_paint_warm": [Color(0.93, 0.86, 0.74), 0.85, 0.0],
+	"wall_wallpaper": [Color(0.78, 0.8, 0.7), 0.9, 0.0],
+	"wall_exterior_brick": [Color(0.6, 0.32, 0.24), 0.95, 0.0],
+	"wall_exterior_wood": [Color(0.55, 0.42, 0.3), 0.85, 0.0],
+	"fabric_wool": [Color(0.45, 0.5, 0.42), 1.0, 0.0],
+	"fabric_velvet": [Color(0.3, 0.25, 0.5), 0.7, 0.0],
+	"fabric_linen": [Color(0.78, 0.74, 0.66), 0.95, 0.0],
+	"wood_oak": [Color(0.68, 0.5, 0.3), 0.6, 0.0],
+	"wood_walnut": [Color(0.36, 0.24, 0.16), 0.55, 0.0],
 }
 
 
@@ -82,18 +101,36 @@ func texture(path: String, srgb: bool = true) -> Texture2D:
 	return tex
 
 
-func material(role: String, tint = null, world_scale: float = 1.0) -> Material:
+func material(asked: String, tint = null, world_scale: float = 1.0, shade = null) -> Material:
 	# A PBR material for a role ("floor_wood", "wall_plaster", ...), mapped triplanar in world
-	# space so no geometry needs UVs. ``tint`` overrides the placeholder colour.
-	var key = "%s|%s|%s" % [role, str(tint), str(world_scale)]
+	# space so no geometry needs UVs. ``tint`` overrides the placeholder colour; ``shade``
+	# (and the day's shade for the role) multiplies the colour; the day's variation may draw
+	# the role with another material (``remap``).
+	var role: String = remap.get(asked, asked)
+	var mult = Color(1, 1, 1)
+	if role_shades.has(asked):
+		mult = role_shades[asked]
+	if shade is Color:
+		mult = Color(mult.r * shade.r, mult.g * shade.g, mult.b * shade.b)
+	var key = "%s|%s|%s|%s" % [role, str(tint), str(world_scale), str(mult)]
 	if _materials.has(key):
 		return _materials[key]
 	var mat = StandardMaterial3D.new()
-	var look: Array = LOOKS.get(role, [Color(0.6, 0.6, 0.6), 0.8, 0.0])
+	mat.set_meta("role", asked)
+	mat.set_meta("tint", tint)
+	mat.set_meta("scale", world_scale)
+	mat.set_meta("shade", shade)
+	var look: Array = LOOKS.get(role, LOOKS.get(asked, [Color(0.6, 0.6, 0.6), 0.8, 0.0]))
 	mat.albedo_color = tint if tint is Color else look[0]
 	mat.roughness = look[1]
 	mat.metallic = look[2]
 	var entry: Dictionary = manifest.get("materials", {}).get(role, {})
+	if entry.is_empty() and role != asked and not manifest.get("materials", {}).get(asked, {}).is_empty():
+		# The alternative was not fetched: the fetched role's texture, coloured like the alternative.
+		entry = manifest["materials"][asked]
+		var alt: Color = LOOKS.get(role, [Color(1, 1, 1)])[0]
+		var own: Color = LOOKS.get(asked, [Color(1, 1, 1)])[0]
+		mult = Color(mult.r * alt.r / maxf(own.r, 0.05), mult.g * alt.g / maxf(own.g, 0.05), mult.b * alt.b / maxf(own.b, 0.05))
 	if enabled and not entry.is_empty():
 		var base: String = entry.get("dir", "materials/" + role)
 		var albedo = texture(base.path_join(entry.get("albedo", "albedo.jpg")))
@@ -124,8 +161,16 @@ func material(role: String, tint = null, world_scale: float = 1.0) -> Material:
 			mat.uv1_world_triplanar = true
 			mat.uv1_scale = Vector3.ONE / maxf(tile, 0.05)
 			mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	if mult != Color(1, 1, 1):
+		mat.albedo_color = Color(mat.albedo_color.r * mult.r, mat.albedo_color.g * mult.g, mat.albedo_color.b * mult.b,
+			mat.albedo_color.a)
 	_materials[key] = mat
 	return mat
+
+
+func load_file_scene(path: String) -> Node3D:
+	# A glTF/GLB from anywhere (an imported home's meshes), loaded at run time.
+	return _load_scene(path)
 
 
 func plain(color: Color, roughness: float = 0.7, metallic: float = 0.0) -> StandardMaterial3D:

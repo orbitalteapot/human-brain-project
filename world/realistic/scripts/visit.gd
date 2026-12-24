@@ -22,6 +22,8 @@ const Eyes = preload("res://scripts/eyes.gd")
 const M = preload("res://scripts/model.gd")
 const VisitMedia = preload("res://scripts/visit_media.gd")
 const VisitResearch = preload("res://scripts/visit_research.gd")
+const House = preload("res://scripts/house.gd")
+const Variation = preload("res://scripts/variation.gd")
 
 var ws := WebSocketPeer.new()
 var url := ""
@@ -58,6 +60,9 @@ var _said_test := false
 var xr := false
 var media_view                       # API 2: the film, the radio, a book's page, the remote (visit_media.gd)
 var research                         # sessions, markers, notes and the observer panel (visit_research.gd)
+var _house := {}                     # the house the world says it is (an imported home, today's variation)
+var _house_key := "designed"
+var _mirror_views: Array = []
 
 
 func start(address: String, options: Dictionary) -> void:
@@ -148,11 +153,56 @@ func _make_player() -> void:
 	cam.far = 400.0
 	add_child(cam)
 	cam.current = true
-	for id in builder.mirrors:
+	_mirror_views_for(builder)
+	_apply_camera_mask()
+
+
+func _mirror_views_for(the_builder) -> void:
+	for mv in _mirror_views:
+		mv.queue_free()
+	_mirror_views.clear()
+	for id in the_builder.mirrors:
 		var mv = Eyes.MirrorView.new()
 		add_child(mv)
-		mv.setup(builder.mirrors[id], cam, 0, Vector2i(640, 360), sky.reflection_environment(), false, true)
-	_apply_camera_mask()
+		mv.setup(the_builder.mirrors[id], cam, 0, Vector2i(640, 360), sky.reflection_environment(), false, true)
+		_mirror_views.append(mv)
+
+
+func _house_changed(info: Dictionary, key: String) -> void:
+	# The world is another house than the one drawn here (an imported home; the day's
+	# variation): draw that one instead (scripts/house.gd).
+	if not info.is_empty():
+		_house = info
+	var base: Dictionary = _house.get("base", {})
+	if base.is_empty():
+		base = House.read("")
+	var variation: Dictionary = _house.get("variation", {})
+	var vary: Dictionary = _house.get("vary", {})
+	var parts := key.split("/")
+	if not vary.is_empty() and parts.size() >= 4 and (variation.is_empty() or int(variation.get("day", -1)) != int(parts[2])):
+		variation = Variation.generate(base, int(vary["seed"]), int(parts[2]), float(vary["level"]), Variation.load_config())
+	var data: Dictionary = Variation.apply(base, variation) if not variation.is_empty() else base
+	var fresh = Layout.new()
+	var home_dir := "res://homes/%s" % str(base.get("name", "")) if str(base.get("name", "designed")) != "designed" else "res://data"
+	fresh.load_data(data, home_dir)
+	House.style_assets(assets, variation)
+	var old: Node3D = builder.root
+	old.get_parent().remove_child(old)
+	old.queue_free()
+	layout = fresh
+	builder = Builder.new()
+	builder.build(self, layout, assets, str(args.get("quality", "high")) != "low")
+	sky.builder = builder
+	sky.lighting = data.get("lighting", {})
+	for id in thing_nodes.keys():
+		thing_nodes[id].queue_free()
+	thing_nodes.clear()
+	_mirror_views_for(builder)
+	_house_key = key
+	var said = ("the home '%s'" % base.get("name", "") if str(base.get("name", "designed")) != "designed" else "the designed house") \
+		+ (" (varied: day %s)" % parts[2] if parts.size() >= 4 else "")
+	_log("[i]the world is %s[/i]" % said)
+	print("visit: the world is ", said, "; drawn with ", layout.furniture.size(), " pieces of furniture")
 
 
 func options_pos() -> bool:
@@ -284,6 +334,9 @@ func _handle(m: Dictionary) -> void:
 	match str(m.get("type", "")):
 		"joined":
 			my_id = str(m.get("id", ""))
+			var house_info: Dictionary = m.get("map", {}).get("house", {})
+			if not house_info.is_empty() and str(house_info.get("key", "designed")) != _house_key:
+				_house_changed(house_info, str(house_info["key"]))
 			_log("[i]you are in the world as %s[/i]" % my_name)
 			media_view.joined(m)
 			if args.has("say") and not _said_test:
@@ -293,6 +346,8 @@ func _handle(m: Dictionary) -> void:
 				research.joined()
 		"tick":
 			state = m.get("state", {})
+			if state.has("house") and str(state["house"]) != _house_key and not _house.is_empty():
+				_house_changed({}, str(state["house"]))
 			_apply_state()
 			media_view.on_tick(m)
 			for h in m.get("heard", []):
@@ -394,7 +449,7 @@ func _apply_state() -> void:
 				if s["id"] == id:
 					spec = s
 			if spec.is_empty():
-				spec = {"id": id, "kind": t["kind"], "size": 0.1, "color": [0.6, 0.6, 0.6]}
+				spec = {"id": id, "kind": t["kind"], "size": float(t.get("size", 0.1)), "color": t.get("color", [0.6, 0.6, 0.6])}
 			var thing = M.Thing.from_spec(spec)
 			node = Node3D.new()
 			node.name = "thing_" + id

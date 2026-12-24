@@ -17,6 +17,9 @@
 #   human_adult by default; optimus_like for a humanoid robot's; docs/body.md)
 #   --sensors ideal|current|optimus_like (API 3: the sensors every being has unless its join or
 #   its body file says)
+#   --home NAME (an imported home, homes/NAME/house.json, instead of the designed house)
+#   --vary [--vary-seed N] [--vary-level 0..1] [--vary-every day|start] (the house varied each
+#   day: variation.json; docs/houses.md)
 extends Node3D
 
 const C = preload("res://scripts/consts.gd")
@@ -86,6 +89,11 @@ func _ready() -> void:
 		"household": str(args.get("household", "")),
 		"body": str(args.get("body", "")),
 		"sensors": str(args.get("sensors", "")),      # API 3: every being's sensors (scripts/sensors.gd)
+		"home": str(args.get("home", "")) if args.has("home") else "",
+		"vary": args.has("vary"),
+		"vary_seed": int(args.get("vary_seed", args.get("seed", 0))),
+		"vary_level": float(args.get("vary_level", 0.5)),
+		"vary_every": str(args.get("vary_every", "day")),
 	}
 	if args.has("assets"):
 		opts["assets_dir"] = str(args["assets"])

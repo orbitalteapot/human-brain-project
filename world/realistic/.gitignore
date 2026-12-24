@@ -7,3 +7,6 @@ bin/
 
 # The admin token the world writes for its owner (net_server.gd); never commit it
 .admin-token
+
+# Imported homes (import_home.py): a scan of the owner's home stays on the owner's machines
+homes/
