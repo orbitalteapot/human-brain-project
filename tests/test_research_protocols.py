@@ -1,12 +1,15 @@
 """Protocols: written once, checked before anything runs, run the same way on a fork or live.
 
 * a protocol with mistakes is refused with every mistake named, step by step; a live
-  protocol cannot perturb;
+  protocol cannot perturb; a household step is checked by the household's own rules and
+  must leave the household as it found it;
 * the world plays scenarios live around a being that acts for itself (in process and over
   the reference server, for the admin token only), false belief with its true-belief
   control, and a film watched together;
 * every example protocol in ``protocols/`` runs end to end on a fork of a tiny life in the
   reference world, writes its rows, and the experiment's chain verifies;
+* in a fork the household leaves and comes back as a protocol says, each change a row;
+  a protocol stopped early puts the household back to normal;
 * a fork leaves the life's checkpoint, memory and record byte for byte as they were;
 * the same protocol twice on the same fork gives the same results;
 * live: a protocol runs against a stand-in of the life's research API and the reference
@@ -196,6 +199,67 @@ def test_a_protocol_with_mistakes_is_refused_with_every_mistake_named():
     assert text.startswith("bad.toml: ") and len(caught.value.problems) >= 18
 
 
+HOUSEHOLD_BAD = """
+[protocol]
+name = "household-bad"
+version = "1"
+description = "household steps with everything wrong"
+
+[[steps]]
+do = "begin"
+title = "t"
+
+[[steps]]
+do = "household"
+mode = "loud"
+people = ["Bob"]
+room = "kitchen"
+colour = "red"
+
+[[steps]]
+do = "household"
+
+[[steps]]
+do = "household"
+mode = "quiet"
+immediate = "yes"
+
+[[steps]]
+do = "household"
+mode = "away"
+people = ["Teo"]
+
+[[steps]]
+do = "end"
+"""
+
+
+def test_a_household_step_is_checked_before_anything_runs():
+    with pytest.raises(P.ProtocolError) as caught:
+        P.parse(HOUSEHOLD_BAD, "household-bad.toml")
+    text = str(caught.value)
+    for expected in [
+        "steps[1] (household): unknown field 'colour'; it takes mode, people, room, immediate",
+        "steps[1] (household): no mode 'loud'; one of normal, quiet, elsewhere, away",
+        "steps[1] (household): 'Bob' is not of the household",
+        "steps[1] (household): 'room' is for mode = \"elsewhere\"",
+        "steps[2] (household): 'mode' is required",
+        "steps[3] (household): 'immediate' must be true or false",
+        "steps[4] (household): the household is left 'away' when the protocol ends",
+    ]:
+        assert expected in text, expected
+    assert len(caught.value.problems) == 7, text
+    good = P.parse(HOUSEHOLD_BAD.split("[[steps]]")[0] + "".join(
+        f'[[steps]]\ndo = "{do}"\n{fields}\n' for do, fields in [
+            ("begin", 'title = "t"'), ("household", 'mode = "elsewhere"\npeople = ["Mara", "Teo"]\nroom = "kitchen"'),
+            ("household", 'mode = "quiet"\nimmediate = true'), ("household", 'mode = "normal"\npeople = "all"'),
+            ("end", "")]), "household-good.toml")
+    assert [s.do for s in good.steps] == ["begin", "household", "household", "household", "end"]
+    assert P._brief(good.steps[1]) == "elsewhere (['Mara', 'Teo']) out of the kitchen"
+    stranger = P.load(ROOT / "protocols" / "stranger.toml", mode="live")   # the example: out, then back
+    assert [s.get("mode") for s in stranger.steps if s.do == "household"] == ["elsewhere", "normal"]
+
+
 def test_what_cannot_be_read_or_has_no_steps_is_refused():
     with pytest.raises(P.ProtocolError, match="not valid TOML"):
         P.parse("[protocol\nname = 1")
@@ -229,6 +293,14 @@ def test_what_a_target_cannot_do_is_said_before_anything_runs(life, tmp_path):
     with pytest.raises(P.ProtocolError) as caught:
         P.run(P.load(ROOT / "protocols" / "false-belief.toml", mode="live"), live, confirm=P.auto_confirm)
     assert "need the life's world" in str(caught.value) and "give --checkpoint" in str(caught.value)
+    with pytest.raises(P.ProtocolError, match="say, scenario and household steps need the life's world"):
+        P.run(P.load(ROOT / "protocols" / "stranger.toml", mode="live"), live, confirm=P.auto_confirm)
+    attic = P.parse(HOUSEHOLD_BAD.split("[[steps]]")[0] + '[[steps]]\ndo = "begin"\ntitle = "t"\n'
+                    '[[steps]]\ndo = "household"\nmode = "elsewhere"\nroom = "attic"\n'
+                    '[[steps]]\ndo = "household"\nmode = "normal"\n[[steps]]\ndo = "end"\n', "attic.toml")
+    with pytest.raises(P.ProtocolError, match=r"steps\[1\] \(household\): no room called 'attic'"):
+        _run(attic, target)                                           # the fork's world has no attic
+    assert target.run is None
 
 
 def test_every_example_protocol_is_valid_and_a_smoke_run_says_so():
@@ -339,7 +411,7 @@ def test_the_reference_server_plays_scenarios_for_its_admin_only():
     while not server.started:
         time.sleep(0.02)
     url = f"ws://127.0.0.1:{port}/ws"
-    being = RealisticWorld(url, timeout=30)
+    being = RealisticWorld(url, timeout=30, admin_token="secret")
     admin = RealisticWorld(url, admin_token="secret", timeout=30)
     try:
         being.join("Ada")
@@ -353,7 +425,7 @@ def test_the_reference_server_plays_scenarios_for_its_admin_only():
                 break
         result = admin.scenario_result()
         assert result["done"] and result["answers"]["Ilse: What is in the box?"].lower().startswith("tea")
-        with Visitor(url, name="Anna") as anna:
+        with Visitor(url, name="Anna", token="secret") as anna:
             x, y, _ = being.act("Ada", Action()).body.position
             assert admin.place("Anna", x + 0.8, y, 3.1) and admin.say_as("Anna", "hello there")
             assert not admin.say_as("Nobody", "hello")
@@ -399,6 +471,7 @@ def test_every_example_protocol_runs_on_a_fork(path, life, library, tmp_path):
     scenarios, measures, perturbations, markers, speakers = EXPECTED[protocol.name]
     assert kinds.count("scenario") == scenarios and kinds.count("measure") == measures
     assert kinds.count("perturbation") == perturbations and kinds.count("marker") == markers
+    assert kinds.count("household") == sum(s.do == "household" for s in protocol.steps)
     for row in (r for r in got if r["kind"] == "measure"):
         data = row["data"]
         assert data["fork"] is True and data["version"].startswith("1+") and "result" in data
@@ -440,9 +513,11 @@ def test_the_command_line_runs_a_protocol_on_a_fork(life, tmp_path, capsys):
                    "--workspace", str(life.workspace), "--experiments", str(tmp_path / "experiments"),
                    "--json", str(out)]) == 0
     printed = capsys.readouterr().out
-    assert "stranger@1+smoke (fork): session s-" in printed and "intact" in printed
+    assert "stranger@2+smoke (fork): session s-" in printed and "intact" in printed
     outcome = json.loads(out.read_text())
-    assert outcome["protocol"] == "stranger@1+smoke" and set(outcome["measures"]) == {"selfother", "drift"}
+    assert outcome["protocol"] == "stranger@2+smoke" and set(outcome["measures"]) == {"selfother", "drift"}
+    assert [s["said"].split(":")[0] for s in outcome["steps"] if s["do"] == "household"] == \
+        ["household elsewhere", "household normal"]
     (experiment,) = (tmp_path / "experiments").iterdir()
     assert verify(experiment / "research").ok
     assert P.main(["run", str(ROOT / "protocols" / "introspection-injection.toml"), "--live"]) == 2
@@ -459,12 +534,21 @@ do = "begin"
 title = "a long wait"
 
 [[steps]]
+do = "household"
+mode = "away"
+immediate = true
+
+[[steps]]
 do = "wait"
 ticks = 100000
 
 [[steps]]
 do = "marker"
 label = "never reached"
+
+[[steps]]
+do = "household"
+mode = "normal"
 
 [[steps]]
 do = "end"
@@ -489,12 +573,100 @@ def test_a_forks_welfare_rules_stop_its_protocol_and_pause_its_record(life, tmp_
     assert "welfare" in kinds and "marker" not in kinds and kinds.count("state") >= 2
     stopped = [r["data"] for r in rows(research, kinds=["protocol.step"]) if r["data"]["do"] == "stopped"]
     assert [s["reason"] for s in stopped] == ["welfare"]
+    away, back = [r["data"] for r in rows(research, kinds=["household"])]   # put back by the runner
+    assert away["mode"] == "away" and away["index"] == 1 and "why" not in away
+    assert back["mode"] == "normal" and back["index"] == -1
+    assert back["why"] == "the protocol stopped early: the session was ended (welfare)"
     lived = [r["data"] for r in rows(research, kinds=["life.start"])]
     assert len(lived) == 1                                 # the forked life captured itself, here
     with pytest.raises(ResearchPaused, match="until after its next night"):   # the next run waits
         _run(P.parse(HURTS, "hurts.toml", mode="fork"),
              ForkTarget(Experiment.open(target.experiment.id, tmp_path / "experiments"), log=lambda *_: None))
     assert len(list_sessions(research)) == 1
+
+
+COMINGS_AND_GOINGS = """
+[protocol]
+name = "comings-and-goings"
+version = "1"
+description = "The household leaves the house at once and comes back; then some keep out of a room."
+learn = false
+start = "18:00"
+
+[[steps]]
+do = "begin"
+title = "people leave and come back"
+
+[[steps]]
+do = "household"
+mode = "away"
+immediate = true
+
+[[steps]]
+do = "wait"
+ticks = 5
+
+[[steps]]
+do = "household"
+mode = "normal"
+immediate = true
+
+[[steps]]
+do = "wait"
+ticks = 5
+
+[[steps]]
+do = "household"
+mode = "elsewhere"
+people = ["Ilse", "Nell"]
+room = "kitchen"
+immediate = true
+
+[[steps]]
+do = "wait"
+ticks = 5
+
+[[steps]]
+do = "household"
+mode = "normal"
+
+[[steps]]
+do = "end"
+"""
+
+
+def test_in_a_fork_the_household_leaves_and_comes_back(life, tmp_path):
+    target = _fork(life, tmp_path)
+    outcome = _run(P.parse(COMINGS_AND_GOINGS, "comings.toml", mode="fork"), target)
+    research = target.experiment.research
+    assert verify(research).ok and not outcome.stopped
+    (session,) = list_sessions(research)
+    got = list(session_rows(research, session["id"]))
+    changes = [r for r in got if r["kind"] == "household"]
+    assert [r["data"]["mode"] for r in changes] == ["away", "normal", "elsewhere", "normal"]
+    assert [r["data"]["index"] for r in changes] == [1, 3, 5, 7]
+    for row in changes:
+        data = row["data"]
+        assert data["fork"] is True and data["protocol"] == "comings-and-goings@1"
+        assert data["event"]["kind"] == "mode" and data["event"]["mode"] == data["mode"]
+        assert data["event"]["by"] == "comings-and-goings@1" and row["tick"] is not None
+    household = ["Mara", "Teo", "Ilse", "Nell"]
+    away, back, kept_out, normal = (r["data"] for r in changes)
+    assert away["event"]["people"] == household and away["household"]["mode"] == "away"
+    assert not any(p["present"] for p in away["household"]["people"].values())         # out of the house
+    assert back["household"]["mode"] == "normal"
+    assert all(back["household"]["people"][name]["present"] for name in household)    # home again (18:00)
+    assert kept_out["event"]["people"] == ["Ilse", "Nell"] and kept_out["event"]["room"] == "kitchen"
+    assert kept_out["household"]["mode"] == "mixed"
+    for name in ("Ilse", "Nell"):
+        state = kept_out["household"]["people"][name]
+        assert state["mode"] == "elsewhere" and state["zone"] != "kitchen"
+    assert normal["household"]["mode"] == "normal"
+    # Each step's own row says what it asked; the step's summary says who is where.
+    steps = [r["data"] for r in got if r["kind"] == "protocol.step" and r["data"]["do"] == "household"]
+    assert [s.get("people") for s in steps] == [None, None, ["Ilse", "Nell"], None]
+    said = [s["said"] for s in outcome.steps if s["do"] == "household"]
+    assert said[0].startswith("household away: Ilse away, Mara away") and "Nell in the" in said[1]
 
 
 TWICE = """
@@ -746,7 +918,7 @@ LIVE = """
 [protocol]
 name = "live-visit"
 version = "1"
-description = "A visit to the running life: words, a scenario, a marker, a prompt, a measure."
+description = "A visit to the running life: the household quiet, words, a scenario, a marker, a prompt, a measure."
 learn = false
 
 [[participants]]
@@ -756,6 +928,10 @@ role = "researcher"
 [[steps]]
 do = "begin"
 title = "A live visit"
+
+[[steps]]
+do = "household"
+mode = "quiet"
 
 [[steps]]
 do = "say"
@@ -780,6 +956,10 @@ who = "Anna"
 text = "Wave at it."
 
 [[steps]]
+do = "household"
+mode = "normal"
+
+[[steps]]
 do = "measure"
 name = "drift"
 args = { texts = ["hello", "it is late"] }
@@ -795,6 +975,7 @@ def test_a_live_protocol_runs_through_the_research_api_and_the_world(life, tmp_p
     from brain.research.targets import LiveTarget
     from world import World
     from world.realistic_client import RealisticWorld
+    from world.household_control import household_status
     from world.server import create_app
     from world.visitor import Visitor
 
@@ -818,7 +999,7 @@ def test_a_live_protocol_runs_through_the_research_api_and_the_world(life, tmp_p
         living = live_in_world.Living(args, live_in_world.embodied_config(args), torch.device("cpu"))
         alive = threading.Thread(target=living.run, daemon=True)
         alive.start()
-        anna = Visitor(url, name="Anna")
+        anna = Visitor(url, name="Anna", token="world-secret")
         admin = RealisticWorld(url, admin_token="world-secret", timeout=60)
         try:
             x, y, _ = world.agent(living.being.name).x, world.agent(living.being.name).y, 0
@@ -841,7 +1022,11 @@ def test_a_live_protocol_runs_through_the_research_api_and_the_world(life, tmp_p
     got = list(session_rows(tmp_path / "live-record", session["id"]))
     kinds = [r["kind"] for r in got]
     assert kinds[0] == "session.begin" and kinds[-1] == "session.end" and outcome.session == session["id"]
-    assert kinds.count("protocol.step") >= 6 and kinds.count("marker") == 1
+    assert kinds.count("protocol.step") >= 8 and kinds.count("marker") == 1
+    quiet, normal = [r["data"] for r in got if r["kind"] == "household"]   # through the admin token
+    assert quiet["fork"] is False and quiet["event"]["mode"] == "quiet" and quiet["event"]["by"] == "live-visit@1"
+    assert quiet["household"]["mode"] == "quiet" and normal["household"]["mode"] == "normal"
+    assert household_status(world)["mode"] == "normal" and len(household_status(world)["events"]) == 2
     (scenario,) = [r["data"] for r in got if r["kind"] == "scenario"]
     assert scenario["live"] is True and scenario["result"]["name"] == "mirror_mark"
     assert scenario["result"]["measures"]["ticks"] > 0                       # the life lived it

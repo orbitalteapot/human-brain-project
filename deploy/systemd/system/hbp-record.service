@@ -1,0 +1,49 @@
+# The research record's writer (DGX Spark): the one process that writes /srv/hbp/research,
+# as its own account (docs/security-review.md, H1 and M8; brain/research/recorder.py). The
+# life sends it rows over /run/hbp-record/record.sock; it lets only hbp-life write and the
+# owner (HBP_OWNER in /etc/hbp/record.env) lift the welfare pause; the welfare rules
+# (/etc/hbp/welfare.toml, or the defaults) run here, over every row.
+# Installed by: sudo deploy/accounts.sh --owner $USER --install-units
+[Unit]
+Description=Human Brain Project: the research record's writer
+Before=hbp-life.service hbp-research-page.service
+
+[Service]
+Type=simple
+User=hbp-record
+Group=hbp-research
+UMask=0027
+EnvironmentFile=/etc/hbp/record.env
+Environment=PYTHONDONTWRITEBYTECODE=1 HOME=/srv/hbp/record
+WorkingDirectory=/srv/hbp/code
+ExecStart=/srv/hbp/code/.venv/bin/python -m brain.research.recorder --root /srv/hbp/research --socket /run/hbp-record/record.sock --life-user hbp-life --admin-user ${HBP_OWNER} --welfare-config /etc/hbp/welfare.toml
+RuntimeDirectory=hbp-record
+RuntimeDirectoryMode=0755
+Restart=always
+RestartSec=5
+TimeoutStopSec=30
+# What it may touch: the record, and nothing of the life's or the anchors' key.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/srv/hbp/research
+InaccessiblePaths=-/srv/hbp/life -/srv/hbp/record/.ssh
+PrivateTmp=yes
+PrivateDevices=yes
+# No network at all: its clients reach it through the socket's file.
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

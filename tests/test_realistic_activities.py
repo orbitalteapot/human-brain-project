@@ -95,7 +95,7 @@ def test_admin_calls_need_the_token(godot_house):
     mode = stat.S_IMODE(os.stat(godot_house.token_file).st_mode)
     assert mode == 0o600 and len(godot_house.token) >= 32               # the owner's alone
     stranger = RealisticWorld(godot_house.url, admin_token="", timeout=30)
-    assert stranger.hello()["api"] == 2                                   # hello stays open
+    assert stranger.hello()["api"] >= 2                                   # hello stays open (API 3 now)
     for call in (stranger.snapshot, lambda: stranger.set_time(3.0), lambda: stranger.control("play")):
         with pytest.raises(WorldError, match="admin token"):
             call()
@@ -182,7 +182,7 @@ def test_ball_and_hide_and_find_with_the_owner_in_the_realistic_world(godot_hous
     world = godot_house.client(timeout=60)
     world.join("Bo")
     with connect(godot_house.url) as owner:
-        owner.send(json.dumps({"type": "join", "name": "Owner", "kind": "visitor"}))
+        owner.send(json.dumps({"type": "join", "name": "Owner", "kind": "visitor", "token": godot_house.token}))
         while json.loads(owner.recv(timeout=30)).get("type") != "joined":
             pass
         bo = next(a["id"] for a in world.snapshot()["agents"] if a["name"] == "Bo")

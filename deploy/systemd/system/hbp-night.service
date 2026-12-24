@@ -1,0 +1,27 @@
+# The night for a brain that talks (talk.py) but does not live in a world, as hbp-life.
+# While the life runs (hbp-life.service) its night is inside it, and this does nothing.
+[Unit]
+Description=Human Brain Project: the night (night.py, 01:00-05:00), as hbp-life
+
+[Service]
+Type=oneshot
+User=hbp-life
+Group=hbp-life
+UMask=0077
+EnvironmentFile=/etc/hbp/life.env
+Environment=HBP_RECORD_SOCKET=/run/hbp-record/record.sock HOME=/srv/hbp/life
+WorkingDirectory=/srv/hbp/life/human-brain-project
+ExecCondition=/bin/sh -c '! systemctl is-active --quiet hbp-life.service'
+ExecStart=/srv/hbp/code/.venv/bin/python night.py $NIGHT_ARGS
+TimeoutStartSec=5h
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/srv/hbp/life
+InaccessiblePaths=-/srv/hbp/research -/srv/hbp/record -/etc/hbp/record.env
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+IPAddressDeny=any
+IPAddressAllow=localhost link-local multicast 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 fc00::/7

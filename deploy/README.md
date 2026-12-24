@@ -17,3 +17,17 @@ to `~/.config/hbp/life.env`) rather than the units.
 | `systemd/hbp-asr.service` | GPU PC | the ASR host (Whisper large-v3-turbo): visitors' microphone speech into words for the world (`--asr`) |
 | `cron/hbp.cron` | DGX Spark | the same as cron entries, for a machine without systemd user units |
 | `life.env.example` | DGX Spark | every setting the units read |
+
+**The life under its own account** (`docs/setup.md`, step 5; `docs/security-review.md`, H1
+and M8): system units instead of the user units above, everything under `/srv/hbp`.
+
+| File | Machine | What it does |
+|---|---|---|
+| `accounts.sh` | DGX Spark (`sudo`, once; idempotent; `--dry-run`) | makes `hbp-life` (the life), `hbp-record` (the record's writer) and the group `hbp-research` (the record's readers: you, the page); the folders and who owns them; the life's own clone of the code; one research token, two copies; the life's copy of the world's admin token; the anchor key; `/etc/hbp/life.env` and `record.env`; `--install-units` |
+| `systemd/system/hbp-record.service` | DGX Spark | `python -m brain.research.recorder`: the only writer of `/srv/hbp/research`, as `hbp-record`, no network; lets `hbp-life` write and you `resume`; the welfare rules |
+| `systemd/system/hbp-life.service` | DGX Spark | the life as `hbp-life`: its own clone, writes the record through the writer's socket, cannot see `/home`, the record or the anchor key; home addresses only |
+| `systemd/system/hbp-night.service` + `.timer`, `hbp-battery.service` + `.timer`, `hbp-coordinator.service` | DGX Spark | as the user units, as `hbp-life` (the coordinator with the life's own device registry) |
+| `systemd/system/hbp-research-page.service` | DGX Spark | the research page as an account of its own (`DynamicUser`) in `hbp-research`: reads the record and its token, writes nothing |
+| `systemd/system/hbp-anchor.service` + `.timer` | DGX Spark | each day at 06:10, as `hbp-record`: `python -m brain.research.anchor push` (`ANCHOR_TARGETS` in `/etc/hbp/record.env`) |
+| `systemd/system/life.env.example`, `record.env.example` | DGX Spark | `/etc/hbp/life.env` (root:hbp-life 0640) and `/etc/hbp/record.env` |
+| `anchor-append.sh`, `anchor-authorized_keys.example` | the anchors' other machine | the one command the Spark's anchor key may run: append one anchor line, or read the log |

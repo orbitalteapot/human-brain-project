@@ -7,6 +7,8 @@
     python -m brain.research.participants show R01 --holdings  # what is kept about her
     python -m brain.research.participants withdraw R01 --dry-run
     python -m brain.research.participants withdraw R01         # forget her, for good
+    python -m brain.research.participants token R01            # a new join token (the old one stops)
+    python -m brain.research.participants visitors             # write the world's visitors file again
 
 The registry is ``research/participants.json`` (``docs/research/contract.md`` §2): one
 entry per person, keyed by their name as the world knows them, with a **pseudonym**
@@ -26,6 +28,17 @@ withdrawn, or did not agree to their voice being recorded.
 **Withdrawing** forgets the person across the record and every store the life keeps
 (``brain/research/governance.py``), then re-keys their entry ``[forgotten] R01``: their
 name is kept nowhere, their pseudonym stays taken. It needs the life to be stopped.
+
+**Join tokens** (``world/join_tokens.py``, ``docs/research/visiting.md``): adding someone who
+visits (the owner, a researcher, a guest) issues them a *join token*, so nobody can speak in
+the world under their name but them. The token is written for them, owner-only, to
+``research/join/<pseudonym>.token`` (give them that file: the visit client's
+``--join-token-file``); the registry keeps only its SHA-256 (``"join"``). The world learns
+who may join from the *visitors file* (``--visitors-file``, default ``world/visitors.json``:
+names and digests, no tokens), written again whenever someone is added, given a new token
+or withdraws — copy it to the world PC (``world/visitors.json`` there) as you copy the admin
+token. A withdrawn person's name leaves the visitors file; copy it again so it leaves the
+world PC too.
 
 The file holds names, so it is written owner-only (0600), like the API token. Nothing
 here touches the network.
@@ -54,6 +67,10 @@ RECORDED: Tuple[str, ...] = ("words", "voice", "face", "movement")
 CONSENT_VERSION = "1"
 #: Roles that take part only with a consent record.
 NEEDS_CONSENT = ("researcher", "guest")
+#: Roles that visit the world in person, and so are given a join token.
+VISITS = ("owner", "researcher", "guest")
+#: Where a person's join token is written for them, in the record's folder.
+JOIN_FOLDER = "join"
 
 
 class RegistryError(ValueError):
@@ -202,15 +219,87 @@ class Registry:
         return new
 
     def save(self) -> None:
+        """Owner-only (0600) — or 0640 in a record shared with its readers' group
+        (``record.shared_with_group``: the research page reads names when asked)."""
+        from .record import file_mode
+
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        mode = file_mode(self.path.parent)
         temporary = self.path.with_name(self.path.name + ".tmp")
-        handle = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        handle = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
         with os.fdopen(handle, "w", encoding="utf-8") as out:
             out.write(json.dumps(self.data, ensure_ascii=False, indent=1) + "\n")
             out.flush()
             os.fsync(out.fileno())
-        os.chmod(temporary, 0o600)
+        os.chmod(temporary, mode)
         os.replace(temporary, self.path)
+
+
+# ------------------------------------------------------------------ join tokens
+def join_token_path(root: PathLike, pseudonym: str) -> Path:
+    return Path(root) / JOIN_FOLDER / f"{pseudonym}.token"
+
+
+def issue_join_token(registry: Registry, who: str, root: PathLike) -> Tuple[str, Path]:
+    """A new join token for ``who`` (a name or a pseudonym): its SHA-256 goes into their
+    entry (``"join"``), the token itself into ``research/join/<pseudonym>.token`` (0600, in a
+    0700 folder, never through a link) for them. Returns ``(token, path)``; the registry is
+    not saved here."""
+    import secrets
+
+    from world.join_tokens import digest
+
+    key, entry = registry.find(who)
+    if entry.get("withdrawn"):
+        raise RegistryError(f"{entry['pseudonym']} withdrew: no join token")
+    if entry.get("role") not in VISITS:
+        raise RegistryError(f"{key} is {entry.get('role')}: only people who visit get a join token")
+    token = secrets.token_urlsafe(32)
+    path = join_token_path(root, entry["pseudonym"])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    os.chmod(path.parent, 0o700)
+    if path.is_symlink():
+        path.unlink()
+    handle = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    with os.fdopen(handle, "w", encoding="utf-8") as out:
+        os.fchmod(out.fileno(), 0o600)
+        out.write(token + "\n")
+    entry["join"] = {"sha256": digest(token), "issued": today_utc()}
+    return token, path
+
+
+def visitors(registry: Registry) -> Dict[str, Dict[str, str]]:
+    """Who may join the world under their own name: everyone active with a join token."""
+    return {key: {"sha256": entry["join"]["sha256"], "pseudonym": entry.get("pseudonym", "")}
+            for key, entry in registry.active().items()
+            if isinstance(entry.get("join"), dict) and entry["join"].get("sha256")}
+
+
+def write_visitors_file(registry: Registry, path: PathLike) -> Path:
+    """The world's visitors file (``world/join_tokens.py``): names and token digests."""
+    from world.join_tokens import write_visitors
+
+    return write_visitors(path, visitors(registry))
+
+
+def forget_join_tokens(registry: Registry, root: PathLike) -> int:
+    """Drop the join tokens of everyone withdrawn (their digest, their token file). Returns
+    how many."""
+    dropped = 0
+    for entry in registry.people.values():
+        if entry.get("withdrawn") and entry.pop("join", None) is not None:
+            dropped += 1
+        if entry.get("withdrawn"):
+            path = join_token_path(root, str(entry.get("pseudonym", "")))
+            if path.exists() or path.is_symlink():
+                path.unlink()
+    return dropped
+
+
+def _default_visitors_file() -> Path:
+    from world.join_tokens import VISITORS_FILE
+
+    return VISITORS_FILE
 
 
 # ------------------------------------------------------------------ enrolment
@@ -289,8 +378,17 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     add.add_argument("--date", default=None, help="the date they consented (default: today, UTC)")
     add.add_argument("--recorded", default=",".join(RECORDED),
                      help="what they agreed may be recorded, comma-separated (default %(default)s)")
+    parser.add_argument("--visitors-file", type=Path, default=_default_visitors_file(),
+                        help="the world's visitors file, written again on every change (names and "
+                             "join-token digests; copy it to the world PC; default %(default)s)")
 
     sub.add_parser("list", help="everyone registered")
+
+    token = sub.add_parser("token", help="a new join token for someone who visits (the old one stops "
+                                         "working once the visitors file reaches the world PC)")
+    token.add_argument("who", help="a name or a pseudonym")
+
+    sub.add_parser("visitors", help="write the world's visitors file again (to --visitors-file)")
 
     show = sub.add_parser("show", help="one participant's entry")
     show.add_argument("who", help="a name or a pseudonym")
@@ -323,8 +421,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         except (RegistryError, ValueError) as error:
             print(f"Not added: {error}")
             return 2
+        if args.role in VISITS:
+            _, path = issue_join_token(registry, args.name, args.root)
         registry.save()
         print(f"{args.name} is {entry['pseudonym']} ({args.role}) in {registry.path}.")
+        if args.role in VISITS:
+            print(f"Their join token: {path} (readable only by you; give them the file, for the visit "
+                  f"client's --join-token-file). The world learns it from {write_visitors_file(registry, args.visitors_file)}: "
+                  f"copy that to the world PC.")
         if passed:
             code = enrol(args.name, args.role, registry.path, passed)
             if code:
@@ -339,6 +443,20 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return 0
     if args.command == "list":
         _print_list(registry)
+        return 0
+    if args.command == "token":
+        try:
+            _, path = issue_join_token(registry, args.who, args.root)
+        except (KeyError, RegistryError) as error:
+            print(f"No token: {error.args[0] if error.args else error}")
+            return 1
+        registry.save()
+        print(f"A new join token: {path} (readable only by you; give them the file). The old one stops "
+              f"working once {write_visitors_file(registry, args.visitors_file)} is copied to the world PC.")
+        return 0
+    if args.command == "visitors":
+        path = write_visitors_file(registry, args.visitors_file)
+        print(f"{path}: {len(visitors(registry))} people may join under their own name. Copy it to the world PC.")
         return 0
     if args.command == "show":
         try:
@@ -374,6 +492,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(str(error))
         return 3
     print(report.describe())
+    if not args.dry_run:
+        registry = Registry.at(args.root)
+        forget_join_tokens(registry, args.root)
+        registry.save()
+        path = write_visitors_file(registry, args.visitors_file)
+        print(f"Their join token is gone, and so is their name from {path}: copy it to the world PC "
+              f"(world/visitors.json there) so it leaves there too.")
     if args.report is not None:
         args.report.parent.mkdir(parents=True, exist_ok=True)
         args.report.write_text(json.dumps(report.as_dict(), indent=1))

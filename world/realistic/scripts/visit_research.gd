@@ -21,6 +21,12 @@
 # in order (a session begins before its markers). The token is sent only in the
 # Authorization header, to the research address checked against the home network (the
 # ranges of minds.gd home_address), with no redirects; it is never shown or logged.
+#
+# The welfare pause: after a welfare rule ended a session for sustained pain or distress,
+# no session may begin until after the entity's next night, and the API answers a begin
+# with 423 and the reason in words. The visit shows those words in the talk log and on the
+# HUD (the session line says PAUSED, the full reason under it) until a session begins; F3
+# tries again (the owner may have lifted it).
 extends Node
 
 const Minds = preload("res://scripts/minds.gd")
@@ -44,6 +50,7 @@ var participants: Array = []       # [{"name", "role"}]
 var labels: Array = []             # the marker palette
 var session_id := ""
 var session_started := 0.0         # Unix seconds
+var paused := ""                   # the welfare pause in the API's words, while a begin is refused (423)
 var _token := ""
 var _write: HTTPRequest
 var _poll: HTTPRequest
@@ -64,6 +71,7 @@ var _feed_label: RichTextLabel
 var _palette: Label
 var _prompt: Label
 var _entry: LineEdit
+var _notice: Label                 # the welfare pause in full, under the session line
 var panel: ObserverPanel
 
 
@@ -207,7 +215,10 @@ func _on_written(result: int, code: int, _headers_in: PackedStringArray, body: P
 	var c: Dictionary = _queue.pop_front() if not _queue.is_empty() else {}
 	var problem := _problem(result, code, body)
 	if problem != "":
-		_error("%s: %s" % [c.get("what", "research"), problem])
+		if result == HTTPRequest.RESULT_SUCCESS and code == 423:
+			_pause(str(c.get("what", "research")), pause_message(body.get_string_from_utf8()))
+		else:
+			_error("%s: %s" % [c.get("what", "research"), problem])
 		if c.has("failed") and (c["failed"] as Callable).is_valid():
 			(c["failed"] as Callable).call()
 	elif c.has("done"):
@@ -231,8 +242,29 @@ func _problem(result: int, code: int, body: PackedByteArray) -> String:
 		said = str(answer["error"])
 	elif typeof(answer) == TYPE_DICTIONARY and answer.has("detail"):
 		said = str(answer["detail"])
-	var meaning := {401: "the token was refused", 403: "refused", 404: "not found", 400: "the request was refused"}
+	var meaning := {401: "the token was refused", 403: "refused", 404: "not found", 400: "the request was refused",
+		423: "research is paused for its welfare"}
 	return "HTTP %d, %s: %s" % [code, meaning.get(code, "an error"), _scrub(said.left(160))]
+
+
+static func pause_message(text: String) -> String:
+	# The welfare pause in the API's own words: its 423 answers {"error", "paused": {"seq",
+	# "t", "rule", "sessions", "message"}} (docs/research/contract.md, section 3).
+	var answer = _json(text)
+	if typeof(answer) == TYPE_DICTIONARY:
+		var pause = answer.get("paused", null)
+		if typeof(pause) == TYPE_DICTIONARY and str(pause.get("message", "")).strip_edges() != "":
+			return str(pause["message"]).strip_edges()
+		if str(answer.get("error", "")).strip_edges() != "":
+			return str(answer["error"]).strip_edges()
+	return "A welfare rule ended a research session: no session may begin until after its next night."
+
+
+func _pause(what: String, message: String) -> void:
+	# Said in the talk log and kept on the HUD until a session begins.
+	paused = _scrub(message).left(600)
+	_feed.append(["%s refused: research is paused for its welfare" % what, _now() + ERROR_SECONDS, true])
+	visit._log("[color=orange]research paused: %s refused. %s[/color]" % [what, paused])
 
 
 static func _json(text: String):
@@ -288,6 +320,7 @@ func begin(title: String) -> void:
 			return
 		session_id = str(answer["id"])
 		session_started = Time.get_unix_time_from_system()
+		paused = ""
 		_say("session %s begun: %s" % [session_id, title])
 		_start_script(), _stop_script,
 		func(): return "" if session_id == "" else "session %s is open: end it first (F4)" % session_id)
@@ -537,6 +570,12 @@ func _make_ui() -> void:
 	_feed_label.add_theme_constant_override("outline_size", 4)
 	_feed_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
 	layer.add_child(_feed_label)
+	_notice = _label(14)
+	_notice.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_notice.size = Vector2(400, 40)                  # narrow: clear of the help at the left
+	_notice.add_theme_color_override("font_color", ORANGE)
+	layer.add_child(_notice)
 	# Set before they are in the tree, so these positions are offsets from the centre.
 	_palette = _label(16)
 	_palette.set_anchors_preset(Control.PRESET_CENTER)
@@ -578,7 +617,11 @@ func _place() -> void:
 		right = size.x - 528.0
 	_hud.position = Vector2(size.x - 12.0 - _hud.size.x, 8.0)      # above the page's top
 	_feed_label.position = Vector2(right - _feed_label.size.x, 30.0)
-	panel.position = Vector2(right - ObserverPanel.WIDTH, 100.0)
+	var top := 100.0
+	if _notice.visible:                                             # the pause, then the panel
+		_notice.position = Vector2(right - _notice.size.x, top)
+		top += _notice.get_line_count() * _notice.get_line_height() + 10.0
+	panel.position = Vector2(right - ObserverPanel.WIDTH, top)
 
 
 func _process(_delta: float) -> void:
@@ -594,11 +637,17 @@ func _process(_delta: float) -> void:
 			else "%02d:%02d" % [seconds / 60, seconds % 60])
 		if not learn:
 			parts.append("not learned from")
+	elif paused != "":
+		parts.append("PAUSED: no session until after its next night (F3 tries again)")
 	else:
 		parts.append("no session (F3 begins one)")
 	if blind:
 		parts.append("blind")
 	_hud.text = "   ".join(parts)
+	var notice := "Research is paused. %s" % paused if paused != "" and session_id == "" else ""
+	if _notice.text != notice:
+		_notice.text = notice
+	_notice.visible = notice != ""
 	var now := _now()
 	_feed = _feed.filter(func(item): return float(item[1]) > now)
 	var lines := []

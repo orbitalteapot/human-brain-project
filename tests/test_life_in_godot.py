@@ -105,7 +105,7 @@ def test_a_life_in_the_godot_world(tmp_path):
         head = living.model.basal_ganglia.action_head[-1]
         with torch.no_grad():
             head.bias[ACTIONS.index("think")] += 30.0
-        owner = Visitor(server.url, name="Owner")
+        owner = Visitor(server.url, name="Owner", token=TOKEN)
         here = being.observation.body.position
         world.place("Owner", here[0] - 1.0, here[1], 0.0)
         owner.say("hello, how are you?")

@@ -79,6 +79,11 @@ workspace/
 # remember (world/people_host.py --memory): the owner's, never committed
 world/.admin-token
 world/.people/
+# The worlds' being token (what the life joins with) and the visitors file (names and digests
+# of join tokens, world/join_tokens.py): the owner's, never committed
+world/.being-token
+world/visitors.json
+world/visitors.json.tmp
 
 # The research record: data about the entity and the people who visit it, never committed
 /research/

@@ -73,7 +73,9 @@ The research record (docs/research/capture.md): what is said here, its thoughts 
 replies, its inside after each turn, and the measures above (/aware, /embodied,
 /practice, /selfother, /memory) go into research/ beside the checkpoints
 (--research-root; --no-research). While a life is writing that record, this conversation
-is not recorded there (one process writes it) and says so.
+is not recorded there (one process writes it) and says so. When it holds the record, the
+welfare rules watch its inside as they watch the life's (brain/research/welfare.py:
+<root>/welfare.toml or the defaults): sustained pain or distress ends the open sessions.
 """
 
 from __future__ import annotations
@@ -97,20 +99,31 @@ from brain.runlock import choose_device, explain
 
 def open_research(args):
     """The research record this conversation writes, or None: ``--no-research``, or a
-    life is writing it (one process writes the record; the conversation goes on)."""
+    life is writing it (one process writes the record; the conversation goes on). Held
+    here, it has the welfare rules watching it, as the life's has (``live_in_world.
+    open_research``); a conversation whose welfare rules cannot be read does not start."""
     from brain.research.capture import open_capture, research_root
     from brain.research.record import RecordLocked
+    from brain.research.recorder import RECORDER_ERRORS
 
     root = research_root(args)
     if root is None:
         return None
+    socket = getattr(args, "research_socket", None)          # the record's writer process
     try:
-        capture = open_capture(root, state_hz=args.research_state_hz, token=False)
+        capture = open_capture(root, state_hz=args.research_state_hz, token=False, welfare=True,
+                               socket=socket)
     except RecordLocked:
         print(f"[research] {root} is being written by another process (the life?); this "
               f"conversation is not recorded there. --research-root records it elsewhere.")
         return None
-    print(f"[research] recording this conversation into {root}")
+    except RECORDER_ERRORS as error:
+        print(f"[research] {error}; this conversation is not recorded.")
+        return None
+    except ValueError as error:                 # research/welfare.toml: said where, never guessed
+        raise SystemExit(f"Not talking: the welfare rules cannot be read: {error}") from error
+    print(f"[research] recording this conversation into "
+          f"{capture.record.record_root if capture.remote else root}")
     return capture
 
 

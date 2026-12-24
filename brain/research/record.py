@@ -19,7 +19,15 @@ Layout under the root (``research/`` by default, never committed)::
 The folder holds people's words and names: the writer makes it, and ``days/`` and
 ``sessions/``, readable by their owner only (0700), and every file it writes 0600, so
 another account on the machine cannot read the record. A file is never written through
-a symbolic link.
+a symbolic link. A folder made setgid to a readers' group (``deploy/accounts.sh``: 2750,
+group ``hbp-research``) is shared with that group: the writer then makes its folders 2750
+and its files 0640 (``shared_with_group``), so researchers and the research page read
+what only the writer's account writes.
+
+On the Spark set up with ``deploy/accounts.sh`` the writer is not the living process but
+a small process under its own account (``recorder.py``), which the life sends its rows
+to; ``anchor.py`` copies the newest hash to another machine each day, and
+``verify(anchors=...)`` checks the chain still passes through every copy.
 
 A **row** is::
 
@@ -148,6 +156,7 @@ import hashlib
 import json
 import os
 import socket
+import stat
 import subprocess
 import threading
 import time
@@ -293,19 +302,42 @@ def _finite(value: Any) -> Any:
     return value
 
 
+def shared_with_group(folder: PathLike) -> bool:
+    """Whether a record's folder is shared with a readers' group: it was made setgid
+    (``deploy/accounts.sh`` makes ``research/`` 2750, group ``hbp-research``, for the
+    record's writer process, ``recorder.py``). Then the writer makes its files 0640 and
+    its folders 2750, so researchers and the research page read the record while only
+    the writer's account writes it; otherwise everything stays owner-only."""
+    try:
+        return bool(os.stat(folder).st_mode & stat.S_ISGID)
+    except OSError:
+        return False
+
+
+def file_mode(folder: PathLike) -> int:
+    """The mode of a new file in ``folder``: 0640 in a folder shared with a readers'
+    group (``shared_with_group``), else 0600."""
+    return 0o640 if shared_with_group(folder) else 0o600
+
+
 def _owner_only(path: str, flags: int) -> int:
     """An ``open`` opener: files made readable by their owner only (0600), never through
-    a symbolic link."""
-    return os.open(path, flags | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    a symbolic link — or, in a record shared with its readers' group, 0640."""
+    return os.open(path, flags | getattr(os, "O_NOFOLLOW", 0), file_mode(os.path.dirname(path) or "."))
 
 
 def private_folder(path: PathLike) -> Path:
-    """Make ``path`` (and its parents, as needed) and make it owner-only (0700)."""
+    """Make ``path`` (and its parents, as needed) and make it owner-only (0700) — or,
+    inside a folder shared with a readers' group, 0750 and setgid like it."""
     path = Path(path)
     path.mkdir(parents=True, exist_ok=True, mode=0o700)
     try:
         info = path.stat()
-        if info.st_mode & 0o077 and (not hasattr(os, "getuid") or info.st_uid == os.getuid()):
+        mine = not hasattr(os, "getuid") or info.st_uid == os.getuid()
+        if info.st_mode & stat.S_ISGID:               # shared: the readers' group reads it
+            if stat.S_IMODE(info.st_mode) & 0o2777 != 0o2750 and mine:
+                os.chmod(path, 0o2750)
+        elif info.st_mode & 0o077 and mine:
             os.chmod(path, 0o700)
     except OSError:
         pass
@@ -824,13 +856,27 @@ class Verdict:
 
 
 def verify(root: PathLike = DEFAULT_ROOT, anchor: Optional[str] = None,
-           live: bool = False) -> Verdict:
+           live: bool = False, anchors: Optional[Sequence[Any]] = None) -> Verdict:
     """Walk the whole chain: every row's hash, every link, every seq in order, days in
     order. ``anchor``: a head hash copied earlier (``head.json``); the chain must still
-    pass through it. ``live``: the record is being written now, so an unfinished last
-    line of the newest day (a row being written) is not yet part of it; anywhere else,
-    an unfinished line is a break."""
-    prev, seq, count, seen_anchor = GENESIS, 0, 0, anchor is None
+    pass through it. ``anchors``: many such, each a hash or ``{"seq", "hash"}`` (the
+    daily anchors kept on another machine, ``anchor.py``): the chain must pass through
+    every one, a ``{"seq", "hash"}`` at that very row; the first it no longer passes
+    through, in the chain's order, is the problem. ``live``: the record is being written
+    now, so an unfinished last line of the newest day (a row being written) is not yet
+    part of it; anywhere else, an unfinished line is a break."""
+    wanted: Dict[int, str] = {}                     # seq -> hash, for anchors that know their row
+    loose: List[str] = [anchor] if anchor is not None else []
+    for given in anchors or ():
+        if isinstance(given, dict):
+            if given.get("seq") is None:
+                loose.append(str(given.get("hash")))
+            else:
+                wanted[int(given["seq"])] = str(given.get("hash"))
+        else:
+            loose.append(str(given))
+    prev, seq, count = GENESIS, 0, 0
+    looking, seen = set(loose), set()
     files = day_files(root)
     for path in files:
         with path.open("r", encoding="utf-8") as handle:
@@ -852,8 +898,18 @@ def verify(root: PathLike = DEFAULT_ROOT, anchor: Optional[str] = None,
                     return Verdict(False, count, prev, f"{where}: belongs to day {row.get('day')}")
                 if row_hash(row) != row.get("hash"):
                     return Verdict(False, count, prev, f"{where}: its contents do not match its hash")
+                if seq in wanted and wanted[seq] != row["hash"]:
+                    return Verdict(False, count, prev, f"row {seq} ({where}) is not the row anchored "
+                                                       f"there (anchor {wanted[seq][:16]}, now "
+                                                       f"{row['hash'][:16]}): rewritten since")
                 prev, seq, count = row["hash"], seq + 1, count + 1
-                seen_anchor = seen_anchor or prev == anchor
-    if not seen_anchor:
-        return Verdict(False, count, prev, f"the anchor {anchor[:16]} is no longer in the chain")
+                if prev in looking:
+                    seen.add(prev)
+    beyond = sorted(s for s in wanted if s >= seq)
+    if beyond:
+        return Verdict(False, count, prev, f"the anchor at row {beyond[0]} ({wanted[beyond[0]][:16]}) is "
+                                           f"beyond the chain's end (row {seq - 1}): rows were removed")
+    for given in loose:
+        if given not in seen:
+            return Verdict(False, count, prev, f"the anchor {given[:16]} is no longer in the chain")
     return Verdict(True, count, prev)

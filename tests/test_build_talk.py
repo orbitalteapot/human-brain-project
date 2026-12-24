@@ -27,6 +27,15 @@ from brain.regions.basal_ganglia import ACTIONS  # noqa: E402
 SOURCE = "def shout(text):\n    return str(text).upper()\n"
 
 
+def _owner(app, **options):
+    """The life's page as its owner uses it: with the page token (brain/interface/server.py)."""
+    from fastapi.testclient import TestClient
+
+    from brain.interface.server import bearer
+
+    return TestClient(app, headers=bearer(app), **options)
+
+
 def built(tiny, tmp_path, seed=0):
     return build_mind(make_session(tiny, seed=seed), checkpoint=tmp_path / "brain.pt",
                       workspace=tmp_path / "workspace", journal=None, loader=quietly)
@@ -74,7 +83,7 @@ def test_the_server_grants_network_only_for_a_literal_true(tiny, tmp_path):
     mind = built(tiny, tmp_path)
     for name in ("a", "b", "c"):
         mind.toolbox.propose(name, "upper", SOURCE.replace("shout", name), text="str")
-    client = TestClient(create_app(mind=mind, mode="live"))
+    client = _owner(create_app(mind=mind, mode="live"))
     assert client.post("/api/tools/approve", json={"name": "a"}).json()["network"] is False
     assert client.post("/api/tools/approve",
                        json={"name": "b", "network": "true"}).json()["network"] is False

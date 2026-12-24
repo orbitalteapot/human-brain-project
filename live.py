@@ -185,8 +185,12 @@ def main() -> None:
     signal.signal(signal.SIGINT, shutdown)
     signal.signal(signal.SIGTERM, shutdown)
 
+    from brain.interface.server import PAGE_TOKEN_NAME, page_token
+    from brain.research.record import DEFAULT_ROOT
+
     app = create_app(session=session, mode="live", mind=mind,
-                     checkpoint=args.checkpoint, learn_every=args.learn_every)
+                     checkpoint=args.checkpoint, learn_every=args.learn_every, page_token=page_token())
+    print(f"The owner's page token: {DEFAULT_ROOT / PAGE_TOKEN_NAME} (readable only by you)")
     try:
         serve(app, args.host, args.port)
     finally:

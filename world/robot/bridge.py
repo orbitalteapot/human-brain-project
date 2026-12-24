@@ -146,6 +146,10 @@ class RobotWorld(WorldClient):
         section = config.get("driver", {})
         kind = str(section.get("kind", "sim"))
         options = dict(section.get("options", {}))
+        body = options.get("body")
+        if kind == "sim" and isinstance(body, str) and (body.endswith(".json") or "/" in body) \
+                and not Path(body).expanduser().is_absolute():
+            options["body"] = str(here / body)        # a body file beside the configuration
         if kind == "sim" and sim_options:
             options.update(sim_options)
         driver = _driver(kind, options, seed=seed + index, view=view_size)

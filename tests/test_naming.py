@@ -84,12 +84,12 @@ def test_the_reference_world_greets_an_unnamed_being_without_a_name_then_with_it
 
 
 def test_a_being_is_named_over_the_socket():
-    from test_world_server import serving
+    from test_world_server import BEING, serving
     from world.realistic_client import RealisticWorld
 
     world = World(seed=2, start="09:00")
     with serving(world, pace="lockstep") as port:
-        remote = RealisticWorld(f"ws://127.0.0.1:{port}/ws", timeout=30)
+        remote = RealisticWorld(f"ws://127.0.0.1:{port}/ws", timeout=30, being_token=BEING)
         remote.join("newborn", unnamed=True)
         assert world.agent("newborn").id in world.unnamed
         remote.act("newborn", Action())
@@ -102,7 +102,7 @@ def test_a_being_is_named_over_the_socket():
 def test_a_life_is_named_by_its_owner_and_keeps_the_name(tmp_path):
     import live_in_world
     from test_embodiment import tiny
-    from test_world_server import serving
+    from test_world_server import ADMIN, serving
     from world.visitor import Visitor
 
     world = World(seed=3, start="09:00", people=False)
@@ -110,19 +110,19 @@ def test_a_life_is_named_by_its_owner_and_keeps_the_name(tmp_path):
         world="", checkpoint=tmp_path / "brain.pt", state=tmp_path / "world.state", name=None,
         owner="Owner", kind="being", window="01:00-05:00", corpora=tmp_path / "corpora",
         journal=tmp_path / "journal.txt", workspace=tmp_path / "workspace", voice="",
-        consult=[], no_mind=False, fast=True, total_steps=100, seed=0)
+        consult=[], no_mind=False, fast=True, total_steps=100, seed=0, admin_token=ADMIN)
     cfg = tiny("text,scene")
     with serving(world, pace="lockstep") as port:
         args.world = f"ws://127.0.0.1:{port}/ws"
         living = live_in_world.Living(args, cfg, torch.device("cpu"))
         assert living.being.name == HANDLE and living.identity.name is None
         x, y, _ = living.being.observation.body.position
-        with Visitor(args.world, name="Someone") as stranger:
+        with Visitor(args.world, name="Someone", token=ADMIN) as stranger:
             world.place_agent("Someone", x + 0.8, y, 3.14)
             stranger.say("your name is Bob")
             living.run(6)
         assert living.identity.name is None                            # not its owner
-        with Visitor(args.world, name="Owner") as owner:
+        with Visitor(args.world, name="Owner", token=ADMIN) as owner:
             world.place_agent("Owner", x + 0.8, y, 3.14)
             owner.say("your name is Nova")
             living.until(lambda life: life.identity.name == "Nova", 20)

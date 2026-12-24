@@ -110,8 +110,7 @@ person or room; `elsewhere` with no room named and no entity in the house). With
 `token` it finds one as `world.realistic_client.admin_token_from` does
 (`$WORLD_ADMIN_TOKEN`, or the world PC's own token file).
 
-A protocol step for it, for `brain/research/protocol.py` to add (the step is not in the
-protocol runner yet):
+A protocol step (`brain/research/protocol.py`; `protocols.md`):
 
 ```toml
 [[steps]]
@@ -123,10 +122,15 @@ immediate = false             # default false: they walk
 ```
 
 `household_control.check_step(args, household_names)` returns its problems (empty when it
-can run; the runner's checking can call it), and `run_step(target, args, token=, by=)`
-runs it against the target's world (any of the three targets above) and returns the row to
-record: `{"kind": "household", "data": {"event": ..., "household": ...}}`. A protocol that
-sets a mode should set `normal` again before it ends.
+can run; the protocol's checking calls it, so a mistake is named with its step before
+anything runs), and `run_step(target, args, token=, by=)` runs it against the target's
+world (any of the three targets above) and returns the row to record: `{"kind":
+"household", "data": {"event": ..., "household": ...}}`. A protocol writes it as a
+`household` row with the step's fields (`protocols.md`, "What it writes"): in a fork the
+forked world's people change, live the life's own through the world's admin token. A
+protocol that sets a mode must set `normal` (for everyone) again before it ends (`validate`
+refuses one that does not), and a run that stops early puts it back itself.
+`protocols/stranger.toml` keeps the household out of the room while a stranger visits.
 
 ### Limits
 

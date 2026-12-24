@@ -1,0 +1,36 @@
+# The daily anchor (DGX Spark), as hbp-record: the record's newest hash appended to a log on
+# another machine (ANCHOR_TARGETS in /etc/hbp/record.env: --ssh hbp-anchor@HOST through the
+# one-command key deploy/anchor-authorized_keys.example, or --to /mnt/DIR), and to the local
+# copy /srv/hbp/research/anchors.jsonl. It first checks the chain still passes through every
+# anchor before, and refuses (exit 2, plainly) to anchor a rewritten record.
+# brain/research/anchor.py; system_check.py wants the newest under 26 hours old.
+[Unit]
+Description=Human Brain Project: the research record's daily anchor, on another machine
+After=network-online.target hbp-record.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=hbp-record
+Group=hbp-research
+UMask=0027
+EnvironmentFile=/etc/hbp/record.env
+Environment=PYTHONDONTWRITEBYTECODE=1 HOME=/srv/hbp/record
+WorkingDirectory=/srv/hbp/code
+ExecStart=/srv/hbp/code/.venv/bin/python -m brain.research.anchor push --root /srv/hbp/research --key /srv/hbp/record/.ssh/hbp-anchor $ANCHOR_TARGETS
+Nice=10
+TimeoutStartSec=30min
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=-/srv/hbp/research/anchors.jsonl /srv/hbp/record/.ssh
+ReadOnlyPaths=/srv/hbp/research
+InaccessiblePaths=-/srv/hbp/life
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+LockPersonality=yes
+IPAddressDeny=any
+IPAddressAllow=localhost link-local 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 fc00::/7

@@ -1,0 +1,930 @@
+"""The record's writer: a small process, under its own account, that alone writes the research record.
+
+    python -m brain.research.recorder --root research --socket /run/hbp-record/record.sock \\
+        --life-user hbp-life --admin-user owner
+    python -m brain.research.recorder status --socket /run/hbp-record/record.sock
+    python -m brain.research.recorder resume --socket ... --reason "I checked on it; it is well"
+
+**Why** (``docs/security-review.md``, H1 and M8; the owner's decision). The entity may
+change its own code, and a change that passes the gate runs in the living process. If that
+process wrote the record itself, the changed code could rewrite the record's history and
+recompute every hash after it: the chain has no key, and a key in that process would be
+readable by the same code. So on the Spark the life runs as its own account
+(``hbp-life``) and the record is written by this process, under another account
+(``hbp-record``), which owns the record's folder. The life sends it rows over a Unix
+socket: it can add rows (and lie in them, as before), but it cannot change a row already
+written, read what others said, or forget anyone. Researchers and the research page read
+the files directly (the folder is group-readable by ``hbp-research``:
+``record.shared_with_group``). Each day the newest hash is copied to another machine
+(``anchor.py``), so a rewrite by anyone who can write the folder is caught.
+
+**Who may do what.** The peer's uid is read from the socket itself (``SO_PEERCRED``),
+never from anything it says. The life's account (``--life-user``) may write: rows, sessions,
+markers, notes. The owner's account (``--admin-user``) may do that and the owner's own
+operations: ``resume`` (lift the welfare pause before the entity's next night). Anyone
+else is refused before a byte of theirs is read. Nobody may write the rows that are the
+writer's own (``RESERVED``: ``record.open``, ``day.begin``, ``session.begin``/``end``
+other than through ``begin``/``end``, ``welfare``, ``welfare.resume``, ``forget``):
+welfare rows come from the rules running here, and forgetting runs with this process
+stopped (``governance.py``).
+
+**Welfare runs here** (``welfare.py``): the rules are attached to the record in this
+process (``--welfare-config``, default ``<root>/welfare.toml``), so they see every row
+whoever wrote it, end sessions themselves, keep their alerts in ``<root>/alerts.jsonl``,
+and the welfare pause is enforced here: a ``begin`` while it holds is refused with
+``ResearchPaused``, whatever the life's code says.
+
+**The protocol.** Each message is a 4-byte big-endian length, then that many bytes of
+UTF-8 JSON (one object). A request is ``{"op": ..., <arguments>}``; a request larger than
+``MAX_REQUEST`` is refused and the connection closed; a message must arrive whole within
+``IO_SECONDS`` of its first byte, and a connection idle for ``IDLE_SECONDS`` is closed, so
+a slow or dead client holds one thread of its own and never the record (the record's lock
+is taken only between a request read whole and its reply). An account that may not write
+is refused as it connects (no thread, no place taken); the life's account has
+``MAX_CLIENTS`` connections at once and the owner's ``ADMIN_CLIENTS`` of its own, so the
+life cannot keep the owner out. The first request is ``hello``. A reply is::
+
+    {"ok": true, "result": ..., "rows": [rows written by this request], "view": {...}}
+    {"ok": false, "error": {"type": "ResearchPaused" | "ParticipantRefused" | "KeyError" |
+                            "ValueError" | "Refused" | "Protocol" | "Error",
+                            "message": ..., "pause": {...}}, "rows": [...], "view": {...}}
+
+``rows`` are the rows the request wrote, the consequences included (a ``state`` row that
+made a welfare rule fire brings back the ``welfare`` row and the ``session.end`` rows),
+in order and without their salts (salts never leave the record). ``view`` is what the
+life needs to stay current without a call of its own: ``{"seq"`` (the next row's),
+``"prev"`` (the last row's hash), ``"day"``, ``"paused"`` (the welfare pause or null),
+``"open"`` (the open sessions, id -> info), ``"learning"}``.
+
+Operations: ``hello {"provenance"}``; ``event {"kind", "data", "who", "tick"}`` (the
+writer's clock gives ``t``); ``begin {"title", "protocol", "participants", "learn",
+"notes", "live", "who", "meta"}``; ``end {"id", "reason", "who"}``; ``mark {"label",
+"note", "who"}``; ``note {"text", "who"}``; ``resume {"reason", "who"}`` (the owner's);
+``learning``; ``sessions``; ``alerts {"n"}``; ``head``; ``flush``; ``view``. The first
+write of each connection is preceded by a ``record.open`` row naming the peer (its pid and
+uid from the socket, the provenance it reported, ``"via": "recorder"``).
+
+``RemoteRecord`` is the life's side: the same interface as ``ResearchRecord`` for what
+capture, the research API and protocols use. ``open_writer`` gives a process the writer
+it should use: the socket's when one is given (``--research-socket``, or
+``$HBP_RECORD_SOCKET`` as the system units set it), else the record itself, in process
+(tests and single-user setups, unchanged).
+
+No external services: the standard library and files.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import signal
+import socket
+import stat
+import struct
+import sys
+import threading
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple, Union
+
+from .record import (DEFAULT_ROOT, GENESIS, RESUME, ParticipantRefused, ResearchPaused,
+                     ResearchRecord, _clean, list_sessions, provenance, shared_with_group)
+
+PathLike = Union[str, Path]
+
+#: The environment variable the system units set: where the life finds the writer.
+SOCKET_ENV = "HBP_RECORD_SOCKET"
+#: Where the system unit puts the socket (``RuntimeDirectory=hbp-record``).
+DEFAULT_SOCKET = "/run/hbp-record/record.sock"
+PROTOCOL = 1
+#: The largest request the writer reads (a row's data is far smaller); the largest reply a
+#: client accepts (the list of every session is the largest).
+MAX_REQUEST = 1 << 20
+MAX_REPLY = 32 << 20
+#: Seconds a message may take from its first byte to its last, either way.
+IO_SECONDS = 10.0
+#: Seconds a connection may sit with no request before the writer closes it.
+IDLE_SECONDS = 3600.0
+#: The life's connections served at once; one more is refused (busy) and closed. The
+#: owner's account has ``ADMIN_CLIENTS`` places of its own.
+MAX_CLIENTS = 16
+ADMIN_CLIENTS = 4
+#: Rows only the writer writes: welfare rows come from the rules running here, sessions
+#: open and close through ``begin``/``end``, forgetting runs with the writer stopped.
+RESERVED = frozenset({"record.open", "day.begin", "session.begin", "session.end", "welfare",
+                      RESUME, "forget"})
+WRITES = frozenset({"event", "begin", "end", "mark", "note", "resume"})
+ADMIN = frozenset({"resume"})
+_HEADER = struct.Struct(">I")
+
+
+# ------------------------------------------------------------------ errors
+class RecorderUnavailable(ConnectionError):
+    """The record's writer did not answer, or the connection broke mid-request."""
+
+
+class RecorderRefused(PermissionError):
+    """The record's writer refused: this account may not write, or may not do this."""
+
+
+class RecorderProtocolError(RuntimeError):
+    """A message that is not the protocol (too large, not JSON, out of order)."""
+
+
+RECORDER_ERRORS = (RecorderUnavailable, RecorderRefused, RecorderProtocolError)
+
+
+class _Refused(Exception):
+    pass
+
+
+class _Protocol(Exception):
+    pass
+
+
+# ------------------------------------------------------------------ framing
+def _exactly(conn: socket.socket, size: int, deadline: float) -> bytes:
+    """``size`` bytes, all arriving before ``deadline`` (monotonic); fewer is an error."""
+    chunks, got = [], 0
+    while got < size:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise socket.timeout("the message did not arrive in time")
+        conn.settimeout(left)
+        chunk = conn.recv(min(size - got, 1 << 16))
+        if not chunk:
+            raise ConnectionError("the connection closed mid-message")
+        chunks.append(chunk)
+        got += len(chunk)
+    return b"".join(chunks)
+
+
+def send_message(conn: socket.socket, value: Any, timeout: float = IO_SECONDS) -> None:
+    body = json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    conn.settimeout(timeout)
+    conn.sendall(_HEADER.pack(len(body)) + body)
+
+
+def receive_message(conn: socket.socket, limit: int, timeout: float = IO_SECONDS,
+                    idle: Optional[float] = None) -> Optional[Any]:
+    """One message, or None when the other side closed cleanly between messages (or sat
+    idle for ``idle`` seconds). Larger than ``limit``: ``RecorderProtocolError``."""
+    conn.settimeout(idle if idle is not None else timeout)
+    try:
+        first = conn.recv(1)
+    except socket.timeout:
+        if idle is not None:
+            return None
+        raise
+    if not first:
+        return None
+    deadline = time.monotonic() + timeout
+    header = first + _exactly(conn, _HEADER.size - 1, deadline)
+    (size,) = _HEADER.unpack(header)
+    if size > limit:
+        raise RecorderProtocolError(f"a message of {size} bytes is over the limit of {limit}")
+    try:
+        return json.loads(_exactly(conn, size, deadline).decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise RecorderProtocolError(f"a message that is not JSON: {error}") from None
+
+
+def peer_credentials(conn: socket.socket) -> Tuple[int, int, int]:
+    """(pid, uid, gid) of the process at the other end, from the kernel (``SO_PEERCRED``)."""
+    data = conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
+    return struct.unpack("3i", data)
+
+
+def public(row: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """A row as it leaves the writer: without its salts."""
+    if row is None:
+        return None
+    return {k: v for k, v in row.items() if k != "salt"}
+
+
+def account_ids(names: Iterable[Union[str, int]]) -> List[int]:
+    """uids for account names or numbers (``hbp-life``, ``1001``)."""
+    import pwd
+
+    out = []
+    for name in names:
+        text = str(name).strip()
+        if not text:
+            continue
+        out.append(int(text) if text.isdigit() else pwd.getpwnam(text).pw_uid)
+    return out
+
+
+# ------------------------------------------------------------------ the writer
+@dataclass
+class Peer:
+    pid: int
+    uid: int
+    gid: int
+    role: str
+    hello: bool = False
+    opened: bool = False
+    provenance: Dict[str, Any] = field(default_factory=dict)
+
+
+def _text(request: Dict[str, Any], key: str, limit: int = 100_000, required: bool = False) -> str:
+    value = request.get(key, "")
+    if value is None:
+        value = ""
+    if not isinstance(value, str):
+        raise ValueError(f'"{key}" must be text')
+    if len(value) > limit:
+        raise ValueError(f'"{key}" is longer than {limit} characters')
+    if required and not value.strip():
+        raise ValueError(f'"{key}" is required')
+    return value
+
+
+def _flag(request: Dict[str, Any], key: str, default: bool) -> bool:
+    value = request.get(key, default)
+    if not isinstance(value, bool):
+        raise ValueError(f'"{key}" must be true or false')
+    return value
+
+
+def _object(request: Dict[str, Any], key: str, allow_none: bool = True) -> Optional[Dict[str, Any]]:
+    value = request.get(key)
+    if value is None and allow_none:
+        return None
+    if not isinstance(value, dict):
+        raise ValueError(f'"{key}" must be an object')
+    return value
+
+
+class Recorder:
+    """The record at ``root``, written for the clients of ``socket_path``.
+
+    ``life_uids`` may write; ``admin_uids`` may write and lift the welfare pause; anyone
+    else is refused. ``credentials(conn)`` gives a connection's (pid, uid, gid) — the
+    kernel's (``SO_PEERCRED``) unless a test injects its own. ``welfare``: attach the
+    welfare rules (``welfare_config``, default ``<root>/welfare.toml``)."""
+
+    def __init__(self, root: PathLike, socket_path: PathLike, life_uids: Iterable[int],
+                 admin_uids: Iterable[int] = (), welfare: bool = True,
+                 welfare_config: Optional[PathLike] = None, log: Callable[[str], None] = print,
+                 clock: Callable[[], float] = time.time, max_clients: int = MAX_CLIENTS,
+                 idle_seconds: float = IDLE_SECONDS, io_seconds: float = IO_SECONDS,
+                 max_request: int = MAX_REQUEST, socket_mode: int = 0o666,
+                 credentials: Callable[[socket.socket], Tuple[int, int, int]] = peer_credentials):
+        self.root = Path(root)
+        self.socket_path = Path(socket_path)
+        if len(os.fsencode(str(self.socket_path))) > 107:
+            raise ValueError(f"{self.socket_path} is too long for a Unix socket (107 bytes at most)")
+        self.life_uids = frozenset(int(u) for u in life_uids)
+        self.admin_uids = frozenset(int(u) for u in admin_uids)
+        if not self.life_uids and not self.admin_uids:
+            raise ValueError("no account may write: give the life's account (--life-user)")
+        self.log = log
+        self.max_clients, self.max_request = int(max_clients), int(max_request)
+        self.idle_seconds, self.io_seconds = float(idle_seconds), float(io_seconds)
+        self.socket_mode = socket_mode
+        self.credentials = credentials
+        self.clock = clock
+        self.record = ResearchRecord(self.root, clock=clock)
+        self.monitor = None
+        try:
+            if welfare:
+                from .welfare import attach
+
+                self.monitor = attach(self.record, config_path=welfare_config, log=log)
+        except BaseException:
+            self.record.close()
+            raise
+        self._op_rows: Optional[List[Dict[str, Any]]] = None
+        self.record.listeners.append(self._seen)
+        self._server: Optional[socket.socket] = None
+        self._clients: Dict[int, Tuple[socket.socket, str]] = {}     # id -> (connection, role)
+        self._clients_lock = threading.Lock()
+        self._stopping = threading.Event()
+        self._stop_lock = threading.Lock()
+        self._stopped = False
+        self._thread: Optional[threading.Thread] = None
+        self.refused = 0
+
+    # -------------------------------------------------------------- serving
+    def bind(self) -> "Recorder":
+        path = self.socket_path
+        if path.is_symlink() or path.exists():
+            if not stat.S_ISSOCK(os.lstat(path).st_mode):
+                raise ValueError(f"{path} exists and is not a socket: not replaced")
+            probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            probe.settimeout(2.0)
+            try:
+                probe.connect(str(path))
+            except OSError:
+                path.unlink()                                    # left by a writer that died
+            else:
+                raise ValueError(f"another writer answers at {path}")
+            finally:
+                probe.close()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        server.bind(str(path))
+        os.chmod(path, self.socket_mode)
+        server.listen(32)
+        self._server = server
+        return self
+
+    def serve_forever(self) -> None:
+        if self._server is None:
+            self.bind()
+        server = self._server
+        server.settimeout(0.5)                     # look at _stopping twice a second
+        while not self._stopping.is_set():
+            try:
+                conn, _ = server.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                if self._stopping.is_set():
+                    break
+                time.sleep(0.05)
+                continue
+            # Who it is, before anything else: an account that may not write is refused
+            # at once, holds no thread and takes no place among the connections served.
+            try:
+                pid, uid, gid = self.credentials(conn)
+            except OSError as error:
+                self._refuse(conn, "Refused", f"whose connection this is cannot be read: {error}")
+                continue
+            role = "admin" if uid in self.admin_uids else "life" if uid in self.life_uids else None
+            if role is None:
+                self.log(f"[recorder] refused uid {uid} (pid {pid}): not an account that may write")
+                self._refuse(conn, "Refused", f"uid {uid} may not write this record (only the life's "
+                                              f"account, and the owner's)")
+                continue
+            # The life's connections are bounded; the owner's have places of their own, so
+            # the life cannot keep the owner out (of ``resume``).
+            limit = self.max_clients if role == "life" else ADMIN_CLIENTS
+            with self._clients_lock:
+                busy = sum(1 for _, r in self._clients.values() if r == role) >= limit
+                if not busy:
+                    self._clients[id(conn)] = (conn, role)
+            if busy:
+                self._refuse(conn, "Refused", f"the record's writer serves {limit} connections of "
+                                              f"this account at once; try again")
+                continue
+            threading.Thread(target=self._client, args=(conn, Peer(pid, uid, gid, role)), daemon=True,
+                             name="recorder-client").start()
+
+    def start(self) -> "Recorder":
+        """Bind and serve in a thread (tests, and a writer inside another program)."""
+        if self._server is None:
+            self.bind()
+        self._thread = threading.Thread(target=self.serve_forever, daemon=True, name="recorder")
+        self._thread.start()
+        return self
+
+    def interrupt(self) -> None:
+        """Stop accepting (safe from a signal handler); ``stop`` finishes the rest."""
+        self._stopping.set()
+        if self._server is not None:
+            try:
+                self._server.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+    def stop(self) -> None:
+        """Stop serving, close every connection, and close the record (synced)."""
+        with self._stop_lock:
+            if self._stopped:
+                return
+            self._stopped = True
+        self.interrupt()
+        if self._server is not None:
+            self._server.close()
+        with self._clients_lock:
+            clients = [conn for conn, _ in self._clients.values()]
+        for conn in clients:
+            try:
+                conn.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+        if self._thread is not None and self._thread is not threading.current_thread():
+            self._thread.join(timeout=5.0)
+        with self.record._lock:
+            self.record.close()
+        try:
+            if self._server is not None and self.socket_path.is_socket():
+                self.socket_path.unlink()
+        except OSError:
+            pass
+
+    def __enter__(self) -> "Recorder":
+        return self
+
+    def __exit__(self, *_) -> None:
+        self.stop()
+
+    def _refuse(self, conn: socket.socket, kind: str, message: str) -> None:
+        self.refused += 1
+        try:
+            send_message(conn, {"ok": False, "error": {"type": kind, "message": message}},
+                         timeout=min(self.io_seconds, 2.0))
+        except OSError:
+            pass
+        finally:
+            conn.close()
+
+    def _client(self, conn: socket.socket, peer: Peer) -> None:
+        key = id(conn)
+        try:
+            while not self._stopping.is_set():
+                try:
+                    request = receive_message(conn, self.max_request, self.io_seconds, idle=self.idle_seconds)
+                except RecorderProtocolError as error:
+                    self._refuse(conn, "Protocol", str(error))
+                    return
+                if request is None:
+                    return
+                reply = self.handle(peer, request)
+                send_message(conn, reply, timeout=self.io_seconds)
+                if not reply.get("ok") and (reply.get("error") or {}).get("type") == "Protocol":
+                    return
+        except (OSError, ValueError) as error:   # a client gone, too slow, or not sending JSON we can answer
+            if not self._stopping.is_set():
+                self.log(f"[recorder] a connection ended: {type(error).__name__}: {error}")
+        finally:
+            with self._clients_lock:
+                self._clients.pop(key, None)
+            try:
+                conn.close()
+            except OSError:
+                pass
+
+    # -------------------------------------------------------------- requests
+    def _seen(self, row: Dict[str, Any]) -> None:
+        if self._op_rows is not None:
+            self._op_rows.append(row)
+
+    def view(self) -> Dict[str, Any]:
+        record = self.record
+        with record._lock:
+            return {"seq": record.seq, "prev": record.prev, "day": record._day,
+                    "paused": record.paused, "learning": record.learning(),
+                    "open": {sid: dict(info) for sid, info in record.open_sessions.items()}}
+
+    def handle(self, peer: Peer, request: Any) -> Dict[str, Any]:
+        """One request from ``peer``, answered (never raises for what a client sent)."""
+        if not isinstance(request, dict) or not isinstance(request.get("op"), str):
+            return {"ok": False, "error": {"type": "Protocol", "message": 'a request is {"op": ...}'}}
+        op = request["op"]
+        handler = getattr(self, f"_op_{op}", None)
+        if handler is None:
+            return {"ok": False, "error": {"type": "Protocol", "message": f"no operation {op!r}"}}
+        if not peer.hello and op != "hello":
+            return {"ok": False, "error": {"type": "Protocol", "message": "say hello first"}}
+        record = self.record
+        with record._lock:
+            self._op_rows = []
+            try:
+                if op in ADMIN and peer.role != "admin":
+                    raise _Refused(f"{op} is the owner's (uid {peer.uid} is the life's account): "
+                                   f"python -m brain.research.recorder {op} as the owner")
+                if record.closed:
+                    raise _Refused("the record's writer is stopping")
+                if op in WRITES and not peer.opened:
+                    record.event("record.open", {"pid": peer.pid, "uid": peer.uid,
+                                                 "host": socket.gethostname(), "via": "recorder",
+                                                 "role": peer.role, "provenance": peer.provenance})
+                    peer.opened = True
+                result = handler(peer, request)
+                reply: Dict[str, Any] = {"ok": True, "result": result}
+            except ResearchPaused as error:
+                reply = {"ok": False, "error": {"type": "ResearchPaused", "message": str(error),
+                                                "pause": error.pause}}
+            except ParticipantRefused as error:
+                reply = {"ok": False, "error": {"type": "ParticipantRefused", "message": str(error)}}
+            except KeyError as error:
+                reply = {"ok": False, "error": {"type": "KeyError", "message": str(error).strip("'\"")}}
+            except _Refused as error:
+                reply = {"ok": False, "error": {"type": "Refused", "message": str(error)}}
+            except (ValueError, TypeError) as error:
+                reply = {"ok": False, "error": {"type": "ValueError", "message": str(error)}}
+            except Exception as error:  # noqa: BLE001 — answered, logged; the writer goes on
+                self.log(f"[recorder] {op} failed: {type(error).__name__}: {error}")
+                reply = {"ok": False, "error": {"type": "Error",
+                                                "message": f"{type(error).__name__}: {error}"}}
+            finally:
+                rows, self._op_rows = self._op_rows or [], None
+            reply["rows"] = [public(row) for row in sorted(rows, key=lambda r: r["seq"])]
+            reply["view"] = self.view()
+        return reply
+
+    def _op_hello(self, peer: Peer, request: Dict[str, Any]) -> Dict[str, Any]:
+        given = request.get("provenance")
+        if isinstance(given, dict) and len(json.dumps(given, default=str)) <= 4096:
+            peer.provenance = _clean(given)
+        peer.hello = True
+        return {"protocol": PROTOCOL, "root": str(self.root.resolve()), "role": peer.role,
+                "uid": peer.uid, "welfare": self.monitor is not None and self.monitor.enabled,
+                "shared": shared_with_group(self.root),
+                "writer": {"pid": os.getpid(), "uid": os.getuid() if hasattr(os, "getuid") else None},
+                "allowed": {"life": sorted(self.life_uids), "admin": sorted(self.admin_uids)}}
+
+    def _op_event(self, peer: Peer, request: Dict[str, Any]) -> Dict[str, Any]:
+        kind = _text(request, "kind", limit=64, required=True)
+        if kind in RESERVED:
+            raise _Refused(f"a {kind} row is the writer's own to write")
+        data = _object(request, "data")
+        tick = request.get("tick")
+        if tick is not None and (isinstance(tick, bool) or not isinstance(tick, int)):
+            raise ValueError('"tick" must be a whole number or null')
+        return public(self.record.event(kind, data or {}, who=_text(request, "who", limit=200), tick=tick))
+
+    def _op_begin(self, peer: Peer, request: Dict[str, Any]) -> str:
+        people = request.get("participants") or []
+        if not isinstance(people, list) or not all(
+                isinstance(p, dict) and isinstance(p.get("name", ""), str)
+                and isinstance(p.get("role", ""), str) for p in people):
+            raise ValueError('"participants" must be a list of {"name", "role"}')
+        return self.record.begin(_text(request, "title", limit=500), protocol=_text(request, "protocol", 500),
+                                 participants=[{"name": p.get("name", ""), "role": p.get("role", "")}
+                                               for p in people],
+                                 learn=_flag(request, "learn", True), notes=_text(request, "notes"),
+                                 live=_flag(request, "live", True), who=_text(request, "who", 200),
+                                 meta=_object(request, "meta"))
+
+    def _op_end(self, peer: Peer, request: Dict[str, Any]) -> Dict[str, Any]:
+        return self.record.end(_text(request, "id", limit=200, required=True),
+                               reason=_text(request, "reason"), who=_text(request, "who", 200))
+
+    def _op_mark(self, peer: Peer, request: Dict[str, Any]) -> Dict[str, Any]:
+        return public(self.record.mark(_text(request, "label", required=True), note=_text(request, "note"),
+                                       who=_text(request, "who", 200)))
+
+    def _op_note(self, peer: Peer, request: Dict[str, Any]) -> Dict[str, Any]:
+        return public(self.record.note(_text(request, "text", required=True), who=_text(request, "who", 200)))
+
+    def _op_resume(self, peer: Peer, request: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        return public(self.record.resume(_text(request, "reason"), who=_text(request, "who", 200)))
+
+    def _op_learning(self, peer: Peer, request: Dict[str, Any]) -> bool:
+        return self.record.learning()
+
+    def _op_sessions(self, peer: Peer, request: Dict[str, Any]) -> List[Dict[str, Any]]:
+        return list_sessions(self.root)
+
+    def _op_alerts(self, peer: Peer, request: Dict[str, Any]) -> List[Dict[str, Any]]:
+        count = request.get("n", 20)
+        if isinstance(count, bool) or not isinstance(count, int):
+            raise ValueError('"n" must be a whole number')
+        count = min(max(count, 0), 500)
+        if self.monitor is not None:
+            return self.monitor.newest(count)
+        from .welfare import read_alerts
+
+        return read_alerts(self.root, count)
+
+    def _op_head(self, peer: Peer, request: Dict[str, Any]) -> Dict[str, Any]:
+        record = self.record
+        return {"seq": record.seq - 1, "hash": record.prev, "day": record._day, "t": self.clock()}
+
+    def _op_flush(self, peer: Peer, request: Dict[str, Any]) -> None:
+        self.record._sync(force=True)
+
+    def _op_view(self, peer: Peer, request: Dict[str, Any]) -> None:
+        return None
+
+
+# ------------------------------------------------------------------ the life's side
+_ERRORS = {"KeyError": KeyError, "ValueError": ValueError, "ParticipantRefused": ParticipantRefused,
+           "Refused": RecorderRefused, "Protocol": RecorderProtocolError}
+
+
+class RemoteRecord:
+    """The record as a process that is not its writer writes it: through the writer's
+    socket. The same interface as ``ResearchRecord`` for what capture, the research API
+    and protocols use — ``event``, ``begin``, ``end``, ``mark``, ``note``, ``resume``,
+    ``learning``, ``open_sessions``, ``paused``, ``listeners``, ``root``, ``closed`` —
+    and ``sessions()`` and ``alerts(n)``, which a process that cannot read the record
+    asks the writer for. Every reply brings the writer's view (the open sessions, the
+    pause, whether learning is on, the head), so reading those costs no call.
+
+    ``root``: what this process calls its research folder (the life keeps its API token
+    there); default the record's folder as the writer names it. ``listeners`` run here on
+    every row this process's requests wrote, the writer's consequences included (a
+    welfare row, the sessions it ended). A broken connection fails the request it broke
+    (``RecorderUnavailable``; never retried, so no row is written twice) and the next
+    request connects again."""
+
+    remote = True
+
+    def __init__(self, socket_path: PathLike, root: Optional[PathLike] = None,
+                 timeout: float = 3 * IO_SECONDS, provenance_of: Optional[Dict[str, Any]] = None,
+                 max_reply: int = MAX_REPLY):
+        self.socket_path = str(socket_path)
+        self.timeout = float(timeout)
+        self.max_reply = int(max_reply)
+        self._lock = threading.RLock()
+        self.listeners: List[Callable[[Dict[str, Any]], None]] = []
+        self.closed = False
+        self.paused: Optional[Dict[str, Any]] = None
+        self.open_sessions: Dict[str, Dict[str, Any]] = {}
+        self.seq, self.prev, self._day, self._learning = 0, GENESIS, "", True
+        self._provenance = provenance_of if provenance_of is not None else provenance()
+        self._sock: Optional[socket.socket] = None
+        self.hello: Dict[str, Any] = {}
+        with self._lock:
+            self._connect()
+        self.record_root = Path(self.hello.get("root") or "")
+        self.root = Path(root) if root is not None else self.record_root
+        self.role = self.hello.get("role")
+        self.welfare = bool(self.hello.get("welfare"))
+
+    # -------------------------------------------------------------- the wire
+    def _connect(self) -> None:
+        conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            conn.settimeout(self.timeout)
+            conn.connect(self.socket_path)
+        except OSError as error:
+            conn.close()
+            raise RecorderUnavailable(f"the record's writer at {self.socket_path} did not answer "
+                                      f"({error})") from None
+        self._sock = conn
+        try:
+            self.hello = self._exchange({"op": "hello", "provenance": self._provenance}) or {}
+        except BaseException:
+            self._drop()
+            raise
+
+    def _drop(self) -> None:
+        if self._sock is not None:
+            try:
+                self._sock.close()
+            except OSError:
+                pass
+        self._sock = None
+
+    def _exchange(self, request: Dict[str, Any]) -> Any:
+        conn = self._sock
+        try:
+            send_message(conn, request, timeout=self.timeout)
+            reply = receive_message(conn, self.max_reply, timeout=self.timeout)
+        except RecorderProtocolError:
+            self._drop()
+            raise
+        except OSError as error:
+            self._drop()
+            raise RecorderUnavailable(f"the record's writer at {self.socket_path} stopped answering "
+                                      f"({type(error).__name__}: {error}); the next request connects "
+                                      f"again") from None
+        if reply is None:
+            self._drop()
+            raise RecorderUnavailable(f"the record's writer at {self.socket_path} closed the connection")
+        if not isinstance(reply, dict):
+            self._drop()
+            raise RecorderProtocolError("the writer's reply is not an object")
+        if isinstance(reply.get("view"), dict):
+            self._take_view(reply["view"])
+        for row in reply.get("rows") or []:
+            self._tell(row)
+        if reply.get("ok"):
+            return reply.get("result")
+        error = reply.get("error") or {}
+        kind, message = error.get("type"), str(error.get("message") or "the writer refused")
+        if kind in ("Refused", "Protocol") and reply.get("view") is None:
+            self._drop()                           # refused at the door: the writer closed it
+        if kind == "ResearchPaused":
+            raise ResearchPaused(error.get("pause") or {"message": message})
+        raise _ERRORS.get(kind, RuntimeError)(message)
+
+    def _take_view(self, view: Dict[str, Any]) -> None:
+        self.seq = int(view.get("seq", self.seq))
+        self.prev = str(view.get("prev", self.prev))
+        self._day = str(view.get("day", self._day) or "")
+        self.paused = view.get("paused")
+        self._learning = bool(view.get("learning", True))
+        if isinstance(view.get("open"), dict):
+            self.open_sessions = {str(k): v for k, v in view["open"].items()}
+
+    def _tell(self, row: Dict[str, Any]) -> None:
+        for listener in list(self.listeners):
+            if listener not in self.listeners:
+                continue
+            try:
+                listener(row)
+            except Exception as error:  # noqa: BLE001 — a listener never costs a row
+                if listener not in self.listeners:
+                    continue
+                self.listeners.remove(listener)
+                try:
+                    self.call("event", kind="note", data={
+                        "text": f"listener {getattr(listener, '__name__', listener)!s} dropped: "
+                                f"{type(error).__name__}: {error}"})
+                except Exception:  # noqa: BLE001
+                    pass
+
+    def call(self, op: str, **arguments) -> Any:
+        """One request to the writer; its result, or the writer's refusal raised."""
+        with self._lock:
+            if self.closed:
+                raise RuntimeError("the research record is closed")
+            if self._sock is None:
+                self._connect()
+            return self._exchange({"op": op, **arguments})
+
+    # -------------------------------------------------------------- ResearchRecord's interface
+    def event(self, kind: str, data: Optional[Dict[str, Any]] = None, who: str = "",
+              tick: Optional[int] = None, t: Optional[float] = None) -> Dict[str, Any]:
+        if t is not None:
+            raise ValueError("the record's writer gives each row its time")
+        return self.call("event", kind=str(kind), data=_clean(data or {}), who=str(who or ""),
+                         tick=None if tick is None else int(tick))
+
+    def mark(self, label: str, note: str = "", who: str = "") -> Dict[str, Any]:
+        return self.call("mark", label=label, note=note, who=who)
+
+    def note(self, text: str, who: str = "") -> Dict[str, Any]:
+        return self.call("note", text=text, who=who)
+
+    def begin(self, title: str, protocol: str = "", participants: Sequence[Dict[str, str]] = (),
+              learn: bool = True, notes: str = "", live: bool = True, who: str = "",
+              meta: Optional[Dict[str, Any]] = None) -> str:
+        return str(self.call("begin", title=title, protocol=protocol,
+                             participants=[dict(p) for p in participants], learn=bool(learn),
+                             notes=notes, live=bool(live), who=who,
+                             meta=None if meta is None else _clean(meta)))
+
+    def end(self, sid: str, reason: str = "", who: str = "") -> Dict[str, Any]:
+        return self.call("end", id=sid, reason=reason, who=who)
+
+    def resume(self, reason: str, who: str = "") -> Optional[Dict[str, Any]]:
+        if not str(reason or "").strip():
+            raise ValueError("lifting the welfare pause needs a reason, in words")
+        return self.call("resume", reason=str(reason), who=who)
+
+    def learning(self) -> bool:
+        """Whether what happens now may be learned from: as of the writer's last reply."""
+        return self._learning
+
+    def sessions(self) -> List[Dict[str, Any]]:
+        return list(self.call("sessions") or [])
+
+    def alerts(self, count: int = 20) -> List[Dict[str, Any]]:
+        return list(self.call("alerts", n=int(count)) or [])
+
+    def head(self) -> Dict[str, Any]:
+        return self.call("head")
+
+    def refresh(self) -> None:
+        """Ask for the writer's view now (sessions another process opened, a pause)."""
+        self.call("view")
+
+    def _sync(self, force: bool = False) -> None:
+        if force:
+            self.call("flush")
+
+    def flush(self) -> None:
+        self._sync(force=True)
+
+    def rewrite_rows(self, change) -> int:
+        raise RecorderRefused("rows already written change only with the record's writer stopped "
+                              "(forgetting: brain/research/governance.py)")
+
+    def close(self) -> None:
+        with self._lock:
+            if self.closed:
+                return
+            self.closed = True
+            self._drop()
+
+    def __enter__(self) -> "RemoteRecord":
+        return self
+
+    def __exit__(self, *_) -> None:
+        self.close()
+
+
+def writer_socket(given: Optional[PathLike] = None) -> Optional[str]:
+    """The writer's socket this process should use: ``given``, else ``$HBP_RECORD_SOCKET``,
+    else None (write the record in process)."""
+    if given:
+        return str(given)
+    return os.environ.get(SOCKET_ENV, "").strip() or None
+
+
+def open_writer(root: PathLike = DEFAULT_ROOT, socket_path: Optional[PathLike] = None,
+                **options) -> Union[ResearchRecord, RemoteRecord]:
+    """The record's writer for this process: the writer process's (``RemoteRecord``) when
+    a socket is given or ``$HBP_RECORD_SOCKET`` names one, else ``ResearchRecord(root)``
+    in process (``options``: its own, e.g. ``clock``)."""
+    path = writer_socket(socket_path)
+    if path:
+        return RemoteRecord(path, provenance_of=options.get("provenance_of"))
+    return ResearchRecord(root, **options)
+
+
+# ------------------------------------------------------------------ the command line
+def _serve(args) -> int:
+    life = account_ids(args.life_user)
+    admin = account_ids(args.admin_user)
+    from .record import RecordLocked
+
+    try:
+        recorder = Recorder(args.root, args.socket, life, admin, welfare=not args.no_welfare,
+                            welfare_config=args.welfare_config, socket_mode=int(args.socket_mode, 8))
+    except (ValueError, OSError, RecordLocked) as error:     # a welfare.toml mistake is a ValueError
+        print(f"The record's writer did not start: {error}", file=sys.stderr)
+        return 1
+    try:
+        recorder.bind()
+    except (ValueError, OSError) as error:
+        recorder.stop()
+        print(f"The record's writer did not start: {error}", file=sys.stderr)
+        return 1
+    def stopping(*_) -> None:
+        recorder.interrupt()
+
+    signal.signal(signal.SIGTERM, stopping)
+    signal.signal(signal.SIGINT, stopping)
+    shared = "shared with its readers' group" if shared_with_group(args.root) else "owner-only"
+    print(f"[recorder] writing {args.root} ({shared}) for uid(s) {sorted(life)} (the life) and "
+          f"{sorted(admin)} (the owner) on {args.socket}; welfare "
+          f"{'watched here' if recorder.monitor is not None else 'NOT watched (--no-welfare)'}",
+          flush=True)
+    try:
+        recorder.serve_forever()
+    finally:
+        recorder.stop()
+    return 0
+
+
+def _status(args) -> int:
+    try:
+        record = RemoteRecord(args.socket, provenance_of={})
+    except RecorderRefused as error:
+        print(f"refused: {error}")
+        return 1
+    except RECORDER_ERRORS as error:
+        print(str(error))
+        return 1
+    with record:
+        hello = record.hello
+        print(json.dumps({"root": hello.get("root"), "you": {"uid": hello.get("uid"), "role": hello.get("role")},
+                          "writer": hello.get("writer"), "allowed": hello.get("allowed"),
+                          "welfare": hello.get("welfare"), "shared": hello.get("shared"),
+                          "head": {"seq": record.seq - 1, "hash": record.prev, "day": record._day},
+                          "open_sessions": sorted(record.open_sessions), "paused": record.paused},
+                         indent=1))
+    return 0
+
+
+def _resume(args) -> int:
+    if not args.reason.strip():
+        print("resume needs --reason: why the pause is lifted, in words")
+        return 1
+    try:
+        with RemoteRecord(args.socket) as record:
+            row = record.resume(args.reason, who=args.who)
+    except RecorderRefused as error:
+        print(f"refused: {error}")
+        return 1
+    except RECORDER_ERRORS as error:
+        print(str(error))
+        return 1
+    if row is None:
+        print("nothing to resume: research sessions are not paused")
+        return 1
+    print(f"resumed: research sessions may begin again (row {row['seq']})")
+    return 0
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    command = argv.pop(0) if argv and argv[0] in ("serve", "status", "resume") else "serve"
+    parser = argparse.ArgumentParser(prog=f"python -m brain.research.recorder {command}",
+                                     description="The research record's writer process.")
+    parser.add_argument("--socket", default=writer_socket() or DEFAULT_SOCKET,
+                        help=f"the writer's Unix socket (default ${SOCKET_ENV}, else {DEFAULT_SOCKET})")
+    if command == "serve":
+        parser.add_argument("--root", type=Path, default=DEFAULT_ROOT, help="the record's folder")
+        parser.add_argument("--life-user", action="append", default=[], metavar="ACCOUNT",
+                            help="the account that may write (the life's: hbp-life); repeatable")
+        parser.add_argument("--admin-user", action="append", default=[], metavar="ACCOUNT",
+                            help="the account that may also lift the welfare pause (the owner's)")
+        parser.add_argument("--welfare-config", type=Path, default=None,
+                            help="the welfare rules (default <root>/welfare.toml, else the defaults)")
+        parser.add_argument("--no-welfare", action="store_true",
+                            help="attach no welfare rules (a life refuses such a writer)")
+        parser.add_argument("--socket-mode", default="666",
+                            help="the socket's mode, octal (default 666: anyone may connect; the "
+                                 "peer's account decides)")
+        return _serve(parser.parse_args(argv))
+    if command == "resume":
+        parser.add_argument("--reason", required=True, help="why, in words (kept in the record)")
+        parser.add_argument("--who", default="", help="who lifts it (a name)")
+        return _resume(parser.parse_args(argv))
+    return _status(parser.parse_args(argv))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

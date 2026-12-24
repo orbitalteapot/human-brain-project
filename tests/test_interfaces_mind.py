@@ -31,6 +31,15 @@ from brain.regions.basal_ganglia import ACTIONS  # noqa: E402
 from brain.selfhood import SelfModel  # noqa: E402
 
 
+def _owner(app, **options):
+    """The life's page as its owner uses it: with the page token (brain/interface/server.py)."""
+    from fastapi.testclient import TestClient
+
+    from brain.interface.server import bearer
+
+    return TestClient(app, headers=bearer(app), **options)
+
+
 @pytest.fixture(scope="module")
 def tiny() -> Config:
     return dataclasses.replace(
@@ -94,7 +103,7 @@ def check_reply(reply):
 def test_with_a_mind_the_websocket_reply_carries_what_the_self_chose(tiny, tmp_path):
     mind = make_mind(tiny, tmp_path, voice=Voice())
     app = create_app(mind=mind, mode="live", checkpoint=tmp_path / "brain.pt")
-    with TestClient(app).websocket_connect("/live") as socket:
+    with _owner(app).websocket_connect("/live") as socket:
         socket.send_json({"type": "say", "text": "is the sky blue?"})
         reply = socket.receive_json()
         assert reply["heard"] == "is the sky blue?"
@@ -109,7 +118,7 @@ def test_with_a_mind_the_websocket_reply_carries_what_the_self_chose(tiny, tmp_p
 
 def test_with_a_mind_the_http_endpoint_answers_the_same_way(tiny, tmp_path):
     mind = make_mind(tiny, tmp_path, voice=Voice())
-    client = TestClient(create_app(mind=mind, mode="live", learn_every=1))
+    client = _owner(create_app(mind=mind, mode="live", learn_every=1))
     reply = client.post("/api/say", json={"text": "hello"}).json()
     check_reply(reply)
     assert "policy_update" in reply                 # trained on its choices, as talk.py does
@@ -117,7 +126,7 @@ def test_with_a_mind_the_http_endpoint_answers_the_same_way(tiny, tmp_path):
 
 def test_without_a_mind_replies_are_what_they_always_were(tiny):
     session = make_session(tiny)
-    client = TestClient(create_app(session=session, mode="live"))
+    client = _owner(create_app(session=session, mode="live"))
     reply = client.post("/api/say", json={"text": "hello"}).json()
     assert set(reply) == {"type", "heard", "reply", "affect"}
     assert client.get("/api/tools").status_code == 404
@@ -132,7 +141,7 @@ def test_with_a_mind_another_site_cannot_hold_the_conversation(tiny, tmp_path):
     from starlette.websockets import WebSocketDisconnect
 
     mind = make_mind(tiny, tmp_path)
-    client = TestClient(create_app(mind=mind, mode="live"))
+    client = _owner(create_app(mind=mind, mode="live"))
     elsewhere = {"origin": "http://elsewhere.example"}
     with pytest.raises(WebSocketDisconnect):
         with client.websocket_connect("/live", headers=elsewhere) as socket:
@@ -156,7 +165,7 @@ SHOUT = "def shout(text: str):\n    return text.upper()\n"
 def test_a_person_approves_a_pending_tool_over_http(tiny, tmp_path):
     mind = make_mind(tiny, tmp_path)
     mind.toolbox.propose("shout", "upper-case some text", SHOUT, text="str")
-    client = TestClient(create_app(mind=mind, mode="live"))
+    client = _owner(create_app(mind=mind, mode="live"))
 
     listed = client.get("/api/tools").json()
     assert [t["name"] for t in listed["pending"]] == ["shout"]
@@ -173,7 +182,7 @@ def test_a_person_approves_a_pending_tool_over_http(tiny, tmp_path):
 def test_approval_cannot_be_forged_from_another_page_or_the_socket(tiny, tmp_path):
     mind = make_mind(tiny, tmp_path)
     mind.toolbox.propose("shout", "upper-case some text", SHOUT, text="str")
-    client = TestClient(create_app(mind=mind, mode="live"))
+    client = _owner(create_app(mind=mind, mode="live"))
     body = json.dumps({"name": "shout"})
 
     # A cross-site form or beacon cannot send application/json without a preflight.

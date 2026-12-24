@@ -12,6 +12,14 @@ Recording never stops the life: a row that cannot be written is reported, counte
 skipped (``Capture.failures``). Starting is the other way round: a life that cannot open
 its record refuses to start (``open_capture``), because a research life that silently
 records nothing is worse than one that does not run.
+
+**The writer process.** Given ``--research-socket`` (``$HBP_RECORD_SOCKET``, which the
+system units set), the life does not write the record itself: it sends its rows to the
+record's writer (``recorder.py``), another process under another account, through a
+``RemoteRecord``, and runs no welfare rules of its own (they run in the writer, over
+every row). ``--research-root`` is then the life's own research folder, where only the
+research API's token is kept. Without a socket, the life writes the record in process,
+as before.
 """
 
 from __future__ import annotations
@@ -43,11 +51,18 @@ HELD_SUFFIX = ".unlearned"
 
 # ------------------------------------------------------------------ options
 def add_arguments(parser) -> None:
-    """``--research-root``, ``--research-state-hz``, ``--no-research``."""
+    """``--research-root``, ``--research-socket``, ``--research-state-hz``, ``--no-research``."""
+    from .recorder import SOCKET_ENV, writer_socket
+
     group = parser.add_argument_group("research record (docs/research/capture.md)")
     group.add_argument("--research-root", type=Path, default=None,
                        help="the research record's folder (default: research/ beside the "
-                            "checkpoints' folder)")
+                            "checkpoints' folder); with --research-socket, the life's own "
+                            "folder for the research API's token")
+    group.add_argument("--research-socket", default=writer_socket(),
+                       help="the record's writer process (brain/research/recorder.py): rows go "
+                            f"there instead of into --research-root (default ${SOCKET_ENV}; "
+                            "unset: this process writes the record)")
     group.add_argument("--research-state-hz", type=float, default=STATE_HZ,
                        help="its inside sampled into the record this many times a second "
                             f"(default {STATE_HZ:g}; 0: never)")
@@ -405,12 +420,20 @@ class Capture:
             self.newest_state = row
         return row
 
+    @property
+    def remote(self) -> bool:
+        """Whether the record's writer is another process (``recorder.RemoteRecord``)."""
+        return bool(getattr(self.record, "remote", False))
+
     def watch_welfare(self, log: Callable[[str], None] = print, time_of=None):
         """The welfare rules over this record's ``state`` rows (``welfare.attach``): one
         monitor per record (``time_of``: a fork's lived time, see ``welfare.py``). Its
         actions write rows and end sessions through the record alone; they never take the
         life's lock (a listener runs inside the record's lock, and the tick holds the
-        life's lock while it writes)."""
+        life's lock while it writes). A record written by the writer process is watched
+        there (``recorder.py``): None here."""
+        if self.remote:
+            return None
         if self.welfare is None:
             from .welfare import attach
 
@@ -456,8 +479,27 @@ class Capture:
 
     def resume(self, reason: str, who: str = "") -> Optional[Dict[str, Any]]:
         """The owner lifts the welfare pause before the entity's next night
-        (``ResearchRecord.resume``); None when nothing was paused."""
-        return self.record.resume(reason, who=who)
+        (``ResearchRecord.resume``); None when nothing was paused. Through the writer
+        process the life's account may not (only the owner's may, at the writer itself):
+        the pause stays, and ``ResearchPaused`` says how the owner lifts it."""
+        if not self.remote:
+            return self.record.resume(reason, who=who)
+        if not str(reason or "").strip():
+            raise ValueError("lifting the welfare pause needs a reason, in words")
+        if self.record.paused is None:
+            return None
+        from .recorder import RecorderRefused
+        from .record import ResearchPaused
+
+        try:
+            return self.record.resume(reason, who=who)
+        except RecorderRefused:
+            pause = dict(self.record.paused or {})
+            pause["message"] = ((pause.get("message") or "Research sessions are paused.") +
+                                " The life cannot lift it: the owner does, at the record's writer "
+                                "(python -m brain.research.recorder resume --reason TEXT, as the "
+                                "owner on the life's machine).")
+            raise ResearchPaused(pause) from None
 
     @property
     def paused(self) -> Optional[Dict[str, Any]]:
@@ -470,6 +512,8 @@ class Capture:
         ``<root>/alerts.jsonl``."""
         if self.welfare is not None:
             return self.welfare.newest(count)
+        if self.remote:
+            return self.record.alerts(count)
         from .welfare import read_alerts
 
         return read_alerts(self.root, count)
@@ -481,6 +525,8 @@ class Capture:
         return self.record.note(text, who=who)
 
     def sessions(self) -> List[Dict[str, Any]]:
+        if self.remote:
+            return self.record.sessions()
         return list_sessions(self.root)
 
     def head(self) -> Dict[str, Any]:
@@ -629,11 +675,32 @@ class Capture:
 
 
 def open_capture(root, state_hz: float = STATE_HZ, log: Callable[[str], None] = print,
-                 token: bool = True, welfare: bool = False) -> Capture:
+                 token: bool = True, welfare: bool = False, socket=None) -> Capture:
     """Open the record at ``root`` for writing (``RecordLocked`` if another process
     writes it) and, for a life, make its API token if there is none yet. ``welfare``:
     attach the welfare rules to it (``brain/research/welfare.py``; ``<root>/welfare.toml``
-    or the defaults), as a life does."""
+    or the defaults), as a life does.
+
+    ``socket``: the record's writer process (``recorder.py``) writes it instead; ``root``
+    is then this process's own research folder (the token's). Its errors
+    (``recorder.RECORDER_ERRORS``) say why it did not answer or refused. A writer that
+    watches no welfare rules is refused when ``welfare`` is asked (``ValueError``)."""
+    if socket:
+        from .record import private_folder
+        from .recorder import RemoteRecord
+
+        record = RemoteRecord(socket, root=root)
+        try:
+            if welfare and not record.welfare:
+                raise ValueError(f"the record's writer at {socket} watches no welfare rules (it was "
+                                 f"started with --no-welfare): a life's welfare is watched")
+            if token:
+                private_folder(root)
+                research_token(root)
+            return Capture(record, state_hz=state_hz, log=log)
+        except BaseException:
+            record.close()
+            raise
     record = ResearchRecord(root)
     try:
         if token:

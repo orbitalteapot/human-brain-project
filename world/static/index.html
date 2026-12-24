@@ -52,6 +52,7 @@
     </section>
     <section id="join">
       <div class="row"><input id="name" type="text" value="Owner" aria-label="Your name"><button id="go">Visit</button></div>
+      <div class="row"><input id="token" type="password" autocomplete="off" placeholder="your join token (from the owner)" aria-label="Your join token"></div>
     </section>
     <section>
       <h2 id="being-title">The being</h2>
@@ -117,12 +118,19 @@
   function join(name) {
     const url = (location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws";
     socket = new WebSocket(url);
-    socket.onopen = () => socket.send(JSON.stringify({type: "join", name, kind: "visitor"}));
+    // The join token (world/join_tokens.py) is kept in this tab only, never in the address.
+    const typed = document.getElementById("token").value.trim();
+    if (typed) { sessionStorage.setItem("join-token", typed); document.getElementById("token").value = ""; }
+    const token = sessionStorage.getItem("join-token") || "";
+    socket.onopen = () => socket.send(JSON.stringify(token ? {type: "join", name, kind: "visitor", token} : {type: "join", name, kind: "visitor"}));
     socket.onmessage = ev => {
       const m = JSON.parse(ev.data);
-      if (m.type === "joined") {
+      if (m.type === "error" && m.refused === "token") {
+        sessionStorage.removeItem("join-token");
+        document.getElementById("status").textContent = m.error;
+      } else if (m.type === "joined") {
         plan = m.map; me = m.id;
-        document.getElementById("status").textContent = `joined as ${name}`;
+        document.getElementById("status").textContent = `joined as ${m.name || name}`;
         document.getElementById("join").style.display = "none";
         canvas.focus();
       } else if (m.type === "tick") {

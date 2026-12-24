@@ -239,20 +239,30 @@ def open_research(args, log: Callable[[str], None] = print):
     read, does not start: one process writes the record, and its welfare is watched."""
     from brain.research.capture import TOKEN_FILE, open_capture, research_root
     from brain.research.record import RecordLocked
+    from brain.research.recorder import RECORDER_ERRORS
 
     root = research_root(args)
     if root is None:
         return None
     hz = float(getattr(args, "research_state_hz", 1.0) or 0.0)
+    socket = getattr(args, "research_socket", None)          # the record's writer process
     try:
-        capture = open_capture(root, state_hz=hz, log=log, welfare=True)
+        capture = open_capture(root, state_hz=hz, log=log, welfare=True, socket=socket)
     except RecordLocked as error:
         raise SystemExit(f"Not living: {error}. One process writes the research record; stop "
                          f"the other, or pass --research-root (or --no-research).") from error
+    except RECORDER_ERRORS as error:
+        raise SystemExit(f"Not living: {error}. The record's writer (brain/research/recorder.py, "
+                         f"hbp-record.service) must be running and let this account write.") from error
     except ValueError as error:                 # research/welfare.toml: said where, never guessed
         raise SystemExit(f"Not living: the welfare rules cannot be read: {error}") from error
-    log(f"[research] recording into {root} (its inside {hz:g} times a second); the research "
-        f"API's token is {root / TOKEN_FILE}")
+    if capture.remote:
+        log(f"[research] recording through the record's writer at {socket} (the record: "
+            f"{capture.record.record_root}; its inside {hz:g} times a second; welfare watched "
+            f"there); the research API's token is {root / TOKEN_FILE}")
+    else:
+        log(f"[research] recording into {root} (its inside {hz:g} times a second); the research "
+            f"API's token is {root / TOKEN_FILE}")
     return capture
 # <<< research
 
@@ -399,6 +409,11 @@ class Living:
 
             self.world.admin_token = admin_token_from(getattr(args, "admin_token_file", None),
                                                       token=getattr(args, "admin_token", "") or "")
+        if getattr(args, "being_token_file", None) is not None:          # its key to the world
+            if hasattr(self.world, "being_token_file"):
+                self.world.being_token_file = args.being_token_file
+            elif hasattr(self.world, "token_file"):
+                self.world.token_file = args.being_token_file
         # A world served elsewhere paces the ticks itself (act waits for its step).
         self.paced = args.world not in ("fake", "inprocess")
         # >>> life: it joins as its name, or by a handle no one calls it by while it has none
@@ -1256,6 +1271,11 @@ def build_parser() -> argparse.ArgumentParser:
                              "PC's own world/realistic/.admin-token, when it runs there)")
     parser.add_argument("--admin-token-file", type=Path, default=None,
                         help="an owner-only file holding the world's admin token")
+    parser.add_argument("--being-token-file", type=Path, default=None,
+                        help="an owner-only copy of the world's being token, what it joins the world "
+                             "with (world/realistic/.being-token or world/.being-token on the world PC; "
+                             "default $WORLD_BEING_TOKEN, else the admin token, else this PC's own "
+                             "worlds' being tokens)")
     parser.add_argument("--corpora", type=Path, default=Path("corpora"))
     parser.add_argument("--journal", type=Path, default=Path("corpora/text/learned/journal.txt"))
     parser.add_argument("--workspace", type=Path, default=Path("workspace"))

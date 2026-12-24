@@ -10,12 +10,24 @@ goes through the life's research API (`contract.md`, section 3). The code is
 
 ## Before the visit
 
-- **The token.** The life makes `research/.token` on the Spark at its first start. Copy
+- **Your join token.** Nobody can join the world under your name but you. When the owner
+  adds you (`python -m brain.research.participants add "Anna Ruiz" --role researcher
+  --consent-version 1`), you are given a *join token*, a file
+  (`research/join/R01.token` on the Spark, owner-only). Keep your copy owner-only
+  (`chmod 600`) and give it to the visit client with `--join-token-file`. Without it, the
+  world refuses to let anyone in under a registered researcher's name, and refuses you
+  too. Lost it, or think someone saw it? The owner runs
+  `python -m brain.research.participants token R01`, which issues a new one and stops the
+  old one (see "Join tokens" below).
+- **The research token.** The life makes `research/.token` on the Spark at its first start. Copy
   it to your PC once and keep it owner-only (`chmod 600`). Give the client the file, not
   the token itself: a token typed on the command line can be seen in the process list.
+  The join token lets you into the world. The research token lets you write to the record.
+  They are different files.
 - **Your name.** `--name` is the name the world, the household and the record know you
   by. It is the key of your entry in `research/participants.json` (`contract.md`,
-  section 2), so use the name governance registered with your consent.
+  section 2), so use the name governance registered with your consent. It must be the
+  name your join token was issued for (case does not matter).
 - **The network.** The life's address must be on the home network: a private, loopback,
   link-local or private-overlay (Tailscale) address, or a name that resolves only to
   those. These are the ranges in `world/home_network.py` and `minds.gd`. The client
@@ -25,17 +37,17 @@ goes through the life's research API (`contract.md`, section 3). The code is
 
 ```bash
 # A researcher's visit, the observer panel open from the start
-$GODOT --path world/realistic -- --visit worldpc:8800 --name Anna \
+$GODOT --path world/realistic -- --visit worldpc:8800 --name Anna --join-token-file ~/hbp/R01.token \
     --research http://spark:8080 --research-token-file ~/hbp/research.token \
     --research-with "Ben,Cleo:guest" --protocol mirror-mark \
     --marker-labels "mark placed,looked at mirror,touched mark" --observer
 
 # A blind observer: no view of its inner state, and the session says so
-$GODOT --path world/realistic -- --visit worldpc:8800 --name Ben \
+$GODOT --path world/realistic -- --visit worldpc:8800 --name Ben --join-token-file ~/hbp/R02.token \
     --research http://spark:8080 --research-token-file ~/hbp/research.token --blind
 
 # A scripted protocol: begin when the visit joins, two markers, end
-$GODOT --path world/realistic -- --visit worldpc:8800 --name Anna \
+$GODOT --path world/realistic -- --visit worldpc:8800 --name Anna --join-token-file ~/hbp/R01.token \
     --research http://spark:8080 --research-token-file ~/hbp/research.token \
     --research-begin "Mirror mark, visit 1" --protocol mirror-mark --no-learn \
     --research-mark "mark placed" --research-mark-after 30 \
@@ -44,6 +56,7 @@ $GODOT --path world/realistic -- --visit worldpc:8800 --name Anna \
 
 | Option | |
 |---|---|
+| `--join-token-file PATH` | your join token: you join the world under `--name` with it, and nobody else can |
 | `--research URL` | the life's page server (`http://spark:8080`; `http://` is assumed when no scheme is given) |
 | `--research-token-file PATH` | a copy of `research/.token` (or `--research-token TOKEN`) |
 | `--research-with "Ben,Cleo:guest"` | more participants in the sessions you begin. Each is a researcher unless a role is named after `:` (`owner`, `researcher`, `guest`) |
@@ -91,6 +104,16 @@ film list (left) and the talk (bottom left).
   `error: begin session: HTTP 401, the token was refused: ...` or
   `error: marker: cannot connect (http://spark:8080)`. The full line of every
   confirmation and error is also in the talk log, bottom left.
+- **The welfare pause.** After a welfare rule ended a session for sustained pain or
+  distress, no session may begin until after the entity's next night (`governance.md`),
+  and the life's API answers a begin with 423 and the reason in words. The session line
+  then reads `PAUSED: no session until after its next night (F3 tries again)`, the
+  reason itself stays under it in orange, word for word, until a session begins (for
+  example `Research is paused. No research session may begin until after its next
+  night: the welfare rule 'pain' ended the research sessions at 2027-01-05 14:02 UTC
+  (...). The owner can lift this sooner: ...`), and the talk log has the same line
+  (`research paused: begin session refused. ...`). No status code is shown. F3 tries
+  again: the owner may have lifted the pause.
 - **The observer panel**, below them: its inner state from the newest `state` row
   (`GET /api/research/state`, asked once a second, only while the panel is open). It
   shows:
@@ -133,6 +156,55 @@ the world's events and its nights. Titles, labels, notes, participants and `who`
 personal fields, so a participant can be forgotten later without breaking the chain.
 `reason` is not, so the client never puts a name in it.
 
+## Join tokens
+
+Who may join the world under which name (both worlds, the same rules:
+`world/join_tokens.py`, `world/realistic/scripts/net_join.gd`; `docs/security-review.md` H5):
+
+| Who | Joins with | Under |
+|---|---|---|
+| the being (the life) | the world's **being token** (`world/realistic/.being-token` on the world PC; the life keeps a copy), or the admin token | its own name, never a visitor's or a guest's |
+| a registered person (owner, researcher, guest of the record) | their own **join token** | the name it was issued for |
+| the owner | the world's admin token | any name |
+| anyone else | nothing | "guest 1", "guest 2", ... and only if the world was started with `--allow-guests` (off by default) |
+
+How a join token gets from the owner to the world and the visit client:
+
+1. **Issued.** `python -m brain.research.participants add NAME --role researcher ...`
+   (or `--role owner|guest`) writes a fresh token to `research/join/<pseudonym>.token`
+   (0600, in a 0700 folder) and keeps only its SHA-256 in the registry (`"join"`). It
+   prints the file's path, never the token. The household's models are not given one: they
+   do not visit.
+2. **To the world PC.** The same command writes the **visitors file**,
+   `world/visitors.json` (names and digests, no tokens; owner-only), again on every change.
+   The owner copies it to the world PC, to `world/visitors.json` there, as the admin token
+   is copied the other way:
+   `scp world/visitors.json worldpc:human-brain-project/world/visitors.json`. The world
+   reads it again whenever it changes. No restart is needed. A world started with
+   `--visitors-file PATH` reads that file instead.
+3. **To the researcher.** The owner gives the researcher their token file (a USB stick,
+   or `scp` to their own account). They keep it owner-only and start the visit client with
+   `--join-token-file`.
+4. **Joining.** The visit client sends the token in its `join` message, and only there.
+   The world compares its SHA-256 with the visitors file's and lets them in under the
+   registered spelling of their name. A wrong or missing token gets a refusal, and the
+   client shows it. The world closes a connection after five refused tokens.
+
+**A new token.** `python -m brain.research.participants token R01` issues a new token and
+rewrites the visitors file. The old token stops working once the new file is on the
+world PC. **Withdrawing** (`participants withdraw R01`) deletes the token file and the
+digest, and takes the name out of the visitors file. Copy the file to the world PC again
+so the name leaves the world PC too. `participants visitors` rewrites the file on its own.
+
+**Guests.** A guest of the record (someone who consented, role `guest`) is a registered
+person and joins with their own token. `--allow-guests` is for unregistered visitors. They
+take part only as "guest N": their words are recorded under that name, not their own.
+
+**The owner** on the world PC needs no join token. With no `--join-token-file`, the visit
+client joins with the world's admin token file (`--admin-token-file`, default
+`world/realistic/.admin-token`). This also covers `--local`. From any other PC, the
+owner can add themselves to the registry (`--role owner`) and use their own join token.
+
 ## Safety and failures
 
 - The token goes only in the `Authorization: Bearer` header, only to the research
@@ -141,9 +213,9 @@ personal fields, so a participant can be forgotten later without breaking the ch
 - Every call is asynchronous (Godot's HTTPRequest), so the visit never waits for the
   API. Writes go one at a time and in order, so a session is begun before its markers
   are sent.
-- If the session does not begin (a wrong token, the life not running), the scripted
-  markers and end are not sent: there is no session to put them in. The client says
-  so, and the visit goes on.
+- If the session does not begin (a wrong token, the life not running, the welfare
+  pause), the scripted markers and end are not sent: there is no session to put them
+  in. The client says so, and the visit goes on.
 - At start the client lists the record's sessions (`GET /api/research/sessions`). If
   one you are a participant of is still open (your client closed mid-session), it is
   taken up, so F4 or `--research-end` can end it. Nothing new is begun while it is
@@ -162,8 +234,17 @@ It covers:
   visit goes on;
 - an address off the home network: refused, with no call made;
 - a session left open: taken up and ended, and another researcher's session is left
-  open.
+  open;
+- the welfare pause: the begin answered 423 is said in the API's own words (no status
+  code), no scripted step is taken, and the visit goes on.
+
+Every visit there joins with its own join token. `tests/test_security_join.py` covers the
+join rules on both worlds (the being without its token, a researcher without theirs or
+with another's, guests only with `--allow-guests`, a browser from another origin, the
+cap on sessions, a flood, a guesser), the visit client joining with its token and refused
+without it, and the participants command issuing, reissuing and withdrawing tokens.
 
 Under Xvfb the HUD, the panel, the palette and the typed line were rendered and looked
-at for overlaps. A real researcher's PC, VR and the life's own API (another part)
+at for overlaps, and so was the welfare pause (the session line, the reason under it,
+the panel below that). A real researcher's PC, VR and the life's own API (another part)
 were not run here.

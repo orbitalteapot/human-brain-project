@@ -28,6 +28,15 @@ LIVING_KINDS = {"record.open", "life.start", "heard", "said", "action", "world",
                 "life.stop"}
 
 
+def _owner(app, **options):
+    """The life's page as its owner uses it: with the page token (brain/interface/server.py)."""
+    from fastapi.testclient import TestClient
+
+    from brain.interface.server import bearer
+
+    return TestClient(app, headers=bearer(app), **options)
+
+
 def _args(tmp_path: Path, **changes) -> SimpleNamespace:
     args = SimpleNamespace(
         world="fake", checkpoint=tmp_path / "brain.pt", state=tmp_path / "world.state",
@@ -231,7 +240,10 @@ def test_the_research_api_needs_the_token_and_the_home_network(tmp_path):
     assert home.post("/api/research/sessions", headers=auth, json={"protocol": "x"}).status_code == 400
     assert home.post("/api/research/sessions", headers=auth,
                      json={"title": "x", "meta": [1]}).status_code == 400
-    assert home.post("/api/research/markers", headers=auth, content=b"[1]",).status_code == 400
+    assert home.post("/api/research/markers", headers={**auth, "content-type": "application/json"},
+                     content=b"[1]",).status_code == 400
+    # A body that is not declared JSON never reaches the API (a cross-site form could send it).
+    assert home.post("/api/research/markers", headers=auth, content=b"[1]",).status_code == 415
     assert home.post("/api/research/sessions/s-nope/end", headers=auth, json={}).status_code == 404
 
     ended = home.post(f"/api/research/sessions/{sid}/end", headers=auth,
@@ -260,7 +272,7 @@ def test_a_turn_taken_on_the_page_is_recorded_and_not_learned_from_in_a_quiet_se
     living = _living(tmp_path, monkeypatch, world=lambda: FakeWorld(seed=4, chatter=0.0))
     app = create_app(session=living.session, mode="live", mind=living.mind,
                      checkpoint=living.args.checkpoint, research=living.research, learn_every=1)
-    page = TestClient(app, client=("127.0.0.1", 50000))
+    page = _owner(app, client=("127.0.0.1", 50000))
     first = page.post("/api/say", json={"text": "hello from the page"}).json()
     assert "policy_update" in first                       # learning: trained as usual
     quiet = living.research.begin("watching it", learn=False)
@@ -646,3 +658,36 @@ def test_talk_goes_on_unrecorded_while_a_life_writes_the_record(tmp_path, capsys
         assert "not recorded there" in capsys.readouterr().out
     finally:
         holder.close()
+
+
+def test_talk_holding_the_record_has_the_welfare_rules_watching(tmp_path):
+    """As the life does: the conversation's state rows are watched by the welfare rules, and
+    a rule that ends sessions ends the one that is open; rules that cannot be read stop it
+    before it starts."""
+    import talk
+    from brain.research import welfare
+    from brain.research.record import session_info
+
+    root = tmp_path / "research"
+    root.mkdir()
+    (root / "welfare.toml").write_text(           # a rule that fires on any two state rows
+        '[rules.test]\nkind = "below"\nchannel = "agency"\nbelow = 100.0\nclear = 101.0\n'
+        'seconds = 0.0\nmin_samples = 2\nend_sessions = true\n')
+    args = SimpleNamespace(checkpoint=tmp_path / "ck" / "brain.pt", research_root=root,
+                           no_research=False, research_state_hz=1.0)
+    capture = talk.open_research(args)
+    try:
+        assert capture is not None and capture.welfare is not None and welfare.current() is capture.welfare
+        assert capture.welfare.observe in capture.record.listeners
+        sid = capture.record.begin("a talk", participants=[{"name": "Anna", "role": "researcher"}])
+        for _ in range(3):
+            capture.state({"valence": -0.5, "arousal": 0.9, "agency": 0.1})
+        assert sid not in capture.record.open_sessions
+    finally:
+        capture.close()
+    assert session_info(root, sid)["end_reason"] == "welfare"
+    assert [r["data"]["rule"] for r in rows(root, kinds=["welfare"])] == ["test"]
+    assert verify(root).ok
+    (root / "welfare.toml").write_text("[rules.pain]\nthreshold = 2.0\n")      # not a chance
+    with pytest.raises(SystemExit, match="welfare rules cannot be read"):
+        talk.open_research(args)

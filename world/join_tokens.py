@@ -1,0 +1,314 @@
+"""Who may join a world, and as whom: the being's token, visitors' join tokens, guests.
+
+Both worlds take a ``join`` the same way (the reference world here, through ``JoinRules``;
+the realistic world in ``world/realistic/scripts/net_join.gd``):
+
+* **As the being** (``"kind": "being"``): with the *being token* or the world's admin
+  token. The being token is made owner-only (0600) at the world's first start, beside the
+  admin token (``world/.being-token``, ``world/realistic/.being-token``); a copy goes to
+  the machine the life runs on, as the admin token's does (``--being-token-file``). It lets
+  its holder live in the world and nothing more: no admin message, no hosting, and never a
+  name the visitors file lists or a guest's ("guest 3"), so the being's code cannot speak
+  in a researcher's name. The admin token may join as anything (it is the owner's).
+* **As a named visitor** (``"kind": "visitor"``: a researcher, the owner, anyone in the
+  research registry): with that person's *join token*. ``python -m
+  brain.research.participants add`` issues one when the person is added (a file for them,
+  ``research/join/<pseudonym>.token``) and keeps only its SHA-256, in the registry and in
+  the *visitors file*, ``world/visitors.json`` (``write_visitors``), which the owner copies
+  to the world PC like the admin token. The world re-reads the file when it changes. A
+  name the file lists is joined only with that name's token; the joined body is called by
+  the name as the file spells it.
+* **As nobody in particular**: only if the owner started the world with ``--allow-guests``
+  (off by default). The visitor is called "guest 1", "guest 2", ... whatever name they
+  asked for, and the ``joined`` reply says which (``"name"``).
+
+A refused join is answered ``{"type": "error", "error": <why>, "refused": "token"}`` and
+changes nothing (nobody already in the world is taken over). After ``MAX_FAILURES`` refused
+tokens a connection is closed. Tokens are compared as SHA-256 digests of both sides, with
+``hmac.compare_digest``.
+
+For clients: ``being_tokens`` and ``visitor_tokens`` list the tokens a client tries, in
+order (an explicit token or file, the environment, the admin token, the world PC's own
+files); every file is read through ``world.hosting.owner_token(create=False)`` (a file of
+its own, not a link, made owner-only).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import os
+import re
+import stat
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Dict, Iterable, List, Optional, Sequence, Tuple
+
+HERE = Path(__file__).resolve().parent
+#: The visitors file both worlds read by default (names and SHA-256 of join tokens).
+VISITORS_FILE = HERE / "visitors.json"
+#: The being token's file name, beside each world's admin token.
+BEING_TOKEN_NAME = ".being-token"
+REFERENCE_BEING_TOKEN = HERE / BEING_TOKEN_NAME
+REALISTIC_BEING_TOKEN = HERE / "realistic" / BEING_TOKEN_NAME
+#: Environment variables a client may be given a token in instead of a file.
+BEING_TOKEN_ENV = "WORLD_BEING_TOKEN"
+JOIN_TOKEN_ENV = "WORLD_JOIN_TOKEN"
+#: Refused tokens a connection may send before it is closed.
+MAX_FAILURES = 5
+#: What a refusal for a missing or wrong token carries, so a client can try its next one.
+REFUSED = "token"
+_GUEST = re.compile(r"\s*guest\s*\d+\s*", re.IGNORECASE)
+
+
+def digest(token: Optional[str]) -> str:
+    """SHA-256 of a token, in hex ("" for no token)."""
+    token = (token or "").strip()
+    return hashlib.sha256(token.encode("utf-8")).hexdigest() if token else ""
+
+
+def same_token(given: Optional[str], stored_digest: str) -> bool:
+    """Whether ``given`` is the token whose digest is ``stored_digest`` (constant time)."""
+    mine = digest(given)
+    return bool(mine) and bool(stored_digest) and hmac.compare_digest(mine, stored_digest)
+
+
+def is_guest_name(name: str) -> bool:
+    return bool(_GUEST.fullmatch(name or ""))
+
+
+# ------------------------------------------------------------------ the visitors file
+def write_visitors(path: os.PathLike, visitors: Dict[str, Dict[str, str]]) -> Path:
+    """Write the visitors file: ``{name: {"sha256": digest, "pseudonym": ...}}`` for each
+    person who may join under their name. Owner-only (0600), through a temporary file,
+    never through a link."""
+    path = Path(path)
+    if path.is_symlink():
+        raise PermissionError(f"{path} is a symbolic link: the visitors file must be a file of its own")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    body = {"version": 1,
+            "about": "who may join the world under their own name: SHA-256 of each person's join "
+                     "token (python -m brain.research.participants). Copy it to the world PC; "
+                     "keep it owner-only.",
+            "written": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "visitors": {str(name): {"sha256": str(entry["sha256"]),
+                                     **({"pseudonym": str(entry["pseudonym"])} if entry.get("pseudonym") else {})}
+                         for name, entry in sorted(visitors.items())}}
+    temporary = path.with_name(path.name + ".tmp")
+    if temporary.is_symlink():
+        temporary.unlink()
+    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as out:
+        os.fchmod(out.fileno(), 0o600)
+        out.write(json.dumps(body, ensure_ascii=False, indent=1) + "\n")
+        out.flush()
+        os.fsync(out.fileno())
+    os.replace(temporary, path)
+    return path
+
+
+def read_visitors(path: Optional[os.PathLike]) -> Dict[str, Tuple[str, str]]:
+    """``{casefolded name: (name, sha256)}`` from a visitors file; {} if there is none.
+    A link, a file of another user or a file that is not JSON is refused (PermissionError,
+    ValueError); a file others could read is made owner-only."""
+    if not path:
+        return {}
+    path = Path(path)
+    if path.is_symlink():
+        raise PermissionError(f"{path} is a symbolic link: the visitors file must be a file of its own")
+    if not path.exists():
+        return {}
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    with os.fdopen(fd, "r", encoding="utf-8") as handle:
+        info = os.fstat(handle.fileno())
+        if not stat.S_ISREG(info.st_mode):
+            raise PermissionError(f"{path} is not a regular file")
+        if hasattr(os, "getuid") and info.st_uid != os.getuid():
+            raise PermissionError(f"{path} belongs to another user: not trusted")
+        if info.st_mode & 0o077:
+            os.fchmod(handle.fileno(), 0o600)
+        data = json.loads(handle.read(4 << 20))
+    out: Dict[str, Tuple[str, str]] = {}
+    for name, entry in (data.get("visitors") or {}).items():
+        sha = str((entry or {}).get("sha256", "")).strip().lower() if isinstance(entry, dict) else ""
+        if str(name).strip() and re.fullmatch(r"[0-9a-f]{64}", sha):
+            out[str(name).strip().casefold()] = (str(name).strip(), sha)
+    return out
+
+
+# ------------------------------------------------------------------ the world's side
+@dataclass
+class Admission:
+    """A join's verdict: ``ok`` and the name to join as, or ``error``."""
+
+    ok: bool
+    name: str = ""
+    error: str = ""
+    guest: bool = False
+    admin: bool = False
+    about_token: bool = True                 # refused for its token (a client may try another)
+
+
+class JoinRules:
+    """The reference world's join rules (the realistic world's are ``net_join.gd``).
+
+    ``admin_token``: the owner's; ``being_token``: the life's; ``visitors_file``: names and
+    digests of join tokens (re-read when it changes); ``allow_guests``: unknown visitors may
+    join as "guest N"."""
+
+    def __init__(self, admin_token: str, being_token: str = "",
+                 visitors_file: Optional[os.PathLike] = None, allow_guests: bool = False):
+        self._admin = digest(admin_token)
+        self._being = digest(being_token)
+        self.visitors_file = Path(visitors_file) if visitors_file else None
+        self.allow_guests = bool(allow_guests)
+        self.guests = 0
+        self._stamp: Optional[Tuple[int, int]] = None
+        self._table: Dict[str, Tuple[str, str]] = {}
+        self.problem = ""                    # why the visitors file could not be read, if so
+
+    def visitors(self) -> Dict[str, Tuple[str, str]]:
+        path = self.visitors_file
+        try:
+            info = os.lstat(path) if path is not None else None
+            stamp = (info.st_mtime_ns, info.st_size) if info is not None else None
+        except OSError:
+            stamp = None
+        if stamp != self._stamp:
+            try:
+                self._table = read_visitors(path) if stamp is not None else {}
+                self.problem = ""
+            except (OSError, ValueError) as error:
+                self._table = {}
+                self.problem = f"the visitors file {path} cannot be used: {error}"
+            self._stamp = stamp
+        return self._table
+
+    def is_admin(self, token: Optional[str]) -> bool:
+        return same_token(token, self._admin)
+
+    def registered(self, name: str) -> bool:
+        return str(name).strip().casefold() in self.visitors()
+
+    def taken(self, name: str) -> bool:
+        """A name the being may not take (a visitor's or a guest's)."""
+        return self.registered(name) or is_guest_name(name)
+
+    def admit(self, kind: str, name: str, token: Optional[str]) -> Admission:
+        name = str(name or "").strip()[:40]
+        admin = self.is_admin(token)
+        if kind == "being":
+            if not admin and not same_token(token, self._being):
+                return Admission(False, error="joining as the being needs the life's token (the being "
+                                              "token, or the admin token)")
+            if not name:
+                return Admission(False, error="a body needs a name", about_token=False)
+            if not admin and self.taken(name):
+                return Admission(False, error=f"{name} is a visitor's name: the being cannot take it")
+            return Admission(True, name, admin=admin)
+        if kind != "visitor":
+            return Admission(False, error="a body joins as a 'being' or a 'visitor'", about_token=False)
+        if admin:
+            return Admission(True, name, admin=True) if name else \
+                Admission(False, error="a body needs a name", about_token=False)
+        known = self.visitors().get(name.casefold()) if name else None
+        if known is not None:
+            if same_token(token, known[1]):
+                return Admission(True, known[0])
+            return Admission(False, error=f"{known[0]} joins only with their own join token "
+                                          "(--join-token-file)")
+        if (token or "").strip():
+            return Admission(False, error=f"this join token is not {name or 'anyone'}'s")
+        if not self.allow_guests:
+            return Admission(False, error="this world takes known visitors only: give your join token "
+                                          "(--join-token-file); the owner can let guests in with "
+                                          "--allow-guests")
+        self.guests += 1
+        return Admission(True, f"guest {self.guests}", guest=True)
+
+
+def refusal(admission: Admission) -> Dict[str, str]:
+    """The error a refused join is answered with (``"refused": "token"`` when it was
+    refused for its token)."""
+    out = {"type": "error", "error": admission.error}
+    if admission.about_token:
+        out["refused"] = REFUSED
+    return out
+
+
+class Budget:
+    """A connection's message budget: ``rate`` a second, up to ``burst`` at once."""
+
+    def __init__(self, rate: float, burst: float):
+        self.rate, self.burst = float(rate), float(burst)
+        self.left = float(burst)
+        self.at = time.monotonic()
+
+    def spend(self, amount: float = 1.0) -> bool:
+        now = time.monotonic()
+        self.left = min(self.burst, self.left + (now - self.at) * self.rate)
+        self.at = now
+        if self.left < amount:
+            return False
+        self.left -= amount
+        return True
+
+
+#: Messages a second (and at once) from a connection that has not shown a token, or a
+#: visitor's (the Godot visit client sends ~70 a second while its owner talks); and from the
+#: being, a person-runner or the owner's admin connection (lockstep life acts as fast as the
+#: world steps).
+VISITOR_BUDGET = (250.0, 500.0)
+TRUSTED_BUDGET = (2000.0, 4000.0)
+#: Sessions a world serves at once (each holds buffers), unless the owner says otherwise.
+MAX_SESSIONS = 32
+
+
+# ------------------------------------------------------------------ a client's side
+def read_token(path: os.PathLike) -> str:
+    """A copy of a token, with the owner's token file's checks (never created)."""
+    from .hosting import owner_token
+
+    return owner_token(path, create=False)
+
+
+def _quiet(path: Optional[os.PathLike]) -> str:
+    try:
+        return read_token(path) if path else ""
+    except (OSError, ValueError):
+        return ""
+
+
+def _unique(tokens: Iterable[str]) -> List[str]:
+    out: List[str] = []
+    for token in tokens:
+        token = (token or "").strip()
+        if token and token not in out:
+            out.append(token)
+    return out
+
+
+def being_tokens(token: str = "", path: Optional[os.PathLike] = None, admin_token: str = "",
+                 own_files: Sequence[os.PathLike] = (REALISTIC_BEING_TOKEN, REFERENCE_BEING_TOKEN)) -> List[str]:
+    """The tokens a being's client tries, in order: ``token``; the file ``path`` (an error
+    if it cannot be read); ``$WORLD_BEING_TOKEN``; the admin token; this PC's own worlds'
+    being tokens (when the life runs on the world PC)."""
+    first = [token, read_token(path) if path else "", os.environ.get(BEING_TOKEN_ENV, ""), admin_token]
+    return _unique(first + [_quiet(f) for f in own_files])
+
+
+def visitor_tokens(token: str = "", path: Optional[os.PathLike] = None, admin_token: str = "") -> List[str]:
+    """The tokens a visitor's client tries, in order: ``token``; the file ``path`` (an error
+    if it cannot be read); ``$WORLD_JOIN_TOKEN``; the admin token (the owner, on the world
+    PC). Empty: the visitor joins as a guest, if the world lets guests in."""
+    return _unique([token, read_token(path) if path else "", os.environ.get(JOIN_TOKEN_ENV, ""), admin_token])
+
+
+def refused_for_token(message: Dict[str, object]) -> bool:
+    return message.get("type") == "error" and message.get("refused") == REFUSED
+
+
+class TokenRefused(RuntimeError):
+    """The world refused a join (or an admin call) for its token."""

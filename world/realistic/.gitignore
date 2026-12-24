@@ -7,3 +7,8 @@ bin/
 
 # The admin token the world writes for its owner (net_server.gd); never commit it
 .admin-token
+# The being's token (what the life joins with), the same; and the copy of the visitors file
+.being-token
+.being-token.tmp
+visitors.json
+visitors.json.tmp

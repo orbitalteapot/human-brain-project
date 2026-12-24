@@ -1,0 +1,50 @@
+# The life (DGX Spark), as its own account hbp-life (docs/security-review.md, H1; the owner's
+# decision). It runs its own clone of the code (/srv/hbp/life/human-brain-project, which its
+# self-change may change) with the owner's .venv, which it cannot; writes the research record
+# only through the record's writer (HBP_RECORD_SOCKET); and cannot see the owner's home
+# (tokens, ~/.brain keys), the record's files or the anchors' key. Settings: /etc/hbp/life.env
+# (root:hbp-life 0640: it reads them and cannot change them).
+# Its infancy (days 0-2) is lived accelerated in the reference house, then it lives in the
+# realistic world in real time and sleeps 01:00-05:00 inside this process.
+# Installed by: sudo deploy/accounts.sh --owner $USER --install-units
+[Unit]
+Description=Human Brain Project: the life (run_life.py), as hbp-life
+After=network-online.target hbp-record.service hbp-coordinator.service
+# Its writer first; a writer restarted later is connected to again (rows it missed meanwhile
+# are counted as not written, as with a full disk: recording never stops the life).
+Wants=network-online.target hbp-record.service
+
+[Service]
+Type=simple
+User=hbp-life
+Group=hbp-life
+UMask=0077
+EnvironmentFile=/etc/hbp/life.env
+Environment=HBP_RECORD_SOCKET=/run/hbp-record/record.sock HOME=/srv/hbp/life
+WorkingDirectory=/srv/hbp/life/human-brain-project
+ExecStart=/srv/hbp/code/.venv/bin/python run_life.py --world ${WORLD} --checkpoint ${CHECKPOINT} $LIFE_ARGS
+# A stop saves it (Living.save on SIGINT); a crash restarts it and it takes its body back.
+KillSignal=SIGINT
+TimeoutStopSec=120
+Restart=always
+RestartSec=30
+Nice=-2
+# What it may touch: its own home, and nothing else (the GPU's devices stay visible).
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/srv/hbp/life
+InaccessiblePaths=-/srv/hbp/research -/srv/hbp/record -/etc/hbp/record.env
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+LockPersonality=yes
+# The home network only: its world never reaches the internet (docs/setup.md).
+IPAddressDeny=any
+IPAddressAllow=localhost link-local multicast 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 fc00::/7
+
+[Install]
+WantedBy=multi-user.target
