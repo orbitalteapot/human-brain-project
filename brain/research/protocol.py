@@ -6,7 +6,7 @@ A protocol is a TOML file (``protocols/*.toml``, ``docs/research/protocols.md``)
     name = "mirror-mark"           # lowercase, digits, - _ .
     version = "1"
     description = "..."
-    learn = false                  # may the night learn from this session? (contract §4)
+    learn = false                  # may the night learn from it? (contract §4; default true)
     seed = 7                       # fixes every draw in a fork (default 0)
     start = "07:00"                # a fork's world clock at the start (default "10:00")
 
@@ -34,9 +34,11 @@ raises ``ProtocolError`` with every problem found, each saying which step and wh
 
 Two ways to run one (``brain/research/targets.py``):
 
-* ``--fork``: a copy of the life (``brain/research/fork.py``) lives the protocol in a world
-  of its own — the reference world in this process by default, a Godot world on another
-  port when asked — with its own record in ``experiments/<id>/research/``. Seeds fixed:
+* ``--fork`` (the default when neither is given: the owner decided that protocols, which
+  may perturb it, run on a copy unless asked otherwise): a copy of the life
+  (``brain/research/fork.py``) lives the protocol in a world of its own — the reference
+  world in this process by default, a Godot world on another port when asked — and
+  captures itself into its own record in ``experiments/<id>/research/``. Seeds fixed:
   the same protocol on the same fork gives the same results in the reference world.
 * ``--live``: against the running life, through its research API (contract §3) and the
   world's admin token. Measures run on a fork of its newest checkpoint and their rows go
@@ -48,6 +50,13 @@ Two ways to run one (``brain/research/targets.py``):
     python -m brain.research.protocol run protocols/stranger.toml --live --life http://spark:8080 \\
         --live-world ws://worldpc:8800 --admin-token-file ~/.config/hbp/world-admin-token
     python -m brain.research.protocol battery --checkpoint checkpoints/life.pt   # the daily battery
+
+A session ended from outside — a welfare rule ending it for sustained pain or distress
+(reason ``welfare``), or someone ending it by hand — stops the protocol at once: the
+runner looks between steps, and the targets while they wait. The run ends with a
+``protocol.step`` row ``{"do": "stopped", "reason"}`` and ``Outcome.stopped``; nothing more
+is asked of the being. After a welfare stop no session may begin until after its next
+night (``brain/research/record.py``), so a protocol started then is refused before it runs.
 """
 
 from __future__ import annotations
@@ -238,10 +247,10 @@ def _build(data: Dict[str, Any], problems: List[str]) -> Protocol:
     description = meta.get("description", "")
     if not isinstance(description, str) or not description.strip():
         problems.append("protocol.description must say what the protocol is for")
-    learn = meta.get("learn")
+    learn = meta.get("learn", True)              # the owner's decision: learned from by default
     if not isinstance(learn, bool):
         problems.append("protocol.learn must be true or false: whether the night may learn from "
-                        "this session (docs/research/contract.md §4)")
+                        "this session (docs/research/contract.md §4; default true)")
     seed = meta.get("seed", 0)
     if not isinstance(seed, int) or isinstance(seed, bool) or seed < 0:
         problems.append(f"protocol.seed must be a whole number ≥ 0 (got {seed!r})")
@@ -304,7 +313,7 @@ def _build(data: Dict[str, Any], problems: List[str]) -> Protocol:
         steps.append(step)
     # Built whatever was wrong above, so that the steps are checked too: every problem at once.
     return Protocol(name=name if isinstance(name, str) else "", version=str(version or "").strip(),
-                    description=str(description), learn=learn if isinstance(learn, bool) else False,
+                    description=str(description), learn=learn if isinstance(learn, bool) else True,
                     participants=people, steps=steps, seed=seed if isinstance(seed, int) else 0,
                     start=start if isinstance(start, str) else "10:00")
 
@@ -472,11 +481,14 @@ class Outcome:
     record: str = ""
     verified: str = ""
     seconds: float = 0.0
+    stopped: str = ""                       # why the session ended before its end step (welfare)
 
     def lines(self) -> List[str]:
         out = [f"{self.protocol} ({self.mode}): session {self.session or '-'}"
                + (f", experiment {self.experiment} run {self.run}" if self.experiment else "")
                + f", {len(self.steps)} steps in {self.seconds:.1f}s"]
+        if self.stopped:
+            out.append(f"  STOPPED: its session was ended ({self.stopped}); nothing more was asked of it")
         for step in self.steps:
             out.append(f"  {step['index']:>2} {step['do']:9s} {step.get('said', '')}")
         for name, data in self.measures.items():
@@ -517,7 +529,10 @@ def run(protocol: Protocol, target, confirm: Optional[Confirm] = None,
         log: Callable[[str], None] = print) -> Outcome:
     """Run ``protocol`` on ``target`` (``brain/research/targets.py``: a fork or the live
     life), step by step, every step's rows written. An error ends the session with the
-    reason and is raised again."""
+    reason and is raised again. A session ended from outside (a welfare rule: reason
+    ``welfare``) stops the run at once: it returns with ``stopped`` set to the reason."""
+    from .targets import SessionEnded
+
     problems = check(protocol, target.mode)
     preflight = getattr(target, "problems", None)
     if callable(preflight):
@@ -533,8 +548,12 @@ def run(protocol: Protocol, target, confirm: Optional[Confirm] = None,
     seed_all(protocol.seed)
     target.open(protocol)
     outcome.experiment, outcome.run = target.experiment_id, target.run_number
+    checked = getattr(target, "check", None) or (lambda sid: None)
+    step = None
     try:
         for step in protocol.steps:
+            if sid:
+                checked(sid)                    # between steps: is its session still open?
             seed_all(step_seed(protocol.seed, step.index))
             entry: Dict[str, Any] = {"index": step.index, "do": step.do}
             log(f"[protocol] {step.index:>2} {step.do} " + _brief(step))
@@ -549,7 +568,18 @@ def run(protocol: Protocol, target, confirm: Optional[Confirm] = None,
             else:
                 target.step_row(protocol, step)
                 entry.update(_do(protocol, step, target, confirm, outcome) or {})
+                checked(sid)
             outcome.steps.append(entry)
+    except SessionEnded as ended:
+        sid = ""                                # ended already: by welfare, or by hand
+        outcome.stopped = ended.reason
+        log(f"[protocol] stopped: {ended}")
+        try:
+            target.write("protocol.step", {"protocol": protocol.ident,
+                                           "index": step.index if step is not None else -1,
+                                           "do": "stopped", "reason": ended.reason, "session": ended.sid})
+        except Exception as again:  # noqa: BLE001 — the stop stands; the row is a courtesy
+            log(f"[protocol] could not write the stop: {again}")
     except BaseException as error:
         if sid:
             try:
@@ -682,8 +712,9 @@ def build_parser() -> argparse.ArgumentParser:
     listing.add_argument("folder", nargs="?", type=Path, default=PROTOCOLS)
     runner = sub.add_parser("run", help="run a protocol on a fork or on the live life")
     runner.add_argument("file", type=Path)
-    how = runner.add_mutually_exclusive_group(required=True)
-    how.add_argument("--fork", action="store_true", help="on a copy of the life, in a world of its own")
+    how = runner.add_mutually_exclusive_group()
+    how.add_argument("--fork", action="store_true",
+                     help="on a copy of the life, in a world of its own (the default)")
     how.add_argument("--live", action="store_true", help="on the running life, through its research API")
     runner.add_argument("--yes", action="store_true", help="confirm every prompt as it comes")
     runner.add_argument("--smoke", action="store_true",
@@ -759,16 +790,30 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if args.smoke:
         protocol = smoke(protocol)
     confirm = auto_confirm if args.yes else (confirm_at_terminal if sys.stdin and sys.stdin.isatty() else None)
-    target = targets.live_target(args) if args.live else targets.fork_target(args, protocol)
+    if not args.live:
+        print(f"[protocol] on a fork of {args.checkpoint}" + ("" if args.fork else
+              " (the default: --live runs it on the living entity)"))
+    from .client import ResearchAPIError
+    from .record import ParticipantRefused, ResearchPaused
+
     try:
+        target = targets.live_target(args) if args.live else targets.fork_target(args, protocol)
         outcome = run(protocol, target, confirm=confirm)
     except ProtocolError as error:
         print(error)
         return 2
+    except (ResearchPaused, ParticipantRefused) as error:
+        print(f"refused: {error}")
+        return 1
+    except ResearchAPIError as error:
+        if error.status in (403, 423):          # the welfare pause, a withdrawn participant
+            print(f"refused: {error.message}")
+            return 1
+        raise
     print("\n".join(outcome.lines()))
     if args.json:
         args.json.write_text(json.dumps(outcome.__dict__, indent=1, default=str))
-    return 0
+    return 1 if outcome.stopped else 0
 
 
 if __name__ == "__main__":

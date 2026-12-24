@@ -8,6 +8,8 @@ From the command line, beside ``verify|sessions|head``::
     python -m brain.research note  --life http://spark:8080 --token-file ... "the TV was on"
     python -m brain.research end   --life http://spark:8080 --token-file ... s-20270105-140200-a1b2
     python -m brain.research state --life http://spark:8080 --token-file ...
+    python -m brain.research alerts --life http://spark:8080 --token-file ...
+    python -m brain.research resume --reason "I checked on it; it is well"   # the owner's
 
 From code (a protocol's live mode, the daily battery)::
 
@@ -27,23 +29,19 @@ researcher), or ``--token-file``/``--token``/``$RESEARCH_TOKEN``.
 Without ``--life`` the commands write the record at ``--root`` directly, for when no life
 is running (a conversation in ``talk.py``, a session prepared ahead); while a life holds
 the record they refuse and say to use ``--life``.
-
-``row`` writes a protocol's own kinds (``brain/research/rows.py``) through
-``POST /api/research/rows``. A life whose API does not have that call yet answers 404;
-the row then goes in as a ``note`` holding its JSON (``fallback="note"``, the default),
-so nothing a protocol measured is lost, and the client says so once.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
-from .record import DEFAULT_ROOT, RecordLocked, ResearchRecord
+from .record import DEFAULT_ROOT, ParticipantRefused, RecordLocked, ResearchPaused, ResearchRecord
 
 #: The token's file in the record's folder (``research/.token`` on the life's machine).
 TOKEN_NAME = ".token"
@@ -51,7 +49,7 @@ TOKEN_NAME = ".token"
 TOKEN_FILE = DEFAULT_ROOT / TOKEN_NAME
 TOKEN_ENV = "RESEARCH_TOKEN"
 
-COMMANDS = ("begin", "end", "mark", "note", "state")
+COMMANDS = ("begin", "end", "mark", "note", "state", "alerts", "resume")
 
 
 class ResearchAPIError(RuntimeError):
@@ -87,17 +85,14 @@ def token_from(path: Optional[os.PathLike] = None, token: str = "",
 class ResearchClient:
     """One life's research API. ``base``: its page, ``http://spark:8080``."""
 
-    def __init__(self, base: str, token: str, timeout: float = 30.0, fallback: str = "note",
-                 log=print):
+    def __init__(self, base: str, token: str, timeout: float = 30.0, log=print):
         from world.home_network import check_url, opener
 
         self.base = check_url(str(base).rstrip("/"), "life's research API")
         self.token = token
         self.timeout = float(timeout)
-        self.fallback = fallback
         self.log = log
         self._open = opener()
-        self._rows_missing = False
 
     # ---------------------------------------------------------------- the wire
     def _call(self, method: str, path: str, body: Optional[Dict[str, Any]] = None) -> Any:
@@ -135,6 +130,10 @@ class ResearchClient:
     def state(self) -> Dict[str, Any]:
         return self._call("GET", "/api/research/state") or {}
 
+    def alerts(self) -> Dict[str, Any]:
+        """``{"alerts": [newest last], "paused": the welfare pause or null}``."""
+        return self._call("GET", "/api/research/alerts") or {}
+
     def begin(self, title: str, protocol: str = "", participants: Sequence[Dict[str, str]] = (),
               learn: bool = True, notes: str = "", live: bool = True, who: str = "",
               meta: Optional[Dict[str, Any]] = None) -> str:
@@ -155,19 +154,16 @@ class ResearchClient:
         return self._call("POST", "/api/research/notes", {"text": text, "who": who})
 
     def row(self, kind: str, data: Dict[str, Any], who: str = "", tick: Optional[int] = None) -> Dict[str, Any]:
-        """A protocol's row (``brain/research/rows.py``): ``POST /api/research/rows``."""
-        body = {"kind": kind, "data": data, "who": who, "tick": tick}
-        if not self._rows_missing:
-            try:
-                return self._call("POST", "/api/research/rows", body)
-            except ResearchAPIError as error:
-                if error.status not in (404, 405) or self.fallback != "note":
-                    raise
-                self._rows_missing = True
-                self.log("[research] this life's API has no POST /api/research/rows yet: protocol rows "
-                         "go in as notes holding their JSON (docs/research/protocols.md)")
-        text = json.dumps({"kind": kind, "data": data}, sort_keys=True, default=str)
-        return self.note(f"[{kind}] {text}", who=who)
+        """A protocol's row (``brain/research/rows.py``: ``scenario``, ``measure``,
+        ``protocol.step``, ``perturbation``, ``experiment``) through ``POST
+        /api/research/rows``. A life that does not take it answers with an error, which is
+        raised: a protocol's rows are never written as something else."""
+        return self._call("POST", "/api/research/rows", {"kind": kind, "data": data, "who": who, "tick": tick})
+
+    def resume(self, reason: str, who: str = "") -> Dict[str, Any]:
+        """Lift the welfare pause before the entity's next night (the owner's; answered on
+        the life's own machine only)."""
+        return self._call("POST", "/api/research/resume", {"reason": reason, "who": who})
 
 
 # ------------------------------------------------------------------ the command line
@@ -208,6 +204,14 @@ def add_commands(sub) -> None:
     note.add_argument("text")
     state = sub.add_parser("state", help="its newest sampled inside (from the life)")
     common(state)
+    alerts = sub.add_parser("alerts", help="the newest welfare alerts, and whether research "
+                                           "sessions are paused")
+    common(alerts)
+    alerts.add_argument("-n", type=int, default=20)
+    resume = sub.add_parser("resume", help="the owner lifts the welfare pause before the "
+                                           "entity's next night (written into the record)")
+    common(resume)
+    resume.add_argument("--reason", required=True, help="why, in words (kept in the record)")
 
 
 def _participants(specs):
@@ -232,6 +236,11 @@ def run_command(args) -> int:
         payload = {"label": args.label, "note": args.note, "who": args.who}
     elif args.command == "note":
         payload = {"text": args.text, "who": args.who}
+    elif args.command == "resume":
+        if not args.reason.strip():
+            print("resume needs --reason: why the pause is lifted, in words")
+            return 1
+        payload = {"reason": args.reason, "who": args.who}
     else:
         payload = None
     if args.life:
@@ -255,8 +264,12 @@ def _remote(args, payload) -> int:
             answer = client.mark(**payload)
         elif command == "note":
             answer = client.note(**payload)
-        else:
+        elif command == "state":
             answer = client.state()
+        elif command == "alerts":
+            answer = client.alerts()
+        else:
+            answer = client.resume(**payload)
     except ResearchAPIError as error:
         if error.status:
             print(f"refused: {error.status}: {error.message}")
@@ -266,8 +279,22 @@ def _remote(args, payload) -> int:
     except (OSError, ValueError) as error:
         print(f"could not reach {args.life}: {error}")
         return 1
-    print(answer if args.command == "begin" else json.dumps(answer, indent=1))
+    if args.command == "begin":
+        print(answer)
+    elif args.command == "alerts":
+        _print_alerts(answer.get("alerts") or [], answer.get("paused"), args.n)
+    else:
+        print(json.dumps(answer, indent=1))
     return 0
+
+
+def _print_alerts(alerts, paused, count: int) -> None:
+    for alert in list(alerts)[-max(int(count), 0):] if count > 0 else []:
+        when = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(float(alert.get("t") or 0)))
+        print(f"{when} UTC  {alert.get('rule')}: {alert.get('message')}  [{alert.get('action')}]")
+    if not alerts:
+        print("no welfare alerts")
+    print(paused["message"] if paused else "research sessions may begin")
 
 
 def _local(args, payload) -> int:
@@ -275,6 +302,12 @@ def _local(args, payload) -> int:
     if args.command == "state":
         print("state comes from a living entity: give --life")
         return 1
+    if args.command == "alerts":
+        from .record import pause_of
+        from .welfare import read_alerts
+
+        _print_alerts(read_alerts(root, args.n), pause_of(root), args.n)
+        return 0
     try:
         record = ResearchRecord(root)
     except RecordLocked:
@@ -282,7 +315,11 @@ def _local(args, payload) -> int:
         return 1
     try:
         if args.command == "begin":
-            print(record.begin(**{k: v for k, v in payload.items()}))
+            try:
+                print(record.begin(**{k: v for k, v in payload.items()}))
+            except (ResearchPaused, ParticipantRefused) as error:
+                print(f"refused: {error}")
+                return 1
         elif args.command == "end":
             try:
                 record.end(args.id, reason=payload["reason"], who=payload["who"])
@@ -292,6 +329,12 @@ def _local(args, payload) -> int:
             print(f"ended {args.id}")
         elif args.command == "mark":
             print(record.mark(payload["label"], note=payload["note"], who=payload["who"])["seq"])
+        elif args.command == "resume":
+            row = record.resume(payload["reason"], who=payload["who"])
+            if row is None:
+                print("nothing to resume: research sessions are not paused")
+                return 1
+            print(f"resumed: research sessions may begin again (row {row['seq']})")
         else:
             print(record.note(payload["text"], who=payload["who"])["seq"])
     finally:

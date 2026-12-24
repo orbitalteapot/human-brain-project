@@ -269,6 +269,9 @@ class Capture:
         self.sampler: Optional[RegionSampler] = None
         self.newest_state: Optional[Dict[str, Any]] = None
         self.failures = 0
+        #: The welfare monitor watching this record (``brain/research/welfare.py``), when
+        #: the life attached one: the research API reads its newest alerts.
+        self.welfare = None
         self._next_state = -math.inf
         self._warned_at = -math.inf
         self._media: Tuple = ()
@@ -402,6 +405,18 @@ class Capture:
             self.newest_state = row
         return row
 
+    def watch_welfare(self, log: Callable[[str], None] = print, time_of=None):
+        """The welfare rules over this record's ``state`` rows (``welfare.attach``): one
+        monitor per record (``time_of``: a fork's lived time, see ``welfare.py``). Its
+        actions write rows and end sessions through the record alone; they never take the
+        life's lock (a listener runs inside the record's lock, and the tick holds the
+        life's lock while it writes)."""
+        if self.welfare is None:
+            from .welfare import attach
+
+            self.welfare = attach(self.record, log=log, time_of=time_of)
+        return self.welfare
+
     def watch_model(self, model) -> None:
         """Region activity for the state rows, from forward hooks on ``model``."""
         if self.sampler is None:
@@ -438,6 +453,26 @@ class Capture:
             info = self.record.end(sid, reason=reason, who=who)
             self._changed()
         return info
+
+    def resume(self, reason: str, who: str = "") -> Optional[Dict[str, Any]]:
+        """The owner lifts the welfare pause before the entity's next night
+        (``ResearchRecord.resume``); None when nothing was paused."""
+        return self.record.resume(reason, who=who)
+
+    @property
+    def paused(self) -> Optional[Dict[str, Any]]:
+        """The welfare pause in force (no session may begin until after its next
+        night), or None."""
+        return self.record.paused
+
+    def alerts(self, count: int = 20) -> List[Dict[str, Any]]:
+        """The newest welfare alerts, newest last: the monitor's, else those kept in
+        ``<root>/alerts.jsonl``."""
+        if self.welfare is not None:
+            return self.welfare.newest(count)
+        from .welfare import read_alerts
+
+        return read_alerts(self.root, count)
 
     def mark(self, label: str, note: str = "", who: str = "") -> Optional[Dict[str, Any]]:
         return self.record.mark(label, note=note, who=who)
@@ -594,13 +629,22 @@ class Capture:
 
 
 def open_capture(root, state_hz: float = STATE_HZ, log: Callable[[str], None] = print,
-                 token: bool = True) -> Capture:
+                 token: bool = True, welfare: bool = False) -> Capture:
     """Open the record at ``root`` for writing (``RecordLocked`` if another process
-    writes it) and, for a life, make its API token if there is none yet."""
+    writes it) and, for a life, make its API token if there is none yet. ``welfare``:
+    attach the welfare rules to it (``brain/research/welfare.py``; ``<root>/welfare.toml``
+    or the defaults), as a life does."""
     record = ResearchRecord(root)
-    if token:
-        research_token(root)
-    return Capture(record, state_hz=state_hz, log=log)
+    try:
+        if token:
+            research_token(root)
+        capture = Capture(record, state_hz=state_hz, log=log)
+        if welfare:
+            capture.watch_welfare(log=log)
+    except BaseException:
+        record.close()
+        raise
+    return capture
 
 
 def spans_contain(spans: Iterable[Tuple[float, float]], t: float) -> bool:

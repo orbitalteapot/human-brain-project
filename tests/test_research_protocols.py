@@ -95,8 +95,16 @@ def _digest(folder: Path) -> dict:
             for p in sorted(folder.rglob("*")) if p.is_file()}
 
 
+#: The tests' tiny brain has never learned to move: it walks into the furniture and falls,
+#: and its pain is as real to the welfare rules as anyone's. Here they watch and alert but
+#: do not end the session, so that every step of a protocol can be checked; ending it is
+#: tested on its own (test_a_forks_welfare_rules_stop_its_protocol_and_pause_its_record).
+TINY_BRAIN_WELFARE = "[rules.pain]\nend_sessions = false\n[rules.distress]\nend_sessions = false\n"
+
+
 def _fork(life: Source, root: Path, label: str = "test", **options) -> ForkTarget:
     experiment = Experiment.create(life, root, label=label, log=lambda *_: None)
+    (experiment.research / "welfare.toml").write_text(TINY_BRAIN_WELFARE)
     return ForkTarget(experiment, log=lambda *_: None, **options)
 
 
@@ -440,6 +448,55 @@ def test_the_command_line_runs_a_protocol_on_a_fork(life, tmp_path, capsys):
     assert P.main(["run", str(ROOT / "protocols" / "introspection-injection.toml"), "--live"]) == 2
 
 
+HURTS = """
+[protocol]
+name = "hurts"
+version = "1"
+description = "A long wait on a fork whose welfare rules fire at once (a test rule)."
+
+[[steps]]
+do = "begin"
+title = "a long wait"
+
+[[steps]]
+do = "wait"
+ticks = 100000
+
+[[steps]]
+do = "marker"
+label = "never reached"
+
+[[steps]]
+do = "end"
+"""
+
+
+def test_a_forks_welfare_rules_stop_its_protocol_and_pause_its_record(life, tmp_path):
+    from brain.research.record import ResearchPaused
+
+    target = _fork(life, tmp_path / "experiments")
+    (target.experiment.research / "welfare.toml").write_text(   # a rule that fires on any state row
+        '[rules.test]\nkind = "below"\nchannel = "agency"\nbelow = 100.0\nclear = 101.0\n'
+        'seconds = 0.0\nmin_samples = 2\nend_sessions = true\n')
+    began = time.monotonic()
+    outcome = _run(P.parse(HURTS, "hurts.toml", mode="fork"), target)
+    assert outcome.stopped == "welfare" and time.monotonic() - began < 120
+    research = target.experiment.research
+    assert verify(research).ok
+    (session,) = list_sessions(research)
+    assert session["end_reason"] == "welfare"
+    kinds = [r["kind"] for r in rows(research)]
+    assert "welfare" in kinds and "marker" not in kinds and kinds.count("state") >= 2
+    stopped = [r["data"] for r in rows(research, kinds=["protocol.step"]) if r["data"]["do"] == "stopped"]
+    assert [s["reason"] for s in stopped] == ["welfare"]
+    lived = [r["data"] for r in rows(research, kinds=["life.start"])]
+    assert len(lived) == 1                                 # the forked life captured itself, here
+    with pytest.raises(ResearchPaused, match="until after its next night"):   # the next run waits
+        _run(P.parse(HURTS, "hurts.toml", mode="fork"),
+             ForkTarget(Experiment.open(target.experiment.id, tmp_path / "experiments"), log=lambda *_: None))
+    assert len(list_sessions(research)) == 1
+
+
 TWICE = """
 [protocol]
 name = "twice"
@@ -499,7 +556,10 @@ def _results(root: Path, sid: str) -> dict:
         if row["kind"] in ("measure", "scenario"):
             out.setdefault(f"{row['kind']}:{data['name']}", []).append(data["result"])
         elif row["kind"] in ("heard", "said", "perturbation"):
-            out.setdefault(row["kind"], []).append((row["tick"], {k: v for k, v in data.items()}))
+            # ``answers`` points at a heard row by its seq: where it sits in the record, which
+            # a second run in the same record cannot share
+            out.setdefault(row["kind"], []).append((row["tick"], {k: v for k, v in data.items()
+                                                                  if k != "answers"}))
     return out
 
 
@@ -791,17 +851,16 @@ def test_a_live_protocol_runs_through_the_research_api_and_the_world(life, tmp_p
     assert any(r["kind"] == "protocol.step" and r["data"].get("phase") == "confirmed" for r in got)
 
 
-def test_without_a_rows_call_a_live_protocols_rows_go_in_as_notes(tmp_path):
+def test_a_protocols_rows_go_through_the_rows_call_or_not_at_all(tmp_path):
     from brain.research.client import ResearchAPIError, ResearchClient
 
     with ResearchRecord(tmp_path, provenance_of={}) as record, \
             Serving(standin_api(record, "t", with_rows=False)) as api:
-        said = []
-        client = ResearchClient(f"http://127.0.0.1:{api.port}", "t", log=said.append)
-        row = client.row("measure", {"name": "drift", "result": {"x": 1}})
-        assert row["kind"] == "note" and row["data"]["text"].startswith("[measure] ")
-        assert json.loads(row["data"]["text"][len("[measure] "):])["data"]["name"] == "drift"
-        assert said and "no POST /api/research/rows" in said[0]
+        client = ResearchClient(f"http://127.0.0.1:{api.port}", "t")
+        with pytest.raises(ResearchAPIError) as missing:      # never written as something else
+            client.row("measure", {"name": "drift", "result": {"x": 1}})
+        assert missing.value.status in (404, 405)
+        assert not list(rows(tmp_path, kinds=["note", "measure"]))
         with pytest.raises(ResearchAPIError) as refused:
             ResearchClient(f"http://127.0.0.1:{api.port}", "wrong").head()
         assert refused.value.status == 401

@@ -22,8 +22,15 @@ marker     the experiment's record                     ``POST /api/research/mark
 ``ForkLife`` is the forked life itself: ``live_in_world.Living`` built on a run's working
 copy (``brain/research/fork.py``) with no night, no borrowed models, no feature hosts and
 no self-change, moved into a world of its own: the reference world in this process
-(``world/live_scenarios.Staged``), or a world served for it. What it hears and says is
-written into the experiment's record (``heard``/``said``).
+(``world/live_scenarios.Staged``), or a world served for it. It captures itself
+(``brain/research/capture.py``) into the experiment's record, never the life's: what it
+heard, said and did, its inside sampled, with the welfare rules watching it as they watch
+the life.
+
+**A session ended from outside stops the protocol.** When a welfare rule ends the session
+(reason ``welfare``: sustained pain or distress), or anyone ends it by hand, the runner
+stops at once: both targets look between steps and while they wait (``check``), and raise
+``SessionEnded`` with the session's end reason. Nothing more is asked of the being.
 """
 
 from __future__ import annotations
@@ -41,13 +48,25 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 from .fork import Experiment, Run, Source
-from .record import RecordLocked, ResearchRecord, verify
+from .record import RecordLocked, ResearchPaused, ResearchRecord, session_info, verify
 
 TICK_SECONDS = 0.2
+#: How often a live protocol asks the life whether its session is still open while it
+#: waits (seconds).
+POLL_SECONDS = 1.0
 
 
 class StepFailed(RuntimeError):
     """A step could not do what it says (the session is ended with the reason)."""
+
+
+class SessionEnded(StepFailed):
+    """The protocol's session was ended from outside (``reason``: ``welfare`` when a
+    welfare rule ended it): the protocol stops at once."""
+
+    def __init__(self, sid: str, reason: str):
+        self.sid, self.reason = sid, reason or "ended"
+        super().__init__(f"session {sid} was ended ({self.reason}): the protocol stops here")
 
 
 def _ticks(seconds: Optional[float] = None, ticks: Optional[int] = None) -> int:
@@ -76,10 +95,6 @@ def _summary(result: Dict[str, Any]) -> Dict[str, Any]:
 
 
 # ------------------------------------------------------------------ the forked life
-def _record_of(living) -> Optional[ResearchRecord]:
-    """A record the life opened itself (when the life captures into one), if any."""
-    return next((v for v in vars(living).values() if isinstance(v, ResearchRecord)), None)
-
 
 @contextlib.contextmanager
 def _no_feature_hosts(module):
@@ -111,12 +126,18 @@ class ForkLife:
 
     def __init__(self, run: Run, *, seed: int = 0, start: str = "10:00", world: str = "reference",
                  device: str = "cpu", library: Optional[Path] = None, admin_token: str = "",
-                 research: Optional[Path] = None, on_row: Optional[Callable[..., None]] = None,
+                 record: Optional[ResearchRecord] = None, on_row: Optional[Callable[..., None]] = None,
                  owner: str = "Owner", log: Callable[[str], None] = print):
+        """``record``: the experiment's record (``experiments/<id>/research``), open; the
+        forked life captures itself into it, with its welfare rules. Without one it records
+        nothing itself (``on_row`` gets what it heard and said). It never opens a record of
+        its own choosing, so never the life's."""
         import torch
 
         import live_in_world
         from brain.cli import resolve_device
+
+        from .capture import STATE_HZ, Capture
 
         self.run, self.seed, self.log, self.on_row = run, seed, log, on_row
         self.kind = "reference" if world == "reference" else "served"
@@ -130,12 +151,24 @@ class ForkLife:
         args.self_change, args.self_approve_tools = "off", "off"
         args.admin_token = admin_token
         args.owner = owner or "Owner"                # its owner, as the life knows them
-        for name in vars(args):                     # a record the life may open: the experiment's
-            if research is not None and ("research" in name or "record" in name):
-                setattr(args, name, research)
+        # The record: never one the life would open from its options (by default the
+        # life's own, research/ beside the checkpoints): only the experiment's, given.
+        args.research_root, args.no_research = None, True
+        self.ticks = 0
+        capture = None
+        if record is not None:
+            inside = Path(record.root).resolve()
+            if not inside.is_relative_to(run.experiment.root.resolve()):
+                raise StepFailed(f"a fork records only into its experiment, not {record.root}")
+            # Its own lived time, not the wall's: its inside is sampled once a second of
+            # its life, and its welfare rules count its seconds (a fork lives as fast as
+            # it can, or slower than real time on a CPU).
+            lived = lambda *_: self.ticks * TICK_SECONDS                              # noqa: E731
+            capture = Capture(record, state_hz=STATE_HZ, log=log, clock=lived, owns_record=False)
+            capture.watch_welfare(log=log, time_of=lived)
         cfg = live_in_world.embodied_config(args)
         with _no_feature_hosts(live_in_world):
-            self.living = live_in_world.Living(args, cfg, resolve_device(device))
+            self.living = live_in_world.Living(args, cfg, resolve_device(device), research=capture)
         living = self.living
         living.night.due = lambda: False             # a fork has no night: nothing is learned in it
         self.cfg, self.args = cfg, args
@@ -166,13 +199,12 @@ class ForkLife:
 
             self.world = living.world
             self.admin = RealisticWorld(world, admin_token=admin_token, timeout=60)
-        self.ticks = 0
         self.began = float(run.experiment.info.get("created_t") or time.time())
         life = getattr(living.session, "life", None)
         if life is not None:                         # its memory keeps the fork's own time
             life.clock = lambda: self.began + self.ticks * TICK_SECONDS
         self.perturbation: Optional[Dict[str, Any]] = None
-        self.captures = False                      # the life writes its own heard/said rows
+        self.captures = capture is not None        # the life writes its own heard/said rows
         self.disturbance: deque = deque(maxlen=600)
         self.replies_seen = len(living.replies)
         torch.manual_seed(seed)
@@ -331,6 +363,8 @@ class ForkLife:
             self.living.close()
         except Exception:  # noqa: BLE001 — a fork's world may be gone already
             pass
+        if self.captures:                          # its region hooks go; the record is the target's
+            self.living.research.close()
         if self.admin is not None:
             self.admin.close()
 
@@ -423,6 +457,7 @@ class ForkTarget:
         self.life: Optional[ForkLife] = None
         self.godot: Optional[GodotFork] = None
         self.run: Optional[Run] = None
+        self.sid = ""
         self.verified = ""
         self.protocol = None
         self.world_url = ""
@@ -454,8 +489,17 @@ class ForkTarget:
 
     def open(self, protocol) -> None:
         self.protocol = protocol
-        self.run = self.experiment.new_run()
         provenance = self.experiment.provenance()
+        # The experiment's own record, opened before anything lives: the forked life
+        # captures itself into it (never into the life's record).
+        self.record = ResearchRecord(self.experiment.research, provenance_of=provenance)
+        if self.record.paused is not None:      # a welfare rule ended a session here before
+            pause = self.record.paused
+            self.close()
+            raise ResearchPaused({**pause, "message": pause["message"].replace(
+                "python -m brain.research resume",
+                f"python -m brain.research --root {self.experiment.research} resume")})
+        self.run = self.experiment.new_run()
         world = self.world_kind
         try:
             if world == "godot":
@@ -465,15 +509,7 @@ class ForkTarget:
             self.world_url = world
             self.life = ForkLife(self.run, seed=protocol.seed, start=protocol.start, world=world,
                                  device=self.device, library=self.library, admin_token=self.admin_token,
-                                 research=self.experiment.research, on_row=self._row, owner=self.owner,
-                                 log=self.log)
-            own = _record_of(self.life.living)
-            if own is None:
-                self.record = ResearchRecord(self.experiment.research, provenance_of=provenance)
-            elif Path(own.root).resolve() != self.experiment.research.resolve():
-                raise StepFailed(f"the forked life opened a record outside its experiment ({own.root})")
-            else:                      # the life captures itself, into the experiment's record
-                self.record, self.life.captures = own, True
+                                 record=self.record, on_row=self._row, owner=self.owner, log=self.log)
         except BaseException:
             self.close()
             raise
@@ -495,24 +531,54 @@ class ForkTarget:
         self.write("protocol.step", _step_data(protocol, step), who=str(step.get("who", "")))
 
     def begin(self, protocol, step) -> str:
-        return self.record.begin(str(step.get("title")), protocol=protocol.ident,
-                                 participants=protocol.participants, learn=protocol.learn,
-                                 notes=str(step.get("notes", "")), live=False,
-                                 meta={"experiment": self.experiment.id, "run": self.run.number,
-                                       "fork": True, "seed": protocol.seed, "digest": protocol.digest,
-                                       "checkpoint_fingerprint": self.experiment.source_fingerprint})
+        # Through the forked life's capture: what it may learn from switches between two
+        # ticks, as in the life (a fork has no night, but its state rows say ``learning``).
+        opener = self.life.living.research if self.life is not None and self.life.captures else self.record
+        self.sid = opener.begin(str(step.get("title")), protocol=protocol.ident,
+                                participants=protocol.participants, learn=protocol.learn,
+                                notes=str(step.get("notes", "")), live=False,
+                                meta={"experiment": self.experiment.id, "run": self.run.number,
+                                      "fork": True, "seed": protocol.seed, "digest": protocol.digest,
+                                      "checkpoint_fingerprint": self.experiment.source_fingerprint})
+        return self.sid
 
     def end(self, sid: str, reason: str) -> None:
         if self.life is not None:
             self.life.stop_perturbation("the session ended")
-        self.record.end(sid, reason)
+        closer = self.life.living.research if self.life is not None and self.life.captures else self.record
+        closer.end(sid, reason)
+        self.sid = ""
+
+    def _ended(self) -> bool:
+        return bool(self.sid) and self.sid not in self.record.open_sessions
+
+    def check(self, sid: str = "") -> None:
+        """``SessionEnded`` if the session was ended from outside (a welfare rule, inside
+        the fork): any perturbation stops with it."""
+        sid = sid or self.sid
+        if sid and sid not in self.record.open_sessions:
+            try:
+                reason = session_info(self.record.root, sid).get("end_reason") or "ended"
+            except KeyError:
+                reason = "ended"
+            if self.life is not None:
+                self.life.stop_perturbation(f"the session ended ({reason})")
+            self.sid = ""
+            raise SessionEnded(sid, reason)
+
+    def _live(self, ticks: int, until: Optional[Callable[[], bool]] = None) -> int:
+        """Live ``ticks``, or until ``until``, or until the session is ended from outside
+        (then ``SessionEnded``)."""
+        lived = self.life.live(ticks, until=lambda: self._ended() or (until is not None and until()))
+        self.check()
+        return lived
 
     def mark(self, label: str, note: str, who: str) -> None:
         self.record.event("marker", {"label": label, "note": note}, who=who, tick=self.life.tick_now)
 
     # -------------------------------------------------------------- doing
     def wait(self, seconds=None, ticks=None) -> None:
-        self.life.live(_ticks(seconds, ticks))
+        self._live(_ticks(seconds, ticks))
 
     def say(self, who: str, text: str, reply: bool = True, timeout: float = 30.0,
             leave: bool = False) -> Optional[str]:
@@ -522,12 +588,12 @@ class ForkTarget:
         life.speak(who, text)
         answer: Optional[str] = None
         if reply:
-            life.live(_ticks(timeout),
-                      until=lambda: any(h == text for _, h, _, _ in life.living.replies[before:]))
+            self._live(_ticks(timeout),
+                       until=lambda: any(h == text for _, h, _, _ in life.living.replies[before:]))
             answered = [r for _, h, _, r in life.living.replies[before:] if h == text]
             answer = answered[0] if answered else ""
         else:
-            life.live(1)
+            self._live(1)
         if leave:
             life.dismiss(who)
         return answer
@@ -541,7 +607,7 @@ class ForkTarget:
             started = life.world.play(name, options)
             if isinstance(started, dict):
                 raise StepFailed(f"scenario {name}: {started.get('error')}")
-            life.live(limit, until=lambda: started.done)
+            self._live(limit, until=lambda: started.done)
             result, done = started.result, started.done
         else:
             started = life.admin.scenario(name, **options)
@@ -554,7 +620,7 @@ class ForkTarget:
                     state.update(life.admin.scenario_result())
                 return bool(state["done"])
 
-            life.live(limit, until=finished)
+            self._live(limit, until=finished)
             state = life.admin.scenario_result()
             result, done = {k: v for k, v in state.items() if k not in ("done", "so_far")}, state["done"]
         if not done:
@@ -620,12 +686,15 @@ class LiveTarget:
 
     def __init__(self, client, world=None, source: Optional[Source] = None,
                  experiments: Path = Path("experiments"), device: str = "cpu",
-                 corpora: Optional[Path] = None, log: Callable[[str], None] = print):
+                 corpora: Optional[Path] = None, log: Callable[[str], None] = print,
+                 poll: float = POLL_SECONDS):
         self.client, self.world, self.source = client, world, source
         self.experiments, self.device, self.corpora, self.log = experiments, device, corpora, log
         self.measurer: Optional[ForkTarget] = None
         self.verified = ""
         self.protocol = None
+        self.sid = ""
+        self.poll = float(poll)
 
     def problems(self, protocol) -> List[str]:
         """What the live life cannot be asked for ``protocol``, said before anything runs."""
@@ -656,18 +725,41 @@ class LiveTarget:
         self.write("protocol.step", _step_data(protocol, step), who=str(step.get("who", "")))
 
     def begin(self, protocol, step) -> str:
-        return self.client.begin(str(step.get("title")), protocol=protocol.ident,
-                                 participants=protocol.participants, learn=protocol.learn,
-                                 notes=str(step.get("notes", "")), live=True)
+        self.sid = self.client.begin(str(step.get("title")), protocol=protocol.ident,
+                                     participants=protocol.participants, learn=protocol.learn,
+                                     notes=str(step.get("notes", "")), live=True)
+        return self.sid
 
     def end(self, sid: str, reason: str) -> None:
         self.client.end(sid, reason)
+        self.sid = ""
+
+    def check(self, sid: str = "") -> None:
+        """``SessionEnded`` if the life's record says the session was ended from outside
+        (a welfare rule ended it: reason ``welfare``; or someone ended it by hand)."""
+        sid = sid or self.sid
+        if not sid:
+            return
+        info = self.client.session(sid)
+        if info is None or info.get("ended") is not None:
+            self.sid = ""
+            raise SessionEnded(sid, (info or {}).get("end_reason") or "ended")
+
+    def _sleep(self, seconds: float) -> None:
+        """Real seconds, looking every ``poll`` seconds whether the session is still open."""
+        deadline = time.monotonic() + max(float(seconds), 0.0)
+        while True:
+            self.check()
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return
+            time.sleep(min(left, self.poll))
 
     def mark(self, label: str, note: str, who: str) -> None:
         self.client.mark(label, note, who)
 
     def wait(self, seconds=None, ticks=None) -> None:
-        time.sleep(float(seconds) if seconds else int(ticks) * TICK_SECONDS)
+        self._sleep(float(seconds) if seconds else int(ticks) * TICK_SECONDS)
 
     def _world(self):
         if self.world is None:
@@ -681,7 +773,7 @@ class LiveTarget:
             raise StepFailed(f"{who} is not in the life's world: a researcher who visits says it "
                              f"themselves (a prompt step), or joins first")
         if reply:
-            time.sleep(min(float(timeout), 30.0))         # its answer is in the life's record
+            self._sleep(min(float(timeout), 30.0))         # its answer is in the life's record
         return None
 
     def scenario(self, name: str, args: Dict[str, Any], ask: bool = True, timeout: float = 900.0,
@@ -693,7 +785,7 @@ class LiveTarget:
         deadline = time.monotonic() + float(timeout)
         state = world.scenario_result()
         while not state.get("done") and time.monotonic() < deadline:
-            time.sleep(1.0)
+            self._sleep(1.0)                    # a welfare stop ends the wait (the world plays on)
             state = world.scenario_result()
         if not state.get("done"):
             raise StepFailed(f"scenario {name} did not finish within {timeout:.0f} s")
@@ -797,7 +889,7 @@ class Deliverer:
             from .client import ResearchClient
 
             try:
-                self.client = ResearchClient(life, token, timeout=30, fallback="note")
+                self.client = ResearchClient(life, token, timeout=30)
             except ValueError as error:          # not on the home network: never
                 raise SystemExit(str(error)) from None
 

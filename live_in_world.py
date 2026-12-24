@@ -216,8 +216,10 @@ def improve_night(args, trainer, journal, corpus, tuner, voice=None, episodic=No
 # >>> research ------------------------------------------------------------------------
 def open_research(args, log: Callable[[str], None] = print):
     """The research record this life writes (``docs/research/capture.md``), or None
-    (``--no-research``, or options made by hand without ``research_root``). A life that
-    cannot open its record does not start: one process writes it."""
+    (``--no-research``, or options made by hand without ``research_root``), with the
+    welfare rules watching it (``brain/research/welfare.py``: ``<root>/welfare.toml`` or
+    the defaults). A life that cannot open its record, or whose welfare rules cannot be
+    read, does not start: one process writes the record, and its welfare is watched."""
     from brain.research.capture import TOKEN_FILE, open_capture, research_root
     from brain.research.record import RecordLocked
 
@@ -226,10 +228,12 @@ def open_research(args, log: Callable[[str], None] = print):
         return None
     hz = float(getattr(args, "research_state_hz", 1.0) or 0.0)
     try:
-        capture = open_capture(root, state_hz=hz, log=log)
+        capture = open_capture(root, state_hz=hz, log=log, welfare=True)
     except RecordLocked as error:
         raise SystemExit(f"Not living: {error}. One process writes the research record; stop "
                          f"the other, or pass --research-root (or --no-research).") from error
+    except ValueError as error:                 # research/welfare.toml: said where, never guessed
+        raise SystemExit(f"Not living: the welfare rules cannot be read: {error}") from error
     log(f"[research] recording into {root} (its inside {hz:g} times a second); the research "
         f"API's token is {root / TOKEN_FILE}")
     return capture
@@ -296,6 +300,9 @@ class Living:
         # record does not start (docs/research/capture.md)
         self.research = research if research is not None else open_research(args)
         self._owns_research = research is None and self.research is not None
+        # Welfare (brain/research/welfare.py): its rules over the state rows this life
+        # writes; one monitor per record (run_life.py's is attached when it opens it).
+        self.welfare = self.research.watch_welfare() if self.research is not None else None
         self._learning, self._world_turn, self._stopped = True, False, False
         self._unlearned_ticks, self._night_reported = 0, True
         self._tools_before: dict = {}
@@ -341,6 +348,7 @@ class Living:
 
             def locked(*a, **k):
                 with self.lock:
+                    self._learning_now()                                    # research
                     result = turn(*a, **k)
                     if self.research is not None and not self._world_turn:   # research
                         self._page_turn(a, k, result)
@@ -654,6 +662,7 @@ class Living:
         with self.lock:
             # >>> research: what it heard and what happened, before it answers; its inside
             # sampled on this tick (the region hooks measure only on such a tick)
+            self._learning_now()
             sample = research is not None and research.state_due()
             heard_rows = self._record_heard(obs) if research is not None else {}
             # <<< research
@@ -808,6 +817,16 @@ class Living:
         row = self.research.words(str(heard), speaker=str(speaker or ""), via="page")
         self.research.turn(result, to=str(speaker or ""), via="page", policy=mind_policy(self.mind),
                            answers=row["seq"] if row is not None else None)
+
+    def _learning_now(self) -> None:
+        """(Under the life's lock.) What may be learned from follows the record: a session
+        can end without the life's lock — a welfare rule ends sessions from inside the
+        record, and a record listener must never take this lock (the tick holds it while
+        it writes) — so each tick and each turn look."""
+        if self.research is not None:
+            learning = self.research.learning()
+            if learning != self._learning:
+                self._learning_changed(learning)
 
     def _learning_changed(self, learning: bool) -> None:
         """A research session began or ended (under the life's lock): while any open one

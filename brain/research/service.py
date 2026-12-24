@@ -8,6 +8,11 @@ write. A caller off the home network is refused before its token is even looked 
 
 ``mount(app, capture)`` adds the routes; ``brain/interface/server.py`` does that when the
 life gives it its ``Capture``.
+
+While the welfare pause holds (a welfare rule ended sessions, and the entity has not had a
+night since: ``record.py``), beginning a session answers 423 with the reason in words.
+Lifting the pause early (``POST /api/research/resume``) is the owner's: it is answered
+only on the life's own machine (loopback), with the token.
 """
 
 from __future__ import annotations
@@ -18,9 +23,13 @@ from fastapi import Request
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
+import ipaddress
+
 from world.home_network import private_address
 
 from .capture import public, research_token, token_matches
+from .record import ParticipantRefused, ResearchPaused
+from .rows import RowRefused, accept
 
 PREFIX = "/api/research"
 
@@ -95,10 +104,14 @@ def mount(app, capture, token: Optional[str] = None) -> None:
                 return refused
             try:
                 status, value = await work(request, *args, **kwargs)
-            except _Bad as error:
+            except (_Bad, RowRefused) as error:
                 return JSONResponse({"error": str(error)}, status_code=400)
             except KeyError as error:
                 return JSONResponse({"error": str(error).strip("'\"")}, status_code=404)
+            except ResearchPaused as error:          # the welfare pause: until its next night
+                return JSONResponse({"error": str(error), "paused": error.pause}, status_code=423)
+            except ParticipantRefused as error:      # the registry says they withdrew
+                return JSONResponse({"error": str(error)}, status_code=403)
             return JSONResponse(value, status_code=status)
         return run
 
@@ -143,6 +156,37 @@ def mount(app, capture, token: Optional[str] = None) -> None:
     async def state(request: Request):
         return 200, public(capture.newest_state)
 
+    async def rows(request: Request):
+        body = await _body(request)
+        return 200, public(await run_in_threadpool(lambda: accept(capture.record, body)))
+
+    async def alerts(request: Request):
+        try:
+            count = int(request.query_params.get("n", "20"))
+        except ValueError:
+            raise _Bad('"n" must be a whole number')
+        count = min(max(count, 0), 500)
+        found = await run_in_threadpool(lambda: capture.alerts(count))
+        return 200, {"alerts": found, "paused": capture.paused}
+
+    async def resume(request: Request):
+        host = request.client.host if request.client is not None else ""
+        try:
+            address = ipaddress.ip_address(host.split("%")[0])
+            address = getattr(address, "ipv4_mapped", None) or address
+            own_machine = address.is_loopback
+        except ValueError:
+            own_machine = False
+        if not own_machine:
+            return 403, {"error": "lifting the welfare pause is the owner's: run it on the life's "
+                                  "own machine (--life http://127.0.0.1:<port>)"}
+        body = await _body(request)
+        reason, who = _text(body, "reason", required=True), _text(body, "who")
+        row = await run_in_threadpool(lambda: capture.resume(reason, who=who))
+        if row is None:
+            return 409, {"error": "nothing to resume: research sessions are not paused"}
+        return 200, public(row)
+
     app.add_api_route(f"{PREFIX}/head", answer(head), methods=["GET"])
     app.add_api_route(f"{PREFIX}/sessions", answer(sessions), methods=["GET"])
     app.add_api_route(f"{PREFIX}/sessions", answer(begin), methods=["POST"])
@@ -150,3 +194,6 @@ def mount(app, capture, token: Optional[str] = None) -> None:
     app.add_api_route(f"{PREFIX}/markers", answer(marker), methods=["POST"])
     app.add_api_route(f"{PREFIX}/notes", answer(note), methods=["POST"])
     app.add_api_route(f"{PREFIX}/state", answer(state), methods=["GET"])
+    app.add_api_route(f"{PREFIX}/rows", answer(rows), methods=["POST"])
+    app.add_api_route(f"{PREFIX}/alerts", answer(alerts), methods=["GET"])
+    app.add_api_route(f"{PREFIX}/resume", answer(resume), methods=["POST"])
