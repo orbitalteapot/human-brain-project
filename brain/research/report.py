@@ -34,6 +34,7 @@ import pandas as pd
 from . import _charts as c
 from .analysis import (ResearchData, attention, daily, development, ethogram, latency, load,
                        marker_locked, measure_values, time_in_place, trace_columns, turns, utc)
+from .capture import ENDED_BY
 from .export import pseudonymise
 from .record import DEFAULT_ROOT, FORGOTTEN, provenance
 
@@ -133,7 +134,9 @@ def session_report(data: ResearchData, sid: str, identified: bool = False, repla
     refs = [(float(m.t), str(i + 1), f"Marker {i + 1}: {m.label}\n{c.when(m.t)} UTC" + (f"\n{m.note}" if m.note else ""))
             for i, m in enumerate(markers.itertuples())]
     title = _s(info["title"]) or sid
-    status = "open" if info["open"] else f"ended ({_s(info['end_reason']) or 'no reason given'})"
+    status = ("open" if info["open"] else ENDED_BY[str(info.get("ended_by"))]
+              if str(info.get("ended_by") or "") in ENDED_BY
+              else f"ended ({_s(info['end_reason']) or 'no reason given'})")
     meta = (f"{sid} · protocol {_s(info['protocol']) or '–'} · {c.when(t0)} – {c.when(t1) if not info['open'] else 'now'} UTC"
             f" · {c.duration(info['duration_s'])} · {status} · {'live' if info['live'] else 'not live'}"
             f" · {'learned from at night' if info['learn'] else 'not learned from (learn: false)'}")

@@ -226,7 +226,9 @@ owner can add themselves to the registry (`--role owner`) and use their own join
 - At start the client lists the record's sessions (`GET /api/research/sessions`). If
   one you are a participant of is still open (your client closed mid-session), it is
   taken up, so F4 or `--research-end` can end it. Nothing new is begun while it is
-  open. Without the client, `python -m brain.research end` ends a session.
+  open. Without the client, `python -m brain.research end` ends a session. One left open
+  is ended by the life at its night, or after 12 hours (`capture.md`, "No session
+  outlives its night"); the client then finds nothing to take up.
 
 ## Tested
 

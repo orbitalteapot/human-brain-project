@@ -78,7 +78,7 @@ Every table except `sessions` has these columns:
 | `states` | `state` row | `valence`, `arousal`, `confidence`, `disturbance`, `asleep`, `place`, `posture`, `holding`, `needs.*`, `interoception.*`, `policy.*`, `regions.*` |
 | `markers` | `marker` row | `who`, `label`, `note` |
 | `measures` | `measure` row | `name`, `version`, `fork`, `result.*` (flattened), `provenance` (its own, as JSON), plus the `commit` and `checkpoint_fingerprint` in effect when it was written |
-| `sessions` | session | `id`, `title`, `protocol`, `participant_names`, `participant_roles`, `learn`, `live`, `started`, `ended`, `duration_s`, `end_reason`, `open`, `rows`, `source` |
+| `sessions` | session | `id`, `title`, `protocol`, `participant_names`, `participant_roles`, `learn`, `live`, `started`, `ended`, `duration_s`, `end_reason`, `ended_by`, `open`, `rows`, `source` |
 | `nights` | `night` row | `phase`, `summary`, `kept`, `commit`, `checkpoint_fingerprint` |
 | `welfare` | `welfare` row | `channel`, `value`, `rule`, `action` |
 | `scenarios` | `scenario` row | `name`, `args` (JSON), `live` |
@@ -312,7 +312,13 @@ The page shows:
 - the verdict of a walk of the chain, repeated whenever the record has grown, or on
   request with "Walk the chain again";
 - the sessions, each with a report (opened in a new tab, or saved) and an export (a zip
-  of the CSVs, data dictionary and manifest);
+  of the CSVs, data dictionary and manifest). A session's state is `open`, `ended`, or,
+  when no person ended it, what did: "ended by the night" (its night began, or it woke,
+  with the session open), "ended: open too long, nobody ended it" (longer than the life's
+  `--research-max-session-hours`) or "ended by a welfare rule". The report's header says
+  the same. These come from the `sessions` table's `ended_by` (`night`, `timeout`,
+  `welfare`, or empty), read from the `session.end` row: its reason, and no one's name in
+  `who` (`capture.md`, "No session outlives its night");
 - the development report and an export of the whole record.
 
 Access rules:

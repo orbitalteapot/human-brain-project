@@ -513,6 +513,82 @@ def test_night_transitions_and_resting_ticks(tmp_path, monkeypatch):
     assert states[-1]["data"]["night"] in ("bedtime", "sleeping") and "regions" not in states[-1]["data"]
 
 
+def test_the_night_ends_every_open_session_before_it_learns(tmp_path, monkeypatch):
+    """The soak's finding K: a session nobody ended stayed open for ever, and a ``learn:
+    false`` one would have kept the being from learning again. The night ends every open
+    session as it begins (reason ``night``, no one's name), and one begun while it slept as
+    it wakes; learning is back on; analysis and the research page say the night ended it."""
+    import datetime as dt
+
+    from fastapi.testclient import TestClient
+
+    from brain.research.analysis import load
+    from brain.research.page import create_app
+
+    living = _living(tmp_path, monkeypatch)
+    root = tmp_path / "research"
+    living.night.clock = lambda: dt.datetime(2027, 1, 5, 14, 0)        # the afternoon
+    quiet = living.research.begin("a quiet visit", participants=[{"name": "Anna", "role": "researcher"}],
+                                  learn=False)
+    living.run(ticks=2)
+    assert living._learning is False and quiet in living.research.record.open_sessions
+    living.night.clock = lambda: dt.datetime(2027, 1, 6, 1, 0)         # 01:00: its night begins
+    living.tick()
+    assert living.night.state == "bedtime" and living.research.record.open_sessions == {}
+    assert living._learning is True and living.mind.journal == living.args.journal
+    asleep = living.research.begin("watching it sleep", learn=False)
+    living._night_moved("waking", "awake")                             # it wakes: that one ends too
+    assert living.research.record.open_sessions == {} and living._learning is True
+    living.close()
+
+    infos = {info["id"]: info for info in list_sessions(root)}
+    assert infos[quiet]["end_reason"] == "night" and infos[asleep]["end_reason"] == "night"
+    kinds = [(r["kind"], (r["data"].get("phase") or r["data"].get("id"))) for r in rows(root)
+             if r["kind"] in ("night", "session.end")]
+    assert kinds == [("night", "bedtime"), ("session.end", quiet), ("night", "awake"), ("session.end", asleep)]
+    assert all(r["who"] == "" for r in rows(root, kinds=["session.end"]))
+    sessions = load(root).sessions.set_index("id")
+    assert list(sessions["ended_by"]) == ["night", "night"] and not sessions["open"].any()
+    page = TestClient(create_app(root), client=("192.168.1.20", 4000))
+    listed = page.get("/api/sessions", headers={"Authorization": f"Bearer {research_token(root)}"}).json()
+    assert [s["state"] for s in listed["sessions"]] == ["ended by the night"] * 2
+    assert verify(root).ok
+
+
+def test_a_session_open_too_long_or_over_a_night_the_life_missed_is_ended(tmp_path, monkeypatch):
+    """A session longer than ``--research-max-session-hours`` is ended (reason
+    ``timeout``), looked for once a minute and when the life starts; and one a night came
+    for while no life was running is ended as the life starts (reason ``night``), so a
+    ``learn: false`` session does not carry into its next day."""
+    import datetime as dt
+
+    from brain.research.record import ResearchRecord
+
+    now = time.time()
+    local = dt.datetime.fromtimestamp(now)
+    window = f"{(local - dt.timedelta(hours=2)):%H:%M}-{(local - dt.timedelta(hours=1)):%H:%M}"   # passed
+    root = tmp_path / "research"
+    began = {}
+    for title, ago, learn in (("overnight", 3 * 3600, False), ("long", 40 * 60, False), ("fresh", 5 * 60, True)):
+        with ResearchRecord(root, clock=lambda ago=ago: now - ago, provenance_of={}) as record:
+            began[title] = record.begin(title, learn=learn)
+    living = _living(tmp_path, monkeypatch, window=window, research_max_session_hours=0.5)
+    assert living._learning is True                                    # neither learn:false one is left
+    assert set(living.research.record.open_sessions) == {began["fresh"]}
+    living.args.research_max_session_hours = 0.05                      # 3 minutes: fresh is too long now
+    living.run(ticks=1)
+    assert set(living.research.record.open_sessions) == {began["fresh"]}  # looked for once a minute
+    living._stale_at = 0.0
+    living.run(ticks=1)
+    assert living.research.record.open_sessions == {}
+    living.close()
+    reasons = {info["title"]: info["end_reason"] for info in list_sessions(root)}
+    assert reasons == {"overnight": "night", "long": "timeout", "fresh": "timeout"}
+    start = next(rows(root, kinds=["life.start"]))["seq"]
+    assert all(r["seq"] > start and r["who"] == "" for r in rows(root, kinds=["session.end"]))
+    assert verify(root).ok
+
+
 def test_the_gate_and_its_tools_are_recorded(tmp_path):
     from brain.agency.tools import ToolBox
     from brain.guard.selfchange import Change

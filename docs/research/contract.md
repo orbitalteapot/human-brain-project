@@ -125,6 +125,12 @@ life owns the record's writer lock, so every write while it lives goes through t
   for a person (owner, researcher, guest), and a person's role under the name of one of
   the household: the record knows people by name and would take one for the other. A
   name the registry does not have may take part, and a `note` row in the session says so.
+- **Sessions nobody ends.** The life ends every open session as its night begins
+  (bedtime), and one begun while it slept as it wakes (`session.end` with reason `night`,
+  `who` empty); and one open longer than `--research-max-session-hours` (default 12; reason
+  `timeout`), looked for once a minute and when the life starts, as is a session a night
+  came for while no life ran (reason `night`). `night`, `timeout` and `welfare` say that no
+  person ended the session: `end` refuses them as a person's reason (400).
 - 400 for a malformed field, 404 for a session that is not open, 401 without the token,
   403 off the home network.
 
@@ -140,3 +146,7 @@ was open. That covers its relived stretches, the journal lines written during it
 practice drawn from it. The session is still recorded and remembered. The rows carry the
 session's id, and `ResearchRecord.learning()` says whether anything open asked not to
 be learned from.
+
+No session outlives its night (section 3): the night ends it before it learns, so a
+`learn: false` session covers at most the rest of the day it began in (or, begun while it
+slept, the rest of that night).

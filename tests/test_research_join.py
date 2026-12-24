@@ -364,6 +364,25 @@ def test_one_of_the_house_is_not_taken_for_a_registered_person(tmp_path):
             record.begin("x", participants=[{"name": "Quinlan", "role": "researcher"}])
 
 
+def test_a_person_cannot_end_a_session_with_the_lifes_own_reasons(tmp_path, capsys):
+    """``night``, ``timeout`` and ``welfare`` say that no person ended a session (the
+    analysis and the page mark it so): a researcher's end gives a reason of their own."""
+    from brain.research.__main__ import main
+
+    root = tmp_path / "research"
+    capture = _life(root)
+    home, auth = _client(_app(capture)), _auth(root)
+    sid = home.post("/api/research/sessions", headers=auth, json={"title": "x"}).json()["id"]
+    for reason in ("night", " Timeout", "welfare"):
+        refused = home.post(f"/api/research/sessions/{sid}/end", headers=auth, json={"reason": reason})
+        assert refused.status_code == 400 and "other words" in refused.json()["error"]
+    assert home.post(f"/api/research/sessions/{sid}/end", headers=auth,
+                     json={"reason": "we stopped for the night"}).status_code == 200
+    capture.close()
+    assert main(["--root", str(root), "end", "s-x", "--reason", "night"]) == 1
+    assert "other words" in capsys.readouterr().out
+
+
 def test_in_the_life_a_welfare_stop_ends_the_session_and_learning_follows(tmp_path, monkeypatch):
     """The life attaches the welfare rules to its record; a rule that ends a session does it
     from inside the record (never taking the life's lock), and the life's next tick sees

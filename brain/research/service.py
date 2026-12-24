@@ -31,7 +31,7 @@ import ipaddress
 
 from world.home_network import private_address, trusted_host
 
-from .capture import public, research_token, token_matches
+from .capture import public, reason_refused, research_token, token_matches
 from .record import ParticipantRefused, ResearchPaused
 from .rows import RowRefused, accept
 
@@ -152,6 +152,8 @@ def mount(app, capture, token: Optional[str] = None) -> None:
         sid = request.path_params["sid"]
         body = await _body(request)
         reason, who = _text(body, "reason"), _text(body, "who")
+        if reason_refused(reason):
+            raise _Bad(reason_refused(reason))
         info = await run_in_threadpool(lambda: capture.end(sid, reason=reason, who=who))
         return 200, info
 

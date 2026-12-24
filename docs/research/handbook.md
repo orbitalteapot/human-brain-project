@@ -38,6 +38,12 @@ These are the owner's decisions. They hold in every session, whatever the protoc
 | **Withdrawal.** | Anyone may withdraw at any time and be forgotten ([consent.md](consent.md)). What its weights already learned stays: the owner has decided it is never rolled back to an earlier checkpoint. |
 | **After someone withdraws.** | Delete raw exports and your own notes that carry their name or pseudonym. Finished analyses of pseudonymised data may stay. |
 
+One more rule is the record's own, not the owner's: **no session outlives its night.** Its
+night (01:00) ends every session still open, before it learns, and it ends one begun while
+it slept as it wakes; a session open 12 hours ends too. So `--no-learn` never lasts past
+the night it was in. End your sessions yourself; the record marks the others "ended by the
+night" or "open too long" (section 5).
+
 ## 3. Consent and enrolment
 
 The owner does this with you once, before your first visit.
@@ -193,7 +199,11 @@ python -m brain.research end   $LIFE s-20270105-140200-a1b2 --reason "done"
 ```
 
 If your client closed mid-session, start it again: it takes up your open session, and F4
-ends it. Or end it from the terminal as above.
+ends it. Or end it from the terminal as above. A session nobody ends is ended for you: by
+its night (01:00), as it wakes if you began it while it slept, or after 12 hours
+(`session.end` with reason `night` or `timeout`, and no one's name). Begin a new one to go
+on. `--reason` is yours to word: `night`, `timeout` and `welfare` are refused, since they
+mean that nobody ended it.
 
 ### The household during your visit
 
@@ -273,7 +283,8 @@ it in `/srv/hbp/research/experiments/<id>/research/` as soon as the run ends.
 If a welfare rule or a person ends the session, the protocol stops at once: nothing more
 is asked of the entity, a perturbation in progress is removed, the household is put back
 to `normal`, and the command exits 1 saying `STOPPED`. Do not try again before its next
-night: no session may begin until then (a 423 answer says so in words). A fork's
+night: no session may begin until then (a 423 answer says so in words). Its night ends a
+live protocol's session too (`STOPPED`, reason `night`): run live protocols by day. A fork's
 experiment keeps its own pause until the owner lifts it there; a new experiment starts
 clear.
 
@@ -373,6 +384,10 @@ that browser tab only. The page shows:
 - every session, each with a report and an export (a zip of CSVs, a data dictionary and a
   manifest);
 - the development report (each measure across days) and an export of the whole record.
+
+A session that no person ended says what did in its state: "ended by the night",
+"ended: open too long, nobody ended it" or "ended by a welfare rule" (the `ended_by`
+column of the `sessions` table: `night`, `timeout`, `welfare`).
 
 Everything is pseudonymised: names become `R01`, `G01`, `H01`, and anyone unregistered
 `U01`, also inside sentences. Words stay word for word. If the chain does not verify,
@@ -516,6 +531,8 @@ notes that carry their name or pseudonym (consent.md, "What being forgotten cann
 | `... withdrew from the research and was forgotten` | the name is one of someone who withdrew (a join or a session) | they take part again only by consenting again; the owner registers them anew |
 | `HTTP 401, the token was refused` | wrong research token | copy `research.token` again |
 | 403 | not on the home network, a name the page does not accept, a participant who withdrew, or one of the household and a registered person under one name | use the Spark's address or short name; name the participants as the registry has them |
+| 400 on end | a reason of `night`, `timeout` or `welfare`: those mean nobody ended it | say why in other words |
+| a session ended you did not end | its night began (or it woke) with it open, or it was open 12 hours | begin a new one |
 | 423, `PAUSED` | a welfare rule ended a session; research waits for its next night | stop; tell the owner |
 | 404 on end | the session is not open (already ended) | `python -m brain.research sessions` on the Spark |
 | 409 from the research page | the chain does not verify | tell the owner at once |

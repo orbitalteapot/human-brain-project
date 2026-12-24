@@ -232,6 +232,11 @@ def run_command(args) -> int:
                    "participants": _participants(args.participant), "learn": not args.no_learn,
                    "notes": args.notes, "live": not args.not_live, "who": args.who}
     elif args.command == "end":
+        from .capture import reason_refused
+
+        if reason_refused(args.reason):
+            print(reason_refused(args.reason))
+            return 1
         payload = {"reason": args.reason, "who": args.who}
     elif args.command == "mark":
         payload = {"label": args.label, "note": args.note, "who": args.who}

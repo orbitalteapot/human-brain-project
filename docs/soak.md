@@ -356,13 +356,25 @@ made before. Docs: `docs/research/governance.md`, "Someone who withdrew". Tests:
 `test_one_of_the_house_is_not_taken_for_a_registered_person`), `tests/test_security_join.py`
 (`test_a_join_under_the_name_of_one_who_withdrew_is_refused_saying_so`).
 
-**K. A session nobody ends stays open for ever** (`brain/research/record.py`, `service.py`). The
+**K (fixed). A session nobody ends stays open for ever** (`brain/research/record.py`, `service.py`). The
 soak's first version left the session that admitted the withdrawn researcher open: from then on
 every row carries it (`session` becomes a list, one id more each day), `/api/research/sessions`
 lists it as open, and had it asked not to be learned from, nothing would have been learned from
 again: the night does not end sessions and nothing expires them. A researcher whose browser
 closes does the same. Suggested: the night (or a maximum length) ends open sessions with reason
 `"expired"`, said in the record.
+*Fixed:* the night ends every open session at bedtime, before it learns, and one begun while
+it slept as it wakes (`session.end`, reason `night`, `who` empty: `Living._night_moved`,
+`Capture.end_open`); a session open longer than `--research-max-session-hours` (12 by
+default) ends with reason `timeout`, looked for once a minute and when the life starts, which
+also ends one a night came for while no life ran (`Capture.close_stale`; `talk.py` too, for
+the longest). So `learn: false` never carries past its night. The analysis's `sessions` table
+has `ended_by`, and the research page and the report say "ended by the night"; a person's
+`end` may not give `night`, `timeout` or `welfare` as its reason. Docs:
+`docs/research/capture.md`, "No session outlives its night"; the handbook, section 2. Tests:
+`tests/test_research_capture.py` (`test_the_night_ends_every_open_session_before_it_learns`,
+`test_a_session_open_too_long_or_over_a_night_the_life_missed_is_ended`),
+`tests/test_research_join.py` (`test_a_person_cannot_end_a_session_with_the_lifes_own_reasons`).
 
 ## Projections to the Spark
 
