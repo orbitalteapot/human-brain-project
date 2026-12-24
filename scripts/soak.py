@@ -743,13 +743,15 @@ class Soak:
     def protocol(self) -> None:
         from brain.research import protocol as P
         from brain.research.fork import Experiment, Source
-        from brain.research.targets import ForkTarget
+        from brain.research.targets import ForkTarget, life_snapshot
 
         names = [p for p in PROTOCOLS if p != "film-together" or self.library is not None]
         name = names[(self.day_number - 1) % len(names)]
         began = time.monotonic()
         source = Source.of(self.ck, state=self.state, journal=self.journal, workspace=self.workspace)
-        experiment = Experiment.create(source, self.experiments, label=name, log=lambda *_: None)
+        snapshot = life_snapshot(self.client, 60.0, log=lambda *_: None)      # the life saves first
+        experiment = Experiment.create(source, self.experiments, label=name, log=lambda *_: None,
+                                       snapshot=snapshot)
         target = ForkTarget(experiment, library=self.library, corpora=self.corpora, log=lambda *_: None)
         try:
             outcome = P.run(P.smoke(P.load(REPO / "protocols" / f"{name}.toml", mode="fork")), target,
@@ -852,7 +854,7 @@ class Soak:
         code = participants.main([
             "--root", str(self.record_root), "--visitors-file", str(self.visitors_file), "withdraw", LEAVES,
             "--yes", "--checkpoint", str(self.ck), "--journal", str(self.journal), "--household-memory", "",
-            "--sweep", str(self.workspace), "--report", str(report)])
+            "--experiments", str(self.experiments), "--sweep", str(self.workspace), "--report", str(report)])
         found = self.scan_for_leaver()
         redactions = verify_redactions(self.record_root)
         self.withdrawn = True
