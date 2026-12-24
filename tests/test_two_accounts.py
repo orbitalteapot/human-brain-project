@@ -765,3 +765,33 @@ def test_accounts_and_life_env_give_the_life_its_being_token_only(tmp_path):
         assert check.name == "life's world key" and check.state == state, (args, check)
         if state == sc.WARN:
             assert "being token" in check.detail and "life.env" in check.fix
+
+
+def test_a_refusal_is_read_even_when_the_request_could_not_be_sent(tmp_path, monkeypatch):
+    """The writer refuses an account it does not serve (or one connection too many) at
+    once and closes: a client whose hello comes after the close still learns why (it was
+    a race: BrokenPipe, 'unavailable', in system_check and RemoteRecord under load)."""
+    import time
+
+    import brain.research.recorder as R
+    import system_check as sc
+
+    sock = tmp_path / "w.sock"
+    if len(os.fsencode(str(sock))) > 100:
+        pytest.skip("the temporary folder's path is too long for a Unix socket")
+    writer = R.Recorder(tmp_path / "record", sock, [os.getuid() + 1], [], log=lambda text: None).start()
+    sent = R.send_message
+
+    def late(conn, value, timeout=R.IO_SECONDS):
+        time.sleep(0.3)                                   # the writer has refused and closed by now
+        return sent(conn, value, timeout)
+
+    monkeypatch.setattr(R, "send_message", late)
+    try:
+        with pytest.raises(R.RecorderRefused, match="may not write this record"):
+            R.RemoteRecord(sock, provenance_of={})
+        checklist = sc.Checklist()
+        sc._check_writer(checklist, str(sock), None, None)
+        assert checklist.checks[0].state == sc.OK and "refuses this account" in checklist.checks[0].detail
+    finally:
+        writer.stop()

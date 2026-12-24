@@ -998,8 +998,16 @@ class RemoteRecord:
     def _exchange(self, request: Dict[str, Any]) -> Any:
         conn = self._sock
         try:
-            send_message(conn, request, timeout=self.timeout)
-            reply = receive_message(conn, self.max_reply, timeout=self.timeout)
+            try:
+                send_message(conn, request, timeout=self.timeout)
+            except (BrokenPipeError, ConnectionResetError) as unsent:
+                # A writer that refuses this connection (an account it does not serve, too
+                # many at once) says why and closes at once: read why, if it did.
+                reply = receive_message(conn, self.max_reply, timeout=self.timeout)
+                if reply is None:
+                    raise unsent
+            else:
+                reply = receive_message(conn, self.max_reply, timeout=self.timeout)
         except RecorderProtocolError:
             self._drop()
             raise
