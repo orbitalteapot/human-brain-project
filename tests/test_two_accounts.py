@@ -400,3 +400,178 @@ def test_the_research_page_bounds_reports_and_exports(tmp_path, monkeypatch):
     assert TestClient(app, client=("192.168.1.31", 1)).get("/api/export.zip", headers=good).status_code == 200
     # The defaults: two at once, thirty a minute per address.
     assert (page.HEAVY_AT_ONCE, page.HEAVY_PER_CLIENT, page.HEAVY_WINDOW) == (2, 30, 60.0)
+
+
+# ------------------------------------------------------------------ forks: their records and their copies
+def _writer_at(tmp_path: Path, root: Path):
+    from brain.research.recorder import Recorder
+
+    sock = tmp_path / "w.sock"
+    if len(os.fsencode(str(sock))) > 100:
+        pytest.skip("the temporary folder's path is too long for a Unix socket")
+    return Recorder(root, sock, [os.getuid()], [], log=lambda text: None).start(), sock
+
+
+def _small_source(home: Path):
+    """The files a fork copies, without a brain: enough for the copy and its cleanup."""
+    from brain.research.fork import Source
+
+    (home / "checkpoints" / "memory" / "people").mkdir(parents=True)
+    (home / "checkpoints" / "life.pt").write_bytes(b"weights" * 1000)
+    (home / "checkpoints" / "life.pt.config.json").write_text("{}")
+    (home / "checkpoints" / "world.state").write_text("state")
+    (home / "checkpoints" / "memory" / "people" / "p1.json").write_text('{"name": "Anna"}')
+    (home / "journal").mkdir()
+    (home / "journal" / "journal.txt").write_text("told\n")
+    (home / "workspace" / "tools").mkdir(parents=True)
+    return Source.of(home / "checkpoints" / "life.pt", journal=home / "journal" / "journal.txt",
+                     workspace=home / "workspace")
+
+
+def _lived(experiment, notes: int = 3) -> None:
+    from brain.research.record import ResearchRecord
+
+    with ResearchRecord(experiment.research, provenance_of={"fork": True}) as record:
+        sid = record.begin("on a fork", participants=[{"name": "Anna", "role": "researcher"}])
+        for i in range(notes):
+            record.event("heard", {"text": f"line {i}", "speaker": "Anna"}, who="Anna")
+        record.end(sid)
+
+
+def test_a_forks_record_is_deposited_through_the_writer_and_its_copy_freed(tmp_path):
+    from types import SimpleNamespace
+
+    from brain.research import fork as F
+    from brain.research import _rigour as rg
+    from brain.research.analysis import read_registry
+    from brain.research.participants import Registry
+    from brain.research.record import rows, verify
+    from brain.research.recorder import RemoteRecord
+    from brain.research.targets import ForkTarget
+
+    source = _small_source(tmp_path / "life")
+    record = _shared(tmp_path / "research")
+    registry = Registry.at(record)
+    registry.add("Anna", "researcher", text_version="1")
+    registry.save()
+    experiments = tmp_path / "life" / "experiments"                       # the life's account's
+    writer, sock = _writer_at(tmp_path, record)
+    try:
+        first = F.Experiment.create(source, experiments, label="mirror", log=lambda *_: None)
+        target = ForkTarget(first, log=lambda *_: None, deposit_to=str(sock), keep_forks=1)
+        target.run = first.new_run()
+        assert (target.run.root / ".running").exists() and first.running() == [1]
+        _lived(first)
+        target.protocol = SimpleNamespace(ident="mirror-mark@1", seed=7)
+        target._verdict = verify(first.research)
+        target.verified = target._verdict.describe()
+        target._finish()
+        # The run's working copy is gone; the fork stays (the newest); the summary says what ran.
+        assert not (first.root / "runs" / "1").exists() and first.kept
+        summary = json.loads(first.summary_path.read_text())
+        assert summary["runs"][0]["run"] == 1 and summary["runs"][0]["protocol"] == "mirror-mark@1"
+        assert summary["deposited"]["rows"] == target._verdict.rows
+        # The research side: the record only, readable by the group, vouched for in the life's record.
+        kept = record / "experiments" / first.id
+        assert verify(kept / "research").ok and verify(kept / "research").head == target._verdict.head
+        assert sorted(p.name for p in kept.iterdir()) == ["experiment.json", "research", "summary.json"]
+        assert "files" not in json.loads((kept / "experiment.json").read_text())   # never the list of copies
+        assert not (kept / "fork").exists() and not list(kept.rglob("*.pt"))
+        for path in kept.rglob("*"):
+            assert _mode(path) == (0o2750 if path.is_dir() else 0o640), path
+        (deposited,) = [r for r in rows(record) if r["kind"] == "experiment.deposit"]
+        assert deposited["data"]["id"] == first.id and deposited["data"]["head"] == target._verdict.head
+        assert not (record / "experiments" / ".incoming").exists() or \
+            not list((record / "experiments" / ".incoming").iterdir())
+
+        # Readers find it beside nothing else: prereg, study, coding and the page look there.
+        found = rg.Records.find(record, experiments=True)
+        assert found.extra == [kept / "research"]
+        assert found.label(kept / "research") == f"research/experiments/{first.id}/research"
+        assert "Anna" in read_registry(kept / "research")
+
+        # A second run on the same fork continues its record: deposited again, longer.
+        again = ForkTarget(F.Experiment.open(first.id, experiments), log=lambda *_: None,
+                           deposit_to=str(sock), keep_forks=1)
+        again.run = again.experiment.new_run()
+        assert again.run.number == 2                                     # numbers go on
+        _lived(again.experiment, notes=2)
+        again.protocol, again._verdict = SimpleNamespace(ident="mirror-mark@1", seed=7), verify(first.research)
+        again._finish()
+        assert verify(kept / "research").rows == again._verdict.rows > target._verdict.rows
+        assert [r["data"]["previous_rows"] for r in rows(record) if r["kind"] == "experiment.deposit"] == \
+            [0, target._verdict.rows]
+
+        # A newer experiment: the older one's copy of the life is freed (keep 1), its record stays.
+        second = F.Experiment.create(source, experiments, label="false-belief", log=lambda *_: None)
+        newest = ForkTarget(second, log=lambda *_: None, deposit_to="", keep_forks=1)
+        newest.run = second.new_run()
+        _lived(second)
+        newest.protocol, newest._verdict = SimpleNamespace(ident="false-belief@1", seed=0), verify(second.research)
+        newest._finish()
+        assert second.kept and not first.kept and (first.research / "days").is_dir()
+        assert json.loads(first.summary_path.read_text())["freed"]
+        assert not (record / "experiments" / second.id).exists()         # deposit_to="": never
+        with pytest.raises(FileNotFoundError, match="no longer has its copy"):
+            F.Experiment.open(first.id, experiments).new_run()
+        # Sent later, by hand (as the life's account), for one that was not.
+        assert F.main(["--experiments", str(experiments), "deposit", "--record-socket", str(sock)]) == 0
+        assert verify(record / "experiments" / second.id / "research").ok
+        # Never freed while a run is still going.
+        third = F.Experiment.create(source, experiments, label="third", log=lambda *_: None)
+        busy = third.new_run()
+        assert F.prune(experiments, keep=0, log=lambda *_: None) == [second.id]
+        assert third.kept and busy.root.exists()
+
+        # The writer keeps only a whole record that continues the one it kept.
+        with RemoteRecord(sock, provenance_of={}) as life:
+            life.call("deposit", step="begin", experiment=first.id, info={}, summary={})
+            with pytest.raises(ValueError, match="not a file of a record"):
+                life.call("deposit", step="file", path="research/../../participants.json", offset=0, data="")
+            with pytest.raises(ValueError, match="offset"):
+                life.call("deposit", step="file", path="research/head.json", offset=5, data="")
+            day = sorted((first.research / "days").glob("*.jsonl"))[0]
+            shortened = "".join(day.read_text().splitlines(keepends=True)[:4]).encode()
+            import base64
+
+            life.call("deposit", step="file", path=f"research/days/{day.name}", offset=0,
+                      data=base64.b64encode(shortened).decode())
+            with pytest.raises(ValueError, match="does not continue the record kept before"):
+                life.call("deposit", step="end")
+            with pytest.raises(ValueError, match="no deposit begun"):
+                life.call("deposit", step="end")
+            with pytest.raises(Exception, match="writer's own"):
+                life.event("experiment.deposit", {"id": "forged"})
+        assert verify(kept / "research").rows == again._verdict.rows          # untouched
+    finally:
+        writer.stop()
+
+
+def test_a_protocol_run_on_a_fork_reaches_the_research_side_and_leaves_no_copy_behind(tmp_path, monkeypatch, capsys):
+    """End to end, as the life's account runs it on the Spark: HBP_RECORD_SOCKET set (the
+    units set it; operations.md says to for a fork run by hand), HBP_EXPERIMENTS naming
+    where forks are made."""
+    from brain.research import protocol as P
+    from brain.research.record import rows, verify
+    from test_research_protocols import _make_life
+
+    life = _make_life(tmp_path / "life")
+    record = _shared(tmp_path / "research")
+    writer, sock = _writer_at(tmp_path, record)
+    experiments = tmp_path / "life" / "experiments"
+    monkeypatch.setenv("HBP_RECORD_SOCKET", str(sock))
+    monkeypatch.setenv("HBP_EXPERIMENTS", str(experiments))
+    try:
+        assert P.main(["run", str(REPO / "protocols" / "owner-returns.toml"), "--fork", "--smoke", "--yes",
+                       "--checkpoint", str(life.checkpoint), "--journal", str(life.journal),
+                       "--workspace", str(life.workspace)]) == 0
+    finally:
+        writer.stop()
+    out = capsys.readouterr().out
+    (made,) = [p for p in experiments.iterdir()]
+    assert "on the research side" in out
+    assert not list((made / "runs").iterdir()) and (made / "fork").is_dir()
+    kept = record / "experiments" / made.name / "research"
+    assert verify(kept).ok and verify(kept).rows == verify(made / "research").rows
+    assert any(r["kind"] == "session.begin" for r in rows(kept))
+    assert [r["data"]["id"] for r in rows(record) if r["kind"] == "experiment.deposit"] == [made.name]

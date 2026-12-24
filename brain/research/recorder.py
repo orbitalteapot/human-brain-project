@@ -64,6 +64,17 @@ writer's clock gives ``t``); ``begin {"title", "protocol", "participants", "lear
 write of each connection is preceded by a ``record.open`` row naming the peer (its pid and
 uid from the socket, the provenance it reported, ``"via": "recorder"``).
 
+**A fork's finished record** (``brain/research/fork.py``, ``deposit``): a fork runs as the
+life's account, so its record is the life's to write and nobody else's to read. When a run
+ends, the fork's process sends it here: ``{"op": "deposit", "step": "begin", "experiment":
+id, "info", "summary"}``, then each file of the record (``"step": "file", "path":
+"research/days/<day>.jsonl" | "research/sessions/<id>.json" | "research/head.json" |
+"research/alerts.jsonl", "offset", "data"`` (base64)), then ``"step": "end"``. The writer
+keeps it in ``<root>/experiments/<id>/`` (shared with the readers' group as the record is)
+only if its chain is whole and continues what it kept there before, and writes an
+``experiment.deposit`` row naming its head; ``"step": "abort"`` drops what was sent. The
+life's account and the owner's may deposit; nothing else of the record is reachable so.
+
 ``RemoteRecord`` is the life's side: the same interface as ``ResearchRecord`` for what
 capture, the research API and protocols use. ``open_writer`` gives a process the writer
 it should use: the socket's when one is given (``--research-socket``, or
@@ -76,8 +87,13 @@ No external services: the standard library and files.
 from __future__ import annotations
 
 import argparse
+import base64
+import binascii
 import json
 import os
+import re
+import secrets
+import shutil
 import signal
 import socket
 import stat
@@ -90,7 +106,8 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple, Union
 
 from .record import (DEFAULT_ROOT, GENESIS, RESUME, ParticipantRefused, ResearchPaused,
-                     ResearchRecord, _clean, list_sessions, provenance, shared_with_group)
+                     ResearchRecord, _clean, file_mode, list_sessions, private_folder, provenance,
+                     shared_with_group, verify)
 
 PathLike = Union[str, Path]
 
@@ -134,6 +151,17 @@ class RecorderProtocolError(RuntimeError):
 
 
 RECORDER_ERRORS = (RecorderUnavailable, RecorderRefused, RecorderProtocolError)
+
+#: A fork's finished record, deposited (``deposit``): its row is the writer's own.
+DEPOSIT_KIND = "experiment.deposit"
+RESERVED = RESERVED | {DEPOSIT_KIND}
+#: The most a deposit may bring, and how long an unfinished one is kept (seconds).
+DEPOSIT_MAX_BYTES = 8 << 30
+DEPOSIT_IDLE = 3600.0
+#: What a deposit may hold, and an experiment's id (``fork.Experiment.create``).
+_DEPOSIT_PATH = re.compile(r"^research/(days/\d{4}-\d{2}-\d{2}\.jsonl|sessions/[A-Za-z0-9][A-Za-z0-9._-]{0,119}\.json"
+                           r"|head\.json|alerts\.jsonl)$")
+_EXPERIMENT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$")
 
 
 class _Refused(Exception):
@@ -307,6 +335,10 @@ class Recorder:
         self._stopped = False
         self._thread: Optional[threading.Thread] = None
         self.refused = 0
+        #: Deposits being sent (``deposit``), by connection; one swap at a time.
+        self._deposits: Dict[int, Dict[str, Any]] = {}
+        self._deposit_lock = threading.Lock()
+        shutil.rmtree(self.root / "experiments" / ".incoming", ignore_errors=True)   # left by a stop
 
     # -------------------------------------------------------------- serving
     def bind(self) -> "Recorder":
@@ -481,6 +513,8 @@ class Recorder:
             return {"ok": False, "error": {"type": "Protocol", "message": f"no operation {op!r}"}}
         if not peer.hello and op != "hello":
             return {"ok": False, "error": {"type": "Protocol", "message": "say hello first"}}
+        if op == "deposit":                      # its files and checks never hold the record's lock
+            return self._deposit(peer, request)
         record = self.record
         with record._lock:
             self._op_rows = []
@@ -592,6 +626,172 @@ class Recorder:
 
     def _op_view(self, peer: Peer, request: Dict[str, Any]) -> None:
         return None
+
+    # -------------------------------------------------------------- a fork's record, deposited
+    def _deposit(self, peer: Peer, request: Dict[str, Any]) -> Dict[str, Any]:
+        """``deposit``, answered as ``handle`` answers, without the record's lock but to
+        write its row: the files of a fork's record are written and its chain is walked
+        while the life goes on writing."""
+        rows: List[Dict[str, Any]] = []
+        try:
+            if self.record.closed:
+                raise _Refused("the record's writer is stopping")
+            reply: Dict[str, Any] = {"ok": True, "result": self._op_deposit(peer, request, rows)}
+        except _Refused as error:
+            reply = {"ok": False, "error": {"type": "Refused", "message": str(error)}}
+        except (ValueError, TypeError) as error:
+            reply = {"ok": False, "error": {"type": "ValueError", "message": str(error)}}
+        except Exception as error:  # noqa: BLE001 — answered, logged; the writer goes on
+            self.log(f"[recorder] deposit failed: {type(error).__name__}: {error}")
+            reply = {"ok": False, "error": {"type": "Error", "message": f"{type(error).__name__}: {error}"}}
+        reply["rows"] = [public(row) for row in sorted(rows, key=lambda r: r["seq"])]
+        reply["view"] = self.view()
+        return reply
+
+    def _deposit_row(self, peer: Peer, data: Dict[str, Any], rows: List[Dict[str, Any]]) -> None:
+        """The ``experiment.deposit`` row (after ``record.open`` for this connection's first
+        write), under the record's lock; it and what it brought with it into ``rows``."""
+        record = self.record
+        with record._lock:
+            self._op_rows = []
+            try:
+                if record.closed:
+                    raise _Refused("the record's writer is stopping")
+                if not peer.opened:
+                    record.event("record.open", {"pid": peer.pid, "uid": peer.uid, "host": socket.gethostname(),
+                                                 "via": "recorder", "role": peer.role,
+                                                 "provenance": peer.provenance})
+                    peer.opened = True
+                record.event(DEPOSIT_KIND, data)
+                record._sync(force=True)              # on disk at once: readers look for it
+            finally:
+                rows.extend(self._op_rows or [])
+                self._op_rows = None
+
+    def _op_deposit(self, peer: Peer, request: Dict[str, Any], rows: List[Dict[str, Any]]) -> Any:
+        step = _text(request, "step", limit=16, required=True)
+        if step == "begin":
+            return self._deposit_begin(peer, request)
+        if step == "file":
+            return self._deposit_file(peer, request)
+        if step == "end":
+            return self._deposit_end(peer, rows)
+        if step == "abort":
+            self._deposit_drop(peer)
+            return None
+        raise ValueError('"step" is begin, file, end or abort')
+
+    def _deposit_drop(self, peer: Optional[Peer] = None, key: Optional[int] = None) -> None:
+        entry = self._deposits.pop(id(peer) if key is None else key, None)
+        if entry is not None:
+            shutil.rmtree(entry["staging"], ignore_errors=True)
+
+    def _deposit_of(self, peer: Peer) -> Dict[str, Any]:
+        entry = self._deposits.get(id(peer))
+        if entry is None or entry["peer"] is not peer:
+            raise ValueError('no deposit begun on this connection ({"op": "deposit", "step": "begin"} first)')
+        entry["t"] = time.monotonic()
+        return entry
+
+    def _deposit_begin(self, peer: Peer, request: Dict[str, Any]) -> Dict[str, Any]:
+        ident = _text(request, "experiment", limit=120, required=True)
+        if not _EXPERIMENT_ID.match(ident):
+            raise ValueError(f"{ident!r} is not an experiment's id")
+        parts = {}
+        for name in ("info", "summary"):
+            value = _object(request, name) or {}
+            if len(json.dumps(value, default=str)) > 256 * 1024:
+                raise ValueError(f'"{name}" is larger than 256 KB')
+            parts[name] = _clean(value)
+        self._deposit_drop(peer)
+        now = time.monotonic()
+        for key, entry in list(self._deposits.items()):       # a client that never came back
+            if now - entry["t"] > DEPOSIT_IDLE:
+                self._deposit_drop(key=key)
+        incoming = private_folder(private_folder(self.root / "experiments") / ".incoming")
+        staging = private_folder(incoming / f"{ident}.{secrets.token_hex(6)}")
+        _write_file(staging / "experiment.json", json.dumps({**parts["info"], "id": ident}, indent=1))
+        _write_file(staging / "summary.json", json.dumps({**parts["summary"], "id": ident}, indent=1))
+        self._deposits[id(peer)] = {"peer": peer, "id": ident, "staging": staging, "bytes": 0, "files": {},
+                                    "t": now}
+        return {"experiment": ident}
+
+    def _deposit_file(self, peer: Peer, request: Dict[str, Any]) -> Dict[str, Any]:
+        entry = self._deposit_of(peer)
+        name = _text(request, "path", limit=200, required=True)
+        if not _DEPOSIT_PATH.match(name):
+            raise ValueError(f"{name!r} is not a file of a record (days/, sessions/, head.json, alerts.jsonl)")
+        offset = request.get("offset")
+        if isinstance(offset, bool) or not isinstance(offset, int) or offset != entry["files"].get(name, 0):
+            raise ValueError(f'"offset" for {name} must be {entry["files"].get(name, 0)}, the bytes sent so far')
+        try:
+            data = base64.b64decode(_text(request, "data", limit=self.max_request), validate=True)
+        except (binascii.Error, ValueError) as error:
+            raise ValueError(f'"data" is not base64: {error}') from None
+        entry["bytes"] += len(data)
+        if entry["bytes"] > DEPOSIT_MAX_BYTES:
+            self._deposit_drop(peer)
+            raise ValueError(f"a deposit brings at most {DEPOSIT_MAX_BYTES >> 30} GiB: dropped")
+        target = entry["staging"] / name
+        private_folder(target.parent)
+        fd = os.open(target, os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0),
+                     file_mode(target.parent))
+        try:
+            os.write(fd, data)
+        finally:
+            os.close(fd)
+        entry["files"][name] = offset + len(data)
+        return {"offset": entry["files"][name]}
+
+    def _deposit_end(self, peer: Peer, rows: List[Dict[str, Any]]) -> Dict[str, Any]:
+        entry = self._deposit_of(peer)
+        research = entry["staging"] / "research"
+        if not (research / "days").is_dir():
+            self._deposit_drop(peer)
+            raise ValueError("the deposit holds no record (no research/days/): dropped")
+        verdict = verify(research)
+        if not verdict.ok:
+            self._deposit_drop(peer)
+            raise ValueError(f"the fork's record is broken ({verdict.problem}): not kept")
+        home = self.root / "experiments" / entry["id"]
+        before_rows = 0
+        with self._deposit_lock:
+            kept = home / "research"
+            if (kept / "days").is_dir():
+                before = verify(kept)
+                if not before.ok:
+                    self._deposit_drop(peer)
+                    raise ValueError(f"the copy kept before in {home} is broken ({before.problem}): the "
+                                     f"owner looks at it first; nothing was replaced")
+                if before.rows and not verify(research, anchor=before.head).ok:
+                    self._deposit_drop(peer)
+                    raise ValueError(f"it does not continue the record kept before in {home} (rows were "
+                                     f"changed or removed): not kept")
+                before_rows = before.rows
+            aside = None
+            if home.exists() or home.is_symlink():
+                aside = entry["staging"].parent / f"{entry['id']}.old.{secrets.token_hex(6)}"
+                os.replace(home, aside)
+            os.replace(entry["staging"], home)
+            self._deposits.pop(id(peer), None)
+            if aside is not None:
+                shutil.rmtree(aside, ignore_errors=True)
+        self._deposit_row(peer, {"id": entry["id"], "rows": verdict.rows, "head": verdict.head,
+                                 "previous_rows": before_rows, "files": len(entry["files"]),
+                                 "bytes": entry["bytes"], "path": f"experiments/{entry['id']}/research"},
+                          rows)
+        self.log(f"[recorder] experiment {entry['id']}'s record kept in {home} ({verdict.rows} rows)")
+        return {"rows": verdict.rows, "head": verdict.head, "path": str(home)}
+
+
+def _write_file(path: Path, text: str) -> None:
+    """A file of the record's folder: never through a link, its mode the folder's."""
+    if path.is_symlink():
+        path.unlink()
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0),
+                 file_mode(path.parent))
+    with os.fdopen(fd, "w", encoding="utf-8") as out:
+        out.write(text + "\n")
 
 
 # ------------------------------------------------------------------ the life's side

@@ -25,7 +25,8 @@ python scripts/research_example.py            # writes outputs/research-example/
 The script writes a synthetic record: three days, three visits, one visitor forgotten on
 request. It then does each step below and leaves an export and two reports beside the
 record. On the Spark, point the same calls at `research/`. For a fork, point them at
-`experiments/<id>/research/`.
+`experiments/<id>/research/` (on the Spark with its own accounts, the copy the record's
+writer keeps: `/srv/hbp/research/experiments/<id>/research/`).
 
 ## Loading
 

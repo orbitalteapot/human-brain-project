@@ -760,9 +760,19 @@ def _common(parser: argparse.ArgumentParser) -> None:
     group.add_argument("--corpora", type=Path, default=None,
                        help="text measures may read passages from (read-only; default none: only "
                             "what the Mind has)")
+    from .fork import EXPERIMENTS_ENV, KEEP_FORKS, default_experiments
+
     fork = parser.add_argument_group("forks")
-    fork.add_argument("--experiments", type=Path, default=Path("experiments"))
+    fork.add_argument("--experiments", type=Path, default=default_experiments(),
+                      help=f"where forks are made (default ${EXPERIMENTS_ENV}, else experiments/ here)")
     fork.add_argument("--experiment", default=None, help="run on this experiment's fork again")
+    fork.add_argument("--keep-forks", type=int, default=KEEP_FORKS,
+                      help="the experiments that keep their copy of the life (~40 GB each), the newest; "
+                           "older ones are freed when a run ends, their records kept (default %(default)s)")
+    fork.add_argument("--record-socket", default=None,
+                      help="the record's writer a fork's finished record is sent to, so it reaches the "
+                           "research side (<record>/experiments/<id>/; default $HBP_RECORD_SOCKET; '' for "
+                           "never)")
     fork.add_argument("--device", default="cpu", help="where a fork's brain runs (default cpu)")
     fork.add_argument("--world", dest="fork_world", default="reference",
                       help="a fork's world: reference (in this process; default), godot (a Godot "

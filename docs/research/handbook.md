@@ -262,7 +262,8 @@ python -m brain.research.protocol run protocols/false-belief.toml --experiment <
 
 `--smoke` runs at a twentieth of its length. Its rows say `+smoke`; it is never a result.
 Each fork keeps its own record in `experiments/<id>/research/`, which you analyse like the
-life's record (section 9).
+life's record (section 9). On the two-account Spark the record's writer keeps a copy of
+it in `/srv/hbp/research/experiments/<id>/research/` as soon as the run ends.
 
 ### When it stops early
 
@@ -407,9 +408,10 @@ python -m brain.research.export ~/exports/visit-1 --root /srv/hbp/research --ses
 ```
 
 Add `--identified` to keep names (keep those files on the Spark). For a fork, point
-`--root` at its record: on the two-account Spark the owner copies it to
-`/srv/hbp/experiments/<id>/research`. On a single-user Spark the record is `research/`
-and a fork's is `experiments/<id>/research`.
+`--root` at its record: on the two-account Spark it is
+`/srv/hbp/research/experiments/<id>/research` (the record's writer keeps it there when the
+run ends). On a single-user Spark the record is `research/` and a fork's is
+`experiments/<id>/research`.
 
 In Python ([analysis.md](analysis.md)):
 
@@ -448,9 +450,10 @@ python -m brain.research.study studies/my-study/plan.toml --root /srv/hbp/resear
 
 `check` runs the registered analysis exactly as written, labels its results
 confirmatory and everything else exploratory, lists every deviation, and exits 0 only
-when there are none. Forks' records are read from `experiments/` beside the record (on the
-two-account Spark, `/srv/hbp/experiments`, where the owner copies them; see
-[../operations.md](../operations.md), section 7), or `--experiments DIR`. Further
+when there are none. Forks' records are read from `experiments/` in the record's folder (on
+the two-account Spark, `/srv/hbp/research/experiments`, where the record's writer keeps
+them; see [../operations.md](../operations.md), section 7) and beside it, or
+`--experiments DIR`. Further
 questions go in `--explore more.toml` and are reported as "Not preregistered". To try
 the whole sequence without a living entity:
 

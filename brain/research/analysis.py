@@ -102,6 +102,7 @@ def read_registry(root: PathLike = DEFAULT_ROOT, path: Optional[PathLike] = None
     candidates = [Path(path)] if path is not None else [Path(root) / "participants.json"]
     root = Path(root)
     if path is None and len(root.parts) >= 3 and root.parts[-3] == "experiments":
+        candidates.append(root.parents[2] / "participants.json")      # kept in the record's experiments/
         candidates.append(root.parents[2] / DEFAULT_ROOT / "participants.json")
     for candidate in candidates:
         try:

@@ -49,7 +49,7 @@ from collections import deque
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
-from .fork import Experiment, Run, Source
+from .fork import KEEP_FORKS, Experiment, Run, Source
 from .record import RecordLocked, ResearchPaused, ResearchRecord, session_info, verify
 
 TICK_SECONDS = 0.2
@@ -477,7 +477,13 @@ class GodotFork:
 # ------------------------------------------------------------------ on a fork
 class ForkTarget:
     """A protocol on a fork: each run on a fresh working copy, its rows in the experiment's
-    record, its world its own."""
+    record, its world its own.
+
+    When the run ends (``close``): its working copy goes and ``summary.json`` says what it
+    was (``Experiment.finish_run``); its finished record is deposited through the record's
+    writer (``deposit_to``: a socket; None: ``$HBP_RECORD_SOCKET`` if set; "": never), so it
+    reaches the research side; and only the newest ``keep_forks`` experiments keep their
+    copy of the life (``fork.prune``; None: none freed here)."""
 
     mode = "fork"
 
@@ -485,8 +491,13 @@ class ForkTarget:
                  library: Optional[Path] = None, corpora: Optional[Path] = None,
                  admin_token: str = "", deliver: Optional[Callable[[str, Dict[str, Any]], None]] = None,
                  until: Optional[dt.datetime] = None, owner: str = "Owner",
-                 log: Callable[[str], None] = print):
+                 log: Callable[[str], None] = print, keep_forks: Optional[int] = KEEP_FORKS,
+                 deposit_to: Optional[str] = None):
         self.experiment = experiment
+        self.keep_forks, self.deposit_to = keep_forks, deposit_to
+        self.deposited: Dict[str, Any] = {}
+        self._verdict = None
+        self._finished = False
         self.owner = owner
         self.until = until                    # no measure begins after this (local time)
         self.world_kind, self.device, self.library = world, device, library
@@ -725,7 +736,45 @@ class ForkTarget:
         if self.record is not None and not self.record.closed:
             self.record.close()
         if self.record is not None:
-            self.verified = verify(self.experiment.research).describe()
+            self._verdict = verify(self.experiment.research)
+            self.verified = self._verdict.describe()
+        self._finish()
+
+    def _finish(self) -> None:
+        """The run is over: its working copy goes, its record goes to the research side,
+        old copies of the life are freed. Never raises: the run's outcome stands."""
+        if self._finished or self.run is None:
+            return
+        self._finished = True
+        protocol = self.protocol
+        entry = {"protocol": getattr(protocol, "ident", ""), "world": self.world_kind,
+                 "seed": getattr(protocol, "seed", None), "verified": self.verified}
+        if self._verdict is not None:
+            entry.update(rows=self._verdict.rows, head=self._verdict.head)
+        try:
+            self.experiment.finish_run(self.run, entry)
+        except OSError as error:
+            self.log(f"[fork] the run's working copy {self.run.root} was not removed: {error}")
+        from .recorder import RECORDER_ERRORS, writer_socket
+
+        where = writer_socket(self.deposit_to) if self.deposit_to != "" else None
+        if where and self._verdict is not None:
+            from .fork import deposit
+
+            try:
+                self.deposited = deposit(self.experiment, where, log=self.log)
+            except (ValueError, OSError, *RECORDER_ERRORS) as error:
+                self.deposited = {"error": str(error)}
+                self.log(f"[fork] its record did not reach the research side ({error}); send it again as "
+                         f"the life's account: python -m brain.research.fork --experiments "
+                         f"{self.experiment.root.parent} deposit {self.experiment.id}")
+        if self.keep_forks is not None:
+            from .fork import prune
+
+            try:
+                prune(self.experiment.root.parent, self.keep_forks, log=self.log)
+            except OSError as error:
+                self.log(f"[fork] old copies of the life were not freed: {error}")
 
 
 # ------------------------------------------------------------------ on the live life
@@ -736,7 +785,7 @@ class LiveTarget:
     mode = "live"
 
     def __init__(self, client, world=None, source: Optional[Source] = None,
-                 experiments: Path = Path("experiments"), device: str = "cpu",
+                 experiments: Optional[Path] = None, device: str = "cpu",
                  corpora: Optional[Path] = None, log: Callable[[str], None] = print,
                  poll: float = POLL_SECONDS):
         self.client, self.world, self.source = client, world, source
@@ -916,7 +965,9 @@ def fork_target(args, protocol) -> ForkTarget:
         check_url(args.fork_world, "fork's world")
         token = admin_token_from(args.fork_admin_token_file)
     return ForkTarget(experiment, world=args.fork_world, device=args.device, library=args.library,
-                      corpora=args.corpora, admin_token=token, owner=args.owner)
+                      corpora=args.corpora, admin_token=token, owner=args.owner,
+                      keep_forks=getattr(args, "keep_forks", KEEP_FORKS),
+                      deposit_to=getattr(args, "record_socket", None))
 
 
 def live_target(args) -> LiveTarget:
@@ -1027,7 +1078,7 @@ def battery_command(args) -> int:
         torch.set_num_threads(int(args.threads))
     experiment = Experiment.create(_source(args), args.experiments, label="battery")
     target = ForkTarget(experiment, device=args.device, corpora=args.corpora, deliver=deliver, until=until,
-                        owner=args.owner)
+                        owner=args.owner, keep_forks=None, deposit_to="")   # its measures are in the life's record
     from .client import ResearchAPIError
 
     try:

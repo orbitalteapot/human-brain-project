@@ -179,7 +179,8 @@ as exploratory.
 `check_study(plan_or_id, records)` (and `prereg check`) does the following:
 
 1. Walks the chain of the life's record and of every fork's record
-   (`experiments/*/research`).
+   (`experiments/*/research`, in the record's folder, where the record's writer keeps the
+   forks' records, and beside it).
 2. Finds the registration in effect when the study's first session began. For the
    life's own sessions this is decided by the record's own order (seq); for a fork's
    sessions, by the clock.

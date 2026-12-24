@@ -179,12 +179,20 @@ class Records:
     def find(cls, main: PathLike = DEFAULT_ROOT, experiments: Union[None, bool, PathLike] = None,
              extra: Sequence[PathLike] = ()) -> "Records":
         """The life's record, any ``extra`` ones, and (``experiments``: a folder, or True
-        for ``experiments/`` beside the record) every fork's record under it."""
+        for the forks' records the record's writer keeps in ``<record>/experiments/`` and
+        those in ``experiments/`` beside the record, a single-user setup's) every fork's
+        record under it. An experiment found in both is read once, from the record's."""
         main = Path(main)
         roots = [Path(p) for p in extra]
         if experiments:
-            folder = main.parent / "experiments" if experiments is True else Path(experiments)
-            roots += sorted(p for p in folder.glob("*/research") if (p / "days").is_dir())
+            folders = [main / "experiments", main.parent / "experiments"] if experiments is True \
+                else [Path(experiments)]
+            seen: set = set()
+            for folder in folders:
+                for found in sorted(p for p in folder.glob("*/research") if (p / "days").is_dir()):
+                    if found.parent.name not in seen:
+                        seen.add(found.parent.name)
+                        roots.append(found)
         unique: List[Path] = []
         for root in roots:
             if root.resolve() != main.resolve() and all(root.resolve() != r.resolve() for r in unique):

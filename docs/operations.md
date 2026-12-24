@@ -473,11 +473,14 @@ What forgetting removes and what it cannot reach is in
    - **Researchers** delete raw exports and notes that carry the person's name or
      pseudonym. Finished pseudonymised analyses may stay (your decision).
    - **Research forks are not reached by the forgetting.** Each experiment under
-     `$L/experiments/` holds a full copy of the life's memory (its people memory, the
-     person's voice prints among them) and a record of its own. For every experiment
-     made after the person's first visit: delete its `fork/` and `runs/` folders, and
-     decide whether to delete its record too (it holds their words) or keep it out of use
-     until a tool can forget in it. Note what you did in the main record.
+     `$L/experiments/` that still has its `fork/` (the two newest) holds a full copy of
+     the life's memory (its people memory, the person's voice prints among them), and
+     every experiment a record of its own, also kept on the research side in
+     `/srv/hbp/research/experiments/<id>/`. For every experiment made after the person's
+     first visit: free its copy (`$AS_LIFE -m brain.research.fork --experiments
+     $L/experiments prune --keep 0`), and decide whether to delete its record in both
+     places (it holds their words) or keep it out of use until a tool can forget in it.
+     Note what you did in the main record.
    - **Backups** made before the withdrawal still hold them (section 9).
    - **Never** go back to a checkpoint from before they came: your decision is that its
      life only moves forward. What its weights learned from them stays.
@@ -501,35 +504,41 @@ clone (`protocols/` there): bring a researcher's new protocol in as any code cha
 
 ```bash
 sudo -u hbp-life sh -c 'cd /srv/hbp/life/human-brain-project && exec env HOME=/srv/hbp/life \
+    HBP_RECORD_SOCKET=/run/hbp-record/record.sock \
     /srv/hbp/code/.venv/bin/python -m brain.research.protocol run protocols/mirror-mark.toml \
     --checkpoint checkpoints/life.pt'
 ```
 
-It prints the experiment's id; its files are under `$L/experiments/<id>/`. Its record is
-in the life's folder, where researchers, the research page and `prereg check` cannot read
-it. Copy the record out after each run, to `experiments/` beside the record, where `prereg
-check` and `study` look for it:
+It prints the experiment's id; the fork is made under `$L/experiments/<id>/`
+(`--experiments DIR`, or `HBP_EXPERIMENTS`, elsewhere). When the run ends, by itself:
+
+- **Its working copy goes.** `runs/<n>/`, the copy the run lived in, is deleted;
+  `summary.json` in the experiment says what ran (protocol, seed, rows, head hash).
+- **Its record reaches the research side.** The record alone (never the copy of its
+  memory) is sent through the record's writer (`HBP_RECORD_SOCKET`), which checks its
+  chain and keeps it in `/srv/hbp/research/experiments/<id>/`, readable by your group:
+  `prereg check`, `study`, blind coding and the research page find it there. The life's
+  record gets an `experiment.deposit` row with its head hash, so the daily anchors vouch
+  for it too. A second run on the same fork (`--experiment <id>`) is deposited again; the
+  writer keeps it only if it continues what it kept.
+- **Old copies of the life are freed.** Only the two newest experiments keep `fork/`
+  (about 40 GB each), to run on again; older ones lose `fork/` and keep their record and
+  summary (`--keep-forks N` to keep more or fewer). An experiment with a run still going
+  is never freed.
+
+If the writer was down when a run ended (the run says `did not reach the research side`),
+send what is missing later, as the life's account:
 
 ```bash
-E=<experiment id>
-sudo install -d -o $USER -g hbp-research -m 2750 /srv/hbp/experiments /srv/hbp/experiments/$E
-sudo rsync -a --delete $L/experiments/$E/research/ /srv/hbp/experiments/$E/research/
-sudo cp $L/experiments/$E/experiment.json /srv/hbp/experiments/$E/
-sudo chown -R $USER:hbp-research /srv/hbp/experiments/$E
-sudo find /srv/hbp/experiments/$E -type d -exec chmod 2750 {} +
-sudo find /srv/hbp/experiments/$E -type f -exec chmod 0640 {} +
+sudo -u hbp-life sh -c 'cd /srv/hbp/life/human-brain-project && exec env HOME=/srv/hbp/life \
+    HBP_RECORD_SOCKET=/run/hbp-record/record.sock /srv/hbp/code/.venv/bin/python -m brain.research.fork deposit'
+$AS_LIFE -m brain.research.fork --experiments $L/experiments list         # what is kept, what went where
+$AS_LIFE -m brain.research.fork --experiments $L/experiments prune --keep 0   # free every copy now
 ```
 
-Copy only `research/` and `experiment.json`, never `fork/` or `runs/`: those are copies of
-its memory and must stay the life's. When a study no longer needs to run on a fork again,
-free the copy (about 40 GB) and keep the record, as the battery does:
-
-```bash
-sudo -u hbp-life rm -rf $L/experiments/$E/fork $L/experiments/$E/runs
-```
-
-This is a gap of the two-account setup, not a designed procedure: no tool yet moves a
-fork's record to the readers.
+The daily battery is different: its measures go into the life's record as they are made,
+and its fork is deleted at once, as before (the newest seven battery records stay in the
+life's folder).
 
 ### A live protocol
 
@@ -706,7 +715,7 @@ written to the record as a `safety` row.
 |---|---|
 | your services' checkout and its Python | `/srv/hbp/code`, `/srv/hbp/code/.venv` |
 | the life's clone, checkpoints, workspace, corpora | `/srv/hbp/life/human-brain-project/` |
-| the record | `/srv/hbp/research/` (`days/`, `sessions/`, `participants.json`, `visitors.json`, `join/`, `.token`, `alerts.jsonl`, `anchors.jsonl`) |
+| the record | `/srv/hbp/research/` (`days/`, `sessions/`, `participants.json`, `visitors.json`, `join/`, `.token`, `alerts.jsonl`, `anchors.jsonl`, `experiments/`: the forks' records) |
 | the writer's socket | `/run/hbp-record/record.sock` |
 | settings | `/etc/hbp/life.env` (the life's), `/etc/hbp/record.env` (`HBP_OWNER`, `ANCHOR_TARGETS`), `/etc/hbp/welfare.toml` |
 | the anchor key | `/srv/hbp/record/.ssh/hbp-anchor` |

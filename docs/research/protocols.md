@@ -178,18 +178,36 @@ TEXT`); a new experiment starts clear.
 A fork is a copy of the life to experiment on (`brain/research/fork.py`):
 
 ```
-experiments/<id>/              never committed (/experiments/ in .gitignore)
+experiments/<id>/              never committed (/experiments/ in .gitignore; --experiments or
+                               $HBP_EXPERIMENTS for another folder)
   experiment.json              where every file came from, its size; the checkpoint's fingerprint
-  fork/                        the copy, never written after it is made
+  summary.json                 each run: protocol, seed, rows, head hash; where its record went
+  fork/                        the copy, never written after it is made (the newest two keep it)
     checkpoints/               <checkpoint> and everything beside it (<name>.*: config sidecar,
                                autobiography, tuning, identity, what its self learned talking,
                                practice/decision logs, diary); not older generations
     state/                     world.state, its episodes and entities, memory/ (the life memory)
     journal/                   the journal's folder (what it was told)
     workspace/tools/           the tools it wrote and the owner approved
-  runs/<n>/                    one working copy per run, the same layout
+  runs/<n>/                    one working copy per run, the same layout; deleted when the run ends
   research/                    the experiment's own record: provenance names the source fingerprint
 ```
+
+* **Nothing of the copy outlives what it is for.** When a run ends its working copy
+  (`runs/<n>/`) is deleted and `summary.json` gets a line for it. Only the two newest
+  experiments keep `fork/` (about 40 GB on the Spark), to run on again with
+  `--experiment`; an older one is freed when a run ends (`--keep-forks N`), its record
+  and summary kept. One with a run still going is never freed.
+* **Its record reaches the research side.** On the Spark with its own accounts a fork runs
+  as the life's account, so its record is in the life's folder. When a run ends, the record
+  alone is sent through the record's writer (`$HBP_RECORD_SOCKET`, or `--record-socket`),
+  which checks its chain and keeps it in `<record>/experiments/<id>/`, readable by the
+  record's readers, and writes an `experiment.deposit` row (its head hash) into the life's
+  record. A later run on the same fork is kept only if its record continues the one kept.
+  `python -m brain.research.fork deposit` sends any that did not go (the writer was
+  down); `list` and `prune` show and free the copies. `prereg check`, `study`, blind coding
+  and the research page read forks' records there and in `experiments/` beside the
+  record (single-user).
 
 * **It never writes the life.** The life's files are read once, by copying (`copy2`, so the
   copied checkpoint has the same fingerprint), and nothing of the life is opened again. The
