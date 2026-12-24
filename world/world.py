@@ -249,6 +249,7 @@ class World(WorldClient):
             self.activities = Activities(self, library, media_frames)
         self.agents: Dict[str, Agent] = {}
         self.names: Dict[str, str] = {}
+        self.unnamed: set = set()        # beings with no name yet (joined by a handle)
         self._next_id = 1
         self._speech: List[Speech] = []
         self._noises: List[Noise] = []
@@ -360,7 +361,8 @@ class World(WorldClient):
 
     # ------------------------------------------------------------------ agents --
     def _spawn(self, name: str, kind: str, height: float = 1.7,
-               color=(0.2, 0.45, 0.75), at: Optional[Tuple[float, float, float]] = None) -> Agent:
+               color=(0.2, 0.45, 0.75), at: Optional[Tuple[float, float, float]] = None,
+               unnamed: bool = False) -> Agent:
         agent_id = f"p{self._next_id}"
         self._next_id += 1
         x, y, heading = at or self.place.spawn.get(kind, self.place.spawn["being"])
@@ -380,11 +382,16 @@ class World(WorldClient):
             if kind == "visitor" or other.kind == "visitor":
                 other.known.add(agent_id)
                 agent.known.add(other.id)
-            if other.kind == "person" and kind in ("person", "being"):
+            # A being that has no name yet is known to no one by its join handle: the
+            # people greet it without a name until it is given one (``rename``).
+            if other.kind == "person" and kind in ("person", "being") and not unnamed:
                 other.known.add(agent_id)
-            if kind == "person" and other.kind in ("person", "being"):
+            if kind == "person" and other.kind in ("person", "being") and \
+                    other.id not in self.unnamed:
                 agent.known.add(other.id)
         agent.known.add(agent_id)
+        if unnamed:
+            self.unnamed.add(agent_id)
         return agent
 
     def free_spot(self, x: float, y: float, ignore: Optional[str] = None,
@@ -424,17 +431,40 @@ class World(WorldClient):
         return self.agent(name).controller
 
     # ------------------------------------------------------------- WorldClient --
-    def join(self, name: str, kind: str = "being") -> Observation:
+    def join(self, name: str, kind: str = "being", unnamed: bool = False) -> Observation:
+        """``unnamed``: a being that has no name yet joins by a handle (``name``) that no
+        one in the world takes for its name; ``rename`` gives it one later."""
         if kind not in ("being", "visitor"):
             raise ValueError("a body joins as a 'being' or a 'visitor'")
         if name in self.names:
             agent = self.agents[self.names[name]]
             agent.present = True
         else:
-            agent = self._spawn(name, kind, color=(0.2, 0.45, 0.75) if kind == "being" else (0.75, 0.3, 0.3))
+            agent = self._spawn(name, kind, color=(0.2, 0.45, 0.75) if kind == "being" else (0.75, 0.3, 0.3),
+                                unnamed=unnamed and kind == "being")
             if self.eyes and kind == "being":
                 agent.view_size = self.view_size
         return self.observe(name)
+
+    def rename(self, name: str, new: str) -> None:
+        """A being is given a name (by its owner): from now on it is ``new`` in the world,
+        and everyone who lives here knows it by that name — the people greet it with
+        it, and a body that joins as ``new`` takes this one back."""
+        new = str(new).strip()[:40]
+        agent = self.agent(name)
+        if agent.kind != "being":
+            raise ValueError("only a being is given a name")
+        if not new:
+            raise ValueError("a name cannot be empty")
+        if new != agent.name and new in self.names:
+            raise ValueError(f"someone called {new} is already in the world")
+        self.names.pop(agent.name, None)
+        agent.name = new
+        self.names[new] = agent.id
+        self.unnamed.discard(agent.id)
+        for other in self.agents.values():
+            if other.kind in ("person", "visitor"):
+                other.known.add(agent.id)
 
     def act(self, name: str, action: Action) -> Observation:
         """Set this body's action, step the world one tick, and return what it senses.
@@ -458,6 +488,7 @@ class World(WorldClient):
         agent = self.agents.pop(self.names.pop(name))
         if self.activities is not None:
             self.activities.forget(agent)
+        self.unnamed.discard(agent.id)
         if agent.holding:
             self._place_on_floor(self.things[agent.holding], agent.x, agent.y)
         for other in self.agents.values():

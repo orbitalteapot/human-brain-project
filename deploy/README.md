@@ -1,0 +1,16 @@
+# Units and cron entries for the life
+
+Installed per machine as `docs/setup.md` says, step by step. Paths assume the repository
+at `~/human-brain-project` with a virtual environment in `.venv`; edit `life.env` (copied
+to `~/.config/hbp/life.env`) rather than the units.
+
+| File | Machine | What it runs |
+|---|---|---|
+| `systemd/hbp-life.service` | DGX Spark | `run_life.py`: its infancy (days 0-2, accelerated), then real time in the realistic world, asleep 01:00-05:00 (the night runs inside it) |
+| `systemd/hbp-coordinator.service` | DGX Spark | the device coordinator (enrolled devices: teacher host, aux brains) |
+| `systemd/hbp-night.service` + `.timer` | DGX Spark | `night.py` at 00:55 for a brain that talks but does not live in a world; it does nothing while `hbp-life` runs |
+| `systemd/hbp-world.service` | world PC (Linux) | the Godot world server, with a display for the being's eyes |
+| `systemd/hbp-features.service` | GPU PC | a feature host (DINOv2, Whisper) |
+| `systemd/hbp-teacher.service` | GPU PC | the teacher host (Qwen3.5-9B in 4-bit) |
+| `cron/hbp.cron` | DGX Spark | the same as cron entries, for a machine without systemd user units |
+| `life.env.example` | DGX Spark | every setting the units read |

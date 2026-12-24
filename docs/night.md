@@ -45,6 +45,16 @@ Or a systemd timer (`~/.config/systemd/user/brain-night.timer` with `OnCalendar=
 and a matching `.service` that runs the same command). `--window 23:30-04:00` moves the
 night, and `--wait` starts now and sleeps when the window opens.
 
+**A being that lives in a world sleeps inside its life** (`run_life.py`,
+`live_in_world.py`): at 01:00 it goes to bed in the dark house, and the same phases run on
+its brain while its body sleeps, after **relive** (the day it lived, replayed through the
+world step); the tuner, the practice logs and its autobiography carry from night to night
+beside the checkpoint. Its infancy's accelerated days each end with the same night
+compressed into minutes (`--accelerated-night-minutes`, `brain/embodiment/night.py`'s
+`compressed`: every phase keeps its share). `deploy/systemd/hbp-life.service` runs the
+life; `hbp-night.timer` is for a brain that only talks, and does nothing while the life
+runs.
+
 `night.py` will not touch a checkpoint a training run is writing. A conversation left
 open overnight keeps talking with the brain it loaded. Restart `talk.py` in the morning
 to talk to the rested one.

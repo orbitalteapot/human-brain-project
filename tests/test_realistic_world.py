@@ -350,9 +350,12 @@ needs_godot = pytest.mark.skipif(GODOT is None, reason="no Godot 4.3+ binary (se
 
 class GodotWorld:
     """A Godot world on a free port. Admin calls need its token: written (0600) to
-    ``token_file`` at start (``.token``); ``client()`` is a RealisticWorld that has it."""
+    ``token_file`` at start (``.token``), or the one given with ``--admin-token`` in
+    ``extra``; ``client()`` is a RealisticWorld that has it."""
 
     def __init__(self, extra=(), render=False):
+        extra = list(extra)
+        given = extra[extra.index("--admin-token") + 1] if "--admin-token" in extra else None
         self.port = _free_port()
         self.token_file = Path(os.environ.get("TMPDIR", "/tmp")) / f"godot-world-{self.port}.token"
         if self.token_file.exists():
@@ -365,16 +368,18 @@ class GodotWorld:
         command += ["--", "--server", "--clock", "sim", "--start", "09:00", "--pace", "lockstep",
                     "--port", str(self.port), "--quit-after", "600", "--admin-token-file", str(self.token_file), *extra]
         self.log = open(Path(os.environ.get("TMPDIR", "/tmp")) / f"godot-world-{self.port}.log", "w+")
-        # Its own process group: xvfb-run does not pass a terminate on to Godot, so close()
-        # stops the whole group rather than leave a rendering Godot behind.
-        self.process = subprocess.Popen(command, stdout=self.log, stderr=subprocess.STDOUT, start_new_session=True)
+        # Its own process group: under xvfb-run the world is a grandchild, and closing the
+        # world must stop it (and Xvfb), not only the xvfb-run script.
+        self.process = subprocess.Popen(command, stdout=self.log, stderr=subprocess.STDOUT,
+                                        start_new_session=True)
         deadline = time.monotonic() + 90
         while time.monotonic() < deadline:
             if self.process.poll() is not None:
                 raise RuntimeError("the Godot world exited: " + self.output())
             try:
                 with socket.create_connection(("127.0.0.1", self.port), timeout=0.5):
-                    self.token = self.token_file.read_text().strip()
+                    # A token it was given is not written to a file; one it made is.
+                    self.token = given if given is not None else self.token_file.read_text().strip()
                     return
             except OSError:
                 time.sleep(0.2)
@@ -397,16 +402,19 @@ class GodotWorld:
             self.token_file.unlink()
         import signal
 
-        for sig in (signal.SIGTERM, signal.SIGKILL):
+        def signal_group(sig) -> None:
             try:
                 os.killpg(self.process.pid, sig)
             except (ProcessLookupError, PermissionError):
-                break
-            try:
-                self.process.wait(timeout=10)
-                break
-            except subprocess.TimeoutExpired:
-                continue
+                pass
+
+        signal_group(signal.SIGTERM)
+        try:
+            self.process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            signal_group(signal.SIGKILL)
+            self.process.wait(timeout=10)
+        signal_group(signal.SIGKILL)          # anything of the group still there (Xvfb, Godot)
         self.log.close()
 
 

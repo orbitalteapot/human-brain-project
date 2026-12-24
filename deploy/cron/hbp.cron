@@ -1,0 +1,8 @@
+# The life without systemd (DGX Spark): crontab -e, then paste (edit the path).
+# The life starts at boot and runs its own night 01:00-05:00. A watchdog restarts it.
+SHELL=/bin/bash
+HBP=/home/owner/human-brain-project
+@reboot      cd $HBP && set -a && . ~/.config/hbp/life.env && set +a && nohup .venv/bin/python run_life.py --world $WORLD --checkpoint $CHECKPOINT $LIFE_ARGS >> checkpoints/life.log 2>&1 &
+*/10 * * * * cd $HBP && pgrep -f run_life.py >/dev/null || (set -a && . ~/.config/hbp/life.env && set +a && nohup .venv/bin/python run_life.py --world $WORLD --checkpoint $CHECKPOINT $LIFE_ARGS >> checkpoints/life.log 2>&1 &)
+# Only for a brain that talks but does not live in a world (it refuses while the life runs):
+# 55 0 * * *  cd $HBP && set -a && . ~/.config/hbp/life.env && set +a && .venv/bin/python night.py $NIGHT_ARGS >> checkpoints/night.log 2>&1

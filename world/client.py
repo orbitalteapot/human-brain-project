@@ -41,7 +41,7 @@ class RemoteWorld(WorldClient):
     def _receive(self, name: str) -> Observation:
         socket = self._sockets[name]
         while True:
-            message = json.loads(socket.recv(timeout=self.timeout))
+            message = json.loads(socket.recv(timeout=self.timeout), strict=False)
             if message.get("type") == "error":
                 raise RuntimeError(message.get("error"))
             if message.get("type") == "observation":
@@ -54,7 +54,7 @@ class RemoteWorld(WorldClient):
                 attach_frames(obs, [socket.recv(timeout=self.timeout) for _ in range(int(message.get("frames") or 0))])
                 return obs
 
-    def join(self, name: str, kind: str = "being") -> Observation:
+    def join(self, name: str, kind: str = "being", unnamed: bool = False) -> Observation:
         from websockets.sync.client import connect
 
         if name in self._sockets:
@@ -62,9 +62,24 @@ class RemoteWorld(WorldClient):
         # Entered as a context manager (newer websockets insist); closed in leave().
         socket = connect(self.url, open_timeout=self.timeout, max_size=None).__enter__()
         self._sockets[name] = socket
-        socket.send(json.dumps({"type": "join", "name": name, "kind": kind, "view": self.view_size,
-                                "media": self.media_size}))
+        message = {"type": "join", "name": name, "kind": kind, "view": self.view_size,
+                   "media": self.media_size}
+        if unnamed:
+            message["unnamed"] = True        # a handle, not a name: no one calls it this
+        socket.send(json.dumps(message))
         return self._receive(name)
+
+    def rename(self, name: str, new: str) -> None:
+        """It was given a name: the world calls it ``new`` from now on."""
+        socket = self._sockets[name]
+        socket.send(json.dumps({"type": "rename", "name": new}))
+        while True:
+            message = json.loads(socket.recv(timeout=self.timeout), strict=False)
+            if message.get("type") == "error":
+                raise RuntimeError(message.get("error"))
+            if message.get("type") == "renamed":
+                self._sockets[new] = self._sockets.pop(name)
+                return
 
     def act(self, name: str, action: Action) -> Observation:
         self._sockets[name].send(json.dumps({"type": "act", "action": action.to_dict()}))

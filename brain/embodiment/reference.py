@@ -40,10 +40,11 @@ class Feeding(WorldClient):
     FOOD = "apple"
 
     def __init__(self, seed: int = 0, episode: int = 60, energy: float = 0.3,
-                 metabolism: float = 0.004, spread: float = 0.8, people: bool = False):
+                 metabolism: float = 0.004, spread: float = 0.8, people: bool = False,
+                 eyes: bool = False, view_size: int = 224):
         from world import World
 
-        self.world = World(seed=seed, people=people, start="10:00")
+        self.world = World(seed=seed, people=people, start="10:00", eyes=eyes, view_size=view_size)
         self.rng = random.Random(seed)
         self.episode, self.energy, self.metabolism, self.spread = episode, energy, metabolism, spread
         self.name: Optional[str] = None

@@ -1,0 +1,582 @@
+"""Is every piece of the life reachable and right? A green/red list, with the fix for each red.
+
+    python system_check.py --role spark --world ws://worldpc:8800 --checkpoint checkpoints/life.pt \\
+        --preset spark-donor --modalities text,hearing,scene
+    python system_check.py --role world             # on the world PC
+    python system_check.py --role gpu               # a teacher / feature host
+    python system_check.py --role phone             # a phone serving a person's mind or an aux brain
+    python system_check.py --role all ...           # everything this machine can check
+
+What it checks (each only where the role needs it):
+
+* **the world server** — its protocol: a probe body joins (as an unnamed being), acts one
+  tick and leaves; the realistic world's admin ``hello`` (engine, pace, rendering); the
+  rendered view arrives when the brain sees; the world is on the home network; its
+  **admin token** is required (admin messages without it are refused), the life's token
+  opens it, and the token file is owner-only;
+* **feature hosts** — with borrowed senses, an enrolled host serves each frozen encoder
+  (listened for on the feature port), or the owner chose ``--encode-on-coordinator``;
+* **the teacher host** and **aux brains** — from the device coordinator's last status;
+* **the people's minds** — every endpoint in ``world/minds.json`` answers, and is on the
+  home network (isolated: anything outside private address ranges is red);
+* **containment** — the self-change sandbox holds (probed);
+* **the night** — a cron entry or systemd timer/service runs the life (or ``night.py``);
+* **disk** and the **memory budget** of the configured brain against this machine;
+* on the world PC, **Godot** (4.3+) and the **assets** manifest; on a phone, the local
+  ``llama-server``.
+
+Exit status 1 when anything is red. Nothing here changes anything.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable, List, Optional
+
+ROOT = Path(__file__).resolve().parent
+OK, FAIL, WARN, SKIP = "ok", "fail", "warn", "skip"
+ROLES = ("spark", "world", "gpu", "phone", "all")
+
+
+@dataclass
+class Check:
+    name: str
+    state: str
+    detail: str = ""
+    fix: str = ""
+
+
+@dataclass
+class Checklist:
+    checks: List[Check] = field(default_factory=list)
+
+    def add(self, name: str, state: str, detail: str = "", fix: str = "") -> Check:
+        check = Check(name, state, detail, fix)
+        self.checks.append(check)
+        return check
+
+    @property
+    def failures(self) -> int:
+        return sum(1 for c in self.checks if c.state == FAIL)
+
+    def lines(self, color: bool = False) -> List[str]:
+        paint = {OK: ("32", " OK "), FAIL: ("31", "FAIL"), WARN: ("33", "WARN"),
+                 SKIP: ("90", "skip")}
+        out = []
+        for check in self.checks:
+            code, word = paint[check.state]
+            mark = f"\033[{code}m[{word}]\033[0m" if color else f"[{word}]"
+            out.append(f"{mark} {check.name:<18} {check.detail}")
+            if check.fix and check.state in (FAIL, WARN):
+                out.append(f"       {'fix' if check.state == FAIL else 'note'}: {check.fix}")
+        return out
+
+
+def _guard(checklist: Checklist, name: str, run: Callable[[], None]) -> None:
+    """A check that raises is a red line with its error, never a crashed report."""
+    try:
+        run()
+    except Exception as error:  # noqa: BLE001
+        checklist.add(name, FAIL, f"{type(error).__name__}: {error}"[:300])
+
+
+# ------------------------------------------------------------------ the world
+def check_token_file(checklist: Checklist, path: Optional[Path]) -> None:
+    """The world's admin token is kept in a file only its owner can read."""
+    if path is None:
+        return
+    path = Path(path).expanduser()
+    if not path.exists() or not path.read_text(encoding="utf-8").strip():
+        checklist.add("admin token file", FAIL, f"{path}: missing or empty",
+                      "Start the world server once (it writes the token there), or write one: "
+                      "python -c \"import secrets; print(secrets.token_urlsafe(24))\" > FILE; "
+                      "chmod 600 FILE.")
+        return
+    mode = path.stat().st_mode & 0o777
+    if os.name == "posix" and mode & 0o077:
+        checklist.add("admin token file", FAIL, f"{path}: mode {mode:o} — others can read it",
+                      f"chmod 600 {path}")
+    else:
+        checklist.add("admin token file", OK, f"{path}: owner-only")
+
+
+def check_admin(checklist: Checklist, url: str, token: str, timeout: float = 10.0) -> None:
+    """The realistic world wants its admin token (scenarios, marks, placing bodies), and the
+    life's token is the one it wants."""
+    from world.realistic_client import RealisticWorld, WorldError
+
+    bare = RealisticWorld(url, timeout=min(timeout, 3.0), reconnect=False, admin_token="")
+    try:
+        try:
+            realistic = bare.hello().get("world") == "realistic"
+        except Exception:  # noqa: BLE001 — the reference server does not answer admin messages
+            realistic = False
+        if not realistic:
+            checklist.add("admin token", SKIP, "the reference server has no admin messages")
+            return
+        try:
+            bare.snapshot()
+            checklist.add("admin token", FAIL, "the world accepts admin messages without a token",
+                          "Start the world as it is (it makes its admin token at its first "
+                          "start, in world/realistic/.admin-token) or with --admin-token TOKEN, "
+                          "and give the life the same (--admin-token-file, or "
+                          "$WORLD_ADMIN_TOKEN).")
+            return
+        except WorldError:
+            pass
+    finally:
+        bare.close()
+    if not token:
+        checklist.add("admin token", WARN, "the world wants a token; this check was given none",
+                      "Pass --admin-token-file (or $WORLD_ADMIN_TOKEN) to check the life's "
+                      "token against the world's.")
+        return
+    keyed = RealisticWorld(url, timeout=timeout, reconnect=False, admin_token=token)
+    try:
+        keyed.snapshot()
+        checklist.add("admin token", OK, "set on the world, and the life's token opens it")
+    except WorldError as error:
+        checklist.add("admin token", FAIL, f"the world refused the life's token: {error}",
+                      "Copy the world's token file to the Spark (owner-only) and point "
+                      "--admin-token-file at it.")
+    finally:
+        keyed.close()
+
+
+def check_world(checklist: Checklist, url: str, sees: bool = False, timeout: float = 10.0) -> None:
+    from world.api import Action
+    from world.people_minds import home_network
+    from world.realistic_client import RealisticWorld, normalize_url
+
+    url = normalize_url(url)
+    home, why = home_network(url)
+    if not home:
+        checklist.add("world network", FAIL, f"{url}: {why}",
+                      "Use the world PC's address on the home network (e.g. ws://192.168.1.20:8800); "
+                      "the being's world never reaches the internet.")
+    world = RealisticWorld(url, view_size=64 if sees else 0, timeout=timeout, reconnect=False)
+    began = time.monotonic()
+    try:
+        obs = world.join("system-check", unnamed=True)
+        after = world.act("system-check", Action())
+    except Exception as error:  # noqa: BLE001
+        checklist.add("world server", FAIL, f"{url}: {type(error).__name__}: {error}"[:300],
+                      "Start it on the world PC: godot --path world/realistic -- --server "
+                      "(or python -m world.server --port 8800), open TCP 8800 in its firewall, "
+                      "and check the address.")
+        return
+    finally:
+        try:
+            world.leave("system-check")
+        except Exception:  # noqa: BLE001
+            pass
+    ok = after.tick == obs.tick + 1 or after.tick > obs.tick
+    about = ""
+    try:
+        hello = world.hello()
+        about = (f"{hello.get('world', '?')} world ({hello.get('engine', '')}), pace "
+                 f"{hello.get('pace', '?')}, rendering {'on' if hello.get('rendering') else 'off'}")
+    except Exception:  # noqa: BLE001 — the reference server has no admin messages
+        about = "reference world server"
+    finally:
+        world.close()
+    checklist.add("world server", OK if ok else FAIL,
+                  f"{url}: {about}; a body joined, acted one tick and left in "
+                  f"{time.monotonic() - began:.2f} s",
+                  "" if ok else "The world did not step after an action: is another being "
+                                "connected to a lockstep world and not acting?")
+    if sees:
+        if obs.view is not None and len(obs.view) == 64 * 64 * 3:
+            checklist.add("world view", OK, "the rendered view arrives (64x64 probe)")
+        else:
+            checklist.add("world view", FAIL, "no rendered view: the world runs without eyes",
+                          "Run the Godot server with a display (not --headless): a desktop "
+                          "session, a dummy HDMI plug, or an X session on the NVIDIA GPU "
+                          "(docs/realistic-world.md).")
+
+
+# ------------------------------------------------------------------ the brain's parts
+def _status(registry=None) -> Optional[dict]:
+    from brain.distributed.devices import Registry
+
+    registry = registry or Registry()
+    path = registry.path.with_name("status.json")
+    if not path.exists():
+        return None
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def check_feature_hosts(checklist: Checklist, cfg, wait: float, encode_here: bool = False) -> None:
+    from brain import modalities
+
+    if cfg is None:
+        checklist.add("feature hosts", SKIP, "no brain configured (--preset/--checkpoint)")
+        return
+    if getattr(cfg, "senses", "grown") != "pretrained" or not modalities.senses(cfg):
+        checklist.add("feature hosts", SKIP, "senses are grown here (or none borrowed)")
+        return
+    if encode_here:
+        checklist.add("feature hosts", WARN, "--encode-on-coordinator: DINOv2/Whisper run here",
+                      "Only for a single machine; on the Spark start feature hosts instead.")
+        return
+    from brain.distributed.devices import Registry
+    from brain.regionparallel.features import FeaturePool
+    from brain.regionparallel.server import DEFAULT_REGION_PORT, RegionServer
+    from brain.regions.frozen import specs_for
+
+    registry = Registry()
+    enrolled = [d for d in registry.devices() if not d.revoked]
+    if not enrolled:
+        checklist.add("feature hosts", FAIL, "no device is enrolled to serve the frozen encoders",
+                      "On the Spark: python -m brain.distributed pair <name>; on the GPU PC: "
+                      "python -m brain.regionparallel host --join CODE --media <its corpus copy> "
+                      "--device cuda (docs/setup.md).")
+        return
+    try:
+        server = RegionServer(registry, port=DEFAULT_REGION_PORT, log=lambda _: None).start()
+    except OSError:
+        checklist.add("feature hosts", WARN, f"the feature port {DEFAULT_REGION_PORT} is held "
+                      "(the life or a training run is using it)",
+                      "That process checks its hosts itself: its log says \"Senses: ...\" and "
+                      "pauses with the reason when none serves an encoder.")
+        return
+    try:
+        pool = FeaturePool(server, specs_for(cfg), Path("."), cfg, log=lambda _: None).start()
+        deadline = time.monotonic() + wait
+        while time.monotonic() < deadline and pool.missing():
+            time.sleep(0.25)
+        missing = pool.missing()
+        hosts = sorted(pool.metrics()["hosts"])
+        pool.stop()
+    finally:
+        server.stop()
+    if missing:
+        checklist.add("feature hosts", FAIL, f"no host served {', '.join(missing)} within "
+                      f"{wait:.0f} s ({len(enrolled)} enrolled)",
+                      "Start the feature host on the GPU PC: python -m brain.regionparallel "
+                      "host --join CODE --media <corpus copy> --device cuda (and let it reach "
+                      f"the Spark's TCP {DEFAULT_REGION_PORT}).")
+    else:
+        checklist.add("feature hosts", OK, f"{', '.join(specs_for(cfg))} served by "
+                      f"{', '.join(hosts)}")
+
+
+def check_teacher(checklist: Checklist, cfg) -> None:
+    if cfg is None:
+        checklist.add("teacher host", SKIP, "no brain configured (--preset/--checkpoint)")
+        return
+    teacher = getattr(cfg, "teacher", "") or ""
+    if not teacher.startswith("remote:"):
+        checklist.add("teacher host", SKIP, f"teacher {teacher or 'none'} (not remote)")
+        return
+    from brain.teachers import model_id
+
+    model = model_id(teacher)
+    status = _status()
+    if status is None:
+        checklist.add("teacher host", WARN, "the device coordinator has written no status yet",
+                      "Start it (python -m brain.distributed coordinator) and the teacher host "
+                      f"(python -m brain.distributed worker --join CODE --gpu --models {model}).")
+        return
+    hosting = [row["name"] for row in status.get("devices", []) if row.get("connected")
+               and (model in json.dumps(row.get("capabilities") or {})
+                    or "teacher_targets" in (row.get("kinds") or []))]
+    if hosting:
+        checklist.add("teacher host", OK, f"{model} hosted by {', '.join(hosting)}")
+    else:
+        checklist.add("teacher host", FAIL, f"no connected device hosts {model}",
+                      f"On the GPU PC: python -m brain.distributed worker --join CODE --gpu "
+                      f"--models {model}. Without it training runs without distillation.")
+
+
+def check_aux(checklist: Checklist) -> None:
+    status = _status()
+    if status is None:
+        checklist.add("aux brains", SKIP, "no coordinator status (aux brains are optional)")
+        return
+    aux = [(row["name"], a) for row in status.get("devices", []) if row.get("connected")
+           for a in (row.get("capabilities") or {}).get("aux") or [] if isinstance(a, dict)]
+    if not aux:
+        checklist.add("aux brains", WARN, "none connected (optional: small models it may consult)",
+                      "On a phone: llama-server -m model.gguf --port 8080, then python -m "
+                      "brain.distributed worker --join CODE --aux phone=llamacpp:http://127.0.0.1:8080")
+        return
+    down = [f"{d}/{a.get('name')}" for d, a in aux if a.get("healthy") is False]
+    checklist.add("aux brains", WARN if down else OK,
+                  ", ".join(f"{d}/{a.get('name')}" for d, a in aux)
+                  + (f"; not answering: {', '.join(down)}" if down else ""),
+                  "Restart llama-server / Ollama on those devices." if down else "")
+
+
+def check_minds(checklist: Checklist, path: Optional[Path]) -> None:
+    from world.people_minds import DEFAULT_PATH, MindsConfig, home_network, status
+
+    config = MindsConfig.load(path)
+    if config.path is None:
+        checklist.add("people's minds", OK, f"templates for everyone (no {path or DEFAULT_PATH})",
+                      "")
+        return
+    for name, (mode, detail) in status(config, timeout=3.0).items():
+        endpoint = config.endpoint_for(name)
+        if endpoint and not home_network(endpoint.base)[0]:
+            checklist.add(f"mind: {name}", FAIL, detail,
+                          "Isolated: point it at a model on the home network (a phone's "
+                          "llama-server, a PC's Ollama) — never a public endpoint.")
+        elif mode == "model":
+            checklist.add(f"mind: {name}", OK, detail)
+        elif endpoint:
+            checklist.add(f"mind: {name}", WARN, f"{detail} — templates until it answers",
+                          "Start the server on that device (llama-server --host 0.0.0.0 --port "
+                          "8080 -m model.gguf, or ollama serve) and check its address.")
+        else:
+            checklist.add(f"mind: {name}", OK, "templates (no model configured)")
+
+
+def check_containment(checklist: Checklist) -> None:
+    from brain.guard.containment import available
+
+    held, why = available()
+    checklist.add("containment", OK if held else FAIL, why,
+                  "" if held else "Allow unprivileged user namespaces (Ubuntu 24.04: sudo sysctl "
+                  "kernel.apparmor_restrict_unprivileged_userns=0, your decision: it affects "
+                  "every program), or run with --self-change propose (docs/self-change.md).")
+
+
+def check_schedule(checklist: Checklist, crontab: Optional[str] = None,
+                   systemctl: Optional[Callable[[str], str]] = None) -> None:
+    """A cron entry or a systemd unit runs the life (its night inside it) or night.py."""
+    if crontab is None:
+        try:
+            crontab = subprocess.run(["crontab", "-l"], capture_output=True, text=True,
+                                     timeout=10).stdout
+        except (OSError, subprocess.TimeoutExpired):
+            crontab = ""
+    entries = [line for line in (crontab or "").splitlines()
+               if line.strip() and not line.lstrip().startswith("#")
+               and ("run_life.py" in line or "night.py" in line or "live_in_world.py" in line)]
+    if systemctl is None:
+        def systemctl(unit: str) -> str:
+            try:
+                return subprocess.run(["systemctl", "--user", "is-enabled", unit],
+                                      capture_output=True, text=True, timeout=10).stdout.strip()
+            except (OSError, subprocess.TimeoutExpired):
+                return ""
+    units = [u for u in ("hbp-life.service", "hbp-night.timer") if systemctl(u) == "enabled"]
+    if entries or units:
+        checklist.add("night schedule", OK, "; ".join(units + [e.strip()[:90] for e in entries]))
+    else:
+        checklist.add("night schedule", FAIL, "no cron entry or systemd unit runs the life or the night",
+                      "Install deploy/systemd/hbp-life.service (the life sleeps 01:00-05:00 "
+                      "inside it), or deploy/cron/hbp.cron for night.py: see docs/setup.md.")
+
+
+def check_disk(checklist: Checklist, checkpoints: Path, needed_gb: float = 60.0) -> None:
+    target = checkpoints if checkpoints.exists() else (checkpoints.parent if checkpoints.parent.exists()
+                                                         else Path.cwd())
+    free = shutil.disk_usage(target).free / 2 ** 30
+    checklist.add("disk", OK if free >= needed_gb else FAIL,
+                  f"{free:.0f} GiB free on {target} (a life needs ~{needed_gb:.0f})",
+                  "" if free >= needed_gb else "Free space there, or put the checkpoints on "
+                                               "a larger disk (--checkpoint).")
+
+
+def machine_memory_gb() -> float:
+    try:
+        import torch
+
+        if torch.cuda.is_available():
+            return torch.cuda.get_device_properties(0).total_memory / 1e9
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        for line in Path("/proc/meminfo").read_text().splitlines():
+            if line.startswith("MemTotal:"):
+                return int(line.split()[1]) * 1024 / 1e9
+    except OSError:
+        pass
+    return 0.0
+
+
+def check_memory(checklist: Checklist, cfg, batch: int, encode_here: bool = False) -> None:
+    if cfg is None:
+        checklist.add("memory budget", SKIP, "no brain configured (--preset/--checkpoint)")
+        return
+    from brain.hardware import training_memory
+
+    try:
+        need = training_memory(cfg, batch, encoders_here=encode_here)["total_gb"]
+    except Exception as error:  # noqa: BLE001
+        checklist.add("memory budget", WARN, f"not estimated: {error}"[:200],
+                      "Its vocabulary is read from the teacher's tokenizer: run once with "
+                      "network access on the home network's model mirror, or build it.")
+        return
+    have = machine_memory_gb()
+    # The life holds the living brain beside the night's trainer: ~2 bytes/param more.
+    state = "ok" if need <= 0.9 * have else FAIL
+    checklist.add("memory budget", state, f"training at batch {batch}: <= {need:.0f} GB of "
+                  f"{have:.0f} GB here", "" if state == OK else
+                  "Lower --batch-size, or a smaller preset; scripts/vram_probe.py measures it.")
+
+
+def check_godot(checklist: Checklist) -> None:
+    sys.path.insert(0, str(ROOT / "world" / "realistic"))
+    try:
+        import get_godot
+        found = os.environ.get("GODOT_BIN") or shutil.which("godot") or shutil.which("godot4") \
+            or (str(get_godot.find_binary()) if get_godot.find_binary() else None)
+    finally:
+        sys.path.pop(0)
+    if not found:
+        checklist.add("godot", FAIL, "no Godot 4 binary",
+                      "python world/realistic/get_godot.py (or install Godot 4.4 standard build)")
+        return
+    try:
+        version = subprocess.run([found, "--headless", "--version"], capture_output=True,
+                                 text=True, timeout=60).stdout.strip().splitlines()[-1]
+    except (OSError, subprocess.TimeoutExpired, IndexError) as error:
+        checklist.add("godot", FAIL, f"{found} does not run: {error}")
+        return
+    parts = version.split(".")
+    good = len(parts) > 1 and parts[0].isdigit() and (int(parts[0]), int(parts[1][:1] or 0)) >= (4, 3)
+    checklist.add("godot", OK if good else FAIL, f"{found}: {version}",
+                  "" if good else "Godot 4.3 or newer is needed (4.4+ for Jolt physics).")
+
+
+def check_assets(checklist: Checklist) -> None:
+    manifest = ROOT / "world" / "realistic" / "assets" / "manifest.json"
+    if manifest.exists():
+        try:
+            count = len([k for k in json.loads(manifest.read_text()) if not k.startswith("_")
+                         and k != "written"])
+        except (OSError, ValueError):
+            count = 0
+        checklist.add("assets", OK, f"{manifest} ({count or 'some'} roles)")
+    else:
+        checklist.add("assets", WARN, "placeholders only (no fetched assets)",
+                      "python world/realistic/fetch_assets.py — CC0 materials, sky, furniture "
+                      "(on the world PC; needs those sites, not the being).")
+
+
+def check_llama(checklist: Checklist, url: str = "http://127.0.0.1:8080") -> None:
+    import urllib.request
+
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(url.rstrip("/") + "/health", timeout=3) as response:
+            checklist.add("llama-server", OK, f"{url}: {response.status}")
+    except Exception as error:  # noqa: BLE001
+        checklist.add("llama-server", FAIL, f"{url}: {error}"[:200],
+                      "termux: pkg install llama-cpp; llama-server -m qwen3-1.7b-q4_k_m.gguf "
+                      "--host 0.0.0.0 --port 8080 (0.0.0.0 to serve a person's mind to the "
+                      "world PC; 127.0.0.1 for an aux brain only).")
+
+
+def check_python(checklist: Checklist, psk: bool = True) -> None:
+    import ssl
+
+    version = ".".join(map(str, sys.version_info[:3]))
+    has_psk = bool(getattr(ssl, "HAS_PSK", False))
+    if sys.version_info < (3, 11):
+        checklist.add("python", FAIL, version, "Python 3.11+ (3.13+ for the TLS-PSK links).")
+    elif psk and not has_psk:
+        checklist.add("python", FAIL, f"{version}: no TLS-PSK (enrolled devices cannot link)",
+                      "Python 3.13+ built with OpenSSL PSK support.")
+    else:
+        checklist.add("python", OK, f"{version}" + (", TLS-PSK" if has_psk else ""))
+
+
+# ------------------------------------------------------------------ running
+def run_checks(args, cfg=None) -> Checklist:
+    checklist = Checklist()
+    role = args.role
+    every = role == "all"
+    spark, world_pc = every or role == "spark", every or role == "world"
+    if spark or role == "gpu":
+        _guard(checklist, "python", lambda: check_python(checklist))
+    if args.world and (spark or world_pc):
+        from world.realistic_client import admin_token_from, normalize_url
+
+        sees = cfg is not None and "vision" in getattr(cfg, "modalities", ())
+        _guard(checklist, "world server", lambda: check_world(checklist, args.world, sees=sees))
+        _guard(checklist, "admin token", lambda: check_admin(
+            checklist, normalize_url(args.world),
+            admin_token_from(args.admin_token_file, token=args.admin_token)))
+    if spark or world_pc:
+        _guard(checklist, "admin token file", lambda: check_token_file(checklist, args.admin_token_file))
+    if spark:
+        _guard(checklist, "feature hosts", lambda: check_feature_hosts(
+            checklist, cfg, args.feature_wait, args.encode_on_coordinator))
+        _guard(checklist, "teacher host", lambda: check_teacher(checklist, cfg))
+        _guard(checklist, "aux brains", lambda: check_aux(checklist))
+        _guard(checklist, "containment", lambda: check_containment(checklist))
+        _guard(checklist, "night schedule", lambda: check_schedule(checklist))
+        _guard(checklist, "disk", lambda: check_disk(checklist, args.checkpoint.parent))
+        _guard(checklist, "memory budget", lambda: check_memory(
+            checklist, cfg, args.batch_size, args.encode_on_coordinator))
+    if world_pc:
+        _guard(checklist, "godot", lambda: check_godot(checklist))
+        _guard(checklist, "assets", lambda: check_assets(checklist))
+    if spark or world_pc:
+        _guard(checklist, "people's minds", lambda: check_minds(checklist, args.minds))
+    if role in ("phone", "all") and args.llama:
+        _guard(checklist, "llama-server", lambda: check_llama(checklist, args.llama))
+    if role == "gpu":
+        _guard(checklist, "disk", lambda: check_disk(checklist, Path.home(), needed_gb=30.0))
+    return checklist
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--role", choices=ROLES, default="spark")
+    parser.add_argument("--world", default=None, help="the world server (ws://worldpc:8800)")
+    parser.add_argument("--checkpoint", type=Path, default=Path("checkpoints/life.pt"))
+    parser.add_argument("--preset", default=None)
+    parser.add_argument("--set", action="append", metavar="field=value")
+    parser.add_argument("--batch-size", type=int, default=4)
+    parser.add_argument("--minds", type=Path, default=None,
+                        help="the people's minds (default world/minds.json)")
+    parser.add_argument("--feature-wait", type=float, default=10.0,
+                        help="seconds to listen for feature hosts")
+    parser.add_argument("--encode-on-coordinator", action="store_true")
+    parser.add_argument("--admin-token", default="", help="the realistic world's admin token")
+    parser.add_argument("--admin-token-file", type=Path, default=None,
+                        help="the owner-only file holding it (checked: present, owner-only)")
+    parser.add_argument("--llama", default="http://127.0.0.1:8080",
+                        help="phone role: the local llama-server")
+    parser.add_argument("--no-color", action="store_true")
+    from brain import modalities
+
+    modalities.add_argument(parser)
+    args = parser.parse_args(argv)
+    cfg = None
+    if args.preset or args.checkpoint.exists() or args.set:
+        try:
+            from brain.cli import load_config
+
+            cfg = load_config(args.checkpoint, args.set, args.preset)
+        except (Exception, SystemExit) as error:  # noqa: BLE001 — report, do not stop
+            print(f"(the brain's configuration could not be read: {error}; the checks that "
+                  f"need it are skipped)")
+    checklist = run_checks(args, cfg)
+    print(f"System check — {args.role}" + (f" · world {args.world}" if args.world else ""))
+    for line in checklist.lines(color=sys.stdout.isatty() and not args.no_color):
+        print(line)
+    reds = checklist.failures
+    print(f"\n{'All green.' if not reds else f'{reds} red: fix them before the life starts.'}")
+    return 1 if reds else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -167,15 +167,20 @@ class MarkTest:
 
 def mark_test(policy, episodes: int = 20, ticks: int = 30, seed: int = HELD_OUT_SEED,
               alpha: float = 0.05, name: str = "brain", model=None, cfg=None,
-              rooms: str = "fake") -> MarkTest:
+              rooms="fake") -> MarkTest:
     """``policy``: an ``Actor`` (the brain acting, sampled) or a ``Policy`` function.
     ``rooms``: ``fake`` (``mirror_room``: it starts 1.5 m before the mirror) or
     ``reference`` (``world.scenarios.MirrorMark`` in the reference world: it wakes in the
     hall with its back to the mirror, reflections hidden, a mark seen only from within
-    1.5 m of the glass — give it more ``ticks``)."""
+    1.5 m of the glass — give it more ``ticks``) — or a callable ``(seed, condition) ->
+    (world, being)``: the realistic world's own scenario on the living body
+    (``brain/embodiment/realistic.py``'s ``MirrorRooms``)."""
     rng = random.Random(seed)
     counts: Dict[str, Tuple[int, int]] = {}
-    if rooms == "reference":
+    where = rooms if isinstance(rooms, str) else getattr(rooms, "label", "realistic world")
+    if callable(rooms):
+        room = rooms
+    elif rooms == "reference":
         from ..embodiment.reference import mirror_room as room
     else:
         room = mirror_room
@@ -206,10 +211,11 @@ def mark_test(policy, episodes: int = 20, ticks: int = 30, seed: int = HELD_OUT_
     p_invisible = fisher_greater(a, n, *counts["invisible"])
     return MarkTest(rates=rates, counts=counts, p_covered=p_covered, p_invisible=p_invisible,
                     passed=p_covered < alpha and p_invisible < alpha,
-                    policy=name if rooms == "fake" else f"{name}, reference world")
+                    policy=name if where == "fake" else
+                    f"{name}, {'reference world' if where == 'reference' else where}")
 
 
-def plumbing(episodes: int = 20, ticks: int = 30, rooms: str = "fake") -> Dict[str, MarkTest]:
+def plumbing(episodes: int = 20, ticks: int = 30, rooms="fake") -> Dict[str, MarkTest]:
     """The mark test's scorer on known policies: the oracle must pass, random and
     always-touch must fail."""
     return {name: mark_test(policy, episodes=episodes, ticks=ticks, name=name, rooms=rooms)

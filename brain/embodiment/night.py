@@ -102,18 +102,42 @@ def relive_phase(trainer, recorder, rows: int = 4) -> Phase:
     return run
 
 
+def compressed(phases: Dict[str, Phase], window: Window, start: dt.datetime, minutes: float
+               ) -> Tuple[Dict[str, Phase], Callable[[], dt.datetime]]:
+    """A whole night in ``minutes`` of real time: a clock that starts at ``start`` and runs
+    as many times faster as the window's remaining span is longer than ``minutes``, and
+    the phases given their budgets in real minutes. Every phase keeps its share and its
+    order; only the wall-clock length changes (an accelerated day's night, a test)."""
+    span = (window.closes(start) - start).total_seconds() / 60.0
+    ratio = max(span / max(float(minutes), 1e-6), 1.0)
+    origin = time.monotonic()
+
+    def clock() -> dt.datetime:
+        return start + dt.timedelta(seconds=(time.monotonic() - origin) * ratio)
+
+    def scaled(run: Phase) -> Phase:
+        return lambda budget: run(budget / ratio)
+
+    return {name: scaled(run) for name, run in phases.items()}, clock
+
+
 class Night:
     """One night for a being in a world: bedtime, the phases in a thread while its body
     sleeps, and waking. ``tick(obs)`` is called every tick by the living loop and says
-    what to send; ``asleep`` is whether the brain is busy with the night."""
+    what to send; ``asleep`` is whether the brain is busy with the night.
+
+    ``compress_to`` (minutes, 0: off): the night's phases run in that much real time,
+    each with its share (``compressed``) — for accelerated days and tests."""
 
     def __init__(self, window: Window, phases: Callable[[], Dict[str, Phase]],
                  clock: Callable[[], dt.datetime] = dt.datetime.now,
                  order: Sequence[Tuple[str, float]] = EMBODIED_PHASES, margin: float = 15.0,
                  log: Callable[[str], None] = print,
-                 after: Optional[Callable[[NightReport], None]] = None):
+                 after: Optional[Callable[[NightReport], None]] = None,
+                 compress_to: float = 0.0):
         self.window, self.phases, self.clock = window, phases, clock
         self.order, self.margin, self.log, self.after = order, margin, log, after
+        self.compress_to = float(compress_to or 0.0)
         self.bedtime = Bedtime()
         self.state = "awake"                  # awake | bedtime | sleeping | waking
         self.thread: Optional[threading.Thread] = None
@@ -161,8 +185,11 @@ class Night:
 
         def night() -> None:
             try:
-                self.report = run_night(self.phases(), self.window, order=self.order,
-                                        margin=self.margin, clock=self.clock, log=self.log)
+                phases, clock = self.phases(), self.clock
+                if self.compress_to > 0:
+                    phases, clock = compressed(phases, self.window, self.clock(), self.compress_to)
+                self.report = run_night(phases, self.window, order=self.order,
+                                        margin=self.margin, clock=clock, log=self.log)
                 self.log(self.report.describe())
                 if self.after is not None:
                     self.after(self.report)

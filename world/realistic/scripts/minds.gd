@@ -4,7 +4,13 @@
 #   llm: an OpenAI-compatible chat endpoint (llama.cpp server, Ollama, vLLM, LM Studio ...),
 #     e.g. a small model on a phone or a PC; the person's character and *only their own
 #     beliefs* go into the prompt. Answers arrive asynchronously; on error or timeout the
-#     template answer is used. A person may have their own endpoint (data/people.json).
+#     template answer is used.
+# Which person talks through which model is configured in ONE place, world/minds.json (read
+# by default when it exists; --minds PATH for another; world/people_minds.py documents it).
+# Every endpoint is probed when the world starts (GET <base>/models): a person whose model
+# does not answer talks with templates, and the endpoint is tried again every retry_seconds.
+# (--mind URL, and a person's "mind" in data/people.json, are still honoured where the
+# configuration names no model for them.)
 extends Node
 
 const C = preload("res://scripts/consts.gd")
@@ -14,6 +20,14 @@ var url = ""
 var model = ""
 var key_env = ""
 var timeout = 12.0
+var max_tokens = 90
+var retry_seconds = 300.0
+var config_path = ""
+var people_config: Dictionary = {}     # person name -> {url, model, key_env}
+var default_endpoint: Dictionary = {}
+var reachable: Dictionary = {}         # endpoint base -> true | false (absent: not known yet)
+var checked: Dictionary = {}           # endpoint base -> seconds when last probed
+var refused: Dictionary = {}           # endpoint bases outside the home network (said once)
 var _ready_replies: Dictionary = {}   # person agent id -> [text]
 var _pending: Dictionary = {}         # person agent id -> count
 
@@ -25,7 +39,140 @@ static func make(opts: Dictionary) -> Node:
 	m.url = str(opts.get("mind", "")).trim_suffix("/")
 	m.model = str(opts.get("mind_model", "local"))
 	m.key_env = str(opts.get("mind_key_env", ""))
+	m.load_config(str(opts.get("minds", "")))
 	return m
+
+
+static func base_of(endpoint_url: String) -> String:
+	var b = endpoint_url.strip_edges().trim_suffix("/")
+	for tail in ["/chat/completions", "/completions"]:
+		b = b.trim_suffix(tail)
+	return b
+
+
+static func home_address(address: String) -> bool:
+	# A private, loopback, link-local or private-overlay (100.64.0.0/10) address.
+	if address.find(":") >= 0:
+		var a6 = address.to_lower()
+		return a6 == "::1" or a6.begins_with("fc") or a6.begins_with("fd") or a6.begins_with("fe8") \
+			or a6.begins_with("fe9") or a6.begins_with("fea") or a6.begins_with("feb")
+	var q = address.split(".")
+	if q.size() != 4:
+		return false
+	var a = int(q[0])
+	var b = int(q[1])
+	return a == 10 or a == 127 or (a == 172 and b >= 16 and b <= 31) or (a == 192 and b == 168) \
+		or (a == 169 and b == 254) or (a == 100 and b >= 64 and b <= 127)
+
+
+static func home_network(base: String) -> bool:
+	# Isolated: the being's world never reaches the internet. An endpoint must be a home
+	# address, or a name that resolves only to home addresses.
+	var host = base.get_slice("://", 1).get_slice("/", 0)
+	if host.begins_with("["):
+		host = host.get_slice("]", 0).trim_prefix("[")
+	elif host.count(":") == 1:
+		host = host.get_slice(":", 0)
+	if host == "":
+		return false
+	if host.is_valid_ip_address():
+		return home_address(host)
+	var found = IP.resolve_hostname_addresses(host)
+	if found.is_empty():
+		return false
+	for address in found:
+		if not home_address(address):
+			return false
+	return true
+
+
+func load_config(path: String) -> void:
+	if path == "" or path == "true":
+		var guess = ProjectSettings.globalize_path("res://").path_join("../minds.json").simplify_path()
+		path = guess if FileAccess.file_exists(guess) else ""
+	if path == "":
+		return
+	if not FileAccess.file_exists(path):
+		push_warning("no minds configuration at %s: the people talk with templates" % path)
+		return
+	var data = JSON.parse_string(FileAccess.get_file_as_string(path))
+	if typeof(data) != TYPE_DICTIONARY:
+		push_warning("%s is not a JSON object: the people talk with templates" % path)
+		return
+	config_path = path
+	default_endpoint = data.get("default", {}) if typeof(data.get("default", {})) == TYPE_DICTIONARY else {}
+	people_config = data.get("people", {}) if typeof(data.get("people", {})) == TYPE_DICTIONARY else {}
+	timeout = float(data.get("timeout", timeout))
+	max_tokens = int(data.get("max_tokens", max_tokens))
+	retry_seconds = float(data.get("retry_seconds", retry_seconds))
+	print("people's minds: %s" % path)
+
+
+func endpoint_for(person) -> Dictionary:
+	# The configuration's entry for this person, else its default; else the person's own
+	# "mind" in people.json; else --mind. {} means templates.
+	var name_: String = person.agent.name
+	var spec: Dictionary = {}
+	if people_config.has(name_) and typeof(people_config[name_]) == TYPE_DICTIONARY:
+		spec = people_config[name_]
+	elif str(default_endpoint.get("url", "")) != "":
+		spec = default_endpoint
+	elif person.character.get("mind", {}).has("url"):
+		spec = person.character["mind"]
+	elif mode == "llm":
+		spec = {"url": url, "model": model, "key_env": key_env}
+	if not base_of(str(spec.get("url", ""))).begins_with("http"):
+		return {}
+	var b = base_of(str(spec["url"]))
+	if not home_network(b):
+		if not refused.has(b):
+			refused[b] = true
+			print("  %s talks with templates: %s is not on the home network (the world never reaches the internet)" % [
+				name_, b])
+		return {}
+	return {"base": b, "model": str(spec.get("model", model)), "key_env": str(spec.get("key_env", key_env))}
+
+
+func _ready() -> void:
+	# Probe every configured endpoint once the world has its people.
+	await get_tree().process_frame
+	var world = get_parent()
+	if world == null or not ("people" in world):
+		return
+	for p in world.people.values():
+		var e = endpoint_for(p)
+		if e.is_empty():
+			print("  %s talks with templates" % p.agent.name)
+		else:
+			probe(e, p.agent.name)
+
+
+func probe(endpoint: Dictionary, who: String = "") -> void:
+	var b: String = endpoint["base"]
+	if checked.has(b) and Time.get_ticks_msec() / 1000.0 - float(checked[b]) < 1.0:
+		return
+	checked[b] = Time.get_ticks_msec() / 1000.0
+	var http = HTTPRequest.new()
+	http.timeout = minf(timeout, 5.0)
+	add_child(http)
+	var headers = []
+	var kv: String = endpoint.get("key_env", "")
+	if kv != "" and OS.has_environment(kv):
+		headers.append("Authorization: Bearer " + OS.get_environment(kv))
+	http.request_completed.connect(func(result: int, code: int, _h, _data: PackedByteArray):
+		var ok = result == HTTPRequest.RESULT_SUCCESS and code >= 200 and code < 300
+		var was = reachable.get(b, null)
+		reachable[b] = ok
+		if was != ok:
+			if ok:
+				print("  %s talks through %s at %s" % [who if who != "" else "a person", endpoint["model"], b])
+			else:
+				print("  %s talks with templates: %s does not answer (tried again in %d s)" % [
+					who if who != "" else "a person", b, int(retry_seconds)])
+		http.queue_free())
+	if http.request(b + "/models", headers, HTTPClient.METHOD_GET) != OK:
+		reachable[b] = false
+		http.queue_free()
 
 
 func poll(person) -> Array:
@@ -36,11 +183,14 @@ func poll(person) -> Array:
 
 
 func reply(person, speaker, text: String) -> String:
-	var endpoint: Dictionary = person.character.get("mind", {})
-	var use_url = str(endpoint.get("url", url)).trim_suffix("/")
-	if (mode == "llm" or endpoint.has("url")) and use_url.begins_with("http"):
-		_ask_llm(person, speaker, text, use_url, str(endpoint.get("model", model)))
-		return ""
+	var e = endpoint_for(person)
+	if not e.is_empty():
+		var b: String = e["base"]
+		if bool(reachable.get(b, false)):
+			_ask_llm(person, speaker, text, b, e["model"])
+			return ""
+		if Time.get_ticks_msec() / 1000.0 - float(checked.get(b, -1e9)) >= retry_seconds:
+			probe(e, person.agent.name)              # not answering: templates, and try again later
 	return answer(person, speaker, text)
 
 
@@ -212,7 +362,7 @@ func _ask_llm(person, speaker, text: String, endpoint: String, model_name: Strin
 	for line in person.history.slice(maxi(0, person.history.size() - 8)):
 		messages.append({"role": "assistant" if line[0] == me.name else "user", "content": "%s: %s" % [line[0], line[1]] if line[0] != me.name else str(line[1])})
 	messages.append({"role": "user", "content": "%s: %s" % [who, text]})
-	var body = JSON.stringify({"model": model_name, "messages": messages, "max_tokens": 90, "temperature": 0.7})
+	var body = JSON.stringify({"model": model_name, "messages": messages, "max_tokens": max_tokens, "temperature": 0.7})
 	var headers = ["Content-Type: application/json"]
 	if key_env != "" and OS.has_environment(key_env):
 		headers.append("Authorization: Bearer " + OS.get_environment(key_env))
@@ -232,6 +382,7 @@ func _ask_llm(person, speaker, text: String, endpoint: String, model_name: Strin
 					said = said.substr(me.name.length() + 1).strip_edges()
 		if said == "":
 			said = fallback
+			reachable[endpoint] = false            # it failed: templates until it answers again
 		_ready_replies.get_or_add(id, []).append(said.left(300))
 		_pending[id] = int(_pending.get(id, 1)) - 1
 		http.queue_free())

@@ -34,6 +34,17 @@ what it holds, and everything the owner's avatar hears. It needs no network beyo
 server (no external scripts). A being near the avatar hears the owner's words as
 `Heard(speaker="<owner's name>")`; the owner is known to everyone by name.
 
+`world/visitor.py` is the visitor's side from Python (join, say, walk, listen): what the
+life's end-to-end test and `system_check.py` walk in with. `--minds world/minds.json`
+gives the people their small models, one place for both worlds
+(`world/people_minds.py`; templates where none answers, and only on the home network).
+
+**Its name.** A being with no name yet joins with `"unnamed": true`: its `name` is then a
+handle no one in the house calls it by (the people greet it without a name). Once its
+owner names it, the brain sends `{"type": "rename", "name": "Nova"}` (`World.rename`,
+`RealisticWorld.rename`): it is called that from then on, everyone in the house knows it
+by it, and it joins again as that (`brain/embodiment/identity.py`).
+
 With `--clock real` the world's time of day is the machine's local time, so night in
 the world is the being's real night (`docs/night.md`: it sleeps 01:00–05:00). A being
 whose connection drops without `leave` keeps its body where it was (asleep in bed, say)

@@ -1,0 +1,274 @@
+"""Growing up: accelerated days in the fast reference world, then real time.
+
+A newborn body learns fastest where time is cheap. The fast reference world
+(``world/world.py``) is the same house as the realistic one — the same rooms, the same
+ids, the same people with the same routines and beliefs, the same senses and needs — so
+what it learns there carries over when it moves into the realistic world. Its early life
+is lived there **accelerated**: several beings at once, each in its own copy of the
+house, the clock swept from morning to late evening over the day's stretches (so it meets
+the household at breakfast, in the garden, by the evening fire), one of them in the
+kitchen that resets for learning to eat (``reference.Feeding``); every stretch is lived
+and then learned from (``life.Life``), with a caregiver's hand that fades with age. Each
+accelerated day ends with a **compressed night** — the night's own phases (consolidate,
+practice, connect, tune), each with its share, in ``night_minutes`` of real time.
+
+``LifeSchedule`` (``<checkpoint>.life.json``) is where it is in that: how many
+accelerated days it is to live, how many it has, and then ``realtime``. Every day is
+saved before the next begins (the weights with its body and the connections it formed,
+the optimizer, its age; the tuner; the practice logs; its autobiography), so a stopped
+run continues where it stopped.
+
+**When**: ``grow_when="now"`` lives the days straight away (the bring-up evening, say);
+``"night"`` lives them inside the night window instead — ``grow_phase`` is a phase of its
+real nights, beside relive/consolidate/practice/connect/tune — while by day it already
+lives in the realistic world. Either way no training waits for a week: every day and
+every night is measured and kept or undone before it ends.
+
+**By default** its infancy is two accelerated days (``INFANCY_DAYS``): the caregiver's
+hand fades from ``--guidance`` at birth to none by the end of day 2
+(``LifeSchedule.fading``), and then it moves into the realistic world, where its owner
+can visit and talk to it.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import os
+import time
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Callable, Dict, List, Optional
+
+#: The waking day an accelerated day's stretches are spread over (hours, world clock).
+MORNING, EVENING = 7.0, 23.0
+#: Its infancy: days 0-2 accelerated, then the realistic world in real time (the owner
+#: talks to it from day 2 on).
+INFANCY_DAYS = 2
+
+
+@dataclass
+class LifeSchedule:
+    path: Optional[Path] = None
+    accelerated_days: int = INFANCY_DAYS   # how many it is to live accelerated
+    day_steps: int = 200               # learning steps (stretches x beings) in a day
+    days_done: int = 0
+    steps_today: int = 0
+    stage: str = "accelerated"         # accelerated | realtime
+    grow_when: str = "now"             # now | night
+    history: List[Dict[str, object]] = field(default_factory=list)
+
+    @staticmethod
+    def path_for(checkpoint) -> Path:
+        checkpoint = Path(checkpoint)
+        return checkpoint.with_name(checkpoint.name + ".life.json")
+
+    @classmethod
+    def load(cls, checkpoint, accelerated_days: Optional[int] = None,
+             day_steps: Optional[int] = None, grow_when: Optional[str] = None) -> "LifeSchedule":
+        path = cls.path_for(checkpoint)
+        schedule = cls(path=path)
+        if path.exists():
+            data = json.loads(path.read_text(encoding="utf-8"))
+            for key in ("accelerated_days", "day_steps", "days_done", "steps_today", "stage",
+                        "grow_when", "history"):
+                if key in data:
+                    setattr(schedule, key, data[key])
+        if accelerated_days is not None:
+            schedule.accelerated_days = int(accelerated_days)
+        if day_steps is not None:
+            schedule.day_steps = max(1, int(day_steps))
+        if grow_when is not None:
+            schedule.grow_when = grow_when
+        if schedule.days_done < schedule.accelerated_days:
+            schedule.stage = "accelerated"
+        elif schedule.stage == "accelerated":
+            schedule.stage = "realtime"
+        return schedule
+
+    def save(self) -> None:
+        if self.path is None:
+            return
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        data = {k: v for k, v in asdict(self).items() if k != "path"}
+        temporary = self.path.with_suffix(self.path.suffix + ".tmp")
+        temporary.write_text(json.dumps(data, indent=1), encoding="utf-8")
+        os.replace(temporary, self.path)
+
+    @property
+    def growing(self) -> bool:
+        return self.stage == "accelerated" and self.days_done < self.accelerated_days
+
+    def progress(self) -> float:
+        """How much of its accelerated infancy it has lived, 0..1."""
+        if self.accelerated_days <= 0:
+            return 1.0
+        done = self.days_done + self.steps_today / max(self.day_steps, 1)
+        return min(done / self.accelerated_days, 1.0)
+
+    def fading(self, start: float) -> Callable[[float], float]:
+        """The caregiver's hand over its infancy: ``start`` at birth, gone when it moves
+        into real time (by the schedule's progress, not by the curriculum's age, which
+        two days of steps barely move)."""
+        return lambda age: max(float(start) * (1.0 - self.progress()), 0.0)
+
+    def hour(self) -> float:
+        """Where in the waking day the next stretch is lived (world clock)."""
+        share = self.steps_today / max(self.day_steps, 1)
+        return MORNING + (EVENING - MORNING) * min(share, 1.0)
+
+    def describe(self) -> str:
+        if self.growing:
+            return (f"growing up: accelerated day {self.days_done + 1} of "
+                    f"{self.accelerated_days} ({self.steps_today}/{self.day_steps} steps; "
+                    f"lived {'at night' if self.grow_when == 'night' else 'now'})")
+        return (f"living in real time ({self.days_done} accelerated day(s) behind it)"
+                if self.accelerated_days else "living in real time")
+
+
+# ------------------------------------------------------------------ worlds
+def reference_worlds(cfg, beings: int, seed: int = 0) -> List[object]:
+    """Its copies of the house: the first a kitchen that resets (learning to eat), the
+    rest the whole house with the household in it. With vision, every one renders."""
+    from world import World
+
+    from .reference import Feeding
+
+    renders = "vision" in cfg.modalities
+    size = max(int(cfg.image_size), 64)
+    out: List[object] = []
+    for index in range(max(int(beings), 1)):
+        if index == 0 and beings > 1:
+            out.append(Feeding(seed=seed, eyes=renders, view_size=size))
+        else:
+            out.append(World(seed=seed + index, start="07:00", eyes=renders, view_size=size))
+    return out
+
+
+def sweep_clock(worlds, hour: float) -> None:
+    """Every whole-house copy to ``hour`` (the kitchen that resets keeps its own time)."""
+    for world in worlds:
+        set_time = getattr(world, "set_time", None)
+        if callable(set_time):
+            set_time(hour)
+
+
+def live_day(life, schedule: LifeSchedule, deadline: Optional[float] = None,
+             log: Callable[[str], None] = print, log_every: int = 20) -> Dict[str, float]:
+    """Live (and learn) the rest of today's accelerated day, or until ``deadline``
+    (``time.monotonic()``). Returns the last step's metrics."""
+    metrics: Dict[str, float] = {}
+    began = time.monotonic()
+    worlds = [being.world for being in life.beings]
+    while schedule.steps_today < schedule.day_steps:
+        if deadline is not None and time.monotonic() > deadline:
+            break
+        sweep_clock(worlds, schedule.hour())
+        metrics = life.step()
+        schedule.steps_today += 1
+        if schedule.steps_today % log_every == 0 or schedule.steps_today == schedule.day_steps:
+            log(f"[grow] day {schedule.days_done + 1}: step {schedule.steps_today}/"
+                f"{schedule.day_steps} · {schedule.hour():05.2f}h · loss "
+                f"{metrics.get('loss', float('nan')):.3f} · reward "
+                f"{metrics.get('world_reward', 0):+.3f} · guidance "
+                f"{metrics.get('guidance', 0):.2f} · "
+                f"{(time.monotonic() - began) / max(schedule.steps_today, 1):.2f}s/step")
+    return metrics
+
+
+def end_of_day(schedule: LifeSchedule, metrics: Dict[str, float], seconds: float) -> None:
+    schedule.history.append({"day": schedule.days_done + 1, "ended": time.time(),
+                             "seconds": round(seconds, 1),
+                             **{k: round(float(v), 4) for k, v in metrics.items()
+                                if isinstance(v, (int, float)) and k in
+                                ("loss", "world_reward", "agency", "imitation", "guidance",
+                                 "age_years")}})
+    schedule.days_done += 1
+    schedule.steps_today = 0
+    if schedule.days_done >= schedule.accelerated_days:
+        schedule.stage = "realtime"
+    schedule.save()
+
+
+# ------------------------------------------------------------------ nights
+def night_phases(trainer, checkpoint: Path, corpora: Path, journal: Path, tuner,
+                 state: Optional[Path] = None, batch_size: int = 4,
+                 max_forgetting: float = 0.02) -> Dict[str, object]:
+    """The night's phases on ``trainer`` (consolidate, practice, connect, tune)."""
+    from ..agency.night import connect_phase, consolidate_phase, tonight, tune_phase
+    from ..agency.practice import practice_phase
+    from ..agency.sleep import text_root
+
+    if not Path(corpora).exists():
+        return {}
+    corpus = text_root(corpora)
+    common = dict(batch_size=batch_size, max_forgetting=max_forgetting)
+    began = tonight(journal)
+    phases = {
+        "consolidate": consolidate_phase(trainer, journal, corpus, None, trainer.self_model,
+                                         **common),
+        "practice": practice_phase(trainer, journal, corpus, None, trainer.self_model,
+                                   state=state, logs=checkpoint, **common),
+        "tune": tune_phase(trainer, journal, corpus, tuner, None, trainer.self_model,
+                           since=began, **common),
+    }
+    connect = connect_phase(trainer, journal, corpus, since=began, **common)
+    if connect is not None:
+        phases["connect"] = connect
+    return phases
+
+
+def compressed_night(trainer, phases: Dict[str, object], minutes: float, window=None,
+                     log: Callable[[str], None] = print):
+    """An accelerated day's night: every phase with its share, in ``minutes``."""
+    from ..agency.night import DEFAULT_PHASES, Window, remember_night, run_night
+    from .night import compressed
+
+    window = window or Window()
+    start = dt.datetime.combine(dt.date.today(), window._times()[0])
+    scaled, clock = compressed(phases, window, start, minutes)
+    report = run_night(scaled, window, order=DEFAULT_PHASES, clock=clock, log=log)
+    remember_night(trainer.self_model, report,
+                   age_years=float(getattr(trainer.curriculum, "age_years", 0.0) or 0.0))
+    return report
+
+
+def save_everything(trainer, checkpoint: Path, tuner=None) -> bool:
+    """The day kept: weights (with its body and the connections it formed), optimizer,
+    age, its autobiography beside the checkpoint, and what it learned about tuning."""
+    from ..agency.build import save_tuner, self_model_path
+
+    saved = trainer.save(checkpoint)
+    trainer.self_model.save(self_model_path(checkpoint))
+    if tuner is not None:
+        save_tuner(tuner, checkpoint)
+    return bool(saved.get("saved"))
+
+
+def grow_phase(trainer, schedule: LifeSchedule, make_worlds: Callable[[], list],
+               guidance, names: Optional[List[str]] = None,
+               log: Callable[[str], None] = print):
+    """A phase of its real nights (``grow_when="night"``): accelerated days in the
+    reference world, within the phase's budget, until the schedule's days are lived."""
+
+    def run(minutes: float) -> Dict[str, object]:
+        if not schedule.growing:
+            return {"summary": "grown: no accelerated days left", "kept": False}
+        from .life import Life
+
+        deadline = time.monotonic() + minutes * 60.0
+        worlds = make_worlds()
+        life = Life(trainer, worlds, names=names, guidance=guidance)
+        began, days, metrics = time.monotonic(), 0, {}
+        while schedule.growing and time.monotonic() < deadline:
+            metrics = live_day(life, schedule, deadline=deadline, log=log)
+            if schedule.steps_today >= schedule.day_steps:
+                end_of_day(schedule, metrics, time.monotonic() - began)
+                days += 1
+        schedule.save()
+        return {"summary": f"lived {days} accelerated day(s) in the reference house "
+                           f"({schedule.days_done}/{schedule.accelerated_days} done; "
+                           f"loss {metrics.get('loss', float('nan')):.3f})",
+                "kept": bool(metrics)}
+
+    return run

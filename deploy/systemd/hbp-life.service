@@ -1,0 +1,26 @@
+# The life (DGX Spark). Its infancy (days 0-2) is lived accelerated in the reference house,
+# then it lives in the realistic world in real time and sleeps 01:00-05:00 inside this
+# process (to bed, relive, consolidate, practice, connect, tune; awake by 05:00).
+#   cp deploy/systemd/hbp-*.service deploy/systemd/hbp-*.timer ~/.config/systemd/user/
+#   cp deploy/life.env.example ~/.config/hbp/life.env   (edit it)
+#   systemctl --user daemon-reload && systemctl --user enable --now hbp-life.service
+#   loginctl enable-linger $USER          (so it lives while you are logged out)
+[Unit]
+Description=Human Brain Project: the life (run_life.py)
+After=network-online.target hbp-coordinator.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/human-brain-project
+EnvironmentFile=%h/.config/hbp/life.env
+ExecStart=%h/human-brain-project/.venv/bin/python run_life.py --world ${WORLD} --checkpoint ${CHECKPOINT} $LIFE_ARGS
+# A stop saves it (Living.save on SIGINT); a crash restarts it and it takes its body back.
+KillSignal=SIGINT
+TimeoutStopSec=120
+Restart=always
+RestartSec=30
+Nice=-2
+
+[Install]
+WantedBy=default.target

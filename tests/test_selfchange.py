@@ -163,7 +163,9 @@ def test_how_it_is_measured_and_the_gate_are_out_of_reach(repo):
                  "world/people.py", "world/realistic/scripts/people.gd", "world/api.py",
                  "live_in_world.py", "brain/embodiment/objective.py", "brain/embodiment/senses.py",
                  "brain/embodiment/life.py",
-                 "brain/agency/sleep.py", "brain/agency/practice.py", "night.py"):
+                 "brain/agency/sleep.py", "brain/agency/practice.py", "night.py",
+                 "run_life.py", "brain/embodiment/growing.py", "brain/embodiment/identity.py",
+                 "world/people_minds.py", "world/visitor.py", "deploy/systemd/hbp-night.timer"):
         assert is_protected(path), path
     for path in ("brain/helpers.py", "brain/agency/mind.py", "tests/self/test_mine.py", "talk.py",
                  "brain/agency/thinking.py", "brain/regions/motor_cortex.py"):
