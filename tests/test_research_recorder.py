@@ -888,3 +888,35 @@ def test_system_check_sees_the_accounts_the_writer_and_the_anchor(tmp_path, monk
     checklist = sc.Checklist()
     sc.check_accounts(checklist, tmp_path / "nowhere", None, None, unit_dir=tmp_path / "no-units")
     assert [c.state for c in checklist.checks] == [sc.SKIP]
+
+
+def test_a_refusal_at_the_door_is_read_even_when_the_request_could_not_be_sent(tmp_path, monkeypatch):
+    """On a busy machine the writer can refuse and close before the client's hello is
+    sent: the client must still read the refusal waiting for it, not call the writer gone."""
+    from brain.research import recorder
+
+    accounts = []
+    writer = _writer(tmp_path, life=(5001,), admin=(5002,), max_clients=1,
+                     credentials=lambda conn: (4242, accounts.pop(0), 4242))
+    real_send = recorder.send_message
+    try:
+        accounts.append(5001)
+        life = _remote(tmp_path)
+        calls = []
+
+        def send_after_the_close(conn, message, timeout=None):
+            if message.get("op") == "hello" and not calls:
+                calls.append(1)
+                import time as _time
+                _time.sleep(0.3)                      # the writer has refused and closed by now
+                raise BrokenPipeError(32, "Broken pipe")
+            return real_send(conn, message, timeout=timeout)
+
+        monkeypatch.setattr(recorder, "send_message", send_after_the_close)
+        accounts.append(5001)
+        with pytest.raises(RecorderRefused, match="at once"):
+            _remote(tmp_path)
+        monkeypatch.setattr(recorder, "send_message", real_send)
+        life.close()
+    finally:
+        writer.stop()

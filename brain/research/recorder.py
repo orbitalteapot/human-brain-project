@@ -798,8 +798,17 @@ class RemoteRecord:
     def _exchange(self, request: Dict[str, Any]) -> Any:
         conn = self._sock
         try:
-            send_message(conn, request, timeout=self.timeout)
-            reply = receive_message(conn, self.max_reply, timeout=self.timeout)
+            try:
+                send_message(conn, request, timeout=self.timeout)
+            except OSError:
+                # The writer may refuse at the door and close before our request is sent
+                # (a busy machine): its refusal is already waiting to be read, so read it
+                # rather than report the writer as gone.
+                reply = receive_message(conn, self.max_reply, timeout=min(self.timeout, 2.0))
+                if not isinstance(reply, dict) or reply.get("ok", True):
+                    raise
+            else:
+                reply = receive_message(conn, self.max_reply, timeout=self.timeout)
         except RecorderProtocolError:
             self._drop()
             raise

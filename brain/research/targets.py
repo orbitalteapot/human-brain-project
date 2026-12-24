@@ -278,7 +278,10 @@ class ForkLife:
 
     # -------------------------------------------------------------- people
     def bring(self, who: str) -> None:
-        """``who`` comes up to it: 0.8 m in front of it, facing it (a visitor joins first)."""
+        """``who`` comes up to it: 0.8 m in front of it, facing it (a visitor joins first).
+        In the reference world, never through a wall: if it faces a wall (or lies against
+        one), the nearest spot around it with nothing between them is taken, so what they
+        say reaches it as words."""
         import math
 
         obs = self.living.being.observation
@@ -293,7 +296,17 @@ class ForkLife:
             agent.present = True
             if agent.asleep:
                 agent.asleep = False
-            world.place_agent(who, tx, ty, heading + math.pi)
+            for distance in (0.8, 1.0, 0.6, 1.2):
+                for turn in (0.0, 0.785, -0.785, 1.571, -1.571, 2.356, -2.356, math.pi):
+                    angle = heading + turn
+                    world.place_agent(who, x + distance * math.cos(angle), y + distance * math.sin(angle))
+                    clear = not world.blockers.crossings((x, y), (agent.x, agent.y))
+                    if clear and math.hypot(agent.x - x, agent.y - y) <= 1.5:
+                        break
+                else:
+                    continue
+                break
+            agent.heading = math.atan2(y - agent.y, x - agent.x)       # facing it
         else:
             if not self.admin.place(who, tx, ty, heading + math.pi):
                 raise StepFailed(f"{who} is not in the fork's world (a visitor must have joined it)")
