@@ -338,7 +338,7 @@ sudoedit /etc/hbp/record.env                               # ANCHOR_TARGETS: whe
 systemctl --user disable --now hbp-life.service hbp-research-page.service hbp-battery.timer \
     hbp-night.timer hbp-coordinator.service                # your own units, if step 4 started them
 sudo systemctl enable --now hbp-record.service hbp-coordinator.service hbp-life.service \
-    hbp-research-page.service hbp-battery.timer hbp-anchor.timer
+    hbp-research-page.service hbp-battery.timer hbp-anchor.timer hbp-verify.timer
 ```
 
 `accounts.sh` (idempotent; `--dry-run` says what it would do) makes the accounts and the

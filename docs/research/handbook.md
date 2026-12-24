@@ -399,7 +399,7 @@ With an account in `hbp-research` (or by the owner), the same from the command l
 
 ```bash
 cd /srv/hbp/code && . .venv/bin/activate
-python -m brain.research --root /srv/hbp/research verify          # walk the chain
+python -m brain.research --root /srv/hbp/research verify          # check the chain (--full: every row)
 python -m brain.research --root /srv/hbp/research head            # seq and hash, to note as an anchor
 python -m brain.research --root /srv/hbp/research sessions
 python -m brain.research.report s-20270105-140200-a1b2 --root /srv/hbp/research --out session.html

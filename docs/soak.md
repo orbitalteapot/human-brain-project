@@ -276,7 +276,7 @@ position elsewhere (`ForkLife`, `eval/selfhood.py`), and how much conversation t
 is a decision about what it remembers.
 
 **C. The research record and its checks grow with the whole life** (`brain/research/record.py`,
-`anchor.py`). ~1 KB of rows per awake tick (an `action` row of 460-520 B every tick, a `world`
+`anchor.py`). **The checks: fixed** (after the soak, `brain/research/verified.py`; below). ~1 KB of rows per awake tick (an `action` row of 460-520 B every tick, a `world`
 row of 365-425 B for most ticks while a newborn bumps into things, and the conversation's
 `said`/`heard` rows), and a 1.6 KB `state` row a second. `verify` walks the whole chain: 0.8 s
 at 36,000 rows on day 1, 13.4 s at 531,000 on day 10 (~22 us a row), and `anchor.push` and
@@ -285,6 +285,20 @@ at 36,000 rows on day 1, 13.4 s at 531,000 on day 10 (~22 us a row), and `anchor
 year a daily anchor costs hours. Suggested: verify from the newest anchor that still holds (the
 anchors prove the prefix; `hashes_at` already reads only to the anchored rows), compress day
 files once closed, and fold an `action` row into the next when nothing changed.
+
+*Fixed:* routine checks no longer walk what is already verified. A *verified prefix*
+(`research/verified.jsonl`) keeps, for each closed day, its size, SHA-256, rows, first seq,
+link and last hash; each daily anchor carries the prefix's newest entry, so whoever rewrites a
+day and the prefix together is caught by the other machine's anchors. Each anchor push and
+check, `analysis.check` (and so the research page), `python -m brain.research verify`,
+governance's checks, the writer as it starts and `system_check` confirm closed days by their
+digest and walk only the rest; forgetting re-verifies the days it rewrites inside the writer
+and says so in a `record.verified` row; the whole walk runs weekly (`hbp-verify.timer`) and on
+demand (`--full`). On a synthetic record of a million rows over ten days, a check went from 26
+s to 1.8 s and a push from 35 s to 2.1 s (`docs/research/capture.md`, "Checking the chain";
+the threat model: `docs/security-review.md`, M8). The record's size is unchanged: compressing
+closed days would save about three quarters of it, and is measured there but not done; folding
+`action` rows is still open.
 
 **D. A fork copies everything, twice** (`brain/research/fork.py`). `Experiment.create` copies
 the checkpoint (weights and optimizer state), the two episodic rings, the mind, the
@@ -370,7 +384,8 @@ moment vectors and the episodic rings do (scaled below).
 | record: `state` rows | 1 a second, 1.5-1.65 KB | 130-140 MB | 48-52 GB | 1 Hz, the default |
 | **record, all** | ~1 KB a tick + 1.6 KB a second | **0.5 GB** | **~180 GB** | 0.3 GB/day with a practised body and a quiet house |
 | record rows | | 0.8-0.95 M | 300-350 M | |
-| `verify` (and each anchor push and check) | 21-26 us a row, linear | +19-25 s of verify per day lived | ~2 h per verify after a year, twice a day for the anchor | finding C |
+| the whole walk (`verify --full`, weekly) | 21-26 us a row, linear | +19-25 s per day lived | ~2 h after a year, once a week (`hbp-verify.timer`) | finding C |
+| a routine check (each anchor push and check, the page, analysis) | hashing ~1 GB/s over closed days; 25 us a row after the prefix | +0.5 s of hashing per day lived | ~3 min of hashing and ~30 s of rows after a year, once a day for the anchor | finding C, fixed |
 | lifelog | 10-160 B a tick | 4-60 MB | 1.5-21 GB | its embedder is 128 wide on any brain |
 | moment vectors (`memory/episodes/d2560`) | 0.02-0.37 moments a tick | 7k-132k moments: 35 MB-0.7 GB | 13-245 GB | 5 KB each at width 2,560; the index (`slot`) ~100 B each in memory for ever |
 | logs beside the checkpoint (`*.jsonl`) | 47-436 B a tick | 17-157 MB | 6-57 GB | never rotated; copied into every fork (D) |

@@ -37,7 +37,8 @@ the life's folders yourself (they are its own), so give its files by absolute pa
 | always | the research page, port 8090 | `hbp-research-page.service` |
 | 01:00-05:00 | its night, inside the life (diary, relive, consolidate, practice, connect, tune, improve) | (`hbp-life`) |
 | 05:30 | the daily battery on a fork of the newest checkpoint, on the CPU | `hbp-battery.timer` |
-| 06:10 (up to 10 min later) | the daily anchor: the record's newest hash to another machine | `hbp-anchor.timer` |
+| 06:10 (up to 10 min later) | the daily anchor: the record's newest hash and its verified prefix's to another machine, after a routine check of the chain | `hbp-anchor.timer` |
+| Sunday 07:20 (up to 10 min later) | the record's whole walk: every row, through every anchor | `hbp-verify.timer` |
 
 On the world PC: `hbp-world.service` (user unit) and the person-runner (`python -m
 world.people_host`, started by hand, [setup.md](setup.md) step 3). On the GPU PC:
@@ -155,7 +156,11 @@ It says which anchors hold and, if one does not, between which rows history chan
 where the two logs disagree.
 
 **The whole chain.** `.venv/bin/python -m brain.research --root /srv/hbp/research verify`
-(it reads the whole record; it takes a while on a long life).
+checks it the routine way: closed days the anchored verified prefix vouches for by their
+digest, the rest row by row (minutes, even on a long life). `verify --full` reads every
+row (hours on a long life); `hbp-verify.timer` does that each Sunday through the other
+machine's anchors, and `system_check` says when it last did (`docs/research/capture.md`,
+"Checking the chain").
 
 **The welfare rules against the week.** `... welfare --root /srv/hbp/research replay`
 says what the rules would have raised. Use it before you change a threshold (section 5).
@@ -465,7 +470,9 @@ What forgetting removes and what it cannot reach is in
        --root /srv/hbp/research --key /srv/hbp/record/.ssh/hbp-anchor --ssh hbp-anchor@<anchor machine>
    ```
 
-   Forgetting keeps every hash, so every anchor still holds. Then write the visitors file
+   Forgetting keeps every hash, so every anchor still holds. The closed days it rewrote are
+   walked row by row (the writer gave them new entries in the verified prefix and said so in
+   a `record.verified` row) until the next anchor vouches for them. Then write the visitors file
    again, which no longer lists them (it is the record account's to write: the withdrawal
    says so if it could not), copy it to the world PC and start the household's runner there:
 
