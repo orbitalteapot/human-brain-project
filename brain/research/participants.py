@@ -246,19 +246,20 @@ def _print_list(registry: Registry) -> None:
 def _stores(args):
     from .governance import Stores
 
-    return Stores(record=args.root, checkpoint=args.checkpoint,
-                  household=args.household_memory if str(args.household_memory) else None,
-                  journal=args.journal if str(args.journal) else None)
+    return Stores(record=args.root, checkpoint=Path(args.checkpoint) if args.checkpoint else None,
+                  household=Path(args.household_memory) if args.household_memory else None,
+                  journal=Path(args.journal) if args.journal else None)
 
 
 def _store_arguments(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--checkpoint", type=Path, default=Path("checkpoints/brain.pt"),
+    # Text, not Path: Path("") is ".", and '' must mean "none", not this folder.
+    parser.add_argument("--checkpoint", default="checkpoints/brain.pt",
                         help="the brain checkpoint the life lives on: its folder holds the "
                              "mind state, memory and diary (default %(default)s)")
-    parser.add_argument("--household-memory", type=Path, default=Path("world/.people"),
+    parser.add_argument("--household-memory", default="world/.people",
                         help="what the people of the house remember ('' for none; "
                              "default %(default)s)")
-    parser.add_argument("--journal", type=Path, default=Path("corpora/text/learned/journal.txt"),
+    parser.add_argument("--journal", default="corpora/text/learned/journal.txt",
                         help="the journal its nights learn from ('' for none; default %(default)s)")
 
 

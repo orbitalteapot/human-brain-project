@@ -27,7 +27,7 @@ from brain.eval import voices
 from brain.memory.diary import write_diary
 from brain.memory.entities import EntityStore
 from brain.memory.episodic import EpisodicStore
-from brain.memory.lifelog import LifeLog
+from brain.memory.lifelog import LifeLog, row_terms
 from brain.memory.people import PeopleMemory
 from brain.memory.recollection import EpisodeVectors, LifeMemory
 from brain.memory.state import MindState
@@ -291,6 +291,12 @@ def test_a_withdrawn_person_is_forgotten_everywhere_and_everything_still_verifie
         found = log.keyword(["tomatoes", "sunlight"], k=1)
         assert OTHER_PHRASE in log.row(found[0][0])["text"]
         assert all(PHRASE not in str(log.row(r)) for r, _ in log.nearest(log.embedder(PHRASE), k=10))
+        for i in range(len(log)):                                # the rebuilt indexes agree
+            assert all(i in log.postings(term) for term in row_terms(log.row(i)))
+        for text in (OTHER_PHRASE, "the cup on the table", PHRASE):
+            query = log.embedder(text)
+            assert [r for r, _ in log.nearest(query, 5, exact_below=0)] == \
+                [r for r, _ in log.brute_nearest(query, 5)]
     finally:
         log.close()
     people = PeopleMemory.load(stores.memory / "people")
@@ -358,6 +364,9 @@ def test_the_command_line_withdraws_with_a_dry_run_first(life, capsys):
     assert json.loads((stores.record.parent / "report.json").read_text())["pseudonym"] == "R01"
     assert parts.main(base + ["--yes"]) == 3                        # already withdrawn
     assert "was forgotten then" in capsys.readouterr().out
+    assert parts._stores(parts.argparse.Namespace(root=stores.record, checkpoint="",
+                                                  household_memory="", journal="")).scanned() == \
+        [stores.record], "'' means none, not the current folder"
 
 
 # ------------------------------------------------------------------ the record's part
