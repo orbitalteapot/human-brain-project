@@ -20,6 +20,10 @@ fastapi        # live session + training dashboard
 uvicorn        # ASGI server
 websockets     # the world's socket: world/server.py (through uvicorn) and world/client.py
 
+# Research: the record's tables, exports and reports (brain/research/analysis.py).
+# Exports also write Parquet when pyarrow (below) is installed.
+pandas
+
 # Development
 pytest         # test suite (tests/) — fixtures are synthesized, no corpus needed
 httpx          # required by fastapi's TestClient

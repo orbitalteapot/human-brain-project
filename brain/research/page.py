@@ -1,0 +1,313 @@
+"""The research page: the record's sessions, their reports and exports, and the chain's
+verdict, for researchers on the home network. It only reads.
+
+    python -m brain.research.page --root research --port 8090
+
+Open ``http://<spark>:8090/`` from a PC on the home network, paste the research token
+(``research/.token``, contract section 3: made owner-only, 0600, if there is none, and
+reused after that), and the page lists the sessions; each has its report (opened in a
+new tab, or saved) and its export (a zip of CSVs, the data dictionary and the
+manifest). The head hash and the verdict of a fresh walk of the chain are at the top.
+
+Every request must come from the home network (``world/home_network.py``); every
+``/api`` request must carry ``Authorization: Bearer <token>``. The page itself (``/``)
+holds no data, only the form that asks for the token. Everything served is
+pseudonymised unless the page was started with ``--allow-identified`` and the request
+asks with ``identified=1``.
+
+Reading needs no lock: the page runs beside the living process, which keeps writing. A
+last line still being written is not a break (``analysis.check``).
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import secrets
+import sys
+import threading
+import time
+from pathlib import Path
+from typing import Any, Dict, Optional, Tuple
+
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.responses import HTMLResponse, JSONResponse, Response
+
+from world.home_network import private_address
+
+from . import _charts as c
+from .analysis import BrokenRecord, _sessions, check, head, load
+from .export import Pseudonymiser, export_zip
+from .record import DEFAULT_ROOT, Verdict, day_files, list_sessions
+from .report import development_report, session_report
+
+_SID = re.compile(r"^[A-Za-z0-9._-]{1,80}$")
+_HEADERS = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer"}
+_REPORT_CSP = ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; "
+               "frame-ancestors 'none'")
+_PAGE_CSP = ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; "
+             "img-src data:; frame-ancestors 'none'; form-action 'none'")
+
+
+def research_token(root: Path) -> str:
+    """The research token (``research/.token``): made, readable only by its owner, if
+    there is none; the same file the life's research API reads."""
+    from world.hosting import owner_token
+
+    return owner_token(Path(root) / ".token")
+
+
+class Verifier:
+    """The chain's verdict, walked again whenever a day file changed since the last
+    walk (one walk at a time; callers during a walk wait for it)."""
+
+    def __init__(self, root: Path):
+        self.root = root
+        self._lock = threading.Lock()
+        self._key: Optional[Tuple] = None
+        self._verdict: Optional[Verdict] = None
+        self.checked_at: Optional[float] = None
+        self.seconds: Optional[float] = None
+
+    def _state(self) -> Tuple:
+        return tuple((p.name, p.stat().st_size, p.stat().st_mtime_ns) for p in day_files(self.root))
+
+    def verdict(self, fresh: bool = False) -> Verdict:
+        with self._lock:
+            key = self._state()
+            if fresh or key != self._key or self._verdict is None:
+                started = time.monotonic()
+                self._verdict = check(self.root)
+                self.seconds = time.monotonic() - started
+                self._key, self.checked_at = key, time.time()
+            return self._verdict
+
+    def describe(self, fresh: bool = False) -> Dict[str, Any]:
+        verdict = self.verdict(fresh)
+        return {"ok": verdict.ok, "rows": verdict.rows, "head": verdict.head, "problem": verdict.problem,
+                "verdict": verdict.describe(), "checked_at": self.checked_at, "seconds": self.seconds}
+
+
+def create_app(root: Path = DEFAULT_ROOT, token: Optional[str] = None, allow_identified: bool = False) -> FastAPI:
+    """The page's app. ``token``: the bearer token (default: ``research/.token``, made
+    if missing). ``allow_identified``: let a request ask for names (``identified=1``)."""
+    root = Path(root)
+    token = token or research_token(root)
+    verifier = Verifier(root)
+    app = FastAPI(title="Research record", docs_url=None, redoc_url=None, openapi_url=None)
+    app.state.root, app.state.verifier = root, verifier
+
+    def home(request: Request) -> None:
+        host = request.client.host if request.client else None
+        if not private_address(host):
+            raise HTTPException(403, "the research page is for the home network only")
+
+    def bearer(request: Request) -> None:
+        home(request)
+        given = request.headers.get("authorization", "")
+        scheme, _, value = given.partition(" ")
+        if scheme.lower() != "bearer" or not secrets.compare_digest(value.strip().encode(), token.encode()):
+            raise HTTPException(401, "the research token is needed (Authorization: Bearer <token>)",
+                                headers={"WWW-Authenticate": "Bearer"})
+
+    def identified(request: Request) -> bool:
+        asked = request.query_params.get("identified") in ("1", "true", "yes")
+        if asked and not allow_identified:
+            raise HTTPException(403, "names are not served from this page (start it with --allow-identified)")
+        return asked
+
+    def loaded(request: Request, **filters):
+        allow = request.query_params.get("allow_broken") in ("1", "true", "yes")
+        try:
+            return load(root, verdict=verifier.verdict(), allow_broken=allow, **filters)
+        except BrokenRecord as error:
+            raise HTTPException(409, f"{error} Ask with allow_broken=1 to read it anyway.") from None
+
+    def session_id(sid: str) -> str:
+        if not _SID.match(sid) or not (root / "sessions" / f"{sid}.json").exists():
+            raise HTTPException(404, f"no session {sid}")
+        return sid
+
+    @app.get("/", response_class=HTMLResponse, dependencies=[Depends(home)])
+    def index():
+        return HTMLResponse(_PAGE, headers={**_HEADERS, "Content-Security-Policy": _PAGE_CSP})
+
+    @app.get("/api/head", dependencies=[Depends(bearer)])
+    def get_head():
+        return JSONResponse({"head": head(root), "chain": verifier.describe()}, headers=_HEADERS)
+
+    @app.get("/api/verify", dependencies=[Depends(bearer)])
+    def get_verify(fresh: bool = True):
+        """A fresh walk of the whole chain (``fresh=0``: the last one, if nothing changed)."""
+        return JSONResponse({"head": head(root), "chain": verifier.describe(fresh)}, headers=_HEADERS)
+
+    @app.get("/api/sessions", dependencies=[Depends(bearer)])
+    def get_sessions(request: Request):
+        names = identified(request)
+        infos = {info["id"]: info for info in list_sessions(root) if info.get("id")}
+        import pandas as pd
+
+        table = _sessions(root, list(infos), infos, [], pd.DataFrame(), verifier.verdict())
+        out = []
+        pseudonyms = None
+        if not names:
+            from .analysis import read_registry
+
+            registry = read_registry(root)
+            seen = [n for v in table["participant_names"].fillna("") for n in str(v).split(";")] if len(table) else []
+            pseudonyms = Pseudonymiser(registry, seen)
+        for row in table.to_dict(orient="records"):
+            entry = {k: row.get(k) for k in ("id", "title", "protocol", "participant_names", "participant_roles",
+                                             "started", "ended", "duration_s", "end_reason", "open", "learn",
+                                             "live", "source")}
+            entry = {k: (None if isinstance(v, float) and v != v else v) for k, v in entry.items()}
+            if pseudonyms is not None:
+                entry = {k: pseudonyms.text(v) for k, v in entry.items()}
+            entry["start"], entry["end"] = c.when(entry["started"]), c.when(entry["ended"])
+            out.append(entry)
+        return JSONResponse({"sessions": out, "pseudonymised": not names}, headers=_HEADERS)
+
+    @app.get("/api/sessions/{sid}/report", dependencies=[Depends(bearer)])
+    def get_report(sid: str, request: Request):
+        sid = session_id(sid)
+        names = identified(request)
+        html = session_report(loaded(request, session=sid), sid, identified=names)
+        return HTMLResponse(html, headers={**_HEADERS, "Content-Security-Policy": _REPORT_CSP})
+
+    @app.get("/api/development/report", dependencies=[Depends(bearer)])
+    def get_development(request: Request):
+        names = identified(request)
+        html = development_report(loaded(request), identified=names)
+        return HTMLResponse(html, headers={**_HEADERS, "Content-Security-Policy": _REPORT_CSP})
+
+    @app.get("/api/export.zip", dependencies=[Depends(bearer)])
+    def get_export(request: Request, session: Optional[str] = None, start: Optional[float] = None,
+                   end: Optional[float] = None):
+        names = identified(request)
+        if session is not None:
+            session_id(session)
+        data = loaded(request, session=session, start=start, end=end)
+        payload = export_zip(data, pseudonymised=not names)
+        label = session or "record"
+        kind = "identified" if names else "pseudonymised"
+        return Response(payload, media_type="application/zip",
+                        headers={**_HEADERS, "Content-Disposition": f'attachment; filename="{label}-{kind}.zip"'})
+
+    return app
+
+
+_PAGE = c.page("Research record", """
+<header class="top"><div><div class="eyebrow">Research record</div><h1>Sessions, reports and exports</h1>
+<p class="meta">Read-only. Everything here is pseudonymised. The chain is walked again whenever the record has
+grown.</p></div><button id="theme" type="button" aria-label="Switch between light and dark">Dark</button></header>
+<section class="card" id="login"><h2>Research token</h2>
+<p class="sub">The token is in research/.token on the Spark (the owner gives each researcher a copy). It is kept in
+this tab only.</p>
+<form id="token-form"><input id="token" type="password" autocomplete="off" aria-label="Research token"
+ style="font:inherit;padding:4px 8px;border:1px solid var(--axis);border-radius:8px;background:var(--surface);color:var(--ink);width:min(420px,100%)">
+<button type="submit">Open</button> <span id="login-status" class="muted"></span></form></section>
+<section class="card" id="chain" hidden><h2>The chain</h2><p class="sub" id="chain-verdict"></p>
+<table><tbody><tr><td class="muted">Head hash (copy it as an anchor)</td><td class="mono" id="head-hash"></td></tr>
+<tr><td class="muted">Head row</td><td id="head-row"></td></tr>
+<tr><td class="muted">Last walked</td><td id="checked"></td></tr></tbody></table>
+<p><button id="verify" type="button">Walk the chain again</button>
+<button id="development" type="button">Development report</button>
+<button id="export-all" type="button">Export the whole record</button></p></section>
+<section class="card" id="sessions" hidden><h2>Sessions</h2><p class="sub">Open a report in a new tab, save it, or
+download the session's export (CSV tables, data dictionary, manifest).</p>
+<div class="scroll"><table><thead><tr><th>began (UTC)</th><th>title</th><th>protocol</th><th>participants</th>
+<th>length</th><th>state</th><th></th></tr></thead><tbody id="session-rows"></tbody></table></div></section>
+<p id="error" class="muted" role="alert"></p>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const key = 'research-token';
+  const token = () => sessionStorage.getItem(key) || '';
+  const say = text => { $('error').textContent = text; };
+  async function api(path) {
+    const r = await fetch(path, { headers: { Authorization: 'Bearer ' + token() } });
+    if (!r.ok) { let detail = r.statusText; try { detail = (await r.json()).detail; } catch (e) {} throw new Error(r.status + ': ' + detail); }
+    return r;
+  }
+  const length = s => s == null ? '–' : s < 60 ? Math.round(s) + ' s' : s < 3600 ? Math.floor(s / 60) + ' min' : (s / 3600).toFixed(1) + ' h';
+  function chain(info) {
+    const v = info.chain || info;
+    $('chain-verdict').textContent = (v.ok ? '✓ ' : '✕ ') + v.verdict + (v.ok ? '' : ' — reports and exports are refused until this is understood.');
+    $('head-hash').textContent = v.head;
+    if (info.head) $('head-row').textContent = 'seq ' + info.head.seq + ' · day ' + info.head.day;
+    $('checked').textContent = v.checked_at ? new Date(v.checked_at * 1000).toISOString().replace('.000', '') + ' (' + (v.seconds || 0).toFixed(2) + ' s)' : '';
+  }
+  async function openReport(path, button) {
+    const tab = window.open('', '_blank');
+    button.disabled = true;
+    try {
+      const html = await (await api(path)).text();
+      const url = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
+      if (tab) tab.location = url; else window.location = url;
+    } catch (e) { if (tab) tab.close(); say(e.message); }
+    finally { button.disabled = false; }
+  }
+  async function download(path, name, button) {
+    button.disabled = true;
+    try {
+      const blob = await (await api(path)).blob();
+      const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    } catch (e) { say(e.message); }
+    finally { button.disabled = false; }
+  }
+  const button = (text, action) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = text; b.addEventListener('click', () => action(b)); return b; };
+  async function load() {
+    say('');
+    try {
+      chain(await (await api('/api/head')).json());
+      const { sessions } = await (await api('/api/sessions')).json();
+      const body = $('session-rows'); body.replaceChildren();
+      for (const s of sessions.slice().reverse()) {
+        const tr = document.createElement('tr');
+        const cell = (text, cls) => { const td = document.createElement('td'); td.textContent = text == null ? '' : text; if (cls) td.className = cls; tr.append(td); return td; };
+        cell(s.start, 'time'); cell(s.title); cell(s.protocol); cell((s.participant_names || '').split(';').join(', '));
+        cell(length(s.duration_s), 'num'); cell(s.open ? 'open' : 'ended');
+        const actions = cell('');
+        actions.append(button('Report', b => openReport('/api/sessions/' + encodeURIComponent(s.id) + '/report', b)), ' ',
+          button('Save', b => download('/api/sessions/' + encodeURIComponent(s.id) + '/report', s.id + '.html', b)), ' ',
+          button('Export', b => download('/api/export.zip?session=' + encodeURIComponent(s.id), s.id + '-pseudonymised.zip', b)));
+        body.append(tr);
+      }
+      if (!sessions.length) { const tr = document.createElement('tr'); const td = document.createElement('td'); td.colSpan = 7; td.className = 'empty'; td.textContent = 'No sessions yet.'; tr.append(td); body.append(tr); }
+      $('chain').hidden = false; $('sessions').hidden = false; $('login-status').textContent = 'open';
+    } catch (e) { say(e.message); $('login-status').textContent = ''; }
+  }
+  $('token-form').addEventListener('submit', e => { e.preventDefault(); sessionStorage.setItem(key, $('token').value.trim()); $('token').value = ''; load(); });
+  $('verify').addEventListener('click', async () => { try { chain(await (await api('/api/verify')).json()); } catch (e) { say(e.message); } });
+  $('development').addEventListener('click', e => openReport('/api/development/report', e.currentTarget));
+  $('export-all').addEventListener('click', e => download('/api/export.zip', 'record-pseudonymised.zip', e.currentTarget));
+  if (token()) load();
+})();
+</script>
+""")
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(prog="python -m brain.research.page",
+                                     description="The read-only research page: sessions, reports, exports, the chain.")
+    parser.add_argument("--root", type=Path, default=DEFAULT_ROOT, help="the record's folder")
+    parser.add_argument("--host", default="0.0.0.0", help="where to listen (home-network clients only are served)")
+    parser.add_argument("--port", type=int, default=8090)
+    parser.add_argument("--allow-identified", action="store_true",
+                        help="let a request ask for names (identified=1); off by default")
+    args = parser.parse_args(argv)
+    if not (args.root / "days").is_dir():
+        print(f"{args.root} holds no record (no days/ folder)", file=sys.stderr)
+        return 1
+    import uvicorn
+
+    app = create_app(args.root, allow_identified=args.allow_identified)
+    print(f"Research page on port {args.port}; token: {args.root / '.token'} (readable only by you). "
+          f"{'Names can be asked for.' if args.allow_identified else 'Everything served is pseudonymised.'}")
+    uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
