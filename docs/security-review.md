@@ -113,11 +113,17 @@ What remains: the being's code still runs uncontained *inside the life's account
 do anything `hbp-life` can (its own files, the world's admin token, the home network, its
 devices; a `night` report row it writes lifts the welfare pause early, since the writer
 cannot know the night happened). Recommendation 4 below stands, and matters more now:
-whoever loads the life's files (the owner's tools, `participants withdraw`) runs what the
-life wrote. Forgetting and enrolling span both accounts' stores; `docs/setup.md` gives the
-procedure (both stopped, an anchor pushed first, the record lent to `hbp-life` for that run,
-`anchor check` after); a forget split into two passes, one per account, would remove the
-lending. A single-user setup (the user units, no `accounts.sh`) is as before.
+whoever loads the life's files runs what the life wrote. So forgetting, which spans both
+accounts' stores, is split into two passes, one per account
+(`docs/research/governance.md`, "Two passes, one plan"). The record pass runs inside the
+writer, under its own account, as an operation only the owner's account may ask for
+(`SO_PEERCRED`). The life pass runs as `hbp-life` (`sudo -u hbp-life`), on the life's
+files only. Governance unpickles a file only when the account running it owns that file
+(`governance._loadable`), so neither the owner, nor the writer, nor root ever loads what
+the life wrote; the writer cannot even see those files. Nothing is lent, and nothing runs
+as root. Enrolling runs as `hbp-life` with the person's registry entry piped to it
+(`enrol_owner.py --registry -`). A single-user setup (the user units, no `accounts.sh`)
+is as before: one account, one process.
 
 The original recommendations, strongest first:
 
@@ -465,8 +471,8 @@ mean something:
   and where the local copy and the other machine disagree.
 
 What remains: rows written since the last anchor can be rewritten by whoever can write the
-folder (now only `hbp-record`, root, and a run of `withdraw` while the record is lent)
-until the next anchor; an anchor more often (the timer's `OnCalendar`) narrows that.
+folder (now only `hbp-record`, whose own process also runs a forgetting's record pass,
+and root) until the next anchor; an anchor more often (the timer's `OnCalendar`) narrows that.
 Researchers may still copy the head hash (the page shows it) into their notes.
 
 ### M9. The record was readable by other accounts (fixed)
