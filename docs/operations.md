@@ -433,7 +433,9 @@ What forgetting removes and what it cannot reach is in
    ```
 
    It refuses while the household's memories were saved less than 90 s ago. It ends with
-   "No file of the household's memories holds their name or their words". Leave the
+   "No file of the household's memories holds their name or their words" (or, if the
+   runner never ran there, `no household memories at world/.people`, exit 3: nothing of
+   theirs is on the world PC). Leave the
    runner stopped until step 4.
 2. **Stop the life on the Spark** (the writer keeps running; it does the record's part):
 

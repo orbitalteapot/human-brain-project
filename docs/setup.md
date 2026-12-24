@@ -23,6 +23,9 @@ illumination. `python scripts/screenshots.py --out docs` makes both again.*
 
 ![What the being sees: itself in the mirror, the mark on its forehead](life-eye-mirror.png)
 
+Every step below was rehearsed end to end on one machine, each role under its own account
+([rehearsal.md](rehearsal.md): what it found, and a checklist to tick on the real machines).
+
 ## What runs where
 
 ```

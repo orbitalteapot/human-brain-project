@@ -588,6 +588,7 @@ notes that carry their name or pseudonym (consent.md, "What being forgotten cann
 | 409 from the research page | the chain does not verify | tell the owner at once |
 | `STALE` on the panel | no new sample for 10 s: the life stopped or is stuck | tell the owner |
 | `cannot connect` | the life or the page is not running | tell the owner |
+| `the call could not be made (error 25)` in the visit client | Godot's web client takes no host name shorter than four letters (`--research http://dgx:8080`) | give the Spark's address, or a longer name |
 
 ## Quick reference
 

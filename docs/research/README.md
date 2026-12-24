@@ -33,6 +33,7 @@ Read the first two before your first visit. The rest when you need them.
 |---|---|
 | [../operations.md](../operations.md) | Daily and weekly checks, failures, enrolling and withdrawing people, updating the code, backups, the robot day. |
 | [../setup.md](../setup.md) | Setting up every machine, the life's own account and the record's writer. |
+| [../rehearsal.md](../rehearsal.md) | Every guide followed end to end on one machine: what failed, what was fixed, what only the real machines can show, and a checklist for them. |
 | [../security-review.md](../security-review.md) | The services and the research data, finding by finding. |
 | [../people.md](../people.md) | The people of the house and the rule about what they are. |
 

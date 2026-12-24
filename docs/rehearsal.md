@@ -1,0 +1,320 @@
+# The deployment rehearsal: every guide followed, every role on one machine
+
+Nobody had followed [setup.md](setup.md), [operations.md](operations.md),
+[deploy/README.md](../deploy/README.md), the [research pages](research/README.md), the
+[handbook](research/handbook.md), the [security review](security-review.md) and
+[computer.md](computer.md) end to end. On 24 December 2026 they were, literally, as the
+owner would, on one 4-core Linux box (Ubuntu 24.04, no GPU, shared with other work): each
+machine's role under its own account, a researcher's day through the documented commands,
+then the security review's boundaries probed against what had been started. This page says
+each step, the command, what happened, what was changed, and what could only be simulated.
+It ends with a checklist for the real machines.
+
+## What stood in for what
+
+| The real thing | Here | Why |
+|---|---|---|
+| systemd starting the units | `runuser -u <account> --` on each installed unit's `ExecStart`, through a small runner that reads `/etc/systemd/system/<unit>` as `accounts.sh` installed it: `User`, `Group`, `SupplementaryGroups`, `UMask`, `Environment`, `EnvironmentFile`, `WorkingDirectory`, `ExecCondition`, the runtime, state and cache folders, `${VAR}` as one word and `$VAR` split; `DynamicUser` as an unnamed uid (61990) in `hbp-research` (`setpriv`) | systemd is not PID 1 in this container. **Not applied**: `ProtectSystem`, `ProtectHome`, `InaccessiblePaths`, `ReadWritePaths`, `PrivateTmp`, `PrivateNetwork`, `IPAddressDeny/Allow`, `NoNewPrivileges`, capability and syscall filters, `Restart`. Every boundary below therefore held by file modes and the services' own checks alone; the sandbox is a second wall not tested here |
+| the DGX Spark, the world PC, the GPU PC, the researcher's PC, the anchors' other machine | one box: the owner `rehearsal-owner` (sudo, as an owner has), the researcher `rehearsal-anna` (no group, only her two files), the anchor log's account `hbp-anchor`; the world PC and the GPU PC were the owner's account with a second checkout (`~/worldpc/human-brain-project`) | one machine |
+| `/srv/hbp` | a bind mount of a scratch folder | the scratch folder's parents are 0700 root: no service account could reach a path under it |
+| a GPU, the models | `--preset cpu` (17M), no downloads: `fetch_models.py` and `fetch_corpora.py` not run; the test suite's synthetic books (`tests/synthetic.py`, `write_books`) as `corpora/text` | no GPU, no network for weights |
+| the ASR host on the GPU PC | `python -m world.asr_host --port 8300 --device cpu --stand-in` | no Whisper weights |
+| the Godot world with a display | `godot --headless ... -- --server ...` (Godot 4.4.1), no `fetch_assets.py` | no display; no vision modality, so no frames were needed |
+| the house's SearXNG (`deploy/searxng/install.sh`) | a stand-in answering `/search?format=json` on `/run/hbp-searxng/searxng.sock` (0660, group `hbp-web`, folder 0750) that logs what it is asked | `install.sh` clones SearXNG and installs compilers from the internet |
+| sshd on the anchors' machine | an `ssh` stand-in on the record account's `PATH` that runs exactly the forced command (`sudo -n -u hbp-anchor SSH_ORIGINAL_COMMAND=<verb> /home/hbp-anchor/anchor-append.sh`, standard input passed through), allowed by one sudoers line | no sshd and no ssh client in the container. The script itself, its refusals and the append-only log were real |
+| `ssh-keygen` (openssh-client) | an ed25519 key in OpenSSH format made as `hbp-record` with Python's `cryptography` | not installed here |
+| a researcher's visit with a microphone | the scripted Godot visit (`--research-begin ... --research-end-after`, headless) and `world.visitor.Visitor` with her join token for typed lines | no window, no microphone |
+| a night at 01:00 | `--window 19:48-21:48 --night-minutes 3` in `LIFE_ARGS` for one restart | the rehearsal ran in the evening |
+
+## Step by step
+
+Commands are the guides', with `spark`/`worldpc`/`gpu-pc` replaced by `127.0.0.1` (or the
+single-label name of this box). "Fixed" names the commit on this branch.
+
+### 1. Every machine: clone, venv
+
+`git clone <this repository> ~/human-brain-project`, `python3.13 -m venv .venv`, `pip install -r requirements.txt`.
+The venvs were made `--system-site-packages` (no downloads). The owner's clone of a
+repository another account owns needed `safe.directory` in the owner's `~/.gitconfig`: an
+artefact of cloning from this box, not from the project's remote.
+
+### 2. The world PC (setup.md, step 1)
+
+| Command | Result |
+|---|---|
+| `python -m world.library serve --root ~/library --port 8810 &` | serves; its start line was not in its log until it stopped (stdout not a terminal). Harmless by hand; in units the same buffering hid every service's log, fixed below |
+| `python -m world.asr_host --port 8300 --device cpu --stand-in` | "Speech to words at http://0.0.0.0:8300/v1/audio/transcriptions (home network only ...)" |
+| `$GODOT --headless --path world/realistic -- --server --port 8800 --quality high --library http://127.0.0.1:8810 --asr http://127.0.0.1:8300/v1` | prints where the admin and being tokens are (0600), the visitors file, the ASR address, "ready" |
+| `system_check.py --role world --world ws://127.0.0.1:8800 --admin-token-file ... --being-token-file ... --asr ...` | all green but `godot` (`GODOT_BIN` unset: `get_godot.py` was not run) and `assets` (placeholders). It said **"the life's token opens it"** of the admin token: wrong since the life holds only its being token (H5). **Fixed** (a0dd363), and setup.md's sentence too |
+| copy `.admin-token`, `.being-token` to `~/.config/hbp/world-*-token`, `chmod 600` | done |
+
+### 3. The Spark, single-user part (setup.md, step 4)
+
+`scripts/preflight.py --preset cpu --modalities text,hearing,scene --corpora corpora`: CUDA,
+disk (29 GiB free) and the corpora red, as expected here. The single-user life was not
+started: step 5 replaces it.
+
+### 4. The life's own account (setup.md, step 5)
+
+`sudo mkdir -p /srv/hbp && sudo chown $USER: /srv/hbp`, `git clone ~/human-brain-project /srv/hbp/code`, the venv, then
+`sudo deploy/accounts.sh --owner $USER --from ~/human-brain-project --install-units`
+(after `--dry-run`, which read well but for one joined line).
+
+| Try | What happened | Fixed |
+|---|---|---|
+| 1 | `useradd: invalid comment 'Human Brain Project: the life'`, exit 3: `useradd` refuses `:` in a comment, so the script stopped at its first account **on every machine** | c292a6e: "Human Brain Project (the life)", and the same in `searxng/install.sh` |
+| 2 | `fatal: detected dubious ownership in repository at '/srv/hbp/code/.git'`: the life's clone of the owner's checkout. Ubuntu 24.04's git (2.43.0-1ubuntu7.5, with the 2.45.1 fixes) refuses a local clone of another account's repository, and `-c safe.directory=...` on the command line does not reach the side that reads it. The documented `sudo -u hbp-life git ... -c safe.directory=/srv/hbp/code pull` failed the same way | af95577: `accounts.sh` lists `/srv/hbp/code/.git` as trusted in `hbp-life`'s own `~/.gitconfig`; setup.md and operations.md drop the `-c` |
+| 3 | no `ssh-keygen` here: under `set -e` the script died at the anchor key; and `systemctl daemon-reload` fails where systemd is not running | c292a6e: both said in a NOTE, the rest done. Its closing advice had lost a line break (a `\` at a line's end in its here-document) |
+| 3 | exit 0 | |
+
+Modes after it, all as promised: `/srv/hbp/research` `hbp-record:hbp-research` 2750, its
+files 0640, `join/` 0700 and its tokens 0600; `/srv/hbp/record` 0750, `.ssh` 0700;
+`/srv/hbp/life` 0750 `hbp-life`, its clone's `research/`, `checkpoints/`, `workspace/` 0700,
+`research/.token` and `.page-token` 0600; its `~/.config/hbp` 0700 holding
+`world-being-token` (0600) and no admin token; `/etc/hbp/life.env` `root:hbp-life` 0640;
+`web-gateway.toml`, `web-blocklist.txt`, `web-names.txt` `root:hbp-web` 0640; the owner's
+`~/.config/hbp` 0700 with `page-token` 0600; the owner in `hbp-research`, `hbp-life` not.
+`/etc/hbp/record.env` was 0644, readable by the life's account outside its units: **fixed**
+(6380488), `root:hbp-research` 0640.
+
+`sudoedit /etc/hbp/life.env`: `WORLD=ws://127.0.0.1:8800`, `LIFE_ARGS=--preset cpu ...
+--accelerated-days 1 --day-steps 2 --accelerated-night-minutes 0.2` (its infancy shrunk).
+`sudoedit /etc/hbp/record.env`: `ANCHOR_TARGETS=--ssh hbp-anchor@anchors`.
+
+### 5. The units
+
+Started in the order `accounts.sh` prints: `hbp-record` (as `hbp-record`, `/run/hbp-record/record.sock`
+0666 in a 0755 folder: "writing /srv/hbp/research (shared with its readers' group) for
+uid(s) [996] (the life) and [30033] (the owner)"), `hbp-coordinator`, `hbp-life`,
+`hbp-research-page` (unnamed uid in `hbp-research`), `hbp-web-names` (oneshot), and
+`hbp-web-gateway` (as `hbp-web`).
+
+* **Empty logs.** The research page's "Research page on port 8090" and the coordinator's
+  lines never reached their logs while they ran: stdout to a file or to the journal is not
+  a terminal, and Python holds lines back by the 8 KB. `journalctl -u hbp-life -f` would
+  have shown the life in bursts. **Fixed** (a0dd363): every Python unit, user and system,
+  and the cron entries set `PYTHONUNBUFFERED=1`.
+* **The life's page answered on 127.0.0.1 only** ("Interface: http://127.0.0.1:8080"):
+  `live_in_world`'s `--host` defaults to loopback and no `life.env` gave another. Researchers'
+  PCs, the visit client's `--research http://spark:8080` and the owner's browser could not
+  have reached it. **Fixed** (a0dd363): `--host 0.0.0.0` in both `life.env` examples and in
+  setup.md; the page itself still refuses every peer off the home network (probed below).
+  **On a Spark set up before this, add it to `LIFE_ARGS` in `/etc/hbp/life.env`**:
+  `accounts.sh` never rewrites an existing one.
+* The life grew up (one accelerated day, 54 s), moved into the Godot world over the
+  network ("living in real time"), recorded through the writer, and its computer reached
+  the gateway's socket.
+
+### 6. Its computer (setup.md, step 6; computer.md)
+
+`python -m world.web_gateway search "how do clouds form"` as the owner: results from the
+stand-in, `safesearch=2` sent, the blocklisted result dropped. `system_check` later: "web
+gateway", "web: private", "searxng" green. Probes below.
+
+### 7. Updating the code (operations.md, section 8), five times
+
+`git pull` in `/srv/hbp/code`, `sudo deploy/accounts.sh --owner $USER --install-units`, the
+life stopped (SIGINT: it saved its mind and state in 4-5 s), `sudo -u hbp-life git -C $L log`,
+the pull as `hbp-life` (works after af95577; `git status` clean), the services restarted.
+The restart list missed the web gateway and its names: **fixed** in operations.md.
+
+### 8. A researcher's day
+
+| Step | Command | Result |
+|---|---|---|
+| consent, register | `sudo -u hbp-record /srv/hbp/code/.venv/bin/python -m brain.research.participants --root /srv/hbp/research add Anna --role researcher --consent-version 2 ...`, and `add Ben --role guest ...` | R01 and G01, join tokens 0600 in `join/` 0700, `visitors.json` 0640 |
+| the gateway's names | `hbp-web-names.service` (its `.path` unit's work, by hand) | 6 names; the gateway read them again by itself |
+| hand-over | operations.md, section 6: `~/hbp-handover`, `sudo install -o $USER -m 0600 .../join/R01.token`, `install -m 0600 /srv/hbp/research/.token ...`; the visitors file to the world PC | as written |
+| her PC | `python -m brain.research alerts --life http://<spark>:8080 --token-file ~/hbp/research.token` | "No welfare alerts" although a pain alert of minutes before was in `alerts.jsonl`: the writer answers from memory, empty after its restart. **Fixed** (8cc25d7): the monitor starts with the kept alerts |
+| begin | `python -m brain.research begin $LIFE --title "first visit" --protocol greeting-v1 --participant Anna:researcher --participant Ben:guest` | a session id |
+| talk | `Visitor(..., name="Anna", token_file="~/hbp/R01.token")` stood before the being and spoke; Ben with his own token | the being answered both (the tiny brain babbles); their lines are `heard` rows, `source: typed` |
+| mark, note, state, end | as the handbook | rows 1985, 1986; `session.end` "done" |
+| a scripted visit | handbook, "A scripted visit", headless | with `--research http://vm:8080`: "the call could not be made (error 25)": Godot's web client takes no host name under four letters. Noted in the handbook. With the address: begun, two markers, ended |
+| re-consent (version 2) | a guest registered with the pre-merge code under version 1; a session naming her | refused (403) "G02 consented to version 1 ...: python -m brain.research.participants consent NAME ...". As written, from `/srv/hbp/code`, that command finds nobody (it looks in `research/`). **Fixed** (abfddb5): the line says it is the record's account's, with the two-account form. Then operations.md's `sudo -u hbp-record ... consent Cleo --consent-version 2` worked and her session began |
+
+### 9. The daily battery, by hand
+
+`hbp-battery.service` as `hbp-life`: six measures on a fork, each "via the life's API", the
+fork's copy deleted (62 MB), its record kept. **31 minutes** on this loaded box (the
+awareness measure's permutation readers, LBFGS, take most of it); the soak's tiny brain took
+2-3. Its `--until 00:30` leaves the Spark the day for it.
+
+### 10. A welfare pause, triggered and lifted
+
+With a session open, the owner held the being's pain at 0.9 through the admin `needs`
+message for 50 s. The writer: "pain at or above 0.60 for 33 s (now 0.89); ended
+s-...". Her next `begin`: 423 with the reason in words. Its last sentence told the owner to
+run `python -m brain.research resume --reason TEXT`. Run as written from `/srv/hbp/code`,
+that **began a new, empty record in `/srv/hbp/code/research`** and said "not paused".
+**Fixed** (8cc25d7): the message, protocols.md and governance.md name
+`python -m brain.research.recorder resume` (the record's own writer) and `resume --life`
+(single user); the research CLI refuses to begin a record at the default `research/` where
+this machine's record has its own writer and no `HBP_RECORD_SOCKET` is set. Then
+`python -m brain.research.recorder resume --reason "..." --who Owner`: "resumed"; her begin
+worked again.
+
+### 11. A short night
+
+A window of 12 minutes skipped every phase ("less than a minute left before morning"): the
+night keeps its last 15 minutes for saving, so a shrunk window must be well over that.
+`--window 19:48-21:48 --night-minutes 3`: bedtime, diary (13 sentences), relive, practice
+(kept), improve (a tune tried and undone), "saved: True", awake, and "the night ended
+session s-... (open into the night)". A restart inside the window starts the night again.
+
+### 12. The anchors (setup.md, step 5; operations.md, section 3)
+
+* The other machine, as written: `sudo -u hbp-anchor sh -c 'touch ~/anchors.jsonl; mkdir -p ~/.ssh'`
+  made `~/.ssh` **0775** and the log 0664 (`sudo` takes the account's umask, 0002 on Ubuntu
+  for an account with its own group); sshd refuses a group-writable `~/.ssh` ("bad ownership
+  or modes"). **Fixed** (8cc25d7): `umask 077`, and the key's line written with a command.
+  `chattr +a` held.
+* The forced command: anything but `append` or `read` refused, a line that is not an anchor
+  refused.
+* `hbp-anchor.service`: "anchored row 4673 ... on ssh hbp-anchor@anchors"; the second, after
+  the weekly walk, carried the verified prefix's hash.
+* setup.md's "any time: `python -m brain.research.anchor check ... --key ...`" as the owner:
+  the owner cannot read the key (`/srv/hbp/record/.ssh` is the record account's).
+  **Fixed**: the `sudo -u hbp-record` form, as operations.md has it.
+* `hbp-verify.service` (the weekly whole walk): intact, kept in `verified.jsonl`.
+
+### 13. Reports and exports
+
+The owner (in `hbp-research`) on the Spark: `verify`, `head`, `sessions`,
+`brain.research.report SESSION --out ~/session.html`, `--development`,
+`brain.research.export ~/exports/visit-1 --session ...`: all as written, pseudonymised.
+The researcher on the research page: `export.zip?identified=1&session=...` 200,
+`.../report?identified=1` 200, without the token 401.
+
+### 14. A withdrawal across the accounts (operations.md, section 6)
+
+1. The household's memories on the world PC: `governance household Anna --pseudonym R01 ...`
+   said "no household memories at world/.people" (exit 3: the runner never ran). Noted in
+   operations.md.
+2. The life stopped, an anchor pushed.
+3. `participants $F withdraw R01 --dry-run` as written (no socket): it counted the record as
+   a reader and **looked for the life's stores in `/srv/hbp/code`**: "lifelog: nothing",
+   "people_memory: people 0". Numbers that looked like an answer. **Fixed** (be3b805): the
+   guides give `--socket /run/hbp-record/record.sock`; `withdraw` and `show --holdings` refuse,
+   changing nothing, when another account holds the record and no socket is given. With it:
+   the life pass as `hbp-life` through sudo ("the life's stores: checkpoint folder ...") and
+   the record pass in the writer; lifelog 3 rows, people 1, diary 1, transcripts 1, record
+   15 rows, 6 sessions; both passes done; "No file it reached ... holds their name or their
+   words".
+4. Started again; `verify` intact; `anchor check` through both anchors; the visitors file
+   written as `hbp-record` and copied (the withdrawal's own attempt said to run it as the
+   owner, which cannot: **fixed** to name the record's account); `fork deposit` as `hbp-life`;
+   the gateway's names written again.
+5. **What was left**: `checkpoints/world.state.learnable` (the night's copy of the mind state
+   without no-learn sessions' turns) still held "Anna" and her turn. The scan missed it: in a
+   pickle a string is followed by its opcode ("Anna" then "r"), and the byte search wanted no
+   letter after a name; and the life pass forgot `*.state` only. **Fixed** (f3cb346): pickles
+   are read string by string with `pickletools` (nothing unpickled), `*.state.learnable` is
+   forgotten as a mind state, and a night that holds nothing back removes an earlier night's
+   copy. Here the next night had already replaced it; with the fix the scan of every store of
+   both accounts, the gateway's names, its audit log and the world PC's visitors file found
+   nothing. The researcher's and the owner's exports were deleted by hand (step 5 of the
+   procedure).
+6. Then: her join "withdrew from the research and was forgotten", a session naming her 403.
+7. The life pass, run through `sudo`, had rewritten the lifelog and transcripts 0664 (the
+   owner's umask). **Fixed** (e4dbe09): the life pass sets umask 077, and every documented
+   `sudo -u hbp-life sh -c` starts with `umask 077`.
+
+### 15. `system_check.py --role spark ... --record-root /srv/hbp/research`, as the owner
+
+After the withdrawal it was red: "withdrawals: PermissionError ... join/R01.token" (`join/`
+is the record account's alone). **Fixed** (2dd470d): it asks the registry. Without systemd
+it said "hbp-life.service runs as 'root'": **fixed** (abfddb5) to say systemd did not answer.
+Final: green but `containment` (no user namespaces in this container), `night schedule`
+(no systemd), `disk` (28 GiB), and the account check's warning.
+
+## The boundaries, probed
+
+Against what was started here only.
+
+| Claim | Probe | Held |
+|---|---|---|
+| the life cannot write or read the record | as `hbp-life`: touch in `/srv/hbp/research`, read a day file, the registry, a join token | denied (modes) |
+| the life cannot read the admin token, the anchor key or the owner's tokens | read `~owner/.config/hbp/world-admin-token`, the world PC's `.admin-token`, the page token, `/srv/hbp/record/.ssh/hbp-anchor` | denied; its own `.config/hbp` holds the being token only |
+| the life cannot change its settings, the services' code or the venv | write `/etc/hbp/life.env`, `/srv/hbp/code/brain/x.py`, a `.pth` in the venv | denied |
+| the life cannot read `record.env` or the gateway's settings | read them | gateway's denied; `record.env` was readable (0644) until 6380488 |
+| the life cannot reach SearXNG around the gateway | connect to `/run/hbp-searxng/searxng.sock` | denied (0750 folder of `hbp-web`'s group) |
+| only the owner lifts the pause; other accounts cannot write | `recorder resume` as `hbp-life`; `status`, `note` as the researcher | refused by `SO_PEERCRED` |
+| the research API refuses off the home network | this box's own address is 192.0.2.2 (TEST-NET-1, documentation): from it, to `:8080` and `:8090` | 403; the ASR host and the library too |
+| only home names | `Host: spark.example.com` | 403; `Host: spark` 200 |
+| tokens are not interchangeable | research token on `/api/state`, page token on the research API and the research page, none, in a query string | 401 each |
+| no cross-site writes | `POST` with `Origin: http://evil.example` | 403 |
+| M10 | `/api/pipeline?path=/srv/hbp/research/participants.json` | `{"running": false}`: the path is not read |
+| the gateway refuses the house | 192.168.1.1, 127.0.0.1, 10/8, 169.254.169.254, ::1, 100.100.100.100, `vm` (resolving to loopback), `::ffff:127.0.0.1`, credentials, port 22, a blocklisted site | refused, each with its reason |
+| the gateway asks only for the life and the owner | the researcher's account | refused, but she saw "stopped answering (BrokenPipeError)": **fixed** (6380488), she reads the refusal |
+| names stripped before they leave | the owner searched "what does Anna think ..., mail anna@example.org or call +44 20 7946 0958" | SearXNG was asked "what does someone think ..., mail an email address or call a phone number" |
+| the world's joins | a being without the being token; a researcher's name without its join token; a page from another origin | refused (`system_check`) |
+
+**Flagged, not fixed** (a design question, now in the security review's H1): a command the
+owner runs as `hbp-life` from its clone (`sudo -u hbp-life sh -c 'cd /srv/hbp/life/... &&
+python -m ...'`: forks, live protocols with `measure`, `fork deposit`, a fork's `resume`)
+imports the life's own code, `brain/__init__.py` from its clone, without its units' sandbox:
+no `IPAddressDeny`, `ProtectHome` or `NoNewPrivileges` for that run. A transient unit with
+the life's settings (`systemd-run --uid=hbp-life -p ...`) would close it; it needs a machine
+with systemd to write and test.
+
+## What could not be rehearsed here
+
+* Anything systemd does: the sandboxing directives, timers firing (`hbp-battery.timer`,
+  `hbp-anchor.timer`, `hbp-verify.timer` were run as their services by hand), `.path`
+  units, restarts, `journalctl`, `loginctl enable-linger`, the user units on the world PC
+  and the GPU PC.
+* A second machine: the network between them, firewalls, sshd with the forced command
+  (`restrict`, `from=`), `ssh`'s first connection writing `known_hosts` under
+  `ProtectSystem=strict`, an anchor log on a NAS.
+* A GPU, the real models (DINOv2, Whisper, the teacher, the donor), the feature and teacher
+  hosts and their enrolment, `spark-donor`'s memory and speed, real speech through the ASR
+  host, the people's models on phones.
+* SearXNG itself (`deploy/searxng/install.sh`) and real web pages through the gateway.
+* Godot with a display, fetched assets, the being's eyes (no vision modality here), a visit
+  with a window, a microphone or a headset.
+* A night at 01:00 in real time, closed days and the verified prefix's routine confirmation
+  of them (the record held one day), a record restored from a backup (`anchor rebase`).
+
+## Checklist for the real machines
+
+Tick each on the machines themselves.
+
+**Every machine**
+- [ ] Python 3.13 venv; `pip install -r requirements.txt` finished without errors.
+- [ ] `system_check.py --role ...` green, or each red understood.
+
+**World PC**
+- [ ] `get_godot.py` and `fetch_assets.py` run; the world started with `--asr` and `--library`; it printed both token files (0600).
+- [ ] The admin and being tokens copied to the Spark's `~/.config/hbp/` (`chmod 600`).
+- [ ] `system_check.py --role world ... --visitors-file world/visitors.json` green, "world joins" refusing all three.
+- [ ] The people's models answer (`--role phone` on each); `world.people_host` running if people act on their own.
+
+**GPU PC**
+- [ ] `fetch_models.py --role gpu-pc`; the feature host and teacher host enrolled and running; `world.asr_host --device cuda` answering; `system_check.py --role gpu` green.
+
+**Spark**
+- [ ] `openssh-client` installed before `accounts.sh` (it makes the anchor key with `ssh-keygen`).
+- [ ] `sudo deploy/accounts.sh --owner $USER --from ~/human-brain-project --install-units` ends "Done", no NOTE you have not read.
+- [ ] `ls -la /srv/hbp/research /srv/hbp/research/join /srv/hbp/life /etc/hbp`: the modes in section 4 above; `/etc/hbp/record.env` `root:hbp-research` 0640.
+- [ ] `sudo -u hbp-life git -C /srv/hbp/life/human-brain-project log -1` works (the clone exists), and a test `pull` from `/srv/hbp/code` works.
+- [ ] `/etc/hbp/life.env`: `WORLD`, `LIFE_ARGS` with `--host 0.0.0.0` and `--being-token-file`, no `--admin-token`.
+- [ ] `/etc/hbp/record.env`: `ANCHOR_TARGETS`.
+- [ ] `sudo systemctl enable --now` the units; `systemctl status` each: running as the account its unit names.
+- [ ] `journalctl -u hbp-life -f` shows lines as they are printed.
+- [ ] From another PC: `http://spark:8080/mind` asks for the page token and opens with it; `python -m brain.research alerts --life http://spark:8080 --token-file ...` answers.
+- [ ] A request to the page with a `Host:` the page does not accept (`curl -H 'Host: spark.example.com' http://spark:8080/api/research/alerts`): 403. No port of the Spark is open beyond the home network.
+- [ ] `sudo -u hbp-life cat /etc/hbp/record.env /home/$USER/.config/hbp/world-admin-token`: both refused.
+- [ ] The sandbox the rehearsal could not test: `systemctl show hbp-life -p User -p ProtectHome -p NoNewPrivileges -p IPAddressDeny -p InaccessiblePaths` gives the unit's values, and `sudo systemd-analyze security hbp-life.service hbp-record.service hbp-web-gateway.service` reads as expected; `sudo systemd-run --pipe -p User=hbp-life -p IPAddressDeny=any -p IPAddressAllow=localhost curl -sS https://example.org` fails, the same rule as the life's unit.
+- [ ] The gateway: `python -m world.web_gateway search "how do clouds form"` as yourself answers; `open http://192.168.1.1/` refused; `system_check` "web gateway", "web: private", "searxng" green.
+
+**Anchors' other machine**
+- [ ] `hbp-anchor` made as setup.md says, with `umask 077`; `ls -la ~hbp-anchor/.ssh` 0700, `authorized_keys` 0600; `lsattr anchors.jsonl` shows `a`.
+- [ ] From the Spark: `sudo systemctl start hbp-anchor.service` anchors; `journalctl -u hbp-anchor` says on which machine; the line is in the other machine's log.
+- [ ] `sudo -u hbp-record ... anchor check --ssh ...` through every anchor; `hbp-verify.service` run once by hand.
+
+**Research**
+- [ ] Register a test researcher; hand over the two files; from their PC: alerts, a session begun, a marker, a note, ended; the visit client joins under their name with their token and is refused with someone else's.
+- [ ] A welfare pause, if you choose to test one: lifted only with `python -m brain.research.recorder resume` as you.
+- [ ] The first night in the log (`Night 01:00-05:00`), the first battery (`[battery] delivered`), the first anchor after it.
+- [ ] Withdraw the test researcher with `--socket /run/hbp-record/record.sock` (dry run first); `system_check ... --record-root /srv/hbp/research` "withdrawals" green; the visitors file copied to the world PC; their join refused.
+- [ ] `sudo du -sh /srv/hbp/research $L/checkpoints` after a week, against operations.md's table.
