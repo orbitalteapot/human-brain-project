@@ -1,0 +1,54 @@
+# An example driver configuration for a humanoid over ROS 2 (world/robot/ros2_driver.py).
+# A SKELETON: copy it, fill in the robot's own names, and keep the copy where the being
+# cannot change it (outside the repository, owner-only; or on a protected path).
+#
+#     python live_in_world.py --world robot:/etc/hbp/robot.toml --checkpoint ...
+#
+# Every topic and action name is relative to the namespace unless it starts with "/".
+# docs/robot.md lists what the robot's interface must provide.
+
+[driver]
+kind = "ros2"
+
+[driver.options]
+namespace = ""
+map_frame = "map"
+base_frame = "base_link"
+head_joints = ["head_yaw", "head_pitch"]
+eye_height = 1.6               # the head camera above the floor, metres
+approach = 0.7                 # walk_to a thing stops this far from it
+
+[driver.options.topics]        # only what differs from ros2_driver.TOPICS
+# cmd_vel = "/cmd_vel"
+# people = "/people_tracker/poses"
+# detections = "/detections_3d"   # if the robot runs a detector itself
+
+[driver.options.actions]       # only what differs from ros2_driver.ACTIONS
+# navigate = "/navigate_to_pose"
+
+# The robot maker's object-level skills: one action server each. "goal" fills the
+# goal's fields; {native} is the robot's id of the target, {force} the grip limit the
+# safety layer allows, {speed} m/s, {text} a gesture's name. A goal with a
+# "target_pose" field also gets the target's position in the map frame.
+# [driver.options.skills.grasp]
+# name = "/skills/grasp"
+# type = "vendor_skill_msgs/action/Grasp"
+# goal = { object_id = "{native}", max_effort = "{force}" }
+# success = "success"
+# message = "message"
+#
+# [driver.options.skills.sit]
+# name = "/skills/sit"
+# type = "vendor_skill_msgs/action/Posture"
+# goal = { posture = "sit" }
+
+[perception]
+detector = "none"              # the robot's own detections (topic detections), or package.module:Class
+eye_height = 1.6
+min_confidence = 0.5
+
+[safety]
+config = "/etc/hbp/safety.toml"   # the owner's limits for this home (start from world/robot/safety.toml)
+
+[bridge]
+trace = "/var/lib/hbp/robot-trace.jsonl"   # every tick, for sim2real (no words, no names)

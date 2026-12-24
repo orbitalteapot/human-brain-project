@@ -5,6 +5,8 @@
     python live_in_world.py --world inprocess ...       # the reference world, this process
     python live_in_world.py --world ws://host:8800/ws   # a world served elsewhere
                                                         # (python -m world.server)
+    python live_in_world.py --world robot:world/robot/sim.toml   # a robot body (docs/robot.md);
+                                                        # its self-change waits for you
 
     # accelerated: headless worlds, its life lived as fast as it can be, and learned from
     python live_in_world.py --world fake --accelerated 20000 --beings 4 \\
@@ -73,6 +75,15 @@ def world_factory(spec: str, cfg, seed: int = 0, realtime: bool = False
         from brain.embodiment.fake_world import FakeWorld
 
         return lambda i: FakeWorld(seed=seed + i, render=renders)
+    if spec.startswith("robot:"):
+        # A robot body (world/robot/, docs/robot.md): the bridge, its hard safety layer
+        # and a driver, from the driver configuration named after "robot:".
+        from world.robot import RobotWorld
+
+        config = spec[len("robot:"):]
+        return lambda i: RobotWorld.from_config(config, view_size=max(cfg.image_size, 64) if renders else 0,
+                                                audio="hearing" in cfg.modalities, index=i, seed=seed,
+                                                realtime=realtime)
     if spec == "inprocess":
         try:
             from world import World          # the reference world
@@ -190,13 +201,26 @@ def improve_night(args, trainer, journal, corpus, tuner, voice=None, episodic=No
 
         voice = load_instrument(args.voice, str(trainer.device))
     repo = Path(__file__).resolve().parent
-    gate = (SelfChange(repo, mode=getattr(args, "self_change", "auto") or "auto")
+    gate = (SelfChange(repo, mode=self_change_mode(args))
             if (repo / ".git").exists() else None)
     approval, hidden = helper_settings(args)
     return improve_phase(
         trainer, journal, corpus, episodic, trainer.self_model, checkpoint=args.checkpoint,
         state=args.state, workspace=getattr(args, "workspace", Path("workspace")), tuner=tuner,
         voice=voice, gate=gate, self_approval=approval, hidden=hidden, log=log, **common)
+
+
+def self_change_mode(args) -> str:
+    """The owner's ``--self-change``; unset, ``auto`` — but ``propose`` while it lives in
+    a robot body (``--world robot:...``): there a change to its code waits for the
+    owner, whatever containment allows (docs/robot.md)."""
+    chosen = getattr(args, "self_change", None)
+    embodied = str(getattr(args, "world", "")).startswith("robot:")
+    if chosen:
+        if embodied and chosen == "auto":
+            print("[self-change] WARNING: auto in a robot body, as asked; the default there is propose")
+        return chosen
+    return "propose" if embodied else "auto"
 
 
 # ------------------------------------------------------------------ accelerated
@@ -296,6 +320,8 @@ class Living:
                     return turn(*a, **k)
             self.mind.turn = locked
         self.world = world_factory(args.world, cfg, args.seed, realtime=not args.fast)(0)
+        if hasattr(self.world, "attach_record"):        # robot: its safety rows, in the record
+            self.world.attach_record(getattr(self, "research", None))
         if hasattr(self.world, "admin_token"):                         # life: admin messages
             from world.realistic_client import admin_token_from
 
@@ -702,7 +728,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--world", default="fake",
-                        help="fake | inprocess | the address a world is served at")
+                        help="fake | inprocess | the address a world is served at | "
+                             "robot:<driver config> (docs/robot.md)")
     parser.add_argument("--checkpoint", type=Path, default=Path("checkpoints/brain.pt"))
     parser.add_argument("--state", type=Path, default=Path("checkpoints/world.state"))
     parser.add_argument("--name", default=None,
@@ -730,7 +757,9 @@ def build_parser() -> argparse.ArgumentParser:
                         help="a borrowed model it speaks with, and writes helpers and code "
                              "changes with at night")
     # >>> improve: the owner's settings for how it may improve itself (as night.py)
-    parser.add_argument("--self-change", choices=["auto", "propose", "off"], default="auto")
+    parser.add_argument("--self-change", choices=["auto", "propose", "off"], default=None,
+                        help="how changes to its own code are kept (default: auto; propose "
+                             "with --world robot:...)")
     parser.add_argument("--self-approve-tools", choices=["on", "off"], default="on")
     # <<< improve
     parser.add_argument("--consult", action="append", default=[])

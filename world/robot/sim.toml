@@ -1,0 +1,36 @@
+# The simulated humanoid in the reference house, through the bridge and the safety layer:
+#
+#     python live_in_world.py --world robot:world/robot/sim.toml --checkpoint ...
+#
+# A driver configuration names the body (driver), how it perceives (perception), the
+# owner's safety limits (safety) and what the bridge keeps (bridge). Paths are relative
+# to this file. See docs/robot.md.
+
+[driver]
+kind = "sim"                   # sim | ros2 | package.module:Class
+
+[driver.options]               # SimDriver's arguments (world/robot/sim_driver.py)
+people = true                  # the household lives there too
+start = "08:00"
+eye_height = 1.6               # the head camera above the floor, metres
+battery = 1.0
+# durations = { grasp = 0.8, open = 1.0 }   # seconds a skill takes
+# failures = { grasp = 0.1 }                # the chance a skill fails
+# at = [8.5, 6.9, 1.5708]                   # where it stands at first: x, y, heading
+
+[perception]
+detector = "standin"           # standin | none | package.module:Class
+eye_height = 1.6
+min_confidence = 0.3
+
+[perception.options]           # the stand-in detector: how imperfect it is
+noise = 0.01                   # radians of direction, and that fraction of distance
+dropout = 0.05                 # the chance a thing in view is missed in a frame
+anonymous = false              # true: no simulator ids; the tracker tells things apart
+
+[safety]
+config = "safety.toml"         # the owner's limits (protected from self-change)
+
+[bridge]
+realtime = false               # true: the simulated body keeps real time (for visitors)
+trace = ""                     # a JSONL file of every tick, for sim2real (no words, no names)

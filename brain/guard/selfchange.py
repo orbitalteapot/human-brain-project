@@ -37,6 +37,8 @@ because a self that can edit these can make any claim about itself true:
   holds the keys to your other machines;
 * its isolation — ``brain/hub.py``, which reads every borrowed model from the cache
   with the hub offline, and ``scripts/fetch_models.py``, the one download;
+* what keeps people safe when it lives in a robot — the hard safety layer
+  (``world/robot/safety.py``) and the owner's limits (``world/robot/safety.toml``);
 * checkpoint saving, the version control directory, and data.
 
 **Undo** is ``undo(change_id)``: a revert commit, also under ``Self-change``, so the
@@ -84,6 +86,11 @@ PROTECTED: Tuple[str, ...] = (
     "scripts/fetch_models.py",
     # Its reality: the world, the people in it, and the contract between them and it.
     "world/",
+    # What keeps people safe when it has a robot body: the hard safety layer between the
+    # bridge and the robot, and the owner's limits for it (inside world/ as well; named
+    # so that the reason given is the plain one).
+    "world/robot/safety.py",
+    "world/robot/safety.toml",
     # What it perceives and what counts as reward: the relay of its senses and acts, how
     # its senses are encoded, what it is rewarded for, and the caregiver of its infancy.
     # A self that could edit these could make food appear, forge what it sees, or pay
@@ -173,6 +180,8 @@ def touched(repo: Path, diff: str) -> Tuple[List[str], str]:
 
 
 def protection_reason(path: str) -> str:
+    if path.startswith("world/robot/safety"):
+        return "it keeps people safe"
     if path.startswith("world/"):
         return "it is the world and the people in it, not itself"
     if path.startswith(("live_in_world", "run_life", "brain/embodiment/")):
