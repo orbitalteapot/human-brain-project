@@ -6,6 +6,7 @@ Nothing here makes an account or runs as another: the scripts are read, or run w
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -305,3 +306,28 @@ def test_the_life_pass_and_the_owners_commands_as_the_life_keep_its_files_its_ow
     for doc in ("docs/setup.md", "docs/operations.md"):
         text = (REPO / doc).read_text()
         assert "sh -c 'cd /srv/hbp/life" not in text and "sh -c 'umask 077 && cd /srv/hbp/life" in text, doc
+
+
+def test_the_life_pass_writes_owner_only_and_puts_the_umask_back(monkeypatch):
+    """The life pass runs with umask 077, as the life's units do; and puts the umask back as
+    it returns, so a process that goes on (the test suite, a tool calling it) does not write
+    every later file owner-only (the full suite's shared-record mode tests failed after it)."""
+    import io
+
+    from brain.research import governance
+
+    seen = {}
+
+    def life_main(args):
+        seen["mask"] = os.umask(0o077)                    # read it (and set it back the same)
+        return 0, {"ok": True}
+
+    monkeypatch.setattr(governance, "_life_main", life_main)
+    monkeypatch.setattr("sys.stdin", io.StringIO("{}"))
+    before = os.umask(0o022)
+    try:
+        assert governance.main(["life", "count"]) == 0
+        after = os.umask(0o022)
+    finally:
+        os.umask(before)
+    assert seen["mask"] == 0o077 and after == 0o022

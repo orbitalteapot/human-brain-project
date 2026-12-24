@@ -2522,13 +2522,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     # The life's files are its own, as its units keep them (UMask=0077): sudo -u brings the
     # owner's umask (0002 for an account with its own group, on Ubuntu), which left the
     # lifelog and the transcripts it rewrote group- and world-readable.
-    os.umask(0o077)
+    # Put back as it returns: called in a process that goes on (a test, a tool), it would
+    # leave everything that process writes after it owner-only.
+    umask_before = os.umask(0o077)
     answer_to = sys.stdout
     sys.stdout = sys.stderr                     # whatever else prints goes to the terminal, not the answer
     try:
         code, answer = _life_main(args)
     finally:
         sys.stdout = answer_to
+        os.umask(umask_before)
     answer_to.write(json.dumps(answer, ensure_ascii=False) + "\n")
     answer_to.flush()
     return code
