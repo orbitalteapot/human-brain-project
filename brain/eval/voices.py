@@ -127,3 +127,103 @@ def utterance(speaker: Speaker, rng: np.random.Generator, seconds: Optional[floa
     wave = wave + speaker.breath * noise + 0.25 * gaps * noise
     wave *= (loudness if loudness is not None else float(rng.uniform(0.3, 0.9))) / max(np.abs(wave).max(), 1e-9)
     return wave.astype(np.float32)
+
+
+def made_up_voices(count: int = 12, seed: int = 7) -> list:
+    """A dozen utterances of made-up voices (fixed seed): what enrolment scores against
+    its person's new voice print, as a floor under its threshold (``voiceprint``)."""
+    rng = np.random.default_rng(seed)
+    return [utterance(random_speaker(rng), rng, seconds=2.5, loudness=0.6) for _ in range(count)]
+
+
+# ------------------------------------------------------- a model of published accuracy
+#: WavLM Base+ on SUPERB's speaker-verification task: 4.26% equal-error rate on
+#: VoxCeleb1's test set — as published, not measured here (``voiceprint.py``).
+from ..memory.voiceprint import PRIOR, PUBLISHED_EER  # noqa: E402
+
+
+def equal_error_point(genuine: np.ndarray, impostor: np.ndarray):
+    """``(rate, threshold)`` where misses (genuine below the threshold) equal false
+    accepts (impostor at or above it)."""
+    genuine, impostor = np.sort(np.asarray(genuine)), np.sort(np.asarray(impostor))
+    candidates = np.unique(np.concatenate([genuine, impostor]))
+    miss = np.searchsorted(genuine, candidates, side="left") / len(genuine)
+    false = 1.0 - np.searchsorted(impostor, candidates, side="left") / len(impostor)
+    best = int(np.argmin(np.abs(miss - false)))
+    return float(0.5 * (miss[best] + false[best])), float(candidates[best])
+
+
+def equal_error_rate(genuine: np.ndarray, impostor: np.ndarray) -> float:
+    return equal_error_point(genuine, impostor)[0]
+
+
+class PublishedEmbeddings:
+    """Speaker embeddings drawn so that single utterances from two different sittings
+    have a given equal-error rate — what a speaker model *as accurate as published*
+    would hand the people memory. Not the model and not voices: a way to see what the
+    memory's prints, thresholds and margins make of that accuracy.
+
+    An embedding is ``common + speaker + sitting + utterance`` directions, normalised:
+    the common part puts the equal-error point at ``at`` (where the memory's prior puts
+    it, ``voiceprint.PRIOR``); the sitting part (a room, a microphone, a mood — half
+    the noise) is what does not average away within a meeting. Optimistic where real
+    voices are not Gaussian: colds, whispers, distance, and relatives, for whom nothing
+    is published.
+    """
+
+    def __init__(self, eer: float = PUBLISHED_EER, dim: int = 128, seed: int = 0,
+                 at: float = PRIOR[0], sitting_share: float = 0.5):
+        self.dim, self.share = dim, sitting_share
+        self.rng = np.random.default_rng(seed)
+        self.common = self._unit(self.rng.normal(size=dim))
+        self.voices: dict = {}
+        self.sittings: dict = {}
+        self.common_weight, self.noise = 2.0, 1.0
+        for _ in range(2):           # the error rate hardly moves with the common part
+            self.noise = self._fit(lambda rate, point: rate - float(eer), 0.01, 10.0, "noise")
+            self.common_weight = self._fit(lambda rate, point: point - float(at), 0.1, 30.0,
+                                           "common_weight")
+
+    @staticmethod
+    def _unit(v: np.ndarray) -> np.ndarray:
+        return v / max(float(np.linalg.norm(v)), 1e-12)
+
+    def _compose(self, voice, sitting, utterance, noise):
+        v = self.common_weight * self.common + voice + noise * (
+            np.sqrt(self.share) * sitting + np.sqrt(1.0 - self.share) * utterance)
+        return v / np.linalg.norm(v, axis=-1, keepdims=True)
+
+    def _fit(self, error, low: float, high: float, what: str) -> float:
+        """Bisect ``what`` (``noise`` or ``common_weight``) until ``error(rate, point)``
+        of cross-sitting trials crosses zero (both grow with it)."""
+        rng = np.random.default_rng(12345)
+        speakers = 2000
+        unit = lambda a: a / np.linalg.norm(a, axis=-1, keepdims=True)      # noqa: E731
+        voice = unit(rng.normal(size=(speakers, self.dim)))
+        sitting = unit(rng.normal(size=(speakers, 2, self.dim)))
+        utterance = unit(rng.normal(size=(speakers, 2, self.dim)))
+        pairs = rng.integers(0, speakers, size=(20000, 2))
+        pairs = pairs[pairs[:, 0] != pairs[:, 1]]
+
+        def point(value):
+            setattr(self, what, value)
+            e = self._compose(voice[:, None], sitting, utterance, self.noise)
+            genuine = (e[:, 0] * e[:, 1]).sum(-1)
+            impostor = (e[pairs[:, 0], 0] * e[pairs[:, 1], 1]).sum(-1)
+            return equal_error_point(genuine, impostor)
+
+        for _ in range(30):
+            middle = (low * high) ** 0.5
+            low, high = (middle, high) if error(*point(middle)) < 0 else (low, middle)
+        setattr(self, what, (low * high) ** 0.5)
+        return (low * high) ** 0.5
+
+    def __call__(self, speaker, sitting) -> np.ndarray:
+        """One utterance of ``speaker`` (any hashable) in ``sitting`` (any hashable)."""
+        if speaker not in self.voices:
+            self.voices[speaker] = self._unit(self.rng.normal(size=self.dim))
+        if (speaker, sitting) not in self.sittings:
+            self.sittings[(speaker, sitting)] = self._unit(self.rng.normal(size=self.dim))
+        utterance = self._unit(self.rng.normal(size=self.dim))
+        return self._compose(self.voices[speaker], self.sittings[(speaker, sitting)],
+                             utterance, self.noise).astype(np.float32)

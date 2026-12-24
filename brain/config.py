@@ -59,6 +59,12 @@ class Config:
     # [:seed]]`` for a small randomly initialised one (tests, dry runs), or a JSON spec.
     vision_encoder: str = "facebook/dinov2-base"
     hearing_encoder: str = "openai/whisper-large-v3-turbo"
+    # >>> speaker: who is speaking, for the people memory (brain/memory/voiceprint.py) —
+    # a frozen speaker-verification model on the feature hosts, never trained, asked for
+    # by a conversation when someone speaks; "" for the classic voice signature alone.
+    # A model name, ``stand-in[:width[:seed]]``, or a JSON spec, like the encoders above.
+    speaker_encoder: str = "microsoft/wavlm-base-plus-sv"
+    # <<< speaker
     # DINOv2's 16x16 patch grid at 224 px, average-pooled 2x2: 64 tokens a frame.
     vision_pool: int = 2
     # Whisper's 50 positions a second, pooled 4x: 12.5 a second, 25 per window.

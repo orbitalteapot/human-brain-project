@@ -403,9 +403,14 @@ class RegionHost:
             except Exception as error:      # a missing model, no memory: say so
                 failed[name] = f"{type(error).__name__}: {error}"[:300]
         if self._feature_reader is None:
-            failed = {**failed, **{n: "no media corpus (--media)" for n in served}}
-            served = {}
-            self.encoders = {}
+            # >>> speaker: an encoder of raw input only (the speaker model) reads no
+            # corpus, so a host without one still serves it
+            needless = {n for n, e in self.encoders.items() if getattr(e, "raw_only", False)}
+            failed = {**failed, **{n: "no media corpus (--media)" for n in served
+                                   if n not in needless}}
+            served = {n: d for n, d in served.items() if n in needless}
+            self.encoders = {n: e for n, e in self.encoders.items() if n in needless}
+            # <<< speaker
         connection.send("serving", "", encoders=served, failed=failed)
         self.log(f"region host: serving {', '.join(sorted(served)) or 'nothing'} on "
                  f"{self.device}" + (f" (failed: {failed})" if failed else ""))

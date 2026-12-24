@@ -6,9 +6,11 @@ fed from three places, each a one-line hook in the code that owns the moment:
 
 * **conversation** — every turn heard and said (``Mind.turn``, ``session.respond``):
   ``heard`` works out who is speaking (people memory: a name the world gives, the
-  voice when there is a microphone, the keyboard as the owner's own channel in
-  ``talk.py``), writes the words verbatim with who, when and where, keeps what they told
-  about themselves, and recalls what bears on it; ``said`` writes its own words;
+  voice when there is a microphone — its voice print from the speaker model on the
+  feature hosts, or its signature when none serves it (``voiceprint.py``) — the keyboard
+  as the owner's own channel in ``talk.py``), writes the words verbatim with who, when
+  and where, keeps what they told about themselves, and recalls what bears on it;
+  ``said`` writes its own words;
 * **the world** — every observation (``observe``): where it is, who is here (each body
   recognised or met), where each thing is when that changes, what it heard, what its
   actions did, what it is watching or reading, how its body feels;
@@ -41,6 +43,7 @@ import numpy as np
 
 from .lifelog import LifeLog, content_words, words
 from .people import PeopleMemory, Recognition, ago, appearance
+from .voiceprint import VoiceListener                                         # voiceprint
 
 if TYPE_CHECKING:
     import torch
@@ -255,6 +258,10 @@ class LifeMemory:
         self._calibrated: Dict[Tuple[str, str], float] = {}
         self._episodes: Optional[EpisodeVectors] = None
         self.last_row: Optional[int] = None
+        # >>> voiceprint: a voice heard becomes its print (the speaker model the brain's
+        # feature source serves, attached by the session) and its signature
+        self.voices = VoiceListener()
+        # <<< voiceprint
 
     # ------------------------------------------------------------- the clock
     def now(self) -> float:
@@ -290,15 +297,14 @@ class LifeMemory:
                 return recognition
         name = "" if speaker in ("", "someone", "you", "being") else speaker
         cues: Dict[str, np.ndarray] = {}
-        if waveform is not None and len(waveform) > rate // 2:
-            from .voice import signature
-
-            cues["voice"] = signature(np.asarray(waveform, np.float32), rate)
+        listened = waveform is not None and len(waveform) > rate // 2
+        if listened:                    # >>> voiceprint: the print and the signature <<<
+            cues = self.voices.cues(np.asarray(waveform, np.float32), rate)
         owner = self.people.owner
-        if speaker in ("you", "") and not cues and self.keyboard_is_owner and owner is not None:
+        if speaker in ("you", "") and not listened and self.keyboard_is_owner and owner is not None:
             name, channel = owner.name, channel or "keyboard"
         recognition = self.people.perceive(cues, name=name, when=now, place=self.place)
-        return self._heard_from(recognition, text, now, channel=channel or ("voice" if cues else ""))
+        return self._heard_from(recognition, text, now, channel=channel or ("voice" if listened else ""))
 
     def _heard_from(self, recognition: Recognition, text: str, now: float, channel: str = "",
                     extra: Optional[Dict[str, object]] = None) -> Recognition:
@@ -427,12 +433,13 @@ class LifeMemory:
                         ((s.id, s) for s in seen if s.kind == "person" and not s.reflection
                          and (s.state or {}).get("speaking"))]
             body = bodies.get(min(speaking)[1]) if speaking else None
+            voice = self._voice_of(heard)            # voiceprint: when the world sends sound
             if body is not None and body.person is not None and (
                     not heard.speaker or body.person.called(heard.speaker) or not body.person.name):
-                recognition = self.people.perceive({}, name=heard.speaker, track=f"{self.run}:{min(speaking)[1]}",
+                recognition = self.people.perceive(voice, name=heard.speaker, track=f"{self.run}:{min(speaking)[1]}",
                                                    when=now, place=self.place)
-            elif heard.speaker:
-                recognition = self.people.perceive({}, name=heard.speaker, when=now, place=self.place)
+            elif heard.speaker or voice:
+                recognition = self.people.perceive(voice, name=heard.speaker, when=now, place=self.place)
             else:
                 recognition = Recognition(None)
             self._heard_from(recognition, heard.text, now, channel="world")
@@ -469,6 +476,20 @@ class LifeMemory:
             if body.pain > 0.3:
                 felt.append("in pain")
             self._feel(", ".join(felt) or "comfortable", now)
+
+    # >>> voiceprint
+    def _voice_of(self, heard) -> Dict[str, np.ndarray]:
+        """Voice cues from a world voice's own sound, when the world sends it (a
+        ``Heard`` with ``audio``: float samples, or 16-bit PCM bytes, at ``rate``); the
+        world's speech is text alone today, and then this is nothing."""
+        audio = getattr(heard, "audio", None)
+        if audio is None or not len(audio):
+            return {}
+        if isinstance(audio, (bytes, bytearray, memoryview)):
+            audio = np.frombuffer(bytes(audio), dtype=np.int16).astype(np.float32) / 32768.0
+        rate = int(getattr(heard, "rate", 0) or 16_000)
+        return self.voices.cues(np.asarray(audio, np.float32), rate)
+    # <<< voiceprint
 
     def _feel(self, words_: str, now: float) -> None:
         last_t, last = self._felt
@@ -809,6 +830,7 @@ def on_heard(session, speaker: str, text: str) -> None:
     life = _of(session)
     if life is None:
         return
+    life.voices.attach(getattr(session, "model", None))     # voiceprint: its feature source
     waveform = None
     audio = getattr(session, "audio", None)
     if audio and getattr(session, "hears", False):

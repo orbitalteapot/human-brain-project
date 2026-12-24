@@ -12,6 +12,11 @@ that person's stored *exemplars* (several views kept apart, not averaged: a voic
 and rested, a face in two lights):
 
 * ``voice`` — the sound of their speech (``brain/memory/voice.py``), from a microphone;
+* ``speaker:<digest>`` — their **voice print**: a borrowed speaker-verification model's
+  embedding of their speech, averaged over meetings, scored by cosine with thresholds
+  per person and per number of people known (``brain/memory/voiceprint.py``). For
+  anyone with a print it decides instead of the signature, which is kept beside it for
+  when no machine serves the model;
 * ``world`` — how their body looks in the world (``Seen``: colour, height, marks);
 * ``face:<width>`` — a camera's view of them, in whatever stable feature space the
   caller supplies;
@@ -63,6 +68,7 @@ from typing import Deque, Dict, List, Optional, Sequence, Tuple, Union
 import numpy as np
 
 from . import voice as voices
+from .voiceprint import VoicePrints, is_print, leave_one_out            # voiceprint
 
 MEETING_GAP = 600.0              # seconds unseen and unheard before a new meeting begins
 EXEMPLARS = 16                   # views kept per person per cue
@@ -274,6 +280,7 @@ class PeopleMemory:
             space: Calibration(*prior) for space, prior in PRIORS.items()}
         self.created = 0
         self.margin = MARGIN
+        self.prints = VoicePrints()          # >>> voiceprint: prints per model space <<<
 
     # ----------------------------------------------------------------- lookup
     def __len__(self) -> int:
@@ -301,11 +308,27 @@ class PeopleMemory:
     def _cue_scores(self, pid: str, cues: Dict[str, np.ndarray]) -> Dict[str, float]:
         scores = {}
         bank = self.banks.get(pid, {})
+        # >>> voiceprint: a print, where they have one, decides instead of the signature
+        printed = any(is_print(c) and self.prints.has(c, pid) for c in cues)
         for cue, query in cues.items():
+            if is_print(cue):
+                score = self.prints.score(cue, pid, query) if query is not None else None
+                if score is not None:
+                    scores[cue] = score
+                continue
+            if cue == "voice" and printed:
+                continue
+            # <<< voiceprint
             stored = bank.get(cue)
             if query is not None and stored is not None and len(stored):
                 scores[cue] = float(similarities(cue, query, stored).max())
         return scores
+
+    def _evidence(self, pid: str, cue: str, score: float) -> float:
+        """Evidence that ``pid`` is who this is, from one cue's similarity."""
+        if is_print(cue):                                                 # voiceprint
+            return self.prints.evidence(cue, pid, score)
+        return self.calibration_for(cue).evidence(score)
 
     def identify(self, cues: Optional[Dict[str, np.ndarray]] = None, name: str = "",
                  track: str = "", exclude: Sequence[str] = ()) -> Recognition:
@@ -316,7 +339,7 @@ class PeopleMemory:
             if pid in exclude:
                 continue
             scores = self._cue_scores(pid, cues)
-            total = sum(self.calibration_for(c).evidence(s) for c, s in scores.items())
+            total = sum(self._evidence(pid, c, s) for c, s in scores.items())
             if name:
                 if person.called(name):
                     total += NAME_EVIDENCE
@@ -357,7 +380,12 @@ class PeopleMemory:
             if not create or not (cues or name or track):
                 return found
             person = self._new(when, name)
-            self._learn(person, cues, track, confirmed=False)
+            if name:                    # >>> voiceprint: a new name is someone else <<<
+                others = [p.pid for p in self.people.values() if p.name and p.pid != person.pid]
+                for cue, query in cues.items():
+                    if is_print(cue):
+                        self.prints.newcomer(cue, query, others)
+            self._learn(person, cues, track, confirmed=False, when=when)
             self._seen(person, when, place)
             return Recognition(person, 0.0, new=True, cues=found.cues)
         person = found.person
@@ -369,7 +397,7 @@ class PeopleMemory:
             person = self.people.get(person.pid) or self.by_name(name)
         # A view joins what it knows of them only when the match is sure: one mistaken
         # match must not make the next mistake easier.
-        self._learn(person, cues if confirmed else {}, track, confirmed=confirmed)
+        self._learn(person, cues if confirmed else {}, track, confirmed=confirmed, when=when)
         self._seen(person, when, place)
         found.person = person
         return found
@@ -400,6 +428,9 @@ class PeopleMemory:
         if not confirmed:
             return
         for cue, query in cues.items():
+            if is_print(cue):                                             # voiceprint
+                self.prints.confirm(cue, pid, query)
+                continue
             own = self.banks.get(pid, {}).get(cue)
             if own is None or not len(own):
                 continue
@@ -410,9 +441,13 @@ class PeopleMemory:
             self.calibration_for(cue).record([genuine], impostor)
 
     def _learn(self, person: Person, cues: Dict[str, np.ndarray], track: str,
-               confirmed: bool) -> None:
+               confirmed: bool, when: Optional[float] = None) -> None:
         bank = self.banks.setdefault(person.pid, {})
         for cue, query in cues.items():
+            if is_print(cue):           # >>> voiceprint: into their print, by meeting <<<
+                self.prints.add(cue, person.pid, query,
+                                person.last_seen if when is None else float(when))
+                continue
             query = np.asarray(query, dtype=np.float32).reshape(1, -1)
             stored = bank.get(cue)
             if stored is None or not len(stored):
@@ -444,8 +479,11 @@ class PeopleMemory:
         name = name.strip()
         other = self.by_name(name)
         if other is not None and other.pid != pid:
-            scores = self._cue_scores(other.pid, {c: b[-1] for c, b in self.banks.get(pid, {}).items()})
-            against = sum(self.calibration_for(c).evidence(s) for c, s in scores.items())
+            views = {c: b[-1] for c, b in self.banks.get(pid, {}).items()}
+            views.update({c: t[pid].vector for c, t in self.prints.prints.items()  # voiceprint
+                          if pid in t})
+            scores = self._cue_scores(other.pid, views)
+            against = sum(self._evidence(other.pid, c, s) for c, s in scores.items())
             if against > -2.0:
                 return self.merge(other.pid, pid)
         if not person.name:
@@ -472,6 +510,7 @@ class PeopleMemory:
         for cue, rows in bank_b.items():
             stored = bank_a.get(cue)
             bank_a[cue] = rows[-EXEMPLARS:] if stored is None else np.concatenate([stored, rows])[-EXEMPLARS:]
+        self.prints.merge(keep, into_keep)                                # voiceprint
         if into_keep in self.vectors:
             vector = self.vectors.pop(into_keep)
             self.vectors[keep] = vector if keep not in self.vectors else 0.5 * (self.vectors[keep] + vector)
@@ -513,10 +552,18 @@ class PeopleMemory:
     # ----------------------------------------------------------------- birth
     def enrol_owner(self, name: str, voice_samples: Sequence[Tuple[np.ndarray, int]] = (),
                     avatar: str = "", appearance_vector: Optional[np.ndarray] = None,
-                    when: Optional[float] = None, chunk_seconds: float = 2.5) -> Person:
+                    when: Optional[float] = None, chunk_seconds: float = 2.5,
+                    embed=None, made_up: Sequence[Tuple[np.ndarray, int]] = ()) -> Person:
         """Its person, known before it is born: their name, their voice from a sample
         (cut into utterance-length pieces, each kept as a view), their avatar's name in
-        the world. Marked as the one who made it."""
+        the world. Marked as the one who made it.
+
+        ``embed(piece, rate) -> (cue, embedding) | None`` — the speaker model, as the
+        enrolment reaches it (``VoiceListener.embed`` or ``voiceprint.embed_with``): each
+        piece's embedding goes into their voice print, one sitting, and how far each
+        piece lies from the rest sets how much a point of cosine is worth for them.
+        ``made_up``: synthetic voices (``brain/eval/voices.made_up_voices``) whose
+        scores against the new print set a floor under its threshold (``voiceprint``)."""
         when = time.time() if when is None else float(when)
         person = self.by_name(name) or self.owner
         if person is None:
@@ -527,6 +574,7 @@ class PeopleMemory:
         person.relation_to_me = "the one who made me"
         if avatar and not person.called(avatar):
             person.aliases = (person.aliases + [avatar])[-8:]
+        embedded: Dict[str, List[np.ndarray]] = {}                       # voiceprint
         for waveform, rate in voice_samples:
             audio = voices.resample(np.asarray(waveform, np.float32), int(rate))
             step = int(chunk_seconds * voices.RATE)
@@ -535,6 +583,18 @@ class PeopleMemory:
                 signature = voices.signature(piece, voices.RATE)
                 if signature is not None:
                     self._learn(person, {"voice": signature}, "", confirmed=True)
+                found = embed(piece, voices.RATE) if embed is not None else None  # voiceprint
+                if found is not None:
+                    embedded.setdefault(found[0], []).append(found[1])
+        for cue, pieces_ in embedded.items():            # >>> voiceprint: one sitting
+            for embedding in pieces_:
+                self.prints.add(cue, person.pid, embedding, when)
+            for score in leave_one_out(pieces_):
+                self.prints.calibration_for(cue).record(person.pid, score, overall=False)
+            floor = [self.prints.score(cue, person.pid, found[1]) for waveform, rate in made_up
+                     for found in [embed(waveform, int(rate))] if found is not None and found[0] == cue]
+            self.prints.calibration_for(cue).record_floor(person.pid, [f for f in floor if f is not None])
+        # <<< voiceprint
         if appearance_vector is not None:
             self._learn(person, {"world": np.asarray(appearance_vector, np.float32)}, "", True)
         for other in self.people.values():
@@ -563,6 +623,7 @@ class PeopleMemory:
             "owner": self.owner.name if self.owner else "",
             "thresholds": {k: round(c.threshold, 3) for k, c in self.calibration.items()},
             "calibrated_on": {k: [len(c.genuine), len(c.impostor)] for k, c in self.calibration.items()},
+            "voice_prints": self.prints.summary(),                         # voiceprint
         }
 
     # ----------------------------------------------------------------- disk
@@ -573,9 +634,12 @@ class PeopleMemory:
         root.mkdir(parents=True, exist_ok=True)
         records = {"version": 1, "created": self.created,
                    "people": [asdict(p) for p in self.people.values()],
-                   "calibration": {k: c.state() for k, c in self.calibration.items()}}
+                   "calibration": {k: c.state() for k, c in self.calibration.items()},
+                   "voice_prints": self.prints.state()}                    # voiceprint
         arrays = {f"{pid}/{cue}": rows for pid, bank in self.banks.items()
                   for cue, rows in bank.items()}
+        arrays.update({k: v for k, v in self.prints.arrays().items()       # voiceprint
+                       if k.split("/", 1)[0] in self.people})
         arrays.update({f"{pid}/vector:": v for pid, v in self.vectors.items()})
         _atomic(root / "people.json", json.dumps(records, indent=1).encode("utf-8"))
         temporary = root / "views.tmp.npz"
@@ -599,6 +663,7 @@ class PeopleMemory:
             memory.banks[person.pid] = {}
         for space, state in records.get("calibration", {}).items():
             memory.calibration[space] = Calibration.from_state(state)
+        memory.prints.load_state(records.get("voice_prints", {}))             # voiceprint
         views = root / "views.npz"
         if views.exists():
             with np.load(views) as arrays:
@@ -608,6 +673,8 @@ class PeopleMemory:
                         continue
                     if cue == "vector:":
                         memory.vectors[pid] = arrays[key]
+                    elif memory.prints.takes(cue):                          # voiceprint
+                        memory.prints.load_array(pid, cue, arrays[key])
                     else:
                         memory.banks[pid][cue] = arrays[key]
         return memory
