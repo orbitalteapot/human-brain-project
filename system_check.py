@@ -51,13 +51,14 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, List, Optional
+from typing import Callable, Dict, List, Optional
 
 ROOT = Path(__file__).resolve().parent
 OK, FAIL, WARN, SKIP = "ok", "fail", "warn", "skip"
@@ -774,6 +775,89 @@ def _check_anchor(checklist: Checklist, path: Path, now: Optional[float]) -> Non
                       "other machine's log" if problems else "")
 
 
+# ------------------------------------------------------------------ withdrawals
+def _record_here(given: Path) -> Path:
+    """The record to check: ``--record-root`` (the two-account default) when it is there,
+    else ``research/`` (a single-user setup)."""
+    return Path(given) if Path(given).exists() else Path("research")
+
+
+_STOPPED_NOTE = re.compile(r"^forgetting ([A-Za-z]{1,3}[0-9]{1,6}) stopped part-way")
+
+
+def check_withdrawals(checklist: Checklist, record_root: Path, checkpoint: Optional[Path] = None,
+                      visitors_file: Optional[Path] = None) -> None:
+    """Every withdrawal finished (``docs/research/governance.md``): no ``forget`` that
+    stopped part-way (a ``note`` row saying so with no ``forget`` row after it, or a life
+    pass's receipt that did not finish) — and, for one that did, where this account can
+    still read their name (the registry, which changes last, still knows it); every
+    person marked withdrawn has a ``forget`` row, no join token or visitors-file entry,
+    and every redacted copy is as its ``forget`` row committed."""
+    from brain.research import governance as gov
+    from brain.research.participants import Registry, join_token_path
+    from brain.research.record import rows
+
+    root = Path(record_root)
+    if not (root / "days").is_dir():
+        checklist.add("withdrawals", SKIP, f"no record at {root} (--record-root)")
+        return
+    registry = Registry.at(root)
+    forgotten: Dict[str, int] = {}
+    stopped: Dict[str, int] = {}
+    for row in rows(root, kinds=["forget", "note"]):
+        data = row.get("data") or {}
+        if row["kind"] == "forget" and data.get("pseudonym"):
+            forgotten[str(data["pseudonym"])] = int(row["seq"])
+        elif row["kind"] == "note":
+            match = _STOPPED_NOTE.match(str(data.get("text") or ""))
+            if match:
+                stopped[match.group(1)] = int(row["seq"])
+    unfinished = {p for p, seq in stopped.items() if forgotten.get(p, -1) < seq}
+    life = gov.Stores(record=None, checkpoint=checkpoint) if checkpoint is not None else None
+    try:
+        for receipt in gov.receipts(life) if life is not None else []:
+            pseudonym = str(receipt.get("pseudonym"))
+            if receipt.get("status") != gov.DONE or pseudonym not in forgotten:
+                unfinished.add(pseudonym)
+    except OSError:
+        life = None                                   # the life's folder is the life's account's
+    problems = []
+    for pseudonym in sorted(unfinished):
+        name = next((key for key, entry in registry.people.items()
+                     if entry.get("pseudonym") == pseudonym and not entry.get("withdrawn")), None)
+        places = [root] + ([life.folder] if life is not None and life.folder is not None else [])
+        held = gov.scan([p for p in places if p.exists()], gov.Redactor([name])) if name else []
+        problems.append(f"{pseudonym}'s withdrawal stopped part-way"
+                        + (f" ({len(held)} file(s) here still hold their name)" if held else ""))
+    withdrawn = sorted(str(e.get("pseudonym")) for e in registry.people.values() if e.get("withdrawn"))
+    problems += [f"{p} is marked withdrawn, but no forget row says they were forgotten"
+                 for p in withdrawn if p not in forgotten]
+    problems += [f"{p}'s join token is still there ({join_token_path(root, p)})"
+                 for p in withdrawn if join_token_path(root, p).exists()]
+    if visitors_file is None:
+        from world.join_tokens import VISITORS_FILE as visitors_file
+    visitors = Path(visitors_file)
+    if visitors.is_file():
+        try:
+            listed = (json.loads(visitors.read_text(encoding="utf-8")).get("visitors") or {}).values()
+            problems += [f"{entry.get('pseudonym')} withdrew but is still in {visitors}" for entry in listed
+                         if isinstance(entry, dict) and entry.get("pseudonym") in withdrawn]
+        except (OSError, ValueError, AttributeError) as error:
+            problems.append(f"{visitors} cannot be read ({error})")
+    redactions = gov.verify_redactions(root)
+    if not redactions.ok:
+        problems.append(f"redacted copies: {redactions.problem}")
+    if problems:
+        first = sorted(unfinished)[0] if unfinished else "R0n"
+        checklist.add("withdrawals", FAIL, "; ".join(problems[:3]) + (f" (and {len(problems) - 3} more)"
+                                                                     if len(problems) > 3 else ""),
+                      f"python -m brain.research.participants withdraw {first} (again: it finds done what "
+                      f"is done and finishes the rest; the visitors file is written after it)")
+        return
+    checklist.add("withdrawals", OK, f"{len(withdrawn)} withdrawn, each forgotten (a forget row each, no join "
+                  f"token left); every redacted copy as its forget row committed")
+
+
 def check_disk(checklist: Checklist, checkpoints: Path, needed_gb: float = 60.0) -> None:
     target = checkpoints if checkpoints.exists() else (checkpoints.parent if checkpoints.parent.exists()
                                                          else Path.cwd())
@@ -1003,6 +1087,9 @@ def run_checks(args, cfg=None) -> Checklist:
         _guard(checklist, "disk", lambda: check_disk(checklist, args.checkpoint.parent))
         _guard(checklist, "memory budget", lambda: check_memory(
             checklist, cfg, args.batch_size, args.encode_on_coordinator))
+        _guard(checklist, "withdrawals", lambda: check_withdrawals(
+            checklist, _record_here(getattr(args, "record_root", RECORD_ROOT)), args.checkpoint,
+            getattr(args, "visitors_file", None)))
         _guard(checklist, "life's account", lambda: check_accounts(
             checklist, getattr(args, "record_root", RECORD_ROOT), getattr(args, "record_socket", None),
             getattr(args, "anchors", None)))

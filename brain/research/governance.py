@@ -38,23 +38,70 @@ the household's memories or the journal still holds their name or a distinctive 
 of theirs (a scan of the bytes). The ``Report`` gives every number per store, and says
 what cannot be forgotten (``KEPT``). It never contains their name.
 
-No external services: the standard library, numpy and torch, and files.
+**Two passes, one plan.** Forgetting is done in two passes, each by the account that owns
+what it changes, sharing one ``Plan`` (who: their names and aliases, their ids in the
+people memory, their pseudonym; and their words, gathered from both sides). The plan
+holds their name and words, so it is never written to a file: it travels over the
+writer's socket and on the life pass's standard input.
+
+* **the life pass** (``life_pass``): the life's own stores (every store above but the
+  record and the registry), their checks and their scan. It never touches the record's
+  folder. It leaves a receipt without names (``<checkpoint folder>/forgetting/R01.json``:
+  how many runs, the counts summed, whether it finished).
+* **the record pass** (``record_pass``): the rows, their redacted copies, the session
+  files, the world snapshots (``brain/research/replay.py``, when present), the other
+  files in the record's folder, the ``forget`` row (with the life pass's counts) and then
+  the registry (and the person's join token); the chain, the redactions, the scan of the
+  record's folder.
+
+The life pass runs first, so that the registry, which alone still knows their name,
+changes last: a withdrawal that stops anywhere is finished by running it again (each
+pass finds done what is done; the record's ``forget`` row commits to every redacted copy
+no earlier ``forget`` row committed to). A rerun gathers their words again from what is
+left; a phrase that only a finished pass's stores held is no longer looked for in the
+other's.
+
+Where they run (``withdraw``):
+
+* **One account** (a single-user setup: no writer socket): ``forget_person`` runs both
+  passes in one process, holding the record's and the lifelog's locks from the start.
+* **Two accounts** (``deploy/accounts.sh``: the record written by ``hbp-record``'s writer
+  process, the life as ``hbp-life``): ``withdraw_split``, run by the owner, asks the
+  writer (``recorder.py``, the owner-only ``forget`` operation) to plan and later to do
+  the record pass inside its own process, under the record's lock; between the two it
+  runs the life pass as ``hbp-life`` (``python -m brain.research.governance life ...``,
+  through ``sudo -u hbp-life``) while the life is stopped. From the plan to the end of
+  the record pass the writer refuses new rows that name the person.
+
+**Pickles are loaded only by the account that wrote them.** The Mind's state, the
+episodic and the entity stores are torch pickles the living process wrote, and loading
+one runs what its code put there. ``_loadable`` refuses to unpickle a file the current
+account does not own: the life pass, as ``hbp-life``, loads the life's files; neither
+the owner, nor the writer, nor root ever does (the writer cannot even see them). Every
+other file is read as text, JSON, bytes, or with ``torch.load(weights_only=True)``.
+
+No external services: the standard library, numpy and torch, and files (and, between two
+accounts, the writer's Unix socket).
 """
 
 from __future__ import annotations
 
+import argparse
 import fcntl
 import hashlib
+import importlib.util
 import json
 import os
 import re
+import subprocess
+import sys
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple, Union
 
-from .participants import Registry, today_utc
-from .record import (DEFAULT_ROOT, FORGOTTEN, WHO, RecordLocked, ResearchRecord, erase,
+from .participants import Registry, forget_join_tokens, today_utc
+from .record import (DEFAULT_ROOT, FORGOTTEN, WHO, RecordLocked, ResearchRecord, erase, file_mode,
                      personal_keys, rows, verify)
 
 PathLike = Union[str, Path]
@@ -76,6 +123,11 @@ MIN_QUOTE_CHARS = 8
 REWRITE_LIMIT = 2 << 30
 #: Seconds since the household's memories were last saved before they count as stopped.
 HOUSEHOLD_QUIET = 90.0
+#: The life pass's receipts, beside the checkpoint: ``forgetting/<pseudonym>.json`` (counts,
+#: runs, whether it finished; never a name).
+RECEIPTS = "forgetting"
+#: The life's account, between two accounts (``deploy/accounts.sh``).
+LIFE_ACCOUNT = "hbp-life"
 TEXT_SUFFIXES = (".json", ".jsonl", ".md", ".txt", ".csv", ".tsv", ".log", ".toml")
 #: Names that are also everyday words are matched only as written ("Will", not "will").
 COMMON_WORDS = frozenset("""
@@ -115,6 +167,30 @@ class LifeIsRunning(RuntimeError):
 
 class AlreadyWithdrawn(RuntimeError):
     """The person withdrew before: there is nothing of them left to find by name."""
+
+
+class ForeignFile(PermissionError):
+    """A pickle the current account does not own: it is loaded only by its own account."""
+
+
+class LifePassFailed(RuntimeError):
+    """The life pass could not be run, or did not answer as it should."""
+
+
+def _loadable(path: PathLike) -> Path:
+    """``path``, if the current account may unpickle it: only a file it owns. The life's
+    stores are written by the living process — by code the being may have changed — and
+    loading a torch pickle runs what that code put in it; so a more privileged account
+    (root, the owner, the record's writer) never loads one: the life pass does, as the
+    life's own account. Raises ``ForeignFile``."""
+    path = Path(path)
+    uid = os.geteuid() if hasattr(os, "geteuid") else None
+    if uid is not None:
+        owner = os.lstat(path).st_uid
+        if owner != uid:
+            raise ForeignFile(f"{path.name} belongs to uid {owner}, and is unpickled only by its own "
+                              f"account (this is uid {uid}): run the life's pass as that account")
+    return path
 
 
 # ------------------------------------------------------------------ matching
@@ -408,14 +484,14 @@ class Stores:
     """Where a life keeps what it keeps. ``checkpoint``'s folder holds the mind states,
     episodic and entity stores, diary, and ``memory/`` (lifelog, people, moment vectors)."""
 
-    record: Path = DEFAULT_ROOT
+    record: Optional[Path] = DEFAULT_ROOT
     checkpoint: Optional[Path] = Path("checkpoints/brain.pt")
     household: Optional[Path] = Path("world/.people")
     journal: Optional[Path] = Path("corpora/text/learned/journal.txt")
     sweep: Sequence[Path] = ()
 
     def __post_init__(self):
-        self.record = Path(self.record)
+        self.record = Path(self.record) if self.record is not None else None
         self.checkpoint = Path(self.checkpoint) if self.checkpoint else None
         self.household = Path(self.household) if self.household else None
         self.journal = Path(self.journal) if self.journal else None
@@ -429,10 +505,21 @@ class Stores:
     def memory(self) -> Optional[Path]:
         return self.folder / "memory" if self.folder is not None else None
 
+    def life(self) -> "Stores":
+        """The same stores without the record: what the life pass may touch."""
+        return Stores(record=None, checkpoint=self.checkpoint, household=self.household,
+                      journal=self.journal, sweep=self.sweep)
+
+    def scanned_life(self) -> List[Path]:
+        """What the life pass's scan reads: the checkpoint folder (memory included), the
+        household's memories, the journal and every ``sweep`` folder."""
+        out = [self.folder, self.household, self.journal, *self.sweep]
+        return [p for p in out if p is not None and p.exists()]
+
     def scanned(self) -> List[Path]:
         """Every folder (and file) the end-of-forgetting scan reads."""
-        out = [self.record, self.folder, self.household, self.journal, *self.sweep]
-        return [p for p in out if p is not None and p.exists()]
+        out = [self.record] if self.record is not None and self.record.exists() else []
+        return out + self.scanned_life()
 
 
 def _held(lock: Path) -> bool:
@@ -448,9 +535,11 @@ def _held(lock: Path) -> bool:
 
 
 def what_is_running(stores: Stores, household_quiet: float = HOUSEHOLD_QUIET) -> List[str]:
-    """What is writing these stores now, in words; empty when everything is stopped."""
+    """What is writing these stores now, in words; empty when everything is stopped. With
+    no record in ``stores`` (the life pass's), the record's lock is not looked at: between
+    two accounts the record's writer holds it, as it should."""
     reasons = []
-    if _held(stores.record / ".writer"):
+    if stores.record is not None and _held(stores.record / ".writer"):
         reasons.append(f"a life is writing the research record ({stores.record}/.writer is locked)")
     if stores.memory is not None and _held(stores.memory / "lifelog" / ".writer"):
         reasons.append(f"a life or talk.py holds its memory ({stores.memory / 'lifelog'}/.writer "
@@ -485,10 +574,125 @@ class _Person:
         return isinstance(value, str) and value.strip().casefold() in {n.casefold() for n in self.names}
 
 
+def _strings(value: Any, what: str, limit: int = 1_000_000) -> List[str]:
+    if value is None:
+        return []
+    if not isinstance(value, (list, tuple)) or not all(isinstance(v, str) for v in value):
+        raise ValueError(f'"{what}" must be a list of text')
+    if len(value) > limit:
+        raise ValueError(f'"{what}" has more than {limit} items')
+    return list(value)
+
+
+@dataclass
+class Plan:
+    """Who is forgotten, shared by both passes: the registry's key for them (their name,
+    or the name given for someone never registered), their pseudonym and role, every
+    name and alias they were known by, their ids in the people memory, and what they
+    said. It holds their name and their words: it is never written to a file (it goes to
+    the record's writer over its socket and to the life pass on its standard input)."""
+
+    key: str
+    pseudonym: str
+    role: str
+    registered: bool
+    date: str
+    names: List[str] = field(default_factory=list)
+    pids: List[str] = field(default_factory=list)
+    said: List[str] = field(default_factory=list)
+    case_sensitive: Optional[bool] = None
+
+    def add(self, names: Iterable[str] = (), pids: Iterable[str] = (), said: Iterable[str] = ()) -> "Plan":
+        for target, values in ((self.names, names), (self.pids, pids), (self.said, said)):
+            known = set(target)
+            for value in values:
+                if isinstance(value, str) and value and value not in known:
+                    target.append(value)
+                    known.add(value)
+        return self
+
+    def person(self, words: bool = True) -> _Person:
+        """The person to forget, with a redactor for their names (and, with ``words``,
+        their words)."""
+        person = _Person(self.key, self.pseudonym, self.role, set(self.names), set(self.pids))
+        person.redactor = Redactor(self.names, self.said if words else (), self.case_sensitive)
+        return person
+
+    def as_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: Any) -> "Plan":
+        if not isinstance(data, dict):
+            raise ValueError("a plan is an object")
+        for key in ("key", "pseudonym", "role", "date"):
+            if not isinstance(data.get(key), str) or not data[key].strip():
+                raise ValueError(f'a plan needs "{key}" (text)')
+        if not _PSEUDONYM.fullmatch(data["pseudonym"]):
+            raise ValueError(f'"pseudonym" {data["pseudonym"]!r} is not a pseudonym (R01)')
+        sensitive = data.get("case_sensitive")
+        if sensitive is not None and not isinstance(sensitive, bool):
+            raise ValueError('"case_sensitive" must be true, false or null')
+        plan = cls(data["key"], data["pseudonym"], data["role"], bool(data.get("registered")), data["date"],
+                   case_sensitive=sensitive)
+        plan.add(_strings(data.get("names"), "names", 1000), _strings(data.get("pids"), "pids", 1000),
+                 _strings(data.get("said"), "said"))
+        plan.add([plan.key])
+        return plan
+
+
+#: How a pass ended, in its ``status``.
+DONE, PARTLY, NOT_RUN, COUNTED = "done", "stopped part-way", "not run", "counted"
+
+
+@dataclass
+class PassResult:
+    """What one pass did (or, dry, would do): counts per store, its checks, what its scan
+    still found, and how it ended (``status``: ``done``, ``stopped part-way`` with
+    ``stopped`` saying where and why, ``not run``, or ``counted`` for a dry run). Never
+    their name. ``account``: the uid it ran as. ``earlier``: for the life pass, its
+    receipt from runs before this one, if any."""
+
+    name: str
+    status: str = NOT_RUN
+    stores: Dict[str, Dict[str, int]] = field(default_factory=dict)
+    checks: Dict[str, str] = field(default_factory=dict)
+    residue: List[str] = field(default_factory=list)
+    stopped: str = ""
+    account: Optional[int] = None
+    earlier: Optional[Dict[str, Any]] = None
+    totals: Dict[str, Dict[str, int]] = field(default_factory=dict)
+
+    @property
+    def done(self) -> bool:
+        return self.status == DONE
+
+    def as_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: Any) -> "PassResult":
+        if not isinstance(data, dict) or not isinstance(data.get("name"), str):
+            raise ValueError("a pass's result is an object with a name")
+        known = {f for f in cls.__dataclass_fields__}
+        return cls(**{k: v for k, v in data.items() if k in known})
+
+
+def _merge_counts(into: Dict[str, Dict[str, int]], more: Dict[str, Dict[str, int]]) -> Dict[str, Dict[str, int]]:
+    """Counts per store added together (a store both passes count, such as other files)."""
+    for store, counts in more.items():
+        mine = into.setdefault(store, {})
+        for key, value in (counts or {}).items():
+            mine[key] = mine.get(key, 0) + value if isinstance(value, (int, float)) else value
+    return into
+
+
 @dataclass
 class Report:
     """What forgetting did (or, dry, would do), per store, as numbers; what it cannot
-    do; what it checked; and any file that still holds them. Never their name."""
+    do; what it checked; and any file that still holds them. Never their name.
+    ``passes``: how each pass ended (``life``, ``record``); ``stopped``: where and why one
+    stopped part-way, in words."""
 
     pseudonym: str
     role: str
@@ -498,22 +702,41 @@ class Report:
     kept: List[str] = field(default_factory=lambda: list(KEPT))
     residue: List[str] = field(default_factory=list)
     checks: Dict[str, str] = field(default_factory=dict)
+    passes: Dict[str, str] = field(default_factory=dict)
+    stopped: Dict[str, str] = field(default_factory=dict)
+    #: The record's folder, as its writer named it (a path, never a name).
+    record_root: str = ""
+
+    @property
+    def finished(self) -> bool:
+        """Both passes ran to their end (whatever their checks found)."""
+        return not self.dry_run and all(status == DONE for status in self.passes.values())
 
     @property
     def complete(self) -> bool:
-        return (not self.dry_run and not self.residue
+        return (self.finished and not self.residue
                 and all(v.startswith("ok") for v in self.checks.values()))
 
     def as_dict(self) -> Dict[str, Any]:
         return asdict(self)
 
     def describe(self) -> str:
-        head = (f"What is kept about {self.pseudonym} ({self.role}) — nothing was changed:"
-                if self.dry_run else f"{self.pseudonym} ({self.role}) was forgotten on {self.date}:")
+        if self.dry_run:
+            head = f"What is kept about {self.pseudonym} ({self.role}) — nothing was changed:"
+        elif self.finished:
+            head = f"{self.pseudonym} ({self.role}) was forgotten on {self.date}:"
+        else:
+            head = f"{self.pseudonym} ({self.role}) is only PARTLY forgotten ({self.date}):"
         lines = [head]
         for store, counts in self.stores.items():
             shown = ", ".join(f"{k.replace('_', ' ')} {v}" for k, v in counts.items()) or "nothing"
             lines.append(f"  {store}: {shown}")
+        if self.passes and not self.dry_run:
+            lines.append("Passes:")
+            for name, status in self.passes.items():
+                where = PASS_NAMES.get(name, name)
+                why = f" ({self.stopped[name]})" if self.stopped.get(name) else ""
+                lines.append(f"  {where}: {status}{why}")
         if self.checks:
             lines.append("Checks:")
             lines += [f"  {name}: {verdict}" for name, verdict in self.checks.items()]
@@ -521,12 +744,44 @@ class Report:
             if self.residue:
                 lines.append("Still found (not removed):")
                 lines += [f"  {item}" for item in self.residue]
-            else:
+            elif self.finished:
                 lines.append("No file in the record, the checkpoint folder, the household's "
                              "memories or the journal holds their name or their words.")
+            if not self.finished:
+                lines.append(f"Run withdraw {self.pseudonym} again to finish: each pass finds done what "
+                             f"is done and does the rest; the registry, which alone still knows their "
+                             f"name, changes last.")
         lines.append("What forgetting cannot reach:")
         lines += [f"  - {item}" for item in self.kept]
         return "\n".join(lines)
+
+
+PASS_NAMES = {"life": "the life's stores (the life pass)", "record": "the record (the record pass)"}
+
+
+def combine(plan: Plan, life: PassResult, record: PassResult, dry_run: bool) -> Report:
+    """One report from the two passes: the record's numbers first, then the life's
+    stores, other files counted by both added together, the registry last."""
+    report = Report(plan.pseudonym, plan.role, dry_run, plan.date)
+    stores: Dict[str, Dict[str, int]] = {}
+    if "record" in record.stores:
+        stores["record"] = dict(record.stores["record"])
+    for name, counts in life.stores.items():
+        stores[name] = dict(counts)
+    for name, counts in record.stores.items():
+        if name not in ("record", "registry"):
+            _merge_counts(stores, {name: counts})
+    if "registry" in record.stores:
+        stores["registry"] = dict(record.stores["registry"])
+    report.stores = stores
+    report.checks = {**record.checks, **life.checks}
+    report.residue = list(life.residue) + list(record.residue)
+    if not dry_run:
+        report.passes = {"life": life.status, "record": record.status}
+        report.stopped = {name: result.stopped for name, result in (("life", life), ("record", record))
+                          if result.stopped}
+    _plain_fields(report)
+    return report
 
 
 # ------------------------------------------------------------------ gathering
@@ -543,16 +798,66 @@ def _mind_states(stores: Stores) -> List[Path]:
     return sorted(stores.folder.glob("*.state")) if stores.folder and stores.folder.is_dir() else []
 
 
-def _gather(person: _Person, stores: Stores, people) -> List[str]:
-    """Everything they said, verbatim, from every store that keeps it by speaker."""
+def resolve(who: str, root: PathLike, *, also: Sequence[str] = (), role: str = "guest",
+            today: Optional[str] = None, case_sensitive: Optional[bool] = None) -> Plan:
+    """The plan's start, from the registry in the record's folder: their key, pseudonym
+    and role (a new pseudonym of ``role`` for someone never registered). Raises
+    ``AlreadyWithdrawn`` for someone forgotten before."""
+    registry = Registry.at(root)
+    try:
+        key, entry = registry.find(who)
+    except KeyError:
+        key, entry = str(who).strip(), None
+    if entry is not None and entry.get("withdrawn"):
+        raise AlreadyWithdrawn(f"{entry['pseudonym']} withdrew on {entry['withdrawn']} and was "
+                               f"forgotten then; there is nothing left to find by name.")
+    if entry is None and key.startswith(FORGOTTEN):
+        raise AlreadyWithdrawn(f"{key} was forgotten before")
+    if not key:
+        raise ValueError("whom to forget: a name or a pseudonym")
+    role = entry["role"] if entry is not None else role
+    pseudonym = entry["pseudonym"] if entry is not None else registry.next_pseudonym(role)
+    plan = Plan(key, pseudonym, role, entry is not None, today or today_utc(), case_sensitive=case_sensitive)
+    return plan.add([key, *[a for a in also if a]])
+
+
+def expand(plan: Plan, people) -> Plan:
+    """Every record in the people memory called by any name of theirs, and every name and
+    alias those records have (repeated until nothing new is found)."""
+    if people is None:
+        return plan
+    person = plan.person(words=False)
+    grown = True
+    while grown:
+        grown = False
+        for record in people:
+            if record.pid not in person.pids and any(record.called(n) for n in person.names):
+                person.pids.add(record.pid)
+                person.names |= {n for n in [record.name, *record.aliases] if n}
+                grown = True
+    return plan.add(sorted(person.names), sorted(person.pids))
+
+
+def gather_record(plan: Plan, root: PathLike) -> List[str]:
+    """What they said, verbatim, in the record: the rows they spoke or acted in."""
+    person = plan.person(words=False)
     said: List[str] = []
-    if (stores.record / "days").is_dir():
-        for row in rows(stores.record):
+    if (Path(root) / "days").is_dir():
+        for row in rows(root):
             data = row.get("data") or {}
             if person.is_name(row.get("who")) or person.is_name(data.get("speaker")):
                 for key in ("text", "reply", "heard", "note"):
                     if isinstance(data.get(key), str):
                         said.append(data[key])
+    return [s for s in said if s and s != FORGOTTEN]
+
+
+def gather_life(plan: Plan, stores: Stores, people) -> List[str]:
+    """What they said, verbatim, in the life's stores that keep it by speaker: the
+    lifelog, what they told it about themselves, the Mind's transcripts, the household's
+    memories. Loads the Mind's states: the life's own account only (``_loadable``)."""
+    person = plan.person(words=False)
+    said: List[str] = []
     lifelog = stores.memory / "lifelog" if stores.memory is not None else None
     if lifelog is not None and (lifelog / "meta.json").exists() and person.pids:
         from brain.memory.lifelog import LifeLog
@@ -574,7 +879,7 @@ def _gather(person: _Person, stores: Stores, people) -> List[str]:
         from brain.memory.state import MindState
 
         for path in _mind_states(stores):
-            said += [t.text for t in MindState.load(path).transcript if person.is_name(t.speaker)]
+            said += [t.text for t in MindState.load(_loadable(path)).transcript if person.is_name(t.speaker)]
     if stores.household is not None and stores.household.is_dir():
         for path in sorted(stores.household.glob("*.json")):
             try:
@@ -652,8 +957,10 @@ def _forget_row(row: Dict[str, Any], person: _Person, counts: Dict[str, int]) ->
 
 def _owner_only(path: str, flags: int) -> int:
     """An ``open`` opener: a file readable by its owner only (0600), never written
-    through a symbolic link (what governance rewrites holds people's words)."""
-    return os.open(path, flags | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    through a symbolic link (what governance rewrites holds people's words) — or, in a
+    record's folder shared with its readers' group (``record.shared_with_group``), 0640
+    like every file its writer makes there."""
+    return os.open(path, flags | getattr(os, "O_NOFOLLOW", 0), file_mode(os.path.dirname(path) or "."))
 
 
 def _write_json(path: Path, value: Any, indent: Optional[int] = 1, ensure_ascii: bool = False) -> None:
@@ -676,12 +983,13 @@ def _write_text(path: Path, text: str) -> None:
     os.replace(temporary, path)
 
 
-def _record(writer: Optional[ResearchRecord], stores: Stores, person: _Person,
+def _record(writer: Optional[ResearchRecord], root: Path, person: _Person,
             dry_run: bool) -> Tuple[Dict[str, int], Dict[str, str]]:
     counts = {"rows_erased": 0, "fields_erased": 0, "fields_with_redacted_copy": 0, "sessions": 0,
               "left_in_plain_fields": 0}
     digests: Dict[str, str] = {}
-    if not (stores.record / "days").is_dir():
+    root = Path(root)
+    if not (root / "days").is_dir():
         return counts, digests
 
     def change(row: Dict[str, Any]) -> bool:
@@ -691,11 +999,11 @@ def _record(writer: Optional[ResearchRecord], stores: Stores, person: _Person,
         return changed
 
     if dry_run or writer is None:
-        for row in rows(stores.record):
+        for row in rows(root):
             change(row)
     else:
         writer.rewrite_rows(change)
-    for path in sorted((stores.record / "sessions").glob("*.json")):
+    for path in sorted((root / "sessions").glob("*.json")):
         try:
             info = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -858,7 +1166,7 @@ def _transcripts(stores: Stores, person: _Person, dry_run: bool) -> Dict[str, in
     from brain.memory.state import MindState
 
     for path in paths:
-        state = MindState.load(path)
+        state = MindState.load(_loadable(path))
         kept, removed, redacted = [], 0, 0
         for turn in state.transcript:
             if person.is_name(turn.speaker):
@@ -895,7 +1203,7 @@ def _episodic(stores: Stores, person: _Person, dry_run: bool) -> Dict[str, int]:
                    for v in (episode.text, episode.source, episode.metadata))
 
     for path in paths:
-        store = EpisodicStore.load(path)
+        store = EpisodicStore.load(_loadable(path))
         if dry_run:
             removed = sum(1 for e in store.episodes if e is not None and drop(e))
         else:
@@ -916,7 +1224,7 @@ def _entities(stores: Stores, person: _Person, dry_run: bool) -> Dict[str, int]:
     from brain.memory.entities import EntityStore
 
     for path in paths:
-        store = EntityStore.load(path)
+        store = EntityStore.load(_loadable(path))
         named = sum(1 for e in store.entities if person.is_name(e.name))
         contexts = 0
         for entity in store.entities:
@@ -966,7 +1274,12 @@ def _household(stores: Stores, person: _Person, dry_run: bool) -> Dict[str, int]
         if new != data:
             counts["files"] += 1
             if not dry_run:
+                saved = path.stat()
                 _write_json(path, new, indent=1, ensure_ascii=True)
+                # Its time stays as the household last saved it: what_is_running reads a
+                # recent time as the household's host still running, and a rerun of this
+                # withdrawal must not mistake its own change for that.
+                os.utime(path, ns=(saved.st_atime_ns, saved.st_mtime_ns))
     return counts
 
 
@@ -999,10 +1312,21 @@ def _journal(stores: Stores, person: _Person, dry_run: bool) -> Dict[str, int]:
     return counts
 
 
-def _handled(stores: Stores) -> Tuple[List[Path], List[Path]]:
-    """(folders, files) the stores above own: the sweep leaves them alone."""
-    folders = [stores.record / "days", stores.record / "sessions"]
-    files = [stores.record / "participants.json", stores.record / "head.json"]
+def _record_handled(root: Path) -> Tuple[List[Path], List[Path]]:
+    """(folders, files) of the record's folder the record pass handles itself (or that
+    hold no words: the join tokens): the sweep of other files leaves them alone."""
+    from .participants import JOIN_FOLDER
+
+    root = Path(root)
+    return ([root / "days", root / "sessions", root / JOIN_FOLDER],
+            [root / "participants.json", root / "head.json"])
+
+
+def _life_handled(stores: Stores) -> Tuple[List[Path], List[Path]]:
+    """(folders, files) of the life's stores the life pass handles itself: the sweep of
+    other files leaves them alone."""
+    folders: List[Path] = []
+    files: List[Path] = []
     if stores.memory is not None:
         folders += [stores.memory / "lifelog", stores.memory / "people", stores.memory / "episodes"]
     if stores.household is not None:
@@ -1010,6 +1334,7 @@ def _handled(stores: Stores) -> Tuple[List[Path], List[Path]]:
     if stores.journal is not None:
         files += [stores.journal]
     if stores.folder is not None and stores.folder.is_dir():
+        folders.append(stores.folder / RECEIPTS)
         for pattern in ("*.diary.jsonl", "*.diary.md", "*.state", "*.episodes", "*.entities"):
             files += list(stores.folder.glob(pattern))
     return folders, files
@@ -1049,18 +1374,19 @@ def _same(a: Any, b: Any) -> bool:
         return a is b
 
 
-def _other_files(stores: Stores, person: _Person, dry_run: bool,
-                 rewrite_limit: int = REWRITE_LIMIT) -> Dict[str, int]:
-    """Every other file in the record's folder, beside the checkpoint and in ``sweep``
-    that holds their name or words: text and JSON redacted, small torch files of tensors
-    and plain containers redacted through ``torch.load(weights_only=True)`` (never a full
-    unpickling: these files may have been written by the being's code); anything else is
-    left, and the scan reports it."""
+def _other_files(roots: Sequence[Optional[Path]], handled: Tuple[List[Path], List[Path]],
+                 person: _Person, dry_run: bool, rewrite_limit: int = REWRITE_LIMIT) -> Dict[str, int]:
+    """Every other file under ``roots`` (the record's folder, for the record pass; the
+    checkpoint's folder and ``sweep``, for the life pass) that holds their name or words,
+    but those ``handled`` by a store of its own: text and JSON redacted, small torch files
+    of tensors and plain containers redacted through ``torch.load(weights_only=True)``
+    (never a full unpickling: these files may have been written by the being's code);
+    anything else is left, and the scan reports it."""
     counts = {"files_redacted": 0, "files_left": 0}
-    folders, files = _handled(stores)
+    folders, files = handled
     skip_dirs = [f.resolve() for f in folders if f.exists()]
     skip_files = {f.resolve() for f in files if f.exists()}
-    roots = [p for p in (stores.record, stores.folder, *stores.sweep) if p is not None and p.is_dir()]
+    roots = [p for p in roots if p is not None and p.is_dir()]
     seen: Set[Path] = set()
     for root in roots:
         for path in sorted(root.rglob("*")):
@@ -1145,7 +1471,280 @@ def _check_lifelog(stores: Stores, person: _Person) -> Optional[str]:
         log.close()
 
 
-# ------------------------------------------------------------------ forgetting
+# ------------------------------------------------------------------ the life's stores, in order
+#: The life's stores forgotten one by one, each ``part(stores, person, dry_run) -> counts``,
+#: in this order, after the lifelog, its moment vectors and the people memory (which share
+#: the open lifelog and the loaded people memory). A new store of the life's is added here;
+#: its folders or files go into ``_life_handled`` so the sweep of other files leaves them.
+LIFE_STORES: List[Tuple[str, Callable[[Stores, _Person, bool], Dict[str, int]]]] = [
+    ("diary", _diary), ("transcripts", _transcripts), ("episodic", _episodic), ("entities", _entities),
+    ("household_memories", _household), ("journal", _journal)]
+
+
+def _uid() -> Optional[int]:
+    return os.geteuid() if hasattr(os, "geteuid") else None
+
+
+def _said_plainly(error: BaseException, person: Optional[_Person]) -> str:
+    """An error in words, without their name or words (it goes into reports)."""
+    text = f"{type(error).__name__}: {error}"
+    if person is not None and person.redactor is not None:
+        text = person.redactor.text(text)
+    return text[:400]
+
+
+_PSEUDONYM = re.compile(r"[A-Za-z]{1,3}[0-9]{1,6}")
+
+
+def _receipt_path(stores: Stores, pseudonym: str) -> Optional[Path]:
+    if stores.folder is None or not _PSEUDONYM.fullmatch(pseudonym or ""):
+        return None
+    return stores.folder / RECEIPTS / f"{pseudonym}.json"
+
+
+def read_receipt(stores: Stores, pseudonym: str) -> Optional[Dict[str, Any]]:
+    """The life pass's receipt for ``pseudonym``: ``{"pseudonym", "runs", "first", "last",
+    "status", "stopped", "stores"}`` (counts summed over its runs), or None."""
+    path = _receipt_path(stores, pseudonym)
+    if path is None or not path.is_file():
+        return None
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def receipts(stores: Stores) -> List[Dict[str, Any]]:
+    """Every receipt beside the checkpoint (``system_check`` reads them)."""
+    folder = stores.folder / RECEIPTS if stores.folder is not None else None
+    if folder is None or not folder.is_dir():
+        return []
+    found = [read_receipt(stores, p.stem) for p in sorted(folder.glob("*.json"))]
+    return [r for r in found if r]
+
+
+def _write_receipt(stores: Stores, pseudonym: str, result: PassResult, date: str) -> Dict[str, Any]:
+    path = _receipt_path(stores, pseudonym)
+    if path is None or not stores.folder.is_dir():
+        return {}
+    earlier = read_receipt(stores, pseudonym) or {}
+    totals = _merge_counts(json.loads(json.dumps(earlier.get("stores") or {})), result.stores)
+    receipt = {"pseudonym": pseudonym, "runs": int(earlier.get("runs") or 0) + 1,
+               "first": earlier.get("first") or date, "last": date, "status": result.status,
+               "stopped": result.stopped, "stores": totals}
+    path.parent.mkdir(mode=0o700, exist_ok=True)
+    _write_json(path, receipt)
+    return receipt
+
+
+def _open_lifelog(stores: Stores):
+    """The lifelog, opened to write (its ``.writer`` lock held), or None when there is
+    none. Raises ``LifeIsRunning`` when another process holds it."""
+    from brain.memory.lifelog import LifeLog
+
+    root = stores.memory / "lifelog" if stores.memory is not None else None
+    if root is None or not (root / "meta.json").exists():
+        return None
+    log = LifeLog(root, writable=True)
+    if not log.writable:
+        log.close()
+        raise LifeIsRunning(f"Nothing was changed: {root} is held by another process.")
+    return log
+
+
+def life_pass(plan: Plan, stores: Stores, *, dry_run: bool = False, lifelog=None, people=None,
+              household_quiet: float = HOUSEHOLD_QUIET, rewrite_limit: int = REWRITE_LIMIT,
+              log: Callable[[str], None] = print) -> PassResult:
+    """The life pass: forget ``plan``'s person in the life's own stores (never the
+    record's folder), check them and scan them; with ``dry_run``, count and change
+    nothing. Run by the life's own account (``_loadable``). Without an open ``lifelog``
+    it checks that nothing of the life runs and takes the lifelog's lock itself
+    (``LifeIsRunning``, nothing changed). A store that fails stops the pass: the result
+    says where (``stopped``) and what was done; running it again finishes it. Leaves a
+    receipt beside the checkpoint (``read_receipt``)."""
+    stores = stores.life()
+    person = plan.person()
+    result = PassResult("life", account=_uid())
+    result.earlier = read_receipt(stores, plan.pseudonym)
+    own = None
+    if not dry_run and lifelog is None:
+        running = what_is_running(stores, household_quiet)
+        if running:
+            raise LifeIsRunning("Nothing was changed: " + "; ".join(running) + ". Stop it, then withdraw again.")
+        own = lifelog = _open_lifelog(stores)
+    where = "the people memory"
+    try:
+        try:
+            if people is None:
+                people = _load_people(stores)
+            where = "lifelog"
+            result.stores["lifelog"], ids = _lifelog(lifelog, stores, person, dry_run)
+            where = "moment_vectors"
+            result.stores["moment_vectors"] = _moment_vectors(stores, ids, dry_run)
+            where = "people_memory"
+            result.stores["people_memory"] = _people(people, stores, person, dry_run)
+            for name, part in LIFE_STORES:
+                where = name
+                result.stores[name] = part(stores, person, dry_run)
+            where = "other_files"
+            result.stores["other_files"] = _other_files([stores.folder, *stores.sweep], _life_handled(stores),
+                                                        person, dry_run, rewrite_limit)
+        except Exception as error:  # noqa: BLE001 — said plainly; the next run finishes it
+            if dry_run:
+                raise
+            result.status, result.stopped = PARTLY, f"at {where}: {_said_plainly(error, person)}"
+            log(f"  the life pass stopped {result.stopped}")
+        else:
+            result.status = COUNTED if dry_run else DONE
+    finally:
+        if own is not None:
+            own.close()
+        if not dry_run:
+            if result.status == NOT_RUN:                      # interrupted (a signal, exit)
+                result.status, result.stopped = PARTLY, f"at {where}: interrupted"
+            result.totals = dict(_write_receipt(stores, plan.pseudonym, result, plan.date).get("stores") or {})
+    if result.done:
+        lifelog_check = _check_lifelog(stores, person)
+        if lifelog_check:
+            result.checks["lifelog"] = lifelog_check
+        after = _load_people(stores)
+        if after is not None:
+            left = [p for p in after if p.pid in person.pids or any(p.called(n) for n in person.names)]
+            result.checks["people_memory"] = ("ok: no record of them" if not left
+                                              else f"BROKEN: {len(left)} records still name them")
+        for path, kind in scan(stores.scanned_life(), person.redactor):
+            result.residue.append(f"{person.redactor.text(str(path))} (their {kind})")
+    return result
+
+
+# ------------------------------------------------------------------ the record pass
+def uncommitted_redactions(root: PathLike) -> Dict[str, str]:
+    """``{seq: sha256}`` of every redacted copy in the record that no ``forget`` row
+    committed to as it is now: what the next ``forget`` row commits to (copies a run
+    that stopped part-way made are committed to by the run that finishes it)."""
+    committed: Dict[int, str] = {}
+    present: Dict[int, str] = {}
+    for row in rows(root):
+        if row.get("kind") == "forget":
+            for seq, digest in ((row.get("data") or {}).get("redacted") or {}).items():
+                committed[int(seq)] = digest
+        if "redacted" in row:
+            present[int(row["seq"])] = redaction_digest(row["redacted"])
+    return {str(seq): digest for seq, digest in sorted(present.items()) if committed.get(seq) != digest}
+
+
+def _world_snapshots(root: Path, person: _Person, writer: Optional[ResearchRecord],
+                     dry_run: bool) -> Optional[Dict[str, int]]:
+    """The world snapshots (``brain/research/replay.py``: their body and its track leave
+    every frame; each rewritten file gets a ``replay`` row superseding its old hash), when
+    this code has session replay; None when it does not."""
+    if importlib.util.find_spec(f"{__package__}.replay") is None:
+        return None
+    from .replay import forget as forget_in_replays
+
+    if dry_run or writer is None:
+        return forget_in_replays(root, person.names, dry_run=True)
+    return forget_in_replays(root, person.names, writer, redact=person.redactor.text)
+
+
+def _check_plan(plan: Plan, registry: Registry) -> None:
+    """The registry still matches the plan (nothing changed it since): else nothing is done."""
+    try:
+        _key, entry = registry.find(plan.key)
+    except KeyError:
+        entry = None
+    if entry is not None and entry.get("withdrawn"):
+        raise AlreadyWithdrawn(f"{entry['pseudonym']} withdrew on {entry['withdrawn']} and was forgotten then")
+    if plan.registered:
+        if entry is None:
+            raise AlreadyWithdrawn(f"{plan.pseudonym} is no longer in the registry by name: forgotten before")
+        if entry.get("pseudonym") != plan.pseudonym:
+            raise ValueError("the registry changed since the plan was made: withdraw again")
+    elif entry is not None or any(e.get("pseudonym") == plan.pseudonym for e in registry.people.values()):
+        raise ValueError("the registry changed since the plan was made: withdraw again")
+
+
+def record_pass(writer: Optional[ResearchRecord], plan: Plan, *, root: Optional[PathLike] = None,
+                life: Optional[PassResult] = None, dry_run: bool = False,
+                rewrite_limit: int = REWRITE_LIMIT, log: Callable[[str], None] = print) -> PassResult:
+    """The record pass: forget ``plan``'s person in the record through its ``writer`` —
+    rows, redacted copies, session files, world snapshots, other files in its folder —
+    then write the ``forget`` row (with ``life``'s counts, summed over its runs, when
+    known) and only then change the registry (withdrawn, their join token gone); check
+    the chain and the redactions and scan the folder. With ``dry_run`` (``writer`` may be
+    None, ``root`` given) it counts and changes nothing. Run where the record's writer
+    is: in its own process between two accounts (``recorder.py``'s ``forget``). Raises
+    ``AlreadyWithdrawn`` or ``ValueError`` (nothing done) when the registry no longer
+    matches the plan; a step that fails stops the pass, with a ``note`` row saying so."""
+    root = Path(writer.root if writer is not None else root)
+    if not dry_run and writer is None:
+        raise ValueError("the record pass changes the record only through its writer")
+    person = plan.person()
+    result = PassResult("record", account=_uid())
+    registry = Registry.at(root)
+    _check_plan(plan, registry)
+    if writer is not None:
+        writer._sync(force=True)
+    where = "rows"
+    try:
+        counts, _ = _record(None if dry_run else writer, root, person, dry_run)
+        result.stores["record"] = counts
+        where = "world_snapshots"
+        snapshots = _world_snapshots(root, person, None if dry_run else writer, dry_run)
+        if snapshots is not None:
+            result.stores["world_snapshots"] = snapshots
+        where = "other_files"
+        result.stores["other_files"] = _other_files([root], _record_handled(root), person, dry_run,
+                                                    rewrite_limit)
+        if dry_run:
+            result.status = COUNTED
+            return result
+        where = "the forget row"
+        kept: Dict[str, Dict[str, int]] = {}
+        if life is not None:
+            for name, numbers in (life.totals or life.stores).items():
+                kept[name] = dict(numbers)
+        for name, numbers in result.stores.items():
+            if name != "record":
+                _merge_counts(kept, {name: numbers})
+        kept["registry"] = {"withdrawn": 1}
+        writer.event("forget", {
+            "pseudonym": plan.pseudonym, "rows": counts["rows_erased"], "fields": counts["fields_erased"],
+            "sessions": counts["sessions"], "redacted": uncommitted_redactions(root), "date": plan.date,
+            "stores": kept, "passes": {"life": life.status if life is not None else NOT_RUN, "record": DONE}})
+        where = "the registry"
+        if plan.registered:
+            registry.withdraw(plan.key, plan.date)
+        else:
+            registry.record_withdrawn(plan.role, plan.date, plan.pseudonym)
+        tokens = forget_join_tokens(registry, root)
+        registry.save()
+        result.stores["registry"] = {"withdrawn": 1, **({"join_tokens": tokens} if tokens else {})}
+        result.status = DONE
+    except BaseException as error:
+        if dry_run:
+            raise
+        result.status, result.stopped = PARTLY, f"at {where}: {_said_plainly(error, person)}"
+        log(f"  the record pass stopped {result.stopped}")
+        try:
+            writer.note(f"forgetting {plan.pseudonym} stopped part-way in the record ({type(error).__name__}); "
+                        f"run withdraw again to finish")
+        except Exception:  # noqa: BLE001 — the result says it all the same
+            pass
+        if not isinstance(error, Exception):
+            raise
+        return result
+    writer._sync(force=True)
+    chain = verify(root)
+    result.checks["chain"] = ("ok: " if chain.ok else "") + chain.describe()
+    result.checks["redactions"] = verify_redactions(root).describe()
+    for path, kind in scan([root], person.redactor):
+        result.residue.append(f"{person.redactor.text(str(path))} (their {kind})")
+    return result
+
+
+# ------------------------------------------------------------------ one account
 def forget_person(who: str, stores: Optional[Stores] = None, *, also: Sequence[str] = (),
                   case_sensitive: Optional[bool] = None, dry_run: bool = False,
                   today: Optional[str] = None, role: str = "guest",
@@ -1153,120 +1752,52 @@ def forget_person(who: str, stores: Optional[Stores] = None, *, also: Sequence[s
                   household_quiet: float = HOUSEHOLD_QUIET,
                   log: Callable[[str], None] = print) -> Report:
     """Forget ``who`` (a name or a pseudonym) everywhere, or with ``dry_run`` count what
-    is kept about them and change nothing. Raises ``LifeIsRunning`` (nothing changed)
-    while anything writes these stores, ``AlreadyWithdrawn`` for someone forgotten
-    before. See the module docstring."""
+    is kept about them and change nothing: both passes in this process, under one
+    account (a single-user setup; between two accounts, ``withdraw_split``). Raises
+    ``LifeIsRunning`` (nothing changed) while anything writes these stores,
+    ``AlreadyWithdrawn`` for someone forgotten before. See the module docstring."""
     stores = stores or Stores()
-    date = today or today_utc()
-    registry = Registry.at(stores.record)
-    try:
-        key, entry = registry.find(who)
-    except KeyError:
-        key, entry = str(who).strip(), None
-    if entry is not None and entry.get("withdrawn"):
-        raise AlreadyWithdrawn(f"{entry['pseudonym']} withdrew on {entry['withdrawn']} and was "
-                               f"forgotten then; there is nothing left to find by name.")
-    if entry is None and key.startswith(FORGOTTEN):
-        raise AlreadyWithdrawn(f"{key} was forgotten before")
+    plan = resolve(who, stores.record, also=also, role=role, today=today, case_sensitive=case_sensitive)
     if not dry_run:
         running = what_is_running(stores, household_quiet)
         if running:
             raise LifeIsRunning("Nothing was changed: " + "; ".join(running)
                                 + ". Stop it, then withdraw again.")
-    role = entry["role"] if entry is not None else role
-    pseudonym = entry["pseudonym"] if entry is not None else registry.next_pseudonym(role)
-    person = _Person(key, pseudonym, role, {key, *[a for a in also if a]}, set())
     people = _load_people(stores)
-    if people is not None:
-        grown = True
-        while grown:                          # every record called by any name of theirs
-            grown = False
-            for record in people:
-                if record.pid not in person.pids and any(record.called(n) for n in person.names):
-                    person.pids.add(record.pid)
-                    before = len(person.names)
-                    person.names |= {n for n in [record.name, *record.aliases] if n}
-                    grown = True if len(person.names) > before else grown
-    person.redactor = Redactor(person.names, _gather(person, stores, people), case_sensitive)
-    report = Report(pseudonym, role, dry_run, date)
+    expand(plan, people)
+    plan.add(said=gather_record(plan, stores.record))
+    plan.add(said=gather_life(plan, stores, people))
 
     if dry_run:
-        report.stores["record"], _ = _record(None, stores, person, True)
-        report.stores["lifelog"], ids = _lifelog(None, stores, person, True)
-        report.stores["moment_vectors"] = _moment_vectors(stores, ids, True)
-        report.stores["people_memory"] = _people(people, stores, person, True)
-        for name, part in (("diary", _diary), ("transcripts", _transcripts),
-                           ("episodic", _episodic), ("entities", _entities),
-                           ("household_memories", _household), ("journal", _journal)):
-            report.stores[name] = part(stores, person, True)
-        report.stores["other_files"] = _other_files(stores, person, True, rewrite_limit)
-        _plain_fields(report)
-        return report
+        life = life_pass(plan, stores, dry_run=True, people=people, rewrite_limit=rewrite_limit, log=log)
+        record = record_pass(None, plan, root=stores.record, dry_run=True, rewrite_limit=rewrite_limit, log=log)
+        return combine(plan, life, record, True)
 
-    from brain.memory.lifelog import LifeLog
-
-    lifelog_root = stores.memory / "lifelog" if stores.memory is not None else None
-    lifelog = (LifeLog(lifelog_root, writable=True)
-               if lifelog_root is not None and (lifelog_root / "meta.json").exists() else None)
-    if lifelog is not None and not lifelog.writable:
-        lifelog.close()
-        raise LifeIsRunning(f"Nothing was changed: {lifelog_root} is held by another process.")
+    lifelog = _open_lifelog(stores.life())
     try:
         writer = ResearchRecord(stores.record, clock=clock)
     except RecordLocked as error:
         if lifelog is not None:
             lifelog.close()
         raise LifeIsRunning(f"Nothing was changed: {error}") from error
-    log(f"Forgetting {pseudonym}: the record...")
     try:
-        try:
-            counts, digests = _record(writer, stores, person, False)
-            report.stores["record"] = counts
-            log("  the lifelog (its indexes are rebuilt)...")
-            report.stores["lifelog"], ids = _lifelog(lifelog, stores, person, False)
-            report.stores["moment_vectors"] = _moment_vectors(stores, ids, False)
-            log("  the people memory, diary, transcripts, episodic and entity stores...")
-            report.stores["people_memory"] = _people(people, stores, person, False)
-            for name, part in (("diary", _diary), ("transcripts", _transcripts),
-                               ("episodic", _episodic), ("entities", _entities),
-                               ("household_memories", _household), ("journal", _journal)):
-                report.stores[name] = part(stores, person, False)
-            report.stores["other_files"] = _other_files(stores, person, False, rewrite_limit)
-            if entry is not None:
-                registry.withdraw(key, date)
-            else:
-                registry.record_withdrawn(role, date, pseudonym)
-            registry.save()
-            report.stores["registry"] = {"withdrawn": 1}
-            writer.event("forget", {
-                "pseudonym": pseudonym, "rows": counts["rows_erased"],
-                "fields": counts["fields_erased"], "sessions": counts["sessions"],
-                "redacted": digests, "date": date,
-                "stores": {name: c for name, c in report.stores.items() if name != "record"}})
-        except BaseException as error:
-            writer.note(f"forgetting {pseudonym} stopped part-way ({type(error).__name__}); "
-                        f"run withdraw again to finish")
-            raise
+        log(f"Forgetting {plan.pseudonym}: the life's stores (the lifelog's indexes are rebuilt)...")
+        life = life_pass(plan, stores, lifelog=lifelog, people=people, rewrite_limit=rewrite_limit,
+                         household_quiet=household_quiet, log=log)
+        record = PassResult("record")
+        if life.done:
+            log("  the record, its redacted copies and sessions, then the registry...")
+            record = record_pass(writer, plan, life=life, rewrite_limit=rewrite_limit, log=log)
+        else:
+            writer.note(f"forgetting {plan.pseudonym} stopped part-way in the life's stores; the record "
+                        f"is not changed yet: run withdraw again to finish")
     finally:
         writer.close()
         if lifelog is not None:
             lifelog.close()
-
-    chain = verify(stores.record)
-    report.checks["chain"] = ("ok: " if chain.ok else "") + chain.describe()
-    report.checks["redactions"] = verify_redactions(stores.record).describe()
-    lifelog_check = _check_lifelog(stores, person)
-    if lifelog_check:
-        report.checks["lifelog"] = lifelog_check
-    after = _load_people(stores)
-    if after is not None:
-        left = [p for p in after if p.pid in person.pids or any(p.called(n) for n in person.names)]
-        report.checks["people_memory"] = ("ok: no record of them" if not left
-                                          else f"BROKEN: {len(left)} records still name them")
-    for path, kind in scan(stores.scanned(), person.redactor):
-        report.residue.append(f"{person.redactor.text(str(path))} (their {kind})")
-    _plain_fields(report)
-    log(f"Done: {pseudonym}.")
+    report = combine(plan, life, record, False)
+    report.record_root = str(stores.record)
+    log(f"Done: {plan.pseudonym}." if report.finished else f"Stopped part-way: {plan.pseudonym}.")
     return report
 
 
@@ -1276,3 +1807,234 @@ def _plain_fields(report: Report) -> None:
         report.kept.append(f"{left} field(s) of record rows written before such fields were "
                            f"sealed (record.MAY_NAME) name them; the chain covers them as they "
                            f"are, so they stay (the scan lists the day files).")
+
+
+# ------------------------------------------------------------------ two accounts
+#: Seconds the owner's withdraw waits for one answer of the record's writer (a record
+#: pass rewrites every day file and scans the folder) and the largest answer it reads.
+WRITER_SECONDS = 6 * 3600.0
+WRITER_REPLY = 512 << 20
+
+
+class LifeRunner:
+    """Runs the life pass as the life's account: ``python -m brain.research.governance
+    life STEP`` from this code's checkout (which the life cannot change), with the plan on
+    its standard input, through ``sudo -u ACCOUNT`` unless this process is that account
+    already. Its log lines go to this terminal (its standard error); its one answer, a
+    JSON line, comes back on its standard output. ``stores``: the life's, as absolute
+    paths."""
+
+    def __init__(self, stores: Stores, account: str = LIFE_ACCOUNT, python: str = sys.executable,
+                 code: Optional[PathLike] = None, home: Optional[str] = None,
+                 household_quiet: float = HOUSEHOLD_QUIET, sudo: str = "sudo"):
+        self.stores = stores.life()
+        self.account = account
+        self.python = python
+        self.code = Path(code) if code is not None else Path(__file__).resolve().parents[2]
+        self.home = home
+        self.household_quiet = household_quiet
+        self.sudo = sudo
+
+    def _is_me(self) -> bool:
+        import pwd
+
+        try:
+            entry = pwd.getpwnam(self.account)
+        except KeyError:
+            return str(self.account) == str(_uid())
+        return entry.pw_uid == _uid()
+
+    def command(self, step: str) -> List[str]:
+        args = [self.python, "-m", "brain.research.governance", "life", step,
+                "--household-quiet", str(self.household_quiet)]
+        for flag, value in (("--checkpoint", self.stores.checkpoint), ("--household-memory", self.stores.household),
+                            ("--journal", self.stores.journal)):
+            args += [flag, str(Path(value).absolute()) if value is not None else ""]
+        for folder in self.stores.sweep:
+            args += ["--sweep", str(Path(folder).absolute())]
+        if self._is_me():
+            return args
+        import pwd
+
+        try:
+            home = self.home or pwd.getpwnam(self.account).pw_dir
+        except KeyError:
+            raise LifePassFailed(f"there is no account {self.account} to run the life pass as "
+                                 f"(--life-account)") from None
+        return [self.sudo, "-u", self.account, "--", "env", f"HOME={home}", "PYTHONDONTWRITEBYTECODE=1", *args]
+
+    def execute(self, command: List[str], payload: str) -> Tuple[int, str]:
+        """Run ``command`` with ``payload`` on its standard input: (exit code, its output)."""
+        try:
+            done = subprocess.run(command, input=payload, stdout=subprocess.PIPE, stderr=None, text=True,
+                                  cwd=str(self.code))
+        except OSError as error:
+            raise LifePassFailed(f"the life pass could not be started ({error})") from None
+        return done.returncode, done.stdout
+
+    def __call__(self, step: str, plan: Plan) -> Dict[str, Any]:
+        command = self.command(step)
+        code, output = self.execute(command, json.dumps({"plan": plan.as_dict()}, ensure_ascii=False))
+        lines = [line for line in output.splitlines() if line.startswith("{")]
+        try:
+            answer = json.loads(lines[-1])
+        except (IndexError, ValueError):
+            raise LifePassFailed(f"the life pass ended ({code}) without an answer"
+                                 + (" (sudo refused?)" if command[0] == self.sudo else "")) from None
+        if answer.get("ok"):
+            return answer.get("result") or {}
+        error = answer.get("error") or {}
+        kind, message = error.get("type"), str(error.get("message") or "the life pass failed")
+        raise {"LifeIsRunning": LifeIsRunning, "AlreadyWithdrawn": AlreadyWithdrawn}.get(kind, LifePassFailed)(message)
+
+
+def withdraw_split(who: str, socket_path: PathLike, run_life: Callable[[str, Plan], Dict[str, Any]], *,
+                   also: Sequence[str] = (), role: str = "guest", case_sensitive: Optional[bool] = None,
+                   dry_run: bool = False, today: Optional[str] = None,
+                   log: Callable[[str], None] = print, writer_seconds: float = WRITER_SECONDS) -> Report:
+    """Forget ``who`` between two accounts, as the owner (see the module docstring): the
+    writer at ``socket_path`` plans (the registry, the record's words; from then on it
+    refuses rows that name them), ``run_life`` (a ``LifeRunner``) gathers the life's
+    names and words, the writer plans again with every name, the life pass runs as the
+    life's account, then the record pass runs in the writer with the life pass's counts.
+    With ``dry_run``, both count and nothing changes. Raises ``LifeIsRunning`` and
+    ``AlreadyWithdrawn`` with nothing changed; a pass that stops part-way is in the
+    report (``passes``), and running it again finishes it."""
+    from .recorder import RECORDER_ERRORS, RemoteRecord
+
+    def writer() -> "RemoteRecord":
+        return RemoteRecord(socket_path, provenance_of={"via": "withdraw"}, timeout=writer_seconds,
+                            max_reply=WRITER_REPLY)
+
+    def release(remote, plan: Plan) -> None:
+        try:
+            remote.call("forget", step="release", pseudonym=plan.pseudonym)
+        except (*RECORDER_ERRORS, RuntimeError):
+            pass
+
+    with writer() as remote:
+        record_root = str(remote.record_root)
+        asked = {"who": str(who), "also": [a for a in also if a], "role": role, "dry_run": bool(dry_run),
+                 "case_sensitive": case_sensitive, "date": today}
+        plan = Plan.from_dict(remote.call("forget", step="plan", **asked))
+        try:
+            log(f"{plan.pseudonym}: what the life's stores keep, read as the life's account...")
+            gathered = run_life("gather", plan)
+            before = set(plan.names)
+            plan.add(gathered.get("names") or [], gathered.get("pids") or [], gathered.get("said") or [])
+            if set(plan.names) - before:
+                again = Plan.from_dict(remote.call("forget", step="plan", names=plan.names, **asked))
+                plan.add(said=again.said)
+            earlier = gathered.get("receipt")
+            if earlier and not dry_run:
+                log(f"  an earlier withdrawal of {plan.pseudonym} reached the life's stores {earlier.get('runs')} "
+                    f"time(s), last on {earlier.get('last')} ({earlier.get('status')}); this run finishes it")
+            if dry_run:
+                life = PassResult.from_dict(run_life("count", plan))
+                record = PassResult.from_dict(remote.call("forget", step="record", plan=plan.as_dict(),
+                                                          dry_run=True))
+                report = combine(plan, life, record, True)
+                report.record_root = record_root
+                return report
+        except BaseException:
+            if not dry_run:
+                release(remote, plan)
+            raise
+    log(f"Forgetting {plan.pseudonym}: the life's stores, as the life's account (the lifelog's indexes "
+        f"are rebuilt)...")
+    try:
+        life = PassResult.from_dict(run_life("forget", plan))
+    except (LifeIsRunning, AlreadyWithdrawn):
+        with writer() as remote:
+            release(remote, plan)
+        raise
+    except LifePassFailed as error:
+        life = PassResult("life", status=PARTLY, stopped=str(error))
+    record = PassResult("record")
+    if not life.done:
+        record.stopped = "the record is not changed until the life's stores are done"
+        try:
+            with writer() as remote:
+                release(remote, plan)
+                remote.note(f"forgetting {plan.pseudonym} stopped part-way in the life's stores; the record "
+                            f"is not changed yet: run withdraw again to finish")
+                remote.flush()
+        except (*RECORDER_ERRORS, RuntimeError):
+            pass
+        report = combine(plan, life, record, False)
+        report.record_root = record_root
+        return report
+    log("  the record, by its writer: rows, redacted copies, sessions, then the registry...")
+    try:
+        with writer() as remote:
+            record = PassResult.from_dict(remote.call("forget", step="record", plan=plan.as_dict(),
+                                                      life=life.as_dict()))
+    except (*RECORDER_ERRORS, LifeIsRunning, AlreadyWithdrawn, RuntimeError, ValueError) as error:
+        record = PassResult("record", status=NOT_RUN,
+                            stopped=f"the writer did not do it: {_said_plainly(error, plan.person(words=False))}")
+    report = combine(plan, life, record, False)
+    report.record_root = record_root
+    log(f"Done: {plan.pseudonym}." if report.finished else f"Stopped part-way: {plan.pseudonym}.")
+    return report
+
+
+# ------------------------------------------------------------------ the life pass's command
+def _life_main(args) -> Tuple[int, Dict[str, Any]]:
+    try:
+        request = json.loads(sys.stdin.read() or "{}")
+        plan = Plan.from_dict(request.get("plan"))
+    except ValueError as error:
+        return 1, {"ok": False, "error": {"type": "ValueError", "message": f"no plan on standard input: {error}"}}
+    stores = Stores(record=None, checkpoint=args.checkpoint or None, household=args.household_memory or None,
+                    journal=args.journal or None, sweep=[p for p in args.sweep if p])
+
+    def log(line: str) -> None:
+        print(line, file=sys.stderr, flush=True)
+
+    try:
+        if args.step == "gather":
+            people = _load_people(stores)
+            expand(plan, people)
+            said = gather_life(plan, stores, people)
+            return 0, {"ok": True, "result": {"names": plan.names, "pids": plan.pids, "said": said,
+                                              "receipt": read_receipt(stores, plan.pseudonym)}}
+        result = life_pass(plan, stores, dry_run=args.step == "count", household_quiet=args.household_quiet,
+                           log=log)
+        return (0 if result.status in (DONE, COUNTED) else 4), {"ok": True, "result": result.as_dict()}
+    except (LifeIsRunning, AlreadyWithdrawn) as error:
+        return 3, {"ok": False, "error": {"type": type(error).__name__, "message": str(error)}}
+    except Exception as error:  # noqa: BLE001 — answered, in words without their name
+        return 1, {"ok": False, "error": {"type": type(error).__name__,
+                                          "message": _said_plainly(error, plan.person(words=False))}}
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    """``python -m brain.research.governance life gather|count|forget``: the life pass,
+    run as the life's account by the owner's ``withdraw`` (``LifeRunner``). The plan comes
+    on standard input; the answer is one JSON line on standard output; the rest goes to
+    standard error. Not meant to be run by hand: use ``python -m
+    brain.research.participants withdraw``."""
+    parser = argparse.ArgumentParser(prog="python -m brain.research.governance",
+                                     description=main.__doc__)
+    sub = parser.add_subparsers(dest="command", required=True)
+    life = sub.add_parser("life", help="the life pass (the plan on standard input)")
+    life.add_argument("step", choices=("gather", "count", "forget"))
+    life.add_argument("--checkpoint", default="", help="the life's checkpoint (its folder holds the memory)")
+    life.add_argument("--household-memory", default="", help="the household's memories ('' for none)")
+    life.add_argument("--journal", default="", help="the journal its nights learn from ('' for none)")
+    life.add_argument("--sweep", action="append", default=[], help="another folder of the life's (repeatable)")
+    life.add_argument("--household-quiet", type=float, default=HOUSEHOLD_QUIET)
+    args = parser.parse_args(argv)
+    answer_to = sys.stdout
+    sys.stdout = sys.stderr                     # whatever else prints goes to the terminal, not the answer
+    try:
+        code, answer = _life_main(args)
+    finally:
+        sys.stdout = answer_to
+    answer_to.write(json.dumps(answer, ensure_ascii=False) + "\n")
+    answer_to.flush()
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

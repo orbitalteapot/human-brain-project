@@ -27,7 +27,12 @@ withdrawn, or did not agree to their voice being recorded.
 
 **Withdrawing** forgets the person across the record and every store the life keeps
 (``brain/research/governance.py``), then re-keys their entry ``[forgotten] R01``: their
-name is kept nowhere, their pseudonym stays taken. It needs the life to be stopped.
+name is kept nowhere, their pseudonym stays taken. It needs the life to be stopped. With
+a record's writer (``--socket``, or ``$HBP_RECORD_SOCKET``: the life under its own account,
+``deploy/accounts.sh``) it runs in two passes, each by the account that owns what it
+changes: the life's stores as ``--life-account`` (through ``sudo -u hbp-life``; relative
+store paths are in ``--life-dir``), then the record inside its writer, which lets only the
+owner's account ask. Without one, both run here, as before.
 
 **Join tokens** (``world/join_tokens.py``, ``docs/research/visiting.md``): adding someone who
 visits (the owner, a researcher, a guest) issues them a *join token*, so nobody can speak in
@@ -332,13 +337,38 @@ def _print_list(registry: Registry) -> None:
               f"{entry.get('withdrawn') or '-':<11} {key}")
 
 
-def _stores(args):
+def _stores(args, base: Optional[Path] = None):
+    """The stores the arguments name; with ``base`` (the life's checkout, between two
+    accounts), relative paths are taken there."""
     from .governance import Stores
 
-    return Stores(record=args.root, checkpoint=Path(args.checkpoint) if args.checkpoint else None,
-                  household=Path(args.household_memory) if args.household_memory else None,
-                  journal=Path(args.journal) if args.journal else None,
-                  sweep=[Path(f) for f in getattr(args, "sweep", []) if f])
+    def where(value: str) -> Optional[Path]:
+        if not value:
+            return None
+        path = Path(value)
+        return path if base is None or path.is_absolute() else Path(base) / path
+
+    return Stores(record=args.root, checkpoint=where(args.checkpoint), household=where(args.household_memory),
+                  journal=where(args.journal), sweep=[where(f) for f in getattr(args, "sweep", []) if f])
+
+
+def _writer_socket(args) -> Optional[str]:
+    """The record's writer to forget through, if there is one (``--socket``, else
+    ``$HBP_RECORD_SOCKET``): then forgetting runs in two passes."""
+    from .recorder import writer_socket
+
+    return writer_socket(getattr(args, "socket", None))
+
+
+def _withdraw_between_accounts(args, socket: str, who: str, dry_run: bool, log=print):
+    """``governance.withdraw_split``: the life pass as ``--life-account``, the record pass
+    in the writer at ``socket``."""
+    from .governance import LifeRunner, withdraw_split
+
+    runner = LifeRunner(_stores(args, base=args.life_dir), account=args.life_account)
+    return withdraw_split(who, socket, runner, also=getattr(args, "also", []), role=getattr(args, "role", "guest"),
+                          case_sensitive=True if getattr(args, "case_sensitive", False) else None,
+                          dry_run=dry_run, log=log)
 
 
 def _store_arguments(parser: argparse.ArgumentParser) -> None:
@@ -354,6 +384,15 @@ def _store_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--sweep", action="append", default=[], metavar="FOLDER",
                         help="another folder to clean and scan, such as workspace/ or exports kept "
                              "elsewhere (repeatable)")
+    parser.add_argument("--socket", default=None,
+                        help="the record's writer (default $HBP_RECORD_SOCKET): given, forgetting runs in "
+                             "two passes, the record's inside the writer and the life's as --life-account")
+    parser.add_argument("--life-account", default="hbp-life",
+                        help="between two accounts: the life's account, which the life pass runs as "
+                             "(through sudo -u; default %(default)s)")
+    parser.add_argument("--life-dir", type=Path, default=Path("/srv/hbp/life/human-brain-project"),
+                        help="between two accounts: the life's checkout, where relative --checkpoint, "
+                             "--household-memory, --journal and --sweep are (default %(default)s)")
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
@@ -466,13 +505,21 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             return 1
         print(json.dumps({"key": key, **entry}, ensure_ascii=False, indent=1))
         if args.holdings:
-            from .governance import forget_person
+            from .governance import AlreadyWithdrawn, LifeIsRunning, LifePassFailed, forget_person
+            from .recorder import RECORDER_ERRORS
 
-            report = forget_person(args.who, _stores(args), dry_run=True, log=lambda line: None)
+            socket = _writer_socket(args)
+            try:
+                report = (_withdraw_between_accounts(args, socket, args.who, True, log=lambda line: None)
+                          if socket else forget_person(args.who, _stores(args), dry_run=True, log=lambda line: None))
+            except (LifeIsRunning, AlreadyWithdrawn, LifePassFailed, *RECORDER_ERRORS) as error:
+                print(str(error))
+                return 3
             print(report.describe())
         return 0
 
-    from .governance import AlreadyWithdrawn, LifeIsRunning, forget_person
+    from .governance import DONE, AlreadyWithdrawn, LifeIsRunning, LifePassFailed, forget_person
+    from .recorder import RECORDER_ERRORS
 
     if not (args.yes or args.dry_run):
         try:
@@ -485,20 +532,29 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if answer.strip() != label:
             print("Nothing was changed.")
             return 1
+    socket = _writer_socket(args)
     try:
-        report = forget_person(args.who, _stores(args), also=args.also, dry_run=args.dry_run,
-                               role=args.role, case_sensitive=True if args.case_sensitive else None)
-    except (LifeIsRunning, AlreadyWithdrawn) as error:
-        print(str(error))
+        if socket:
+            report = _withdraw_between_accounts(args, socket, args.who, args.dry_run)
+        else:
+            report = forget_person(args.who, _stores(args), also=args.also, dry_run=args.dry_run,
+                                   role=args.role, case_sensitive=True if args.case_sensitive else None)
+    except (LifeIsRunning, AlreadyWithdrawn, LifePassFailed, *RECORDER_ERRORS) as error:
+        print(f"Nothing was changed. {error}" if not str(error).startswith("Nothing") else str(error))
         return 3
     print(report.describe())
-    if not args.dry_run:
-        registry = Registry.at(args.root)
-        forget_join_tokens(registry, args.root)
-        registry.save()
-        path = write_visitors_file(registry, args.visitors_file)
-        print(f"Their join token is gone, and so is their name from {path}: copy it to the world PC "
-              f"(world/visitors.json there) so it leaves there too.")
+    if not args.dry_run and report.passes.get("record") == DONE:
+        # The record pass took their join token (file and digest) with the registry entry;
+        # the world's visitors file is written here, from the registry as it is now.
+        root = Path(report.record_root) if report.record_root else args.root
+        try:
+            path = write_visitors_file(Registry.at(root), args.visitors_file)
+        except OSError as error:
+            print(f"The visitors file was not written ({error}): python -m brain.research.participants "
+                  f"--root {root} visitors, then copy it to the world PC.")
+        else:
+            print(f"Their join token is gone, and so is their name from {path}: copy it to the world PC "
+                  f"(world/visitors.json there) so it leaves there too.")
     if args.report is not None:
         args.report.parent.mkdir(parents=True, exist_ok=True)
         args.report.write_text(json.dumps(report.as_dict(), indent=1))
