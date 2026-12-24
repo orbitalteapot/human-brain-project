@@ -10,6 +10,52 @@ edit (`brain/guard/`).
 | **Its helpers** (tools it writes) | It writes them when a task needs one. | With `--self-approve-tools on` and containment holding, it approves them itself, and they **always run contained**: your files hidden, no network, nothing writable outside their own directory. Network still needs you. | `/reject`, or delete from `workspace/tools` |
 | **Its code** (`/improve [why]`) | It acts for a reason you give, or for the goal it is failing at. Its voice writes a diff. | The **whole test suite**, run contained on a copy of the code. In `auto` mode a change that passes is committed under the author `Self-change` and runs from the next start. In `propose` mode it waits for you. Nothing is ever pushed. | `/changes undo ID` or `python -m brain.guard.selfchange undo ID` (a revert commit) |
 
+## Improving itself, every night
+
+The night's last phase, `improve` (`brain/agency/improve.py`), is where it uses all of
+the above on purpose, for a weakness it measured, and learns which of them work.
+
+1. **What to improve.** It surveys itself (`brain/eval/improvement.py`): every family of
+   questions on structures it never practises, three tool families where a small program
+   genuinely helps (arithmetic, weekdays, sorting), whether its self-predictions come
+   true, whether its confidence separates right from wrong, how much of held-out text it
+   would have said itself, and any registered probe (an embodied or memory battery). What
+   it lived by day is read beside that. The weakest, on a scale from chance to perfect,
+   is the target, with the reason logged in a sentence. A target that has not moved in
+   three tries is set aside for two nights.
+2. **How.** It chooses among **practice** (questions of that family lived as turns, then
+   learned through sleep's guard), **helper** (it writes a helper — with its voice from
+   examples, or from the calculators and counters it knows — approves it itself only
+   where you allow it and containment holds, tests it on what it practises, and keeps it
+   only if using it raised held-out accuracy), **code** (`write_change` through the gate;
+   its effect is measured the next night and a change that made things worse is undone
+   with the gate's undo) and **tune** (the Tuner's plans, growth included). Untried means
+   come first, ordered by what worked for the same kind of weakness; after that, by what
+   each has done for this target.
+3. **Kept or undone.** Each means is measured before and after on the target and on a
+   control family it was not aimed at. It is kept only if the target rose *more than the
+   control did*; a target without a comparable control (calibration, self-prediction,
+   held-out text) must rise beyond chance on its own (p < 0.05, paired). It is also
+   undone if any other domain it measured fell significantly: one control family cannot
+   see side effects elsewhere, and the twin runs showed they happen. Undone means undone
+   to the bit. Calibration and self-prediction are measured on its *own* answers (the
+   ones its confidence reads), so a helper changes what it can do, not what is measured of
+   how well it knows itself. The measure lives in `brain/eval/`, which it cannot edit.
+4. **It uses what it made.** Each night it lives a few questions of every family it has a
+   helper for with `use_tool` offered to its policy, credited by whether the answer was
+   right; how often it reached for the helper and how right it was when it did and did
+   not is logged (`<checkpoint>.tooluse.jsonl`). By day its helpers are in its tool
+   catalogue, and with no voice its `use_tool` asks them directly.
+
+`/improve-status` in `talk.py` shows what it aimed at, which means it chose and why,
+what happened, and what it has learned about its means (`/improve-status` at a life's
+terminal too). `night.py --voice MODEL` lets it write helpers and code changes with a
+borrowed model (a life, `live_in_world.py`/`run_life.py`, uses its Mind's `--voice`, and
+takes the same `--self-change` and `--self-approve-tools`); without one it cannot change its
+code, and writes only the helpers it already knows how to write. The honest test of the
+whole phase is `scripts/measure_improvement.py`: twin brains living the same nights with
+and without it, the phase credited only with what its target gained beyond the twin.
+
 ## Autonomy needs containment
 
 Containment (`brain/guard/containment.py`) uses Linux namespaces. It hides your home

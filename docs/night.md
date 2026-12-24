@@ -9,9 +9,10 @@ window closes.
 | Phase | Share of the night | What it does | Kept only if |
 |---|---|---|---|
 | **consolidate** | 20% | What it was told reaches the weights, mixed with replay of what it already knew | Held-out text got no worse than 2% |
-| **practice** | 30% | It answers checkable questions — who said it, how it knows, what it was told, what it read, what someone who did not see believes — by its own likelihood, then learns the right answers, its self-predictions, and when its confidence is right | As above; its confidence training only if its error on held-back items did not rise |
-| **connect** | 30% | **New connections form between regions** where the evidence says they would help; mature ones that never came to matter are pruned | As above, for the round that trained them |
-| **tune** | 20% | It trains its core the way it has learned works for it, or grows a workspace layer | As above |
+| **practice** | 25% | It answers checkable questions — who said it, how it knows, what it was told, what it read, what someone who did not see believes — by its own likelihood, then learns the right answers, its self-predictions, and when its confidence is right | As above; its confidence training only if its error on held-back items did not rise |
+| **connect** | 25% | **New connections form between regions** where the evidence says they would help; mature ones that never came to matter are pruned | As above, for the round that trained them |
+| **tune** | 15% | It trains its core the way it has learned works for it, or grows a workspace layer | As above |
+| **improve** | 15% | It aims at its weakest measured domain and chooses how to get better: practise it, write a helper tool, change its own code, or tune its core (`brain/agency/improve.py`, [self-change.md](self-change.md#improving-itself-every-night)) | The target rose more than a control domain did (or, with no control, beyond chance); a code change is measured the next night and undone if it made things worse |
 
 Each phase gets its share of the time *left*, so a phase that runs long leaves the
 others less, not the morning. The last 15 minutes are kept for measuring and saving. A
@@ -47,9 +48,11 @@ night, and `--wait` starts now and sleeps when the window opens.
 
 **A being that lives in a world sleeps inside its life** (`run_life.py`,
 `live_in_world.py`): at 01:00 it goes to bed in the dark house, and the same phases run on
-its brain while its body sleeps, after **relive** (the day it lived, replayed through the
-world step); the tuner, the practice logs and its autobiography carry from night to night
-beside the checkpoint. Its infancy's accelerated days each end with the same night
+its brain while its body sleeps — **improve** included, with the owner's `--voice`,
+`--self-change` and `--self-approve-tools` as for `night.py` — after the day's **diary**
+(written from its life memory, `brain/memory/diary.py`) and **relive** (the day it lived,
+replayed through the world step); the tuner, the practice logs, what improving has
+learned and its autobiography carry from night to night beside the checkpoint. Its infancy's accelerated days each end with the same night
 compressed into minutes (`--accelerated-night-minutes`, `brain/embodiment/night.py`'s
 `compressed`: every phase keeps its share). `deploy/systemd/hbp-life.service` runs the
 life; `hbp-night.timer` is for a brain that only talks, and does nothing while the life

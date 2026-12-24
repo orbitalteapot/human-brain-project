@@ -116,7 +116,8 @@ python run_life.py --world ws://worldpc:8800 --checkpoint checkpoints/life.pt \
 Its infancy (days 0-2) is lived accelerated in the fast reference house — the same rooms,
 ids and people — with a caregiver's hand that fades; then it moves into the realistic world
 in real time, where you visit it and talk to it, and it sleeps 01:00-05:00 every night (the
-day relived, consolidated, practised, connected, tuned). It has no name until you give it
+day written in its diary and relived, then consolidated, practised, connected, tuned, and
+improved where it measures weakest). It has no name until you give it
 one there ("your name is ..."). `tests/test_life_in_godot.py` runs that life end to end in
 the Godot world.
 

@@ -150,7 +150,8 @@ def test_a_life_in_the_godot_world(tmp_path):
         assert living.night.state == "awake" and being.observation.body.posture == "standing"
         report = living.nights[-1]
         phases = {p["phase"]: p for p in report.phases}
-        assert set(phases) == {"diary", "relive", "consolidate", "practice", "connect", "tune"}
+        assert set(phases) == {"diary", "relive", "consolidate", "practice", "connect", "tune",
+                               "improve"}
         assert report.phases[0]["phase"] == "diary"                     # the day written first
         assert phases["diary"]["summary"].startswith("wrote")
         assert phases["relive"]["summary"].startswith("relived")

@@ -26,8 +26,8 @@ illumination. `python scripts/screenshots.py --out docs` makes both again.*
  ┌──────────────────────────── DGX Spark (128 GB) ────────────────────────────┐
  │ run_life.py  — the brain (spark-donor, 3.99B): senses, self, Mind, motor     │
  │                cortex; its infancy accelerated, then real time; its night    │
- │                01:00-05:00 inside it (relive, consolidate, practice,         │
- │                connect, tune); /mind page on :8080                            │
+ │                01:00-05:00 inside it (diary, relive, consolidate, practice,  │
+ │                connect, tune, improve); /mind page on :8080                   │
  │ brain.distributed coordinator :47475 (enrolled devices) · feature port :47476 │
  └──────┬──────────────────────────────┬─────────────────────────┬─────────────┘
         │ ws :8800 (actions,           │ TLS-PSK :47476           │ TLS-PSK :47475
@@ -192,7 +192,10 @@ python run_life.py --world ws://worldpc:8800 --checkpoint checkpoints/life.pt \
 
 (Without systemd: `deploy/cron/hbp.cron`.) **Its night is inside the life**: at 01:00 it
 goes to bed in the dark house, sleeps, and the night runs — the day's diary written, the
-day relived, then consolidate, practice, connect, tune — and it is awake by 05:00. `hbp-night.timer`
+day relived, then consolidate, practice, connect, tune, improve (its weakest measured
+domain: `brain/agency/improve.py`; `--voice`, `--self-change`, `--self-approve-tools`
+are your settings for it, as for `night.py`; `/improve-status` at its terminal) — and it
+is awake by 05:00. `hbp-night.timer`
 (`night.py`) is only for a brain that talks but does not live in a world; it does nothing
 while the life runs, and `night.py` refuses a checkpoint the life holds.
 
@@ -286,8 +289,8 @@ network end to end (`tests/test_life_in_godot.py`, five minutes): it saw the ren
 view, walked, was fed by the caregiver's hand, heard its owner (a scripted visitor) say
 "hello, how are you?" and answered through the Mind — thinking first — aloud, so the
 visitor heard it; it ignored a person of the house naming it and took the name its owner
-gave; at a faked 01:00 it went to bed in the dark house, slept, and its night ran (relive,
-consolidate, practice, connect, tune, compressed into ~15 s); it woke, and the world's
+gave; at a faked 01:00 it went to bed in the dark house, slept, and its night ran (diary,
+relive, consolidate, practice, connect, tune, improve, compressed into ~15 s); it woke, and the world's
 own mirror scenario ran on its body through the embodied measures (the scorer passed the
 oracle there). Latency per tick through Godot is in `docs/realistic-world.md` ("The life
 over the network").

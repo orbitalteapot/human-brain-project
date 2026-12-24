@@ -4,7 +4,8 @@
     python night.py ... --window 01:00-05:00            # the default
     python night.py ... --wait                          # start now, sleep when the window opens
 
-Every night, in order, each with a share of the time left (``brain/agency/night.py``):
+Every night, in order, each with a share of the time left (``brain/agency/night.py``),
+after the day's **diary** entry is written from its life memory (``brain/memory/diary.py``):
 
 1. **consolidate** what it was told in conversation into the weights, with replay of
    what it already knew, undone if it forgot;
@@ -14,7 +15,10 @@ Every night, in order, each with a share of the time left (``brain/agency/night.
 3. **connect**: form new connections between regions where the day's evidence says
    they would help, train them, keep them only if held-out text did not get worse, and
    prune mature ones that never came to matter;
-4. **tune** its core the way it has learned works for it, or grow it.
+4. **tune** its core the way it has learned works for it, or grow it;
+5. **improve** itself: aim at its weakest measured domain, choose a means (practise,
+   write a helper tool, change its own code, tune), keep it only if the target rose
+   more than a control did (``brain/agency/improve.py``; ``/improve-status`` in talk.py).
 
 Each phase is measured and kept or undone on its own; the window's last 15 minutes are
 kept for measuring and saving, so it is finished before the window closes whenever it
@@ -74,6 +78,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--device", default="auto")
     parser.add_argument("--preset", default=None)
     parser.add_argument("--set", action="append", metavar="field=value")
+    # >>> improve: the owner's settings for how it may improve itself
+    parser.add_argument("--workspace", type=Path, default=Path("workspace"),
+                        help="where the helpers it writes live (as talk.py)")
+    parser.add_argument("--voice", default="",
+                        help="a borrowed model it may write helpers and code changes with")
+    parser.add_argument("--self-change", choices=["auto", "propose", "off"], default="auto")
+    parser.add_argument("--self-approve-tools", choices=["on", "off"], default="on")
+    # <<< improve
     args = parser.parse_args(argv)
 
     window = Window.parse(args.window)
@@ -123,6 +135,21 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     life.diary_prefix = args.checkpoint
     phases["diary"] = diary_phase(life, args.checkpoint)
     # <<< life memory
+    # >>> improve: brain/agency/improve.py
+    from brain.agency.build import load_instrument
+    from brain.agency.improve import improve_phase
+    from brain.guard.selfchange import SelfChange
+
+    repo = Path(__file__).resolve().parent
+    phases["improve"] = improve_phase(
+        trainer, journal, corpus, episodic, trainer.self_model, checkpoint=args.checkpoint,
+        state=args.state, workspace=args.workspace, tuner=tuner,
+        voice=load_instrument(args.voice, str(device)) if args.voice else None,
+        gate=SelfChange(repo, mode=args.self_change) if (repo / ".git").exists() else None,
+        self_approval=args.self_approve_tools == "on",
+        hidden=[p for p in (args.checkpoint.resolve().parent, args.corpora.resolve(), repo) if p.exists()],
+        log=print, **common)
+    # <<< improve
 
     if device.type == "cuda":
         acquire(args.checkpoint.parent, stage="night", device=str(device),

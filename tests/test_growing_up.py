@@ -4,7 +4,7 @@
   checkpoint and continued after a stop;
 * ``run_life.grow_now``: two accelerated days — each lived (whole-house copies and the
   kitchen that resets, the clock swept from morning to evening) and learned from, then a
-  compressed night (consolidate, practice, connect, tune) — and everything saved: the
+  compressed night (consolidate, practice, connect, tune, improve) — and everything saved: the
   weights with its body and connectome, the tuner, the practice log, the autobiography;
 * then real time: ``live_in_world.Living`` loads exactly what growing up saved;
 * growing at night instead: a ``grow`` phase in its real nights lives the days.
@@ -84,7 +84,7 @@ def test_it_grows_up_accelerated_then_lives_in_real_time_with_everything_carried
     nights = [line for line in said if line.startswith("Night ")]
     assert len(nights) == 2
     night = "\n".join(said)
-    for phase in ("consolidate", "practice", "tune"):
+    for phase in ("consolidate", "practice", "tune", "improve"):
         assert f"[night] {phase}:" in night
     # Everything is beside the checkpoint.
     for suffix in ("", ".self.json", ".tuning.json", ".practice.jsonl", ".life.json"):
@@ -115,7 +115,7 @@ def test_it_can_grow_at_night_instead(tmp_path):
     living = live_in_world.Living(args, cfg, torch.device("cpu"))
     assert [name for name, _ in living.night.order][:2] == ["relive", "grow"]
     phases = living._phases()
-    assert "grow" in phases
+    assert "grow" in phases and "improve" in phases
     report = phases["grow"](1.0)
     assert "lived 1 accelerated day" in report["summary"], report
     assert args.grow_schedule.stage == "realtime"

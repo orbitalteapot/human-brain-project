@@ -19,13 +19,14 @@ realistic world, so what it learns carries over — one of them in the kitchen t
 (learning to eat). Its infancy is ``--accelerated-days`` (2 by default) such days; each
 is ``--day-steps`` stretches lived and learned from, the clock swept from 07:00 to 23:00
 across them, a caregiver's hand fading from ``--guidance`` at birth to none by the end of
-its infancy; then a compressed night — consolidate, practice,
-connect, tune, each with its share — in ``--accelerated-night-minutes``; then everything
-is saved. Where it is in that is ``<checkpoint>.life.json``; a stopped run continues.
+its infancy; then a compressed night — consolidate, practice, connect, tune, improve
+(``brain/agency/improve.py``: its weakest measured domain), each with its share — in
+``--accelerated-night-minutes``; then everything is saved. Where it is in that is ``<checkpoint>.life.json``; a stopped run continues.
 
 **Then real time**: exactly ``live_in_world.py`` — the realistic world over the network
 (``--world``), its night in the window (``--window``, 01:00-05:00 by default: to bed,
-asleep, relive, consolidate, practice, connect, tune), its owner's visits, its name
+asleep, the day's diary, relive, consolidate, practice, connect, tune, improve), its
+owner's visits, its name
 (none until ``--name`` or its owner gives one in the world).
 
 **The checkpoint carries everything**: ``<checkpoint>`` (weights: its body, the
@@ -99,12 +100,23 @@ def grow_now(args, own, cfg, device, schedule, log=print) -> bool:
     guidance = schedule.fading(args.guidance) if args.guidance > 0 else 0.0
     life = Life(trainer, worlds, names=[f"{called}-{i}" for i in range(len(worlds))],
                 guidance=guidance)
+    voice = None                                 # improve: --voice, loaded once for its nights
+    if getattr(args, "voice", "") and args.corpora.exists():
+        from brain.agency.build import load_instrument
+
+        voice = load_instrument(args.voice, str(device))
     while schedule.growing:
         began = time.monotonic()
         log(f"[grow] {schedule.describe()}")
         metrics = live_day(life, schedule, log=log, log_every=max(args.log_every, 1))
         phases = night_phases(trainer, args.checkpoint, args.corpora, args.journal, tuner,
                               state=args.state)
+        if phases:                               # >>> improve: as night.py wires it
+            from brain.agency.sleep import text_root
+
+            phases["improve"] = live_in_world.improve_night(
+                args, trainer, args.journal, text_root(args.corpora), tuner, voice=voice,
+                log=log, batch_size=4, max_forgetting=0.02)
         report = compressed_night(trainer, phases, own.accelerated_night_minutes, log=log)
         log(report.describe())
         if not save_everything(trainer, args.checkpoint, tuner):

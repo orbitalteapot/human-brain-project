@@ -361,7 +361,8 @@ def test_the_night_writes_the_diary_first_and_keeps_its_phases(tmp_path, life, c
     _a_day(life, clock)
     from brain.memory.diary import diary_phase
 
-    assert [name for name, _ in DEFAULT_PHASES] == ["consolidate", "practice", "connect", "tune"]
+    assert [name for name, _ in DEFAULT_PHASES] == ["consolidate", "practice", "connect", "tune",
+                                                    "improve"]          # the diary is not one
     moments = iter(dt.datetime(2026, 1, 7, 1, 0) + dt.timedelta(minutes=m) for m in range(0, 400, 5))
     ran = []
     phases = {"diary": diary_phase(life, tmp_path / "brain.pt"),

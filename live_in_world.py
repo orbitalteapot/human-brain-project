@@ -20,10 +20,13 @@ the whole brain — what it sees, hears and feels of its body — and its motor 
 When someone speaks to it, the self decides how to answer (the Mind: consult, ask,
 think, report — as in ``talk.py``) and the answer is said aloud in the world. Between
 01:00 and 05:00 local time (``--window``) it goes to bed, sleeps, and the night runs:
-the day relived, then consolidation, practice, new connections and tuning
-(``brain/embodiment/night.py``); it wakes after and gets up. Typed lines: ``/embodied``
-runs the embodied self-awareness measures; ``/how`` how it is; anything else is said to
-it (in the fake world, by its person).
+the day's diary written, the day relived, then consolidation, practice, new connections,
+tuning and improving itself where it measures weakest (``brain/embodiment/night.py``,
+``brain/agency/improve.py``; ``--self-change``, ``--self-approve-tools`` and ``--voice``
+are the owner's settings for that, as for ``night.py``); it wakes after and gets up. Typed lines: ``/embodied``
+runs the embodied self-awareness measures; ``/how`` how it is; ``/improve-status`` what
+its nights aimed at to improve it; anything else is said to it (in the fake world, by
+its person).
 
 **Its name.** None is written into it: ``--name`` gives one; without, it has no name
 yet and lives under a handle no one calls it by, until its owner (``--owner``, the
@@ -134,6 +137,42 @@ def feature_source(args, cfg, device):
     return source
 
 
+# ------------------------------------------------------------------ improving itself
+def helper_settings(args):
+    """The owner's settings for the helpers it writes — never its own (as in ``talk.py``
+    and ``night.py``): whether it may approve them itself (only where containment holds),
+    and the owner's paths a contained helper never sees."""
+    repo = Path(__file__).resolve().parent
+    approval = (getattr(args, "self_approve_tools", "on") or "on") == "on"
+    hidden = [p for p in (Path(args.checkpoint).resolve().parent, Path(args.corpora).resolve(), repo)
+              if p.exists()]
+    return approval, hidden
+
+
+def improve_night(args, trainer, journal, corpus, tuner, voice=None, episodic=None,
+                  log: Callable[[str], None] = print, **common):
+    """The night's ``improve`` phase (``brain/agency/improve.py``), wired as ``night.py``
+    wires it: its weakest measured domain, a means chosen, kept only if the target rose
+    more than a control; changes to its code only through the owner's gate
+    (``--self-change``). ``voice``: a model already loaded (the live Mind's), else
+    ``--voice`` is loaded for it."""
+    from brain.agency.improve import improve_phase
+    from brain.guard.selfchange import SelfChange
+
+    if voice is None and getattr(args, "voice", ""):
+        from brain.agency.build import load_instrument
+
+        voice = load_instrument(args.voice, str(trainer.device))
+    repo = Path(__file__).resolve().parent
+    gate = (SelfChange(repo, mode=getattr(args, "self_change", "auto") or "auto")
+            if (repo / ".git").exists() else None)
+    approval, hidden = helper_settings(args)
+    return improve_phase(
+        trainer, journal, corpus, episodic, trainer.self_model, checkpoint=args.checkpoint,
+        state=args.state, workspace=getattr(args, "workspace", Path("workspace")), tuner=tuner,
+        voice=voice, gate=gate, self_approval=approval, hidden=hidden, log=log, **common)
+
+
 # ------------------------------------------------------------------ accelerated
 def accelerated(args, cfg, device) -> int:
     from brain import Brain
@@ -217,6 +256,9 @@ class Living:
             self.mind = build_mind(self.session, checkpoint=args.checkpoint, voice=args.voice,
                                    consult=args.consult, workspace=args.workspace,
                                    journal=args.journal, body=self.body)
+            # improve: the helpers its nights write are used by day under the owner's
+            # settings, as in talk.py (contained, the owner's paths hidden)
+            self.mind.toolbox.self_approval, self.mind.toolbox.hidden = helper_settings(args)
         self.lock = threading.RLock()
         if self.mind is not None:                 # the page's /api/say waits its turn
             turn = self.mind.turn
@@ -361,6 +403,11 @@ class Living:
             connect = connect_phase(trainer, journal, corpus, since=began, **common)
             if connect is not None:
                 phases["connect"] = connect
+            # >>> improve: brain/agency/improve.py, as night.py wires it
+            phases["improve"] = improve_night(
+                args, trainer, journal, corpus, self.tuner,
+                voice=self.mind.instruments.voice if self.mind is not None else None, **common)
+            # <<< improve
         # >>> life: growing up at night — accelerated days in the reference house
         schedule = getattr(args, "grow_schedule", None)
         if schedule is not None and schedule.growing and schedule.grow_when == "night":
@@ -584,6 +631,10 @@ class Living:
             print(self.identity.describe())
         elif line == "/latency":                                        # life
             print(", ".join(f"{k} {v:.1f}" for k, v in self.latency().items()))
+        elif line == "/improve-status":                                 # improve
+            from brain.agency.improve import status_command
+
+            print("\n".join(status_command(self.args.checkpoint, self.mind)))
         else:
             from brain.embodiment.fake_world import FakeWorld
 
@@ -643,7 +694,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--corpora", type=Path, default=Path("corpora"))
     parser.add_argument("--journal", type=Path, default=Path("corpora/text/learned/journal.txt"))
     parser.add_argument("--workspace", type=Path, default=Path("workspace"))
-    parser.add_argument("--voice", default="")
+    parser.add_argument("--voice", default="",
+                        help="a borrowed model it speaks with, and writes helpers and code "
+                             "changes with at night")
+    # >>> improve: the owner's settings for how it may improve itself (as night.py)
+    parser.add_argument("--self-change", choices=["auto", "propose", "off"], default="auto")
+    parser.add_argument("--self-approve-tools", choices=["on", "off"], default="on")
+    # <<< improve
     parser.add_argument("--consult", action="append", default=[])
     parser.add_argument("--no-mind", action="store_true", help="answer without the self's deliberation")
     parser.add_argument("--host", default="127.0.0.1")
