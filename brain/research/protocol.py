@@ -587,7 +587,7 @@ def run(protocol: Protocol, target, confirm: Optional[Confirm] = None,
     outcome.experiment, outcome.run = target.experiment_id, target.run_number
     checked = getattr(target, "check", None) or (lambda sid: None)
     step = None
-    household: Dict[str, Any] = {"set": False}     # a mode is in force that the protocol set
+    household_set = False                   # a household mode is in force that the protocol set
     try:
         for step in protocol.steps:
             if sid:
@@ -606,10 +606,10 @@ def run(protocol: Protocol, target, confirm: Optional[Confirm] = None,
             else:
                 target.step_row(protocol, step)
                 if step.do == "household":
-                    household["set"] = True
+                    household_set = True
                 entry.update(_do(protocol, step, target, confirm, outcome) or {})
                 if step.do == "household":
-                    household["set"] = _household_left([step]) is not None
+                    household_set = _household_left([step]) is not None
                 checked(sid)
             outcome.steps.append(entry)
     except SessionEnded as ended:
@@ -622,10 +622,10 @@ def run(protocol: Protocol, target, confirm: Optional[Confirm] = None,
                                            "do": "stopped", "reason": ended.reason, "session": ended.sid})
         except Exception as again:  # noqa: BLE001 — the stop stands; the row is a courtesy
             log(f"[protocol] could not write the stop: {again}")
-        if household["set"]:
+        if household_set:
             _household_back(protocol, target, f"the session was ended ({ended.reason})", log)
     except BaseException as error:
-        if household["set"]:
+        if household_set:
             _household_back(protocol, target, f"{type(error).__name__}: {error}", log)
         if sid:
             try:
@@ -643,9 +643,10 @@ def run(protocol: Protocol, target, confirm: Optional[Confirm] = None,
 
 
 def _household_back(protocol: Protocol, target, why: str, log: Callable[[str], None]) -> None:
-    """A run that stopped early puts back the household it set (``normal``, at once), so
-    no one is kept out of the room or the house after the protocol; best effort, said."""
-    step = Step(-1, "household", {"mode": "normal"})                 # they walk back, as on any day
+    """A run that stopped early puts back the household it set (``normal``: they walk back,
+    as on any day), so no one is kept out of the room or the house after the protocol;
+    best effort, said."""
+    step = Step(-1, "household", {"mode": "normal"})
     try:
         target.household(protocol, step, why=f"the protocol stopped early: {why}"[:300])
         log("[protocol] the household is back to normal")
