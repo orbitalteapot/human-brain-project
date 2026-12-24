@@ -103,7 +103,7 @@ def grow_now(args, own, cfg, device, schedule, log=print, research=None) -> bool
     tuner = Tuner()
     load_tuner(tuner, args.checkpoint)
     called = Identity.load(args.checkpoint, args.name).world_name
-    worlds = reference_worlds(cfg, args.beings, args.seed)
+    worlds = reference_worlds(cfg, args.beings, args.seed, house=live_in_world.house_options(args))
     guidance = schedule.fading(args.guidance) if args.guidance > 0 else 0.0
     life = Life(trainer, worlds, names=[f"{called}-{i}" for i in range(len(worlds))],
                 guidance=guidance)
@@ -115,6 +115,9 @@ def grow_now(args, own, cfg, device, schedule, log=print, research=None) -> bool
     while schedule.growing:
         began = time.monotonic()
         log(f"[grow] {schedule.describe()}")
+        from world.homes import revary                # --vary: the house varied anew each day
+
+        revary(worlds, live_in_world.house_options(args), schedule.days_done + 1)
         metrics = live_day(life, schedule, log=log, log_every=max(args.log_every, 1))
         phases = night_phases(trainer, args.checkpoint, args.corpora, args.journal, tuner,
                               state=args.state)

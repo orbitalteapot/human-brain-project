@@ -11,6 +11,9 @@
 #   --library URL (the owner's library service: python -m world.library serve) --quit-after SECONDS
 #   --household PATH (the household file; default world/household.json, which the reference world
 #   reads too: the people, and each person's model, "mind" — the one place it is configured)
+#   --home NAME (an imported home, homes/NAME/house.json, instead of the designed house)
+#   --vary [--vary-seed N] [--vary-level 0..1] [--vary-every day|start] (the house varied each
+#   day: variation.json; docs/houses.md)
 extends Node3D
 
 const C = preload("res://scripts/consts.gd")
@@ -75,6 +78,11 @@ func _ready() -> void:
 		"smooth": args.has("local"),
 		"library": str(args.get("library", "")),
 		"household": str(args.get("household", "")),
+		"home": str(args.get("home", "")) if args.has("home") else "",
+		"vary": args.has("vary"),
+		"vary_seed": int(args.get("vary_seed", args.get("seed", 0))),
+		"vary_level": float(args.get("vary_level", 0.5)),
+		"vary_every": str(args.get("vary_every", "day")),
 	}
 	if args.has("assets"):
 		opts["assets_dir"] = str(args["assets"])

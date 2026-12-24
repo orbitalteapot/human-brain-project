@@ -71,7 +71,7 @@ import torch
 
 
 # ------------------------------------------------------------------ worlds
-def world_factory(spec: str, cfg, seed: int = 0, realtime: bool = False
+def world_factory(spec: str, cfg, seed: int = 0, realtime: bool = False, house=None
                   ) -> Callable[[int], object]:
     """``fake`` (``brain/embodiment/fake_world.py``), ``inprocess`` (the reference world,
     ``world.World``: its time of day the machine's clock when living in real time), or a
@@ -98,6 +98,14 @@ def world_factory(spec: str, cfg, seed: int = 0, realtime: bool = False
         except ImportError as error:
             raise SystemExit(f"--world inprocess needs world.World ({error}); "
                              f"use --world fake") from error
+        if house is not None and (house.home or house.vary):  # docs/houses.md: a home, or varied
+            from world.homes import household_for, place_for
+
+            return lambda i: _construct(World, seed=seed + i, clock="real" if realtime else "sim",
+                                        eyes=renders, view_size=max(cfg.image_size, 64),
+                                        place=place_for(house.home, house.vary, house.vary_seed + i,
+                                                        house.vary_level),
+                                        people=household_for(house.home))
         return lambda i: _construct(World, seed=seed + i, clock="real" if realtime else "sim",
                                     eyes=renders, view_size=max(cfg.image_size, 64))
     try:
@@ -278,7 +286,7 @@ def accelerated(args, cfg, device) -> int:
         trainer.load(args.checkpoint)
     else:
         trainer.begin_life()
-    make = world_factory(args.world, cfg, args.seed)
+    make = world_factory(args.world, cfg, args.seed, **house_choice(args))
     guidance = fading(args.guidance, args.guidance_years) if args.guidance > 0 else 0.0
     from brain.embodiment.identity import Identity
 
@@ -385,7 +393,8 @@ class Living:
             self.research.watch_model(model)
             if self.mind is not None:
                 self.research.watch_toolbox(self.mind.toolbox)
-        self.world = world_factory(args.world, cfg, args.seed, realtime=not args.fast)(0)
+        self.world = world_factory(args.world, cfg, args.seed, realtime=not args.fast,
+                                   **house_choice(args))(0)
         if hasattr(self.world, "attach_record"):        # robot: its safety rows, in the record
             self.world.attach_record(getattr(self, "research", None))
         if hasattr(self.world, "admin_token"):                         # life: admin messages
@@ -400,6 +409,7 @@ class Living:
         self.being = Being(called, self.world, perceiver=Perceiver(cfg.scene_objects))
         self.being.observation = self._join(args.kind)
         self.body.inhabit(args.world, self.identity.name or "someone with no name yet")
+        self.house, self.house_move = note_move(args, self.world)   # the designed house, or its home
         print(self.identity.describe())
         self.recorder = Recorder(cfg, self.session.tokenizer.pad_id, called)
         self.night = self._night()
@@ -419,7 +429,9 @@ class Living:
             self.research.life_start(
                 checkpoint=args.checkpoint, name=self.identity.name or called, world=args.world,
                 preset=getattr(args, "preset", None), modalities=cfg.modalities,
-                stage="realtime")
+                stage="realtime", house=self.house)
+            if self.house_move is not None:                                  # docs/houses.md: moving in
+                self.research.write("world", self.house_move)
             with self.lock:                       # a session left open asked not to learn
                 self._learning_changed(self.research.learning())
 
@@ -1046,6 +1058,42 @@ class Living:
                     self.research.close()
 
 
+def house_options(args):
+    """--home / --vary as one value (world_factory's ``house``)."""
+    seed = getattr(args, "vary_seed", None)
+    return argparse.Namespace(home=getattr(args, "home", None), vary=bool(getattr(args, "vary", False)),
+                              vary_seed=int(getattr(args, "seed", 0) if seed is None else seed),
+                              vary_level=float(getattr(args, "vary_level", 0.5)))
+
+
+def house_choice(args) -> dict:
+    """world_factory's ``house`` keyword, only when --home or --vary asks for one."""
+    options = house_options(args)
+    return {"house": options} if options.home or options.vary else {}
+
+
+def note_move(args, world):
+    """The house it lives in, in its house history beside the checkpoint; a move (the
+    designed house -> its home) is said, and goes in the research record (a ``world`` row,
+    kind ``house.move``; the house itself in ``life.start``). A world served elsewhere is
+    asked (hello) — its house is the world PC's --home, which --home here only checks.
+    Returns (the house, the move or None)."""
+    from world.homes import house_of, note_house
+
+    house = house_of(world)
+    wanted = getattr(args, "home", None)
+    if not house:
+        return {}, None
+    name = str(house.get("name") or "designed")
+    if wanted and wanted != name and Path(str(wanted)).name != name:
+        print(f"[house] --home {wanted}, but the world is {name!r}: start the world with --home {wanted}")
+    move = note_house(args.checkpoint, house, str(args.world))
+    if move is not None:
+        print(f"[house] it {move['text']} (its memories of the old house are kept; "
+              f"{args.checkpoint.name}.houses.json)")
+    return house, move
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Every option ``live_in_world.py`` takes (``run_life.py`` takes them too)."""
     from brain import modalities
@@ -1103,6 +1151,14 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--log-every", type=int, default=20)
     parser.add_argument("--total-steps", type=int, default=200_000)
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--home", default=None,
+                        help="live in an imported home (world/realistic/homes/NAME, made by python -m "
+                             "world.realistic.import_home) instead of the designed house; a world served "
+                             "elsewhere is started with --home there (docs/houses.md)")
+    parser.add_argument("--vary", action="store_true",
+                        help="the in-process house varied (light, materials, furniture, clutter, doors)")
+    parser.add_argument("--vary-seed", type=int, default=None, help="its seed (default --seed)")
+    parser.add_argument("--vary-level", type=float, default=0.5, help="0 (as drawn) .. 1 (the full ranges)")
     parser.add_argument("--device", default="auto")
     parser.add_argument("--preset", default=None)
     parser.add_argument("--set", action="append", metavar="field=value")

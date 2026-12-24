@@ -23,7 +23,7 @@
 #             join with "unnamed": true: a being with no name yet (its name is a handle no one calls it by)
 #             -> {"type": "rename", "name": "Nova"} <- {"type": "renamed", "name": "Nova"}: it was given a name
 #   admin     {"type": "scenario"|"scenario_result"|"ask"|"advance"|"snapshot"|"set_time"|"log"|
-#             "say_as"|"mark"|"cover_mirror"|"place"|"needs"|"control"|"catalogue"|"hello", "id": n,
+#             "say_as"|"mark"|"cover_mirror"|"place"|"needs"|"control"|"catalogue"|"hello"|"house", "id": n,
 #             "token": T, ...}
 #             -> a reply of the same type (for evaluation and the owner; never sent to a being's
 #             connection unasked). Every admin call but "hello" needs the admin token: --admin-token,
@@ -59,6 +59,7 @@ const C = preload("res://scripts/consts.gd")
 const Scenarios = preload("res://scripts/scenarios.gd")
 const People = preload("res://scripts/people.gd")
 const Minds = preload("res://scripts/minds.gd")
+const House = preload("res://scripts/house.gd")
 
 var world
 var server = TCPServer.new()
@@ -400,7 +401,7 @@ func _handle(s, m: Dictionary) -> void:
 				_send_observation(s)
 			else:
 				_send_text(s, {"type": "joined", "id": world.agent(name_).id, "map": {"world": "realistic",
-					"bounds": world.layout.bounds}, "tick_seconds": C.TICK_SECONDS,
+					"bounds": world.layout.bounds, "house": House.for_visitor(world)}, "tick_seconds": C.TICK_SECONDS,
 					"library": world.activities.library.url if world.activities != null else ""})
 		"act":
 			if s.kind != "being" or s.name == "":
@@ -594,6 +595,10 @@ func _admin(s, t: String, m: Dictionary) -> void:
 			reply["engine"] = Engine.get_version_info().get("string", "")
 			reply["household_modes"] = People.household_status(world)
 			reply["asr"] = asr_state
+			reply["house"] = House.info(world)      # which house, and today's variation (docs/houses.md)
+		"house":
+			reply["house"] = House.info(world)
+			reply["history"] = world.house.get("history", [])
 		"scenario":
 			var options = m.get("options", {})
 			if typeof(options) != TYPE_DICTIONARY:
