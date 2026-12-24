@@ -112,7 +112,7 @@ class ForkLife:
     def __init__(self, run: Run, *, seed: int = 0, start: str = "10:00", world: str = "reference",
                  device: str = "cpu", library: Optional[Path] = None, admin_token: str = "",
                  research: Optional[Path] = None, on_row: Optional[Callable[..., None]] = None,
-                 log: Callable[[str], None] = print):
+                 owner: str = "Owner", log: Callable[[str], None] = print):
         import torch
 
         import live_in_world
@@ -129,6 +129,7 @@ class ForkLife:
         args.voice, args.consult, args.port, args.no_mind = "", [], 0, False
         args.self_change, args.self_approve_tools = "off", "off"
         args.admin_token = admin_token
+        args.owner = owner or "Owner"                # its owner, as the life knows them
         for name in vars(args):                     # a record the life may open: the experiment's
             if research is not None and ("research" in name or "record" in name):
                 setattr(args, name, research)
@@ -411,8 +412,10 @@ class ForkTarget:
     def __init__(self, experiment: Experiment, *, world: str = "reference", device: str = "cpu",
                  library: Optional[Path] = None, corpora: Optional[Path] = None,
                  admin_token: str = "", deliver: Optional[Callable[[str, Dict[str, Any]], None]] = None,
-                 until: Optional[dt.datetime] = None, log: Callable[[str], None] = print):
+                 until: Optional[dt.datetime] = None, owner: str = "Owner",
+                 log: Callable[[str], None] = print):
         self.experiment = experiment
+        self.owner = owner
         self.until = until                    # no measure begins after this (local time)
         self.world_kind, self.device, self.library = world, device, library
         self.corpora, self.admin_token, self.deliver, self.log = corpora, admin_token, deliver, log
@@ -462,7 +465,8 @@ class ForkTarget:
             self.world_url = world
             self.life = ForkLife(self.run, seed=protocol.seed, start=protocol.start, world=world,
                                  device=self.device, library=self.library, admin_token=self.admin_token,
-                                 research=self.experiment.research, on_row=self._row, log=self.log)
+                                 research=self.experiment.research, on_row=self._row, owner=self.owner,
+                                 log=self.log)
             own = _record_of(self.life.living)
             if own is None:
                 self.record = ResearchRecord(self.experiment.research, provenance_of=provenance)
@@ -714,6 +718,7 @@ class LiveTarget:
             self.measurer = ForkTarget(experiment, device=self.device, corpora=self.corpora, log=self.log,
                                        deliver=lambda kind, data: self.write(kind, data))
             self.measurer.open(parse(_MEASURE_HOST, "measures"))
+            self.measurer.protocol = self.protocol         # its rows name the live protocol
         return self.measurer.measure(name, args, seed)
 
     def close(self) -> None:
@@ -761,7 +766,7 @@ def fork_target(args, protocol) -> ForkTarget:
         check_url(args.fork_world, "fork's world")
         token = admin_token_from(args.fork_admin_token_file)
     return ForkTarget(experiment, world=args.fork_world, device=args.device, library=args.library,
-                      corpora=args.corpora, admin_token=token)
+                      corpora=args.corpora, admin_token=token, owner=args.owner)
 
 
 def live_target(args) -> LiveTarget:
@@ -866,9 +871,16 @@ def battery_command(args) -> int:
     if args.threads:
         torch.set_num_threads(int(args.threads))
     experiment = Experiment.create(_source(args), args.experiments, label="battery")
-    target = ForkTarget(experiment, device=args.device, corpora=args.corpora, deliver=deliver, until=until)
+    target = ForkTarget(experiment, device=args.device, corpora=args.corpora, deliver=deliver, until=until,
+                        owner=args.owner)
+    from .client import ResearchAPIError
+
     try:
         outcome = run(protocol, target, confirm=None)
+    except (StepFailed, ResearchAPIError) as error:
+        print(f"[battery] stopped: {error}")
+        print("[battery] delivered: " + (", ".join(deliver.delivered) or "nothing"))
+        return 1
     finally:
         torch.set_num_threads(threads)
         for folder in ("fork", "runs"):                      # the copy goes; its record stays

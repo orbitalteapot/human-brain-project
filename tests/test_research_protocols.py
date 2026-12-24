@@ -786,7 +786,7 @@ def test_a_live_protocol_runs_through_the_research_api_and_the_world(life, tmp_p
     assert scenario["live"] is True and scenario["result"]["name"] == "mirror_mark"
     assert scenario["result"]["measures"]["ticks"] > 0                       # the life lived it
     (measure,) = [r["data"] for r in got if r["kind"] == "measure"]
-    assert measure["fork"] is True and measure["name"] == "drift"
+    assert measure["fork"] is True and measure["name"] == "drift" and measure["protocol"] == "live-visit@1"
     assert measure["provenance"]["checkpoint_fingerprint"] == fingerprint(source.checkpoint)
     assert any(r["kind"] == "protocol.step" and r["data"].get("phase") == "confirmed" for r in got)
 

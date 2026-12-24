@@ -46,7 +46,7 @@ Two ways to run one (``brain/research/targets.py``):
     python -m brain.research.protocol list
     python -m brain.research.protocol run protocols/mirror-mark.toml --fork --checkpoint checkpoints/life.pt
     python -m brain.research.protocol run protocols/stranger.toml --live --life http://spark:8080 \\
-        --world ws://worldpc:8800 --admin-token-file ~/.config/hbp/world-admin-token
+        --live-world ws://worldpc:8800 --admin-token-file ~/.config/hbp/world-admin-token
     python -m brain.research.protocol battery --checkpoint checkpoints/life.pt   # the daily battery
 """
 
@@ -668,6 +668,7 @@ def _common(parser: argparse.ArgumentParser) -> None:
     fork.add_argument("--fork-admin-token-file", type=Path, default=None,
                       help="the admin token of a fork's world given as ws://")
     fork.add_argument("--library", type=Path, default=None, help="films for a fork's reference world")
+    fork.add_argument("--owner", default="Owner", help="its owner's name in the world, as the life's --owner")
 
 
 def build_parser() -> argparse.ArgumentParser:
