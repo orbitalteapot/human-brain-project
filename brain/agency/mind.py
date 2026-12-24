@@ -798,10 +798,10 @@ class Mind:
         observation = self.session.self_observation
         temperature = (float(observation["temperature"].detach().float().mean().clamp(0.25, 4.0))
                        if observation is not None and "temperature" in observation else 1.0)
-        body = getattr(self.session, "world_body", None) or {}
-        needs = {"hunger": 1.0 - float(body["energy"]) if "energy" in body else 0.0,
-                 "fatigue": 1.0 - float(body["rest"]) if "rest" in body else 0.0,
-                 "pain": float(body.get("pain", 0.0))}
+        felt = getattr(self.session, "world_body", None) or {}     # what its body feels
+        needs = {"hunger": 1.0 - float(felt["energy"]) if "energy" in felt else 0.0,
+                 "fatigue": 1.0 - float(felt["rest"]) if "rest" in felt else 0.0,
+                 "pain": float(felt.get("pain", 0.0))}
         situation = Situation.of(self.state(), needs=needs, doing=doing, engaged=engaged,
                                  activity=activity,
                                  want=self.goal.domain if self.pursuing is not None else "")
