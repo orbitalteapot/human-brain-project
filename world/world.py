@@ -31,6 +31,7 @@ from typing import Callable, Deque, Dict, Iterable, List, Optional, Tuple
 
 import numpy as np
 
+from . import sensing
 from .api import TICK_SECONDS, VERBS, Action, Body, Heard, Observation, Seen, Sound, WorldClient
 from .bodies import BodySpec, load_body, object_info
 from .body import FACE_PLACES, Mark, Needs
@@ -160,6 +161,7 @@ class Agent:
     gaze_pitch_limit: float = GAZE_PITCH_LIMIT
     fall_speed: float = FALL_SPEED
     fall_chance: float = FALL_CHANCE
+    senses: object = None                    # API 3: sensing.Senses (its sensors' state)
 
     @property
     def base_z(self) -> float:
@@ -244,6 +246,10 @@ class World(WorldClient):
     body: the body a being joins in unless it asks for another (``world/bodies.py``;
         ``human_adult`` by default, the reference body; ``optimus_like`` a humanoid robot
         whose skills take time and can fail, ``docs/body.md``).
+    sensors: API 3 — the sensors every being that joins has (``world/sensors.py``: a
+        name such as ``"optimus_like"``, or a sensors section); None for the ideal senses
+        of API 1-2. ``set_sensors`` changes one being's, ``set_depth`` asks for depth.
+    depth: API 3 — every being that joins (with eyes) is given a depth image too.
     """
 
     def __init__(self, seed: int = 0, clock: str = "sim", start: str = "07:00", day: int = 1,
@@ -251,10 +257,12 @@ class World(WorldClient):
                  view_size: int = 224, reveal_reflections: bool = True, weather: bool = False,
                  now: Optional[Callable[[], dt.datetime]] = None, mind=None, library=None,
                  activities: bool = True, media_frames: int = 224, household=None,
-                 body: Optional[str] = None):
+                 body: Optional[str] = None, sensors=None, depth: bool = False):
         if clock not in ("sim", "real"):
             raise ValueError("clock is 'sim' or 'real'")
         self.seed = seed
+        self.sensors = sensors                   # API 3: every being's sensors (world/sensors.py)
+        self.depth = depth                       # API 3: and a depth image beside its view
         self.rng = random.Random(seed)
         self.clock_mode = clock
         self._now = now or dt.datetime.now
@@ -494,6 +502,10 @@ class World(WorldClient):
                 agent.view_size = self.view_size
             if kind == "being":
                 self.embody(agent, load_body(body) if body is not None else self.body)
+            if kind == "being" and self.sensors is not None:
+                sensing.attach(self, agent, self.sensors)
+            if kind == "being" and self.depth:
+                self.set_depth(name)
         return self.observe(name)
 
     def embody(self, agent: Agent, spec: BodySpec) -> None:
@@ -653,6 +665,7 @@ class World(WorldClient):
                 scale *= 0.5
             if agent.needs.pain > 0.6:
                 scale *= 0.6
+        scale *= sensing.speed_scale(agent)          # API 3: an overheated leg is derated
         h = agent.heading
         dx = (math.cos(h) * v_forward - math.sin(h) * v_strafe) * scale * TICK_SECONDS
         dy = (math.sin(h) * v_forward + math.cos(h) * v_strafe) * scale * TICK_SECONDS
@@ -695,8 +708,9 @@ class World(WorldClient):
         what = self._what(agent, tag)
         self._event(agent, f"you bumped into {what}")
         self._noises.append(Noise("bump", agent.x, agent.y, 0.3, agent.id))
+        felt = sensing.bump(self, agent, tag, speed)    # API 3: contact force, or None
         if agent.needs is not None:
-            agent.needs.hurt(0.05 + 0.15 * min(speed / WALK_SPEED, 1.0))
+            agent.needs.hurt(felt if felt is not None else 0.05 + 0.15 * min(speed / WALK_SPEED, 1.0))
         if tag in self.agents:
             other = self.agents[tag]
             other.events.append(f"{self._what(other, agent.id)} bumped into you")
@@ -706,6 +720,7 @@ class World(WorldClient):
             agent._seat_z = 0.0
             agent.skill, agent.queued = None, None
             self._event(agent, "you fell down")
+            sensing.fell(self, agent)
             self._noises.append(Noise("thud", agent.x, agent.y, 0.6, ""))
             if agent.needs is not None:
                 agent.needs.hurt(0.35)
@@ -1331,6 +1346,7 @@ class World(WorldClient):
                 for text in felt:
                     self._event(agent, f"you feel something: {text}")
             agent.contacts.append(agent.id)
+            sensing.touched(self, agent, agent.id, "face")
             return
         if kind is None:
             self._event(agent, "you reach for nothing")
@@ -1338,7 +1354,9 @@ class World(WorldClient):
         if self._refuse_reach(agent, kind, obj):
             return
         agent.contacts.append(obj.id)
+        sensing.touched(self, agent, obj.id)
         if kind == "agent":
+            sensing.touched(self, obj, agent.id, "arm", 5.0)
             self._event(agent, f"you touched {self._what(agent, obj.id)}")
             obj.events.append(f"{self._what(obj, agent.id)} touched you")
             if obj.asleep:
@@ -1372,7 +1390,8 @@ class World(WorldClient):
         if not text:
             return
         loudness = 2.0 if text.endswith("!") else 1.0
-        x, y, z = agent.x, agent.y, agent.eye_z
+        x, y = agent.x, agent.y
+        z, loudness = sensing.speech_source(agent, loudness)    # API 3: from its head
         self._speech.append(Speech(agent.id, text, x, y, z, loudness))
         agent.speaking_until = self.tick + max(2, int(len(text.split()) / 2.5 / TICK_SECONDS))
         self.transcript.append((self.tick, agent.name, text))
@@ -1434,7 +1453,7 @@ class World(WorldClient):
             speaker = self.agents.get(speech.speaker)
             for listener in listeners:
                 if listener.id == speech.speaker:
-                    listener.heard.append(Heard(listener.name, speech.text, 0.0, 0.0, 1.0, own=True))
+                    listener.heard.append(sensing.own_voice(listener, speech.text, speech.loudness))
                     continue
                 level = self.loudness(speech.x, speech.y, listener.x, listener.y, speech.loudness)
                 if level < SOUND_LOUDNESS:
@@ -1450,7 +1469,8 @@ class World(WorldClient):
                     if speaker is not None and _introduces(speech.text, speaker.name):
                         listener.known.add(speaker.id)
                     who = speaker.name if speaker is not None and speaker.id in listener.known else ""
-                    listener.heard.append(Heard(who, speech.text, _r(bearing), _r(distance), _r(level)))
+                    listener.heard.append(Heard(who, speech.text, _r(bearing), _r(distance), _r(level),
+                                                delay=sensing.delay(self, listener, speech.x, speech.y)))
                     if listener.controller is not None and speaker is not None:
                         listener.controller.hear(speaker, speech.text, level)
                 else:
@@ -1482,6 +1502,8 @@ class World(WorldClient):
         in_bed = agent.seat is not None and self.furniture[agent.seat].kind == "bed"
         needs.update(TICK_SECONDS, asleep=agent.asleep, posture=agent.posture, in_bed=in_bed,
                      speed=agent.speed, surroundings=self.surroundings(agent.x, agent.y))
+        if sensing.live(self, agent):               # API 3: its battery is empty, it is off
+            return
         if not agent.asleep:
             if needs.rest <= 0.0:
                 if agent.posture == "standing":
@@ -1811,7 +1833,8 @@ class World(WorldClient):
 
     def observe(self, name: str) -> Observation:
         agent = self.agent(name)
-        seen = self.perceive(agent) if agent.present else []
+        fov = sensing.fov(agent)                     # API 3: its camera's field of view
+        seen = (self.perceive(agent) if fov is None else self.perceive(agent, fov=fov)) if agent.present else []
         needs = agent.needs or Needs(energy=1.0, rest=1.0, health=1.0, warmth=0.5, pain=0.0)
         touching = []
         if agent.holding:
@@ -1840,14 +1863,26 @@ class World(WorldClient):
                 body.progress = _r(skill.progress)
             if agent.queued is not None:
                 body.queued = agent.queued[0]
-        view, size = None, 0
+        # API 3: contacts with forces, battery, temperatures and faults, felt warmth.
+        contacts = sensing.contacts(self, agent)
+        for field_name, value in sensing.body_fields(agent, needs).items():
+            setattr(body, field_name, value)
+        body.contacts = contacts
+        for contact in contacts:
+            if contact.other and contact.other not in body.touching and contact.other != "floor":
+                body.touching.append(contact.other)
+        view, size, depth, camera = None, 0, None, {}
         if agent.view_size and agent.present:
-            view = self.render(agent, agent.view_size)
+            if sensing.wants_sensing(agent):
+                view, depth, camera = sensing.see(self, agent, agent.view_size)
+            else:
+                view = self.render(agent, agent.view_size)
             size = agent.view_size
         media = self.activities.media(agent, seen) if self.activities is not None else []
         obs = Observation(agent=agent.name, tick=self.tick, clock=_r(self.clock), day=self.day, seen=seen,
-                          heard=agent.heard, sounds=list(agent.sounds.values()), body=body,
-                          events=agent.events, view=view, view_size=size, media=media)
+                          heard=agent.heard, sounds=list(agent.sounds.values()) + sensing.own_sounds(agent),
+                          body=body, events=agent.events, view=view, view_size=size, media=media,
+                          depth=depth, depth_size=size if depth is not None else 0, camera=camera)
         agent.heard, agent.sounds, agent.events, agent.felt = [], {}, [], []
         return obs
 
@@ -1861,6 +1896,23 @@ class World(WorldClient):
     def set_view(self, name: str, size: int = 224) -> None:
         """Give (size > 0) or take away (0) one body's rendered view."""
         self.agent(name).view_size = size
+
+    def set_sensors(self, name: str, sensors=None) -> None:
+        """API 3: give one being the sensors of a body (``world/sensors.py``: a name, a
+        sensors section, or None for the ideal senses of API 1-2)."""
+        sensing.attach(self, self.agent(name), sensors)
+
+    def set_depth(self, name: str, on: bool = True) -> None:
+        """API 3: give (or take away) one being's depth image, aligned with its view."""
+        agent = self.agent(name)
+        senses = sensing.of(agent) or sensing.attach(self, agent, None)
+        senses.depth = bool(on)
+
+    def press(self, name: str, part: str = "arm", force: float = 20.0, other: str = "",
+              impact: bool = False) -> float:
+        """API 3: push or squeeze a being (scenarios, protocols, tests): ``force`` newtons
+        on ``part``. Felt as touch, or as pain past the part's limit; returns the pain."""
+        return sensing.press(self, name, part, force, other, impact)
 
     def set_media(self, name: str, size: int = 224) -> None:
         """The size of the film frames this body is given while it watches (0: none)."""
@@ -1889,6 +1941,9 @@ class World(WorldClient):
                 n = agent.needs
                 entry["needs"] = {"energy": _r(n.energy), "rest": _r(n.rest), "health": _r(n.health),
                                   "warmth": _r(n.warmth), "pain": _r(n.pain)}
+            robot = sensing.body_fields(agent, agent.needs)           # API 3: battery, heat
+            if robot:
+                entry["robot"] = robot
             if agent.controller is not None:
                 entry["doing"] = agent.controller.doing
             agents.append(entry)

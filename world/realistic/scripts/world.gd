@@ -22,6 +22,7 @@ const People = preload("res://scripts/people.gd")
 const Minds = preload("res://scripts/minds.gd")
 const Activities = preload("res://scripts/activities.gd")
 const Skills = preload("res://scripts/skills.gd")
+const Sensors = preload("res://scripts/sensors.gd")     # API 3: a robot's senses
 
 signal ticked(tick: int)
 
@@ -340,7 +341,34 @@ func join(name_: String, kind: String = "being", view_size: int = 0, no_name: bo
 			add_child(e)
 			e.setup(a.slot, view_size, builder, sky.reflection_environment())
 			a.eyes = e
+	if kind == "being" and a.senses == null and str(opts.get("sensors", "")) != "":
+		set_sensors(name_, str(opts["sensors"]))     # API 3: --sensors, every being's default
 	return {"agent": a}
+
+
+# API 3: a robot's senses (scripts/sensors.gd).
+func set_sensors(name_: String, value) -> void:
+	var a = agent(name_)
+	if a == null:
+		return
+	Sensors.attach(self, a, value)
+	if a.eyes != null:
+		a.eyes.configure(a.senses, self)
+
+
+func set_depth(name_: String, on: bool) -> void:
+	var a = agent(name_)
+	if a == null:
+		return
+	if a.senses == null:
+		Sensors.attach(self, a, null)
+	a.senses.depth = on
+	if a.eyes != null:
+		a.eyes.configure(a.senses, self)
+
+
+func press(name_: String, part: String, force: float, other: String = "", impact: bool = false) -> float:
+	return Sensors.press(self, name_, part, force, other, impact)
 
 
 func rename(name_: String, new_name: String) -> String:
@@ -376,8 +404,21 @@ func set_needs(name_: String, values: Dictionary) -> Dictionary:
 	for key in ["energy", "rest", "health", "warmth", "pain"]:
 		if values.has(key):
 			a.needs.set(key, clampf(float(values[key]), 0.0, 1.0))
-	return {"energy": a.needs.energy, "rest": a.needs.rest, "health": a.needs.health,
+	var robot = a.senses.robot if a.senses != null else null
+	if robot != null:                                # API 3: a battery is its energy
+		if values.has("battery") or (values.has("energy") and robot.has_battery()):
+			robot.soc = clampf(float(values.get("battery", values.get("energy"))), 0.0, 1.0)
+			a.needs.energy = robot.soc if robot.has_battery() else a.needs.energy
+		var temps = values.get("temperatures", {})
+		if temps is Dictionary:
+			for part in temps:
+				if robot.temperatures.has(part):
+					robot.temperatures[part] = float(temps[part])
+	var out = {"energy": a.needs.energy, "rest": a.needs.rest, "health": a.needs.health,
 		"warmth": a.needs.warmth, "pain": a.needs.pain}
+	if robot != null:
+		out.merge(robot.body_fields(), true)
+	return out
 
 
 func place_visitor(name_: String, x: float, y: float, heading: float, pitch: float) -> void:
@@ -601,6 +642,7 @@ func _move(a, forward: float, strafe: float) -> void:
 			scale *= 0.5
 		if a.needs.pain > 0.6:
 			scale *= 0.6
+	scale *= Sensors.speed_scale(a)                 # API 3: an overheated leg is derated
 	var h: float = a.heading
 	var dx = (cos(h) * v_forward - sin(h) * v_strafe) * scale * C.TICK_SECONDS
 	var dy = (sin(h) * v_forward + cos(h) * v_strafe) * scale * C.TICK_SECONDS
@@ -675,8 +717,9 @@ func what(observer, tag: String) -> String:
 func _bump(a, tag: String, spd: float) -> void:
 	_event(a, "you bumped into " + what(a, tag))
 	_noise("bump", a.x, a.y, 0.3, a.id)
+	var felt = Sensors.bump(self, a, tag, spd)      # API 3: contact force; -1 for an ideal body
 	if a.needs != null:
-		a.needs.hurt(0.05 + 0.15 * minf(spd / C.WALK_SPEED, 1.0))
+		a.needs.hurt(felt if felt >= 0.0 else 0.05 + 0.15 * minf(spd / C.WALK_SPEED, 1.0))
 	if agents.has(tag):
 		var other = agents[tag]
 		other.events.append(what(other, a.id) + " bumped into you")
@@ -687,6 +730,7 @@ func _bump(a, tag: String, spd: float) -> void:
 		a.skill = null
 		a.queued = null
 		_event(a, "you fell down")
+		Sensors.fell(self, a)
 		_noise("thud", a.x, a.y, 0.6, "")
 		if a.needs != null:
 			a.needs.hurt(0.35)
@@ -705,7 +749,7 @@ func _bump(a, tag: String, spd: float) -> void:
 func _nudge_things(a, dir: Vector2) -> void:
 	# Small things on the floor in the way are pushed along (a ball rolls away).
 	for t in things.values():
-		if t.held_by != null or str(t.on) != "floor" or t.kind == "basket":
+		if t.held_by != null or str(t.on) != "floor" or t.kind == "basket" or not t.movable:
 			continue
 		var p = thing_position(t)
 		var d = Vector2(p.x - a.x, p.y - a.y)
@@ -1414,6 +1458,7 @@ func _do_touch(a, target) -> void:
 		for text in felt:
 			_event(a, "you feel something: " + text)
 		a.contacts.append(a.id)
+		Sensors.touched(a, a.id, "face")
 		a.touch_place = place if place != "" else "forehead"
 		a.reach_until = tick + 5
 		return
@@ -1423,7 +1468,9 @@ func _do_touch(a, target) -> void:
 	if _refuse_reach(a, kind, obj):
 		return
 	a.contacts.append(obj.id if kind in ["thing", "agent"] else obj["id"])
+	Sensors.touched(a, str(obj.id if kind in ["thing", "agent"] else obj["id"]))
 	if kind == "agent":
+		Sensors.touched(obj, a.id, "arm", 5.0)
 		_reach_anim(a, Vector3(obj.x, obj.y, obj.eye_z() - 0.5))
 		_event(a, "you touched " + what(a, obj.id))
 		obj.events.append(what(obj, a.id) + " touched you")
@@ -1470,7 +1517,8 @@ func _say(a, text: String) -> void:
 	if cleaned == "":
 		return
 	var loudness = 2.0 if cleaned.ends_with("!") else 1.0
-	_speech.append({"speaker": a.id, "text": cleaned, "x": a.x, "y": a.y, "loudness": loudness})
+	var source: Array = Sensors.speech_source(a, loudness)     # API 3: from its head
+	_speech.append({"speaker": a.id, "text": cleaned, "x": a.x, "y": a.y, "z": source[0], "loudness": source[1]})
 	a.speaking_until = tick + maxi(2, int(cleaned.split(" ", false).size() / 2.5 / C.TICK_SECONDS))
 	transcript.append([tick, a.name, cleaned])
 	if transcript.size() > 200:
@@ -1575,7 +1623,7 @@ func _deliver() -> void:
 		var speaker = agents.get(s["speaker"], null)
 		for l in listeners:
 			if l.id == s["speaker"]:
-				l.heard.append({"speaker": l.name, "text": s["text"], "bearing": 0.0, "distance": 0.0, "loudness": 1.0, "own": true})
+				l.heard.append(Sensors.own_voice(l, s["text"], float(s["loudness"])))
 				continue
 			var level = loudness(s["x"], s["y"], l.x, l.y, s["loudness"])
 			if level < C.SOUND_LOUDNESS:
@@ -1591,8 +1639,12 @@ func _deliver() -> void:
 				if speaker != null and introduces(s["text"], speaker.name):
 					l.known[speaker.id] = true
 				var who: String = speaker.name if speaker != null and l.known.has(speaker.id) else ""
-				l.heard.append({"speaker": who, "text": s["text"], "bearing": C.r4(bearing), "distance": C.r4(distance),
-					"loudness": C.r4(level), "own": false})
+				var heard_now = {"speaker": who, "text": s["text"], "bearing": C.r4(bearing), "distance": C.r4(distance),
+					"loudness": C.r4(level), "own": false}
+				var took = Sensors.delay(self, l, s["x"], s["y"])          # API 3
+				if took > 0.0:
+					heard_now["delay"] = took
+				l.heard.append(heard_now)
 				if l.controller != null and speaker != null:
 					l.controller.hear(speaker, s["text"], level)
 			else:
@@ -1615,7 +1667,8 @@ func deliver_audio(speaker_name: String, pcm: PackedByteArray, rate: int) -> voi
 			continue
 		var bearing = _bearing(l, s.x, s.y)
 		heard_audio.get_or_add(l.id, []).append({"speaker": speaker_name if l.known.has(s.id) else "",
-			"rate": rate, "loudness": C.r4(level), "bearing": C.r4(bearing), "pcm": pcm})
+			"rate": rate, "loudness": C.r4(level), "bearing": C.r4(bearing),
+			"pcm": Sensors.hear_audio(self, s, l, pcm, rate)})          # API 3: its room, its ears
 
 
 # ------------------------------------------------------------------------ needs --
@@ -1639,6 +1692,8 @@ func _live(a) -> void:
 	var n = a.needs
 	var in_bed: bool = a.seat != null and furniture.has(a.seat) and str(furniture[a.seat]["kind"]) == "bed"
 	n.update(C.TICK_SECONDS, a.asleep, a.posture, in_bed, a.speed, surroundings(a.x, a.y))
+	if Sensors.live(self, a):                       # API 3: its battery is empty, it is off
+		return
 	if not a.asleep:
 		if n.rest <= 0.0:
 			if a.posture == "standing":
@@ -2147,7 +2202,8 @@ func observe(name_: String) -> Dictionary:
 	var a = agent(name_)
 	if a == null:
 		return {}
-	var seen = perceive(a) if a.present else []
+	var sensed = Sensors.real(a)                    # API 3: its camera's field of view
+	var seen = (perceive(a) if sensed == null else perceive(a, Sensors.square_fov(sensed.spec["camera"]))) if a.present else []
 	var n = a.needs
 	var touching = []
 	if a.holding != null:
@@ -2176,9 +2232,20 @@ func observe(name_: String) -> Dictionary:
 		body["progress"] = C.r4(skills.progress(sk)) if sk != null else 0.0
 		body["busy"] = sk != null
 		body["queued"] = str(a.queued[0]) if a.queued != null else ""
+	if a.senses != null:                            # API 3: contacts, battery, temperatures
+		body.merge(Sensors.body_fields(a), true)
+		var felt_contacts: Array = Sensors.contacts(self, a)
+		body["contacts"] = felt_contacts
+		for c in felt_contacts:
+			if str(c["other"]) != "" and str(c["other"]) != "floor" and not touching.has(c["other"]):
+				touching.append(c["other"])
+	var sounds: Array = a.sounds.values()
+	sounds.append_array(Sensors.own_sounds(a))
 	var obs = {"agent": a.name, "tick": tick, "clock": C.r4(clock()), "day": day(), "seen": seen,
-		"heard": a.heard, "sounds": a.sounds.values(), "body": body, "events": a.events, "view_size": 0,
+		"heard": a.heard, "sounds": sounds, "body": body, "events": a.events, "view_size": 0,
 		"media": [], "_frames": []}
+	if sensed != null:
+		obs["camera"] = Sensors.optics(sensed.spec)
 	if activities != null:
 		var taken: Array = activities.media(a, seen)
 		obs["media"] = taken[0]
@@ -2209,6 +2276,7 @@ func prepare_view(a) -> bool:
 		return false
 	var body = a.body
 	a.eyes.aim(body.eye_transform(a.gaze_yaw, a.gaze_pitch, a.eye_z() - a.base_z()))
+	a.eyes.sense(tick, a.heading + a.gaze_yaw, a.gaze_pitch)     # API 3: motion blur
 	a.eyes.request()
 	return true
 
@@ -2283,6 +2351,8 @@ func snapshot() -> Dictionary:
 		if a.needs != null:
 			entry["needs"] = {"energy": C.r4(a.needs.energy), "rest": C.r4(a.needs.rest), "health": C.r4(a.needs.health),
 				"warmth": C.r4(a.needs.warmth), "pain": C.r4(a.needs.pain)}
+		if a.senses != null and a.senses.robot != null:
+			entry["robot"] = Sensors.body_fields(a)                 # API 3: battery, heat
 		if a.controller != null:
 			entry["doing"] = a.controller.doing
 		if not a.spec.is_empty():                   # API 3: its body, for the owner's view

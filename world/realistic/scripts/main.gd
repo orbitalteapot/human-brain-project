@@ -13,6 +13,8 @@
 #   reads too: the people, and each person's model, "mind" — the one place it is configured)
 #   --body NAME (the body a being lives in unless it joins with another: world/bodies/NAME.json,
 #   human_adult by default; optimus_like for a humanoid robot's; docs/body.md)
+#   --sensors ideal|current|optimus_like (API 3: the sensors every being has unless its join or
+#   its body file says)
 extends Node3D
 
 const C = preload("res://scripts/consts.gd")
@@ -78,6 +80,7 @@ func _ready() -> void:
 		"library": str(args.get("library", "")),
 		"household": str(args.get("household", "")),
 		"body": str(args.get("body", "")),
+		"sensors": str(args.get("sensors", "")),      # API 3: every being's sensors (scripts/sensors.gd)
 	}
 	if args.has("assets"):
 		opts["assets_dir"] = str(args["assets"])

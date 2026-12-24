@@ -19,11 +19,15 @@
 #                (the owner's voice: heard as sound by beings that asked for audio, and
 #                transcribed with --asr into speech everyone hears; the ASR host must be on the
 #                home network, as the people's minds must: python -m world.asr_host)
+#   being     join with "depth": true (API 3) -> "depth": true in each observation that has a view,
+#             and a binary frame right after the view: depth aligned with it, little-endian uint16
+#             millimetres (0 = no reading); join with "sensors": name or section -> its body's
+#             sensors (scripts/sensors.gd: camera model, depth, acoustics, touch, battery)
 #   being     join with "audio": true -> {"type": "audio", speaker, rate, loudness, bearing} + binary PCM16
 #             join with "unnamed": true: a being with no name yet (its name is a handle no one calls it by)
 #             -> {"type": "rename", "name": "Nova"} <- {"type": "renamed", "name": "Nova"}: it was given a name
 #   admin     {"type": "scenario"|"scenario_result"|"ask"|"advance"|"snapshot"|"set_time"|"log"|
-#             "say_as"|"mark"|"cover_mirror"|"place"|"needs"|"control"|"catalogue"|"hello", "id": n,
+#             "say_as"|"mark"|"cover_mirror"|"place"|"needs"|"press"|"control"|"catalogue"|"hello", "id": n,
 #             "token": T, ...}
 #             -> a reply of the same type (for evaluation and the owner; never sent to a being's
 #             connection unasked). Every admin call but "hello" needs the admin token: --admin-token,
@@ -84,6 +88,7 @@ class Session:
 	var view = 0
 	var audio = false
 	var media = 0
+	var depth = false               # API 3: it asked for depth beside its view
 	var action = null
 	var waiting = false
 	var input = {"forward": 0.0, "strafe": 0.0, "turn": 0.0}
@@ -287,17 +292,25 @@ func _send_observation(s) -> void:
 		_flush_message(s, obs, PackedByteArray(), audio)
 
 
-func _flush_message(s, obs: Dictionary, view: PackedByteArray, audio: Array) -> void:
+func _flush_message(s, obs: Dictionary, view: PackedByteArray, audio: Array,
+		depth: PackedByteArray = PackedByteArray()) -> void:
 	if s.ws.get_ready_state() != WebSocketPeer.STATE_OPEN:
 		return
 	var has_view = view.size() > 0
 	if not has_view:
 		obs["view_size"] = 0
+	var has_depth = s.depth and has_view and depth.size() == int(obs["view_size"]) * int(obs["view_size"]) * 2
+	obs["depth_size"] = int(obs["view_size"]) if has_depth else 0
 	var frames: Array = obs.get("_frames", [])
 	obs.erase("_frames")
-	s.ws.send_text(JSON.stringify({"type": "observation", "observation": obs, "view": has_view, "frames": frames.size()}))
+	var message = {"type": "observation", "observation": obs, "view": has_view, "frames": frames.size()}
+	if has_depth:
+		message["depth"] = true
+	s.ws.send_text(JSON.stringify(message))
 	if has_view:
 		s.ws.put_packet(view)
+	if has_depth:
+		s.ws.put_packet(depth)
 	for frame in frames:
 		s.ws.put_packet(frame)
 	if s.audio:
@@ -319,10 +332,13 @@ func _on_frame_drawn() -> void:
 		var s = item["session"]
 		var a = world.agent(item["agent"]) if world.agents.has(item["agent"]) else null
 		var bytes = PackedByteArray()
+		var depth = PackedByteArray()
 		if a != null and a.eyes != null:
 			bytes = a.eyes.capture()
+			if s.depth:
+				depth = a.eyes.capture_depth()
 		s.holding_for_view -= 1
-		_flush_message(s, item["obs"], bytes, item["audio"])
+		_flush_message(s, item["obs"], bytes, item["audio"], depth)
 		if s.holding_for_view <= 0:
 			s.holding_for_view = 0
 			for text in s.outbox:
@@ -394,8 +410,13 @@ func _handle(s, m: Dictionary) -> void:
 			s.view = size if kind == "being" else 0
 			s.audio = bool(m.get("audio", false))
 			s.media = int(m.get("media", 0)) if m.get("media", 0) != null and kind == "being" else 0
+			s.depth = kind == "being" and bool(m.get("depth", false))
 			if kind == "being":
 				world.set_media(name_, s.media)
+				if m.get("sensors", null) is String or m.get("sensors", null) is Dictionary:
+					world.set_sensors(name_, m["sensors"])     # API 3: its body's sensors
+				if s.depth or (world.agent(name_).senses != null and world.agent(name_).senses.depth):
+					world.set_depth(name_, s.depth)
 				if runner != null:
 					runner.joined(world, name_)
 				_send_observation(s)
@@ -659,6 +680,10 @@ func _admin(s, t: String, m: Dictionary) -> void:
 		"cover_mirror":
 			world.cover_mirror(bool(m.get("covered", true)))
 			reply["ok"] = true
+		"press":
+			# API 3: push or squeeze a being (a protocol, a test): felt as touch or pain.
+			reply["pain"] = world.press(str(m.get("name", "")), str(m.get("part", "arm")), float(m.get("force", 20.0)),
+				str(m.get("other", "")), bool(m.get("impact", false)))
 		"needs":
 			var values = m.get("values", {})
 			reply["needs"] = world.set_needs(str(m.get("name", "")), values if typeof(values) == TYPE_DICTIONARY else {})

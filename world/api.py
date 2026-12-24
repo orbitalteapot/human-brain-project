@@ -21,7 +21,9 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 from typing import Dict, List, Optional, Tuple
 
-API_VERSION = 3                    # 3: skills (go, stop; a body's skill, hands, load); additive over 2
+API_VERSION = 3                    # 3: skills (go_to, stop; a body's skill, hands, load) and
+                                   #    a robot's senses (depth, contacts, battery,
+                                   #    temperatures); 2: activities. Each additive.
 TICK_SECONDS = 0.2                 # a being decides five times a second of world time
 
 # What a being can do with its hands and body, besides moving and speaking.
@@ -68,14 +70,36 @@ class Heard:
     distance: float = 0.0
     loudness: float = 1.0
     own: bool = False              # its own voice, heard back
+    delay: float = 0.0             # API 3: seconds the sound took to reach it (the path,
+                                   # round through an open door when a wall is in the way)
 
 
 @dataclass
 class Sound:
-    kind: str                      # "footsteps", "door", "crash", "rain", ...
+    kind: str                      # "footsteps", "door", "crash", "rain", "motors", ...
     bearing: float = 0.0
     distance: float = 0.0
     loudness: float = 1.0
+    delay: float = 0.0             # API 3, as Heard.delay
+
+
+@dataclass
+class Contact:
+    """API 3: something touching its body, as touch sensors and joint torques feel it.
+
+    ``part``: ``right_hand``, ``left_hand``, ``arm``, ``torso``, ``back``, ``head``,
+    ``face``, ``legs``, ``seat``. ``kind``: ``touch`` (it or someone touched),
+    ``grip`` (holding something), ``bump`` (a collision), ``support`` (sitting, lying),
+    ``press`` (pushed or squeezed). Forces in newtons: ``force`` the steady force,
+    ``impact`` the peak of a collision this tick. Whether it hurts is in ``Body.pain``
+    (``world/sensors.py``: a part's limit, ISO/TS 15066's body model).
+    """
+
+    part: str
+    other: str = ""                # what touches it: a thing, furniture, a body's id, "wall"
+    kind: str = "touch"
+    force: float = 0.0
+    impact: float = 0.0
 
 
 @dataclass
@@ -105,6 +129,16 @@ class Body:
     progress: float = 0.0          # 0..1 of the skill under way
     busy: bool = False
     queued: str = ""               # the verb waiting for the skill under way to end
+    # API 3 — a robot body (``world/sensors.py``). A body without a battery reads full and
+    # not charging, one without thermal sensing has no temperatures. What they are felt
+    # as is already above: a low battery is low ``energy``, hot actuators raise
+    # ``warmth`` (and ``pain`` when too hot), faults lower ``health``, hard contact is
+    # ``pain``; every contact's id is also in ``touching``.
+    battery: float = 1.0           # state of charge, 0 empty .. 1 full
+    charging: bool = False
+    temperatures: Dict[str, float] = field(default_factory=dict)   # degrees C by part
+    faults: List[str] = field(default_factory=list)                # "arms overheated"
+    contacts: List[Contact] = field(default_factory=list)
 
 
 @dataclass
@@ -145,17 +179,29 @@ class Observation:
     view: Optional[bytes] = None   # first-person RGB, view_size x view_size x 3, if rendering
     view_size: int = 0
     media: List[Media] = field(default_factory=list)   # API 2: activities it is doing
+    # API 3: depth aligned pixel for pixel with the view, for a body that asked for it:
+    # depth_size x depth_size little-endian uint16 millimetres along the optical axis,
+    # 0 = no reading (a hole, too near or too far). Bytes travel beside the JSON after the
+    # view. ``camera``: the eye's calibration (``world/sensors.py``'s ``optics``: square
+    # field of view in radians, lens distortion k1 and k2, stereo baseline, depth range);
+    # empty for the old 90-degree pinhole eye.
+    depth: Optional[bytes] = None
+    depth_size: int = 0
+    camera: Dict[str, float] = field(default_factory=dict)
 
     def to_dict(self) -> Dict[str, object]:
         data = asdict(self)
         data.pop("view", None)
+        data.pop("depth", None)
         for media in data.get("media", []):
             media.pop("frame", None)      # bytes travel beside the JSON, like the view
         return data
 
     @staticmethod
-    def from_dict(data: Dict[str, object], view: Optional[bytes] = None) -> "Observation":
+    def from_dict(data: Dict[str, object], view: Optional[bytes] = None,
+                  depth: Optional[bytes] = None) -> "Observation":
         data = dict(data)
+        data.pop("depth", None)
         data["seen"] = [Seen(**{**s, "color": tuple(s.get("color", (0.5, 0.5, 0.5)))}) for s in data.get("seen", [])]
         data["heard"] = [Heard(**h) for h in data.get("heard", [])]
         data["sounds"] = [Sound(**s) for s in data.get("sounds", [])]
@@ -163,9 +209,14 @@ class Observation:
         for name in ("position", "gaze"):
             if name in body:
                 body[name] = tuple(body[name])
+        known = Contact.__dataclass_fields__
+        body["contacts"] = [c if isinstance(c, Contact) else Contact(**{k: v for k, v in c.items() if k in known})
+                            for c in body.get("contacts", [])]
         data["body"] = Body(**body)
         data["media"] = [Media(**m) for m in data.get("media", [])]
-        return Observation(**data, view=view)
+        if depth is None:
+            data["depth_size"] = 0
+        return Observation(**data, view=view, depth=depth)
 
 
 @dataclass

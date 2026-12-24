@@ -25,6 +25,17 @@ the brain, so it cannot recognise itself in a mirror by reading a string.
 Heard speech goes into the text stream (``heard_text``) — "Ada: hello", its own voice
 as "me: ..." — and each voice is also a token, so where a voice came from is perceived.
 
+**Depth** (API 3, the ``depth`` modality): with a depth image beside the view, each
+thing's distance is read from it — the depth at the pixel the thing's direction lands on
+through the camera's lens (``Observation.camera``), the nearest surface in a small window,
+as a robot's perception has it — instead of the world's exact number (a thing whose
+pixels are all holes keeps its last measured distance; a reflection keeps the world's,
+which a depth sensor cannot measure). And ``depth`` ``[2, S, S]`` — nearness ``1/(1+z)``
+and where there is a reading — goes to the scene cortex's depth encoder (``stack``).
+Touch, the battery and actuator temperatures arrive already felt, on channels the brain
+has: ``touching`` (proprioception), ``pain``, ``energy``, ``warmth``, ``health``
+(``world/sensors.py``'s ``RobotBody.feel`` and its touch model).
+
 **What it learns from** (training only, never an input): per thing, how it changed by
 the next tick (``change``, ``change_mask``), the body's change (``body_change``), the
 reward (``homeostasis``), and who caused a change (``Truth``, from a fake world's
@@ -33,6 +44,7 @@ ground truth — the embodied measures only).
 
 from __future__ import annotations
 
+import dataclasses
 import math
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence, Tuple
@@ -209,29 +221,114 @@ class Moment:
         return None
 
 
+def depth_image(obs: Observation):
+    """The observation's depth as a numpy ``[S, S]`` array in metres (0: no reading), or
+    None when it carries none."""
+    if obs.depth is None or not obs.depth_size:
+        return None
+    from world.sensors import decode_depth
+
+    return decode_depth(obs.depth, int(obs.depth_size))
+
+
+def measured_distance(seen: Seen, depth, lens, window: int = 2) -> Optional[float]:
+    """How far ``seen`` is by the depth image: the nearest surface (a low percentile of
+    the readings) in a small window around the pixel its direction lands on, turned from
+    depth along the optical axis into straight-line distance. None when that window has
+    no reading, or the direction is outside the view."""
+    import numpy as np
+
+    from world.sensors import range_from_depth
+
+    col, row = lens.project(seen.bearing, seen.elevation)
+    if not (np.isfinite(col) and np.isfinite(row)):
+        return None
+    size = depth.shape[0]
+    c, r = int(round(float(col))), int(round(float(row)))
+    if c < -window or r < -window or c >= size + window or r >= size + window:
+        return None
+    patch = depth[max(r - window, 0): r + window + 1, max(c - window, 0): c + window + 1]
+    readings = patch[patch > 0]
+    if readings.size == 0:
+        return None
+    z = float(np.percentile(readings, 25))
+    return range_from_depth(z, seen.bearing, seen.elevation)
+
+
+def depth_input(obs: Observation, size: int) -> torch.Tensor:
+    """``[2, size, size]``: nearness ``1/(1+z)`` where there is a reading (0 where not), and
+    where there is one — the depth image as the depth encoder reads it, pooled to ``size``
+    (each cell the nearest reading in it: an obstacle is never averaged away). Zeros when
+    the observation carries no depth."""
+    out = torch.zeros(2, size, size)
+    depth = depth_image(obs)
+    if depth is None:
+        return out
+    import torch.nn.functional as F
+
+    z = torch.from_numpy(depth.copy()).float().unsqueeze(0).unsqueeze(0)
+    valid = (z > 0).float()
+    near = torch.where(z > 0, 1.0 / (1.0 + z), torch.zeros_like(z))
+    side = z.shape[-1]
+    if side != size:
+        near = F.adaptive_max_pool2d(near, size)
+        valid = F.adaptive_max_pool2d(valid, size)
+    out[0], out[1] = near[0, 0], valid[0, 0]
+    return out
+
+
 class Perceiver:
     """Featurizes one being's observations, remembering the last one so a thing's
-    motion since the previous tick is perceived (and a new thing is marked new)."""
+    motion since the previous tick is perceived (and a new thing is marked new). With a
+    depth image (API 3), things' distances are measured from it (``measured_distance``)."""
 
-    def __init__(self, max_tokens: int = 16):
+    def __init__(self, max_tokens: int = 16, use_depth: bool = True):
         self.max_tokens = max_tokens
+        self.use_depth = use_depth
         self._last: Dict[str, Seen] = {}
+        self._measured: Dict[str, float] = {}
 
     def reset(self) -> None:
         self._last = {}
+        self._measured = {}
+
+    def _measure(self, obs: Observation) -> List[Seen]:
+        """``obs.seen`` with each thing's distance from the depth image, if there is one."""
+        depth = depth_image(obs) if self.use_depth else None
+        if depth is None:
+            return list(obs.seen)
+        from world.sensors import lens_of
+
+        lens = lens_of(obs.camera, depth.shape[0])
+        window = max(1, depth.shape[0] // 64)
+        out = []
+        for seen in obs.seen:
+            if seen.reflection:
+                out.append(seen)
+                continue
+            found = measured_distance(seen, depth, lens, window)
+            if found is None:
+                found = self._measured.get(seen.id)
+            if found is None:
+                out.append(seen)
+                continue
+            self._measured[seen.id] = found
+            out.append(dataclasses.replace(seen, distance=round(found, 4)))
+        return out
 
     def moment(self, obs: Observation, last_action: Optional[Action] = None,
                last_target_kind: str = "none", agency: float = 0.0) -> Moment:
         me = obs.agent
+        measured = self._measure(obs)
         voices = [Token("voice", "voice", h.speaker or "someone",
                         self._voice(h)) for h in obs.heard][:3]
         events = [Token("event", *self._event_words(e), features=self._event(e))
                   for e in obs.events][:3]
         sounds = [Token("sound", s.kind, "", self._sound(s)) for s in obs.sounds][:3]
         room = max(self.max_tokens - len(voices) - len(events) - len(sounds), 0)
-        things = sorted(obs.seen, key=lambda s: s.distance)[:room]
+        things = sorted(measured, key=lambda s: s.distance)[:room]
         tokens = [self._thing(s, me) for s in things] + voices + events + sounds
-        self._last = {s.id: s for s in obs.seen}
+        self._last = {s.id: s for s in measured}
         heard = " ".join(("me" if h.own else (h.speaker or "someone")) + ": " + h.text
                          for h in obs.heard if h.text)
         return Moment(tokens=tokens[: self.max_tokens], body=proprioception(obs.body),
@@ -343,7 +440,7 @@ def stack(moments: Sequence[Moment], tokenizer, cfg) -> Dict[str, torch.Tensor]:
             features[row, index] = torch.tensor(token.features[: len(FEATURES)])
             types[row, index] = TYPES.index(token.type)
             mask[row, index] = True
-    return {
+    out = {
         "words": words, "names": names, "features": features, "types": types, "mask": mask,
         "body": torch.tensor([m.body for m in moments], dtype=torch.float32),
         "efference": torch.tensor([m.efference for m in moments], dtype=torch.float32),
@@ -351,6 +448,11 @@ def stack(moments: Sequence[Moment], tokenizer, cfg) -> Dict[str, torch.Tensor]:
         "needs": torch.tensor([[m.needs[k] for k in NEEDS] for m in moments],
                               dtype=torch.float32),
     }
+    if "depth" in (getattr(cfg, "modalities", None) or ()):
+        # API 3: the depth encoder's input (a brain made without depth gets no such key).
+        side = int(getattr(cfg, "depth_size", 32))
+        out["depth"] = torch.stack([depth_input(m.observation, side) for m in moments])
+    return out
 
 
 def view_frames(observations: Sequence[Observation], history: Sequence[Sequence[torch.Tensor]],

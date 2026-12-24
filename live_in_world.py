@@ -78,11 +78,13 @@ def world_factory(spec: str, cfg, seed: int = 0, realtime: bool = False, body: O
     world served elsewhere (``ws://host:8800/ws``, through ``world.client.RemoteWorld``).
     Returns a function of an index (each being of an accelerated life gets its own
     world). ``body``: the body it lives in (``--body``; ``world/bodies``)."""
-    renders = "vision" in cfg.modalities
+    depth = "depth" in cfg.modalities              # API 3: a depth image beside the view
+    renders = "vision" in cfg.modalities or depth
+    sensors = getattr(cfg, "body_sensors", "") or None
     if spec == "fake":
         from brain.embodiment.fake_world import FakeWorld
 
-        return lambda i: FakeWorld(seed=seed + i, render=renders)
+        return lambda i: FakeWorld(seed=seed + i, render=renders, depth=depth)
     if spec.startswith("robot:"):
         # A robot body (world/robot/, docs/robot.md): the bridge, its hard safety layer
         # and a driver, from the driver configuration named after "robot:".
@@ -99,7 +101,8 @@ def world_factory(spec: str, cfg, seed: int = 0, realtime: bool = False, body: O
             raise SystemExit(f"--world inprocess needs world.World ({error}); "
                              f"use --world fake") from error
         return lambda i: _construct(World, seed=seed + i, clock="real" if realtime else "sim",
-                                    eyes=renders, view_size=max(cfg.image_size, 64), body=body)
+                                    eyes=renders, view_size=max(cfg.image_size, 64), body=body,
+                                    sensors=sensors, depth=depth)
     try:
         # A world served elsewhere — the realistic world (Godot) or the reference server,
         # which speak one protocol. Its client reconnects and takes the body back.
@@ -109,7 +112,8 @@ def world_factory(spec: str, cfg, seed: int = 0, realtime: bool = False, body: O
                          f"use --world fake or --world inprocess") from error
     return lambda i: _construct(RealisticWorld, url=spec,
                                 view_size=max(cfg.image_size, 64) if renders else 0,
-                                audio="hearing" in cfg.modalities, timeout=120.0, body=body)
+                                audio="hearing" in cfg.modalities, timeout=120.0, body=body,
+                                depth=depth, sensors=sensors)
 
 
 def body_option(args) -> Dict[str, str]:

@@ -126,6 +126,7 @@ class Agent:
 	var gaze_pitch_limit = 1.2
 	var fall_speed = 1.2
 	var fall_chance = 0.25
+	var senses = null              # API 3: sensors.gd Senses (its sensors and their state)
 
 	func base_z() -> float:
 		return seat_z
