@@ -609,6 +609,43 @@ def test_the_command_line_registers_and_enrols_a_researcher(tmp_path, capsys, mo
     assert parts.main(["--root", root, "add", "Dora", "--role", "researcher"]) == 2
 
 
+def test_enrolment_between_accounts_reads_one_entry_on_standard_input(tmp_path, capsys, monkeypatch):
+    """The life's account enrols (its people memory) without reading the record's folder:
+    the owner pipes the one entry (``show NAME --as-registry``)."""
+    import io
+    import sys
+
+    monkeypatch.setenv("BRAIN_DEVICES", str(tmp_path / "devices.json"))
+    root = str(tmp_path / "research")
+    common = ["--root", root, "--visitors-file", str(tmp_path / "visitors.json")]
+    assert parts.main(common + ["add", "Anna", "--role", "researcher", "--consent-version", "1"]) == 0
+    assert parts.main(common + ["add", "Ben", "--role", "guest", "--consent-version", "1",
+                                "--recorded", "words"]) == 0
+    capsys.readouterr()
+    assert parts.main(common + ["show", "Anna", "--as-registry"]) == 0
+    entry = capsys.readouterr().out
+    assert list(json.loads(entry)["people"]) == ["Anna"] and "join" not in entry and "Ben" not in entry
+    rng, speaker = _speaker(3)
+    path = tmp_path / "anna.wav"
+    with wave.open(str(path), "wb") as handle:
+        handle.setnchannels(1)
+        handle.setsampwidth(2)
+        handle.setframerate(16_000)
+        audio = np.concatenate([voices.utterance(speaker, rng) for _ in range(5)])
+        handle.writeframes((np.clip(audio, -1, 1) * 32767).astype(np.int16).tobytes())
+    state = tmp_path / "life" / "checkpoints" / "world.state"
+    enrol = _enrol_script()
+    monkeypatch.setattr(sys, "stdin", io.StringIO(entry))
+    assert enrol(["--name", "Anna", "--role", "researcher", "--registry", "-", "--voice", str(path),
+                  "--state", str(state), "--voice-model", "stand-in", "--encode-on-coordinator"]) == 0
+    assert PeopleMemory.load(state.parent / "memory" / "people").by_name("Anna") is not None
+    capsys.readouterr()
+    assert parts.main(common + ["show", "Ben", "--as-registry"]) == 0
+    monkeypatch.setattr(sys, "stdin", io.StringIO(capsys.readouterr().out))
+    assert enrol(["--name", "Ben", "--role", "guest", "--registry", "-", "--voice", str(path),
+                  "--state", str(state), "--voice-model", "stand-in"]) == 2       # no voice consent
+
+
 def _enrol_script():
     import importlib.util
 
@@ -634,3 +671,367 @@ def test_forgetting_reaches_no_network(life, monkeypatch):
     monkeypatch.setattr(socket, "create_connection", refuse)
     stores, _ = life
     assert gov.forget_person(NAME, stores, log=lambda line: None).complete
+
+
+# ------------------------------------------------------------------ two accounts
+ME = os.getuid()
+
+
+class LifeHere(gov.LifeRunner):
+    """The life pass's own command line (``python -m brain.research.governance life``), run
+    in this process: here the life's account and the owner's are the same one. ``after``
+    is called with each step once it answered (to stop the writer between passes);
+    ``guard`` is lifted while the life pass runs (only it may unpickle the life's files)."""
+
+    def __init__(self, stores, after=None, guard=None, **options):
+        import pwd
+
+        def text(path):
+            return str(path) if path is not None else ""
+        paths = gov.LifePaths(checkpoint=text(stores.checkpoint), household=text(stores.household),
+                              journal=text(stores.journal), experiments=text(stores.experiments),
+                              sweep=[str(p) for p in stores.sweep])
+        super().__init__(paths, account=pwd.getpwuid(ME).pw_name, **options)
+        self.after, self.guard, self.steps = after, guard, []
+
+    def execute(self, command, payload):
+        import contextlib
+        import io
+        import sys
+
+        assert command[:4] == [self.python, "-m", "brain.research.governance", "life"], command
+        out = io.StringIO()
+        saved = sys.stdin
+        sys.stdin = io.StringIO(payload)
+        try:
+            with (self.guard.lifted() if self.guard else contextlib.nullcontext()), \
+                    contextlib.redirect_stdout(out):
+                code = gov.main(command[3:])
+        finally:
+            sys.stdin = saved
+        self.steps.append(command[4])
+        if self.after:
+            self.after(command[4])
+        return code, out.getvalue()
+
+
+def _writer_at(stores, tmp_path, name="w.sock", **options):
+    from brain.research.recorder import Recorder
+
+    path = tmp_path / name
+    if len(os.fsencode(str(path))) > 100:
+        pytest.skip("the temporary folder's path is too long for a Unix socket")
+    options.setdefault("log", lambda text: None)
+    options.setdefault("credentials", lambda conn: (4242, ME, 4242))      # the owner's account
+    return Recorder(stores.record, path, [ME + 1], [ME], **options).start(), path
+
+
+def _split(stores, socket, runner, who=NAME, **options):
+    options.setdefault("log", lambda line: None)
+    options.setdefault("today", "2027-01-06")
+    return gov.withdraw_split(who, socket, runner, **options)
+
+
+def _forgotten_everywhere(stores):
+    assert _holding(stores, NAME, PHRASE, "blue umbrella was stolen") == []
+    assert rec.verify(stores.record).ok and gov.verify_redactions(stores.record).ok
+    registry = parts.Registry.at(stores.record)
+    assert "[forgotten] R01" in registry.people and NAME not in registry.people
+
+
+def test_between_two_accounts_the_writer_forgets_the_record_and_the_life_its_stores(life, tmp_path):
+    stores, _ = life
+    before = _fingerprints(stores)
+    writer, socket = _writer_at(stores, tmp_path)
+    try:
+        runner = LifeHere(stores)
+        dry = _split(stores, socket, runner, dry_run=True)
+        assert runner.steps == ["gather", "count"] and dry.dry_run and dry.pseudonym == "R01"
+        moved = {p for p, h in _fingerprints(stores).items() if before.get(p) != h}
+        assert all("days" in p.parts or p.name == "head.json" for p in moved), moved   # the writer's own rows
+        report = _split(stores, socket, runner)
+    finally:
+        writer.stop()
+    print(report.describe())
+    assert report.complete, report.describe()
+    assert report.passes == {"life": "done", "record": "done"} and report.record_root == str(stores.record.resolve())
+    assert NAME not in report.describe() and NAME not in json.dumps(report.as_dict())
+    _forgotten_everywhere(stores)
+    # The same numbers as in one process, and the dry run counted them.
+    numbers = report.stores
+    assert numbers["record"]["rows_erased"] == 2 and numbers["record"]["fields_erased"] == 7
+    assert numbers["lifelog"]["rows_forgotten"] == 2 and numbers["people_memory"]["voice_prints"] == 1
+    assert numbers["other_files"] == {"files_redacted": 4, "files_left": 0}
+    assert numbers["registry"] == {"withdrawn": 1}
+    for store, counts in dry.stores.items():
+        assert {k: v for k, v in numbers[store].items() if k != "indexes_rebuilt"} == counts, store
+    # The forget row, written by the writer, carries the life pass's counts.
+    found = list(rec.rows(stores.record))
+    (forget,) = [r for r in found if r["kind"] == "forget"]
+    assert forget["data"]["stores"]["lifelog"]["rows_forgotten"] == 2
+    assert forget["data"]["passes"] == {"life": "done", "record": "done"}
+    opened = [r for r in found if r["kind"] == "record.open" and r["data"].get("via") == "recorder"]
+    assert opened and opened[-1]["data"]["role"] == "admin" and opened[-1]["seq"] < forget["seq"]
+    # The life pass's receipt, beside the checkpoint: counts, never a name.
+    receipt = gov.read_receipt(stores, "R01")
+    assert receipt["runs"] == 1 and receipt["status"] == "done" and receipt["stores"]["lifelog"]["rows_forgotten"] == 2
+    writer, socket = _writer_at(stores, tmp_path, "w2.sock")
+    try:
+        with pytest.raises(gov.AlreadyWithdrawn, match="R01 withdrew on 2027-01-06"):
+            _split(stores, socket, runner, who="R01")
+    finally:
+        writer.stop()
+
+
+def test_a_stop_between_the_passes_is_said_plainly_and_a_second_run_finishes(life, tmp_path):
+    stores, _ = life
+    writer, socket = _writer_at(stores, tmp_path)
+    stopped = []
+
+    def stop_the_writer(step):                       # it dies once the life's stores are done
+        if step == "forget" and not stopped:
+            stopped.append(step)
+            writer.stop()
+    first = _split(stores, socket, LifeHere(stores, after=stop_the_writer))
+    text = first.describe()
+    assert not first.finished and not first.complete
+    assert first.passes == {"life": "done", "record": "not run"} and "did not do it" in first.stopped["record"]
+    assert "PARTLY forgotten" in text and "Run withdraw R01 again" in text and NAME not in text
+    registry = parts.Registry.at(stores.record)
+    assert NAME in registry.people, "the registry, which alone still knows their name, changes last"
+    assert not [r for r in rec.rows(stores.record) if r["kind"] == "forget"]
+    assert {p for p in _holding(stores, NAME)} <= {p for p in stores.record.rglob("*")}, \
+        "the life's stores hold nothing of them; the record still does"
+
+    writer, socket = _writer_at(stores, tmp_path, "w2.sock")
+    try:
+        second = _split(stores, socket, LifeHere(stores))
+    finally:
+        writer.stop()
+    assert second.complete, second.describe()
+    assert second.stores["lifelog"]["rows_forgotten"] == 0 == second.stores["lifelog"]["rows_redacted"]   # found done
+    _forgotten_everywhere(stores)
+    (forget,) = [r for r in rec.rows(stores.record) if r["kind"] == "forget"]
+    assert forget["data"]["stores"]["lifelog"]["rows_forgotten"] == 2, "the life's counts, summed over its runs"
+    assert gov.read_receipt(stores, "R01")["runs"] == 2
+
+
+def test_a_life_pass_that_stops_part_way_changes_nothing_in_the_record(life, tmp_path, monkeypatch):
+    stores, _ = life
+    writer, socket = _writer_at(stores, tmp_path)
+    try:
+        def broken(stores_, person, dry_run):
+            raise OSError(f"the disk is full while writing about {NAME}")
+        monkeypatch.setattr(gov, "LIFE_STORES", [(n, broken if n == "episodic" else part)
+                                                 for n, part in gov.LIFE_STORES])
+        first = _split(stores, socket, LifeHere(stores))
+        assert first.passes == {"life": "stopped part-way", "record": "not run"}
+        assert first.stopped["life"].startswith("at episodic: OSError") and NAME not in first.describe()
+        assert first.stores["transcripts"]["turns_removed"] == 1                 # done before it stopped
+        found = list(rec.rows(stores.record))
+        assert not [r for r in found if r["kind"] == "forget"]
+        assert any("stopped part-way in the life's stores" in str(r["data"].get("text")) for r in found)
+        assert NAME in parts.Registry.at(stores.record).people
+        assert gov.read_receipt(stores, "R01")["status"] == "stopped part-way"
+        # The writer released its hold: a row naming them is written again (the life is stopped).
+        from brain.research.recorder import RemoteRecord
+
+        with RemoteRecord(socket, provenance_of={}) as owner:
+            owner.note(f"{NAME} asked how it went")
+        monkeypatch.undo()
+        second = _split(stores, socket, LifeHere(stores))
+    finally:
+        writer.stop()
+    assert second.complete, second.describe()
+    assert second.stores["episodic"]["episodes_removed"] == 1 and second.stores["transcripts"]["turns_removed"] == 0
+    _forgotten_everywhere(stores)
+
+
+class _NoUnpickling:
+    """``torch.load`` that refuses a full unpickling, except while the life pass runs."""
+
+    def __init__(self, monkeypatch):
+        self.real, self.allowed, self.refused = torch.load, 0, []
+        monkeypatch.setattr(torch, "load", self)
+
+    def __call__(self, *args, weights_only=None, **kwargs):
+        if weights_only is not True and not self.allowed:
+            self.refused.append(str(args[0]))
+            raise AssertionError(f"a pickle was loaded outside the life pass: {args[0]}")
+        return self.real(*args, weights_only=weights_only, **kwargs)
+
+    def lifted(self):
+        import contextlib
+
+        @contextlib.contextmanager
+        def lifted():
+            self.allowed += 1
+            try:
+                yield
+            finally:
+                self.allowed -= 1
+        return lifted()
+
+
+def test_only_the_life_pass_unpickles_the_lifes_files(life, tmp_path, monkeypatch):
+    stores, _ = life
+    guard = _NoUnpickling(monkeypatch)
+    writer, socket = _writer_at(stores, tmp_path)
+    try:
+        report = _split(stores, socket, LifeHere(stores, guard=guard))
+    finally:
+        writer.stop()
+    assert report.complete and not guard.refused
+    # And a pickle the current account does not own is not loaded at all.
+    if ME != 0:
+        pytest.skip("giving a file to another account needs root")
+    state = stores.folder / "world.state"
+    os.chown(state, ME + 4242, -1)
+    with pytest.raises(gov.ForeignFile, match="uid"):
+        gov._loadable(state)
+    plan = gov.Plan("Someone", "G09", "guest", False, "2027-01-06", names=["Someone"])
+    result = gov.life_pass(plan, stores, log=lambda line: None, household_quiet=0)
+    assert result.status == "stopped part-way" and "ForeignFile" in result.stopped
+
+
+def test_the_command_line_withdraws_between_two_accounts(life, tmp_path, capsys):
+    import pwd
+
+    stores, _ = life
+    visitors = tmp_path / "visitors.json"
+    writer, socket = _writer_at(stores, tmp_path)
+    try:
+        code = parts.main(["--root", str(tmp_path / "not-the-record"), "--visitors-file", str(visitors),
+                           "withdraw", "R01", "--yes", "--socket", str(socket),
+                           "--life-account", pwd.getpwuid(ME).pw_name, "--life-dir", str(tmp_path),
+                           "--checkpoint", str(stores.checkpoint.relative_to(tmp_path)),
+                           "--household-memory", str(stores.household.relative_to(tmp_path)),
+                           "--journal", str(stores.journal)])
+    finally:
+        writer.stop()
+    out = capsys.readouterr().out
+    assert code == 0, out
+    assert "was forgotten" in out and "the record (the record pass): done" in out and NAME not in out
+    assert visitors.exists() and NAME not in visitors.read_text()
+    _forgotten_everywhere(stores)
+
+
+def test_the_life_pass_runs_as_the_lifes_account_through_sudo(tmp_path):
+    runner = gov.LifeRunner(account="nobody-here-42", python="/venv/bin/python", code=tmp_path,
+                            home="/srv/hbp/life")
+    command = runner.command("forget")
+    assert command[:7] == ["sudo", "-u", "nobody-here-42", "--", "env", "HOME=/srv/hbp/life",
+                           "PYTHONDONTWRITEBYTECODE=1"]
+    assert command[7:12] == ["/venv/bin/python", "-m", "brain.research.governance", "life", "forget"]
+    # By default the life pass takes its paths from the life's own settings, which only it reads.
+    assert command[command.index("--life-dir") + 1] == "/srv/hbp/life/human-brain-project"
+    assert command[command.index("--life-env") + 1] == "/etc/hbp/life.env" and "--checkpoint" not in command
+    life = tmp_path / "life"
+    (life / "workspace").mkdir(parents=True)
+    (life / "experiments").mkdir()
+    env = tmp_path / "life.env"
+    env.write_text('# the life\nCHECKPOINT="checkpoints/other.pt"\nCORPORA=corpora2\n')
+    stores = gov.LifePaths(life_dir=str(life), life_env=str(env)).stores()
+    assert stores.checkpoint == life / "checkpoints" / "other.pt" and stores.household is None
+    assert stores.journal == life / "corpora2" / "text" / "learned" / "journal.txt"
+    assert stores.sweep == (life / "workspace",) and stores.experiments == life / "experiments"
+    stores = gov.LifePaths(life_dir=str(life), life_env=str(tmp_path / "unreadable"), journal="",
+                           household="elsewhere/.people", sweep=["/abs"]).stores()
+    assert stores.checkpoint == life / "checkpoints" / "life.pt" and stores.journal is None
+    assert stores.household == life / "elsewhere" / ".people" and stores.sweep == (Path("/abs"),)
+
+
+# ------------------------------------------------------------------ forks, and the household's memories
+def test_forks_of_the_life_are_forgotten_too(life, tmp_path):
+    from brain.research.fork import Experiment, Source
+
+    stores, clock = life
+    torch.save({"w": torch.zeros(2)}, stores.checkpoint)                  # the weights a fork copies
+    experiments = tmp_path / "experiments"
+    experiment = Experiment.create(Source.of(checkpoint=stores.checkpoint, journal=stores.journal,
+                                             workspace=tmp_path / "workspace"),
+                                   root=experiments, label="mirror", log=lambda line: None)
+    run = experiment.new_run()
+    with rec.ResearchRecord(experiment.research, clock=clock, provenance_of={}) as record:
+        record.event("heard", {"text": f"Hello, {PHRASE}.", "speaker": NAME}, who=NAME)
+        record.event("said", {"text": f"Hello {NAME}, welcome back", "to": NAME}, who="entity")
+        record.note("the fork ran")
+    stores.experiments = experiments
+    assert [p for p in _holding(stores, NAME, PHRASE) if experiments in p.parents]
+
+    dry = gov.forget_person(NAME, stores, dry_run=True, log=lambda line: None)
+    report = gov.forget_person(NAME, stores, today="2027-01-06", log=lambda line: None)
+    assert report.complete, report.describe()
+    forks = report.stores["forks"]
+    assert forks["experiments"] == 1 and forks["copies"] == 2                 # fork/ and runs/1/
+    assert forks["record_rows_erased"] == 1 and forks["record_fields_erased"] >= 2
+    assert forks["voice_prints"] == 2 and forks["lifelog_rows_forgotten"] == 4 and forks["turns_removed"] == 2
+    assert dry.stores["forks"] == forks
+    assert report.checks["forks"].startswith("ok: 1 experiment")
+    assert _holding(stores, NAME, PHRASE, "blue umbrella was stolen") == []
+    # Each copy still loads, with everyone else in it; the fork's record verifies, with its own forget row.
+    for home in (experiment.fork, run.root):
+        people = PeopleMemory.load(home / "state" / "memory" / "people")
+        assert people.by_name(NAME) is None and people.by_name(OTHER) is not None
+        assert [t.speaker for t in MindState.load(home / "state" / "world.state").transcript] == ["being", OTHER]
+    assert rec.verify(experiment.research).ok and gov.verify_redactions(experiment.research).ok
+    fork_rows = list(rec.rows(experiment.research))
+    (forget,) = [r for r in fork_rows if r["kind"] == "forget"]
+    assert forget["data"]["fork"] is True and forget["data"]["pseudonym"] == "R01"
+    said = next(r for r in fork_rows if r["kind"] == "said")
+    assert said["redacted"]["text"] == "Hello [forgotten], welcome back"
+    # A protocol running on a fork stops the withdrawal before anything changes.
+    with rec.ResearchRecord(experiment.research, provenance_of={}):
+        with pytest.raises(gov.LifeIsRunning, match="fork"):
+            gov.forget_person(OTHER, stores, log=lambda line: None)
+
+
+def test_the_households_memories_are_forgotten_where_they_are(life, capsys):
+    stores, _ = life
+    household = stores.household
+    base = ["household", NAME, "--pseudonym", "R01", "--household-memory", str(household)]
+    assert gov.main(base + ["--dry-run"]) == 0
+    out = capsys.readouterr().out
+    assert "nothing was changed" in out and "lines removed 1" in out and NAME not in out
+    assert NAME in (household / "Mara.json").read_text()
+    assert gov.main(base) == 0
+    out = capsys.readouterr().out
+    assert "forgotten" in out and "No file of the household's memories" in out and NAME not in out
+    kept = (household / "Mara.json").read_text()
+    assert NAME not in kept and "blue umbrella" not in kept and OTHER in kept
+    assert time.time() - (household / "Mara.json").stat().st_mtime > 600, "its time kept: a rerun is not refused"
+    # On the Spark, where they are not, the report says where they are and what to run there.
+    stores.household = None
+    report = gov.forget_person(NAME, stores, dry_run=True, log=lambda line: None)
+    assert any("world PC" in item and "governance household" in item for item in report.elsewhere)
+    assert "Not reached from here" in report.describe() and NAME not in report.describe()
+
+
+def test_system_check_finds_a_withdrawal_that_did_not_finish(life, tmp_path, monkeypatch):
+    import system_check as sc
+
+    stores, _ = life
+    visitors = tmp_path / "visitors.json"
+
+    def check():
+        checklist = sc.Checklist()
+        sc.check_withdrawals(checklist, stores.record, stores.checkpoint, visitors)
+        (found,) = checklist.checks
+        return found
+
+    assert check().state == sc.OK
+    def broken(stores_, person, dry_run):
+        raise OSError("the disk is full")
+    monkeypatch.setattr(gov, "LIFE_STORES", [(n, broken if n == "journal" else part) for n, part in gov.LIFE_STORES])
+    assert not gov.forget_person(NAME, stores, log=lambda line: None).finished
+    found = check()
+    assert found.state == sc.FAIL and "R01's withdrawal stopped part-way" in found.detail
+    assert "file(s) here still hold their name" in found.detail and NAME not in found.detail + found.fix
+    assert "withdraw R01" in found.fix
+    monkeypatch.undo()
+    assert gov.forget_person(NAME, stores, log=lambda line: None).complete
+    found = check()
+    assert found.state == sc.OK and "1 withdrawn" in found.detail, found.detail
+    (stores.record / "join").mkdir(exist_ok=True)
+    (stores.record / "join" / "R01.token").write_text("left behind\n")
+    assert "R01's join token is still there" in check().detail

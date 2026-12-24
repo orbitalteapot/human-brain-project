@@ -15,6 +15,7 @@ change (`brain/guard/selfchange.py`).
 | `brain/research/report.py` | Writes self-contained HTML reports: one per session, and one across days. |
 | `brain/research/page.py` | Serves the read-only research page: sessions, reports, exports and the chain's verdict. |
 | `brain/research/synthetic.py` | Writes a made-up life for trying all of this. Nothing in it is a measurement. |
+| `brain/research/milestones.py` | Developmental milestones and trajectories by age, and their report ([milestones](milestones.md)). |
 
 ## Try it
 

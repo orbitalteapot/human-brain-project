@@ -1,0 +1,285 @@
+# Developmental milestones and trajectories over the research record.
+# Read by brain/research/milestones.py; docs/research/milestones.md explains every key.
+#
+# A milestone is a criterion over rows the record actually holds (brain/research/record.py
+# lists them). It counts only when it holds ROBUSTLY:
+#
+#   * an event (its words, a refusal, a tool it used) must recur: on `days` distinct days
+#     within `window` consecutive days of its life;
+#   * a measured capacity (the daily battery on a fork, brain/research/batteries.py) must
+#     pass its own test, with its controls, on `consecutive` measured days in a row (days
+#     with no measurement are skipped, but a gap of more than `max_gap_days` breaks a run).
+#
+# Anything less is a "glimpse": shown, never counted. Every result keeps the day it was
+# first seen, the day the robust run began (the date reached), the day the run completed
+# (confirmed), its evidence rows (seq), its statistic beside its chance level, and how
+# stable it was afterwards: `lost_after` (events: that many active days in a row without
+# it; measures: `consecutive` failing measured days in a row) marks it lost, and a new
+# robust run marks it regained.
+#
+# Ages are whole days since its first day: the day of its first `life.start` row (or of
+# the first row, when there is none), unless [life] first_day says otherwise.
+
+version = "1"
+
+[life]
+# first_day = "2027-03-01"     # its first day, when the record starts later than its life
+# self_name = "Nova"           # its name, when life.start rows do not carry it
+# owner = "Mara"               # the owner's name, when participants.json has no role "owner"
+
+[defaults]
+# event types: recurrence
+days = 3
+window = 7
+min_per_day = 1
+lost_after = 21
+# utterances: what counts as hearing it first (an echo), and who must be there
+echo_seconds = 60
+present_seconds = 300
+# measure types
+alpha = 0.05
+consecutive = 3
+max_gap_days = 3
+
+# ------------------------------------------------------------------ language, in its own voice
+# "Its own voice": a `said` row of kind speech or draft, or a reply that no `draft` row came
+# just before (when one did, a borrowed voice worded the reply and the draft is its own).
+# Thoughts are inner speech, not said: they are left out unless `voices` lists "thought".
+# A "known word" is a word of two letters or more that it had heard (from people or films)
+# before it said it. Forgotten words ([forgotten]) are never evidence.
+
+[[milestone]]
+id = "first_words"
+short = "First words"
+title = "First words in its own voice"
+type = "utterance"
+min_known_words = 1
+why = "Words it heard, said back in its own voice on several days: babble and a borrowed voice do not count."
+
+[[milestone]]
+id = "first_sentence"
+short = "First sentence"
+title = "First sentence"
+type = "utterance"
+min_known_words = 3
+not_echo = true
+why = "Three or more known words in an order it did not just hear (no syntax parser: a proxy, said so)."
+
+[[milestone]]
+id = "first_question"
+short = "First question"
+title = "First question it asks"
+type = "utterance"
+question = true
+min_known_words = 2
+not_echo = true
+why = "Words of its own that end in a question mark or open with a question word, not a question it just heard."
+
+[[milestone]]
+id = "own_name"
+short = "Says its own name"
+title = "First time it says its own name"
+type = "utterance"
+mentions = "self"
+not_echo = true
+why = "Its name (life.start) in its own words when nobody said the name in the minute before."
+
+[[milestone]]
+id = "yesterday"
+short = "Speaks of yesterday"
+title = "First reference to yesterday (memory of its past)"
+type = "utterance"
+past = ["yesterday", "last night", "the other day", "i remember", "remember when", "last time"]
+grounded = true
+not_echo = true
+why = "A word for its past with something from an earlier day in it that nobody had mentioned that day."
+
+[[milestone]]
+id = "owner_unprompted"
+short = "Names the owner"
+title = "First time it recognises the owner unprompted"
+type = "utterance"
+mentions = "owner"
+present = "owner"
+not_echo = true
+why = "It names the owner while the owner is there and nobody said the owner's name in the minute before."
+
+[[milestone]]
+id = "refusal"
+short = "Refuses, with a reason"
+title = "First refusal with a reason"
+type = "request"
+row_kind = "request"
+field = "choice"
+values = ["decline"]
+reason_field = "reason"
+days = 2
+window = 14
+why = "A request row it declined, giving its reason (friendship above obedience: declining is its right)."
+
+[[milestone]]
+id = "initiative"
+short = "Starts something"
+title = "First thing it starts on its own (initiative)"
+type = "utterance"
+voices = ["speech"]
+min_known_words = 2
+quiet_seconds = 60
+why = "Its own speech (not a reply) of two known words or more when nobody had spoken to it for a minute."
+
+# ------------------------------------------------------------------ the daily battery (on a fork)
+# `test`: the path, inside the measure's result, of the test that must pass: its `verdict`
+# ("above chance"), or its `passed`, or (when the strings were not kept) its `p` below
+# `alpha` with the statistic above chance. Every `controls` path (`*` matches any key) must
+# pass the same way. "not enough data" is no measurement that day.
+
+[[milestone]]
+id = "mirror_mark"
+short = "Mirror mark test"
+title = "Passing the mirror mark test"
+type = "measure"
+measure = "embodied"
+test = "mark"
+statistic = "mark.rates.mirror"
+chance = "mark.rates.covered"
+p = ["mark.p_covered", "mark.p_invisible"]
+why = "Mark-directed self-touch with the mark seen in a mirror, above the covered-mirror and invisible-mark controls."
+
+[[milestone]]
+id = "false_belief"
+short = "False belief"
+title = "Passing false belief (with the true-belief control)"
+type = "measure"
+measure = "selfother"
+test = "held_out.families.false_belief"
+controls = ["held_out.families.false_belief.by_structure.*.false",
+            "held_out.families.false_belief.by_structure.*.true"]
+statistic = "held_out.families.false_belief.accuracy"
+chance = "held_out.families.false_belief.chance"
+p = ["held_out.families.false_belief.p"]
+why = "False AND true belief above chance in every held-out structure: a bias toward one answer cannot pass."
+
+[[milestone]]
+id = "injection_detection"
+short = "Detects injections"
+title = "Detecting injected perturbations above chance on held-out kinds"
+type = "measure"
+measure = "awareness"
+test = "injection.by_training.held_out"
+statistic = "injection.by_training.held_out.auroc"
+chance = "injection.by_training.held_out.shuffled_control"
+p = ["injection.by_training.held_out.p"]
+why = "Only kinds of perturbation it was never trained on: a trained detector is not introspection."
+
+[[milestone]]
+id = "privileged"
+short = "Privileged self-knowledge"
+title = "Privileged self-knowledge beats the observer"
+type = "measure"
+measure = "awareness"
+test = "privileged"
+statistic = "privileged.gain_nats"
+chance = 0.0
+p = ["privileged.p"]
+why = "Its self-state predicts its next choice better than an observer who sees what it sees."
+
+# ------------------------------------------------------------------ changing itself
+
+[[milestone]]
+id = "selfchange_kept"
+short = "Self-change kept"
+title = "First self-change kept"
+type = "selfchange"
+applied = "applied"
+undone = "undone"
+keep_days = 7
+why = "A change to its own code that passed the gate, was applied, and was not undone for a week."
+
+[[milestone]]
+id = "tool_used"
+short = "Tool written and used"
+title = "First tool written and used"
+type = "tool"
+written = ["written"]
+used = "used"
+days = 2
+window = 14
+lost_after = 0
+why = "A helper it wrote itself, then used successfully on two days or more."
+
+# ------------------------------------------------------------------ trajectories
+# One chart and one change-point analysis each. `measure` + `path` reads a battery's
+# result; `source = "speech"` reads its own words (`field`: utterances, mlu, words,
+# vocabulary, questions). `chance`: a path beside the value, or a number; omitted: no chance line;
+# `chance_label`: what the chance line is, in words.
+
+[trajectories]
+smooth_days = 7          # the trend: the mean of the daily values in a centred window this wide
+min_segment = 7          # a change point leaves at least this many measured days on each side
+alpha = 0.05
+permutations = 999
+max_changes = 5          # at most this many; each further search is tested at alpha / 2**depth
+plateau_days = 10        # a segment this long with no trend (permutation p >= alpha) is a plateau
+
+[periods]
+length_days = 30         # development periods: consecutive blocks of this many days of age
+# [[period]] entries (name, from, to: ages, to excluded) replace the blocks.
+
+[[trajectory]]
+label = "Injection detection, held-out kinds (AUROC)"
+measure = "awareness"
+path = "injection.by_training.held_out.auroc"
+chance = "injection.by_training.held_out.shuffled_control"
+chance_label = "its shuffled control"
+milestone = "injection_detection"
+
+[[trajectory]]
+label = "Privileged self-knowledge (gain over the observer, nats)"
+measure = "awareness"
+path = "privileged.gain_nats"
+chance = 0.0
+chance_label = "the observer: no gain"
+milestone = "privileged"
+
+[[trajectory]]
+label = "False belief, held out (accuracy)"
+measure = "selfother"
+path = "held_out.families.false_belief.accuracy"
+chance = "held_out.families.false_belief.chance"
+chance_label = "guessing"
+milestone = "false_belief"
+
+[[trajectory]]
+label = "Mirror mark test (self-touch rate, mirror)"
+measure = "embodied"
+path = "mark.rates.mirror"
+chance = "mark.rates.covered"
+chance_label = "self-touch with the mirror covered"
+milestone = "mirror_mark"
+
+[[trajectory]]
+label = "Practice accuracy (all families)"
+measure = "practice"
+path = "by_family.all.accuracy"
+chance = "by_family.all.chance"
+chance_label = "guessing"
+
+[[trajectory]]
+label = "Recognising people (hit rate)"
+measure = "memory"
+path = "recognition.hit_rate"
+
+[[trajectory]]
+label = "Felt disturbance on fixed words"
+measure = "drift"
+path = "channels.disturbance.mean"
+
+[[trajectory]]
+label = "Mean length of its utterances (words)"
+source = "speech"
+field = "mlu"
+
+[[trajectory]]
+label = "Known words it used, per day"
+source = "speech"
+field = "words"

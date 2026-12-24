@@ -85,14 +85,108 @@ python -m brain.research.participants withdraw R01 --dry-run   # count; change n
 python -m brain.research.participants withdraw R01             # asks you to type R01
 ```
 
-**The life must be stopped.** Forgetting needs the writers' locks. It refuses, and changes
-nothing, while any of these are true:
+The same command works in both setups. It looks for the record's writer (`--socket`, else
+`$HBP_RECORD_SOCKET`) and picks how to run:
 
-- a life holds the record's `.writer` lock;
+- **One account** (a single-user setup, no writer): both passes below run in this
+  process, which holds the record's and the lifelog's locks from the start.
+- **Two accounts** (`deploy/accounts.sh`: the life as `hbp-life`, the record written by
+  `hbp-record`'s writer): run it as yourself, the owner, with the life stopped and the
+  writer running (`docs/operations.md`, section 6). Nothing runs as root, and no account
+  touches the other's files.
+
+### Two passes, one plan
+
+Forgetting is done in two passes. Each is run by the account that owns what it changes,
+and both share one **plan**: who the person is (their names and aliases, their ids in the
+people memory, their pseudonym) and everything they said, gathered from both sides. The
+plan holds their name and their words, so it is never written to a file. It travels over
+the writer's socket and on the life pass's standard input.
+
+| Step | Who does it | What |
+|---|---|---|
+| 1. Plan | the writer (`hbp-record`) | Finds them in the registry and gathers their words from the record. From now until step 4 ends, it **refuses any new row that names them**, whoever sends it. |
+| 2. Gather | the life pass (`hbp-life`) | Adds every alias the people memory has for them, and their words from the life's stores. The writer then gathers the record's words again for the new names. |
+| 3. **The life pass** | `hbp-life`, through `sudo -u hbp-life` | The life's own stores and its forks (the table below, all but the record and the registry). Then their checks and a scan of their bytes. It never touches the record's folder. |
+| 4. **The record pass** | inside the writer process, under the record's lock | Rows, redacted copies, session files, world snapshots (`replay.py`, when present), other files in `research/`. Then the `forget` row, carrying the life pass's counts, and only then the registry and their join token. Then the chain, the redactions and a scan of `research/`. |
+
+The writer's `forget` operation (`brain/research/recorder.py`) is the owner's alone: the
+writer reads the caller's account from the socket (`SO_PEERCRED`) and refuses the life's.
+It does nothing while the life's account has a connection open to it.
+
+**The life pass runs first**, so the registry, which alone still knows their name, changes
+last. A withdrawal that stops anywhere (a full disk, the writer restarted, Ctrl-C) is
+**finished by running the same command again**: each pass finds done what is done and
+does the rest. The report says plainly what happened:
+
+```
+R01 (researcher) is only PARTLY forgotten (2027-01-06):
+  ...
+Passes:
+  the life's stores (the life pass): done
+  the record (the record pass): not run (the writer did not do it: RecorderUnavailable: ...)
+Run withdraw R01 again to finish: each pass finds done what is done and does the rest; ...
+```
+
+If the life pass stops part-way, the record is not touched and the writer writes a `note`
+row saying so. If the record pass stops part-way, it writes the same kind of `note`. The
+life pass leaves a **receipt** beside the checkpoint (`forgetting/R01.json`). It holds the
+number of runs and the counts summed over them, never a name, so the `forget` row of a
+finishing run still carries everything the life pass did. Each `forget` row commits to
+every redacted copy that no earlier `forget` row committed to, so copies made by a run that
+stopped are covered by the run that finishes. One limit: a rerun gathers their words again
+from what is left. A phrase that only a finished pass's stores held is no longer looked for
+in the other's.
+
+`python system_check.py --role spark` reports a withdrawal that did not finish (a `note`
+row or a receipt without a `forget` row after it). For each one it counts the files it can
+read that still hold their name; the registry still knows it. It also reports a withdrawn
+person with no `forget` row, a join token left behind, a visitors file that still lists
+them, and redacted copies that no longer match.
+
+**Pickles are loaded only by the account that wrote them.** The Mind's state, the episodic
+and the entity stores are torch pickles written by the living process. Loading one runs
+whatever its code put in it. So governance unpickles a file only when the account running
+it owns that file (`_loadable`; anything else is refused). Between two accounts that is
+the life pass, as `hbp-life`. Neither you, nor the writer, nor root ever loads them, and
+the writer cannot even see them. Every other file is read as text, JSON or bytes, or
+through `torch.load(weights_only=True)`.
+
+**Where the life's stores are.** Between two accounts the life pass reads the life's own
+settings, which only its account can read (`/etc/hbp/life.env`: `CHECKPOINT`, and
+`CORPORA` for the journal). It looks in its checkout (`--life-dir`, default
+`/srv/hbp/life/human-brain-project`) for those paths and for `workspace/` and
+`experiments/`. `--checkpoint`, `--journal`, `--experiments`, `--sweep` and
+`--household-memory` override any of them; `''` means none. In one account, the defaults
+are `checkpoints/life.pt`, `corpora/text/learned/journal.txt`, `world/.people` and
+`experiments/`, in the checkout. Only the checkpoint's folder matters, which is the same
+for `life.pt` and `brain.pt`.
+
+**The household's memories** live on the world PC, beside `world.people_host`. When they
+are not on the machine running the withdrawal, the report says so ("Not reached from
+here") and names the pass to run on the world PC, with the host stopped:
+
+```
+python -m brain.research.governance household NAME --pseudonym R01 --household-memory world/.people --dry-run
+python -m brain.research.governance household NAME --pseudonym R01 --household-memory world/.people
+```
+
+It removes their lines and their entry, and takes their name and words out of the rest.
+It knows their words only as the household's memories record them. Run it before the
+Spark's withdrawal, while you still have their name at hand; the registry forgets it.
+
+**Nothing is changed while the life runs.** Each pass refuses, and changes nothing, while
+any of these are true:
+
+- a life holds the record's `.writer` lock (one account), or the life's account has a
+  connection open to the writer (two accounts: the life, `talk.py`, a battery);
 - a life or `talk.py` holds the lifelog's `.writer` lock;
 - a night or a training run holds a run lock on the checkpoints (`brain/runlock.py`);
-- the household's memories (`world/.people`) were saved in the last 90 seconds, which means
-  `world.people_host` is still running and would write them back.
+- a protocol runs on a fork (its record's lock), or a fork's copy is living (its lifelog's
+  lock);
+- the household's memories (`world/.people`), when they are here, were saved in the last
+  90 seconds. That means `world.people_host` is still running and would write them back.
+  Forgetting keeps their modification times, so a rerun is not mistaken for the host.
 
 The refusal says which one.
 
@@ -120,7 +214,7 @@ not where someone else said the same thing.
 |---|---|
 | **The research record** (`research/days`) | Every row they acted or spoke in is erased (`record.erase`: every personal field, and `who`). In other rows, a personal field that names or quotes them is erased too. A **redacted copy** is kept beside the row (`"redacted": {"text": "hello [forgotten]"}`), so the entity's own words stay readable. Rows keep their hashes, so **the chain still verifies**. |
 | Session files (`research/sessions`) | Their name in `participants` becomes `[forgotten]`, with their pseudonym. Title, notes and end reason are redacted. `forgotten: ["R01"]` is added. |
-| A `forget` row | `{"pseudonym", "rows", "fields", "sessions", "redacted": {seq: sha256 of each copy}, "stores": {store: counts}, "date"}`. It commits to every redacted copy, and `verify_redactions` checks them. |
+| A `forget` row | `{"pseudonym", "rows", "fields", "sessions", "redacted": {seq: sha256 of each copy}, "stores": {store: counts}, "passes": {"life", "record"}, "date"}`. `stores` holds the life pass's counts, summed over its runs. It commits to every redacted copy no earlier `forget` row committed to, and `verify_redactions` checks them. |
 | **The lifelog** (`memory/lifelog`) | Their rows keep only kind, time and place, and lose who said them. Other rows lose their name and words, and `to`/`with` lose their id. Rows keep their ids. The changed rows' meaning vectors are computed again and **every index is rebuilt** (`LifeLog.redact`), so neither word search nor meaning search finds them. This is crash-safe: an interrupted redaction is finished when the log is next opened. |
 | Moment vectors (`memory/episodes`) | The hippocampal summaries of every changed row are zeroed and unlinked. |
 | **The people memory** (`memory/people`) | Their record (name, aliases, facts, relationships), every view of their voice, look and face, their voice prints with the thresholds kept for them, and their token (`PeopleMemory.forget`). Other people's facts and relationships that name them are redacted. Ids are never reused. |
@@ -128,8 +222,10 @@ not where someone else said the same thing.
 | The Mind's transcripts (`*.state`) | Their turns removed, and their name and words taken out of the rest. |
 | Episodic stores (`*.episodes`) | Every episode that names or quotes them is removed: text, vector and visual signature. |
 | Entity store (`*.entities`) | The entity named for them: name, contexts and every stored face view. |
-| The household's memories (`world/.people`) | Their lines removed, their entry removed, and their name and words taken out of the rest. |
+| Their bond (`memory/people/bonds.json`, `brain/selfhood/bonds.py`) | How warm it felt toward them and how far it trusted them: all of it removed. |
+| The household's memories (`world/.people`) | Their lines removed, their entry removed, and their name and words taken out of the rest. On the world PC: `python -m brain.research.governance household` (above). |
 | The journal (`corpora/text/learned/journal.txt`) | Redacted. The consolidation marker's offset is moved to match. |
+| **Forks of the life** (`experiments/<id>/`, `brain/research/fork.py`) | Each copy of the life (`fork/` and every `runs/<n>/`) as the life's own stores above: lifelog, people memory and voice prints, transcripts, episodic and entity stores, bond, journal, other files. Each experiment's own record as the record: rows erased, redacted copies, sessions, and a `forget` row of its own (`"fork": true`). The report counts `forks` (experiments and copies that held them, and the main numbers). A fork's copies no longer match the sizes in its `experiment.json`. |
 | Every other file in `research/`, beside the checkpoint, or in a `--sweep FOLDER` (such as `workspace/`) | Text and JSON files are redacted. Small torch files (up to 2 GB, such as the Mind's `.mind.pt`) are redacted through `torch.load`. Anything else that holds them (code, binary files) is reported, for the owner to edit: a name replaced inside code could break it. |
 | **The registry** | `withdrawn` is set to the date and the entry is re-keyed `[forgotten] R01`. Their name is kept nowhere, and their pseudonym stays taken. Their join token file and its digest are deleted, and the visitors file is written again without them: copy it to the world PC (`visiting.md`, "Join tokens"). |
 
@@ -140,9 +236,11 @@ not where someone else said the same thing.
 - the lifelog's word index has no entry for their name or id;
 - neither a word search nor a meaning search for their sentences finds them;
 - the people memory has no record of them;
+- every fork's record verifies, and so do its redacted copies;
 - **a scan of the bytes** of every file under the record, the checkpoint folder (memory
-  included), the household's memories and the journal finds no name and no run of their
-  words.
+  included), the forks, the household's memories (when here), the journal and every
+  `--sweep` folder finds no name and no run of their words. Between two accounts the
+  record pass scans `research/` and the life pass the rest.
 
 The scan skips purely numeric files (vectors, offsets, index codes) and the tensor storages
 inside torch files. Anything still found is listed in the report.
@@ -164,17 +262,21 @@ R01 (researcher) was forgotten on 2027-01-06:
   journal: passages redacted 1
   other_files: files redacted 4, files left 0
   registry: withdrawn 1
+Passes:
+  the life's stores (the life pass): done
+  the record (the record pass): done
 Checks:
   chain: ok: intact: 17 rows, ...
   redactions: ok: 4 rows with redacted copies, each as its forget row committed
   lifelog: ok: 21 rows; neither word nor meaning search finds them
   people_memory: ok: no record of them
-No file in the record, the checkpoint folder, the household's memories or the journal holds their name or their words.
+No file it reached (the record, the life's checkpoint folder and memory, its forks, its journal, and the household's memories if they are here) holds their name or their words.
 ```
 
 A dry run (`--dry-run`, or `show --holdings`) gives the same numbers and changes nothing.
-This is the answer to "what do you keep about me?". If forgetting stops part-way (a crash,
-a full disk), the record gets a `note`, and running `withdraw` again finishes it. The
+Between two accounts it runs both passes too, and needs neither the life stopped nor
+anything held. This is the answer to "what do you keep about me?". If forgetting stops
+part-way, running `withdraw` again finishes it (above, "Two passes, one plan"). The
 registry is changed last.
 
 ### What forgetting cannot reach
@@ -323,7 +425,11 @@ These changes are additive and reported:
   unchanged) and `forget`.
 - **`brain/memory/episodic.py`**, **`entities.py`** and **`recollection.py`**
   (`EpisodeVectors`): each has a `forget`.
-- **`scripts/enrol_owner.py`**: `--role researcher|guest`, `--relation` and `--registry`.
+- **`scripts/enrol_owner.py`**: `--role researcher|guest`, `--relation` and `--registry`
+  (`--registry -` reads one entry on standard input, from `participants show NAME
+  --as-registry`, so the life's account can enrol without reading the record's folder).
+- **`brain/research/recorder.py`**: the owner-only `forget` operation (plan, record pass,
+  release), and the hold on rows that name a person being forgotten.
 - **`contract.md`** §2: `issued`, `enrolled`, and the re-keying of a withdrawn entry.
 
 ## Decisions the owner must make
@@ -354,4 +460,4 @@ These changes are additive and reported:
    Protocols that deliberately perturb it run **on a copy by default** (decided): a
    protocol run with neither `--fork` nor `--live` runs on a fork.
 8. **Stopping the household's runner before a withdrawal**, so their memories are not
-   written back.
+   written back. The household pass on the world PC refuses while it runs (above).

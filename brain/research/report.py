@@ -2,6 +2,7 @@
 
     python -m brain.research.report SESSION_ID --root research --out session.html
     python -m brain.research.report --development --root research --out development.html
+    python -m brain.research.report --milestones --root research --out milestones.html
 
 A **session report** has the session's details, its participants, the chain's verdict
 and the provenance of what produced the rows; a timeline with the markers; the
@@ -11,7 +12,8 @@ time; whom it acted toward; the measures taken; and the welfare rules that fired
 
 The **development report** has each measure across days (one chart per result field,
 one line per instrument version), daily summaries, response latency by day, and the
-sessions, nights and welfare events.
+sessions, nights and welfare events. Beside it, ``--milestones`` writes the milestones
+and trajectories by age (``milestones_report.py``, ``docs/research/milestones.md``).
 
 Both are pseudonymised unless ``--identified`` (names stay on the Spark), and both are
 one file with no external resources: they open offline, in light or dark.
@@ -521,6 +523,8 @@ def main(argv=None) -> int:
                                      description="A self-contained HTML report of a research session, or across days.")
     parser.add_argument("session", nargs="?", help="the session's id (python -m brain.research sessions lists them)")
     parser.add_argument("--development", action="store_true", help="the report across days instead")
+    parser.add_argument("--milestones", action="store_true",
+                        help="milestones and trajectories by age instead (docs/research/milestones.md)")
     parser.add_argument("--root", type=Path, default=DEFAULT_ROOT, help="the record's folder (or a fork's)")
     parser.add_argument("--out", type=Path, default=None, help="the HTML file to write")
     parser.add_argument("--identified", action="store_true", help="show people's names (keep the file on the Spark)")
@@ -528,9 +532,15 @@ def main(argv=None) -> int:
     parser.add_argument("--replay", action="store_true",
                         help="also write the session's replay beside the report (<out>.replay.html) and link it")
     args = parser.parse_args(argv)
-    if not args.development and not args.session:
-        parser.error("give a session id, or --development")
-    if args.development:
+    if not args.development and not args.milestones and not args.session:
+        parser.error("give a session id, or --development, or --milestones")
+    if args.milestones:
+        from .milestones_report import milestones_report
+
+        data = load(args.root, allow_broken=args.allow_broken)
+        html = milestones_report(data, identified=args.identified)
+        out = args.out or Path("milestones-report.html")
+    elif args.development:
         data = load(args.root, allow_broken=args.allow_broken)
         html = development_report(data, identified=args.identified)
         out = args.out or Path("development-report.html")
