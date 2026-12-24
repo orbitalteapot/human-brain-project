@@ -7,13 +7,15 @@
 extends RefCounted
 
 const PROTOCOL := 1
-const API_VERSION := 2
+const API_VERSION := 3
 const TICK_SECONDS := 0.2
 const DEFAULT_PORT := 8800              # the reference world server's port
 const VERBS := ["none", "grab", "drop", "put", "open", "close", "eat", "drink", "sit", "lie",
 	"stand", "sleep", "wake", "point", "wave", "touch",
 	# API 2: activities (scripts/activities.gd)
-	"watch", "read", "play", "listen", "cook"]
+	"watch", "read", "play", "listen", "cook",
+	# API 3: skills (scripts/skills.gd, docs/body.md)
+	"go_to", "stop"]
 
 # The senses (same meanings and values as the reference world).
 const FIELD_OF_VIEW := deg_to_rad(90.0)

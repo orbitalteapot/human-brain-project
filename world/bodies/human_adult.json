@@ -1,0 +1,97 @@
+{
+  "name": "human_adult",
+  "title": "A generic adult human body: the reference world's body (the default)",
+  "kind": "human",
+  "look": "human",
+
+  "height": 1.7,
+  "eye_height": 1.6,
+  "shoulder_height": 1.4,
+  "body_radius": 0.25,
+  "mass": 70.0,
+
+  "arm_length": 0.72,
+  "reach": 1.1,
+  "reach_angle_deg": 100.0,
+  "reach_high": null,
+  "low_height": 0.0,
+  "hands": 1,
+  "hand_dof": 27,
+  "hand_payload": 25.0,
+  "arm_extended_hold": 8.0,
+  "carry_limit": 25.0,
+  "lift_limit": 50.0,
+
+  "walk_speed": 1.4,
+  "max_walk_speed": 2.5,
+  "back_speed": 0.7,
+  "strafe_speed": 0.8,
+  "turn_rate": 2.0,
+  "gaze_yaw_limit": 1.4,
+  "gaze_pitch_limit": 1.2,
+  "step_over": 0.3,
+  "fall_speed": 1.2,
+  "fall_chance": 0.25,
+
+  "battery": null,
+
+  "skills": {
+    "go_to": 0.0, "stop": 0.0,
+    "grab": 0.0, "put": 0.0, "drop": 0.0, "give": 0.0,
+    "open": 0.0, "close": 0.0, "open_lid": 0.0, "close_lid": 0.0,
+    "eat": 0.0, "drink": 0.0,
+    "sit": 0.0, "lie": 0.0, "stand": 0.0, "stand_from_lying": 0.0, "get_up": 0.0,
+    "sleep": 0.0, "wake": 0.0,
+    "touch": 0.0, "point": 0.0, "wave": 0.0,
+    "watch": 0.0, "read": 0.0, "play": 0.0, "listen": 0.0, "cook": 0.0
+  },
+  "floor_extra": 0.0,
+
+  "grasp": {
+    "default": 1.0,
+    "by_shape": {},
+    "by_kind": {},
+    "tiny_size": 0.0,
+    "tiny_factor": 1.0,
+    "heavy_penalty": 0.0,
+    "other_hand_busy": 1.0
+  },
+  "slip_per_metre": {"default": 0.0},
+  "stick": {"door": 0.0, "lid": 0.0},
+
+  "sources": {
+    "height": "The reference world's body (world/world.py, Agent.height): an adult of 1.7 m",
+    "eye_height": "The reference world: eyes 0.1 m below the top of the head",
+    "body_radius": "The reference world: BODY_RADIUS 0.25 m",
+    "reach": "The reference world: REACH 1.1 m from the body's centre (a lean and an arm)",
+    "reach_angle_deg": "The reference world: REACH_ANGLE 100 degrees",
+    "hands": "The reference world holds one thing at a time ('your hand is full')",
+    "walk_speed": "The reference world: WALK_SPEED 1.4 m/s, an adult's usual walk",
+    "back_speed": "The reference world: BACK_SPEED 0.7 m/s",
+    "strafe_speed": "The reference world: STRAFE_SPEED 0.8 m/s",
+    "turn_rate": "The reference world: TURN_RATE 2 rad/s",
+    "gaze_yaw_limit": "The reference world: GAZE_YAW_LIMIT 1.4 rad",
+    "gaze_pitch_limit": "The reference world: GAZE_PITCH_LIMIT 1.2 rad",
+    "fall_speed": "The reference world: FALL_SPEED 1.2 m/s",
+    "fall_chance": "The reference world: FALL_CHANCE 0.25",
+    "skills": "The reference world: every action is done within the tick it is asked for",
+    "grasp": "The reference world: a thing within reach is always picked up"
+  },
+  "estimated": {
+    "shoulder_height": "Adult proportions (about 0.82 x stature)",
+    "mass": "An adult's typical mass",
+    "arm_length": "Adult proportions",
+    "reach_high": "No limit: the reference world never refused a thing for its height",
+    "low_height": "No squat needed: the reference world never made reaching down take longer",
+    "hand_dof": "A human hand's commonly given 27 degrees of freedom",
+    "hand_payload": "No limit for the things in the house",
+    "arm_extended_hold": "An adult's arm held out",
+    "carry_limit": "No limit for the things in the house",
+    "lift_limit": "An adult's lift",
+    "max_walk_speed": "A brisk adult walk",
+    "step_over": "An adult steps over low things on the floor",
+    "floor_extra": "Instant, as the reference world always was",
+    "slip_per_metre": "Nothing slips in the reference world",
+    "stick": "Nothing sticks in the reference world"
+  }
+}

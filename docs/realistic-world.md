@@ -138,6 +138,7 @@ Server options (after `--`):
 | `--admin-token T` | admin messages must carry this token (see below); without it the world makes one |
 | `--admin-token-file PATH` | where a token the world makes is kept (default `world/realistic/.admin-token`, mode 0600) |
 | `--library URL` | the owner's library service (`python -m world.library serve`, see "Activities") |
+| `--body NAME` | the body a being lives in unless it joins with another (`"body"` in its join): `world/bodies/NAME.json`, `human_adult` by default, `optimus_like` for a humanoid robot's — its figure, eye height, reach, speeds and skills that take time and can fail (`docs/body.md`) |
 
 **The being's eyes need a GPU display.** `--headless` runs the whole world, including
 people, physics, sight, hearing and scenarios, but renders nothing, so observations come

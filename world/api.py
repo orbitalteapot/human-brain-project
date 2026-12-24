@@ -21,7 +21,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 from typing import Dict, List, Optional, Tuple
 
-API_VERSION = 2                    # 2: activities (verbs and Media); additive over 1
+API_VERSION = 3                    # 3: skills (go, stop; a body's skill, hands, load); additive over 2
 TICK_SECONDS = 0.2                 # a being decides five times a second of world time
 
 # What a being can do with its hands and body, besides moving and speaking.
@@ -32,6 +32,10 @@ VERBS: Tuple[str, ...] = (
     # listening (music, a radio), cooking at the stove. Appended, so every earlier index
     # keeps its meaning.
     "watch", "read", "play", "listen", "cook",
+    # API 3 — skills (docs/body.md): walk to a target (round furniture, through open
+    # doors, stopping within reach of it) and stop what it is doing. Appended too. The
+    # robot bridge (world/robot) maps go_to to its walk_to and stop to its stop.
+    "go_to", "stop",
 )
 
 # Voices from a screen or a speaker, not from someone in the room: a being hears them and
@@ -92,6 +96,15 @@ class Body:
     pain: float = 0.0              # 0 none .. 1 severe, decays
     asleep: bool = False
     marks: List[str] = field(default_factory=list)            # felt only by touch
+    # API 3 — skills (docs/body.md). A skill takes time; while one runs the body is busy
+    # (its own walking and turning are ignored), one more may wait, others are refused.
+    hands: List[Optional[str]] = field(default_factory=list)  # what each hand holds, main hand first
+    carrying: float = 0.0          # kg in its hands
+    skill: str = ""                # the skill under way ("" when it is not doing one)
+    skill_target: Optional[str] = None
+    progress: float = 0.0          # 0..1 of the skill under way
+    busy: bool = False
+    queued: str = ""               # the verb waiting for the skill under way to end
 
 
 @dataclass
@@ -166,6 +179,7 @@ class Action:
     verb: str = "none"             # one of VERBS
     target: Optional[str] = None   # id of the thing the verb is for
     say: Optional[str] = None      # words spoken aloud this tick (heard by those near)
+    item: Optional[str] = None     # API 3: which held thing put/drop/eat/drink use (two hands)
 
     def to_dict(self) -> Dict[str, object]:
         return asdict(self)

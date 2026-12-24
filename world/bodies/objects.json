@@ -1,0 +1,31 @@
+{
+  "about": "What the things of the house weigh and how a hand holds them, by kind. A thing of a kind not listed weighs what its size says (300 kg per cubic metre, at least 0.05 kg) and is of shape 'other'. Every figure is a typical household value (estimated); a scan of a real home can give its own. Shapes: cylinder (a mug, a jar), box (a tin, a radio), handle (something with a handle: a basket, a lamp), soft (bread, a bag of potatoes), sphere (an apple, a ball), flat (a book, a board game), fragile (eggs), tiny (buttons), other.",
+  "kinds": {
+    "cup":      {"mass": 0.3,  "shape": "cylinder"},
+    "apple":    {"mass": 0.18, "shape": "sphere"},
+    "bread":    {"mass": 0.5,  "shape": "soft"},
+    "ball":     {"mass": 0.43, "shape": "sphere"},
+    "book":     {"mass": 0.6,  "shape": "flat"},
+    "lamp":     {"mass": 1.5,  "shape": "handle"},
+    "box":      {"mass": 0.3,  "shape": "box"},
+    "buttons":  {"mass": 0.02, "shape": "tiny"},
+    "basket":   {"mass": 0.8,  "shape": "handle"},
+    "radio":    {"mass": 1.2,  "shape": "box"},
+    "board":    {"mass": 0.8,  "shape": "flat"},
+    "eggs":     {"mass": 0.4,  "shape": "fragile"},
+    "potatoes": {"mass": 1.0,  "shape": "soft"},
+    "plate":    {"mass": 0.5,  "shape": "flat"},
+    "bowl":     {"mass": 0.4,  "shape": "cylinder"},
+    "glass":    {"mass": 0.25, "shape": "fragile"},
+    "bottle":   {"mass": 1.0,  "shape": "cylinder"},
+    "remote":   {"mass": 0.15, "shape": "box"},
+    "phone":    {"mass": 0.2,  "shape": "flat"},
+    "keys":     {"mass": 0.1,  "shape": "tiny"},
+    "pillow":   {"mass": 0.6,  "shape": "soft"},
+    "towel":    {"mass": 0.5,  "shape": "soft"},
+    "pot":      {"mass": 1.5,  "shape": "handle"},
+    "pan":      {"mass": 1.2,  "shape": "handle"},
+    "chair":    {"mass": 6.0,  "shape": "handle"},
+    "toy":      {"mass": 0.2,  "shape": "other"}
+  }
+}

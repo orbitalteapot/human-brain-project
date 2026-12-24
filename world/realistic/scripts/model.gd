@@ -108,13 +108,31 @@ class Agent:
 	var touch_place = ""          # where on its own body a hand is (animation)
 	var lookalike_of = ""         # a person made to look like this agent
 	var pose_speed = 0.0          # a visitor's walking speed, from its client's poses
+	# API 3: a being's body (world/bodies/<name>.json, scripts/skills.gd) and its skills.
+	# People and visitors keep the reference body's figures.
+	var spec: Dictionary = {}
+	var left = null                # what a second hand holds (the same id: held in both)
+	var skill = null               # the skill under way (a Dictionary)
+	var queued = null              # [verb, target, item] waiting for it
+	var last_busy = -100
+	var eye_height = -1.0          # standing; < 0: 0.1 m below the top of the head
+	var walk_speed = 1.4
+	var back_speed = 0.7
+	var strafe_speed = 0.8
+	var turn_rate = 2.0
+	var reach = 1.1
+	var reach_angle = deg_to_rad(100.0)
+	var gaze_yaw_limit = 1.4
+	var gaze_pitch_limit = 1.2
+	var fall_speed = 1.2
+	var fall_chance = 0.25
 
 	func base_z() -> float:
 		return seat_z
 
 	func eye_z() -> float:
 		if posture == "standing":
-			return height - 0.1
+			return height - 0.1 if eye_height < 0.0 else eye_height
 		if posture == "sitting":
 			return seat_z + 0.42 * height
 		if posture == "lying":
@@ -127,8 +145,14 @@ class Agent:
 			return [Vector3(x, y, eye), Vector3(x, y, seat_z + 0.12)]
 		return [Vector3(x, y, eye), Vector3(x, y, seat_z + 0.55 * (eye - seat_z))]
 
-	func hand() -> Vector3:
-		return Vector3(x + 0.45 * cos(heading), y + 0.45 * sin(heading), maxf(eye_z() - 0.35, 0.1))
+	func hand(side: int = 0) -> Vector3:
+		# Where a hand holds things: the main hand (0) in front, the second (1) to its left.
+		var hx = x + 0.45 * cos(heading)
+		var hy = y + 0.45 * sin(heading)
+		if side != 0:
+			hx -= 0.25 * sin(heading)
+			hy += 0.25 * cos(heading)
+		return Vector3(hx, hy, maxf(eye_z() - 0.35, 0.1))
 
 	func pos2() -> Vector2:
 		return Vector2(x, y)
@@ -153,6 +177,7 @@ class Thing:
 	var home = ""
 	var full = false
 	var ingredient = 0.0           # energy once cooked (API 2: the stove)
+	var mass = -1.0                # kg; < 0: what world/bodies/objects.json says of its kind (API 3)
 	var model = ""
 	var node = null                # RigidBody3D (server) or Node3D (visit client)
 	var x = 0.0                   # last known plan position (kept current by the world)

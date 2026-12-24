@@ -61,13 +61,13 @@ import torch
 
 
 # ------------------------------------------------------------------ worlds
-def world_factory(spec: str, cfg, seed: int = 0, realtime: bool = False
+def world_factory(spec: str, cfg, seed: int = 0, realtime: bool = False, body: Optional[str] = None
                   ) -> Callable[[int], object]:
     """``fake`` (``brain/embodiment/fake_world.py``), ``inprocess`` (the reference world,
     ``world.World``: its time of day the machine's clock when living in real time), or a
     world served elsewhere (``ws://host:8800/ws``, through ``world.client.RemoteWorld``).
     Returns a function of an index (each being of an accelerated life gets its own
-    world)."""
+    world). ``body``: the body it lives in (``--body``; ``world/bodies``)."""
     renders = "vision" in cfg.modalities
     if spec == "fake":
         from brain.embodiment.fake_world import FakeWorld
@@ -80,7 +80,7 @@ def world_factory(spec: str, cfg, seed: int = 0, realtime: bool = False
             raise SystemExit(f"--world inprocess needs world.World ({error}); "
                              f"use --world fake") from error
         return lambda i: _construct(World, seed=seed + i, clock="real" if realtime else "sim",
-                                    eyes=renders, view_size=max(cfg.image_size, 64))
+                                    eyes=renders, view_size=max(cfg.image_size, 64), body=body)
     try:
         # A world served elsewhere — the realistic world (Godot) or the reference server,
         # which speak one protocol. Its client reconnects and takes the body back.
@@ -90,7 +90,13 @@ def world_factory(spec: str, cfg, seed: int = 0, realtime: bool = False
                          f"use --world fake or --world inprocess") from error
     return lambda i: _construct(RealisticWorld, url=spec,
                                 view_size=max(cfg.image_size, 64) if renders else 0,
-                                audio="hearing" in cfg.modalities, timeout=120.0)
+                                audio="hearing" in cfg.modalities, timeout=120.0, body=body)
+
+
+def body_option(args) -> Dict[str, str]:
+    """``{"body": NAME}`` when ``--body`` was given, else nothing (``world/bodies``)."""
+    body = getattr(args, "body", None)
+    return {"body": body} if body else {}
 
 
 def _construct(kind, **options):
@@ -213,7 +219,7 @@ def accelerated(args, cfg, device) -> int:
         trainer.load(args.checkpoint)
     else:
         trainer.begin_life()
-    make = world_factory(args.world, cfg, args.seed)
+    make = world_factory(args.world, cfg, args.seed, **body_option(args))
     guidance = fading(args.guidance, args.guidance_years) if args.guidance > 0 else 0.0
     from brain.embodiment.identity import Identity
 
@@ -295,7 +301,7 @@ class Living:
                 with self.lock:
                     return turn(*a, **k)
             self.mind.turn = locked
-        self.world = world_factory(args.world, cfg, args.seed, realtime=not args.fast)(0)
+        self.world = world_factory(args.world, cfg, args.seed, realtime=not args.fast, **body_option(args))(0)
         if hasattr(self.world, "admin_token"):                         # life: admin messages
             from world.realistic_client import admin_token_from
 
@@ -442,7 +448,8 @@ class Living:
             from brain.embodiment.growing import grow_phase, reference_worlds
 
             phases["grow"] = grow_phase(
-                trainer, schedule, lambda: reference_worlds(cfg, getattr(args, "beings", 4), args.seed),
+                trainer, schedule, lambda: reference_worlds(cfg, getattr(args, "beings", 4), args.seed,
+                                                            **body_option(args)),
                 schedule.fading(getattr(args, "guidance", 0.8)))
         # <<< life
         return phases
@@ -712,6 +719,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--owner", default="Owner",
                         help="the owner's name in the world (the visitor who may name it)")
     parser.add_argument("--kind", default="being")
+    parser.add_argument("--body", default=None,
+                        help="the body it lives in: world/bodies/NAME.json (default human_adult, the "
+                             "reference body; optimus_like: a humanoid robot's, whose skills take "
+                             "time and can fail; docs/body.md)")
     parser.add_argument("--window", default="01:00-05:00", help="its night, local time")
     parser.add_argument("--night-minutes", type=float, default=0.0,
                         help="compress a night into this many real minutes (0: the window)")

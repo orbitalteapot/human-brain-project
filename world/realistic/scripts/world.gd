@@ -21,6 +21,7 @@ const Eyes = preload("res://scripts/eyes.gd")
 const People = preload("res://scripts/people.gd")
 const Minds = preload("res://scripts/minds.gd")
 const Activities = preload("res://scripts/activities.gd")
+const Skills = preload("res://scripts/skills.gd")
 
 signal ticked(tick: int)
 
@@ -67,6 +68,8 @@ var _ray = PhysicsRayQueryParameters3D.new()
 var _things_root: Node3D
 var _bodies_root: Node3D
 var activities = null            # API 2: scripts/activities.gd (the television, books, radio, games, stove)
+var skills = null                # API 3: scripts/skills.gd (a being's body and its skills)
+var body_spec: Dictionary = {}   # the body a being joins in unless it asks for another (--body)
 
 
 # ------------------------------------------------------------------------- set up --
@@ -86,6 +89,12 @@ func setup(options: Dictionary) -> void:
 	real_start_day = int(Time.get_unix_time_from_system() / 86400.0)
 	can_render = DisplayServer.get_name() != "headless"
 	eyes_enabled = can_render and not bool(opts.get("no_view", false))
+	skills = Skills.new()
+	skills.setup(self)
+	body_spec = Skills.load_body(str(opts.get("body", "")))
+	if body_spec.has("error"):
+		push_error("--body: " + str(body_spec["error"]) + "; a being lives in the human_adult body")
+		body_spec = Skills.load_body("human_adult")
 	layout = Layout.new()
 	layout.load_file()
 	furniture = layout.furniture
@@ -239,7 +248,7 @@ func _alloc_slot() -> int:
 
 
 func _spawn(name_: String, kind: String, height: float = 1.7, color: Color = Color(0.2, 0.45, 0.75), at = null,
-		figure_override: String = "", no_name: bool = false):
+		figure_override: String = "", no_name: bool = false, shape: Dictionary = {}):
 	var a = M.Agent.new()
 	a.id = "p%d" % _next_id
 	_next_id += 1
@@ -258,7 +267,7 @@ func _spawn(name_: String, kind: String, height: float = 1.7, color: Color = Col
 	var figure = name_ if kind == "person" else ("being" if kind == "being" else "visitor")
 	if figure_override != "":
 		figure = figure_override
-	body.setup(a.id, name_, kind, height, color, a.slot, assets, figure)
+	body.setup(a.id, name_, kind, height, color, a.slot, assets, figure, shape)
 	body.smooth_motion = smooth
 	_bodies_root.add_child(body)
 	a.body = body
@@ -294,16 +303,34 @@ func agent(name_or_id: String):
 	return null
 
 
-func join(name_: String, kind: String = "being", view_size: int = 0, no_name: bool = false) -> Dictionary:
+func join(name_: String, kind: String = "being", view_size: int = 0, no_name: bool = false,
+		body_name: String = "") -> Dictionary:
+	# body_name: the body a being lives in (world/bodies/<name>.json; default --body, else
+	# human_adult); given again on a later join, it moves into that one (API 3).
 	if kind != "being" and kind != "visitor":
 		return {"error": "a body joins as a 'being' or a 'visitor'"}
+	var spec: Dictionary = body_spec
+	if kind == "being" and body_name != "":
+		spec = Skills.load_body(body_name)
+		if spec.has("error"):
+			return {"error": str(spec["error"])}
 	var a = agent(name_)
 	if a == null:
-		a = _spawn(name_, kind, 1.7 if kind == "being" else 1.75,
+		a = _spawn(name_, kind, float(spec["height"]) if kind == "being" else 1.75,
 			Color(0.2, 0.45, 0.75) if kind == "being" else Color(0.75, 0.3, 0.3), null, "",
-			no_name and kind == "being")
+			no_name and kind == "being", Skills.shape_of(spec) if kind == "being" else {})
+		if kind == "being":
+			skills.embody(a, spec)
+			var p = free_spot(a.x, a.y, a.id, a.radius)
+			a.x = p.x
+			a.y = p.y
+			_sync_body(a, true)
 	elif a.kind == "person":
 		return {"error": "%s is one of the people of the house" % name_}
+	elif kind == "being" and body_name != "" and a.kind == "being":
+		skills.embody(a, spec)
+		if a.body != null and a.body.has_method("reshape"):
+			a.body.reshape(float(spec["height"]), Skills.shape_of(spec))
 	a.present = true
 	_set_body_present(a, true)
 	if kind == "being" and view_size > 0:
@@ -383,10 +410,12 @@ func leave_any(id: String) -> void:
 	var a = agents.get(id, null)
 	if a == null:
 		return
-	if a.holding != null and things.has(a.holding):
-		var t = things[a.holding]
-		a.holding = null
-		_place_on_floor(t, a.x, a.y)
+	for held in [a.holding, a.left]:
+		if held != null and things.has(held) and things[held].held_by == a.id:
+			var t = things[held]
+			_place_on_floor(t, a.x, a.y)
+	a.holding = null
+	a.left = null
 	for other in agents.values():
 		other.known.erase(a.id)
 	if activities != null:
@@ -524,20 +553,30 @@ func _apply(a, action: Dictionary) -> void:
 			_log(a, "wake", null, "ok")
 		return
 	if verb != "none":
-		_verb(a, verb, target)
+		if a.spec.is_empty():
+			_verb(a, verb, target)
+		else:                                         # API 3: a being's body does skills
+			var item = action.get("item", null)
+			skills.request(a, verb, target, str(item) if item != null else null)
 	var say = action.get("say", null)
 	if say != null and str(say) != "":
 		_say(a, str(say))
 	var look = action.get("look", [0.0, 0.0])
 	if look is Array and look.size() >= 2:
-		a.gaze_yaw = clampf(a.gaze_yaw + float(look[0]), -C.GAZE_YAW_LIMIT, C.GAZE_YAW_LIMIT)
-		a.gaze_pitch = clampf(a.gaze_pitch + float(look[1]), -C.GAZE_PITCH_LIMIT, C.GAZE_PITCH_LIMIT)
+		a.gaze_yaw = clampf(a.gaze_yaw + float(look[0]), -a.gaze_yaw_limit, a.gaze_yaw_limit)
+		a.gaze_pitch = clampf(a.gaze_pitch + float(look[1]), -a.gaze_pitch_limit, a.gaze_pitch_limit)
+	if a.skill != null:
+		# Its own controllers move it while a skill runs: walking and turning wait.
+		a.speed = 0.0
+		skills.advance(a)
+		a.bumping = null
+		return
 	var turn = clampf(float(action.get("turn", 0.0)), -1.0, 1.0)
 	var forward = clampf(float(action.get("forward", 0.0)), -1.0, 1.0)
 	var strafe = clampf(float(action.get("strafe", 0.0)), -1.0, 1.0)
 	if (a.posture == "standing" or a.posture == "sitting") and turn != 0.0:
 		if a.posture == "standing" or a.seat == null:
-			a.heading = C.wrap(a.heading + turn * C.TURN_RATE * C.TICK_SECONDS)
+			a.heading = C.wrap(a.heading + turn * a.turn_rate * C.TICK_SECONDS)
 	a.speed = 0.0
 	if a.kind == "visitor" and a.pose_speed > 0.0:
 		a.speed = minf(a.pose_speed, 3.0)          # walked by the owner's 3D client
@@ -554,8 +593,8 @@ func _apply(a, action: Dictionary) -> void:
 
 
 func _move(a, forward: float, strafe: float) -> void:
-	var v_forward = forward * (C.WALK_SPEED if forward >= 0.0 else C.BACK_SPEED)
-	var v_strafe = strafe * C.STRAFE_SPEED
+	var v_forward = forward * (a.walk_speed if forward >= 0.0 else a.back_speed)
+	var v_strafe = strafe * a.strafe_speed
 	var scale = 1.0
 	if a.needs != null:
 		if a.needs.rest < 0.1 or a.needs.energy < 0.05:
@@ -593,6 +632,8 @@ func _move(a, forward: float, strafe: float) -> void:
 	a.y = -gp.z
 	var moved = Vector2(a.x - x0, a.y - y0).length()
 	a.speed = moved / C.TICK_SECONDS
+	if a.holding != null and moved > 0.0 and not a.spec.is_empty():
+		skills.carried(a, moved)                     # API 3: what it carries may slip
 	var attempted = intended / C.TICK_SECONDS
 	_nudge_things(a, Vector2(dx, dy).normalized())
 	if hit != null and moved < 0.5 * intended and attempted > 0.2:
@@ -639,20 +680,26 @@ func _bump(a, tag: String, spd: float) -> void:
 	if agents.has(tag):
 		var other = agents[tag]
 		other.events.append(what(other, a.id) + " bumped into you")
-	if spd >= C.FALL_SPEED and a.kind == "being" and rng.randf() < C.FALL_CHANCE:
+	if spd >= a.fall_speed and a.kind == "being" and rng.randf() < a.fall_chance:
 		a.posture = "fallen"
 		a.seat = null
 		a.seat_z = 0.0
+		a.skill = null
+		a.queued = null
 		_event(a, "you fell down")
 		_noise("thud", a.x, a.y, 0.6, "")
 		if a.needs != null:
 			a.needs.hurt(0.35)
-		if a.holding != null:
-			var t = things[a.holding]
-			var hp = a.hand()
-			_place_on_floor(t, hp.x, hp.y)
-			a.holding = null
-			_event(a, "you dropped the " + t.kind)
+		var side = 0
+		for held in [a.holding, a.left]:
+			if held != null and things.has(held) and things[held].held_by == a.id:
+				var t = things[held]
+				var hp = a.hand(side)
+				_place_on_floor(t, hp.x, hp.y)
+				_event(a, "you dropped the " + t.kind)
+			side += 1
+		a.holding = null
+		a.left = null
 
 
 func _nudge_things(a, dir: Vector2) -> void:
@@ -707,7 +754,8 @@ func resolve(a, target) -> Array:
 
 func thing_position(t) -> Vector3:
 	if t.held_by != null and agents.has(t.held_by):
-		return agents[t.held_by].hand()
+		var holder = agents[t.held_by]
+		return holder.hand(1 if holder.left == t.id and holder.holding != t.id else 0)
 	if things.has(str(t.on)):
 		var cp = thing_position(things[str(t.on)])
 		return Vector3(cp.x, cp.y, cp.z + 0.03)
@@ -761,7 +809,7 @@ func within_reach(a, kind: String, obj) -> bool:
 	if kind == "thing" and obj.held_by == a.id:
 		return true
 	var r = reach(a, kind, obj)
-	return r.x <= C.REACH and r.y <= C.REACH_ANGLE
+	return r.x <= a.reach and r.y <= a.reach_angle
 
 
 func _nearest(a, test: Callable):
@@ -819,12 +867,16 @@ func _refuse_reach(a, kind, obj) -> bool:
 	if not within_reach(a, kind, obj):
 		_event(a, "it is too far to reach")
 		return true
+	if kind == "thing" and not a.spec.is_empty() and a.spec.get("reach_high", null) != null \
+			and obj.held_by != a.id and thing_position(obj).z > float(a.spec["reach_high"]):
+		_event(a, "it is too high to reach")
+		return true
 	return false
 
 
 func _do_grab(a, target) -> void:
-	if a.holding != null:
-		_event(a, "your hand is full")
+	if not skills.free_hand(a):
+		_event(a, skills.hands_full(a))
 		return
 	if target == null:
 		target = _nearest(a, func(k, o): return k == "thing" and o.movable and o.held_by == null)
@@ -848,10 +900,21 @@ func _do_grab(a, target) -> void:
 	if not obj.movable:
 		_event(a, "you cannot lift the " + obj.kind)
 		return
+	var refusal: String = skills.carry_refusal(a, obj)
+	if refusal != "":
+		_event(a, refusal)
+		return
 	_reach_anim(a, thing_position(obj))
+	if not skills.grasp_holds(a, obj):
+		return
 	obj.held_by = a.id
 	obj.on = null
-	a.holding = obj.id
+	if a.holding == null:
+		a.holding = obj.id
+		if skills.two_handed(a, obj):
+			a.left = obj.id                     # held in both hands
+	else:
+		a.left = obj.id
 	_update_thing_visual(obj)
 	_event(a, "you picked up the " + obj.kind)
 
@@ -1025,6 +1088,10 @@ func _open_close(a, target, opening: bool) -> void:
 			_event(a, "the door is locked")
 			_noise("rattle", mid.x, mid.y, 0.3, "")
 			return
+		if skills.sticks(a, "door"):
+			_event(a, "the door is stuck")
+			_noise("rattle", mid.x, mid.y, 0.3, "")
+			return
 		if not opening:
 			for other in agents.values():
 				if other.present and C.point_segment_distance(Vector2(other.x, other.y), obj["a"], obj["b"]) < other.radius:
@@ -1040,6 +1107,9 @@ func _open_close(a, target, opening: bool) -> void:
 			return
 		if obj.open == opening:
 			_event(a, "the %s is already %s" % [obj.kind, "open" if opening else "closed"])
+			return
+		if skills.sticks(a, "lid"):
+			_event(a, "the %s is stuck" % obj.kind)
 			return
 		_reach_anim(a, thing_position(obj))
 		obj.open = opening
@@ -1241,6 +1311,8 @@ func _do_sleep(a, _target) -> void:
 
 
 func _fall_asleep(a, text: String) -> void:
+	a.skill = null
+	a.queued = null
 	a.asleep = true
 	a.gesture = ""
 	a.gaze_yaw = 0.0
@@ -1629,7 +1701,13 @@ func move_thing(thing_id: String, to: String, at = null) -> void:
 		return
 	var t = things[thing_id]
 	if t.held_by != null and agents.has(t.held_by):
-		agents[t.held_by].holding = null
+		var holder = agents[t.held_by]
+		if holder.holding == thing_id:
+			holder.holding = null
+		if holder.left == thing_id:
+			holder.left = null
+		t.held_by = null
+		skills.settle_hands(holder)
 	t.held_by = null
 	if furniture.has(to):
 		var f: Dictionary = furniture[to]
@@ -1649,7 +1727,9 @@ func place_agent(name_: String, x: float, y: float, heading = null) -> void:
 	a.seat = null
 	a.seat_z = 0.0
 	a.posture = "standing"
-	var p = free_spot(x, y, a.id)
+	a.skill = null
+	a.queued = null
+	var p = free_spot(x, y, a.id, a.radius)
 	a.x = p.x
 	a.y = p.y
 	if heading != null:
@@ -1661,6 +1741,8 @@ func lay_in_bed(name_: String, asleep: bool = true, bed: String = "bed") -> void
 	var a = agent(name_)
 	if a == null or not furniture.has(bed):
 		return
+	a.skill = null
+	a.queued = null
 	_seat_on(a, furniture[bed], furniture[bed]["bed"], "lying")
 	a.asleep = asleep
 	_sync_body(a, true)
@@ -2070,6 +2152,8 @@ func observe(name_: String) -> Dictionary:
 	var touching = []
 	if a.holding != null:
 		touching.append(a.holding)
+		if a.left != null and a.left != a.holding:
+			touching.append(a.left)
 	if a.seat != null:
 		touching.append(a.seat)
 	for c in a.contacts:
@@ -2083,6 +2167,15 @@ func observe(name_: String) -> Dictionary:
 		"health": C.r4(n.health if n != null else 1.0), "warmth": C.r4(n.warmth if n != null else 0.5),
 		"pain": C.r4(n.pain if n != null else 0.0), "asleep": a.asleep, "marks": a.felt.duplicate(),
 	}
+	if not a.spec.is_empty():                       # API 3: hands, load, the skill under way
+		body["hands"] = [a.holding, a.left] if int(a.spec["hands"]) > 1 else [a.holding]
+		body["carrying"] = C.r4(skills.carrying(a)) if a.holding != null else 0.0
+		var sk = a.skill
+		body["skill"] = str(sk["verb"]) if sk != null else ""
+		body["skill_target"] = sk["target"] if sk != null else null
+		body["progress"] = C.r4(skills.progress(sk)) if sk != null else 0.0
+		body["busy"] = sk != null
+		body["queued"] = str(a.queued[0]) if a.queued != null else ""
 	var obs = {"agent": a.name, "tick": tick, "clock": C.r4(clock()), "day": day(), "seen": seen,
 		"heard": a.heard, "sounds": a.sounds.values(), "body": body, "events": a.events, "view_size": 0,
 		"media": [], "_frames": []}
@@ -2125,8 +2218,9 @@ func _hold_things() -> void:
 	for t in things.values():
 		if t.held_by != null and agents.has(t.held_by) and t.node != null:
 			var a = agents[t.held_by]
-			var hp = a.hand()
-			if smooth and a.body != null:
+			var second = a.left == t.id and a.holding != t.id
+			var hp = a.hand(1 if second else 0)
+			if smooth and a.body != null and not second:
 				t.node.global_transform = Transform3D(Basis(Vector3.UP, a.body.rotation.y), a.body.hand_position() - Vector3(0, 0.03, 0))
 			else:
 				t.node.global_transform = Transform3D(Basis(Vector3.UP, C.heading_to_yaw(a.heading)), C.p2g(hp.x, hp.y, hp.z - 0.03))
@@ -2191,6 +2285,11 @@ func snapshot() -> Dictionary:
 				"warmth": C.r4(a.needs.warmth), "pain": C.r4(a.needs.pain)}
 		if a.controller != null:
 			entry["doing"] = a.controller.doing
+		if not a.spec.is_empty():                   # API 3: its body, for the owner's view
+			entry["body"] = str(a.spec.get("name", ""))
+			entry["shape"] = Skills.shape_of(a.spec)
+			entry["skill"] = str(a.skill["verb"]) if a.skill != null else ""
+			entry["left"] = a.left
 		list.append(entry)
 	var thing_list = []
 	for t in things.values():

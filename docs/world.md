@@ -24,6 +24,7 @@ python -m world.server --port 8800
 #   --llm http://host:8000/v1/chat/completions   open talk for the people (optional)
 #   --library /mnt/nas/library    the owner's films, books and music (see Activities)
 #   --household world/household.json   the people (role cards, routines; docs/people.md)
+#   --body optimus_like           the being's body: a humanoid robot's (docs/body.md)
 python -m world.people_host --world ws://127.0.0.1:8800/ws    # the people, played by small models
 ```
 
@@ -281,6 +282,17 @@ by learning progress (`brain/curiosity.py`: never tried first, then what it lear
 from; what it is bored with it moves on from), and logs it (`chooser.choices`). The
 reward adds learning progress on what it takes in, and a little for company.
 
+## Bodies and skills (API 3)
+
+A being lives in a body described by a file in `world/bodies/` (`World(body=...)`,
+`--body NAME`, or `"body"` in its join): `human_adult`, the default, is this world's body
+as it always was (every verb done within its tick); `optimus_like` is a humanoid robot's,
+whose skills take the time its body would take and can fail — a grasp can slip, a door
+can stick, things are out of reach or too heavy, carried things can slip. API 3 adds the
+verbs `go_to` (walk to a target, round furniture, through open doors) and `stop`, the
+body's `hands`, `carrying`, `skill`, `skill_target`, `progress`, `busy`, `queued`, and
+`Action.item`. Everything about it, with the sources of every figure: `docs/body.md`.
+
 ## Contract semantics
 
 Everything a realistic world needs to agree with this one on. Tests in
@@ -432,7 +444,8 @@ beliefs · `world/minds.py` how they talk · `world/nature.py` what they say abo
 `world/hosting.py`, `world/people_host.py` people played by small models · `world/home_network.py`
 nothing leaves the house ·
 `world/scenarios.py` the scenarios · `world/eyes.py` the rendered view ·
+`world/bodies.py`, `world/bodies/` the bodies · `world/skills.py` skills over time ·
 `world/server.py`, `world/client.py`, `world/static/index.html` the socket and the
 owner's page · `tests/test_world.py`, `tests/test_world_people.py`,
 `tests/test_world_server.py`, `tests/world_visit.js`, `tests/test_activities.py`,
-`tests/test_people_host.py`.
+`tests/test_people_host.py`, `tests/test_body_skills.py`.
