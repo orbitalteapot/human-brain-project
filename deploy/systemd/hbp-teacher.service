@@ -9,6 +9,7 @@ Wants=network-online.target
 Type=simple
 WorkingDirectory=%h/human-brain-project
 EnvironmentFile=%h/.config/hbp/teacher.env
+Environment=PYTHONUNBUFFERED=1
 ExecStart=%h/human-brain-project/.venv/bin/python -m brain.distributed worker --join ${JOIN_CODE} --gpu --models Qwen/Qwen3.5-9B --cpu 0.5
 Restart=always
 RestartSec=30

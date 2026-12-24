@@ -23,6 +23,9 @@ illumination. `python scripts/screenshots.py --out docs` makes both again.*
 
 ![What the being sees: itself in the mirror, the mark on its forehead](life-eye-mirror.png)
 
+Every step below was rehearsed end to end on one machine, each role under its own account
+([rehearsal.md](rehearsal.md): what it found, and a checklist to tick on the real machines).
+
 ## What runs where
 
 ```
@@ -129,8 +132,8 @@ and prints where it is; it reuses it on every start, and deleting the file makes
 one. Python on the world PC finds it by itself. Copy it to the Spark as
 `~/.config/hbp/world-admin-token` (`chmod 600`) for your own tools there (`system_check`,
 live protocols: `--admin-token-file`, or `$WORLD_ADMIN_TOKEN`). The life is never given it.
-`system_check.py` checks that the world refuses admin messages without it, that the life's
-token opens it, and that the file is owner-only.
+`system_check.py` checks that the world refuses admin messages without it, that your copy
+opens it, and that the file is owner-only.
 
 **Who may join, and as whom** (`docs/research/visiting.md`, "Join tokens";
 `docs/security-review.md` H5). The world lets in only peers on the home network, and
@@ -281,12 +284,15 @@ which runs, with your `life.env`:
 
 ```bash
 python run_life.py --world ws://worldpc:8800 --checkpoint checkpoints/life.pt \
-    --preset spark-donor --modalities text,hearing,scene --corpora corpora --port 8080 \
-    --owner Owner --being-token-file ~/.config/hbp/world-being-token
+    --preset spark-donor --modalities text,hearing,scene --corpora corpora --host 0.0.0.0 \
+    --port 8080 --owner Owner --being-token-file ~/.config/hbp/world-being-token
 ```
 
 **The life's page** (`--port 8080`: `/`, `/mind`, the dashboard, the research API) answers
-the home network only, and only under a home-network name. An address, a single-label or
+the home network only, and only under a home-network name. It listens on every address
+of the Spark with `--host 0.0.0.0`, as the `life.env` examples say (without it, only on
+`127.0.0.1`: researchers' PCs, the visit client's `--research` and your browser elsewhere
+cannot reach it); any other peer is refused by the page itself. An address, a single-label or
 `.local` name works, or a name listed in `HBP_HOME_NAMES` on the Spark. Every route but
 the two static pages wants the owner's **page token**, `research/.page-token`. The life
 makes it owner-only at its first start, beside the research token. Under the life's own
@@ -317,7 +323,7 @@ hash is copied to another machine:
 
 | Account | Runs | Owns | Cannot |
 |---|---|---|---|
-| `hbp-life` | the life, its nights, the battery, the device coordinator (system units, `User=hbp-life`) | `/srv/hbp/life`: its own clone of the code (self-change commits there), `checkpoints/`, `workspace/`, `corpora/`, `research/.token` (the research API's), `~/.config/hbp` (the world's admin token), `~/.brain` (its devices) | read your home (`ProtectHome=yes`), the record's files, the anchor key, or `/etc/hbp/record.env`; change its settings (`/etc/hbp/life.env` is root's); reach the internet (home addresses only: its computer's look-ups go through the gateway's socket) |
+| `hbp-life` | the life, its nights, the battery, the device coordinator (system units, `User=hbp-life`) | `/srv/hbp/life`: its own clone of the code (self-change commits there), `checkpoints/`, `workspace/`, `corpora/`, `research/.token` (the research API's), `~/.config/hbp` (the world's being token, never its admin token), `~/.brain` (its devices) | read your home (`ProtectHome=yes`), the record's files, the anchor key, or `/etc/hbp/record.env`; change its settings (`/etc/hbp/life.env` is root's); reach the internet (home addresses only: its computer's look-ups go through the gateway's socket) |
 | `hbp-record` | the record's writer (`brain/research/recorder.py`) and the daily anchor | `/srv/hbp/research` (folders 2750, files 0640) and the anchor key | be written to by anyone but the life's account (rows) and yours (`resume`): it reads the peer's account from the socket itself |
 | group `hbp-research` | you and the research page (its own account each start) | — | write the record |
 | `hbp-web` | its computer's read-only web gateway (`world/web_gateway.py`, step 6) | its audit log (`/var/lib/hbp-web`) | see the record, the life's folders or your home; reach any home address (it refuses them, and its unit denies them) |
@@ -354,10 +360,13 @@ key and prints the line for the other machine, and installs the system units
 GPU PC's hosts, aux phones; or pair them again as `hbp-life`). Log out and in once: you
 joined `hbp-research`. The life's code changes only in its own clone; you bring your
 changes to it with `sudo -u hbp-life git -C /srv/hbp/life/human-brain-project -c
-safe.directory=/srv/hbp/code -c user.name=Owner -c user.email=owner@localhost pull
---no-rebase --no-edit` (once the life has commits of its own, git makes a merge commit
-and needs a name for it), and read its own with `sudo -u hbp-life git -C ... log`
-(never run git in its clone as yourself: its `.git` is the life's to write).
+user.name=Owner -c user.email=owner@localhost pull --no-rebase --no-edit` (once the life
+has commits of its own, git makes a merge commit and needs a name for it), and read its
+own with `sudo -u hbp-life git -C ... log` (never run git in its clone as yourself: its
+`.git` is the life's to write). git reads `/srv/hbp/code`, which is yours, for the life
+only because `accounts.sh` lists it as trusted in the life's own `~/.gitconfig`
+(`safe.directory`; a `-c safe.directory=...` on the command line does not reach a local
+clone or pull).
 
 **The anchors' other machine** (any Linux box but the Spark: the GPU PC, a NAS): an
 account that keeps an append-only log, and the Spark's key, which may only append to it
@@ -366,16 +375,23 @@ or read it (`deploy/anchor-append.sh`, `deploy/anchor-authorized_keys.example`):
 ```bash
 sudo useradd --create-home --shell /bin/sh hbp-anchor
 sudo install -m 0755 deploy/anchor-append.sh /home/hbp-anchor/anchor-append.sh
-sudo -u hbp-anchor sh -c 'touch ~/anchors.jsonl; mkdir -p ~/.ssh'
+sudo -u hbp-anchor sh -c 'umask 077; touch ~/anchors.jsonl; mkdir -p ~/.ssh'
 sudo chattr +a /home/hbp-anchor/anchors.jsonl              # append-only, even for its owner
-# the line accounts.sh printed, into /home/hbp-anchor/.ssh/authorized_keys
+# the line accounts.sh printed (between the single quotes), into its authorized_keys:
+echo 'restrict,command="/home/hbp-anchor/anchor-append.sh" ssh-ed25519 AAAA... hbp-record@spark anchors' \
+    | sudo -u hbp-anchor sh -c 'umask 077; cat >> ~/.ssh/authorized_keys'
 ```
+
+`umask 077` matters: on Ubuntu and Debian a new account's own group makes `sudo -u` create
+`~/.ssh` group-writable (0775), and sshd then refuses the key (`bad ownership or modes`).
 
 Then on the Spark `ANCHOR_TARGETS=--ssh hbp-anchor@<that machine>` in
 `/etc/hbp/record.env`, and the first anchor at once: `sudo systemctl start
-hbp-anchor.service`. Any time: `python -m brain.research.anchor check --root
-/srv/hbp/research --ssh hbp-anchor@<that machine> --key ...` (or as `hbp-record`) walks the
-chain through every anchor and says plainly if anything was rewritten since one of them.
+hbp-anchor.service`. Any time, as the record's account (the key is its alone: your own
+account cannot read it): `sudo -u hbp-record env HOME=/srv/hbp/record
+/srv/hbp/code/.venv/bin/python -m brain.research.anchor check --root /srv/hbp/research --key
+/srv/hbp/record/.ssh/hbp-anchor --ssh hbp-anchor@<that machine>`, from `/srv/hbp/code`, walks
+the chain through every anchor and says plainly if anything was rewritten since one of them.
 
 **What you run yourself** from `/srv/hbp/code`, with `export
 HBP_RECORD_SOCKET=/run/hbp-record/record.sock`: the researcher commands without `--life`
@@ -395,9 +411,9 @@ running, and run the one command as yourself:
 ```bash
 sudo systemctl stop hbp-life hbp-battery.service hbp-battery.timer hbp-night.timer
 .venv/bin/python -m brain.research.participants --root /srv/hbp/research \
-    --visitors-file /srv/hbp/research/visitors.json withdraw R01 --dry-run
+    --visitors-file /srv/hbp/research/visitors.json withdraw R01 --socket /run/hbp-record/record.sock --dry-run
 .venv/bin/python -m brain.research.participants --root /srv/hbp/research \
-    --visitors-file /srv/hbp/research/visitors.json withdraw R01      # type R01 to go on
+    --visitors-file /srv/hbp/research/visitors.json withdraw R01 --socket /run/hbp-record/record.sock   # type R01
 sudo systemctl start hbp-life hbp-battery.timer hbp-night.timer
 ```
 
@@ -421,7 +437,7 @@ entry on its standard input:
 ```bash
 sudo install -o hbp-life -m 0600 anna.wav /srv/hbp/life/anna.wav
 .venv/bin/python -m brain.research.participants --root /srv/hbp/research show Anna --as-registry \
-  | sudo -u hbp-life sh -c 'cd /srv/hbp/life/human-brain-project && exec env HOME=/srv/hbp/life \
+  | sudo -u hbp-life sh -c 'umask 077 && cd /srv/hbp/life/human-brain-project && exec env HOME=/srv/hbp/life \
       /srv/hbp/code/.venv/bin/python /srv/hbp/code/scripts/enrol_owner.py --role researcher --name Anna \
       --registry - --voice /srv/hbp/life/anna.wav --state checkpoints/world.state'
 sudo rm /srv/hbp/life/anna.wav

@@ -16,6 +16,7 @@ UMask=0027
 EnvironmentFile=/etc/hbp/record.env
 Environment=PYTHONDONTWRITEBYTECODE=1 HOME=/srv/hbp/record
 WorkingDirectory=/srv/hbp/code
+Environment=PYTHONUNBUFFERED=1
 ExecStart=/srv/hbp/code/.venv/bin/python -m brain.research.recorder --root /srv/hbp/research --socket /run/hbp-record/record.sock --life-user hbp-life --admin-user ${HBP_OWNER} --welfare-config /etc/hbp/welfare.toml
 RuntimeDirectory=hbp-record
 RuntimeDirectoryMode=0755

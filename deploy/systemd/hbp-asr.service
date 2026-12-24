@@ -11,6 +11,7 @@ Wants=network-online.target
 [Service]
 Type=simple
 WorkingDirectory=%h/human-brain-project
+Environment=PYTHONUNBUFFERED=1
 ExecStart=%h/human-brain-project/.venv/bin/python -m world.asr_host --port 8300 --device cuda
 Restart=always
 RestartSec=30

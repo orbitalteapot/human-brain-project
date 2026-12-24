@@ -13,6 +13,7 @@ Wants=network-online.target
 [Service]
 Type=simple
 WorkingDirectory=%h/human-brain-project
+Environment=PYTHONUNBUFFERED=1
 ExecStart=%h/human-brain-project/.venv/bin/python -m brain.research.page --root research --port 8090 --allow-identified
 Restart=always
 RestartSec=60

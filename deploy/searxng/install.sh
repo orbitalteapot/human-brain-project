@@ -43,7 +43,7 @@ run apt-get install -y git build-essential python3-dev python3-venv python3-yaml
     libxslt-dev zlib1g-dev libffi-dev libssl-dev
 
 id -u hbp-searxng >/dev/null 2>&1 || run useradd --system --user-group --home-dir "$DIR" \
-    --shell /usr/sbin/nologin --comment "Human Brain Project: the house's SearXNG" hbp-searxng
+    --shell /usr/sbin/nologin --comment "Human Brain Project (the house's SearXNG)" hbp-searxng
 # The gateway, and only the gateway, may open its socket.
 if id -u hbp-web >/dev/null 2>&1 || [ "$DRY" = 1 ]; then
     run usermod -a -G hbp-searxng hbp-web

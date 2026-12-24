@@ -21,6 +21,7 @@ UMask=0027
 EnvironmentFile=/etc/hbp/record.env
 Environment=PYTHONDONTWRITEBYTECODE=1 HOME=/srv/hbp/record
 WorkingDirectory=/srv/hbp/code
+Environment=PYTHONUNBUFFERED=1
 ExecStart=/srv/hbp/code/.venv/bin/python -m brain.research.anchor push --root /srv/hbp/research --key /srv/hbp/record/.ssh/hbp-anchor $ANCHOR_TARGETS
 Nice=10
 # Minutes on a routine day; the first push with no verified prefix walks every row once.

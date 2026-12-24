@@ -812,6 +812,7 @@ class Living:
 
         self._tools_before = tool_inventory(getattr(args, "workspace", Path("workspace")))
         learnable, turns = args.state, 0
+        copy = Path(args.state).with_name(Path(args.state).name + ".learnable")
         spans = research.unlearned_spans()
         if spans and Path(args.state).exists():
             from brain.memory import MindState
@@ -821,8 +822,12 @@ class Living:
             turns = len(state.transcript) - len(kept)
             if turns:
                 state.transcript = kept
-                learnable = Path(args.state).with_name(Path(args.state).name + ".learnable")
+                learnable = copy
                 state.save(learnable)
+        if learnable != copy and copy.exists():
+            # An earlier night's copy: nothing reads it now, and it should not keep turns
+            # (of someone forgotten since, say) after the night it was made for.
+            copy.unlink()
         held = held_journal(args.journal)
         research.night("begin", held_back={
             "ticks": self._unlearned_ticks, "turns": turns,

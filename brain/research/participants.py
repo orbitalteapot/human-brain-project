@@ -125,8 +125,10 @@ def consent_outdated(entry: Dict[str, Any]) -> str:
         return ""
     return (f"{entry.get('pseudonym', '?')} consented to version {version or '?'} of the consent text; "
             f"it is now version {CONSENT_VERSION} (docs/research/consent.md). They take part again once "
-            f"they have read it and agreed: python -m brain.research.participants consent NAME "
-            f"--consent-version {CONSENT_VERSION}")
+            f"they have read it and agreed, and the owner has recorded that as the account that writes "
+            f"the registry: python -m brain.research.participants consent NAME --consent-version "
+            f"{CONSENT_VERSION} (on the Spark with its own accounts: sudo -u hbp-record ... --root "
+            f"/srv/hbp/research; docs/operations.md, section 6)")
 
 
 def forgotten_key(pseudonym: str) -> str:
@@ -653,6 +655,30 @@ def _writer_socket(args) -> Optional[str]:
     return writer_socket(getattr(args, "socket", None))
 
 
+def _writer_elsewhere(args) -> str:
+    """Why forgetting must go through the record's writer, when the record at ``--root`` is
+    held by a writer running as another account (``.writer``, its lock, is that account's)
+    and no socket was given; "" otherwise. Without the socket it would count the record as
+    a reader and the life's stores where this process looks (not the life's): nothing."""
+    lock = Path(args.root) / ".writer"
+    try:
+        holder = lock.stat().st_uid
+    except OSError:
+        return ""
+    if holder == os.getuid():
+        return ""
+    try:
+        import pwd
+
+        account = pwd.getpwuid(holder).pw_name
+    except (KeyError, ImportError):
+        account = f"uid {holder}"
+    return (f"Nothing was changed: the record at {args.root} is written by its own writer ({account}), so "
+            f"forgetting runs in two passes through it. Give --socket /run/hbp-record/record.sock (or "
+            f"export HBP_RECORD_SOCKET=/run/hbp-record/record.sock), as yourself (docs/operations.md, "
+            f"section 6).")
+
+
 def _withdraw_between_accounts(args, socket: str, who: str, dry_run: bool, log=print):
     """``governance.withdraw_split``: the life pass as ``--life-account``, the record pass
     in the writer at ``socket``."""
@@ -899,6 +925,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             from .recorder import RECORDER_ERRORS
 
             socket = _writer_socket(args)
+            if not socket and _writer_elsewhere(args):
+                print(_writer_elsewhere(args))
+                return 3
             try:
                 report = (_withdraw_between_accounts(args, socket, args.who, True, log=lambda line: None)
                           if socket else forget_person(args.who, _stores(args), dry_run=True, log=lambda line: None))
@@ -911,6 +940,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     from .governance import DONE, AlreadyWithdrawn, LifeIsRunning, LifePassFailed, forget_person
     from .recorder import RECORDER_ERRORS
 
+    if not _writer_socket(args) and _writer_elsewhere(args):
+        print(_writer_elsewhere(args))
+        return 3
     if not (args.yes or args.dry_run):
         try:
             key, entry = registry.find(args.who)
@@ -941,7 +973,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             path = write_visitors_file(Registry.at(root), args.visitors_file)
         except OSError as error:
             print(f"The visitors file was not written ({error}): python -m brain.research.participants "
-                  f"--root {root} visitors, then copy it to the world PC.")
+                  f"--root {root} visitors, then copy it to the world PC. {_WRITER_HINT}")
         else:
             print(f"Their join token is gone, and so is their name from {path}: copy it to the world PC "
                   f"(world/visitors.json there) so it leaves there too.")

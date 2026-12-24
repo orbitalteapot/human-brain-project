@@ -39,8 +39,10 @@ and M8): system units instead of the user units above, everything under `/srv/hb
 
 **Forgetting someone between the two accounts** (`docs/research/governance.md`, "Two
 passes, one plan"; `docs/operations.md`, section 6) needs no change here. You run `python -m
-brain.research.participants withdraw R01` as yourself, with `hbp-life` stopped and
-`hbp-record.service` running. The record's part runs inside the writer (its `forget`
+brain.research.participants --root /srv/hbp/research withdraw R01 --socket
+/run/hbp-record/record.sock` as yourself, with `hbp-life` stopped and `hbp-record.service`
+running (without the socket it refuses: it would count the record as a reader and look for
+the life's stores in the wrong place). The record's part runs inside the writer (its `forget`
 operation, which only `HBP_OWNER` may ask for). The life's part runs as `hbp-life` through
 `sudo -u hbp-life`, so your account needs sudo for that one command. The life pass reads
 `/etc/hbp/life.env` (it is `root:hbp-life 0640`, so only the life's account and root can)

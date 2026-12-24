@@ -1252,7 +1252,9 @@ def _status(args) -> int:
         print(json.dumps({"root": hello.get("root"), "you": {"uid": hello.get("uid"), "role": hello.get("role")},
                           "writer": hello.get("writer"), "allowed": hello.get("allowed"),
                           "welfare": hello.get("welfare"), "shared": hello.get("shared"),
-                          "chain": hello.get("chain"),
+                          # As the writer found it when it started (the rows since are not in it):
+                          # "python -m brain.research --root ROOT verify" checks it now.
+                          "chain when it started": hello.get("chain"),
                           "head": {"seq": record.seq - 1, "hash": record.prev, "day": record._day},
                           "open_sessions": sorted(record.open_sessions), "paused": record.paused},
                          indent=1))

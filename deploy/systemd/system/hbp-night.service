@@ -12,6 +12,7 @@ EnvironmentFile=/etc/hbp/life.env
 Environment=HBP_RECORD_SOCKET=/run/hbp-record/record.sock HOME=/srv/hbp/life
 WorkingDirectory=/srv/hbp/life/human-brain-project
 ExecCondition=/bin/sh -c '! systemctl is-active --quiet hbp-life.service'
+Environment=PYTHONUNBUFFERED=1
 ExecStart=/srv/hbp/code/.venv/bin/python night.py $NIGHT_ARGS
 TimeoutStartSec=5h
 NoNewPrivileges=yes

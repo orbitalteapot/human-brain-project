@@ -28,7 +28,8 @@
 #                       clone with this .venv's python, which it cannot change.
 #   /srv/hbp/research   the record: hbp-record:hbp-research, folders 2750, files 0640.
 #   /etc/hbp            life.env (root:hbp-life 0640: the life reads its settings and cannot
-#                       change them), record.env (the owner's account, where anchors go),
+#                       change them), record.env (root:hbp-research 0640: the owner's account,
+#                       where anchors go),
 #                       welfare.toml (the welfare rules the writer runs), web-gateway.toml
 #                       (root:hbp-web 0640), web-blocklist.txt and web-names.txt (the owner's
 #                       own blocklist and names to strip; root-owned, the gateway reads them).
@@ -132,11 +133,11 @@ say "Owner: $OWNER ($OWNER_HOME) · code: $CODE · everything else under $HBP_DI
 # ------------------------------------------------------------------ accounts
 getent group hbp-research >/dev/null 2>&1 || run groupadd --system hbp-research
 id -u hbp-life >/dev/null 2>&1 || run useradd --system --user-group --home-dir "$LIFE_HOME" \
-    --shell /usr/sbin/nologin --comment "Human Brain Project: the life" hbp-life
+    --shell /usr/sbin/nologin --comment "Human Brain Project (the life)" hbp-life
 id -u hbp-record >/dev/null 2>&1 || run useradd --system --gid hbp-research --home-dir "$RECORD_HOME" \
-    --shell /usr/sbin/nologin --comment "Human Brain Project: the research record's writer" hbp-record
+    --shell /usr/sbin/nologin --comment "Human Brain Project (the research record's writer)" hbp-record
 id -u hbp-web >/dev/null 2>&1 || run useradd --system --user-group --home-dir /var/lib/hbp-web \
-    --shell /usr/sbin/nologin --comment "Human Brain Project: its computer's web gateway" hbp-web
+    --shell /usr/sbin/nologin --comment "Human Brain Project (its computer's web gateway)" hbp-web
 run usermod -a -G hbp-research "$OWNER"
 # The life is in no group that reads the record (it writes through the writer's socket).
 if [ "$DRY" != 1 ] && grep -qx hbp-research <<< "$(id -nG hbp-life | tr ' ' '\n')"; then
@@ -154,10 +155,14 @@ run install -d -o root -g root -m 0755 "$ETC"
 # The life's own clone of the code: it may change it (self-change commits here); the
 # owner's checkout stays the owner's. Updated by the owner with (a merge commit once the life
 # has commits of its own, so git needs a name for it):
-#   sudo -u hbp-life git -C $LIFE_REPO -c safe.directory=$CODE \
-#       -c user.name=Owner -c user.email=owner@localhost pull --no-rebase --no-edit
+#   sudo -u hbp-life git -C $LIFE_REPO -c user.name=Owner -c user.email=owner@localhost \
+#       pull --no-rebase --no-edit
+# git reads another account's repository only if the reader trusts it (safe.directory), and
+# for a local clone or pull only from the reader's own ~/.gitconfig (a -c on the command
+# line does not reach the side that reads $CODE): the life trusts the owner's checkout there.
+as hbp-life sh -c 'git config --global --get-all safe.directory 2>/dev/null | grep -qxF "$1" || git config --global --add safe.directory "$1"' sh "$CODE/.git"
 if [ ! -d "$LIFE_REPO/.git" ]; then
-    as hbp-life git -c safe.directory="$CODE" clone --quiet --no-local "$CODE" "$LIFE_REPO"
+    as hbp-life git clone --quiet --no-local "$CODE" "$LIFE_REPO"
 fi
 
 # ------------------------------------------------------------------ an earlier checkout's data
@@ -288,10 +293,13 @@ fi
 if [ ! -e "$ETC/record.env" ]; then
     if [ "$DRY" = 1 ]; then say "+ write $ETC/record.env (HBP_OWNER=$OWNER)"; else
         sed "s/^HBP_OWNER=.*/HBP_OWNER=$OWNER/" "$HERE/systemd/system/record.env.example" > "$ETC/record.env"
-        chmod 0644 "$ETC/record.env"
     fi
     say "wrote $ETC/record.env: set ANCHOR_TARGETS (where the daily anchor goes)"
 fi
+# Systemd reads it as root; you (in hbp-research) may read it; the life's account may not, even
+# outside its units (where InaccessiblePaths hides it): where the anchors go is not its to know.
+run chown root:hbp-research "$ETC/record.env"
+run chmod 0640 "$ETC/record.env"
 if [ ! -e "$ETC/welfare.toml" ] && [ -e "$RECORD/welfare.toml" ]; then
     run install -o root -g root -m 0644 "$RECORD/welfare.toml" "$ETC/welfare.toml"
 fi
@@ -323,8 +331,13 @@ done
 
 # ------------------------------------------------------------------ the anchor key
 if [ ! -e "$RECORD_HOME/.ssh/hbp-anchor" ]; then
-    as hbp-record ssh-keygen -q -t ed25519 -N "" -C "hbp-record@$(hostname) anchors" \
-        -f "$RECORD_HOME/.ssh/hbp-anchor"
+    if [ "$DRY" = 1 ] || command -v ssh-keygen >/dev/null 2>&1; then
+        as hbp-record ssh-keygen -q -t ed25519 -N "" -C "hbp-record@$(hostname) anchors" \
+            -f "$RECORD_HOME/.ssh/hbp-anchor"
+    else
+        say "NOTE: no ssh-keygen here, so no anchor key yet: install it (sudo apt install openssh-client)"
+        say "  and run this again; anchors to another machine over --ssh need the key (--to DIR does not)"
+    fi
 fi
 if [ -e "$RECORD_HOME/.ssh/hbp-anchor.pub" ]; then
     say ""
@@ -341,7 +354,11 @@ if [ "$INSTALL_UNITS" = 1 ]; then
         chmod 0644 "$UNITS/$name.new"
         mv -f "$UNITS/$name.new" "$UNITS/$name"
     done
-    run systemctl daemon-reload
+    if [ "$DRY" = 1 ] || [ -d /run/systemd/system ]; then
+        run systemctl daemon-reload
+    else
+        say "NOTE: systemd is not running on this machine: the units are in $UNITS, and nothing loads them"
+    fi
 fi
 
 cat <<EOF
@@ -353,7 +370,7 @@ Done. Next (docs/setup.md, step 5: the life's own account):
       hbp-battery.timer hbp-anchor.timer hbp-verify.timer
   sudo systemctl start hbp-anchor.service                  # the first anchor, now (walks every row once)
   sudo deploy/searxng/install.sh                           # its computer's search (docs/computer.md)
-  sudo systemctl enable --now hbp-searxng.service hbp-web-names.path hbp-web-names.service \
+  sudo systemctl enable --now hbp-searxng.service hbp-web-names.path hbp-web-names.service \\
       hbp-web-gateway.service                              # its computer's read-only gateway
   cd $CODE && .venv/bin/python system_check.py --role spark ...   # the accounts, the writer, the anchor
 If your own user units ran the life before: systemctl --user disable --now hbp-life.service

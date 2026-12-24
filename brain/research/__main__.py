@@ -17,7 +17,7 @@ from .record import DEFAULT_ROOT, list_sessions, verify
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="python -m brain.research")
-    parser.add_argument("--root", type=Path, default=DEFAULT_ROOT, help="the record's folder")
+    parser.add_argument("--root", type=Path, default=None, help="the record's folder (default research/)")
     sub = parser.add_subparsers(dest="command", required=True)
     check = sub.add_parser("verify", help="check the chain: closed days the anchored verified prefix "
                                           "vouches for by their digest, the rest row by row")
@@ -27,6 +27,8 @@ def main(argv=None) -> int:
     sub.add_parser("head", help="the last row's seq and hash, to copy as an anchor")
     add_commands(sub)                       # begin|end|mark|note|state|alerts|resume (client.py)
     args = parser.parse_args(argv)
+    args.root_given = args.root is not None              # client._local: a new record only when asked
+    args.root = args.root if args.root is not None else DEFAULT_ROOT
     if args.command in RESEARCHER:
         return run_command(args)
 
