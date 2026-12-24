@@ -342,3 +342,61 @@ def _rewrite_note(root: Path, seq: int) -> None:
             prev = row["hash"]
             out.append(json.dumps(row, ensure_ascii=False, separators=(",", ":")))
         path.write_text("\n".join(out) + "\n")
+
+
+# ------------------------------------------------------------------ the research page's limits
+def test_the_research_page_bounds_reports_and_exports(tmp_path, monkeypatch):
+    import threading
+
+    from fastapi.testclient import TestClient
+
+    from brain.research import page
+    from brain.research.record import ResearchRecord
+
+    root = tmp_path / "research"
+    clock = Clock()
+    with ResearchRecord(root, clock=clock, provenance_of={}) as record:
+        sid = record.begin("visit", participants=[{"name": "Anna", "role": "researcher"}])
+        record.event("heard", {"text": "hello", "speaker": "Anna"}, who="Anna")
+        clock.now += 5
+        record.end(sid)
+    ticks = Clock(0.0)
+    limiter = page.Limiter(at_once=1, per_client=3, window=60.0, wait=0.3, clock=ticks)
+    app = page.create_app(root, token="t" * 40, limiter=limiter)
+    good = {"Authorization": "Bearer " + "t" * 40}
+    anna = TestClient(app, client=("192.168.1.20", 4000))
+    ben = TestClient(app, client=("192.168.1.21", 4000))
+    for path in (f"/api/sessions/{sid}/report", "/api/development/report", f"/api/export.zip?session={sid}"):
+        assert anna.get(path, headers=good).status_code == 200, path
+    refused = anna.get(f"/api/sessions/{sid}/report", headers=good)
+    assert refused.status_code == 429 and int(refused.headers["retry-after"]) > 0
+    assert anna.get("/api/export.zip", headers=good).status_code == 429
+    assert anna.get("/api/head", headers=good).status_code == 200            # light reading goes on
+    assert ben.get("/api/export.zip", headers=good).status_code == 200       # another address
+    assert anna.get("/api/sessions/nope/report", headers=good).status_code == 404   # refused before counting
+    ticks.now += 61
+    assert anna.get(f"/api/sessions/{sid}/report", headers=good).status_code == 200
+
+    # One at a time: while a report is being made, another waits, then is told to come back.
+    started, release = threading.Event(), threading.Event()
+    made = page.session_report
+
+    def slow(*args, **kwargs):
+        started.set()
+        release.wait(10)
+        return made(*args, **kwargs)
+
+    monkeypatch.setattr(page, "session_report", slow)
+    first = {}
+    worker = threading.Thread(target=lambda: first.update(
+        r=TestClient(app, client=("192.168.1.30", 1)).get(f"/api/sessions/{sid}/report", headers=good)))
+    worker.start()
+    assert started.wait(10)
+    busy = TestClient(app, client=("192.168.1.31", 1)).get("/api/export.zip", headers=good)
+    assert busy.status_code == 503 and busy.headers["retry-after"] == "10"
+    release.set()
+    worker.join(10)
+    assert first["r"].status_code == 200
+    assert TestClient(app, client=("192.168.1.31", 1)).get("/api/export.zip", headers=good).status_code == 200
+    # The defaults: two at once, thirty a minute per address.
+    assert (page.HEAVY_AT_ONCE, page.HEAVY_PER_CLIENT, page.HEAVY_WINDOW) == (2, 30, 60.0)

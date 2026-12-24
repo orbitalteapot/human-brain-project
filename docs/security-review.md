@@ -666,8 +666,10 @@ Check, once merged. The status of each item, as checked after the merge, is in b
     tokens through `owner_token`; a client's copy (research, join, being tokens) through
     `owner_token(create=False)`, the same checks without ever writing.]
 11. **Rate limits / concurrency** on exports and reports (each loads the record into
-    memory). [Open: the research page (`page.py`) still has no limit of its own; a token
-    holder can keep a CPU busy (L10).]
+    memory). [Done: the research page (`page.py`, `Limiter`) makes at most two reports or
+    exports at once (another waits up to 20 s, then 503 with `Retry-After`) and takes at
+    most 30 a minute from one address (then 429 with `Retry-After`); reading the head,
+    the sessions and the chain's verdict is not counted.]
 12. **The client** (`client.py`): talks only to home addresses through
     `world.home_network.opener()` (no proxies, no redirects, pinned addresses), and stores
     the token in a 0600 file, never in a URL or a log. [Done: `opener()`, the token read

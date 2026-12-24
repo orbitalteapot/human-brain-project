@@ -19,18 +19,26 @@ asks with ``identified=1``.
 
 Reading needs no lock: the page runs beside the living process, which keeps writing. A
 last line still being written is not a break (``analysis.check``).
+
+Reports and exports each load the record (or a session of it) into memory, so the page
+makes at most ``HEAVY_AT_ONCE`` of them at once (another waits up to ``HEAVY_WAIT``
+seconds, then is answered 503 with ``Retry-After``), and one address may ask for at most
+``HEAVY_PER_CLIENT`` in ``HEAVY_WINDOW`` seconds (then 429 with ``Retry-After``): a token
+holder cannot keep the Spark's CPU busy (``docs/security-review.md``, checklist item 11).
 """
 
 from __future__ import annotations
 
 import argparse
+import collections
+import contextlib
 import re
 import secrets
 import sys
 import threading
 import time
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Callable, Deque, Dict, Iterator, Optional, Tuple
 
 import pandas as pd
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -50,6 +58,60 @@ _REPORT_CSP = ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsaf
                "frame-ancestors 'none'")
 _PAGE_CSP = ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; "
              "img-src data:; frame-ancestors 'none'; form-action 'none'")
+
+
+#: Reports and exports made at once; how long another waits for its turn (seconds).
+HEAVY_AT_ONCE = 2
+HEAVY_WAIT = 20.0
+#: Reports and exports one address may ask for within ``HEAVY_WINDOW`` seconds.
+HEAVY_PER_CLIENT = 30
+HEAVY_WINDOW = 60.0
+#: Addresses remembered at most (the oldest are forgotten first).
+_CLIENTS_KEPT = 1024
+
+
+class Limiter:
+    """Bounds the page's heavy work: ``at_once`` at a time (a request waits ``wait``
+    seconds for its turn, then 503), and ``per_client`` per address within ``window``
+    seconds (then 429). Both say when to come back (``Retry-After``)."""
+
+    def __init__(self, at_once: int = HEAVY_AT_ONCE, per_client: int = HEAVY_PER_CLIENT,
+                 window: float = HEAVY_WINDOW, wait: float = HEAVY_WAIT,
+                 clock: Callable[[], float] = time.monotonic):
+        self.at_once, self.per_client = max(int(at_once), 1), max(int(per_client), 1)
+        self.window, self.wait, self.clock = float(window), float(wait), clock
+        self._slots = threading.BoundedSemaphore(self.at_once)
+        self._asked: "collections.OrderedDict[str, Deque[float]]" = collections.OrderedDict()
+        self._lock = threading.Lock()
+
+    def _count(self, client: str) -> None:
+        now = self.clock()
+        with self._lock:
+            asked = self._asked.pop(client, None) or collections.deque()
+            while asked and asked[0] <= now - self.window:
+                asked.popleft()
+            if len(asked) >= self.per_client:
+                self._asked[client] = asked
+                after = max(1, int(asked[0] + self.window - now) + 1)
+                raise HTTPException(429, f"too many reports and exports from this address: at most "
+                                         f"{self.per_client} in {self.window:g} s; try again in {after} s",
+                                    headers={"Retry-After": str(after)})
+            asked.append(now)
+            self._asked[client] = asked                    # the newest at the end
+            while len(self._asked) > _CLIENTS_KEPT:
+                self._asked.popitem(last=False)
+
+    @contextlib.contextmanager
+    def heavy(self, client: str) -> Iterator[None]:
+        """Around one report or export: counted for ``client``, then made in its turn."""
+        self._count(client or "?")
+        if not self._slots.acquire(timeout=self.wait):
+            raise HTTPException(503, f"the page is making {self.at_once} reports or exports already; try "
+                                     f"again in a moment", headers={"Retry-After": "10"})
+        try:
+            yield
+        finally:
+            self._slots.release()
 
 
 def research_token(root: Path) -> str:
@@ -111,14 +173,20 @@ class Verifier:
                 "verdict": verdict.describe(), "checked_at": self.checked_at, "seconds": self.seconds}
 
 
-def create_app(root: Path = DEFAULT_ROOT, token: Optional[str] = None, allow_identified: bool = False) -> FastAPI:
+def create_app(root: Path = DEFAULT_ROOT, token: Optional[str] = None, allow_identified: bool = False,
+               limiter: Optional[Limiter] = None) -> FastAPI:
     """The page's app. ``token``: the bearer token (default: ``research/.token``, made
-    if missing). ``allow_identified``: let a request ask for names (``identified=1``)."""
+    if missing). ``allow_identified``: let a request ask for names (``identified=1``).
+    ``limiter``: how many reports and exports, at once and per address (``Limiter``)."""
     root = Path(root)
     token = token or research_token(root)
     verifier = Verifier(root)
+    limiter = limiter or Limiter()
     app = FastAPI(title="Research record", docs_url=None, redoc_url=None, openapi_url=None)
-    app.state.root, app.state.verifier = root, verifier
+    app.state.root, app.state.verifier, app.state.limiter = root, verifier, limiter
+
+    def heavy(request: Request):
+        return limiter.heavy(request.client.host if request.client else "")
 
     def home(request: Request) -> None:
         host = request.client.host if request.client else None
@@ -190,13 +258,15 @@ def create_app(root: Path = DEFAULT_ROOT, token: Optional[str] = None, allow_ide
     def get_report(sid: str, request: Request):
         sid = session_id(sid)
         names = identified(request)
-        html = session_report(loaded(request, session=sid), sid, identified=names)
+        with heavy(request):
+            html = session_report(loaded(request, session=sid), sid, identified=names)
         return HTMLResponse(html, headers={**_HEADERS, "Content-Security-Policy": _REPORT_CSP})
 
     @app.get("/api/development/report", dependencies=[Depends(bearer)])
     def get_development(request: Request):
         names = identified(request)
-        html = development_report(loaded(request), identified=names)
+        with heavy(request):
+            html = development_report(loaded(request), identified=names)
         return HTMLResponse(html, headers={**_HEADERS, "Content-Security-Policy": _REPORT_CSP})
 
     @app.get("/api/export.zip", dependencies=[Depends(bearer)])
@@ -205,8 +275,9 @@ def create_app(root: Path = DEFAULT_ROOT, token: Optional[str] = None, allow_ide
         names = identified(request)
         if session is not None:
             session_id(session)
-        data = loaded(request, session=session, start=start, end=end)
-        payload = export_zip(data, pseudonymised=not names)
+        with heavy(request):
+            data = loaded(request, session=session, start=start, end=end)
+            payload = export_zip(data, pseudonymised=not names)
         label = session or "record"
         kind = "identified" if names else "pseudonymised"
         return Response(payload, media_type="application/zip",
