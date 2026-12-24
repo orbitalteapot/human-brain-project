@@ -25,6 +25,12 @@ The interface is one call on a batch of raw windows:
                     log-mel, its encoder, frames average-pooled ``pool``× (2 s → 100
                     encoder frames → 25 at 4×), in fp16
 
+``SpeakerEncoder``  ``audio [N, S]`` at 16 kHz → ``embedding [N, 512]``: a borrowed
+                    speaker-verification model (WavLM Base+ x-vector,
+                    ``microsoft/wavlm-base-plus-sv``) for the people memory's voice
+                    prints (``brain/memory/voiceprint.py``) — not a sense: raw input only
+                    (an utterance), asked for by conversations, never by training
+
 ``encode(window_ids) -> features`` is what a host serves (``host.py``) and what the
 coordinator asks of its hosts (``features.FeaturePool.encode``).
 
@@ -78,6 +84,7 @@ def _digest(module: torch.nn.Module) -> str:
 class _Frozen:
     name = ""
     modality = ""
+    raw_only = False             # serves raw input only, never a corpus window (speaker)
 
     def __init__(self, model: torch.nn.Module, spec: dict, device="cpu",
                  dtype: torch.dtype = torch.float32):
@@ -243,7 +250,147 @@ class HearingEncoder(_Frozen):
         return cls(model, spec, device, dtype)
 
 
-KINDS = {"dinov2": VisionEncoder, "whisper": HearingEncoder}
+# >>> speaker: a borrowed speaker-verification model, for the people memory's voice prints
+SPEAKER = "speaker"
+#: The owner's speaker model: WavLM Base+ with an x-vector head, fine-tuned for speaker
+#: verification on VoxCeleb1 (``WavLMForXVector``; loads through ``transformers``, no
+#: other dependency). ~101M parameters (94.4M WavLM Base+, ~6.7M x-vector head), 512-d
+#: embeddings, 16 kHz raw audio in. Why this one, its published accuracy and its licence:
+#: ``brain/memory/voiceprint.py``.
+SPEAKER_MODEL = "microsoft/wavlm-base-plus-sv"
+
+
+class SpeakerNotFetched(RuntimeError):
+    """The speaker model is not in this machine's Hugging Face cache."""
+
+
+class _Offline:
+    """The Hugging Face libraries in offline mode for a while: ``local_files_only``
+    alone still lets ``huggingface_hub`` ask the Hub for a registry while building its
+    request headers; ``HF_HUB_OFFLINE`` is what keeps a load on this machine."""
+
+    def __enter__(self):
+        from huggingface_hub import constants
+
+        self.before = constants.HF_HUB_OFFLINE
+        constants.HF_HUB_OFFLINE = True
+        return self
+
+    def __exit__(self, *_):
+        from huggingface_hub import constants
+
+        constants.HF_HUB_OFFLINE = self.before
+
+
+class SpeakerEncoder(_Frozen):
+    """Who is speaking: an utterance's raw 16 kHz audio in, one unit-length speaker
+    embedding out (the x-vector head's ``embeddings``). Raw input only — a microphone's
+    utterance, a world voice — never a corpus window. Float32 out: a print is compared
+    by cosine against thresholds a few hundredths apart, and it is 2 KB."""
+
+    name, modality = SPEAKER, "audio"
+    raw_only = True
+
+    def __init__(self, model, spec: dict, device="cpu", dtype=torch.float32,
+                 normalize: bool = False):
+        # Fingerprinted in fp32, before the cast: a GPU host's fp16 copy and a CPU's are
+        # one function, and the people memory keys every print by this fingerprint.
+        self._fingerprint = _digest(model.float())
+        super().__init__(model, spec, device, dtype)
+        self.normalize = bool(normalize)
+        self.max_samples = int(float(spec.get("max_seconds", 20.0)) * 16_000)
+
+    def digest(self) -> str:
+        return self._fingerprint
+
+    @torch.inference_mode()
+    def features(self, audio: torch.Tensor) -> Dict[str, torch.Tensor]:
+        audio = audio.reshape(-1, audio.shape[-1]).float()[:, : self.max_samples]
+        if self.normalize:   # the checkpoint's own feature extractor: zero mean, unit variance
+            audio = (audio - audio.mean(-1, keepdim=True)) / (audio.std(-1, keepdim=True) + 1e-7)
+        out = self.model(input_values=audio.to(self.device, self.dtype)).embeddings
+        return {"embedding": F.normalize(out.float(), dim=-1)}
+
+    @classmethod
+    def build(cls, spec: dict, device="cpu") -> "SpeakerEncoder":
+        from transformers import WavLMConfig, WavLMForXVector
+
+        dtype = torch.float16 if torch.device(device).type == "cuda" else torch.float32
+        normalize = bool(spec.get("normalize", False))
+        if spec.get("name"):
+            # From this machine's cache only: fetched once by its owner
+            # (``scripts/measure_voices.py --fetch``), never downloaded while it lives.
+            with _Offline():
+                try:
+                    model = WavLMForXVector.from_pretrained(spec["name"], local_files_only=True)
+                except (OSError, ValueError) as error:
+                    raise SpeakerNotFetched(
+                        f"{spec['name']} is not in this machine's Hugging Face cache; fetch "
+                        f"it once with `python scripts/measure_voices.py --fetch`") from error
+                try:
+                    from transformers import AutoFeatureExtractor
+
+                    extractor = AutoFeatureExtractor.from_pretrained(spec["name"],
+                                                                     local_files_only=True)
+                    normalize = bool(getattr(extractor, "do_normalize", normalize))
+                except Exception:   # no preprocessor config cached: the spec's word stands
+                    pass
+        else:
+            with torch.random.fork_rng(devices=[]):
+                torch.manual_seed(int(spec.get("seed", 0)))
+                model = WavLMForXVector(WavLMConfig(**spec["stand_in"]))
+        return cls(model, spec, device, dtype, normalize=normalize)
+
+
+def speaker_stand_in_spec(width: int = 16, seed: int = 0) -> dict:
+    """A tiny randomly initialised WavLM x-vector model built from a config (tests, dry
+    runs): the real model's code path and shapes, nothing downloaded — and, being
+    random, it recognises no one."""
+    return {"kind": "wavlm-sv", "seed": seed, "stand_in": {
+        "hidden_size": 32, "num_hidden_layers": 2, "num_attention_heads": 2,
+        "intermediate_size": 64, "conv_dim": [32] * 7, "num_conv_pos_embeddings": 16,
+        "num_conv_pos_embedding_groups": 2, "num_buckets": 32, "max_bucket_distance": 64,
+        "tdnn_dim": [32, 32, 32, 32, 64], "xvector_output_dim": int(width),
+        "num_labels": 2}}
+
+
+def speaker_spec(value: Optional[str]) -> Optional[dict]:
+    """``cfg.speaker_encoder`` as a spec: a model name (``SPEAKER_MODEL`` by default),
+    ``stand-in[:width[:seed]]``, a JSON spec, or ``""``/``off`` for none (voices are then
+    known by their signature alone)."""
+    value = str(value if value is not None else SPEAKER_MODEL).strip()
+    if not value or value.lower() in ("off", "none", "signature"):
+        return None
+    if value.startswith("{"):
+        spec = json.loads(value)
+    elif value.startswith("stand-in"):
+        parts = value.split(":")
+        spec = speaker_stand_in_spec(width=int(parts[1]) if len(parts) > 1 and parts[1] else 16,
+                                     seed=int(parts[2]) if len(parts) > 2 and parts[2] else 0)
+    else:
+        spec = {"kind": "wavlm-sv", "name": value}
+    if spec.get("kind") != "wavlm-sv":
+        raise ValueError(f"speaker_encoder must be a wavlm-sv model, got {spec.get('kind')!r}")
+    return spec
+
+
+def voice_specs(cfg) -> Dict[str, dict]:
+    """The speaker model a conversation asks the feature hosts for: one, when the brain
+    has a microphone (it is made with hearing) and ``cfg.speaker_encoder`` names one."""
+    from ..modalities import hears
+
+    spec = speaker_spec(getattr(cfg, "speaker_encoder", SPEAKER_MODEL))
+    return {SPEAKER: spec} if spec is not None and hears(cfg) else {}
+
+
+def raw_only(spec: dict) -> bool:
+    """Whether an encoder serves raw input only (never a media batch's windows)."""
+    return bool(getattr(KINDS.get(spec.get("kind")), "raw_only", False))
+# <<< speaker
+
+
+KINDS = {"dinov2": VisionEncoder, "whisper": HearingEncoder,
+         "wavlm-sv": SpeakerEncoder}                                         # speaker
 
 
 def build_encoder(spec: dict, device="cpu") -> _Frozen:
@@ -300,11 +447,14 @@ def stand_in_specs(image_size: int = 28, window_seconds: float = 2.0, width: int
 PRETRAINED = {
     "facebook/dinov2-base": {"parameters": 86_600_000, "width": 768},
     "openai/whisper-large-v3-turbo": {"parameters": 635_000_000, "width": 1280},
+    SPEAKER_MODEL: {"parameters": 101_100_000, "width": 512},                 # speaker
 }
 
 
 def feature_bytes(spec: dict, cfg) -> int:
     """Bytes of one window's features on the wire (fp16)."""
+    if spec["kind"] == "wavlm-sv":                     # speaker: one fp32 embedding
+        return 4 * feature_width(spec)
     if spec["kind"] == "dinov2":
         width = (spec.get("stand_in") or {}).get("hidden_size") or \
             PRETRAINED.get(spec.get("name"), {}).get("width", 768)
@@ -327,6 +477,9 @@ def spec_parameters(spec: dict) -> Optional[int]:
 def feature_width(spec: dict) -> int:
     """The width of the features an encoder hands a sense."""
     stand_in = spec.get("stand_in") or {}
+    if spec["kind"] == "wavlm-sv":                     # speaker: the x-vector's width
+        return int(stand_in.get("xvector_output_dim")
+                   or PRETRAINED.get(spec.get("name"), {}).get("width", 512))
     if spec["kind"] == "dinov2":
         return int(stand_in.get("hidden_size")
                    or PRETRAINED.get(spec.get("name"), {}).get("width", 768))

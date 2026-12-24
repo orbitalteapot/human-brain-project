@@ -52,6 +52,7 @@ import torch
 from . import wire
 from .corpus import media_samples
 from .encoders import build_encoder, key as spec_key, spec_parameters
+from .encoders import raw_only                                              # speaker
 from .runner import RegionError
 
 GIB = float(1 << 30)
@@ -227,9 +228,11 @@ class FeaturePool:
         length = max((len(r) for r in ids), default=0)
         ticket = Ticket(key=next(self._tickets), rows=rows, length=length)
         now = time.monotonic()
+        # A raw-only encoder (the speaker model) serves utterances, never windows.  # speaker
+        windowed = [name for name, spec in self.specs.items() if not raw_only(spec)]
         for row, windows in enumerate(ids):
             for start, run in _runs(windows):
-                for encoder in self.specs:
+                for encoder in windowed:
                     shard = Shard(id=f"s{next(self._ids)}", encoder=encoder,
                                   path=run[0].path, bytes=run[0].bytes, start=run[0].index,
                                   count=len(run), ticket=ticket, slot=(row, start),

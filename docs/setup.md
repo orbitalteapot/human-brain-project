@@ -137,9 +137,13 @@ python -m brain.distributed worker --join <CODE> --gpu --models Qwen/Qwen3.5-9B 
 
 (`deploy/systemd/hbp-features.service` and `hbp-teacher.service` run both at login, with
 the code in `~/.config/hbp/host.env` / `teacher.env`.) The first start downloads DINOv2-B,
-Whisper large-v3-turbo and Qwen3.5-9B. Frames from the world reach the feature host **as
-raw frames** from the Spark and come back as features; the Spark never runs a frozen
-encoder unless you start it with `--encode-on-coordinator`.
+Whisper large-v3-turbo and Qwen3.5-9B. The speaker model its people memory knows voices
+by (WavLM Base+ x-vector, ~0.4 GB) is never downloaded by a host: fetch it once on the
+GPU PC with `python scripts/measure_voices.py --fetch` (without it, voices are known by
+their signature, and the life's log says so once; `docs/region-parallel.md`, "Voices").
+Frames from the world reach the feature host **as raw frames** from the Spark and come
+back as features; the Spark never runs a frozen encoder unless you start it with
+`--encode-on-coordinator`.
 
 ### 3. Phones and small PCs: the people's models (and aux brains)
 
@@ -217,9 +221,11 @@ In this order:
 5. GPU PC: start the feature host and the teacher host with their join codes.
 6. Spark: `system_check.py --role spark ...` until it is all green (the night schedule
    goes green with step 8).
-7. **Enrol the owner**: `python scripts/enrol_owner.py` (your voice and appearance known to
-   it from birth — being built alongside this; until it lands, the world knows you by your
-   visitor name, `--owner`).
+7. **Enrol the owner** on the Spark, before its first day: `python scripts/enrol_owner.py
+   --name <your name> --avatar Owner --record 15` (your name, your visitor name in the
+   world — the life's `--owner` — and your voice, its print made by the speaker model on
+   the GPU PC's feature host; into `checkpoints/memory/people/`, where the life looks).
+   It knows you from its first moment.
 8. Spark: `life.env`, then `systemctl --user enable --now hbp-life.service` and
    `loginctl enable-linger`. Its infancy starts: two accelerated days in the reference
    house (the log prints each step; `checkpoints/life.pt.life.json` says where it is).

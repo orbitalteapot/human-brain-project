@@ -152,19 +152,25 @@ def add_feature_arguments(parser: argparse.ArgumentParser) -> argparse.ArgumentP
 
 
 def start_features(args, cfg, device: torch.device, media_root: Optional[Path], *,
-                   log: Callable[[str], None] = print, server=None, raw_only: bool = False):
+                   log: Callable[[str], None] = print, server=None, raw_only: bool = False,
+                   specs: Optional[dict] = None):
     """``(source, server)`` for a run with borrowed senses.
 
     The hosts are always the source when any device is enrolled or ``--feature-hosts``
     is given; with ``--encode-on-coordinator`` this machine fills in for an encoder no
     host serves (or is the source outright when there are no hosts). Without that flag
     nothing frozen is ever built here: with no host, the first step pauses and says so.
+
+    A conversation (``raw_only``) also asks the hosts for the speaker model its people
+    memory knows voices by (``frozen.voice_specs``); ``specs`` replaces all of them
+    (``scripts/enrol_owner.py`` asks for the speaker model alone).
     """
-    from ..regions.frozen import specs_for
+    from ..regions.frozen import specs_for, voice_specs
     from ..regions.sources import HostFeatures, LocalFeatures, describe_choice
     from .features import FeaturePool
 
-    specs = specs_for(cfg)
+    if specs is None:                                                         # speaker
+        specs = {**specs_for(cfg), **(voice_specs(cfg) if raw_only else {})}
     here = bool(getattr(args, "encode_on_coordinator", False))
     names = getattr(args, "feature_hosts", None)
     if server is None:

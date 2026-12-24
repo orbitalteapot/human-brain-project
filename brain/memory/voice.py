@@ -25,6 +25,10 @@ Honest limits: tested here on synthetic voices (``brain/eval/memory.py``). Real 
 vary more — a cold, a whisper, a phone line, another room — and close relatives can
 sound alike. The recognition threshold is calibrated on the voices it actually meets,
 and a voice is one cue among several (``people.py``), never the only one.
+
+When a feature host serves the borrowed speaker model, a voice *print* from it decides
+instead (``voiceprint.py``); this signature is kept beside it, and is what knows a voice
+whenever no machine serves the model.
 """
 
 from __future__ import annotations

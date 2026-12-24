@@ -23,6 +23,12 @@ through (``LifeMemory.heard`` / ``observe``), on a simulated clock, with its con
                  strangers and sound-alikes (siblings) as false alarms. Controls: no
                  memory; the threshold frozen at its prior (no calibration). Also the
                  owner enrolled before birth, recognised by voice alone on day 0.
+                 ``voice=``: ``signature`` (the classic one, ``voice.py``), ``model``
+                 (voice prints from a speaker model — the tiny random stand-in unless
+                 ``--speaker-model`` names a real one: plumbing only, a random model
+                 recognises no one), ``published`` (embeddings drawn at the chosen
+                 model's published error rate — the prints' decision rules on that
+                 accuracy, not the model, not real voices; strangers only).
 ``latency``      query time at 1M and 10M rows on CPU, meaning (coarse index and exact),
                  words, person-in-a-time-window, and a whole question end to end; and the
                  coarse index's agreement with exact search.
@@ -296,28 +302,65 @@ def where(things: int = 8, moves: int = 120, seen_share: float = 0.6, seed: int 
 
 
 # ------------------------------------------------------------------ recognition
+# >>> speaker: the cue a voice gives, by the battery's ``voice`` mode
+def _voice(mode: str, rng: np.random.Generator, encoder=None, published=None):
+    """``speak(speaker, when) -> {cue: vector}`` for a voice mode (see the module
+    docstring), and a description of what produced the cues."""
+    from ..memory.voice import signature
+
+    if mode == "signature":
+        def speak(speaker, when):
+            found = signature(voices.utterance(speaker, rng))
+            return {"voice": found} if found is not None else {}
+        return speak, "signature"
+    if mode == "model":
+        from ..memory.voiceprint import embed_with
+
+        if encoder is None:
+            from ..regions.frozen import build_encoder, speaker_stand_in_spec
+
+            encoder = build_encoder(speaker_stand_in_spec())
+
+        def speak(speaker, when):
+            found = embed_with(encoder, voices.utterance(speaker, rng))
+            return {found[0]: found[1]} if found is not None else {}
+        name = encoder.spec.get("name") or "stand-in (random: plumbing only)"
+        return speak, f"speaker model {name} ({encoder.digest()})"
+    if mode == "published":
+        published = published or voices.PublishedEmbeddings(seed=int(rng.integers(1 << 30)))
+
+        def speak(speaker, when):              # each hour of the clock is another sitting
+            return {"speaker:published-eer": published(speaker, int(when // 3600))}
+        return speak, f"embeddings at the published {voices.PUBLISHED_EER:.2%} EER (simulated)"
+    raise ValueError(f"voice must be signature, model or published, not {mode!r}")
+# <<< speaker
+
+
 def recognition(people: int = 16, strangers: int = 16, lookalikes: int = 16, seed: int = 3,
-                frozen: bool = False, first_utterances: int = 2) -> Dict[str, object]:
+                frozen: bool = False, first_utterances: int = 2, voice: str = "signature",
+                encoder=None) -> Dict[str, object]:
     """People met once by voice, then recognised by voice alone (no names)."""
     from ..memory.people import PeopleMemory
-    from ..memory.voice import signature
 
     rng = np.random.default_rng(seed)
     memory = PeopleMemory()
     if frozen:
         for calibration in memory.calibration.values():
             calibration.frozen = True
+        memory.prints.frozen = True                                       # speaker
+    speak_as, made_by = _voice(voice, rng, encoder)                       # speaker
+    if voice == "published":
+        lookalikes = 0             # nothing is published about relatives: no simulation
     clock = START
     cast = [voices.random_speaker(rng) for _ in range(people)]
     names = [f"Person{i:02d}" for i in range(people)]
     truth: Dict[str, str] = {}                     # record pid -> true name(s)
 
     def speak(speaker, n=1):
-        audio = np.concatenate([voices.utterance(speaker, rng) for _ in range(n)])
-        return signature(audio)
+        return speak_as(speaker, clock)
 
     def meet(cue, name="", when=0.0):
-        return memory.perceive({"voice": cue}, name=name, when=when)
+        return memory.perceive(cue, name=name, when=when)
 
     for name, speaker in zip(names, cast):             # meeting 1: introduced, by name
         clock += 3600
@@ -342,10 +385,10 @@ def recognition(people: int = 16, strangers: int = 16, lookalikes: int = 16, see
             cue = speak(voices.random_speaker(rng))
         else:
             cue = speak(voices.lookalike(cast[i % people], rng))
-        if cue is None:
+        if not cue:
             continue
         counts[kind] += 1
-        found = memory.identify({"voice": cue})
+        found = memory.identify(cue)
         if kind == "known":
             if found.person is None:
                 counts["split"] += 1
@@ -355,45 +398,88 @@ def recognition(people: int = 16, strangers: int = 16, lookalikes: int = 16, see
                 counts["wrong_merge"] += 1
         elif found.person is not None:
             counts[f"{kind}_false_alarm"] += 1
-        memory.perceive({"voice": cue}, when=clock)    # the meeting is kept either way
+        memory.perceive(cue, when=clock)               # the meeting is kept either way
     records_with_two = sum(1 for names_ in truth.values() if len(names_) > 1)
     known = max(counts["known"], 1)
+    space = next((c for c in memory.prints.calibration if memory.prints.known(c)), None)
+    threshold = (memory.prints.threshold(space) if space is not None       # speaker
+                 else memory.calibration["voice"].threshold)
+    calibration = memory.prints.calibration[space] if space is not None else memory.calibration["voice"]
     return {
+        "voice": voice, "made_by": made_by,                               # speaker
         "people": people, "first_meeting_utterances": first_utterances,
         "hit_rate": round(counts["hit"] / known, 3),
         "wrong_merge_rate": round(counts["wrong_merge"] / known, 3),
         "split_rate": round(counts["split"] / known, 3),
         "stranger_false_alarm": round(counts["stranger_false_alarm"] / max(counts["stranger"], 1), 3),
-        "lookalike_false_alarm": round(counts["lookalike_false_alarm"] / max(counts["lookalike"], 1), 3),
+        "lookalike_false_alarm": (round(counts["lookalike_false_alarm"] / max(counts["lookalike"], 1), 3)
+                                  if counts["lookalike"] else None),
         "records_merging_two_people_at_meeting_2": records_with_two,
-        "threshold": round(memory.calibration["voice"].threshold, 3),
-        "calibrated_on": [len(memory.calibration["voice"].genuine), len(memory.calibration["voice"].impostor)],
+        "threshold": round(threshold, 3),
+        "calibrated_on": [len(calibration.genuine), len(calibration.impostor)],
         "frozen": frozen,
     }
 
 
-def owner_day_zero(trials: int = 8, seed: int = 4) -> Dict[str, object]:
+def owner_day_zero(trials: int = 8, seed: int = 4, voice: str = "signature",
+                   encoder=None) -> Dict[str, object]:
     """Its owner enrolled before birth from a 12 s sample, then heard on day 0 by voice
-    alone, among strangers."""
+    alone, among strangers. ``voice``: as ``recognition`` — ``model`` enrols and hears
+    through a speaker model (``encoder``; the random stand-in by default, plumbing
+    only), with the made-up voices enrolment scores for its sanity floor; ``published``
+    draws the embeddings at the published error rate (enrolment one sitting, day 0
+    another)."""
     from ..memory.people import PeopleMemory
     from ..memory.voice import signature
 
     rng = np.random.default_rng(seed)
     hits = false_alarms = strangers = 0
+    embed, who = None, {}
+    made_up = voices.made_up_voices() if voice in ("model", "published") else []
+    if voice == "model":                                                  # speaker
+        from ..memory.voiceprint import embed_with
+
+        if encoder is None:
+            from ..regions.frozen import build_encoder, speaker_stand_in_spec
+
+            encoder = build_encoder(speaker_stand_in_spec())
+
+        def embed(audio, rate=voices.RATE):
+            return embed_with(encoder, audio, rate)
+    elif voice == "published":
+        published = voices.PublishedEmbeddings(seed=int(rng.integers(1 << 30)))
+
+        def embed(audio, rate=voices.RATE):  # who spoke, in which sitting: the owner's
+            speaker, sitting = who.get(id(audio), (who["owner"], "enrolment"))  # sample
+            return "speaker:published-eer", published(speaker, sitting)
+
+    def cue(audio, speaker, sitting="day 0"):
+        if embed is None:
+            return {"voice": signature(audio)}
+        who[id(audio)] = (speaker, sitting)
+        found = embed(audio)
+        return {found[0]: found[1]} if found is not None else {}
+
     for _ in range(trials):
         owner = voices.random_speaker(rng)
         memory = PeopleMemory()
         sample = np.concatenate([voices.utterance(owner, rng) for _ in range(5)])
-        record = memory.enrol_owner("Owner", [(sample, voices.RATE)])
-        found = memory.identify({"voice": signature(voices.utterance(owner, rng))})
+        who.clear()
+        who["owner"] = owner
+        who.update({id(m): (("made-up", i), "made-up") for i, m in enumerate(made_up)})
+        record = memory.enrol_owner("Owner", [(sample, voices.RATE)], embed=embed,
+                                    made_up=[(m, voices.RATE) for m in made_up])
+        found = memory.identify(cue(voices.utterance(owner, rng), owner))
         hits += int(found.person is not None and found.person.pid == record.pid)
         for _ in range(3):
             strangers += 1
-            other = memory.identify({"voice": signature(voices.utterance(voices.random_speaker(rng), rng))})
+            stranger = voices.random_speaker(rng)
+            other = memory.identify(cue(voices.utterance(stranger, rng), stranger))
             false_alarms += int(other.person is not None)
     return {"trials": trials, "owner_recognised_by_voice_on_day_0": round(hits / trials, 3),
             "stranger_taken_for_owner": round(false_alarms / max(strangers, 1), 3),
-            "by_name_in_world_or_keyboard": 1.0}
+            "by_name_in_world_or_keyboard": 1.0, "voice": voice}
+
 
 
 def world_appearance(people: int = 10, seed: int = 5) -> Dict[str, object]:
@@ -547,7 +633,11 @@ def latency(sizes: Sequence[int] = (1_000_000, 10_000_000), root: Optional[Path]
 
 
 # ------------------------------------------------------------------ all of it
-def run_battery(quick: bool = True, seed: int = 0, log=print) -> Dict[str, object]:
+def run_battery(quick: bool = True, seed: int = 0, log=print,
+                speaker_model: Optional[str] = None) -> Dict[str, object]:
+    """``speaker_model`` (full battery): the speaker model the voice-print lines use —
+    a model name builds it HERE (the owner's explicit choice, like
+    ``--encode-on-coordinator``), ``stand-in`` (the default) the random one: plumbing."""
     began = time.monotonic()
     if quick:
         report = {
@@ -569,6 +659,22 @@ def run_battery(quick: bool = True, seed: int = 0, log=print) -> Dict[str, objec
             "owner_day_zero": owner_day_zero(seed=seed + 4),
             "world_appearance": world_appearance(seed=seed + 5),
         }
+        # >>> speaker: voice prints — through a speaker model, and at its published accuracy
+        from ..regions.frozen import build_encoder, speaker_spec
+
+        spec = speaker_spec(speaker_model or "stand-in")
+        encoder = build_encoder(spec) if spec is not None else None
+        if encoder is not None:
+            report["recognition_speaker_model"] = recognition(seed=seed + 3, voice="model",
+                                                              encoder=encoder)
+            report["owner_day_zero_speaker_model"] = owner_day_zero(seed=seed + 4, voice="model",
+                                                                    encoder=encoder)
+        report["recognition_published_eer"] = recognition(seed=seed + 3, voice="published")
+        report["recognition_published_eer_household"] = recognition(
+            people=4, strangers=16, lookalikes=0, seed=seed + 3, voice="published")
+        report["owner_day_zero_published_eer"] = owner_day_zero(seed=seed + 4, trials=16,
+                                                                voice="published")
+        # <<< speaker
     report["seconds"] = round(time.monotonic() - began, 1)
     return report
 
@@ -599,18 +705,31 @@ def battery_lines(report: Dict[str, object]) -> List[str]:
                      f"(no memory: {where_['no_memory_vs_truth']:.0%} of the truth)")
     for key, title in (("recognition", "Voices, met once (2 utterances), named again once, then by voice alone"),
                        ("recognition_one_utterance", "  ... met with 1 utterance"),
-                       ("recognition_frozen_threshold", "  ... threshold frozen at its prior (control)")):
+                       ("recognition_frozen_threshold", "  ... threshold frozen at its prior (control)"),
+                       ("recognition_speaker_model", "  ... by voice print, through the speaker model"),
+                       ("recognition_published_eer", "  ... by voice print, at the model's PUBLISHED error "
+                                                     "rate (simulated embeddings, strangers only)"),
+                       ("recognition_published_eer_household", "  ... the same, a household of 4")):
         rec = report.get(key)
         if rec:
+            alike = rec.get("lookalike_false_alarm")
             lines.append(f"{title}: hit {rec['hit_rate']:.0%}, wrongly merged {rec['wrong_merge_rate']:.0%}, "
                          f"split {rec['split_rate']:.0%}; false alarms: strangers "
-                         f"{rec['stranger_false_alarm']:.0%}, sound-alikes {rec['lookalike_false_alarm']:.0%} "
+                         f"{rec['stranger_false_alarm']:.0%}, sound-alikes "
+                         f"{'n/a' if alike is None else format(alike, '.0%')} "
                          f"(threshold {rec['threshold']}; no-memory control: hit 0%)")
-    owner = report.get("owner_day_zero")
-    if owner:
-        lines.append(f"Its owner on day 0 (enrolled before birth from 12 s of speech): recognised by voice "
-                     f"alone {owner['owner_recognised_by_voice_on_day_0']:.0%}; a stranger taken for the owner "
-                     f"{owner['stranger_taken_for_owner']:.0%}; by name (world visitor / keyboard) 100%")
+            if key == "recognition_speaker_model" and "stand-in" in rec.get("made_by", ""):
+                lines.append("      (a tiny RANDOM stand-in model: this checks the plumbing only — a random "
+                             "model recognises no one, and the memory stays 'not sure')")
+    for key, title in (("owner_day_zero", "Its owner on day 0 (enrolled before birth from 12 s of speech)"),
+                       ("owner_day_zero_speaker_model", "  ... through the speaker model"),
+                       ("owner_day_zero_published_eer", "  ... at the model's PUBLISHED error rate (simulated)")):
+        owner = report.get(key)
+        if owner:
+            lines.append(f"{title}: recognised by voice alone "
+                         f"{owner['owner_recognised_by_voice_on_day_0']:.0%}; a stranger taken for the owner "
+                         f"{owner['stranger_taken_for_owner']:.0%}"
+                         + ("; by name (world visitor / keyboard) 100%" if key == "owner_day_zero" else ""))
     world = report.get("world_appearance")
     if world:
         lines.append(f"World bodies by appearance alone: hit {world['hit_rate']:.0%}, strangers "
@@ -651,6 +770,8 @@ def people_command(life) -> List[str]:
     lines = []
     for person in rows:
         views = {cue: len(bank) for cue, bank in life.people.banks.get(person.pid, {}).items()}
+        views.update({"voice print": len(table[person.pid].counts)                 # speaker
+                      for table in life.people.prints.prints.values() if person.pid in table})
         line = f"  {life.people.describe(person, now)}; familiarity {person.familiarity():.2f}"
         if person.facts:
             line += f"; told it {len(person.facts)} thing{'s' if len(person.facts) != 1 else ''} " \
@@ -658,6 +779,9 @@ def people_command(life) -> List[str]:
         if views:
             line += f"; knows them by {', '.join(f'{k} ({v})' for k, v in sorted(views.items()))}"
         lines.append(line)
+    voices = getattr(life, "voices", None)                                         # speaker
+    if voices is not None and voices.mode == "signature":
+        lines.append(f"  (voices: by signature only now — {voices.reason})")
     return [f"It knows {len(rows)} {'person' if len(rows) == 1 else 'people'}:"] + lines
 
 
@@ -686,11 +810,15 @@ def main(argv=None) -> int:
     parser.add_argument("--latency", type=int, nargs="*", default=None, metavar="ROWS")
     parser.add_argument("--root", type=Path, default=None, help="where the large logs are built")
     parser.add_argument("--out", type=Path, default=None)
+    parser.add_argument("--speaker-model", default="stand-in",
+                        help="the speaker model for the voice-print lines: stand-in (random, "
+                             "plumbing only; the default) or a model name, built on THIS "
+                             "machine from its cache (scripts/measure_voices.py --fetch)")
     args = parser.parse_args(argv)
     if args.latency is not None:
         report = {"latency": latency(args.latency or (1_000_000, 10_000_000), root=args.root)}
     else:
-        report = run_battery(quick=args.quick)
+        report = run_battery(quick=args.quick, speaker_model=args.speaker_model)
         for line in battery_lines(report):
             print(line)
     if args.out:

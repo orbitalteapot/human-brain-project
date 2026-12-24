@@ -207,6 +207,102 @@ every host that serves vision, since each reads its own copy.
 * CTC through 4× upsampled 12.5 Hz positions on real speech;
 * initialising the lexicon from Qwen3.5's table (the cache layout of that model).
 
+<!-- >>> speaker -->
+## Voices: a borrowed speaker model for the people memory
+
+Knowing a returning person **by voice alone** was the weak spot of the people memory:
+the classic signature (`brain/memory/voice.py`, pitch and spectral statistics) hits
+25% of returning people in the battery and takes 25% of strangers and 31% of
+sound-alikes for someone it knows. The fix is borrowed like the senses: a frozen,
+pretrained **speaker-verification model** on the feature hosts, never trained, never on
+the Spark unless `--encode-on-coordinator` (`frozen.SpeakerEncoder`,
+`brain/memory/voiceprint.py`).
+
+| | |
+|---|---|
+| model | `microsoft/wavlm-base-plus-sv` — WavLM Base+ with an x-vector head fine-tuned for speaker verification on VoxCeleb1 (`WavLMForXVector`; loads through the installed `transformers`, no new dependency) |
+| size | ~101M parameters (94.4M WavLM Base+ + ~6.7M head), ~0.4 GB fp32; 16 kHz raw audio in, one 512-d embedding (2 KB, fp32) out |
+| published accuracy | **4.26% EER** on VoxCeleb1 test (SUPERB speaker verification, frozen WavLM Base+ with an x-vector head; WavLM paper Table 3, read from the microsoft/unilm `wavlm/README.md`). Same table: WavLM Base 4.69%, HuBERT Base 5.11%, wav2vec 2.0 Base 6.02%, WavLM Large 4.04% at 3× the size. *Published, not measured here.* The `-sv` checkpoint publishes no rate of its own that could be read here |
+| licence | as published: the model card points (as recalled; huggingface.co could not be reached here) to microsoft/UniSpeech's LICENSE, which **was** read on GitHub — Creative Commons Attribution-ShareAlike 3.0 Unported. WavLM's code (microsoft/unilm) is MIT. `scripts/measure_voices.py --fetch` prints the card's licence line when it fetches |
+| considered | UniSpeech-SAT Base+ `-sv` (same loader, a spec change away); wav2vec2 `-sv` checkpoints (worse published error); SpeechBrain ECAPA-TDNN (0.87% on Vox1-O published — far better, but a new dependency) |
+
+**Served like the senses.** A conversation (`talk.py`, `live.py`, `start_features(...,
+raw_only=True)`) asks the hosts for `speaker` beside vision and hearing
+(`frozen.voice_specs(cfg)`, from `cfg.speaker_encoder`; `""` turns it off). It is a
+*raw-only* encoder: utterances, never corpus windows — a media batch asks it for
+nothing, training never asks for it, and a host started **without** `--media` serves
+it (a laptop with no corpus copy can). When someone speaks — the owner's microphone,
+or a world voice whose `Heard` carries `audio` (the world sends text only today) — the
+life memory's `VoiceListener` sends the utterance (trimmed to its sound) to a serving
+host and gets back the embedding, keyed `speaker:<fingerprint>` so a different model's
+prints are never compared with these. Its fingerprint is taken from the fp32 weights
+before any cast, so a GPU host's fp16 copy and a CPU host's agree. With no host serving
+it, the voice is known by its signature, and the log says so **once**
+(`[memory] Voices: no machine serves the speaker model now; ...`), and once more when
+it is back. The signature is always kept beside the print.
+
+**The people memory.** A person's **voice print** is their embeddings averaged over
+meetings (each meeting's utterances averaged into one view, meetings weighted alike;
+32 kept). An utterance is scored by cosine against every print, and the threshold is
+**per person and per number of people known**: the tail of the impostor scores (every
+confirmed recognition records its score against everyone else's print, overall and per
+person; a newcomer who gives a new name does too) at the per-comparison rate that keeps
+a stranger's chance of passing for *anyone* known at 2% — the bar rises as it knows
+more people, and rises for a person others come close to. A person's own spread sets
+how much a point of cosine is worth. Before calibration, a prior: the card's example
+threshold 0.86 taken as the equal-error point of the published rate. **Not sure →
+unknown** stays: below the bar, or another print nearly as close (`MARGIN`), and it is
+someone it does not know yet. For anyone with a print, the print decides instead of the
+signature.
+
+**Enrolment** (`scripts/enrol_owner.py`) records the owner's print from their sample
+through the same model — from the hosts, or here with `--encode-on-coordinator` — as
+one sitting, and scores a dozen made-up voices (`brain/eval/voices.py`) against it: a
+one-sided **floor** under the owner's threshold, so a model that cannot tell its person
+from a synthetic buzz (a random stand-in, wrong weights) is "not sure" of everyone
+rather than sure of everyone.
+
+**Isolated.** The weights are fetched once by the owner on each machine that serves
+them (`python scripts/measure_voices.py --fetch`); hosts load them from the local cache
+only. `local_files_only=True` alone is not enough with the installed `huggingface_hub`,
+which asks the Hub for an "agent harnesses" registry while building request headers;
+the speaker model is loaded with `HF_HUB_OFFLINE` set for the load, and a test with
+sockets forbidden holds that (`tests/test_voiceprint.py`).
+
+**Measured here** (`python -m brain.eval.memory`, synthetic voices, seed 3/4):
+
+| by voice alone | hit | wrongly merged | strangers accepted | sound-alikes accepted |
+|---|---|---|---|---|
+| old signature, 16 people met with 2 utterances, named once more | 25% | 0% | 25% | 31% |
+| speaker model, **tiny random stand-in** (plumbing only: a random model recognises no one, and the memory stays "not sure") | 0% | 0% | 0% | 0% |
+| owner on day 0, old signature | 88% | — | 21% | — |
+| owner on day 0, random stand-in (the floor at work) | 0% | — | 0% | — |
+
+**Expected from the published error rate — simulated, not measured**: embeddings drawn
+so that single utterances from two sittings have the published 4.26% EER around 0.86
+(`voices.PublishedEmbeddings`; half the noise per sitting, so it does not average away
+within a meeting), through the same memory:
+
+| at the published 4.26% EER (simulated) | hit | wrongly merged | strangers accepted |
+|---|---|---|---|
+| 16 people, 2 utterances, named once more | 56% | 0% | 0% |
+| a household of 4 | 75% | 0% | 0% |
+| owner on day 0 (12 s enrolment) | 94% | — | 0% |
+| 16 people, threshold frozen at the prior (control) | 13% | 0% | 0% |
+
+The misses are "not sure", never a wrong name, and fall as prints gather meetings. It is
+optimistic where real voices are not Gaussian (a cold, a whisper, another room).
+
+**Only real voices can show**: the rates in a home — its rooms and microphones, colds,
+whispers, children's voices changing — and above all **how close family members come
+to one another**, for which nothing is published (the battery simulates no
+sound-alikes for the model for that reason). `scripts/measure_voices.py voices/` reads
+one folder of recordings per person (the owner's own, and family's with their
+consent), keeps nothing, and reports hit / wrong / not sure / stranger accepted and the
+pair EER for the old signature and the real model side by side, with the closest pair
+of voices.
+<!-- <<< speaker -->
+
 ## Where the brain is heavy (measured)
 
 At the `spark` preset (model_dim 2816, 4.11B parameters):
