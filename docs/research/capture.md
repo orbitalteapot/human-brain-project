@@ -1,0 +1,317 @@
+# Research: capture
+
+What the living entity writes into the research record while it lives, the API
+researchers use to run sessions against it, and how a session that asks not to be
+learned from is kept out of its nights. The parts every research tool shares (the record,
+the participants registry, the API's shape, what `learn: false` means) are fixed in
+[contract.md](contract.md); this page documents what capture adds.
+
+Code: `brain/research/capture.py` (the writer the life uses), `brain/research/service.py`
+(the API routes), `brain/research/client.py` (the researcher's commands); the life writes
+from `live_in_world.py` (`Living`), `run_life.py` and `talk.py`.
+
+## Who writes the record
+
+| Process | What it writes |
+|---|---|
+| `live_in_world.py` (real time) | everything below, from its first tick to `life.stop` |
+| `run_life.py` | one record for the whole run: its infancy (`life.start`/`life.stop` with `stage: "growing"`, a `night` row for each accelerated night, the self-change gate's decisions), then real time exactly as `live_in_world.py` |
+| `talk.py` | its own conversation: `heard`/`said`, its inside after each turn, the measures it runs, its tools and the gate |
+| a fork (`brain/research/targets.py`, `ForkLife`) | the forked life, exactly as `live_in_world.py`, into its experiment's record (`experiments/<id>/research/`), never the life's (`protocols.md`) |
+
+One process writes a record. A life that cannot open its record (another process holds
+it) **refuses to start** and says why: a research life that silently records nothing is
+worse than one that does not run. `talk.py` is the other way round: while a life writes
+the record, the conversation goes on unrecorded and says so (give it its own
+`--research-root` to record it elsewhere). Not recorded: `live_in_world.py --accelerated`
+(headless training) and `night.py` (a brain that does not live in a world).
+
+Recording never stops the life: a row that cannot be written (a full disk) is reported
+once a minute in the log, counted (`life.stop`'s `failures`), and skipped.
+
+**Welfare.** The life attaches the welfare rules (`brain/research/welfare.py`,
+`governance.md`) to its record as soon as it is open (`open_research`, and so
+`run_life.py`'s record too; one monitor per record): every `state` row passes through
+them. A mistake in `research/welfare.toml` stops the start, said plainly. The rules'
+actions (a `welfare` row, an alert, ending the open sessions with reason `welfare`) go
+through the record alone and never take the life's lock: a record listener runs inside
+the record's lock while the tick holds the life's lock. So a session a welfare rule ends
+is noticed by the life at its next tick or turn (`Living._learning_now`), which then
+switches back what may be learned from, as when a session ends through the API.
+`talk.py` attaches no rules (it is the owner at the terminal, not a life researchers
+visit); its record's sessions still keep the welfare pause.
+
+## Flags
+
+The life (`live_in_world.py`, `run_life.py`) and `talk.py` take:
+
+| Flag | Default | |
+|---|---|---|
+| `--research-root PATH` | `research/` beside the checkpoints' folder (`checkpoints/life.pt` -> `research/`), as `docs/setup.md` runs it | the record's folder |
+| `--research-state-hz HZ` | `1.0` | how many times a second of real time its inside is sampled (`state` rows); `0`: never |
+| `--no-research` | | no record |
+
+`talk.py` also takes `--who NAME` (default `you`): who is typing, as the record (and its
+memory) knows them. Options made by hand without `research_root` (tests, scripts that
+build a `SimpleNamespace`) record nothing; the command line records by default.
+
+## What is captured
+
+Rows are as `record.py` defines them (`seq`, `t`, `day`, `kind`, `who`, `tick`, `session`,
+`data`, the chain). `who` is a person's name as the world knows them, `entity` for the
+entity, `""` for the system. `tick` is the world's tick of the observation the row is
+about. Fields marked **+** are added by capture (readers must accept fields they do not
+know, as the contract says); the rest are the contract's.
+
+**`life.start` / `life.stop`** — `name`, `world`, `preset`, `modalities`, `provenance`
+(code commit, dirty tree, checkpoint fingerprint) **+** `stage` (`growing` | `realtime`),
+`days`; `talk.py`: `world: "terminal"`, **+** `via: "talk.py"`. `life.stop`: **+**
+`reason`, `ticks`, `latency` (ms per tick: whole, world, brain), `nights`, `failures`;
+`turns` (`talk.py`).
+
+**`heard`** — every line it heard on a tick, except its own voice heard back (that is in
+`said`): `text`, `speaker`, `media` (true for a film's line: `world.api.MEDIA_SPEAKERS`;
+such a row has no `who`), `distance`, `loudness` **+** `bearing`; **+** `night` (the
+night's state, for a line that reached it while the night's routine had its body and the
+brain was not perceiving); **+** `via` (`page` for the page's `/api/say` and microphone,
+`terminal` for `talk.py`) for words that reached it outside the world.
+
+**`said`** — `text`, `kind`, `to`:
+
+* `kind: "reply"` — the Mind's answer, `to` whom **+** `answers` (the `seq` of the `heard`
+  row it answers), `deliberation` (`[{action, p, confidence: [before, after]}]`, what it
+  did before answering), `confidence`, `policy` (the self's policy over its actions when
+  it chose to answer: `{attend, recall, consult, think, ask, report, ...: p}`),
+  `aloud_chars` (when the words said aloud were the reply cut to 200 characters), `via`;
+* `kind: "thought"` — each thought it had while deciding (its inner speech);
+* **+** `kind: "draft"` — its own words, when a borrowed voice then worded the reply
+  differently (what it would have said itself);
+* `kind: "speech"` — words its motor cortex chose to say that were not a reply.
+
+**`action`** — every tick it decided: `verb`, `target`, `move` (`[forward, strafe]`),
+`turn`, `guided` **+** `look` (`[yaw, pitch]`), `own` (`{verb}`: the verb it chose itself,
+when a caregiver's hand was sent instead — not its target, which can be a person and is
+sealed only in `target`), `by: "night"` (the night's routine: to bed, waking; recorded
+only when it does something, not each tick it rests).
+
+**`world`** — `text`, `kind`: `kind: "event"` for each event its observation reports
+("you picked up the cup"); `kind: "media"` when what it watches, reads or listens to
+changes **+** `media` (`[{source, title}]`).
+
+**`state`** — sampled `--research-state-hz` times a second of real time, from what the
+tick computed (no extra forward pass):
+
+| Field | From |
+|---|---|
+| `needs` | the body's needs, 0 satisfied .. 1 (`hunger`, `fatigue`, `cold`, `heat`, `pain`, `injury`) |
+| `interoception` | every channel of the self's interoceptive state (`brain/selfhood/interoception.py`: `surprise`, `learning_progress`, `confidence`, `familiarity`, `control`, the drives, `disturbance`, the body's channels, ...) |
+| `valence`, `arousal`, `confidence`, `disturbance` | the same state's channels, as the contract names them |
+| `policy` | the motor cortex's distribution it sampled this tick's action from: `{verb: p}` over `world.api.VERBS` (sums to 1) and `speak: p` |
+| `regions` | each region's activity on that tick: the mean absolute value of what the region and its direct parts output during the tick's forward passes — raw, not normalised as `/mind` draws it; absent when nothing ran the brain |
+| `asleep`, `night`, `place`, `posture`, `holding` | the body; the night's state (`awake`, `bedtime`, `sleeping`, `waking`); the place its life memory says it is in |
+| **+** `body` | the world body's felt channels (`energy`, `rest`, `warmth`, `pain`, `health`) |
+| **+** `value`, `agency` | the motor critic's value of the moment; the agency its cerebellum felt for its last action |
+| **+** `learning` | whether what it lives now may be learned from (false inside a `learn: false` session) |
+
+While the night's routine has its body, a `state` row holds only the body's part (needs,
+body, asleep, night, place, posture, holding): the brain is not running. In `talk.py` a
+`state` row (after a turn) holds the interoceptive part, the self's `policy` and `regions`.
+
+**`night`** — `phase`, `summary`, `kept`, `provenance`:
+
+* `phase: "bedtime" | "sleeping" | "waking" | "awake"` **+** `from` — each change of the
+  night's state;
+* `phase: "begin"` **+** `held_back` (`{ticks, turns, journal, journal_bytes}`: what the
+  night will not learn from — see below);
+* one row per phase as it ends (`relive`, `diary`, `consolidate`, `practice`, `connect`,
+  `tune`, `improve`, `grow`): `summary`, `kept` **+** `minutes`, `budget`, `report` (the
+  phase's numbers);
+* `phase: "report"` after the morning's save: `summary` (the whole night), `kept` (did
+  anything kept change the brain), `provenance` (of the checkpoint it saved) **+** `saved`,
+  `window`, `began`, `ended`, `phases`; an accelerated night (`run_life.py`) **+**
+  `accelerated: true`, `day`. A night that ended without its report (it failed) gets a
+  `report` row saying so.
+
+**`selfchange`** — every decision the self-change gate records: `id`, `status`
+(`refused`, `failed`, `new` (waiting for the owner), `applied`, `undone`), `files`,
+`reason` **+** `detail`, `commit`. The gate is protected; it is not edited — the life
+observes its record keeper on the one instance it makes.
+
+**`tool`** — `name`, `ok`, `approved_by` **+** `event`: by day `used` (every call, with
+`seconds`, `timed_out`, `error`), `written`, `approved` (`approved_by` `owner` or `self`,
+`network`), `rejected`; at night, from what the toolbox saved (`when: "night"`): `written`,
+`approved`, `rewritten`.
+
+**`measure`** — `name`, `result` **+** `text`: the measures run where it lives —
+`embodied` (the life's `/embodied`; `talk.py`), `aware`, `practice`, `selfother`,
+`memory` (`talk.py`). `result` keeps only the numbers (and true/false) of what was found;
+what the measure printed is in `text`.
+
+**`session.begin` / `session.end` / `marker` / `note`** — through the API (below).
+
+### People's words stay forgettable
+
+`erase` forgets a person by their row's sealed fields (`record.PERSONAL`: `text`,
+`speaker`, `to`, `label`, `note`, `name`, ... and `who`). Capture never copies anyone's
+words or name into another field: a reply cut short to be said aloud is recorded by its
+length (`aloud_chars`), not as a second copy; a measure's printout goes in `text`, never
+in `result`; a guided action's own choice keeps its verb, not its target; the owner's name
+is not in `life.start`. Tool errors and the gate's reasons
+are the entity's and the gate's own words.
+
+## The research API
+
+On the life's page server (`--port`), exactly as [contract.md](contract.md) section 3:
+`GET /api/research/head`, `GET|POST /api/research/sessions`,
+`POST /api/research/sessions/<id>/end`, `POST /api/research/markers`,
+`POST /api/research/notes`, `GET /api/research/state`, `POST /api/research/rows` (a
+protocol's rows, through `brain.research.rows.accept`), `GET /api/research/alerts` and
+`POST /api/research/resume`.
+
+* **The token** is `research/.token`: made at the life's first start, owner-only (0600;
+  made owner-only again if someone loosened it), and reused after
+  (`world.hosting.owner_token`, as the owner's other token files). Give each researcher a
+  copy, owner-only on their PC too (`scp spark:hbp/research/.token ~/.hbp/research-token
+  && chmod 600 ~/.hbp/research-token`). `talk.py` makes none: it serves no API.
+* **Every call** needs `Authorization: Bearer <token>` (compared in constant time); 401
+  without it.
+* **The home network only** (`world/home_network.py`: private, loopback, link-local and
+  the owner's overlay addresses, 100.64.0.0/10). The address checked is the connection's
+  own, never a header a client could write; a caller off the home network gets 403
+  before its token is looked at. Nothing here reaches out: the API only answers.
+* Bodies are JSON objects: `title` (sessions) and `label` / `text` (markers / notes) are
+  required; `learn` and `live` must be a literal `true` or `false`; `participants` is
+  `[{"name", "role"}]`; `who` (optional) is who did it; `meta` (optional, an object such
+  as `{"blind": true}`) is passed to `ResearchRecord.begin(meta=...)` and kept in the
+  session's file. Fields the API does not know are ignored. 400 for a malformed field,
+  404 for a session that is not open.
+* **The welfare pause.** After a welfare rule ended sessions (sustained pain or distress),
+  beginning a session answers 423 with the reason in words until the entity's next night
+  has written its `report` row, or the owner lifts it: `POST /api/research/resume` with a
+  `reason`, answered only on the life's own machine (loopback; 403 elsewhere, 409 when
+  nothing is paused), writes a `welfare.resume` row. The pause is read from the record, so
+  a restart keeps it (`record.py`).
+* **Participants** are checked against `research/participants.json` when it exists: one
+  who withdrew is refused (403, by pseudonym); a name the registry does not have may take
+  part, with a `note` row in the session saying so.
+* `GET /api/research/alerts?n=20`: `{"alerts": the welfare monitor's newest alerts,
+  "paused": the pause or null}`.
+* `POST /api/research/rows` takes only `scenario`, `measure`, `protocol.step`,
+  `perturbation` and `experiment` (`rows.py`); any other kind is 400.
+* Rows come back without their salts (the salts never leave the record: they are what
+  makes forgotten words unrecoverable). `state` is the newest `state` row, or `{}`.
+* Beginning or ending a session takes the life's lock, so what may be learned from
+  switches between two ticks and two turns.
+
+The researcher's commands (`python -m brain.research`, beside `verify|sessions|head`):
+
+```bash
+LIFE="--life http://spark:8080 --token-file ~/.hbp/research-token --who Anna"
+python -m brain.research begin $LIFE --title "first visit" --protocol greeting-v1 \
+    --participant Anna:researcher --no-learn          # prints the session's id
+python -m brain.research mark  $LIFE "it turned to look" --note "after the door"
+python -m brain.research note  $LIFE "the television was on"
+python -m brain.research state $LIFE                  # its newest sampled inside
+python -m brain.research alerts $LIFE                 # the newest welfare alerts; paused or not
+python -m brain.research end   $LIFE s-20270105-140200-a1b2 --reason "done"
+# the owner, on the Spark itself: lift the welfare pause before its next night
+python -m brain.research resume --life http://127.0.0.1:8080 --reason "I sat with it; it is calm"
+```
+
+The address must be on the home network and is reached with no proxy and no redirect
+(`brain/research/client.py`: one client for these commands and for protocols' live mode
+and the daily battery). The token is `--token-file`, else `$RESEARCH_TOKEN`, else
+`<root>/.token`. `$RESEARCH_LIFE` can stand for `--life`. Without `--life`,
+`begin|end|mark|note|resume|alerts` work on the record at `--root` directly — for when no
+life is running (a session prepared before a `talk.py` conversation); while a life holds
+the record they refuse and say to use `--life`. Directly, `begin` keeps the same rules as
+the API: refused while the welfare pause holds, and for a participant who withdrew.
+
+## `learn: false`
+
+A session begun with `"learn": false` asks that the night not learn from what happens
+while it is open ([contract.md](contract.md) section 4). The life keeps to that for every
+way the day reaches the night:
+
+| What the night learns from | How it is kept out |
+|---|---|
+| **the relived day** (`relive`: the Recorder's stretches, trained through the world step) | no tick goes to the Recorder while learning is off. At each switch the stretch in progress is dropped (shorter than a stretch, it can be neither closed nor trained) and the next one starts fresh, so memory is not carried across the gap (`Recorder.gap`). |
+| **the journal** (`consolidate`, `tune`, `connect`, `improve`, `practice`'s told family; and a full training run) | what it is told (`Mind._learn`) and its naming go to `journal.txt.unlearned` beside the journal instead. Not a text file, so neither the night nor a training run ever reads it; it is kept, so its owner can decide later. |
+| **practice drawn from its conversation** (`practice` and `improve` make questions from the transcript in `--state`) | at night the life writes `<state>.learnable`, the state without the turns spoken inside any `learn: false` session (by their timestamps against the sessions' spans), and gives that to `practice` and `improve`. |
+| **the policy, by day** | while learning is off the page's every-fourth-turn policy update is skipped (and `talk.py`'s), and the Mind's queued policy rewards are dropped at each switch, so no turn inside the session trains it; `talk.py`'s `/practice` and `/selfother` are not logged for the night's calibration. |
+
+What was lived is still **recorded** (every row, with the session's id) and
+**remembered**: its life memory (lifelog, people, the diary written from them), episodic
+memory, the transcript in its state, its autobiography and its name all keep it. The
+night's `begin` row says what it held back (`held_back`: ticks not relived, turns not
+practised, the held journal and its size); `state` rows carry `learning`.
+
+A session left open across a restart still applies: the record reloads open sessions,
+and the life starts with learning off. Several sessions may overlap; learning is off
+while any open one asked for it.
+
+**Limits, plainly.** The boundary is time. A line heard after the session ended —
+someone answering, a moment later, what it said inside — is learnable. The ticks of the
+stretch in progress when learning switches off (fewer than `sequence_length`) are lost to
+learning, not kept. The diary is memory, not learning, and is written from the whole
+day, the session included.
+
+## Cost
+
+Measured with `scripts/measure_capture_cost.py` on this repository's 4-core CPU
+container (shared with other test runs), with the tests' tiny embodied brain living as
+fast as it can (`--fast`), 300 ticks after 20 of warm-up, five repeats per setting in
+alternating order, after a discarded warm-up run. "Writer" is the time spent inside the
+record's writer per tick, measured directly (making, hashing, writing and syncing rows):
+
+| World | not recording | recording, state 1 Hz | recording, state every tick | writer, state 1 Hz | writer, state every tick |
+|---|---|---|---|---|---|
+| reference (`world.World`, `--world inprocess`) | 52.5 ticks/s (19.0 ms) | 54.1 ticks/s (18.5 ms) | 53.1 ticks/s (18.8 ms) | **0.30 ms/tick** | 0.55 ms/tick |
+| fake (`FakeWorld`, Ada talking) | 32.2 ticks/s (31.0 ms) | 31.7 ticks/s (31.6 ms) | 28.3 ticks/s (35.4 ms) | **0.42 ms/tick** | 0.72 ms/tick |
+
+Rows per tick: in the reference world `action` 1.00, `said` 0.13, `world` 0.48 (nobody
+spoke near it); in the fake room `action` 1.00, `heard` 0.25, `said` 0.44, `world` 0.41.
+An earlier identical run put the 1 Hz medians at +1.3 ms (reference) and +3.4 ms (fake)
+over not recording, and this one at -0.5 ms and +0.6 ms: the swing between runs is
+larger than the cost. "Every tick" adds the region hooks' measuring (one
+`mean(|x|)` per hooked module) on every tick, the most a tick can pay.
+
+Ticks per second on that machine vary more from run to run (±20%) than recording costs,
+so the medians above bound the cost rather than pin it; the writer's own time is the
+direct measure. A life in real time ticks every 200 ms, so recording takes well under 1%
+of its tick; on the Spark the brain's part of a tick is larger and the writer's the same,
+so the share is smaller still.
+
+**Size.** At 1 Hz state, a real-time hour of life writes **18 MB** in the reference
+world and **24 MB** in the fake room, where someone talks with it (0.43-0.58 GB a day). Most of a row is the
+chain (`prev` and `hash`, 64 hex characters each, and a salt per sealed field): an
+`action` row is ~420 bytes of which ~110 are its data (~465 once `target` is a sealed
+field, as the record now has it: about 0.8 MB more an hour); a `state` row ~1.8 kB (the 21-verb
+policy, ~25 interoceptive channels and ~16 regions). Day files are plain JSON lines;
+`gzip -9` shrinks one about 5x (a fake-room day file here: 78 kB to 16 kB), but
+`record.rows` and `verify` read only `.jsonl`, so a compressed day has to be unpacked to
+be read.
+
+## Tests
+
+`tests/test_research_capture.py`: a life in the fake world writes every kind above and the
+chain verifies; state is sampled at the rate asked, with the region hooks measuring only
+then; a film's lines are `media: true` and never answered; a life refuses a record
+another process writes; the API refuses without the token, with a wrong one, from a public
+address and from a name, accepts from loopback and the home network, and the sessions,
+markers and notes it took are in the record; the command line runs a session against a
+live server, and writes the record itself when no life does; a `learn: false` session's
+ticks are not relived while a `learn: true` session's are, its journal lines and naming go
+aside, its turns are not practised, and the night's `relive` relives exactly the rest; a
+session left open across a restart still holds; a night writes `begin`, each phase and its
+report with provenance; transitions and resting ticks are recorded; the gate and the tools
+are recorded; a measure keeps numbers and seals its words; a row that cannot be written
+does not stop the life; `run_life.py` keeps one record from infancy into real time;
+`talk.py` writes `heard`/`said`/`state`, and goes on unrecorded while a life holds the
+record.
+
+`tests/test_research_join.py` (where capture meets protocols and governance): the API
+takes a protocol's rows and only those; sustained pain ends the session with reason
+`welfare` and a live protocol waiting in it stops at once; sessions then answer 423 until
+the next night's report or the owner's `resume`, through a restart and from the command
+line; a withdrawn participant is refused and an unknown one noted.

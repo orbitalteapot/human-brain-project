@@ -46,6 +46,11 @@ itself, else ``interoception[channel]``, else ``needs[channel]``. A row without 
 leaves that rule as it was. ``replay`` runs the rules over a record afterwards, writing
 nothing: to see what a configuration would have done.
 
+Time is the row's ``t`` (record time: the life lives in real time), unless the monitor is
+given ``time_of``: a fork lives faster or slower than real time, so its monitor measures
+its own lived time (``brain/research/targets.py``), and "30 s of pain" means 30 seconds
+of its life wherever it lives.
+
 No external services: the standard library and files.
 """
 
@@ -495,8 +500,11 @@ class WelfareMonitor:
     """The rules, fed ``state`` rows by ``observe`` (a record listener)."""
 
     def __init__(self, config: Optional[Dict[str, Any]] = None, record=None,
-                 alerts_path: Optional[PathLike] = None, log: Callable[[str], None] = print):
+                 alerts_path: Optional[PathLike] = None, log: Callable[[str], None] = print,
+                 time_of: Optional[Callable[[Dict[str, Any]], float]] = None):
         self.config = config if config is not None else load_config(None)
+        #: When a row happened for the rules: its ``t``, or the being's own lived time.
+        self.time_of = time_of
         self.enabled = bool(self.config["enabled"])
         self.record = record
         self.alerts_path = Path(alerts_path) if alerts_path is not None else None
@@ -513,7 +521,7 @@ class WelfareMonitor:
         if not self.enabled or row.get("kind") != "state":
             return
         data = row.get("data") or {}
-        t = float(row.get("t") or 0.0)
+        t = float(self.time_of(row) if self.time_of is not None else row.get("t") or 0.0)
         sessions = _sessions(row.get("session"))
         for rule in self.rules:
             if rule.name in self.errors:
@@ -586,17 +594,19 @@ def current() -> Optional[WelfareMonitor]:
 
 
 def attach(record, config_path: Optional[PathLike] = None, alerts_path: Optional[PathLike] = None,
-           log: Callable[[str], None] = print) -> WelfareMonitor:
+           log: Callable[[str], None] = print,
+           time_of: Optional[Callable[[Dict[str, Any]], float]] = None) -> WelfareMonitor:
     """Watch ``record``'s state rows: the one line a life calls once its record is open.
     ``config_path`` defaults to ``<record root>/welfare.toml`` (the defaults when it is
     absent; a mistake in it is an error that stops the start, said plainly); alerts go
-    to ``<record root>/alerts.jsonl``."""
+    to ``<record root>/alerts.jsonl``. ``time_of``: the time a row happened for the
+    rules, when it is not the row's ``t`` (a fork's lived time)."""
     global _CURRENT
     root = Path(record.root)
     config = load_config(Path(config_path) if config_path is not None else root / CONFIG_NAME)
     monitor = WelfareMonitor(config, record=record,
                              alerts_path=Path(alerts_path) if alerts_path is not None else root / ALERTS_NAME,
-                             log=log)
+                             log=log, time_of=time_of)
     if monitor.enabled:
         record.listeners.append(monitor.observe)
     _CURRENT = monitor

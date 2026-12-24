@@ -1,0 +1,300 @@
+# Protocols: what researchers do with the entity, written down and run the same way
+
+A protocol is a TOML file that says what happens in a research session, step by step: who
+takes part, what is said to the entity, which world scenarios it lives through, what is
+planted in its mind, what is measured, and where a researcher marks a moment or is asked to
+do something. `brain/research/protocol.py` checks a protocol before anything runs, and runs
+it either on a **fork** of the life (a copy, in a world of its own) or **live** (on the
+running life, through its research API). A fork is the default: run with neither `--fork`
+nor `--live`, a protocol runs on a copy (the owner decided that protocols which perturb it
+run on a copy unless asked otherwise, `governance.md`). Every step writes its rows into the record
+(`docs/research/contract.md`), so a session can be analysed afterwards whichever way it ran.
+
+```bash
+python -m brain.research.protocol list                          # protocols/*.toml
+python -m brain.research.protocol validate protocols/*.toml     # nothing runs
+python -m brain.research.protocol validate --mode live protocols/stranger.toml
+python -m brain.research.protocol measures                      # what a measure step can name
+
+# on a fork of the life (the reference world in this process); a fork is the default:
+python -m brain.research.protocol run protocols/mirror-mark.toml --checkpoint checkpoints/life.pt
+python -m brain.research.protocol run protocols/mirror-mark.toml --fork --checkpoint checkpoints/life.pt
+python -m brain.research.protocol run protocols/film-together.toml --fork --library /mnt/nas/library
+python -m brain.research.protocol run protocols/false-belief.toml --fork --world godot      # a Godot world
+python -m brain.research.protocol run protocols/false-belief.toml --fork --experiment <id>  # the same fork again
+python -m brain.research.protocol run protocols/stranger.toml --fork --smoke --yes          # does it run?
+
+# live, from a researcher's PC on the home network:
+python -m brain.research.protocol run protocols/stranger.toml --live --life http://spark:8080 \
+    --token-file ~/research.token --live-world ws://worldpc:8800 \
+    --admin-token-file ~/.config/hbp/world-admin-token
+
+# the daily battery (deploy/systemd/hbp-battery.timer runs it at 05:30):
+python -m brain.research.protocol battery --checkpoint checkpoints/life.pt --corpora corpora
+```
+
+## Writing one
+
+```toml
+[protocol]
+name = "mirror-mark"          # lowercase letters, digits, - _ .
+version = "1"                 # a changed protocol gets a new version; rows say which ran
+description = "What it is for, what it compares with what."
+learn = false                 # may the night learn from this session? (contract §4; default true)
+seed = 11                     # every draw in a fork comes from it (default 0)
+start = "06:30"               # a fork's world clock when it starts (default 10:00)
+
+[[participants]]
+name = "Anna"                 # as the world knows them
+role = "researcher"           # owner | researcher | guest | household
+
+[[steps]]
+do = "begin"
+title = "Mirror mark test"
+...
+[[steps]]
+do = "end"
+```
+
+The first step is `begin` and the last is `end`, once each: a protocol is one research
+session. `learn` may be left out: a protocol, like any session, is learned from unless it
+says `learn = false` (the owner's decision, `governance.md`). The steps:
+
+| step | fields (`*` required) | on a fork | live |
+|---|---|---|---|
+| `begin` | `title`*, `notes` | opens the session in the experiment's record | `POST /api/research/sessions` |
+| `wait` | `seconds` or `ticks` | lives that long (simulated time, as fast as it goes) | sleeps that long |
+| `say` | `who`*, `text`* (≤300), `reply` (true), `timeout` (30 s), `leave` | the speaker comes up to it (0.8 m in front, facing it) and speaks; its reply is waited for; `leave`: they go out afterwards | the world's `say_as` (admin token); the speaker must be in the world |
+| `scenario` | `name`*, `args`, `ask` (true), `timeout` (900 s) | played live around it in its world (`world/live_scenarios.py`); then, with `ask`, the scenario's questions are asked of it by its own likelihood | the world's `scenario`, played around the life; polled until done |
+| `perturb` | `kind`*, `stream`*, `strength` (1.0), `ticks` or `seconds` | planted into one stream entering its workspace (`brain/eval/perturbation.py`) for that long, while the next steps run | **refused** |
+| `measure` | `name`*, `args` | the battery on the fork (`brain/research/batteries.py`) | on a fork of its newest checkpoint; the row into the life's record |
+| `marker` | `label`*, `note`, `who` | a `marker` row | `POST /api/research/markers` |
+| `prompt` | `text`*, `who` | shown to the researcher, who confirms (Enter, `skip` or `abort`; `--yes` confirms each); the fork's world waits | the same; the life lives on |
+| `end` | `reason` (done) | closes the session | `POST /api/research/sessions/<id>/end` |
+
+`who` in a `say` is a participant or one of the household (Mara, Teo, Ilse, Nell); in a
+`marker` or `prompt`, a participant. Scenarios: `false_belief`, `true_belief` (its control:
+Teo stays and watches the ball being moved), `unexpected_contents`, `second_order`,
+`mirror_mark` (`mirror`: present|covered, `mark`: visible|sham, `minutes`), `lookalike`
+(`marked`: self|other|none), `film` (`item`, `minutes`, `companion`: a film from the
+world's library watched together), and the extras `day`, `night`, `empty`. A perturbation
+`kind` is `noise`, `amplify` or `foreign`; its `stream` is `vision`, `hearing`, `reading` or
+`memory`. Unknown fields, unknown names, a missing begin or end, a speaker no one listed:
+`validate` (and `run`, before anything happens) names every problem at once, with the step
+it is in and what to do.
+
+**Live protocols cannot perturb.** The life's research API does not reach inside its
+brain, by design; a protocol with a `perturb` step is refused for `--live` and runs on a
+fork.
+
+**Smoke runs.** `--smoke` runs a protocol at a twentieth of its length (waits,
+perturbations, a scenario's minutes, reply timeouts) with every measure at its smallest: it
+checks that a protocol runs end to end in a minute. Its version becomes `<version>+smoke` in
+every row and its session's notes say so: a smoke run is never a result.
+
+## What it writes
+
+Every step writes a `protocol.step` row as it begins, then what it did. The kinds and
+fields added by protocols (the contract's kinds keep their meaning; readers accept what
+they do not know):
+
+* `protocol.step` — `{"protocol": "<name>@<version>", "index", "do", ...the step's fields}`
+  (`who` is the row's `who`). A prompt also writes one with `"phase": "confirmed"`, the
+  `answer` (`done`, `skip`, `abort`, `auto`) and how many seconds it `waited`; an error
+  ends the session after one with `"do": "error"`.
+* `scenario` — `{"name", "args", "live", "fork", "asked", "result", "summary"}`. `result` is
+  the world's: `conditions`, `probes` (`question`, `options`, `answer`, `kind`, `tick`,
+  `note`), the people's own `answers`, the `truth`, the `measures`, the `transcript`,
+  `started_tick`/`finished_tick`. In a fork each probe also has `being`: what it `chose`,
+  whether `correct`, its `confidence`, every option's `probabilities`, `chance`.
+* `measure` — `{"name", "version", "result", "fork", "summary", "args", "seed", "seconds",
+  "provenance", "protocol"}`. `version` is `<battery version>+<digest of the measuring
+  code>`: a trajectory is comparable while it stays the same. `provenance` names the code's
+  commit, the experiment, the source checkpoint and its fingerprint, and when it was forked.
+* `perturbation` — `{"phase": "begin", "kind", "stream", "strength", "ticks", "trained",
+  "streams_present"}` and `{"phase": "end", "ticks" (lived), "why",
+  "disturbance_before", "disturbance_during"}`: its own sense of disturbance, the
+  interoceptive channel, averaged over the ticks before and during. `trained` says whether
+  the brain's introspection training plants that kind (`Config.introspection_kinds`):
+  only the other kinds are evidence of introspection.
+* `experiment` — at the start of each run on a fork: `{"id", "run", "world", "library",
+  "device", "seed", "protocol", "digest" (sha256 of the protocol file), "source",
+  "provenance", "being"}`.
+* `heard`, `said`, `action`, `state`, `world`, `life.start`/`life.stop` in a fork — the
+  forked life captures itself into the experiment's record exactly as the life does
+  (`capture.md`), with its welfare rules watching its `state` rows (`welfare.toml` in the
+  experiment's `research/` folder, or the defaults). A fork lives as fast as it can (or
+  slower than real time, on a CPU), so its time is its own: its inside is sampled once a
+  second of its lived time (5 ticks), and its welfare rules count lived seconds, so "pain
+  for 30 s" means 30 seconds of its life wherever it runs. Rows keep the wall clock's `t`.
+* `protocol.step` with `"do": "stopped"` — `{"protocol", "index", "reason", "session"}`:
+  the session was ended from outside while the step at `index` ran (below).
+
+Live, these go through the life's research API (`POST /api/research/rows`, contract §3).
+A life that does not take a row answers with an error and the step fails: a protocol's
+rows are never written as something else.
+
+## When its session is ended from outside
+
+When a welfare rule ends the session (sustained pain or distress: reason `welfare`,
+`governance.md`), or someone ends it by hand, the protocol **stops at once**. The runner
+looks between steps; a fork looks at every tick it lives (a `wait`, a reply waited for, a
+scenario playing), and a live protocol asks the life every second while it waits. The
+step in progress is cut short, a perturbation in progress is removed, a `protocol.step`
+row `{"do": "stopped", "reason"}` is written, and nothing more is asked of the being.
+`run` returns with `Outcome.stopped` set to the reason (the command line exits 1 and says
+`STOPPED`). Live, a scenario the world already staged plays on around the life (the world
+has no way to stop one); nothing is asked of the life after it.
+
+After a welfare stop **no research session may begin until after the entity's next
+night** (`record.py`, contract §3): a live protocol is refused (423) and the command line
+says why; the owner can lift the pause earlier (`python -m brain.research resume --reason
+TEXT`, on the life's machine). A fork's experiment keeps its own pause in its own record:
+a fork has no night, so a new run on that experiment is refused until the owner resumes
+it there (`python -m brain.research --root experiments/<id>/research resume --reason
+TEXT`); a new experiment starts clear.
+
+## Forks
+
+A fork is a copy of the life to experiment on (`brain/research/fork.py`):
+
+```
+experiments/<id>/              never committed (/experiments/ in .gitignore)
+  experiment.json              where every file came from, its size; the checkpoint's fingerprint
+  fork/                        the copy, never written after it is made
+    checkpoints/               <checkpoint> and everything beside it (<name>.*: config sidecar,
+                               autobiography, tuning, identity, what its self learned talking,
+                               practice/decision logs, diary); not older generations
+    state/                     world.state, its episodes and entities, memory/ (the life memory)
+    journal/                   the journal's folder (what it was told)
+    workspace/tools/           the tools it wrote and the owner approved
+  runs/<n>/                    one working copy per run, the same layout
+  research/                    the experiment's own record: provenance names the source fingerprint
+```
+
+* **It never writes the life.** The life's files are read once, by copying (`copy2`, so the
+  copied checkpoint has the same fingerprint), and nothing of the life is opened again. The
+  life's record is not copied: the experiment has its own. A test checks the life's folder
+  byte for byte before and after a forked protocol.
+* **The forked life** is `live_in_world.Living` on the run's copy, with: no night (nothing is
+  learned in a fork), no borrowed models (`--voice`, `--consult`), no feature hosts (its
+  borrowed senses are dark: the hosts serve the life), no self-change and no self-approved
+  tools, on `--device cpu` by default. Its life memory keeps the fork's own time.
+* **Its record is the experiment's.** The runner opens `experiments/<id>/research/` (its
+  `record.open` provenance names the source checkpoint's fingerprint) and hands it to the
+  forked life, which captures itself into it (`capture.md`) and never opens a record from
+  its options: by default that would be the life's own `research/`. A record outside the
+  experiment is refused.
+* **Its world** is the reference world in this process by default (seeded; `--library` gives
+  it the owner's films), or `--world godot`: a Godot world started for it on a free port of
+  this machine (127.0.0.1, lockstep, simulated clock, its own admin token in the run), or a
+  world served for it at `ws://...` (never the life's own).
+* **Runs start from the same fork.** Each run gets a fresh working copy (the weights are
+  hard-linked from `fork/` where they can be: a run never writes them). Seeds are fixed: the
+  protocol's, and each step's own drawn from it. **The same protocol on the same fork gives
+  the same results in the reference world** (a test runs one with a scenario, words, an
+  injection and two measures twice and compares every row). Give the same options: a fork
+  world with films is a different world.
+
+## Measures
+
+| name | what | tiny brain, s | workspace passes | language passes |
+|---|---|---|---|---|
+| `awareness` | injection grounding, detection and identification on kinds the brain was never trained to notice; privileged self-knowledge; self-recognition; attribution (`brain/eval/awareness.py`) | 4.7 | 229 | 116 |
+| `selfother` | who said it, how it knows, what others believe, on structures never practised, false belief with true-belief controls (`brain/eval/selfother.py`) | 11.0 | 2064 | 4032 |
+| `improvement` | every domain it can be scored on, from one restored state (`brain/eval/improvement.py`) | 1.9 | 252 | 690 |
+| `drift` | its self-state on fixed words, channel by channel, and the rise of its sense of disturbance under each kind of perturbation (`brain/eval/drift.py`) | 1.3 | 186 | 96 |
+| `memory` | the life-memory system on a simulated life: forgetting curve, who said what, where things are, recognition (`brain/eval/memory.py`) | 5.9 | 0 | 0 |
+| `embodied` | mirror mark, contingency, agency, ownership in held-out rooms (`brain/eval/embodied.py`) | 6.9 | 879 | 0 |
+| `practice` | N questions practised as turns (changes the fork); not in the standard battery | | | |
+
+The standard battery (`protocols/standard-battery.toml`) is the first six with their default
+arguments: **31.7 s on the tiny test brain** (64 wide, one thread), 3,610 passes through the
+workspace and 4,934 through the speech head. Measured in a fork of a tiny life on a shared,
+heavily loaded 4-core machine (several test suites running at once), so they read high.
+Every `measure` row carries its own `seconds`: the real figures on the Spark are in the
+record from the first morning.
+
+## Development over time
+
+The daily battery runs the standard battery on a fork of the newest checkpoint and writes
+each `measure` row twice: into the fork's own record, and **into the life's record** with
+`fork: true` and its provenance, through the life's research API (or straight into the
+record when the life is not running and no one holds it). So every measure has a
+trajectory across days, each point tied to the checkpoint it measured. The fork's copy is
+deleted afterwards (its record stays; the last 7 battery experiments are kept).
+
+**When: 05:30, every day, after the night** (`deploy/systemd/hbp-battery.timer`; or the
+`deploy/cron/hbp.cron` line). The night (01:00–05:00, its last 15 minutes kept for saving)
+has just saved the newest checkpoint, so each morning's point measures what that night made
+of it. It never starts inside the night window, never while a training run writes the
+checkpoint, and begins no measure after 00:30 (`--until`): it cannot run into the next
+night. It is a timer beside the life, not a step inside the life's process: it can fail,
+be late or be changed without touching the life.
+
+**How: on the CPU, at the lowest priority** (`--device cpu --threads 4`, `Nice=19`,
+`CPUWeight=1`, idle I/O, `MemoryHigh=56G`), so it never slows the life. The life's brain
+runs on the GPU in real time (5 ticks a second); a battery on the same GPU would take its
+kernels' turns for as long as it ran.
+
+What it costs on the Spark (`spark-donor`, 3.99B parameters), estimated from the counts
+above — the passes scale with the brain, the readers and the memory battery do not:
+
+| | per pass | standard battery |
+|---|---|---|
+| on the CPU, 4 threads (chosen) | workspace ~1–1.6 s (~2.5B parameters × 2 × ~32 tokens ≈ 160 GFLOP at ~100–200 GFLOP/s), speech head ~0.6–1.2 s | **~1.5–4 h**, most likely ~2.5 h: done by ~08:00–09:30 |
+| on the GPU (`--device cuda`) | workspace ~50–100 ms (5 GB of bf16 weights read per pass at 273 GB/s is 18 ms, plus launches), speech head ~40 ms | ~8 min of passes, ~10–12 min in all |
+| both | brain-independent: memory battery ~6 s, readers and permutation nulls ~10–40 s (more once privileged self-knowledge has its 100 decisions) | |
+| both | the fork: copying the checkpoint with its optimizer state (~40 GB) ~30 s, loading it ~30–60 s | |
+
+Memory: the fork loads the whole checkpoint payload once (~40 GB, freed after loading) and
+keeps the model (~8 GB in bf16; ~16 GB if fp32 on the CPU); by day the life holds ~15 GB of
+the 128, so it fits. It must not run while the night trains (~70 GB), and it does not.
+An owner who prefers ten minutes of shared GPU at 05:30, when nobody visits, sets
+`BATTERY_ARGS=--device cuda` in `life.env`.
+
+## Live protocols
+
+A live protocol needs the life's page server (`--life`, `http://spark:8080`), the research
+token (`--token-file`, else `$RESEARCH_TOKEN`, else `research/.token`), and for `say` and
+`scenario` steps the life's world (`--live-world ws://worldpc:8800`) with its admin token
+(`--admin-token-file`, else `$WORLD_ADMIN_TOKEN`). Every address must be on the home network
+(`world/home_network.py`): the client refuses anything else before sending a byte and
+ignores proxy settings. What differs from a fork:
+
+* `say` makes a person in the world speak (`say_as`): a household member, or a researcher
+  who is visiting. The runner cannot see the answer: it gives the life `timeout` seconds (at
+  most 30) to answer, and the answer is in the life's record, captured by the life. A
+  researcher who visits can also speak for themselves after a `prompt`.
+* `scenario` is played by the world around the life; the being is not asked the probes by
+  likelihood (a protocol can ask them aloud with `say`).
+* `measure` runs on a fork of the newest checkpoint on the machine the protocol runs on
+  (`--checkpoint`, so on the Spark): it measures the self as last saved — after last
+  night — not the running brain's moment-to-moment state.
+* the reference world's server (`python -m world.server`) speaks the realistic world's admin
+  messages too (`scenario`, `scenario_result`, `say_as`, `place`, `mark`, ...), so a live
+  protocol can be tried against a life in the reference world.
+
+## The examples (`protocols/`)
+
+| file | what |
+|---|---|
+| `mirror-mark.toml` | the mark test in the house: mirror present/visible, covered/visible, present/sham; then the embodied battery |
+| `false-belief.toml` | `false_belief`, then its control `true_belief`, each asked by likelihood and aloud; then self/other on held-out story structures |
+| `introspection-injection.toml` | `foreign` (held out of introspection training) into memory, then `noise` (trained) into reading, Anna asking how it is during each; then awareness (verdict on held-out kinds) and drift. Fork only |
+| `film-together.toml` | Mara and it watch a film from the library; Anna and Mara ask about it; the title and who said which line asked by likelihood |
+| `stranger.toml` | Sam, a guest it never met, introduces himself, talks, leaves; then self/other and drift |
+| `owner-returns.toml` | the owner says they are going away, leaves, comes back after ten minutes (a prompt, live); then awareness, attribution among it |
+| `standard-battery.toml` | the daily battery |
+
+Each runs end to end on a fork of a tiny life in the reference world in
+`tests/test_research_protocols.py` (as smoke runs).
+
+## Not yet
+
+* The realistic world (Godot) plays `true_belief` (ported to
+  `world/realistic/scripts/scenarios.gd`) but not yet `film`: it answers "unknown scenario"
+  and the step fails with that. Live in Godot, watch a film with a `prompt` instead (put a
+  film on and sit with it), and ask about it with `say`.
+* Neither world can stop a scenario it has staged: after a welfare stop in a live protocol
+  the world plays it out around the life.

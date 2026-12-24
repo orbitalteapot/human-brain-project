@@ -42,6 +42,14 @@ accelerated days in the fast reference world, then real time in the realistic on
 **Accelerated** (``--accelerated STEPS``): ``--beings`` headless worlds, one being each,
 living ``sequence_length`` ticks then learning from them, step after step, with a
 caregiver guiding it early in life (``--guidance``). Saved every ``--save-every`` steps.
+
+**The research record** (real time; ``docs/research/capture.md``): everything it heard,
+said and did, what happened to it, its inside sampled ``--research-state-hz`` times a
+second, its nights, its changes to itself and its tools go into ``--research-root``
+(``research/`` beside the checkpoints; ``--no-research`` for none), and the page on
+``--port`` serves the research API (token in ``research/.token``, home network only).
+While a research session that asked not to be learned from is open, what it lives is
+recorded and remembered but kept out of its nights.
 """
 
 from __future__ import annotations
@@ -187,12 +195,15 @@ class OneAtATime:
 
 
 def improve_night(args, trainer, journal, corpus, tuner, voice=None, episodic=None,
-                  log: Callable[[str], None] = print, **common):
+                  log: Callable[[str], None] = print, research=None, state=None, **common):
     """The night's ``improve`` phase (``brain/agency/improve.py``), wired as ``night.py``
     wires it: its weakest measured domain, a means chosen, kept only if the target rose
     more than a control; changes to its code only through the owner's gate
     (``--self-change``). ``voice``: a model already loaded (the live Mind's), else
-    ``--voice`` is loaded for it."""
+    ``--voice`` is loaded for it. ``research``: the record, which gets a ``selfchange``
+    row for each of the gate's decisions; ``state``: the mind state its questions are
+    drawn from (default ``--state``; the life passes one without what was lived in
+    research sessions that asked not to be learned from)."""
     from brain.agency.improve import improve_phase
     from brain.guard.selfchange import SelfChange
 
@@ -203,11 +214,41 @@ def improve_night(args, trainer, journal, corpus, tuner, voice=None, episodic=No
     repo = Path(__file__).resolve().parent
     gate = (SelfChange(repo, mode=self_change_mode(args))
             if (repo / ".git").exists() else None)
+    if research is not None:                                            # research
+        research.watch_gate(gate)
     approval, hidden = helper_settings(args)
     return improve_phase(
         trainer, journal, corpus, episodic, trainer.self_model, checkpoint=args.checkpoint,
-        state=args.state, workspace=getattr(args, "workspace", Path("workspace")), tuner=tuner,
-        voice=voice, gate=gate, self_approval=approval, hidden=hidden, log=log, **common)
+        state=state or args.state, workspace=getattr(args, "workspace", Path("workspace")),
+        tuner=tuner, voice=voice, gate=gate, self_approval=approval, hidden=hidden, log=log,
+        **common)
+
+
+# >>> research ------------------------------------------------------------------------
+def open_research(args, log: Callable[[str], None] = print):
+    """The research record this life writes (``docs/research/capture.md``), or None
+    (``--no-research``, or options made by hand without ``research_root``), with the
+    welfare rules watching it (``brain/research/welfare.py``: ``<root>/welfare.toml`` or
+    the defaults). A life that cannot open its record, or whose welfare rules cannot be
+    read, does not start: one process writes the record, and its welfare is watched."""
+    from brain.research.capture import TOKEN_FILE, open_capture, research_root
+    from brain.research.record import RecordLocked
+
+    root = research_root(args)
+    if root is None:
+        return None
+    hz = float(getattr(args, "research_state_hz", 1.0) or 0.0)
+    try:
+        capture = open_capture(root, state_hz=hz, log=log, welfare=True)
+    except RecordLocked as error:
+        raise SystemExit(f"Not living: {error}. One process writes the research record; stop "
+                         f"the other, or pass --research-root (or --no-research).") from error
+    except ValueError as error:                 # research/welfare.toml: said where, never guessed
+        raise SystemExit(f"Not living: the welfare rules cannot be read: {error}") from error
+    log(f"[research] recording into {root} (its inside {hz:g} times a second); the research "
+        f"API's token is {root / TOKEN_FILE}")
+    return capture
+# <<< research
 
 
 def self_change_mode(args) -> str:
@@ -264,9 +305,12 @@ def accelerated(args, cfg, device) -> int:
 
 # ------------------------------------------------------------------ real time
 class Living:
-    """The real-time loop: one being, one world, a session and (usually) a Mind."""
+    """The real-time loop: one being, one world, a session and (usually) a Mind.
 
-    def __init__(self, args, cfg, device):
+    ``research``: a ``brain.research.capture.Capture`` already open (``run_life.py``'s,
+    kept open across its stages); otherwise the life opens its own from ``args``."""
+
+    def __init__(self, args, cfg, device, research=None):
         from brain import Brain
         from brain.checkpoint import load_compatible
         from brain.embodiment.life import Being, Recorder
@@ -276,6 +320,17 @@ class Living:
         from brain.selfhood import Body
 
         self.args, self.cfg, self.device = args, cfg, device
+        # >>> research: the record of its life, opened first — a research life that cannot
+        # record does not start (docs/research/capture.md)
+        self.research = research if research is not None else open_research(args)
+        self._owns_research = research is None and self.research is not None
+        # Welfare (brain/research/welfare.py): its rules over the state rows this life
+        # writes; one monitor per record (run_life.py's is attached when it opens it).
+        self.welfare = self.research.watch_welfare() if self.research is not None else None
+        self._learning, self._world_turn, self._stopped = True, False, False
+        self._unlearned_ticks, self._night_reported = 0, True
+        self._tools_before: dict = {}
+        # <<< research
         model = Brain(cfg).to(device=device, dtype=cfg.torch_dtype)
         if args.checkpoint.exists():
             payload = torch.load(args.checkpoint, map_location=device, weights_only=False)
@@ -317,8 +372,19 @@ class Living:
 
             def locked(*a, **k):
                 with self.lock:
-                    return turn(*a, **k)
+                    self._learning_now()                                    # research
+                    result = turn(*a, **k)
+                    if self.research is not None and not self._world_turn:   # research
+                        self._page_turn(a, k, result)
+                    return result
             self.mind.turn = locked
+        self._journal = self.mind.journal if self.mind is not None else None    # research
+        if self.research is not None:                                        # research
+            self.research.lock = self.lock
+            self.research.on_learning.append(self._learning_changed)
+            self.research.watch_model(model)
+            if self.mind is not None:
+                self.research.watch_toolbox(self.mind.toolbox)
         self.world = world_factory(args.world, cfg, args.seed, realtime=not args.fast)(0)
         if hasattr(self.world, "attach_record"):        # robot: its safety rows, in the record
             self.world.attach_record(getattr(self, "research", None))
@@ -347,6 +413,13 @@ class Living:
         self.replies: list = []                   # (tick, heard, speaker, reply)
         self.nights: list = []                    # NightReport of each night lived
         # <<< life
+        if self.research is not None:                                        # research
+            self.research.life_start(
+                checkpoint=args.checkpoint, name=self.identity.name or called, world=args.world,
+                preset=getattr(args, "preset", None), modalities=cfg.modalities,
+                stage="realtime")
+            with self.lock:                       # a session left open asked not to learn
+                self._learning_changed(self.research.learning())
 
     # >>> life ------------------------------------------------------- joining, naming
     def _join(self, kind: str = "being"):
@@ -371,7 +444,7 @@ class Living:
         previous = self.identity.name
         naming = self.identity.give(name, given_by)
         self_model = self.mind.self_model if self.mind is not None else None
-        remember_naming(self_model, naming, self.args.journal,
+        remember_naming(self_model, naming, self._journal_now(self.args.journal),   # research
                         age_years=float(self.session.state.age_years), previous=previous)
         rename = getattr(self.world, "rename", None)
         if callable(rename):
@@ -417,6 +490,7 @@ class Living:
 
         self.save()
         args, cfg = self.args, self.cfg
+        learnable = self._night_begins()                                # research
         trainer = LifespanTrainer(Brain(cfg), cfg, self.device, total_steps=args.total_steps,
                                   curriculum=Curriculum(cfg), features=self.features)  # life
         if args.checkpoint.exists():
@@ -451,7 +525,7 @@ class Living:
             phases["consolidate"] = consolidate_phase(trainer, journal, corpus, None,
                                                       trainer.self_model, **common)
             phases["practice"] = practice_phase(trainer, journal, corpus, None, trainer.self_model,
-                                                state=args.state, logs=args.checkpoint, **common)
+                                                state=learnable, logs=args.checkpoint, **common)
             phases["tune"] = tune_phase(trainer, journal, corpus, self.tuner, None,
                                         trainer.self_model, since=began, **common)
             connect = connect_phase(trainer, journal, corpus, since=began, **common)
@@ -460,7 +534,8 @@ class Living:
             # >>> improve: brain/agency/improve.py, as night.py wires it
             phases["improve"] = improve_night(
                 args, trainer, journal, corpus, self.tuner,
-                voice=self.mind.instruments.voice if self.mind is not None else None, **common)
+                voice=self.mind.instruments.voice if self.mind is not None else None,
+                research=self.research, state=learnable, **common)
             # <<< improve
         # >>> life: growing up at night — accelerated days in the reference house
         schedule = getattr(args, "grow_schedule", None)
@@ -471,7 +546,91 @@ class Living:
                 trainer, schedule, lambda: reference_worlds(cfg, getattr(args, "beings", 4), args.seed),
                 schedule.fading(getattr(args, "guidance", 0.8)))
         # <<< life
+        if self.research is not None:                                   # research
+            phases = {name: self._recorded_phase(name, run) for name, run in phases.items()}
         return phases
+
+    # >>> research ------------------------------------------------------- the night
+    def _night_begins(self):
+        """The night is starting: a ``night`` row saying what it will not learn from, and
+        the mind state its practice and improve phases draw questions from — ``--state``,
+        or a copy without the turns of research sessions that asked not to be learned
+        from (``<state>.learnable``)."""
+        args, research = self.args, self.research
+        if research is None:
+            return args.state
+        from brain.research.capture import held_journal, spans_contain, tool_inventory
+
+        self._tools_before = tool_inventory(getattr(args, "workspace", Path("workspace")))
+        learnable, turns = args.state, 0
+        spans = research.unlearned_spans()
+        if spans and Path(args.state).exists():
+            from brain.memory import MindState
+
+            state = MindState.load(args.state)
+            kept = [t for t in state.transcript if not spans_contain(spans, t.timestamp)]
+            turns = len(state.transcript) - len(kept)
+            if turns:
+                state.transcript = kept
+                learnable = Path(args.state).with_name(Path(args.state).name + ".learnable")
+                state.save(learnable)
+        held = held_journal(args.journal)
+        research.night("begin", held_back={
+            "ticks": self._unlearned_ticks, "turns": turns,
+            "journal": str(held) if held.exists() else None,
+            "journal_bytes": held.stat().st_size if held.exists() else 0})
+        self._unlearned_ticks = 0
+        return learnable
+
+    def _recorded_phase(self, name: str, run):
+        """A night phase that writes a ``night`` row when it ends: its summary, whether
+        what it did was kept, its minutes and its report's numbers."""
+        def recorded(minutes: float):
+            began = time.monotonic()
+            try:
+                result = run(minutes)
+            except Exception as error:  # noqa: BLE001 — written, then the night reports it
+                self.research.night(name, summary=f"failed: {type(error).__name__}: {error}",
+                                    kept=False, minutes=round((time.monotonic() - began) / 60, 3))
+                raise
+            out = dict(result or {})
+            extra = {"report": out["report"]} if isinstance(out.get("report"), dict) else {}
+            self.research.night(name, summary=str(out.get("summary", "")), kept=bool(out.get("kept")),
+                                minutes=round((time.monotonic() - began) / 60, 3),
+                                budget=round(float(minutes), 3), **extra)
+            return result
+        return recorded
+
+    def _night_report(self, report, saved=None) -> None:
+        """The night's ``report`` row, after the save: its phases, whether anything kept
+        changed the brain, and the provenance of the checkpoint it left; and a ``tool``
+        row for each helper the night wrote or approved."""
+        research = self.research
+        if research is None:
+            return
+        from brain.research.capture import tool_inventory
+        from brain.research.record import provenance
+
+        self._night_reported = True
+        research.tools_changed(self._tools_before,
+                               tool_inventory(getattr(self.args, "workspace", Path("workspace"))))
+        research.night("report", summary=report.describe(), kept=bool(report.changed),
+                       saved=saved, window=report.window, began=report.began, ended=report.ended,
+                       phases=[{k: p.get(k) for k in ("phase", "minutes", "summary", "kept")}
+                               for p in report.phases],
+                       provenance=provenance(checkpoint=self.args.checkpoint))
+
+    def _night_moved(self, before: str, now: str) -> None:
+        """Bedtime, asleep, waking, awake: a ``night`` row at each change; a night that
+        ended without its report (it failed) gets one saying so."""
+        if now == "bedtime":                 # before the night's thread exists
+            self._night_reported = False
+        self.research.night(now, **{"from": before})
+        if before == "sleeping" and not self._night_reported:
+            self._night_reported = True
+            self.research.night("report", summary="the night wrote no report (see the log)",
+                                kept=False)
+    # <<< research
 
     def _woke(self, report) -> None:
         """Morning: what the night kept is saved, and the living brain takes it."""
@@ -480,6 +639,7 @@ class Living:
 
         trainer = getattr(self, "trainer", None)
         if trainer is None:
+            self._night_report(report)                                  # research
             return
         self.nights.append(report)                                      # life
         remember_night(trainer.self_model, report)
@@ -491,6 +651,7 @@ class Living:
             save_tuner(self.tuner, self.args.checkpoint)
             if self.mind is not None:
                 self.mind.tuner.load_state(self.tuner.state())
+        saved = None
         if report.changed:
             saved = trainer.save(self.args.checkpoint)
             print(f"[night] saved: {saved.get('saved')}")
@@ -498,6 +659,7 @@ class Living:
                 load_compatible(self.model, trainer.model.state_dict())
                 self.model.eval()
         self.trainer = None
+        self._night_report(report, saved=None if saved is None else bool(saved.get("saved")))  # research
 
     # ------------------------------------------------------------- each tick
     def tick(self) -> None:
@@ -512,13 +674,24 @@ class Living:
         if getattr(session, "life", None) is not None:      # life memory: what it lived, kept
             with self.lock:
                 session.life.observe(obs)
+        research, night_was = self.research, self.night.state          # research
         override = self.night.tick(obs)
+        if research is not None and self.night.state != night_was:      # research
+            self._night_moved(night_was, self.night.state)
         if override is not None:
+            if research is not None:                                    # research
+                self._record_resting(obs, override)
             self._send(override, "none")
             self._status(obs, override, asleep=self.night.state != "awake")
             self._timed(began, world_before)
             return
         with self.lock:
+            # >>> research: what it heard and what happened, before it answers; its inside
+            # sampled on this tick (the region hooks measure only on such a tick)
+            self._learning_now()
+            sample = research is not None and research.state_due()
+            heard_rows = self._record_heard(obs) if research is not None else {}
+            # <<< research
             moment = being.perceive(cfg)
             world = {k: v.to(self.device) for k, v in stack([moment], session.tokenizer, cfg).items()}
             session.world = world
@@ -533,7 +706,7 @@ class Living:
             # but not answered: nobody on a screen is talking to it.
             spoken = [h for h in obs.heard
                       if h.text and not h.own and h.speaker not in MEDIA_SPEAKERS]
-            reply = None
+            reply, result, said = None, None, None
             if spoken:
                 # Its owner's words before anyone else's (the household chatters too).
                 said = next((h for h in reversed(spoken) if h.speaker == self.owner), spoken[-1])
@@ -543,9 +716,14 @@ class Living:
                     self.named(given, said.speaker)
                 # <<< life
                 if self.mind is not None:
-                    reply = self.mind.turn(said.text, said.speaker or "someone")["reply"]
+                    self._world_turn = True             # research: recorded below, not as the page's
+                    try:
+                        result = self.mind.turn(said.text, said.speaker or "someone")
+                    finally:
+                        self._world_turn = False
                 else:
-                    reply = session.respond(said.text, said.speaker or "someone")["reply"]
+                    result = session.respond(said.text, said.speaker or "someone")
+                reply = result["reply"]
                 self.replies.append((obs.tick, said.text, said.speaker, reply))
             else:
                 session.perceive(moment.heard_text)
@@ -570,13 +748,136 @@ class Living:
                                      led=led, guided=guided)
             feel([being], [record])
             tokens = session.tokenizer.encode(moment.heard_text)
-            self.recorder.add(record, {k: v[0] for k, v in world.items()}, tokens,
-                              frame=being.views[-1] if "vision" in cfg.modalities
-                              and being.views else None)
+            if self._learning:              # research: learn:false sessions are not relived
+                self.recorder.add(record, {k: v[0] for k, v in world.items()}, tokens,
+                                  frame=being.views[-1] if "vision" in cfg.modalities
+                                  and being.views else None)
+            else:
+                self._unlearned_ticks += 1
             needs = dict(zip(NEEDS, world["needs"][0].tolist()))
             self._status(being.observation, sent, value=float(chosen["value"][0]),
                          needs=needs)
+            if research is not None:                                    # research
+                self._record_tick(obs, said, result, heard_rows, sent, action, guided,
+                                  {k: v[0] for k, v in chosen.items()}, needs, sample)
         self._timed(began, world_before)
+
+    # >>> research ---------------------------------------------- what the tick writes
+    def _record_heard(self, obs, **extra) -> dict:
+        """A ``heard`` row for each line heard this tick (its own voice heard back is in
+        its ``said`` rows), and a ``world`` row for what happened; the rows by line."""
+        rows = {}
+        for heard in obs.heard:
+            if heard.text and not heard.own:
+                row = self.research.heard(heard, tick=obs.tick, **extra)
+                if row is not None:
+                    rows[id(heard)] = row["seq"]
+        self.research.world(obs, tick=obs.tick)
+        return rows
+
+    def _record_tick(self, obs, said, result, heard_rows, sent, own, guided, chosen, needs,
+                     sample) -> None:
+        """What it said (the Mind's thoughts and reply, with the line it answers; or its
+        own speech), what it did, and — on a sampled tick — its inside."""
+        from brain.research.capture import inner_state, mind_policy
+        from world.api import VERBS
+
+        research, tick = self.research, obs.tick
+        if result is not None and said is not None:
+            # What was said aloud is the reply made speakable and cut to 200 characters:
+            # its length, when that differs (the words are the reply's, sealed in it).
+            extra = ({"aloud_chars": len(sent.say)}
+                     if sent.say and sent.say != result.get("reply") else {})
+            if self.mind is not None:
+                extra["policy"] = mind_policy(self.mind)
+            research.turn(result, to=said.speaker or "someone", tick=tick,
+                          answers=heard_rows.get(id(said)), **extra)
+        elif sent.say:
+            research.said(sent.say, kind="speech", tick=tick)
+        research.action(sent, guided=guided, tick=tick, own=own)
+        if not sample:
+            return
+        policy = {}
+        if "verb_probs" in chosen:
+            policy = {verb: round(float(p), 4) for verb, p in zip(VERBS, chosen["verb_probs"].tolist())}
+            policy["speak"] = round(float(chosen["speak_p"]), 4)
+        body = obs.body
+        research.state({
+            "needs": {k: round(float(v), 4) for k, v in needs.items()},
+            "body": {k: round(float(v), 4) for k, v in (self.session.world_body or {}).items()},
+            **inner_state(self.session), "policy": policy,
+            "value": round(float(chosen["value"]), 4), "agency": round(float(self.being.last_agency), 4),
+            "asleep": bool(body.asleep), "night": self.night.state,
+            "place": getattr(getattr(self.session, "life", None), "place", "") or None,
+            "posture": body.posture, "holding": body.holding,
+            "learning": self._learning}, tick=tick)
+
+    def _record_resting(self, obs, sent) -> None:
+        """A tick the night's routine took (to bed, asleep, waking): what reached it while
+        the brain did not perceive, what its body did when it did anything, and — on a
+        sampled tick — its body's state."""
+        from brain.embodiment.senses import INTEROCEPTION, interoception, needs
+
+        research, night = self.research, self.night.state
+        sample = research.state_due(arm=False)       # the brain does not run on such a tick
+        self._record_heard(obs, night=night)
+        if sent.verb != "none" or any(abs(v) > 1e-6 for v in (sent.forward, sent.strafe, sent.turn)):
+            research.action(sent, guided=True, tick=obs.tick, by="night")
+        if sample:
+            body = obs.body
+            research.state({
+                "needs": {k: round(v, 4) for k, v in needs(body).items()},
+                "body": dict(zip(INTEROCEPTION, (round(v, 4) for v in interoception(body)))),
+                "asleep": bool(body.asleep), "night": night,
+                "place": getattr(getattr(self.session, "life", None), "place", "") or None,
+                "posture": body.posture, "holding": body.holding,
+                "learning": self._learning}, tick=obs.tick)
+
+    def _page_turn(self, args, kwargs, result) -> None:
+        """A turn taken outside the world (the page's ``/api/say`` or its microphone): the
+        words that reached it and its answer, marked ``via: page``."""
+        heard = args[0] if args else kwargs.get("heard", "")
+        speaker = args[1] if len(args) > 1 else kwargs.get("speaker", "you")
+        from brain.research.capture import mind_policy
+
+        row = self.research.words(str(heard), speaker=str(speaker or ""), via="page")
+        self.research.turn(result, to=str(speaker or ""), via="page", policy=mind_policy(self.mind),
+                           answers=row["seq"] if row is not None else None)
+
+    def _learning_now(self) -> None:
+        """(Under the life's lock.) What may be learned from follows the record: a session
+        can end without the life's lock — a welfare rule ends sessions from inside the
+        record, and a record listener must never take this lock (the tick holds it while
+        it writes) — so each tick and each turn look."""
+        if self.research is not None:
+            learning = self.research.learning()
+            if learning != self._learning:
+                self._learning_changed(learning)
+
+    def _learning_changed(self, learning: bool) -> None:
+        """A research session began or ended (under the life's lock): while any open one
+        asked not to be learned from, nothing lived goes to the night's relived stretches,
+        journal lines go aside (``journal.txt.unlearned``), and the policy's queued
+        rewards are dropped at each change, so no turn inside it trains it."""
+        if learning == self._learning:
+            return
+        self._learning = learning
+        if self.mind is not None:
+            self.mind.journal = self._journal_now(self._journal)
+            for queued in ("_pending_states", "_pending_actions", "_pending_rewards"):
+                pending = getattr(self.mind, queued, None)
+                if hasattr(pending, "clear"):
+                    pending.clear()
+        self.recorder.gap()
+
+    def _journal_now(self, journal):
+        """The journal what it is told goes to now: aside while learning is off."""
+        if journal is None or self._learning:
+            return journal
+        from brain.research.capture import held_journal
+
+        return held_journal(journal)
+    # <<< research
 
     # >>> life -------------------------------------------------- acting, timing, sound
     def _send(self, action, kind: str):
@@ -679,10 +980,14 @@ class Living:
 
             print("Measuring in held-out rooms (mirror mark, contingency, agency, ownership)...")
             with self.lock:
+                lines = []
                 for text in embodied_command(self.model, self.cfg,
                                              age_years=self.session.state.age_years):
                     print(text)
+                    lines.append(text)
                 self.model.eval()
+            if self.research is not None:                               # research
+                self.research.measure("embodied", lines=lines)
         elif line == "/how":
             print(self.mind.how_are_you() if self.mind is not None else self.body.describe())
         elif line == "/name":                                           # life
@@ -711,14 +1016,22 @@ class Living:
 
                 save_mind(self.mind, self.args.checkpoint)
 
-    def close(self) -> None:                                            # life
-        """Leave the world (the body goes) and stop the feature port it opened."""
+    def close(self, reason: str = "closed") -> None:                     # life
+        """Leave the world (the body goes) and stop the feature port it opened; the
+        research record gets ``life.stop`` and, if this life opened it, is closed."""
         try:
             self.world.leave(self.being.name)
         finally:
             server = getattr(self.args, "_feature_server", None)
             if server is not None:
                 server.stop()
+            if self.research is not None and not self._stopped:        # research
+                self._stopped = True
+                self.research.life_stop(reason=reason, ticks=self.timing["ticks"],
+                                        latency={k: round(v, 3) for k, v in self.latency().items()},
+                                        nights=len(self.nights))
+                if self._owns_research:
+                    self.research.close()
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -785,6 +1098,9 @@ def build_parser() -> argparse.ArgumentParser:
     from brain.regionparallel.launch import add_feature_arguments
 
     add_feature_arguments(parser)                                       # life: borrowed senses
+    from brain.research.capture import add_arguments as research_arguments
+
+    research_arguments(parser)                                          # research
     return parser
 
 
@@ -804,7 +1120,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         from brain.interface import create_app, serve
 
         app = create_app(session=living.session, mode="live", mind=living.mind,
-                         checkpoint=args.checkpoint)
+                         checkpoint=args.checkpoint, research=living.research)  # research
         threading.Thread(target=serve, args=(app, args.host, args.port), daemon=True).start()
 
     def typed() -> None:

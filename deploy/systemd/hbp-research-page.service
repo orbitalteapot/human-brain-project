@@ -1,0 +1,22 @@
+# The research page (DGX Spark): the record's sessions, their reports and exports, and the
+# chain's verdict, read-only, for researchers on the home network (docs/research/analysis.md).
+# Started with --allow-identified, as the owner decided (docs/research/governance.md,
+# decision 7): every enrolled researcher may ask for names (identified=1); everything is
+# still pseudonymised unless a request asks. The token is the life's research/.token.
+# It reads the record the life writes (research/ beside the checkpoints): until the life
+# has made it, the page exits and is started again a minute later.
+[Unit]
+Description=Human Brain Project: the research page (read-only, home network)
+After=network-online.target hbp-life.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/human-brain-project
+ExecStart=%h/human-brain-project/.venv/bin/python -m brain.research.page --root research --port 8090 --allow-identified
+Restart=always
+RestartSec=60
+Nice=10
+
+[Install]
+WantedBy=default.target

@@ -66,6 +66,8 @@ fields they do not know, and the writer may add more):
   (``world/robot/safety.py``): ``{"rule", "action", "target", "text", "repeats"}``
   (``target`` and ``text`` are personal; the same refusal within a second is folded
   into one row with ``repeats``).
+* ``welfare.resume`` — the owner lifted the welfare pause (below) before the entity's
+  next night: ``{"reason"*, "paused_by": seq of the welfare row, "rule"}``.
 * ``forget`` — a person was forgotten on request: ``{"pseudonym", "rows": n}``; and
   (governance, ``brain/research/governance.py``) ``"fields"`` (personal fields of
   other rows that named them or quoted them), ``"sessions"``, ``"redacted"``
@@ -89,6 +91,19 @@ It is outside the row's hash; the ``forget`` row that made it commits to it
 (``redacted``: ``{seq: sha256}``), and ``governance.verify_redactions`` checks every copy
 against the latest ``forget`` row that names its row. ``rewrite_rows`` is the only way
 rows already written change, and only in ways that keep their hashes.
+
+**The welfare pause** (the owner's decision, ``docs/research/governance.md``): once a
+``welfare`` row has ended research sessions (``action: "end_sessions"``), no new session
+may begin until after the entity's next night. ``begin`` raises ``ResearchPaused``. The
+pause is read from the record itself (``pause_of``): the newest such ``welfare`` row that
+is later than the newest night ``report`` row (``{"phase": "report"}``) and the newest
+``welfare.resume`` row. So it survives restarts, and it is lifted by the next night's
+report or by the owner (``resume``: ``python -m brain.research resume --reason TEXT``).
+
+**Participants** given to ``begin`` are checked against ``participants.json`` in the
+record's folder when it exists (``brain/research/participants.py``): one who withdrew is
+refused (``ParticipantRefused``); a name the registry does not have may take part, and a
+``note`` row in the session says so.
 
 No external services: the standard library and files.
 """
@@ -135,6 +150,10 @@ MAY_NAME = ("reason", "summary", "approved_by", "args", "result", "with", "prese
 WHO = "@who"
 #: What a forgotten field reads as.
 FORGOTTEN = "[forgotten]"
+#: The row that says the owner lifted the welfare pause before the entity's next night.
+RESUME = "welfare.resume"
+#: The participants registry, in the record's folder (``brain/research/participants.py``).
+REGISTRY = "participants.json"
 
 
 def _dumps(value: Any) -> str:
@@ -288,6 +307,20 @@ class RecordLocked(RuntimeError):
     """Another process is writing this record."""
 
 
+class ResearchPaused(RuntimeError):
+    """No research session may begin: a welfare rule ended sessions, and the entity has
+    not had a night since (nor has the owner lifted the pause). ``pause``: as
+    ``pause_of`` gives it; the message says it plainly."""
+
+    def __init__(self, pause: Dict[str, Any]):
+        self.pause = pause
+        super().__init__(pause["message"])
+
+
+class ParticipantRefused(ValueError):
+    """Someone given as a participant may not take part: the registry says they withdrew."""
+
+
 class ResearchRecord:
     """The writer: one per record, in the living process. Thread-safe (the tick loop,
     the page's API and the night all write). Rows are flushed and fsynced in batches:
@@ -316,6 +349,8 @@ class ResearchRecord:
         self._unsynced = 0
         self._synced_at = time.monotonic()
         self.seq, self.prev = self._resume()
+        #: The welfare pause in force (``pause_of``), or None; kept up to date row by row.
+        self.paused: Optional[Dict[str, Any]] = pause_of(self.root)
         self.open_sessions: Dict[str, Dict[str, Any]] = {
             info["id"]: info for info in list_sessions(self.root) if not info.get("ended")}
         self.closed = False
@@ -366,6 +401,9 @@ class ResearchRecord:
         self.seq, self.prev = self.seq + 1, row["hash"]
         self._unsynced += 1
         self._sync()
+        effect = _pausing(row)
+        if effect is not None:
+            self.paused = _pause(row) if effect else None
         return row
 
     def _session_field(self):
@@ -421,8 +459,15 @@ class ResearchRecord:
               learn: bool = True, notes: str = "", live: bool = True, who: str = "",
               meta: Optional[Dict[str, Any]] = None) -> str:
         """Open a research session and return its id. Rows written while it is open
-        carry its id; ``learn=False`` asks the night not to learn from them."""
+        carry its id; ``learn=False`` asks the night not to learn from them.
+
+        Refused (nothing written) while the welfare pause holds (``ResearchPaused``), or
+        when a participant withdrew (``ParticipantRefused``); a participant the registry
+        does not have gets a ``note`` row in the session."""
         with self._lock:
+            if self.paused is not None:
+                raise ResearchPaused(self.paused)
+            unknown = check_participants(self.root, participants)
             when = self.clock()
             sid = "s-" + dt.datetime.fromtimestamp(when, dt.timezone.utc).strftime("%Y%m%d-%H%M%S") \
                 + "-" + uuid.uuid4().hex[:4]
@@ -436,7 +481,24 @@ class ResearchRecord:
                                                 "notes", "live")}, who=who)
             info["first_seq"] = row["seq"]
             _write_json(self.root / "sessions" / f"{sid}.json", info)
+            for name in unknown:
+                self.event("note", {"text": f"{name} is not in the participants registry "
+                                            f"({REGISTRY}): taking part without a pseudonym or "
+                                            f"a consent record there"}, who="")
             return sid
+
+    def resume(self, reason: str, who: str = "") -> Optional[Dict[str, Any]]:
+        """The owner lifts the welfare pause before the entity's next night: a
+        ``welfare.resume`` row with ``reason`` (required). Returns the row, or None when
+        nothing was paused (nothing is written)."""
+        if not str(reason or "").strip():
+            raise ValueError("lifting the welfare pause needs a reason, in words")
+        with self._lock:
+            pause = self.paused
+            if pause is None:
+                return None
+            return self.event(RESUME, {"reason": str(reason), "paused_by": pause["seq"],
+                                       "rule": pause.get("rule")}, who=who)
 
     def end(self, sid: str, reason: str = "", who: str = "") -> Dict[str, Any]:
         with self._lock:
@@ -514,6 +576,88 @@ class ResearchRecord:
 
     def __exit__(self, *_) -> None:
         self.close()
+
+
+# ------------------------------------------------------------------ the welfare pause
+_PAUSE_MARKS = ('"kind":"welfare"', '"kind":"night"', f'"kind":"{RESUME}"')
+
+
+def _pausing(row: Dict[str, Any]) -> Optional[bool]:
+    """True for a row that pauses research sessions (a ``welfare`` row that ended
+    sessions), False for one that lifts the pause (a night's ``report``, the owner's
+    ``welfare.resume``), None for any other."""
+    kind, data = row.get("kind"), row.get("data") or {}
+    if kind == "welfare":
+        return True if data.get("action") == "end_sessions" and data.get("sessions") else None
+    if kind == "night":
+        return False if data.get("phase") == "report" else None
+    if kind == RESUME:
+        return False
+    return None
+
+
+def _pause(row: Dict[str, Any]) -> Dict[str, Any]:
+    data = row.get("data") or {}
+    when = time.strftime("%Y-%m-%d %H:%M", time.gmtime(float(row.get("t") or 0.0)))
+    said = f" ({data['message']})" if data.get("message") else ""
+    message = (f"No research session may begin until after its next night: the welfare rule "
+               f"{data.get('rule', '?')!r} ended the research sessions at {when} UTC{said}. "
+               f"The owner can lift this sooner: python -m brain.research resume --reason TEXT")
+    return {"seq": row.get("seq"), "t": row.get("t"), "rule": data.get("rule"),
+            "sessions": data.get("sessions"), "message": message}
+
+
+def pause_of(root: PathLike = DEFAULT_ROOT) -> Optional[Dict[str, Any]]:
+    """The welfare pause in force in the record at ``root``, or None: the newest
+    ``welfare`` row that ended sessions, unless a night's ``report`` or a
+    ``welfare.resume`` came after it. ``{"seq", "t", "rule", "sessions", "message"}``.
+    Reads day files newest first and stops at the first that decides (a night a day, so
+    usually one file)."""
+    for path in reversed(day_files(root)):
+        decided = None
+        with path.open("r", encoding="utf-8") as handle:
+            for line in handle:
+                if not line.endswith("\n") or not any(mark in line for mark in _PAUSE_MARKS):
+                    continue
+                try:
+                    row = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                effect = _pausing(row)
+                if effect is not None:
+                    decided = (effect, row)
+        if decided is not None:
+            return _pause(decided[1]) if decided[0] else None
+    return None
+
+
+def check_participants(root: PathLike, participants: Sequence[Dict[str, str]]) -> List[str]:
+    """Participants against the registry in ``root`` (``participants.json``), when it
+    exists: ``ParticipantRefused`` for one who withdrew (found by name or pseudonym);
+    returns the names it does not have (they may take part; ``begin`` notes it)."""
+    path = Path(root) / REGISTRY
+    names = [str((p or {}).get("name", "")).strip() for p in participants]
+    names = [n for n in names if n]
+    if not names or not path.exists():
+        return []
+    from .participants import Registry
+
+    try:
+        registry = Registry(path)
+    except (OSError, ValueError) as error:
+        raise ParticipantRefused(f"the participants registry {path} cannot be read ({error}): "
+                                 f"no one can be checked against it") from error
+    unknown = []
+    for name in names:
+        try:
+            _key, entry = registry.find(name)
+        except KeyError:
+            unknown.append(name)
+            continue
+        if entry.get("withdrawn"):
+            raise ParticipantRefused(f"{entry.get('pseudonym', name)} withdrew on {entry['withdrawn']} "
+                                     f"and takes part no more")
+    return unknown
 
 
 def _previous_day(root: Path, day: str) -> str:
