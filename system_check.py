@@ -24,7 +24,10 @@ What it checks (each only where the role needs it):
 * **the night** — a cron entry or systemd timer/service runs the life (or ``night.py``);
 * **disk** and the **memory budget** of the configured brain against this machine;
 * on the world PC, **Godot** (4.3+) and the **assets** manifest; on a phone, the local
-  ``llama-server``.
+  ``llama-server``;
+* **the visitors' words** — on the GPU PC the ASR host (``python -m world.asr_host``)
+  answers a second of sound with JSON; on the world PC the world says (admin ``hello``)
+  whether it was started with ``--asr`` and kept the address (home network only).
 
 Exit status 1 when anything is red. Nothing here changes anything.
 """
@@ -490,6 +493,82 @@ def check_llama(checklist: Checklist, url: str = "http://127.0.0.1:8080") -> Non
                       "world PC; 127.0.0.1 for an aux brain only).")
 
 
+#: Where the GPU PC's ASR host listens (``python -m world.asr_host``).
+ASR_URL = "http://127.0.0.1:8300/v1"
+
+
+def check_asr(checklist: Checklist, url: Optional[str] = None, world: Optional[str] = None,
+              timeout: float = 60.0) -> None:
+    """The visitors' spoken words. ``url``: the ASR host (``world/asr_host.py``) answers a
+    second of synthetic sound, sent as the world sends a visitor's voice, with JSON.
+    ``world``: the realistic world, asked ``hello``, says whether it was started with
+    ``--asr`` (and whether it refused the address as off the home network)."""
+    import array
+    import io
+    import math
+    import urllib.request
+    import wave
+
+    from world.home_network import home_network, opener
+
+    fix_host = ("On the GPU PC: python -m world.asr_host --port 8300 --device cuda "
+                "(deploy/systemd/hbp-asr.service), with TCP 8300 open to the world PC.")
+    if url:
+        home, why = home_network(url)
+        if not home:
+            checklist.add("asr host", FAIL, f"{url}: {why}",
+                          "Point it at the ASR host on the home network: the being's world "
+                          "never reaches the internet.")
+        else:
+            tone = array.array("h", (int(8000 * math.sin(2 * math.pi * 220 * i / 16000))
+                                     for i in range(16000)))
+            buffer = io.BytesIO()
+            with wave.open(buffer, "wb") as sound:
+                sound.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+                sound.writeframes(tone.tobytes())
+            body = (b"--hbp-check\r\nContent-Disposition: form-data; name=\"file\"; "
+                    b"filename=\"check.wav\"\r\nContent-Type: audio/wav\r\n\r\n" + buffer.getvalue()
+                    + b"\r\n--hbp-check\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\n"
+                    b"whisper-1\r\n--hbp-check--\r\n")
+            request = urllib.request.Request(
+                url.rstrip("/") + "/audio/transcriptions", data=body, method="POST",
+                headers={"Content-Type": "multipart/form-data; boundary=hbp-check"})
+            began = time.monotonic()
+            try:
+                with opener().open(request, timeout=timeout) as response:
+                    answer = json.loads(response.read().decode("utf-8"))
+                if not isinstance(answer, dict) or not isinstance(answer.get("text"), str):
+                    raise ValueError(f"no text in its answer: {str(answer)[:80]}")
+                checklist.add("asr host", OK, f"{url}: answered a second of sound with JSON in "
+                              f"{time.monotonic() - began:.2f} s")
+            except Exception as error:  # noqa: BLE001
+                checklist.add("asr host", FAIL, f"{url}: {type(error).__name__}: {error}"[:300],
+                              fix_host)
+    if world:
+        from world.realistic_client import RealisticWorld, normalize_url
+
+        client = RealisticWorld(normalize_url(world), timeout=3.0, reconnect=False, admin_token="")
+        try:
+            state = client.hello().get("asr")
+        except Exception:  # noqa: BLE001 — the reference server has no admin messages
+            state = None
+        finally:
+            client.close()
+        if state == "on":
+            checklist.add("world asr", OK, "visitors' spoken words become words (--asr)")
+        elif state == "refused":
+            checklist.add("world asr", FAIL, "its --asr address is not on the home network, so it "
+                          "was refused: visitors' voices are heard as sound only",
+                          "Restart the world with --asr http://<gpu-pc address>:8300/v1.")
+        elif state == "off":
+            checklist.add("world asr", WARN, "started without --asr: visitors' spoken words reach "
+                          "the being as sound only, and the research record holds none of them",
+                          "Restart the world with --asr http://<gpu-pc>:8300/v1 (" + fix_host + ")")
+        else:
+            checklist.add("world asr", SKIP, "the world does not say whether it transcribes "
+                          "speech (the reference world has no microphone)")
+
+
 def check_python(checklist: Checklist, psk: bool = True) -> None:
     import ssl
 
@@ -541,6 +620,10 @@ def run_checks(args, cfg=None) -> Checklist:
         _guard(checklist, "llama-server", lambda: check_llama(checklist, args.llama))
     if role == "gpu":
         _guard(checklist, "disk", lambda: check_disk(checklist, Path.home(), needed_gb=30.0))
+    if role in ("gpu", "world", "all"):
+        asr = getattr(args, "asr", None)
+        _guard(checklist, "asr", lambda: check_asr(
+            checklist, asr or (None if role == "world" else ASR_URL), args.world if world_pc else None))
     return checklist
 
 
@@ -564,6 +647,9 @@ def main(argv=None) -> int:
                         help="the owner-only file holding it (checked: present, owner-only)")
     parser.add_argument("--llama", default="http://127.0.0.1:8080",
                         help="phone role: the local llama-server")
+    parser.add_argument("--asr", default=None,
+                        help=f"the ASR host to probe (gpu role default {ASR_URL}; on the world "
+                             "PC, the address the world was given)")
     parser.add_argument("--no-color", action="store_true")
     from brain import modalities
 

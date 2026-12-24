@@ -1,6 +1,8 @@
 # The realistic world (world PC, Linux). The being's eyes need a display: a desktop
 # session, a dummy HDMI plug, or an X server on the NVIDIA GPU (docs/realistic-world.md).
 # On Windows run the same command from a shortcut in the Startup folder instead.
+# WORLD_ARGS in ~/.config/hbp/world.env (optional) adds options, e.g. the ASR host that
+# turns visitors' speech into words: WORLD_ARGS=--asr http://192.168.1.30:8300/v1
 [Unit]
 Description=Human Brain Project: the realistic world (Godot)
 After=graphical-session.target network-online.target
@@ -9,7 +11,8 @@ After=graphical-session.target network-online.target
 Type=simple
 WorkingDirectory=%h/human-brain-project
 Environment=DISPLAY=:0
-ExecStart=/bin/sh -c 'exec "$(%h/human-brain-project/.venv/bin/python world/realistic/get_godot.py --print)" --path world/realistic -- --server --port 8800 --quality high'
+EnvironmentFile=-%h/.config/hbp/world.env
+ExecStart=/bin/sh -c 'exec "$(%h/human-brain-project/.venv/bin/python world/realistic/get_godot.py --print)" --path world/realistic -- --server --port 8800 --quality high $$WORLD_ARGS'
 Restart=always
 RestartSec=10
 
