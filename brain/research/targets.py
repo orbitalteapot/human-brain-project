@@ -148,8 +148,13 @@ class ForkLife:
     def __init__(self, run: Run, *, seed: int = 0, start: str = "10:00", world: str = "reference",
                  device: str = "cpu", library: Optional[Path] = None, admin_token: str = "",
                  record: Optional[ResearchRecord] = None, on_row: Optional[Callable[..., None]] = None,
-                 owner: str = "Owner", log: Callable[[str], None] = print):
-        """``record``: the experiment's record (``experiments/<id>/research``), open; the
+                 owner: str = "Owner", log: Callable[[str], None] = print,
+                 being_token_file: Optional[Path] = None):
+        """``being_token_file``: the served world's being token, which the forked life
+        joins with, as the life does (the admin token stays with the runner, ``admin``);
+        without one it joins with ``admin_token``.
+
+        ``record``: the experiment's record (``experiments/<id>/research``), open; the
         forked life captures itself into it, with its welfare rules. Without one it records
         nothing itself (``on_row`` gets what it heard and said). It never opens a record of
         its own choosing, so never the life's."""
@@ -170,7 +175,10 @@ class ForkLife:
         args.fast, args.seed, args.device = True, int(seed), device
         args.voice, args.consult, args.port, args.no_mind = "", [], 0, False
         args.self_change, args.self_approve_tools = "off", "off"
-        args.admin_token = admin_token
+        if being_token_file is not None:             # its key, as the life's: the being token
+            args.being_token_file, args.admin_token = Path(being_token_file), ""
+        else:
+            args.admin_token = admin_token
         args.owner = owner or "Owner"                # its owner, as the life knows them
         # The record: never one the life would open from its options (by default the
         # life's own, research/ beside the checkpoints): only the experiment's, given.
@@ -432,11 +440,12 @@ class GodotFork:
             self.port = probe.getsockname()[1]
         folder.mkdir(parents=True, exist_ok=True)
         self.token_file = folder / ".admin-token"
+        self.being_token_file = folder / ".being-token"
         self.log_file = open(folder / "godot.log", "w+")
         command = [binary, "--headless", "--path", str(project), "--", "--server", "--bind", "127.0.0.1",
                    "--port", str(self.port), "--clock", "sim", "--start", start, "--pace", "lockstep",
                    "--seed", str(seed), "--admin-token-file", str(self.token_file), "--quit-after", "86400",
-                   "--being-token-file", str(folder / ".being-token")]      # the fork joins with the admin token
+                   "--being-token-file", str(self.being_token_file)]       # the forked life joins with this
         self.process = subprocess.Popen(command, stdout=self.log_file, stderr=subprocess.STDOUT,
                                         start_new_session=True)
         deadline = time.monotonic() + 120
@@ -445,7 +454,7 @@ class GodotFork:
                 raise StepFailed(f"the Godot world exited: see {folder / 'godot.log'}")
             try:
                 with socket.create_connection(("127.0.0.1", self.port), timeout=0.5):
-                    if self.token_file.exists():
+                    if self.token_file.exists() and self.being_token_file.exists():
                         self.token = self.token_file.read_text().strip()
                         log(f"[fork] a Godot world for the fork at {self.url}")
                         return
@@ -562,7 +571,8 @@ class ForkTarget:
             self.world_url = world
             self.life = ForkLife(self.run, seed=protocol.seed, start=protocol.start, world=world,
                                  device=self.device, library=self.library, admin_token=self.admin_token,
-                                 record=self.record, on_row=self._row, owner=self.owner, log=self.log)
+                                 record=self.record, on_row=self._row, owner=self.owner, log=self.log,
+                                 being_token_file=self.godot.being_token_file if self.godot else None)
         except BaseException:
             self.close()
             raise
