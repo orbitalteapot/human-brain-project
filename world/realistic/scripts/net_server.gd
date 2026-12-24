@@ -17,7 +17,8 @@
 #   visitor   -> {"type": "pose", x, y, heading, pitch}      the 3D visit client walks its avatar
 #             -> {"type": "audio", "rate": 16000} + binary PCM16 mono, then {"type": "audio_end"}
 #                (the owner's voice: heard as sound by beings that asked for audio, and
-#                transcribed with --asr into speech everyone hears)
+#                transcribed with --asr into speech everyone hears; the ASR host must be on the
+#                home network, as the people's minds must: python -m world.asr_host)
 #   being     join with "depth": true (API 3) -> "depth": true in each observation that has a view,
 #             and a binary frame right after the view: depth aligned with it, little-endian uint16
 #             millimetres (0 = no reading); join with "sensors": name or section -> its body's
@@ -51,11 +52,17 @@
 #             -> {"type": "goal", "goal": {"do": ...}, "say"} | {"type": "say", "text", "reply_to"} |
 #                {"type": "release"}    (a dropped connection releases too: back to the routine)
 #   admin     "household": the household as this world loaded it, and its people now.
+#   admin     "household_mode": household modes for experiments (world/household_control.py,
+#             docs/research/household.md): {"type": "household_mode", "id", "token", "mode":
+#             normal|quiet|elsewhere|away, "people": [...]|"all", "room", "immediate", "by"}
+#             <- {"type": "household_mode", "id", "ok": true, "event", "household": status};
+#             no "mode": the status only. "hello" and "household" carry it as "household_modes".
 extends Node
 
 const C = preload("res://scripts/consts.gd")
 const Scenarios = preload("res://scripts/scenarios.gd")
 const People = preload("res://scripts/people.gd")
+const Minds = preload("res://scripts/minds.gd")
 
 var world
 var server = TCPServer.new()
@@ -66,6 +73,7 @@ var port = 8800
 var admin_token = ""
 var admin_token_file = ""
 var asr_url = ""
+var asr_state = "off"             # off | on | refused (told to admin "hello")
 var _acc = 0.0
 var _capture_queue: Array = []
 var _status: Label
@@ -111,6 +119,13 @@ func start(the_world, options: Dictionary) -> bool:
 			return false
 		print("Admin token (scenarios, time, placing, the remote, snapshots): %s (readable only by you; --admin-token sets one)" % admin_token_file)
 	asr_url = str(options.get("asr", "")).trim_suffix("/")
+	if asr_url != "" and not (asr_url.begins_with("http") and Minds.home_network(asr_url)):
+		print("No ASR: %s is not on the home network (the world never reaches the internet); visitors' voices are heard as sound only" % asr_url)
+		asr_url = ""
+		asr_state = "refused"
+	elif asr_url != "":
+		asr_state = "on"
+		print("Visitors' speech becomes words through %s/audio/transcriptions" % asr_url)
 	var bind = str(options.get("bind", "*"))
 	var err = server.listen(port, bind)
 	if err != OK:
@@ -598,6 +613,8 @@ func _admin(s, t: String, m: Dictionary) -> void:
 			reply["rendering"] = world.eyes_enabled
 			reply["scenarios"] = Scenarios.NAMES
 			reply["engine"] = Engine.get_version_info().get("string", "")
+			reply["household_modes"] = People.household_status(world)
+			reply["asr"] = asr_state
 		"scenario":
 			var options = m.get("options", {})
 			if typeof(options) != TYPE_DICTIONARY:
@@ -632,9 +649,18 @@ func _admin(s, t: String, m: Dictionary) -> void:
 					"color": [p.agent.color.r, p.agent.color.g, p.agent.color.b], "present": p.agent.present,
 					"routine": p.routine, "doing": p.doing, "hosted": p.hosted, "asleep": p.agent.asleep,
 					"posture": p.agent.posture, "seat": p.agent.seat, "scripted": p.scripted,
+					"mode": p.mode, "room": p.mode_room if p.mode_room != "" else null,
 					"zone": world.layout.zone_at(Vector2(p.agent.x, p.agent.y)) if p.agent.present else "away"})
 			reply["people"] = people
 			reply["guarded"] = People.guard_log.slice(maxi(0, People.guard_log.size() - 50))
+			reply["household_modes"] = People.household_status(world)
+		"household_mode":
+			var r: Dictionary = People.household_mode(world, m)
+			if r.has("error"):
+				reply["type"] = "error"
+				reply["error"] = r["error"]
+			else:
+				reply.merge(r, true)
 		"set_time":
 			world.set_time(float(m.get("hours", 7.0)), int(m.get("day", -1)))
 			reply["clock"] = world.clock()
@@ -701,8 +727,9 @@ static func wav(pcm: PackedByteArray, rate: int) -> PackedByteArray:
 
 
 func _transcribe(speaker: String, pcm: PackedByteArray, rate: int) -> void:
-	# An OpenAI-compatible transcription endpoint (faster-whisper-server, whisper.cpp
-	# server, speaches, ...): the words become speech in the world, heard like any voice.
+	# An OpenAI-compatible transcription endpoint (python -m world.asr_host on the GPU PC;
+	# faster-whisper-server, speaches, ...): the words become speech in the world, heard
+	# like any voice.
 	if asr_url == "":
 		return
 	var boundary = "----hbp%d" % Time.get_ticks_usec()
@@ -723,6 +750,8 @@ func _transcribe(speaker: String, pcm: PackedByteArray, rate: int) -> void:
 				for s in sessions:
 					if s.name == speaker:
 						s.say.append(text.left(300))
+		else:
+			print("ASR: %s did not answer (result %d, HTTP %d): %s was heard as sound only" % [asr_url, result, code, speaker])
 		http.queue_free())
 	http.request_raw(asr_url + "/audio/transcriptions", ["Content-Type: multipart/form-data; boundary=" + boundary],
 		HTTPClient.METHOD_POST, body)

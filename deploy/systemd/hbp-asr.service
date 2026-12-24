@@ -1,0 +1,19 @@
+# The ASR host (GPU PC): Whisper large-v3-turbo turning visitors' microphone speech into
+# words for the realistic world (python -m world.asr_host; the world PC starts the world
+# with --asr http://<gpu-pc>:8300/v1). Read from the Hugging Face cache only (fetch it
+# once: scripts/fetch_models.py --role gpu-pc); answers the home network only; keeps no
+# audio and no words. Open TCP 8300 to the world PC.
+[Unit]
+Description=Human Brain Project: ASR host (visitors' speech to words)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/human-brain-project
+ExecStart=%h/human-brain-project/.venv/bin/python -m world.asr_host --port 8300 --device cuda
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=default.target

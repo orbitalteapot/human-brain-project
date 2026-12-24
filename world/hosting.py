@@ -30,6 +30,7 @@ from __future__ import annotations
 import math
 import os
 import secrets
+import stat
 from pathlib import Path
 from queue import Empty, Queue
 from typing import Dict, List, Optional, Tuple
@@ -320,19 +321,36 @@ class LocalLink:
 
 # ------------------------------------------------------------ the owner's token --
 def owner_token(path: os.PathLike) -> str:
-    """The admin token kept in the owner's token file (made, 0600, if there is none)."""
+    """The admin token kept in the owner's token file (made, 0600, if there is none).
+
+    The file must be a regular file of its own, not a link: a link would let whoever
+    planted it choose the token (pointing it at a file they wrote) or have the token
+    written over a file of theirs. A token file anyone else could read is made
+    owner-only again before it is used."""
     path = Path(path)
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    if path.is_symlink():
+        raise PermissionError(f"{path} is a symbolic link: the token file must be a file of its own")
     if path.exists():
-        token = path.read_text().strip()
+        fd = os.open(path, os.O_RDONLY | nofollow)
+        with os.fdopen(fd, "r") as handle:
+            info = os.fstat(handle.fileno())
+            if not stat.S_ISREG(info.st_mode):
+                raise PermissionError(f"{path} is not a regular file")
+            if hasattr(os, "getuid") and info.st_uid != os.getuid():
+                raise PermissionError(f"{path} belongs to another user: not trusted as the token")
+            if info.st_mode & 0o077:
+                os.fchmod(handle.fileno(), 0o600)        # readable by others: owner-only again
+            token = handle.read().strip()
         if len(token) >= 32:
             return token
     token = secrets.token_hex(24)
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | nofollow, 0o600)
     with os.fdopen(fd, "w") as handle:
+        try:
+            os.fchmod(handle.fileno(), 0o600)
+        except OSError:
+            pass
         handle.write(token + "\n")
-    try:
-        os.chmod(path, 0o600)
-    except OSError:
-        pass
     return token

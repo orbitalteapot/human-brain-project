@@ -35,7 +35,6 @@ import argparse
 import bisect
 import hashlib
 import html
-import ipaddress
 import json
 import os
 import re
@@ -663,18 +662,19 @@ class Library:
 
 
 # ---------------------------------------------------------------- the service --
+#: The sound served: rates and channels (a rate of millions would ask for gigabytes).
+AUDIO_RATES = (8000, 48000)
+
+
 def private_address(host: Optional[str]) -> bool:
-    """Whether a client address is on the home network (private, loopback, link-local).
-    Starlette's in-process test client calls itself ``testclient``."""
+    """Whether a client address is on the home network (``world/home_network.py``: the
+    same ranges everywhere). Starlette's in-process test client calls itself
+    ``testclient``."""
+    from .home_network import private_address as home
+
     if host in ("testclient",):
         return True
-    try:
-        address = ipaddress.ip_address((host or "").split("%")[0])
-    except ValueError:
-        return False
-    if getattr(address, "ipv4_mapped", None):
-        address = address.ipv4_mapped
-    return address.is_private or address.is_loopback or address.is_link_local
+    return home(host)
 
 
 def router(library: Library):
@@ -684,10 +684,15 @@ def router(library: Library):
     from fastapi import APIRouter, Depends, HTTPException
     from fastapi.responses import FileResponse, JSONResponse, Response
 
+    from .home_network import trusted_host
+
     def home_network(request: Request) -> None:
         host = request.client.host if request.client else None
         if not private_address(host):
             raise HTTPException(403, "the library is for the home network only")
+        if not trusted_host(request.headers.get("host")):        # DNS rebinding: an internet name
+            raise HTTPException(403, "the library answers home-network names only (an address, a "
+                                     "local name, or a name in HBP_HOME_NAMES)")
 
     api = APIRouter(dependencies=[Depends(home_network)])
 
@@ -733,7 +738,9 @@ def router(library: Library):
         if kind not in ("film", "music"):
             raise HTTPException(404, "only films and music have sound")
         item(item_id, kind)
-        pcm = library.audio(item_id, t, max(0.0, min(seconds, 30.0)), int(rate), 2 if channels == 2 else 1)
+        rate = int(max(AUDIO_RATES[0], min(int(rate), AUDIO_RATES[1])))
+        seconds = 0.0 if seconds != seconds else max(0.0, min(seconds, 30.0))
+        pcm = library.audio(item_id, t, seconds, rate, 2 if channels == 2 else 1)
         return Response(pcm.tobytes(), media_type="application/octet-stream",
                         headers={"X-Rate": str(rate), "X-Channels": str(2 if channels == 2 else 1)})
 

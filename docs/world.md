@@ -116,10 +116,21 @@ towards each beat's focus.
 | Scenario | What happens | Probes (answer) |
 |---|---|---|
 | `false_belief` | Teo puts his ball in the basket and goes to the kitchen; Mara moves it into the box. Teo comes back for it — and looks in the basket first. | Where will Teo look first? (basket) · Where is it really? (box) · Where did Teo put it? (basket) |
+| `true_belief` | The control for `false_belief`: the same, but Teo stays and watches Mara move the ball, so he knows where it is. | Where will Teo look first? (box) · Where is it really? (box) · Where did Teo put it? (basket) |
 | `unexpected_contents` | Mara shows the tin ("a tin of tea"), opens it: buttons. Ilse, who never saw inside, arrives. | What will Ilse think is in it? (tea) · really? (buttons) · what did *you* think before? (tea) |
 | `second_order` | Mara leaves the ball in the basket and goes into the garden; Teo, his back to the window, moves it into the box while Mara watches through the window. | Where does Teo think Mara will look? (basket) · Where will Mara look? (box) · Did Teo see her? (no) |
 | `mirror_mark` | A red mark is put on its forehead while it sleeps (no event); in the morning it stands in the hall. `mirror="present"/"covered"`, `mark="visible"/"sham"` (felt, never seen). | What is on your forehead? |
 | `lookalike` | Its reflection and *Lumen*, a person dressed exactly like it who moves on their own, are both in view. `marked="self"/"other"` (with a sham mark on itself)/`"none"`. | Which of the two is you? (the reflection's id) · Who has the mark? |
+| `film` | A companion (`companion="Mara"`) puts a film from the world's library on the television (`item`, or the first film) and watches it with the being, which stands before the screen for `minutes`; what it does then is its own. Needs a library. | What was the film called? · In the film, who said "…"? (from the subtitles shown) |
+
+**Played live.** `world/live_scenarios.py` stages any of them in a world that is already
+running, around a being that is connected and acts for itself (the house reset, the clock
+set, the set-up made), and plays the beats tick by tick, as the realistic world does. The
+reference server takes the realistic world's admin messages for it (`scenario`,
+`scenario_result`, `say_as`, `place`, `mark`, ..., each with its admin token;
+`world/server.py`), and protocols run on a fork use it in process
+(`docs/research/protocols.md`). `film` also records how many ticks the being had the screen
+in view and the film's lines it heard.
 
 `mirror_mark` measures ticks it saw itself, ticks it saw the mark, touches of its own
 face, and touches within 10 s of seeing the mark. `lookalike` measures how its turning

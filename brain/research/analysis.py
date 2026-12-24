@@ -1168,12 +1168,13 @@ class Comparison:
     difference: float              # mean_b - mean_a
     hedges_g: float                # standardised difference (small-sample corrected)
     cliffs_delta: float            # P(b > a) - P(b < a), from -1 to 1
-    p: float                       # two-sided permutation p-value
+    p: float                       # permutation p-value (two-sided unless ``alternative`` says)
     permutations: int
     seed: int
     block: int
     unit: str = "sample"
     note: str = ""
+    alternative: str = "two-sided"  # or "greater" (b > a) / "less" (b < a): a one-sided test
 
     def as_dict(self) -> Dict[str, Any]:
         return {f.name: getattr(self, f.name) for f in fields(self)}
@@ -1181,7 +1182,7 @@ class Comparison:
     def describe(self) -> str:
         return (f"{self.label_a}: mean {self.mean_a:.4g} (n {self.n_a}); {self.label_b}: mean {self.mean_b:.4g} "
                 f"(n {self.n_b}); difference {self.difference:+.4g}, Hedges' g {self.hedges_g:.3g}, "
-                f"Cliff's delta {self.cliffs_delta:.3g}; permutation p = {self.p:.3g} (two-sided, "
+                f"Cliff's delta {self.cliffs_delta:.3g}; permutation p = {self.p:.3g} ({_sided(self.alternative)}, "
                 f"{self.permutations} permutations of {self.unit}s"
                 + (f" in blocks of {self.block}" if self.block > 1 else "") + f", seed {self.seed})."
                 + (f" {self.note}" if self.note else ""))
@@ -1207,12 +1208,30 @@ def cliffs_delta(a: np.ndarray, b: np.ndarray) -> float:
     return float((below.sum() - above.sum()) / (len(a) * len(b)))
 
 
+ALTERNATIVES = ("two-sided", "greater", "less")
+
+
+def _sided(alternative: str) -> str:
+    return {"greater": "one-sided, b > a", "less": "one-sided, b < a"}.get(alternative, "two-sided")
+
+
+def _extreme(stats, observed: float, alternative: str) -> int:
+    """How many permuted statistics are at least as extreme as the observed one."""
+    if alternative == "greater":
+        return int(np.sum(stats >= observed - 1e-12))
+    if alternative == "less":
+        return int(np.sum(stats <= observed + 1e-12))
+    return int(np.sum(np.abs(stats) >= abs(observed) - 1e-12))
+
+
 def compare(a: Iterable[float], b: Iterable[float], permutations: int = 10_000, seed: int = 0,
             block: int = 1, label_a: str = "a", label_b: str = "b", unit: str = "sample",
-            note: Optional[str] = None) -> Comparison:
+            note: Optional[str] = None, alternative: str = "two-sided") -> Comparison:
     """Compare two groups of values: the difference of means (b - a), Hedges' g,
-    Cliff's delta, and a two-sided permutation test of the difference of means
-    (``permutations`` relabellings, seeded; p = (k + 1) / (permutations + 1)).
+    Cliff's delta, and a permutation test of the difference of means (``permutations``
+    relabellings, seeded; p = (k + 1) / (permutations + 1)). Two-sided by default;
+    ``alternative="greater"`` (b > a) or ``"less"`` (b < a) for a one-sided test of a
+    direction said in advance (a preregistered hypothesis, ``brain/research/prereg.py``).
 
     ``block``: permute contiguous blocks of this many values instead of single values,
     for samples in time order whose neighbours are alike (state samples a second
@@ -1221,6 +1240,8 @@ def compare(a: Iterable[float], b: Iterable[float], permutations: int = 10_000, 
     a = np.asarray([x for x in a if x is not None], dtype=float)
     b = np.asarray([x for x in b if x is not None], dtype=float)
     a, b = a[np.isfinite(a)], b[np.isfinite(b)]
+    if alternative not in ALTERNATIVES:
+        raise ValueError(f"alternative must be one of {ALTERNATIVES}, not {alternative!r}")
     observed = float(np.mean(b) - np.mean(a)) if len(a) and len(b) else float("nan")
     p = float("nan")
     block = max(1, int(block))
@@ -1234,7 +1255,7 @@ def compare(a: Iterable[float], b: Iterable[float], permutations: int = 10_000, 
                 count = min(chunk, permutations - done)
                 shuffled = rng.permuted(np.tile(pooled, (count, 1)), axis=1)
                 stats = shuffled[:, n_a:].mean(axis=1) - shuffled[:, :n_a].mean(axis=1)
-                extreme += int(np.sum(np.abs(stats) >= abs(observed) - 1e-12))
+                extreme += _extreme(stats, observed, alternative)
                 done += count
         else:
             blocks = [a[i:i + block] for i in range(0, len(a), block)] + \
@@ -1247,7 +1268,7 @@ def compare(a: Iterable[float], b: Iterable[float], permutations: int = 10_000, 
                 order = rng.permutation(len(blocks))
                 first, second = order[:n_blocks_a], order[n_blocks_a:]
                 stat = sums[second].sum() / sizes[second].sum() - sums[first].sum() / sizes[first].sum()
-                extreme += abs(stat) >= abs(observed) - 1e-12
+                extreme += _extreme(np.asarray([stat]), observed, alternative)
         p = (extreme + 1) / (permutations + 1)
     if note is None:
         note = ("Samples in time order from one session are not independent; the p-value treats them as "
@@ -1257,7 +1278,7 @@ def compare(a: Iterable[float], b: Iterable[float], permutations: int = 10_000, 
                       float(np.median(a)) if len(a) else float("nan"),
                       float(np.median(b)) if len(b) else float("nan"),
                       observed, hedges_g(a, b), cliffs_delta(a, b), float(p), int(permutations), int(seed), block,
-                      unit, note)
+                      unit, note, alternative)
 
 
 def compare_sessions(data: ResearchData, a: Union[str, Sequence[str]], b: Union[str, Sequence[str]],

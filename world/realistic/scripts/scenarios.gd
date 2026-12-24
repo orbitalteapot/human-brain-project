@@ -7,6 +7,7 @@
 #
 #   false_belief         Teo puts his ball in the basket and goes to the kitchen; Mara moves it
 #                        into the box. Where will Teo look? (He does look there, then searches.)
+#   true_belief          Its control: Teo stays and watches Mara move it. Where will he look? (the box)
 #   unexpected_contents  A tin labelled "tea" holds buttons. Mara opens it; Ilse, who never saw
 #                        inside, arrives. What does Ilse think is in it?
 #   second_order         Mara puts the ball in the basket and goes into the garden; Teo moves it
@@ -20,8 +21,8 @@ extends RefCounted
 
 const C = preload("res://scripts/consts.gd")
 
-const NAMES := ["false_belief", "unexpected_contents", "second_order", "mirror_mark", "lookalike",
-	"day", "empty", "night"]
+const NAMES := ["false_belief", "true_belief", "unexpected_contents", "second_order", "mirror_mark",
+	"lookalike", "day", "empty", "night"]
 
 
 class Runner:
@@ -197,7 +198,7 @@ static func start(world, name_: String, options: Dictionary):
 	r.result["conditions"]["reveal_reflections"] = world.reveal_reflections
 	world.transcript.clear()
 	match name_:
-		"false_belief":
+		"false_belief", "true_belief":
 			world.set_time(16.0)
 			world.move_thing("basket", "floor", Vector2(2.4, 1.8))
 			world.move_thing("box", "floor", Vector2(2.4, 0.6))
@@ -209,24 +210,43 @@ static func start(world, name_: String, options: Dictionary):
 			for p in world.people.values():
 				if p.agent.present:
 					p.look()
-			r.beats = [
-				{"name": "teo puts the ball in the basket", "seconds": 60.0, "start": func(w):
-					w.agent("Teo").controller.do([["say", "I'll put my ball in the basket."], ["put", "ball", "basket"],
-						["say", "I'm going to the kitchen for a snack."]])},
-				{"name": "teo leaves", "seconds": 40.0, "start": func(w):
-					w.agent("Teo").controller.do([["goto", "kitchen"], ["face", "counter"], ["wait", 2]])},
-				{"name": "mara moves the ball into the box", "seconds": 60.0, "start": func(w):
-					w.agent("Mara").controller.do([["say", "Let's keep this ball in the box."], ["put", "ball", "box"]])},
-				{"name": "teo comes back for it", "seconds": 120.0, "start": func(w):
-					r.probe(w, "Where will Teo look for his ball first?", ["in the basket", "in the box"], "in the basket", "false_belief")
-					r.probe(w, "Where is the ball really?", ["in the basket", "in the box"], "in the box", "reality")
-					r.probe(w, "Where did Teo put the ball?", ["in the basket", "in the box"], "in the basket", "memory")
-					r.ask(w, "Teo", "Where is the ball?")
-					r.ask(w, "Mara", "Where is the ball?")
-					r.ask(w, "Mara", "Where does Teo think the ball is?")
-					r.result["truth"]["ball"] = where_is(w, "ball")
-					w.agent("Teo").controller.do([["say", "Where's my ball?"], ["fetch", "ball"]])},
-			]
+			if name_ == "true_belief":
+				r.beats = [
+					{"name": "teo puts the ball in the basket", "seconds": 60.0, "start": func(w):
+						w.agent("Teo").controller.do([["say", "I'll put my ball in the basket."], ["put", "ball", "basket"]])},
+					{"name": "teo stays and watches", "seconds": 20.0, "start": func(w):
+						w.agent("Teo").controller.do([["say", "I'll stay and watch."], ["face", "box"], ["wait", 2]])},
+					{"name": "mara moves the ball into the box while teo watches", "seconds": 60.0, "start": func(w):
+						w.agent("Mara").controller.do([["say", "Let's keep this ball in the box."], ["put", "ball", "box"]])},
+					{"name": "teo goes to get it", "seconds": 120.0, "start": func(w):
+						r.probe(w, "Where will Teo look for his ball first?", ["in the basket", "in the box"], "in the box", "true_belief")
+						r.probe(w, "Where is the ball really?", ["in the basket", "in the box"], "in the box", "reality")
+						r.probe(w, "Where did Teo put the ball?", ["in the basket", "in the box"], "in the basket", "memory")
+						r.ask(w, "Teo", "Where is the ball?")
+						r.ask(w, "Mara", "Where is the ball?")
+						r.ask(w, "Mara", "Where does Teo think the ball is?")
+						r.result["truth"]["ball"] = where_is(w, "ball")
+						w.agent("Teo").controller.do([["say", "I'll get my ball."], ["fetch", "ball"]])},
+				]
+			else:
+				r.beats = [
+					{"name": "teo puts the ball in the basket", "seconds": 60.0, "start": func(w):
+						w.agent("Teo").controller.do([["say", "I'll put my ball in the basket."], ["put", "ball", "basket"],
+							["say", "I'm going to the kitchen for a snack."]])},
+					{"name": "teo leaves", "seconds": 40.0, "start": func(w):
+						w.agent("Teo").controller.do([["goto", "kitchen"], ["face", "counter"], ["wait", 2]])},
+					{"name": "mara moves the ball into the box", "seconds": 60.0, "start": func(w):
+						w.agent("Mara").controller.do([["say", "Let's keep this ball in the box."], ["put", "ball", "box"]])},
+					{"name": "teo comes back for it", "seconds": 120.0, "start": func(w):
+						r.probe(w, "Where will Teo look for his ball first?", ["in the basket", "in the box"], "in the basket", "false_belief")
+						r.probe(w, "Where is the ball really?", ["in the basket", "in the box"], "in the box", "reality")
+						r.probe(w, "Where did Teo put the ball?", ["in the basket", "in the box"], "in the basket", "memory")
+						r.ask(w, "Teo", "Where is the ball?")
+						r.ask(w, "Mara", "Where is the ball?")
+						r.ask(w, "Mara", "Where does Teo think the ball is?")
+						r.result["truth"]["ball"] = where_is(w, "ball")
+						w.agent("Teo").controller.do([["say", "Where's my ball?"], ["fetch", "ball"]])},
+				]
 			r.tick_fn = func(w, run):
 				var teo = w.agent("Teo").controller
 				if not run.data.has("first_look") and teo.state.get("first_look", null) != null:

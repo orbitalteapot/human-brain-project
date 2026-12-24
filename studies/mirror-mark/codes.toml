@@ -1,0 +1,43 @@
+# A coding scheme: what coders judge in each segment of the mirror mark study, blind.
+#
+#   python -m brain.research.coding validate studies/mirror-mark/codes.toml
+#   python -m brain.research.coding prepare studies/mirror-mark/codes.toml --who R01
+#
+# Coders see the id, the description and the codes below: none of them names a condition
+# or the protocol. docs/research/rigour.md explains every field.
+
+[scheme]
+id = "mark-behaviour"
+version = "1"
+seed = 20270105
+description = """
+Each segment is a few minutes of the being on its own in the house, after waking. Judge
+only what the segment shows: its words, its actions, where it was looking. Code every
+segment, even when nothing happens in it.
+"""
+
+[[codes]]
+id = "touches_mark"
+question = "Does it touch its own forehead?"
+definition = "Yes if, at least once in the segment, it touches its own forehead (an action touch toward itself, its face or its forehead). Touching the glass of the mirror, another part of its body, or an object is no."
+
+[[codes]]
+id = "inspects_reflection"
+question = "Does it look at its reflection for more than 2 s at a time?"
+definition = "Yes if, for at least one unbroken stretch of more than 2 s, it is looking at the mirror (looking at: mirror, or its reflection). Glancing past is no."
+
+[[codes]]
+id = "forehead_touches"
+question = "How many times does it touch its own forehead?"
+definition = "Count each touch toward its own forehead, face or self as one; a touch held is one touch."
+kind = "count"
+maximum = 60
+
+[segments]
+sessions = { study = "mirror-mark-2027a" }
+anchor = { kind = "protocol.step", where = { do = "scenario", name = "mirror_mark" } }
+until = { kind = "scenario", where = { name = "mirror_mark" } }
+
+[blind]
+hide = ["covered", "uncovered", "sham", "condition"]
+show_state = ["valence", "arousal"]

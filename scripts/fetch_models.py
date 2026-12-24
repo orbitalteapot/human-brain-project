@@ -15,9 +15,10 @@ it without a connection.
 
 Roles:
 
-* ``gpu-pc`` (feature and teacher host): DINOv2-B and Whisper large-v3-turbo (the frozen
-  senses), the speaker model (voice prints), and the teacher's weights (``--teacher``,
-  default the Spark's teacher, Qwen3.5-9B).
+* ``gpu-pc`` (feature, teacher and ASR host): DINOv2-B and Whisper large-v3-turbo (the
+  frozen senses; Whisper whole, decoder and processor too, is also the ASR host's model
+  for visitors' spoken words, ``world/asr_host.py``), the speaker model (voice prints),
+  and the teacher's weights (``--teacher``, default the Spark's teacher, Qwen3.5-9B).
 * ``spark`` (the brain): the teacher's tokenizer and config (the teacher runs on the GPU
   PC, but the brain speaks its vocabulary), and the donor's weights when the preset
   inherits language (``--preset spark-donor``: Qwen3.5-2B).
@@ -70,9 +71,16 @@ def plan(role: str, preset: Optional[str] = None,
     wanted: List[Tuple[str, str, str]] = []
     model = teacher_model(preset, teacher)
     if role in ("gpu-pc", "all"):
+        from world.asr_host import MODEL as ASR_MODEL
+
+        words = "visitors' spoken words (ASR host)"
+        same = cfg.hearing_encoder == ASR_MODEL
         wanted += [(cfg.vision_encoder, WHOLE, "vision (frozen sense, feature host)"),
-                   (cfg.hearing_encoder, WHOLE, "hearing (frozen sense, feature host)"),
+                   (cfg.hearing_encoder, WHOLE, "hearing (frozen sense, feature host)"
+                    + (f"; {words}" if same else "")),
                    (SPEAKER_MODEL, WHOLE, "voice prints (people memory, feature host)")]
+        if not same:
+            wanted.append((ASR_MODEL, WHOLE, words))
         if model:
             wanted.append((model, WHOLE, "the teacher (teacher host)"))
     if role in ("spark", "all"):

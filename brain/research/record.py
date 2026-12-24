@@ -16,6 +16,11 @@ Layout under the root (``research/`` by default, never committed)::
     sessions/<id>.json        one file per research session: who, what protocol, when
     head.json                 the last row's seq and hash (an anchor researchers can copy)
 
+The folder holds people's words and names: the writer makes it, and ``days/`` and
+``sessions/``, readable by their owner only (0700), and every file it writes 0600, so
+another account on the machine cannot read the record. A file is never written through
+a symbolic link.
+
 A **row** is::
 
     {"seq": 1234, "t": 1767600000.25, "day": "2027-01-05", "kind": "heard",
@@ -62,11 +67,35 @@ fields they do not know, and the writer may add more):
   (governance, ``brain/research/welfare.py``) ``"threshold"``, ``"seconds"`` (how long
   it held), ``"sessions"`` (the research sessions open then; ended when ``action`` is
   ``"end_sessions"``) and ``"message"`` (the same in words).
+* ``safety`` — the robot bridge's hard safety layer refused or stopped something
+  (``world/robot/safety.py``): ``{"rule", "action", "target", "text", "repeats"}``
+  (``target`` and ``text`` are personal; the same refusal within a second is folded
+  into one row with ``repeats``).
+* ``welfare.resume`` — the owner lifted the welfare pause (below) before the entity's
+  next night: ``{"reason"*, "paused_by": seq of the welfare row, "rule"}``.
 * ``forget`` — a person was forgotten on request: ``{"pseudonym", "rows": n}``; and
   (governance, ``brain/research/governance.py``) ``"fields"`` (personal fields of
   other rows that named them or quoted them), ``"sessions"``, ``"redacted"``
   (``{seq: sha256}`` of each redacted copy, below), ``"stores"`` (what was removed
   from each of the life's other stores, as numbers) and ``"date"``.
+* ``prereg`` — a study's plan registered before its first session
+  (``brain/research/prereg.py``, ``docs/research/rigour.md``): ``{"action"*:
+  "register"|"amend", "study"*, "sha256"* (of the plan file), "plan"* (its full text),
+  "plan_file", "protocols": {ref: {"ident", "sha256", "file"}}, "schemes": {id: sha256},
+  "hypotheses": [id], "planned_sessions", "membership", "rationale" (an amendment's why),
+  "supersedes" (the sha256 it amends)}``; ``who`` is the registrant's pseudonym. A plan
+  names nobody, so none of it is personal and it is never forgotten.
+* ``coding`` — blind coding (``brain/research/coding.py``): ``{"action"*: "prepare",
+  "scheme"*, "scheme_sha256", "scheme_text", "segments": [{"id", "record", "session",
+  "start", "end", "anchor"}]}`` cuts sessions into segments with opaque ids;
+  ``{"action"*: "judge", "scheme"*, "scheme_sha256", "segment"*, "codes"*: {code: value},
+  "note", "seconds"}`` is one coder's judgement (``who``: the coder's pseudonym; their
+  latest judgement of a segment counts); ``{"action"*: "resolve", "scheme"*, "segment"*,
+  "codes"*, "note"}`` settles a disagreement.
+
+Written through the life's research API by a life that does not take these kinds yet,
+a ``prereg`` or ``coding`` row is a ``note`` whose text is ``[prereg] {"kind", "data"}``
+(``brain/research/_rigour.py``: ``tagged`` reads both).
 
 Text in ``heard``/``said`` is exactly what was said. **A person can be forgotten
 without breaking the chain.** A row's hash covers its personal fields (``PERSONAL``:
@@ -85,6 +114,19 @@ It is outside the row's hash; the ``forget`` row that made it commits to it
 (``redacted``: ``{seq: sha256}``), and ``governance.verify_redactions`` checks every copy
 against the latest ``forget`` row that names its row. ``rewrite_rows`` is the only way
 rows already written change, and only in ways that keep their hashes.
+
+**The welfare pause** (the owner's decision, ``docs/research/governance.md``): once a
+``welfare`` row has ended research sessions (``action: "end_sessions"``), no new session
+may begin until after the entity's next night. ``begin`` raises ``ResearchPaused``. The
+pause is read from the record itself (``pause_of``): the newest such ``welfare`` row that
+is later than the newest night ``report`` row (``{"phase": "report"}``) and the newest
+``welfare.resume`` row. So it survives restarts, and it is lifted by the next night's
+report or by the owner (``resume``: ``python -m brain.research resume --reason TEXT``).
+
+**Participants** given to ``begin`` are checked against ``participants.json`` in the
+record's folder when it exists (``brain/research/participants.py``): one who withdrew is
+refused (``ParticipantRefused``); a name the registry does not have may take part, and a
+``note`` row in the session says so.
 
 No external services: the standard library and files.
 """
@@ -131,6 +173,10 @@ MAY_NAME = ("reason", "summary", "approved_by", "args", "result", "with", "prese
 WHO = "@who"
 #: What a forgotten field reads as.
 FORGOTTEN = "[forgotten]"
+#: The row that says the owner lifted the welfare pause before the entity's next night.
+RESUME = "welfare.resume"
+#: The participants registry, in the record's folder (``brain/research/participants.py``).
+REGISTRY = "participants.json"
 
 
 def _dumps(value: Any) -> str:
@@ -237,6 +283,25 @@ def _finite(value: Any) -> Any:
     return value
 
 
+def _owner_only(path: str, flags: int) -> int:
+    """An ``open`` opener: files made readable by their owner only (0600), never through
+    a symbolic link."""
+    return os.open(path, flags | getattr(os, "O_NOFOLLOW", 0), 0o600)
+
+
+def private_folder(path: PathLike) -> Path:
+    """Make ``path`` (and its parents, as needed) and make it owner-only (0700)."""
+    path = Path(path)
+    path.mkdir(parents=True, exist_ok=True, mode=0o700)
+    try:
+        info = path.stat()
+        if info.st_mode & 0o077 and (not hasattr(os, "getuid") or info.st_uid == os.getuid()):
+            os.chmod(path, 0o700)
+    except OSError:
+        pass
+    return path
+
+
 def utc_day(t: float) -> str:
     return dt.datetime.fromtimestamp(t, dt.timezone.utc).strftime("%Y-%m-%d")
 
@@ -284,6 +349,20 @@ class RecordLocked(RuntimeError):
     """Another process is writing this record."""
 
 
+class ResearchPaused(RuntimeError):
+    """No research session may begin: a welfare rule ended sessions, and the entity has
+    not had a night since (nor has the owner lifted the pause). ``pause``: as
+    ``pause_of`` gives it; the message says it plainly."""
+
+    def __init__(self, pause: Dict[str, Any]):
+        self.pause = pause
+        super().__init__(pause["message"])
+
+
+class ParticipantRefused(ValueError):
+    """Someone given as a participant may not take part: the registry says they withdrew."""
+
+
 class ResearchRecord:
     """The writer: one per record, in the living process. Thread-safe (the tick loop,
     the page's API and the night all write). Rows are flushed and fsynced in batches:
@@ -298,10 +377,10 @@ class ResearchRecord:
         self.root = Path(root)
         self.clock = clock
         self.sync_every, self.sync_seconds = int(sync_every), float(sync_seconds)
-        (self.root / "days").mkdir(parents=True, exist_ok=True)
-        (self.root / "sessions").mkdir(parents=True, exist_ok=True)
+        for folder in (self.root, self.root / "days", self.root / "sessions"):
+            private_folder(folder)
         self._lock = threading.RLock()
-        self._writer = open(self.root / ".writer", "a+")
+        self._writer = open(self.root / ".writer", "a+", opener=_owner_only)
         try:
             fcntl.flock(self._writer.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError as error:
@@ -312,6 +391,8 @@ class ResearchRecord:
         self._unsynced = 0
         self._synced_at = time.monotonic()
         self.seq, self.prev = self._resume()
+        #: The welfare pause in force (``pause_of``), or None; kept up to date row by row.
+        self.paused: Optional[Dict[str, Any]] = pause_of(self.root)
         self.open_sessions: Dict[str, Dict[str, Any]] = {
             info["id"]: info for info in list_sessions(self.root) if not info.get("ended")}
         self.closed = False
@@ -342,7 +423,7 @@ class ResearchRecord:
                 self._handle.close()
             path = self.root / "days" / f"{day}.jsonl"
             fresh = not path.exists() or path.stat().st_size == 0
-            self._handle = open(path, "a", encoding="utf-8")
+            self._handle = open(path, "a", encoding="utf-8", opener=_owner_only)
             self._day = day
             if fresh:
                 self._append("day.begin", {"previous_day": previous or _previous_day(self.root, day)},
@@ -362,6 +443,9 @@ class ResearchRecord:
         self.seq, self.prev = self.seq + 1, row["hash"]
         self._unsynced += 1
         self._sync()
+        effect = _pausing(row)
+        if effect is not None:
+            self.paused = _pause(row) if effect else None
         return row
 
     def _session_field(self):
@@ -417,8 +501,15 @@ class ResearchRecord:
               learn: bool = True, notes: str = "", live: bool = True, who: str = "",
               meta: Optional[Dict[str, Any]] = None) -> str:
         """Open a research session and return its id. Rows written while it is open
-        carry its id; ``learn=False`` asks the night not to learn from them."""
+        carry its id; ``learn=False`` asks the night not to learn from them.
+
+        Refused (nothing written) while the welfare pause holds (``ResearchPaused``), or
+        when a participant withdrew (``ParticipantRefused``); a participant the registry
+        does not have gets a ``note`` row in the session."""
         with self._lock:
+            if self.paused is not None:
+                raise ResearchPaused(self.paused)
+            unknown = check_participants(self.root, participants)
             when = self.clock()
             sid = "s-" + dt.datetime.fromtimestamp(when, dt.timezone.utc).strftime("%Y%m%d-%H%M%S") \
                 + "-" + uuid.uuid4().hex[:4]
@@ -432,7 +523,24 @@ class ResearchRecord:
                                                 "notes", "live")}, who=who)
             info["first_seq"] = row["seq"]
             _write_json(self.root / "sessions" / f"{sid}.json", info)
+            for name in unknown:
+                self.event("note", {"text": f"{name} is not in the participants registry "
+                                            f"({REGISTRY}): taking part without a pseudonym or "
+                                            f"a consent record there"}, who="")
             return sid
+
+    def resume(self, reason: str, who: str = "") -> Optional[Dict[str, Any]]:
+        """The owner lifts the welfare pause before the entity's next night: a
+        ``welfare.resume`` row with ``reason`` (required). Returns the row, or None when
+        nothing was paused (nothing is written)."""
+        if not str(reason or "").strip():
+            raise ValueError("lifting the welfare pause needs a reason, in words")
+        with self._lock:
+            pause = self.paused
+            if pause is None:
+                return None
+            return self.event(RESUME, {"reason": str(reason), "paused_by": pause["seq"],
+                                       "rule": pause.get("rule")}, who=who)
 
     def end(self, sid: str, reason: str = "", who: str = "") -> Dict[str, Any]:
         with self._lock:
@@ -468,7 +576,7 @@ class ResearchRecord:
                 touched = 0
                 try:
                     with path.open("r", encoding="utf-8") as source, \
-                            temporary.open("w", encoding="utf-8") as out:
+                            open(temporary, "w", encoding="utf-8", opener=_owner_only) as out:
                         for line in source:
                             row = json.loads(line) if line.endswith("\n") else None
                             if row is not None and change(row):
@@ -491,7 +599,8 @@ class ResearchRecord:
                     temporary.unlink()
             if changed and self._handle is not None:
                 self._handle.close()
-                self._handle = open(self.root / "days" / f"{self._day}.jsonl", "a", encoding="utf-8")
+                self._handle = open(self.root / "days" / f"{self._day}.jsonl", "a", encoding="utf-8",
+                                    opener=_owner_only)
             return changed
 
     def close(self) -> None:
@@ -510,6 +619,88 @@ class ResearchRecord:
 
     def __exit__(self, *_) -> None:
         self.close()
+
+
+# ------------------------------------------------------------------ the welfare pause
+_PAUSE_MARKS = ('"kind":"welfare"', '"kind":"night"', f'"kind":"{RESUME}"')
+
+
+def _pausing(row: Dict[str, Any]) -> Optional[bool]:
+    """True for a row that pauses research sessions (a ``welfare`` row that ended
+    sessions), False for one that lifts the pause (a night's ``report``, the owner's
+    ``welfare.resume``), None for any other."""
+    kind, data = row.get("kind"), row.get("data") or {}
+    if kind == "welfare":
+        return True if data.get("action") == "end_sessions" and data.get("sessions") else None
+    if kind == "night":
+        return False if data.get("phase") == "report" else None
+    if kind == RESUME:
+        return False
+    return None
+
+
+def _pause(row: Dict[str, Any]) -> Dict[str, Any]:
+    data = row.get("data") or {}
+    when = time.strftime("%Y-%m-%d %H:%M", time.gmtime(float(row.get("t") or 0.0)))
+    said = f" ({data['message']})" if data.get("message") else ""
+    message = (f"No research session may begin until after its next night: the welfare rule "
+               f"{data.get('rule', '?')!r} ended the research sessions at {when} UTC{said}. "
+               f"The owner can lift this sooner: python -m brain.research resume --reason TEXT")
+    return {"seq": row.get("seq"), "t": row.get("t"), "rule": data.get("rule"),
+            "sessions": data.get("sessions"), "message": message}
+
+
+def pause_of(root: PathLike = DEFAULT_ROOT) -> Optional[Dict[str, Any]]:
+    """The welfare pause in force in the record at ``root``, or None: the newest
+    ``welfare`` row that ended sessions, unless a night's ``report`` or a
+    ``welfare.resume`` came after it. ``{"seq", "t", "rule", "sessions", "message"}``.
+    Reads day files newest first and stops at the first that decides (a night a day, so
+    usually one file)."""
+    for path in reversed(day_files(root)):
+        decided = None
+        with path.open("r", encoding="utf-8") as handle:
+            for line in handle:
+                if not line.endswith("\n") or not any(mark in line for mark in _PAUSE_MARKS):
+                    continue
+                try:
+                    row = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                effect = _pausing(row)
+                if effect is not None:
+                    decided = (effect, row)
+        if decided is not None:
+            return _pause(decided[1]) if decided[0] else None
+    return None
+
+
+def check_participants(root: PathLike, participants: Sequence[Dict[str, str]]) -> List[str]:
+    """Participants against the registry in ``root`` (``participants.json``), when it
+    exists: ``ParticipantRefused`` for one who withdrew (found by name or pseudonym);
+    returns the names it does not have (they may take part; ``begin`` notes it)."""
+    path = Path(root) / REGISTRY
+    names = [str((p or {}).get("name", "")).strip() for p in participants]
+    names = [n for n in names if n]
+    if not names or not path.exists():
+        return []
+    from .participants import Registry
+
+    try:
+        registry = Registry(path)
+    except (OSError, ValueError) as error:
+        raise ParticipantRefused(f"the participants registry {path} cannot be read ({error}): "
+                                 f"no one can be checked against it") from error
+    unknown = []
+    for name in names:
+        try:
+            _key, entry = registry.find(name)
+        except KeyError:
+            unknown.append(name)
+            continue
+        if entry.get("withdrawn"):
+            raise ParticipantRefused(f"{entry.get('pseudonym', name)} withdrew on {entry['withdrawn']} "
+                                     f"and takes part no more")
+    return unknown
 
 
 def _previous_day(root: Path, day: str) -> str:
@@ -541,7 +732,9 @@ def _repair_tail(path: Path) -> Optional[Dict[str, Any]]:
 
 def _write_json(path: Path, value: Dict[str, Any]) -> None:
     tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(value, ensure_ascii=False, indent=1, default=_plain))
+    tmp.unlink(missing_ok=True)                        # a leftover (or a planted link) goes first
+    with open(tmp, "w", encoding="utf-8", opener=_owner_only) as handle:
+        handle.write(json.dumps(value, ensure_ascii=False, indent=1, default=_plain))
     os.replace(tmp, path)
 
 

@@ -82,3 +82,7 @@ world/.people/
 
 # The research record: data about the entity and the people who visit it, never committed
 /research/
+
+# Experiments on forks of the life (brain/research/fork.py): copies of its checkpoint and
+# memory, and their records — never committed
+/experiments/

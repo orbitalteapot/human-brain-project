@@ -650,9 +650,16 @@ def _forget_row(row: Dict[str, Any], person: _Person, counts: Dict[str, int]) ->
     return changed
 
 
+def _owner_only(path: str, flags: int) -> int:
+    """An ``open`` opener: a file readable by its owner only (0600), never written
+    through a symbolic link (what governance rewrites holds people's words)."""
+    return os.open(path, flags | getattr(os, "O_NOFOLLOW", 0), 0o600)
+
+
 def _write_json(path: Path, value: Any, indent: Optional[int] = 1, ensure_ascii: bool = False) -> None:
     temporary = path.with_name(path.name + ".tmp")
-    with open(temporary, "w", encoding="utf-8") as handle:
+    temporary.unlink(missing_ok=True)
+    with open(temporary, "w", encoding="utf-8", opener=_owner_only) as handle:
         handle.write(json.dumps(value, ensure_ascii=ensure_ascii, indent=indent))
         handle.flush()
         os.fsync(handle.fileno())
@@ -661,7 +668,8 @@ def _write_json(path: Path, value: Any, indent: Optional[int] = 1, ensure_ascii:
 
 def _write_text(path: Path, text: str) -> None:
     temporary = path.with_name(path.name + ".tmp")
-    with open(temporary, "w", encoding="utf-8") as handle:
+    temporary.unlink(missing_ok=True)
+    with open(temporary, "w", encoding="utf-8", opener=_owner_only) as handle:
         handle.write(text)
         handle.flush()
         os.fsync(handle.fileno())
@@ -1044,8 +1052,10 @@ def _same(a: Any, b: Any) -> bool:
 def _other_files(stores: Stores, person: _Person, dry_run: bool,
                  rewrite_limit: int = REWRITE_LIMIT) -> Dict[str, int]:
     """Every other file in the record's folder, beside the checkpoint and in ``sweep``
-    that holds their name or words: text and JSON redacted, small torch files redacted
-    through ``torch.load``; anything else is left, and the scan reports it."""
+    that holds their name or words: text and JSON redacted, small torch files of tensors
+    and plain containers redacted through ``torch.load(weights_only=True)`` (never a full
+    unpickling: these files may have been written by the being's code); anything else is
+    left, and the scan reports it."""
     counts = {"files_redacted": 0, "files_left": 0}
     folders, files = _handled(stores)
     skip_dirs = [f.resolve() for f in folders if f.exists()]
@@ -1090,8 +1100,11 @@ def _other_files(stores: Stores, person: _Person, dry_run: bool,
                 try:
                     import torch
 
-                    payload = torch.load(path, map_location="cpu", weights_only=False)
-                except Exception:  # noqa: BLE001 — not a torch file: left, and reported
+                    # Tensors and plain containers only, never arbitrary objects: a file
+                    # in these folders may have been written by the being's own code, and
+                    # unpickling it here would run that code as the owner.
+                    payload = torch.load(path, map_location="cpu", weights_only=True)
+                except Exception:  # noqa: BLE001 — not a plain torch file: left, and reported
                     payload = None
                 if payload is not None:
                     new_payload = _torch_redact(payload, person.redactor)

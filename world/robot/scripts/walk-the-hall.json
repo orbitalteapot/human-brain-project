@@ -1,0 +1,14 @@
+{
+  "name": "walk-the-hall",
+  "about": "Walk up the hall at a steady pace, turn round, and walk back to a marked spot.",
+  "start": [6.0, 1.2, 1.5708],
+  "people": false,
+  "steps": [
+    {"skill": "walk", "velocity": [0.4, 0.0, 0.0], "seconds": 4.0},
+    {"wait": 1.0},
+    {"skill": "turn", "angle": 3.1416},
+    {"skill": "walk_to", "pose": [6.0, 1.5, -1.5708]},
+    {"skill": "look_at", "head": [0.0, -0.3]},
+    {"wait": 2.0}
+  ]
+}

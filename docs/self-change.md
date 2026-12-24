@@ -88,7 +88,7 @@ These are protected, and any change touching them is refused with the reason:
 
 - **The gate and the sandbox:** `brain/guard/` and `brain/agency/tools.py`. If it could
   edit them, the gate would only be advisory.
-- **How it is measured:** `brain/eval/`, the research record and its tools (`brain/research/`, `research/`), `selfcheck.py`, the existing tests, and the
+- **How it is measured:** `brain/eval/`, the research record and its tools (`brain/research/`, `research/`), the protocols researchers run and the daily battery (`protocols/`), the experiments on forks of it (`experiments/`), `selfcheck.py`, the existing tests, and the
   interoceptive monitor. If it could edit these, it could pass its own tests by changing
   them, or report feelings by fiat. It may *add* tests under `tests/self/`.
 - **Its reality and its rewards:** the whole `world/` (the house, the people, the contract), the relay of its senses and actions (`live_in_world.py`, `run_life.py`, `brain/embodiment/`), and the guards of its nights (`sleep.py`, `night.py`, practice scoring). If it could edit these, it could make food appear, forge what it perceives, or reward itself for nothing.
@@ -96,6 +96,9 @@ These are protected, and any change touching them is refused with the reason:
   `brain/remote.py`.
 - **Its isolation:** `brain/hub.py`, which reads every borrowed model from the machine's
   cache with the hub offline, and `scripts/fetch_models.py`, the one download.
+- **What keeps people safe:** the robot bridge's hard safety layer
+  (`world/robot/safety.py`) and its limits (`world/robot/safety.toml`). In a robot body
+  (`--world robot:`) self-change defaults to `propose`: changes wait for the owner.
 - **Checkpoint saving, `.git`, CI, data, checkpoints and the workspace.**
 
 Everything else is open to it, including its own agency code, its regions and its

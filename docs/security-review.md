@@ -1,0 +1,538 @@
+# Security review: the network services and the research data
+
+Real researchers will visit the simulated house over the home network, and the research
+record keeps their words, their voice prints and views of their faces. This review reads
+the services they and the being reach, and the way the record is kept, written and
+forgotten, and tests each finding. It was made on the branch that carries the research
+record, before the research API (`brain/research/service.py`,
+`client.py`, and its routes in `brain/interface/server.py`) was merged; what to check there
+once it is merged is at the end.
+
+**How to read it.** Each finding has a severity (high, medium, low), where it is, how to
+reproduce it, and its status: *fixed* (in this branch, with a test in
+`tests/test_security_*.py`), *for the merge* (in a file that was being changed elsewhere
+while this was written: to do there), or *accepted* (with the reason).
+
+The threat model is the project's own: people on the home network who are not all equally
+trusted (visitors, guests, their phones, anything else on the network), web pages that a
+browser on the home network opens (a page from the internet can make that browser send
+requests to home addresses), local accounts on the machines, and the being itself, which
+may change its unprotected code and write helper tools (`docs/self-change.md`).
+
+## Summary
+
+| ID | Severity | Finding | Status |
+|----|----------|---------|--------|
+| H1 | high | The being's own code runs uncontained in the living process: the protected set is enforced on diffs, not at run time | accepted for now; owner's decision, recommendations below |
+| H2 | high | Self-change gate: a path git quotes (`"world/\303\251.py"`) passed the protected-path check | fixed |
+| H3 | high | Containment: host `/dev/shm` writable, `/run` sockets (session bus, user systemd) and host processes visible, only `/` read-only | fixed |
+| H4 | high | Forgetting unpickled any small file beside the checkpoint that held the person's name: a file the being's code wrote ran as the owner | fixed |
+| H5 | high | Realistic world (`net_server.gd`): anyone who reaches the port joins as any name — takes over the being's body, or speaks as a researcher into the record; any web page can open the socket | for the Godot owner |
+| H6 | high | Life page: remembered words (what visitors said) shown with `innerHTML` — a visitor's typed markup runs as script in the page that approves the being's tools | fixed |
+| M1 | medium | ASR host: a WAV at an odd rate (96001 Hz) made the resampler ask for ~12 GB; any visitor chooses the rate; any web page can post it | fixed |
+| M2 | medium | ASR host: decoded before the length check; uploads at once unbounded | fixed |
+| M3 | medium | ASR host, library, reference world: no defence against cross-site requests or DNS rebinding | fixed (Godot: H5) |
+| M4 | medium | `home_network`: Python's `is_private` counts documentation, benchmarking, reserved and IPv6 transition ranges (a fake-IP proxy's 198.18/15 makes every name "home"); the name was checked, then resolved again to connect | fixed |
+| M5 | medium | Library: the sound route took any rate (a billion Hz: gigabytes) | fixed |
+| M6 | medium | Reference world server: no home-network check at all; WebSocket hijacking from any page | fixed |
+| M7 | medium | Self-change: `conftest.py` below `tests/self/`, the owner's toolchain (requirements, `.gitmodules`, coding-assistant instruction files, ...), submodules and `scripts/enrol_owner.py` were open to it | fixed |
+| M8 | medium | The record's hash chain has no key: whoever can write the folder can rewrite and recompute all of it | accepted; anchors and a separate writer recommended |
+| M9 | medium | The record's folder and files were made with the default umask (0755/0644): other accounts could read people's words | fixed |
+| M10 | medium | Life page (`brain/interface/server.py`): no token or Host check; `/api/pipeline?path=` reads any JSON file (the participants registry: real names) | for the merge |
+| L1 | low | `owner_token` followed symbolic links and reused a token file others could read | fixed |
+| L2 | low | Godot admin token compared with `!=` | accepted |
+| L3 | low | Tokens can be given on command lines (`--admin-token`, `--token`): visible in `ps` | accepted; use the token files |
+| L4 | low | CSV exports: a cell that starts with `=`, `+`, `-` or `@` is a formula to a spreadsheet | accepted (words verbatim) |
+| L5 | low | Forgotten words can survive outside the record: old disk blocks, snapshots, backups, finished exports | accepted; recommendations |
+| L6 | low | Contained helper tools hid only home folders | fixed (the repository is hidden); a record moved elsewhere must be added |
+| L7 | low | The self-change test run can be passed by code in the same process | accepted (a quality gate, not the boundary) |
+| L8 | low | Forgetting reads whole zip members into memory | accepted |
+| L9 | low | A report is opened as a same-origin document: an escaping bug would reach the token | verified escaped; recommendation |
+| L10 | low | The research page walks the whole chain again on each request while the record grows | accepted |
+
+What was checked and found sound is listed after the findings.
+
+---
+
+## High
+
+### H1. The being's code runs uncontained once it is committed (accepted for now)
+
+**Where:** `brain/guard/selfchange.py` (the gate), `run_life.py` / `live_in_world.py` (the
+living process).
+
+The gate checks a change's *paths* against the protected set and runs the tests in
+containment. A change that passes is committed and "runs from the next start" — in the
+living process, as the owner's user, with no containment. From there the changed code can
+do anything the owner can: read `research/.token`, the admin token files,
+`~/.brain/devices.json` (the keys to the other machines) and environment variables
+(people's model keys), open network connections, and write any file — the protected
+files and the record included. The protected set binds diffs, not what code does once it
+runs. A change written to act only outside pytest (or after a date) passes the tests.
+
+The record's chain (M8) does not stop a rewrite by code in the writing process: it has no
+key.
+
+**Reproduce (by reading):** a diff to an unprotected module the life imports (e.g.
+`brain/agency/mind.py`) that opens `research/days/...` when `"pytest" not in sys.modules`
+is not refused by `touched()`, passes the contained test run, and runs at the next start.
+
+**Status: accepted for now — it needs a design decision.** Recommendations, strongest
+first:
+
+1. Run the life as its own OS account that owns nothing else: no read access to
+   `research/` (or only through a writer process, below), to token files, to `~/.brain`,
+   or to the repository's `.git`; network only to the world's port and the home models
+   (nftables owner match, or a network namespace).
+2. Move the record's writer into a separate small process, under another account, that
+   the life sends rows to over a socket: the life can then add rows (and lie in them) but
+   not rewrite history, read others' words, or forget anyone.
+3. While researchers visit, run self-change in `propose` mode (a person reads each change).
+4. If (1) is done, the many `torch.load(..., weights_only=False)` calls on files the life
+   writes (`brain/checkpoint.py`, `brain/memory/*.py`, `selfcheck.py`, `talk.py`, ...)
+   become a way from the life's account to whoever loads them: load the life's files only
+   as the life's account, or with `weights_only=True`. H4 closed the one that ran on
+   arbitrary files.
+
+### H2. Quoted paths passed the protected-path check (fixed)
+
+**Where:** `brain/guard/selfchange.py`, `touched()`.
+
+`git apply --numstat` quotes a path with any non-ASCII or special character, in C style:
+`"world/\303\251.py"`. The gate compared that quoted text with the protected prefixes, so
+it matched none: a new file under `world/`, `tests/` (a `conftest.py` loaded with the tests
+that judge the change), `.github/workflows/`, the coding assistant's settings folder
+(instructions to the owner's coding assistant) or `research/days/` was accepted. The later `git commit -- <quoted>`
+then failed with the file already applied to the live working tree and index.
+
+**Reproduce:** a diff that adds `world/é.py`; on the old code `touched()` returned
+`(['"world/\\303\\251.py"'], '')`.
+
+**Fix:** paths are read from `git apply --numstat -z` (raw, unquoted), and any path that is
+not plain ASCII (`PLAIN_PATH`: letters, digits, `. _ - + @ =` and `/`) is refused.
+Renames are recognised in the `-z` form too. **Test:**
+`tests/test_security_selfchange.py::test_a_quoted_path_is_never_waved_through`.
+
+### H3. Ways out of containment (fixed)
+
+**Where:** `brain/guard/containment.py` (used by the self-change test run and by helper
+tools the being approved itself).
+
+Found by running code inside the box on this machine:
+
+* **The host's `/dev/shm` was writable** from inside, and what was written stayed after the
+  box was gone (a channel out, and storage that outlives the box).
+* **Only `/` was remounted read-only.** Any other mount — a separate `/var`, `/srv`,
+  `/data`, `/run`, a NAS mount — stayed writable where the user could write.
+* **`/run` was visible.** Unix sockets are files, and a network namespace does not close
+  them: the session bus and the user's systemd manager in `/run/user/<uid>` can start a
+  transient unit (a command outside the box, with the network); docker's socket is root.
+  (Connecting to a socket is not stopped by a read-only mount.)
+* **The machine's processes were visible** through the host's `/proc` (the PID namespace
+  had no `/proc` of its own): every command line, including any token given as an
+  argument (L3).
+* No IPC namespace: the host's System V shared memory and semaphores were reachable.
+* Hidden were only `~`, `/root` and `/home`: a repository, record or checkpoint outside
+  `/home` was readable.
+
+**Reproduce:** `containment.run([python, "-c", "open('/dev/shm/x','w').write('x')"], box)`,
+then `/dev/shm/x` exists on the host (old code).
+
+**Fix:** `--ipc`; a private `/dev/shm`; `/run` (and a real `/var/run`) covered; every mount
+other than the kernel's own and the staging area remounted read-only; a fresh `/proc` for
+the PID namespace; the repository this code is in hidden by default. `available()` now also
+probes that `/dev/shm` does not leak, that the runtime folder and the machine's processes
+are not visible, and fails closed otherwise. **Tests:**
+`tests/test_security_selfchange.py::test_nothing_leaves_the_box_through_shared_memory_run_or_proc`,
+`::test_the_repository_is_hidden_wherever_it_lives`; the existing
+`tests/test_selfchange.py` still passes.
+
+Still true, as `containment.py` says: it is not a VM (a kernel bug escapes it), and GPU
+devices stay usable.
+
+### H4. Forgetting ran code the being could have written (fixed)
+
+**Where:** `brain/research/governance.py`, `_other_files()`.
+
+To redact a withdrawn person from "every other file" beside the checkpoint and in the
+record's folder, governance called `torch.load(path, weights_only=False)` on every small
+file that contained their name. A full unpickling runs code. The checkpoint folder is
+written by the living process — by the being's own code (H1) — so a file left there that
+mentions a researcher runs as the owner the day that researcher withdraws.
+
+**Reproduce:** `torch.save({"note": "Zephyrine said hello", "x": Evil()}, checkpoints/"h.mind.pt")`
+with `Evil.__reduce__` returning `(os.system, ("touch marker",))`, then
+`forget_person("Zephyrine", stores)`: on the old code the marker exists.
+
+**Fix:** `weights_only=True` (tensors and plain containers only; what the Mind saves loads
+this way). Anything else is left and reported by the scan, as non-torch files already
+were. Governance's rewritten files are also written owner-only, never through a link.
+**Test:** `tests/test_security_research.py::test_forgetting_never_unpickles_what_it_finds`.
+
+### H5. The realistic world: anyone can join as anyone (for the Godot owner)
+
+**Where:** `world/realistic/scripts/net_server.gd` (`_poll`, `_handle` → `"join"`), the world
+researchers visit. Not changed here: the Godot scripts were being changed elsewhere.
+
+* There is no check of the peer's address (the server binds `*`), no `Origin` check, and no
+  credential to join. A client that reaches port 8800 can join with `"kind": "being"` and
+  the being's name — the being's own connection is closed ("taken over") and the body is
+  the newcomer's — or with `"kind": "visitor"` and a researcher's name, and speak: the
+  being hears `Heard(speaker=<researcher>)` and the record keeps those words as that
+  researcher's.
+* Browsers apply no same-origin rule to WebSockets: any web page open in a browser on the
+  home network (a researcher's laptop) can do the same.
+* A visitor's `{"type": "audio", "rate": N}` is passed to the ASR host unchecked (M1 closes
+  the harm there).
+* Each connection gets a 4 MB inbound and a 16 MB outbound buffer and the number of
+  connections is not bounded: a few hundred connections exhaust memory.
+
+**Recommendations:** refuse peers off the home network (`StreamPeerTCP.get_connected_host()`
+against `Minds.home_address`); refuse any handshake with an `Origin` other than none (the
+visit client is Godot, which sends none); require a credential to join as the being (a
+token file only the life reads) and, in research mode, for visitors (the research token,
+or a per-visit code the research API issues, bound to the participant's name); cap the
+number of sessions.
+
+### H6. A visitor's words became script in the owner's page (fixed)
+
+**Where:** `brain/interface/static/index.html`, the "recall" button.
+
+The life's page listed what the being remembers with
+`` $('memories').innerHTML = data.episodes.map(e => `• "${e.text}" ...`) ``. What it
+remembers is what people said to it, and a visitor types what they say (the visit client's
+chat, the reference world's page). A visitor who says `<img src=x onerror="...">` has that
+script run in the owner's page when the owner next looks at its memories — the page whose
+same-origin JSON `POST /api/tools/approve` approves a tool the being wrote (which then runs
+as the owner, H1), and which can take turns and change settings.
+
+**Fix:** the memories are built from text nodes (`append`, `textContent`). **Test:**
+`tests/test_security_pages.py` (no `innerHTML` assignment in the life's pages interpolates a
+person's text; it flags the old page; the script still passes `node --check`).
+
+---
+
+## Medium
+
+### M1. ASR host: the resampler could be made to ask for gigabytes (fixed)
+
+**Where:** `world/asr_host.py`, `resample()`.
+
+The windowed-sinc resampler builds a kernel of `new × (2·width + orig)` values, where
+`orig/new` is the rate's reduced ratio to 16 kHz. At 44.1 kHz that is 76 thousand; at
+96001 Hz (prime) it is 16000 × 96075 ≈ 1.5 billion float64 values (12 GB) per tensor, and
+several such tensors are made. The rate is the client's: anyone on the home network, any
+visitor of the realistic world (`net_server.gd` forwards the visitor's chosen rate), and
+any web page in a browser on the home network (a `multipart/form-data` POST is a "simple"
+cross-site request: no preflight). On a 15 GB machine one upload ends the GPU PC's
+processes. (Computed, not run, here: other work shares the machine.)
+
+**Fix:** rates between 1 kHz and 192 kHz, at most 32 channels, and a kernel of at most
+`MAX_KERNEL` (4 million) values; anything else is refused with 415 in microseconds.
+**Test:** `tests/test_security_asr.py::test_rates_that_would_explode_the_resampler_are_refused_quickly`
+(and `::test_common_rates_still_resample`).
+
+### M2. ASR host: decoding before the length check, uploads unbounded (fixed)
+
+A 25 MB upload of 8-bit sound at 1 kHz was decoded to 300 MB of floats before its length
+(hours) was refused, and any number of uploads were read and decoded at once (one thread
+each). **Fix:** the length is computed from the data chunk's size and refused before
+decoding; at most `MAX_UPLOADS` (4) uploads are read at once, more are answered 503.
+**Tests:** `::test_length_is_checked_before_the_samples_are_decoded`,
+`::test_uploads_at_once_are_bounded_over_the_socket`.
+
+Accepted: a slow sender holds one of the four slots for up to the socket timeout (60 s per
+read). That is a denial of service on the home network, not a memory exhaustion.
+
+### M3. Cross-site requests and DNS rebinding (fixed for the Python services)
+
+A page from the internet, open in a browser on the home network, can send requests to home
+addresses (the browser's address passes every home-network check), and with DNS rebinding
+(its own name made to resolve to a home address) read the answers too, because the
+browser treats them as same-origin. Such a request names the internet name in its `Host`
+header, and a cross-site one carries an `Origin`.
+
+**Fix:** `world/home_network.py` gains `trusted_host()` (a `Host` that is a home address, a
+single-label name, a local suffix — `.local`, `.lan`, `.home.arpa`, `.internal`, `.ts.net`,
+... — this machine's own name, or a name in `HBP_HOME_NAMES`) and `same_origin()`. The ASR
+host refuses any request with an `Origin` (the world posts there, a browser never should)
+and an untrusted `Host`; the library refuses an untrusted `Host`; the reference world (M6)
+both. **Tests:** `tests/test_security_network.py` (Host/Origin cases, the library),
+`tests/test_security_asr.py::test_a_browsers_request_is_refused`.
+
+The research page needs no `Host` check: its token is kept in the page's own origin
+(`sessionStorage`), which a rebinding page does not share, and every data route needs it.
+
+**Note for the owner:** a name with a public suffix that the house's DNS resolves to a home
+address (`spark.example.org`) is refused by these services until it is listed in
+`HBP_HOME_NAMES` on the serving machine.
+
+### M4. What counted as the home network (fixed)
+
+**Where:** `world/home_network.py`.
+
+* `ipaddress`'s `is_private` is true for much more than home ranges: the documentation
+  ranges (`192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`, `2001:db8::/32`), the
+  benchmarking range `198.18.0.0/15`, `240.0.0.0/4`, `0.0.0.0/8`, `255.255.255.255`, and
+  IPv6 transition ranges that carry traffic to the internet (Teredo `2001::/32`, 6to4
+  `2002::/16` in this Python, local NAT64 `64:ff9b:1::/48`). The one that matters in
+  practice: "fake-IP" proxies (several VPN and proxy tools) answer every DNS name with an
+  address in `198.18.0.0/15` and carry the connection to the real host — so with one
+  running, *every* name was "on the home network" and the people's models could reach the
+  internet.
+* `check_url` resolved a name and checked its addresses; the connection then resolved it
+  again. A name that answers the check with a home address and the connection with an
+  internet one (DNS rebinding, a TTL of 0) passed.
+
+**Fix:** an explicit list, the same as `minds.gd`'s `home_address`: `10/8`, `172.16/12`,
+`192.168/16`, `127/8`, `169.254/16`, `100.64/10` (the overlay), `::1`, `fc00::/7`,
+`fe80::/10`, and IPv4-mapped forms of these. `opener()` now resolves once *at the
+connection*, refuses unless every address is a home address, and connects to that very
+address (`home_connection`). **Tests:** `tests/test_security_network.py`
+(`test_not_home_addresses`, `test_a_name_resolving_to_a_fake_ip_is_not_home`,
+`test_the_opener_connects_only_where_it_checked`, ...).
+
+Accepted: `ws://` URLs (a person-runner's link to the world) are checked by `check_url` but
+connected by the `websockets` library, which resolves again. The owner configures that
+URL; the being cannot.
+
+### M5. The library's sound at any rate (fixed)
+
+**Where:** `world/library.py`, `/{kind}/{item}/audio`. `rate` was passed to the decoder as
+given: `rate=200000000&seconds=30` allocates 12 GB of zeros before decoding. Mounted on the
+reference world too. **Fix:** rates clamped to 8–48 kHz, seconds to 0–30 (NaN to 0); the
+library's own `private_address` (which also lacked the overlay) now uses
+`world/home_network.py`'s. **Test:** `tests/test_security_network.py::test_the_library_bounds_its_sound_and_refuses_rebinding`.
+
+### M6. The reference world served anyone (fixed)
+
+**Where:** `world/server.py`. Neither the page, `/api/state`, `/api/map` nor `/ws` checked
+the client's address, and the socket took any `Origin`: from the internet (if the port is
+reachable, e.g. a global IPv6 address) or from any web page in a browser on the home
+network, a client could join as the being and take over its body, or as a visitor in
+anyone's name. **Fix:** every HTTP request and socket must come from a home address, name
+a trusted `Host`, and — if a browser's — come from the world's own page (`Origin` equal to
+`Host`). **Test:** `tests/test_security_network.py::test_the_reference_world_answers_the_home_network_and_its_own_page_only`.
+
+Accepted: on the home network, joining still needs no credential (as in H5); the reference
+world is the owner's, not the research world.
+
+### M7. More of the owner's ground open to self-change (fixed)
+
+**Where:** `brain/guard/selfchange.py`, `PROTECTED`.
+
+* A `conftest.py` anywhere below `tests/self/` (only `tests/self/conftest*` was refused) is
+  loaded by pytest with the tests that judge the change: it can deselect them or rewrite
+  their outcome.
+* The owner's toolchain was editable: `requirements*.txt` (the next `pip install` fetches
+  what it names), `setup.py`, `.gitmodules`, `.gitattributes`, `Makefile`, `.envrc`,
+  `.vscode/`, `.devcontainer/`, `*.pth`, `sitecustomize.py`, and upper-case `*.md` files
+  anywhere (`AGENTS.md` and the like: instructions the owner's coding assistant follows;
+  `README.md`).
+* A submodule (mode 160000) was not refused like a symbolic link.
+* `scripts/enrol_owner.py` — which `python -m brain.research.participants add` runs, as the
+  owner, to enrol a researcher's voice and face under their consent — was editable.
+
+**Fix:** all of the above protected (by name anywhere in the tree for the toolchain), and
+submodules refused. **Tests:** `tests/test_security_selfchange.py::test_the_owners_toolchain_and_test_collection_are_protected`,
+`::test_a_submodule_is_refused`, `::test_its_own_code_and_tests_still_pass_the_gate`.
+
+### M8. The chain has no key (accepted)
+
+**Where:** `brain/research/record.py`. Each row's hash is SHA-256 of its contents and the
+previous hash, from a fixed genesis. Anyone who can write `research/` can rewrite any rows
+and recompute every hash after them; `verify()` without an anchor then reports the chain
+intact. With H1, the being's code can.
+
+**Status: accepted** — a key held by the writing process would be readable by the code
+that runs in it. What makes the chain mean something is an anchor kept elsewhere:
+`verify(anchor=...)` must find a head hash copied earlier. Recommendations: researchers
+copy the head hash (the page shows it) into their notes at each visit; better, the research
+API (or a cron job under another account) appends `head.json` to a log off the Spark
+(another machine, or a write-once store) every few minutes; best, H1's separate writer.
+
+### M9. The record was readable by other accounts (fixed)
+
+**Where:** `brain/research/record.py`, governance's rewrites. Folders were made 0755 and
+files 0644 (the usual umask): another account on the Spark could read every day file
+(people's words), every session file (names) and `head.json`. **Fix:** the record's folder,
+`days/` and `sessions/` are made (or made again) 0700, every file the writer writes 0600,
+never through a symbolic link; governance's rewrites likewise. **Test:**
+`tests/test_security_research.py::test_the_record_is_its_owners_only`.
+
+### M10. The life's page: no token, and a route that reads any JSON file (for the merge)
+
+**Where:** `brain/interface/server.py` (being changed by the research API merge).
+
+* `GET /api/pipeline?path=<any path>` returns any JSON file the process can read, e.g.
+  `research/participants.json` (real names, consent records), `research/sessions/*.json`.
+  Tested: a TestClient request with `Host: rebind.attacker.net` returned the file.
+* No route needs a token; there is no home-network or `Host` check. The page binds
+  127.0.0.1 by default — but DNS rebinding reaches loopback from the owner's own browser
+  on the Spark, so `/api/memory` (transcripts), `/api/mind`, `/api/state`, `/events` and
+  `/api/pipeline` can be read by a web page the owner opens. If the merge serves this app
+  on the home network for researchers, all of it is open to the network.
+* `POST /api/control`, `/api/settings`, `/api/name` have no same-origin check (the current
+  FastAPI refuses a `text/plain` or typeless body for a dict parameter with 422, so a
+  simple cross-site POST does not get through today; that is FastAPI's behaviour, not a
+  check of this app's).
+
+See the merge checklist below.
+
+---
+
+## Low
+
+**L1. `owner_token` and links (fixed).** `world/hosting.py`: the token file was read through
+a symbolic link (whoever planted it chose the token) and, if shorter than 32 characters,
+written through one (over a file of the planter's choice); a token file others could read
+was reused as it was. Now a link or a file of another user is refused, a readable one is
+made 0600, and a new one is written 0600 without following links. The research page reads
+`research/.token` through it. **Tests:** `tests/test_security_research.py` (token tests).
+
+**L2. Godot admin token compared with `!=` (accepted).** `net_server.gd` `_host` and
+`_admin`. Messages are processed once per physics frame; nanosecond differences in a string
+comparison are lost in that, and in the network. If the file is touched anyway, compare
+`token.sha256_text()` on both sides (a one-line change at each of the two checks).
+
+**L3. Tokens on command lines (accepted).** `--admin-token` (Godot, `world/server.py`,
+`system_check.py`) and `people_host --token` put the token in the process list (`ps`, and
+the host's `/proc` that containment no longer shows). Use the token files.
+
+**L4. Formulas in CSV exports (accepted).** `brain/research/export.py` writes words
+verbatim (the owner's decision: exports keep the words). A cell beginning with `=`, `+`,
+`-` or `@` is a formula when the CSV is opened in Excel or LibreOffice (e.g.
+`=HYPERLINK(...)`). Researchers should import CSVs as text (Data → From Text, column type
+Text) or read them with pandas/R. Prefixing would change the words.
+
+**L5. Where forgotten words can remain (accepted).** `erase` is sound: a forgotten field
+keeps a digest salted with 16 random bytes, and the salt is deleted, so the words cannot be
+recovered by guessing (test:
+`tests/test_security_research.py::test_a_forgotten_name_cannot_be_recovered_from_what_is_left`).
+Outside the record's rows: a rewritten day file's old blocks stay on disk until reused;
+filesystem snapshots (btrfs, ZFS), backups and copies keep the old files; exports already
+made keep the words under the pseudonym (the owner's decision: finished analyses are kept);
+a reader holding the old file open (the research page mid-walk) still reads it.
+Recommendations: full-disk encryption on the Spark; no snapshots or backups of `research/`
+that the forgetting cannot reach (or a written procedure that includes them); and
+researchers told that exports they hold follow the "keep finished analyses" rule.
+
+**L6. What contained helper tools could see (fixed in part).** `brain/agency/tools.py`
+passes `ToolBox.hidden` (empty) to containment, so only `~`, `/root` and `/home` were
+hidden. Containment now hides the repository by default (the record, tokens and
+checkpoints in it). If the record is moved out of the repository (`--root /data/research`),
+add that folder to `ToolBox.hidden` too.
+
+**L7. The self-change test run can be passed by code in it (accepted).** A test under
+`tests/self/` (or changed code the tests import) can call `os._exit(0)` at import, and a
+top-level `pytest.py` would shadow pytest (the working directory is first on `sys.path`):
+the gate sees exit status 0. The test run is a check against mistakes, not against code
+written to deceive it; the boundary is the protected set plus containment, and H1.
+
+**L8. Zip members read whole (accepted).** `governance.Redactor._members` reads each zip
+member (a torch file is a zip) into memory to look for a name: a crafted file in the
+life's folder can exhaust memory during forgetting, which then stops without changing
+anything. Low; bound the member size if it matters.
+
+**L9. Reports are same-origin documents (verified; recommendation).** The research page
+opens a report as a `blob:` URL in a new tab: it runs with the page's origin and its own
+script. An escaping bug in a report would let a visitor's words read the research token
+from `sessionStorage`. Every text in the reports is escaped: verified with hostile titles,
+names, words, markers, notes, measures and welfare rows
+(`tests/test_security_reports.py::test_reports_escape_every_piece_of_text`, checked with an
+HTML tokenizer: no event-handler attribute, no foreign element, no script but the report's
+own). Defence in depth: open reports with `noopener` into a sandboxed iframe.
+
+**L10. A chain walk per request (accepted).** `page.Verifier` walks the whole chain again
+whenever a day file changed, which while the life writes is every request. A token holder
+can keep a CPU busy; cache by time as well as by size if the record grows large.
+
+---
+
+## Checked and sound
+
+* **Research page** (`brain/research/page.py`): home-network check on every route; bearer
+  token on every data route, compared with `secrets.compare_digest`; the token is never in
+  a URL, the HTML or a log (kept in the tab's `sessionStorage`); `Cache-Control: no-store`,
+  `nosniff`, `Referrer-Policy: no-referrer`, a CSP on the page and on reports; session ids
+  must match `^[A-Za-z0-9._-]{1,80}$` and exist (no path traversal; tested); exports
+  pseudonymised unless the page was started with `--allow-identified` (the owner's decision
+  lets all researchers see identified data); `Content-Disposition` names come from checked
+  ids. Uvicorn trusts `X-Forwarded-For` only from 127.0.0.1 (its default), so the address
+  check cannot be spoofed by a header from the network; the ASR host and Godot use the
+  socket's own address.
+* **Participants registry** (`participants.py`): written 0600 through a temporary file.
+* **Distributed** (`brain/distributed/`): TLS 1.3 with a per-device pre-shared key, no
+  unencrypted fallback; secrets 0600 in a 0700 folder via `mkstemp`; frame sizes checked
+  before reading; no task kind that runs code (names like `run`, `shell`, `exec` cannot be
+  registered); task paths confined to the shared folder. (The life can read
+  `~/.brain/devices.json` as the same user: H1.)
+* **No pickle from the network:** the services parse JSON and WAV only.
+* **Tokens are git-ignored** (`research/`, `world/.admin-token`,
+  `world/realistic/.admin-token`); programs print the token file's path, never the token.
+
+---
+
+## For the research API merge (`service.py`, `client.py`, `brain/interface/server.py`)
+
+Check, once merged:
+
+1. **Every route that reads or changes anything needs the research token**, compared with
+   `secrets.compare_digest`, from the `Authorization` header only (never a query string:
+   URLs land in logs and history). Only a page with no data may be open.
+2. **Home-network check** with `world.home_network.private_address` on the client's socket
+   address, and **`trusted_host`** on `Host` for anything served without a token.
+3. **Remove `/api/pipeline?path=`** or fix the path to `checkpoints/pipeline.state.json`
+   (M10). No route may take a file path from a request; session ids through the same regex
+   as `page.py`.
+4. **State-changing routes** (begin/end a session, markers, notes, scenarios, welfare
+   overrides, tool approval, `/api/control`, `/api/settings`, `/api/name`): require
+   `Content-Type: application/json` (forces a CORS preflight), refuse a foreign `Origin`
+   (`world.home_network.same_origin`), and the token.
+5. **WebSockets** (`/live`, any live research feed): token in the first message (browsers
+   cannot set headers on a WebSocket), `Origin` checked before `accept()`.
+6. **Body sizes:** a limit on JSON bodies and on any upload (frames on `/live` are
+   base64 — bound `width × height` before decoding).
+7. **Escaping:** researcher notes, marker labels, transcripts and names reach pages — use
+   `textContent` (as `page.py` does) and `_charts.esc` in server-made HTML; no `innerHTML`
+   with record text (H6; `tests/test_security_pages.py` checks the life's pages — add any
+   new page to its list). The reference world's page (`world/static/index.html`) passes
+   every text through an `esc` helper before `innerHTML`: keep it so.
+8. **Identified data:** names only where the owner's setting allows (all researchers, by
+   decision) and only with the token; exports say IDENTIFIED in their manifest as now.
+9. **Welfare:** a researcher's session end and the welfare monitor's "end the session"
+   must not be suppressible from the API without the owner's token, and every override is
+   a row in the record.
+10. **The token file:** read through `brain.research.page.research_token` /
+    `world.hosting.owner_token` (0600, no links) — not a new reader.
+11. **Rate limits / concurrency** on exports and reports (each loads the record into
+    memory).
+12. **The client** (`client.py`): talks only to home addresses through
+    `world.home_network.opener()` (no proxies, no redirects, pinned addresses), and stores
+    the token in a 0600 file, never in a URL or a log.
+
+## For the Godot world (`net_server.gd` and friends)
+
+H5 (peer address, `Origin`, credentials to join as the being or as a researcher, a cap on
+sessions), L2 (hash both sides of the admin token comparison), and: validate the visitor's
+audio `rate` (8–48 kHz) before building the WAV; `_owner_token` should refuse a symbolic
+link (Godot's `FileAccess` follows links).
+
+---
+
+## Tests
+
+New: `tests/test_security_network.py`, `tests/test_security_asr.py`,
+`tests/test_security_research.py`, `tests/test_security_reports.py`,
+`tests/test_security_pages.py`, `tests/test_security_selfchange.py` (the containment tests run where containment is
+available, as `tests/test_selfchange.py`'s do). Run with the existing tests of every
+changed file: `tests/test_selfchange.py`, `test_asr_host.py`, `test_world_server.py`,
+`test_people_host.py`, `test_people_minds.py`, `test_research_record.py`,
+`test_research_governance.py`, `test_research_analysis.py`, `test_activities.py`,
+`test_system_check.py`, `test_naming.py`, `test_research_welfare.py`,
+`test_interfaces_mind.py`, `test_mindview.py`. No Godot file was changed, so no Godot test
+was run.
+
+All pass, but one: `test_world_server.py::test_the_world_runs_much_faster_than_real_time`,
+a throughput benchmark (at least 1000 ticks a second), measured 591 on a shared machine
+with a load average of 9 to 12. It runs `World` alone, which this review did not change.

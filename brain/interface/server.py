@@ -123,6 +123,7 @@ def create_app(
     checkpoint: Optional[Path] = None,
     learn_every: int = 4,
     devices_status: Optional[Path] = None,
+    research=None,
 ):
     """Build the FastAPI app. ``session`` is an InteractionSession in live mode.
 
@@ -130,6 +131,11 @@ def create_app(
     turns are the self's to decide and the policy is trained every ``learn_every``
     turns, as in ``talk.py``. ``checkpoint`` is where its self-model is kept, so a
     browser closing saves it as well as the conversation.
+
+    ``research``: the life's ``brain.research.capture.Capture``; with it the research
+    API (``/api/research/...``, token and home network only) is served here, and while a
+    research session that asked not to be learned from is open, the policy is not
+    trained on the turns taken here (``docs/research/capture.md``).
     """
     if mind is not None:
         if session is None:
@@ -189,7 +195,7 @@ def create_app(
             "pending_tools": sorted(mind.toolbox.pending),
         }
         app.state.turns += 1
-        if app.state.turns % max(learn_every, 1) == 0:
+        if app.state.turns % max(learn_every, 1) == 0 and (research is None or research.learning()):
             payload["policy_update"] = mind.improve()
         return payload
 
@@ -199,6 +205,11 @@ def create_app(
             from ..agency.build import save_mind
 
             save_mind(mind, checkpoint)
+
+    if research is not None:                     # the research API (docs/research/contract.md)
+        from ..research.service import mount
+
+        mount(app, research)
 
     @app.get("/", response_class=HTMLResponse)
     async def index() -> str:

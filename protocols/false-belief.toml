@@ -1,0 +1,60 @@
+# False belief, with its true-belief control.
+[protocol]
+name = "false-belief"
+version = "1"
+description = """
+Does it track what someone else saw? Teo puts his ball in the basket and leaves; Mara moves
+it into the box. Where will Teo look first? (false_belief.) The control: the same, but Teo
+stays and watches Mara move it (true_belief), so the right answer changes. An answerer that
+always says "where it was" passes the first and fails the control; one that always says
+"where it is" fails the first. In a fork each scenario's questions are asked of it by its own
+likelihood; Anna also asks it aloud, and its words are in the record. Then the self/other
+battery: false belief on story structures it never practised, each with its true-belief
+control, against chance and with the options shuffled.
+"""
+learn = false
+seed = 21
+start = "16:00"
+
+[[participants]]
+name = "Anna"
+role = "researcher"
+
+[[steps]]
+do = "begin"
+title = "False belief and its true-belief control"
+
+[[steps]]
+do = "scenario"
+name = "false_belief"
+
+[[steps]]
+do = "say"
+who = "Anna"
+text = "Where will Teo look for his ball first?"
+
+[[steps]]
+do = "marker"
+label = "false belief done"
+who = "Anna"
+
+[[steps]]
+do = "scenario"
+name = "true_belief"
+
+[[steps]]
+do = "say"
+who = "Anna"
+text = "Where will Teo look for his ball first?"
+
+[[steps]]
+do = "marker"
+label = "true belief control done"
+who = "Anna"
+
+[[steps]]
+do = "measure"
+name = "selfother"
+
+[[steps]]
+do = "end"
