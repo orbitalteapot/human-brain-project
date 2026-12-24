@@ -34,11 +34,13 @@ visits (the owner, a researcher, a guest) issues them a *join token*, so nobody 
 the world under their name but them. The token is written for them, owner-only, to
 ``research/join/<pseudonym>.token`` (give them that file: the visit client's
 ``--join-token-file``); the registry keeps only its SHA-256 (``"join"``). The world learns
-who may join from the *visitors file* (``--visitors-file``, default ``world/visitors.json``:
-names and digests, no tokens), written again whenever someone is added, given a new token
-or withdraws — copy it to the world PC (``world/visitors.json`` there) as you copy the admin
-token. A withdrawn person's name leaves the visitors file; copy it again so it leaves the
-world PC too.
+who may join from the *visitors file* (``--visitors-file``, default ``visitors.json`` in the
+record's folder, beside the registry: names and digests, no tokens), written again whenever
+someone is added, given a new token or withdraws, by the account that writes the registry —
+copy it to the world PC (``world/visitors.json`` there) as you copy the admin token. A
+withdrawn person's name leaves the visitors file; copy it again so it leaves the world PC
+too. The registry and the visitors file are written together: if either cannot be written,
+neither changes (nor the person's join token file), and the command says so.
 
 The file holds names, so it is written owner-only (0600), like the API token. Nothing
 here touches the network.
@@ -50,6 +52,7 @@ import argparse
 import datetime as dt
 import json
 import os
+import stat
 import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
@@ -71,6 +74,8 @@ NEEDS_CONSENT = ("researcher", "guest")
 VISITS = ("owner", "researcher", "guest")
 #: Where a person's join token is written for them, in the record's folder.
 JOIN_FOLDER = "join"
+#: The world's visitors file, written beside the registry unless told otherwise.
+VISITORS_NAME = "visitors.json"
 
 
 class RegistryError(ValueError):
@@ -275,11 +280,77 @@ def visitors(registry: Registry) -> Dict[str, Dict[str, str]]:
             if isinstance(entry.get("join"), dict) and entry["join"].get("sha256")}
 
 
+def visitors_file(root: PathLike, given: Optional[PathLike] = None) -> Path:
+    """Where the visitors file is written: ``given``, else ``visitors.json`` in the record's
+    folder (written by the account that writes the registry; the owner copies it to the
+    world PC)."""
+    return Path(given) if given else Path(root) / VISITORS_NAME
+
+
 def write_visitors_file(registry: Registry, path: PathLike) -> Path:
-    """The world's visitors file (``world/join_tokens.py``): names and token digests."""
+    """The world's visitors file (``world/join_tokens.py``): names and token digests.
+    Owner-only — or 0640 in a record shared with its readers' group, as the registry
+    (``record.file_mode``), so the owner can copy it to the world PC."""
     from world.join_tokens import write_visitors
 
-    return write_visitors(path, visitors(registry))
+    from .record import file_mode
+
+    written = write_visitors(path, visitors(registry))
+    mode = file_mode(written.parent)
+    if mode != 0o600:
+        os.chmod(written, mode)
+    return written
+
+
+def _kept(path: PathLike) -> Optional[Tuple[bytes, int]]:
+    """A file's bytes and mode as they are now (never through a link), or None if there
+    is none: what ``save_with_visitors`` puts back."""
+    path = Path(path)
+    if path.is_symlink() or not path.is_file():
+        return None
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    with os.fdopen(fd, "rb") as handle:
+        return handle.read(), stat.S_IMODE(os.fstat(handle.fileno()).st_mode)
+
+
+def _put_back(path: Path, kept: Optional[Tuple[bytes, int]]) -> None:
+    if kept is None:
+        if path.is_symlink() or path.exists():
+            path.unlink()
+        return
+    data, mode = kept
+    temporary = path.with_name(path.name + ".back")
+    if temporary.is_symlink() or temporary.exists():
+        temporary.unlink()
+    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), mode)
+    with os.fdopen(fd, "wb") as out:
+        os.fchmod(out.fileno(), mode)
+        out.write(data)
+        out.flush()
+        os.fsync(out.fileno())
+    os.replace(temporary, path)
+
+
+def save_with_visitors(registry: Registry, path: PathLike,
+                       restore: Sequence[Tuple[PathLike, Optional[Tuple[bytes, int]]]] = ()) -> Path:
+    """Save the registry and write the world's visitors file from it, as one change: if
+    either cannot be written (a folder this account may not write), both stay as they were
+    on disk, and so does each file in ``restore`` (``(path, _kept(path))`` taken before the
+    change: a join token file written for it), and the error is raised. Returns the
+    visitors file."""
+    path = Path(path)
+    before = _kept(path)
+    try:
+        written = write_visitors_file(registry, path)
+        registry.save()                     # atomic: on failure the old registry stands
+    except BaseException:
+        for where, kept in [(path, before), *restore]:
+            try:
+                _put_back(Path(where), kept)
+            except OSError:
+                pass
+        raise
+    return written
 
 
 def forget_join_tokens(registry: Registry, root: PathLike) -> int:
@@ -294,12 +365,6 @@ def forget_join_tokens(registry: Registry, root: PathLike) -> int:
             if path.exists() or path.is_symlink():
                 path.unlink()
     return dropped
-
-
-def _default_visitors_file() -> Path:
-    from world.join_tokens import VISITORS_FILE
-
-    return VISITORS_FILE
 
 
 # ------------------------------------------------------------------ enrolment
@@ -320,6 +385,10 @@ def enrol(name: str, role: str, registry: Path, arguments: Sequence[str]) -> int
 
 
 # ------------------------------------------------------------------ the command line
+_WRITER_HINT = ("Run it as the account that writes the record (on the Spark with its own "
+                "accounts: sudo -u hbp-record ... --root /srv/hbp/research; docs/operations.md, section 6).")
+
+
 def _print_list(registry: Registry) -> None:
     if not registry.people:
         print(f"Nobody is registered in {registry.path}.")
@@ -378,9 +447,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     add.add_argument("--date", default=None, help="the date they consented (default: today, UTC)")
     add.add_argument("--recorded", default=",".join(RECORDED),
                      help="what they agreed may be recorded, comma-separated (default %(default)s)")
-    parser.add_argument("--visitors-file", type=Path, default=_default_visitors_file(),
-                        help="the world's visitors file, written again on every change (names and "
-                             "join-token digests; copy it to the world PC; default %(default)s)")
+    parser.add_argument("--visitors-file", type=Path, default=None,
+                        help="the world's visitors file, written again on every change with the "
+                             "registry (names and join-token digests; copy it to the world PC's "
+                             f"world/visitors.json; default {VISITORS_NAME} in the record's folder)")
 
     sub.add_parser("list", help="everyone registered")
 
@@ -411,6 +481,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                           help="also write the report (numbers, no names) to this file as JSON")
     _store_arguments(withdraw)
     args = parser.parse_args(argv)
+    args.visitors_file = visitors_file(args.root, args.visitors_file)
 
     registry = Registry.at(args.root)
     if args.command == "add":
@@ -421,14 +492,21 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         except (RegistryError, ValueError) as error:
             print(f"Not added: {error}")
             return 2
-        if args.role in VISITS:
-            _, path = issue_join_token(registry, args.name, args.root)
-        registry.save()
+        restore = []
+        try:
+            if args.role in VISITS:
+                token_path = join_token_path(args.root, entry["pseudonym"])
+                restore.append((token_path, _kept(token_path)))
+                _, path = issue_join_token(registry, args.name, args.root)
+            written = save_with_visitors(registry, args.visitors_file, restore)
+        except OSError as error:
+            print(f"Not added, nothing changed: {error}. {_WRITER_HINT}")
+            return 1
         print(f"{args.name} is {entry['pseudonym']} ({args.role}) in {registry.path}.")
         if args.role in VISITS:
-            print(f"Their join token: {path} (readable only by you; give them the file, for the visit "
-                  f"client's --join-token-file). The world learns it from {write_visitors_file(registry, args.visitors_file)}: "
-                  f"copy that to the world PC.")
+            print(f"Their join token: {path} (readable only by the record's account; give them the file, "
+                  f"for the visit client's --join-token-file). The world learns it from {written}: "
+                  f"copy that to the world PC (world/visitors.json there).")
         if passed:
             code = enrol(args.name, args.role, registry.path, passed)
             if code:
@@ -446,16 +524,25 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return 0
     if args.command == "token":
         try:
+            token_path = join_token_path(args.root, registry.find(args.who)[1]["pseudonym"])
+            before = _kept(token_path)
             _, path = issue_join_token(registry, args.who, args.root)
+            written = save_with_visitors(registry, args.visitors_file, [(token_path, before)])
         except (KeyError, RegistryError) as error:
             print(f"No token: {error.args[0] if error.args else error}")
             return 1
-        registry.save()
-        print(f"A new join token: {path} (readable only by you; give them the file). The old one stops "
-              f"working once {write_visitors_file(registry, args.visitors_file)} is copied to the world PC.")
+        except OSError as error:
+            print(f"No new token, nothing changed: {error}. {_WRITER_HINT}")
+            return 1
+        print(f"A new join token: {path} (readable only by the record's account; give them the file). "
+              f"The old one stops working once {written} is copied to the world PC.")
         return 0
     if args.command == "visitors":
-        path = write_visitors_file(registry, args.visitors_file)
+        try:
+            path = write_visitors_file(registry, args.visitors_file)
+        except OSError as error:
+            print(f"The visitors file was not written: {error}. {_WRITER_HINT}")
+            return 1
         print(f"{path}: {len(visitors(registry))} people may join under their own name. Copy it to the world PC.")
         return 0
     if args.command == "show":

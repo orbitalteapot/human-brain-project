@@ -52,6 +52,7 @@ import argparse
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -671,9 +672,17 @@ def _check_record_owner(checklist: Checklist, root: Path, life, record_account,
             group = str(info.st_gid)
         if owner != RECORD_ACCOUNT or info.st_mode & 0o007:
             wrong.append(f"{path} is {owner}:{group} {stat_mode(info.st_mode)}")
+    join = root / "join"                 # the visitors' join tokens: the record account's alone
+    try:
+        info = join.lstat()
+    except OSError:
+        info = None
+    if info is not None and (not stat.S_ISDIR(info.st_mode) or info.st_mode & 0o077):
+        wrong.append(f"{join} (the join tokens) is {stat_mode(info.st_mode)}, not 0700")
     if wrong:
         checklist.add("record's owner", FAIL, "; ".join(wrong[:2]),
-                      "sudo deploy/accounts.sh --owner $USER (re-applies hbp-record:hbp-research, 2750/0640)")
+                      "sudo deploy/accounts.sh --owner $USER (re-applies hbp-record:hbp-research, 2750/0640, "
+                      "join/ 0700 and its tokens 0600)")
         return
     if life is not None and any(readable(p, life[0], life[1]) for p in newest if p.is_file()):
         checklist.add("record's owner", FAIL, f"{LIFE_ACCOUNT} could read the record's files",

@@ -338,25 +338,24 @@ text and what they agreed may be recorded.
 
 ```bash
 sudo -u hbp-record /srv/hbp/code/.venv/bin/python -m brain.research.participants --root /srv/hbp/research \
-    --visitors-file /srv/hbp/research/visitors.json \
     add Anna --role researcher --consent-version 1 --date 2027-01-05 --recorded words,voice,face,movement
 ```
 
 - The name is the name they will visit under (`--name` in the visit client). It is
   their key in the registry.
-- They get a pseudonym (`R01`), a join token (`/srv/hbp/research/join/R01.token`) and a
-  line in the visitors file.
-- `--visitors-file` is needed on this setup: the default (`world/visitors.json` in the
-  code's checkout) is not writable by the record's account.
+- They get a pseudonym (`R01`), a join token (`/srv/hbp/research/join/R01.token`, the
+  record account's alone: its folder 0700, the file 0600) and a line in the visitors file,
+  `/srv/hbp/research/visitors.json` (beside the registry, readable by your group). The
+  registry, the token and the visitors file are written together: if one cannot be
+  written, nothing changes and the command says why.
 
 Then hand over what they need, and send the visitors file to the world PC:
 
 ```bash
 mkdir -p ~/hbp-handover && chmod 700 ~/hbp-handover
 sudo install -o $USER -m 0600 /srv/hbp/research/join/R01.token ~/hbp-handover/R01.token
-sudo install -o $USER -m 0600 /srv/hbp/research/visitors.json ~/hbp-handover/visitors.json
 install -m 0600 /srv/hbp/research/.token ~/hbp-handover/research.token
-scp ~/hbp-handover/visitors.json worldpc:human-brain-project/world/visitors.json
+scp /srv/hbp/research/visitors.json worldpc:human-brain-project/world/visitors.json
 ```
 
 Give `R01.token` and `research.token` to the researcher (a USB stick, or `scp` to their
@@ -364,10 +363,9 @@ own account), then delete `~/hbp-handover`. The world reads the visitors file ag
 it changes; no restart. Check on the world PC: `python system_check.py --role world ...
 --visitors-file world/visitors.json`.
 
-- **A new token** (lost, or seen by others): `... participants --root /srv/hbp/research
-  --visitors-file /srv/hbp/research/visitors.json token R01`, then hand it over and copy
-  the visitors file again. The old token stops working once the new file is on the world
-  PC.
+- **A new token** (lost, or seen by others): `sudo -u hbp-record ... participants --root
+  /srv/hbp/research token R01`, then hand it over and copy the visitors file again. The
+  old token stops working once the new file is on the world PC.
 - **Yourself from another PC**: register `Owner` with `--role owner` once and use your
   own join token. On the world PC itself the visit client uses the admin token.
 - **Never pass `--relation`** at enrolment: your decision is that it is told nothing
@@ -385,7 +383,6 @@ the visitors file to the world PC as at registration.
 ```bash
 sudo install -o hbp-life -m 0600 anna.wav /srv/hbp/life/anna.wav     # 10-30 s of them speaking
 $AS_LIFE -m brain.research.participants --root /srv/hbp/research \
-    --visitors-file /srv/hbp/research/visitors.json \
     add Anna --role researcher --consent-version 1 --date 2027-01-05 \
     -- --voice /srv/hbp/life/anna.wav --state $L/checkpoints/world.state
 sudo rm /srv/hbp/life/anna.wav
@@ -433,7 +430,7 @@ What forgetting removes and what it cannot reach is in
 4. **Count, then forget.**
 
    ```bash
-   F="--root /srv/hbp/research --visitors-file /srv/hbp/research/visitors.json"
+   F="--root /srv/hbp/research"
    S="--checkpoint $L/checkpoints/life.pt --journal $L/corpora/text/learned/journal.txt \
       --household-memory /srv/hbp/life/household-people --sweep $L/workspace"
    $AS_LIFE -m brain.research.participants $F withdraw R01 $S --dry-run   # what would go, store by store
@@ -467,8 +464,7 @@ What forgetting removes and what it cannot reach is in
    ssh worldpc 'mv human-brain-project/world/.people human-brain-project/world/.people.before-forget'
    scp -r ~/hbp-forget/people worldpc:human-brain-project/world/.people
    ssh worldpc 'rm -rf human-brain-project/world/.people.before-forget'
-   sudo install -o $USER -m 0600 /srv/hbp/research/visitors.json ~/hbp-forget/visitors.json
-   scp ~/hbp-forget/visitors.json worldpc:human-brain-project/world/visitors.json
+   scp /srv/hbp/research/visitors.json worldpc:human-brain-project/world/visitors.json
    sudo rm -rf /srv/hbp/life/household-people && rm -rf ~/hbp-forget
    ```
 
@@ -490,8 +486,8 @@ On a single-user Spark: stop the life (`systemctl --user stop hbp-life`) and bri
 household's memories over as in step 1 (to `~/hbp-forget/people`), then from the checkout
 `python -m brain.research.participants withdraw R01 --checkpoint checkpoints/life.pt
 --household-memory ~/hbp-forget/people --dry-run`, the same without `--dry-run`, start
-the life again, put the household's memories back and copy `world/visitors.json` to the
-world PC (step 7).
+the life again, put the household's memories back and copy `research/visitors.json` to the
+world PC's `world/visitors.json` (step 7).
 
 ## 7. Protocols for researchers: forks and live runs on the Spark
 
@@ -670,7 +666,7 @@ written to the record as a `safety` row.
 |---|---|
 | your services' checkout and its Python | `/srv/hbp/code`, `/srv/hbp/code/.venv` |
 | the life's clone, checkpoints, workspace, corpora | `/srv/hbp/life/human-brain-project/` |
-| the record | `/srv/hbp/research/` (`days/`, `sessions/`, `participants.json`, `join/`, `.token`, `alerts.jsonl`, `anchors.jsonl`) |
+| the record | `/srv/hbp/research/` (`days/`, `sessions/`, `participants.json`, `visitors.json`, `join/`, `.token`, `alerts.jsonl`, `anchors.jsonl`) |
 | the writer's socket | `/run/hbp-record/record.sock` |
 | settings | `/etc/hbp/life.env` (the life's), `/etc/hbp/record.env` (`HBP_OWNER`, `ANCHOR_TARGETS`), `/etc/hbp/welfare.toml` |
 | the anchor key | `/srv/hbp/record/.ssh/hbp-anchor` |

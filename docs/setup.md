@@ -141,10 +141,12 @@ without that person's join token:
   that. Give it the being token alone if it should not hold the admin token (`docs/security-review.md` H1).
 - **The visitors file.** `world/visitors.json` lists who may join under their own name:
   names and the SHA-256 of each person's join token. `python -m brain.research.participants`
-  writes it on the Spark whenever someone is added, given a new token or withdraws. Copy
-  it here, to `world/visitors.json`
-  (`scp spark:human-brain-project/world/visitors.json world/`), as you copy the tokens the
-  other way. The world reads it again when it changes (`--visitors-file PATH` elsewhere).
+  writes it on the Spark, beside the research registry (`research/visitors.json`;
+  `/srv/hbp/research/visitors.json` once the record has its own account, step 5), whenever
+  someone is added, given a new token or withdraws. Copy it here, to `world/visitors.json`
+  (`scp spark:human-brain-project/research/visitors.json world/visitors.json`, or
+  `spark:/srv/hbp/research/visitors.json`), as you copy the tokens the other way. The world
+  reads it again when it changes (`--visitors-file PATH` elsewhere).
 - **Guests.** Unregistered visitors are refused unless the world is started with
   `--allow-guests`. They then join as "guest 1", "guest 2", ... whatever name they give.
 - **Limits.** At most `--max-sessions` (32) connections at once. Each connection has a
@@ -170,8 +172,8 @@ To visit on the world PC: `$GODOT --path world/realistic -- --visit 127.0.0.1:88
 --mic --tts` (`--xr-mode on ... --vr` for a headset). It joins with the world's admin
 token file, the owner's. From any other PC, add yourself to the research registry once
 (`python -m brain.research.participants add Owner --role owner` on the Spark). Copy the
-visitors file to the world PC and your join token (`research/join/O01.token`) to your
-PC, then add `--join-token-file ~/hbp/O01.token`. **Owner** is the name the life listens
+visitors file (`research/visitors.json` on the Spark) to the world PC's `world/visitors.json`
+and your join token (`research/join/O01.token`) to your PC, then add `--join-token-file ~/hbp/O01.token`. **Owner** is the name the life listens
 to for naming it (`--owner` on the Spark); keep it yours.
 
 ### 2. The GPU PC: feature host, teacher host and ASR host
@@ -381,7 +383,10 @@ hbp-life env HOME=/srv/hbp/life /srv/hbp/code/.venv/bin/python -m brain.research
 keeps every hash, so every anchor still holds) and start both again. Adding a participant
 to the registry alone (no enrolment): `sudo -u hbp-record /srv/hbp/code/.venv/bin/python -m
 brain.research.participants --root /srv/hbp/research add ...`, from `/srv/hbp/code`, while
-everything runs (the writer reads the registry at each session's start).
+everything runs (the writer reads the registry at each session's start). It writes the
+registry, the person's join token (`/srv/hbp/research/join/`, the record account's alone:
+0700, the token 0600) and the visitors file (`/srv/hbp/research/visitors.json`, readable by
+your group) together; copy the visitors file to the world PC.
 
 A single-user setup (step 4's user units, no `accounts.sh`) still works exactly as before:
 the life writes `research/` itself.
@@ -426,8 +431,8 @@ In this order:
    (`~/.config/hbp/page-token` once the life has its own account).
    Researchers: on the Spark, `python -m brain.research.participants add NAME --role
    researcher --consent-version 1` for each. Give them their join token file
-   (`research/join/R0n.token`) and a copy of `research/.token`. Copy `world/visitors.json`
-   to the world PC (`docs/research/visiting.md`).
+   (`research/join/R0n.token`) and a copy of `research/.token`. Copy `research/visitors.json`
+   to the world PC's `world/visitors.json` (`docs/research/visiting.md`).
 10. When the log says it lives in real time (`living in real time (2 accelerated day(s)
     behind it)`), visit it: `$GODOT --path world/realistic -- --visit worldpc:8800 --name
     Owner --mic --tts`. Walk up to it and say hello. Give it a name: "your name is …".

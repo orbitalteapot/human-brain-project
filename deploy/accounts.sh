@@ -186,10 +186,12 @@ as hbp-life chmod 0700 "$LIFE_HOME/.config" "$LIFE_HOME/.config/hbp" "$LIFE_HOME
 as hbp-record touch "$RECORD/anchors.jsonl"
 
 # The record: the writer's account owns it, its readers' group reads it. Setgid folders
-# make the writer share each new file with the group (record.shared_with_group).
+# make the writer share each new file with the group (record.shared_with_group). The
+# visitors' join tokens (join/) stay the record account's alone: 0700, files 0600
+# (deploy/record-modes.sh, read here and run as hbp-record).
 run chown -R -h hbp-record:hbp-research "$RECORD"
-as hbp-record find -P "$RECORD" -type d -exec chmod 2750 {} +
-as hbp-record find -P "$RECORD" -type f -exec chmod 0640 {} +
+say "modes of $RECORD as hbp-record (deploy/record-modes.sh): folders 2750, files 0640; join/ 0700, its files 0600"
+as hbp-record sh -s -- "$RECORD" < "$HERE/record-modes.sh"
 
 # ------------------------------------------------------------------ tokens
 # The research token: one value, two copies. The record's (group-readable: the research
