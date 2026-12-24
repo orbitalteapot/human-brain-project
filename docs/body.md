@@ -196,14 +196,16 @@ sitting, standing, manipulating, walking); the battery the being feels is a sens
 The bridge (`world/robot/bridge.py`) maps the contract's verbs to a robot's skills:
 `go_to` → `walk_to`, `stop` → `stop`, `grab` → `grasp`, `put` → `place`, `drop` →
 `release`, `lie` → `rest`, `open`, `close`, `sit`, `stand`, `touch` as they are. Its
-simulated robot (`world/robot/sim_driver.py`) should take its figures from the body file
-rather than its own constants: `load_body("optimus_like")` → `walk_speed`, `back_speed`,
-`strafe_speed`, `turn_rate`, `reach`, `reach_angle`, `gaze_yaw_limit`, `gaze_pitch_limit`,
-`eye_height`, `mass`, `hand_payload` and `carry_limit` (the grip limits),
-`battery.capacity_wh` and `battery.watts` (its drain), `skills` (its `DURATIONS`: grasp ←
-`grab`, place ← `put`, release ← `drop`, rest ← `lie`, reach ← part of `grab`), the grasp
-chance (`BodySpec.grasp_chance`) for its `failures`, and `world/bodies/objects.json` for its
-`MASSES`; or simply join its `World` with `body="optimus_like"`.
+simulated robot (`world/robot/sim_driver.py`) lives in a body file too (`body` in
+`world/robot/sim.toml`, default `optimus_like`): it joins its `World` in that body, so the
+world's skills time its grasp, place, release, open, close, sit, stand and rest (`grab`,
+`put`, `drop`, `open`/`open_lid`, `close`/`close_lid`, `sit`, `stand`, `lie`), decide
+whether a grasp holds and refuse what is out of reach or too heavy; its walking and turning
+are held to `walk_speed`, `back_speed`, `strafe_speed` and `turn_rate`, a reach skill to
+`reach`, `reach_angle` and `reach_high` (taking a `touch`'s time), its head to the gaze
+limits; its camera is at `eye_height`, its contact forces use `mass`, what its hands feel
+is `objects.json`'s masses, and its battery drains by `battery.watts` from
+`battery.capacity_wh`. It keeps no figures of its own (`docs/robot.md`).
 
 ## The figure in the realistic world
 

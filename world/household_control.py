@@ -51,9 +51,10 @@ From Python (a protocol step, a test, the owner's shell), for either world::
     set_household(realistic_world, "elsewhere", room="living room")  # a RealisticWorld
     set_household(world, "away", people=["Teo"])                     # an in-process World
 
-A protocol step (``brain/research/protocol.py`` may add it as ``do = "household"``) takes
-``mode``, and optionally ``people``, ``room``, ``immediate``: ``check_step`` checks one,
-``run_step`` runs it and returns the row to record (``kind = "household"``).
+A protocol step (``do = "household"`` in ``brain/research/protocol.py``) takes ``mode``, and
+optionally ``people``, ``room``, ``immediate``: ``check_step`` checks one (the protocol's
+checking calls it), ``run_step`` runs it and returns the row to record (``kind =
+"household"``).
 """
 
 from __future__ import annotations
@@ -259,7 +260,9 @@ def check_step(args: Dict[str, Any], household: Iterable[str] = ()) -> List[str]
                 problems.append(f"household: '{key}' is required ({what})")
             continue
         if not isinstance(args[key], kinds) or isinstance(args[key], bool) and bool not in kinds:
-            problems.append(f"household: '{key}' is {what}")
+            words = {str: "text", list: "a list", bool: "true or false"}
+            problems.append(f"household: '{key}' must be {' or '.join(words.get(k, k.__name__) for k in kinds)}"
+                            f" ({what}), not {args[key]!r}")
     if isinstance(args.get("mode"), str) and args["mode"] not in MODES:
         problems.append(f"household: no mode {args['mode']!r}; one of {', '.join(MODES)}")
     names = {n.lower() for n in household}

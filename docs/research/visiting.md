@@ -91,6 +91,16 @@ film list (left) and the talk (bottom left).
   `error: begin session: HTTP 401, the token was refused: ...` or
   `error: marker: cannot connect (http://spark:8080)`. The full line of every
   confirmation and error is also in the talk log, bottom left.
+- **The welfare pause.** After a welfare rule ended a session for sustained pain or
+  distress, no session may begin until after the entity's next night (`governance.md`),
+  and the life's API answers a begin with 423 and the reason in words. The session line
+  then reads `PAUSED: no session until after its next night (F3 tries again)`, the
+  reason itself stays under it in orange, word for word, until a session begins (for
+  example `Research is paused. No research session may begin until after its next
+  night: the welfare rule 'pain' ended the research sessions at 2027-01-05 14:02 UTC
+  (...). The owner can lift this sooner: ...`), and the talk log has the same line
+  (`research paused: begin session refused. ...`). No status code is shown. F3 tries
+  again: the owner may have lifted the pause.
 - **The observer panel**, below them: its inner state from the newest `state` row
   (`GET /api/research/state`, asked once a second, only while the panel is open). It
   shows:
@@ -141,9 +151,9 @@ personal fields, so a participant can be forgotten later without breaking the ch
 - Every call is asynchronous (Godot's HTTPRequest), so the visit never waits for the
   API. Writes go one at a time and in order, so a session is begun before its markers
   are sent.
-- If the session does not begin (a wrong token, the life not running), the scripted
-  markers and end are not sent: there is no session to put them in. The client says
-  so, and the visit goes on.
+- If the session does not begin (a wrong token, the life not running, the welfare
+  pause), the scripted markers and end are not sent: there is no session to put them
+  in. The client says so, and the visit goes on.
 - At start the client lists the record's sessions (`GET /api/research/sessions`). If
   one you are a participant of is still open (your client closed mid-session), it is
   taken up, so F4 or `--research-end` can end it. Nothing new is begun while it is
@@ -162,8 +172,11 @@ It covers:
   visit goes on;
 - an address off the home network: refused, with no call made;
 - a session left open: taken up and ended, and another researcher's session is left
-  open.
+  open;
+- the welfare pause: the begin answered 423 is said in the API's own words (no status
+  code), no scripted step is taken, and the visit goes on.
 
 Under Xvfb the HUD, the panel, the palette and the typed line were rendered and looked
-at for overlaps. A real researcher's PC, VR and the life's own API (another part)
+at for overlaps, and so was the welfare pause (the session line, the reason under it,
+the panel below that). A real researcher's PC, VR and the life's own API (another part)
 were not run here.

@@ -38,8 +38,11 @@ through the record alone and never take the life's lock: a record listener runs 
 the record's lock while the tick holds the life's lock. So a session a welfare rule ends
 is noticed by the life at its next tick or turn (`Living._learning_now`), which then
 switches back what may be learned from, as when a session ends through the API.
-`talk.py` attaches no rules (it is the owner at the terminal, not a life researchers
-visit); its record's sessions still keep the welfare pause.
+`talk.py` attaches the same rules when it holds the record (its `open_research`): its
+inside after each turn is a `state` row like the life's, so sustained pain or distress in
+a conversation ends the open sessions (reason `welfare`) and starts the welfare pause
+there too, and a mistake in `welfare.toml` stops it before it starts. While a life holds
+the record, the life's own rules are the ones watching.
 
 ## Flags
 

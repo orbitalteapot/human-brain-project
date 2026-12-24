@@ -1,8 +1,8 @@
 """Where a protocol runs: on a fork (``ForkTarget``) or on the live life (``LiveTarget``).
 
 Both take the same calls from the runner (``brain/research/protocol.py``): ``begin``,
-``end``, ``step_row``, ``write``, ``wait``, ``say``, ``scenario``, ``perturb``,
-``measure``, ``mark``. What each does:
+``end``, ``step_row``, ``write``, ``wait``, ``say``, ``scenario``, ``household``,
+``perturb``, ``measure``, ``mark``. What each does:
 
 =========  =========================================  =========================================
 step       on a fork                                   on the live life
@@ -13,6 +13,8 @@ say        the speaker comes up to it and speaks;      the world's ``say_as`` (a
            its reply is waited for                      the life hears and answers
 scenario   played live around it in its world, then    the world's ``scenario`` (admin token),
            its questions asked (its own likelihood)    played around the life
+household  the forked world's people, in this process  the world's ``household_mode`` (admin
+           (a served world: its admin message)         token): the life's household
 perturb    planted in a stream entering its workspace  refused (``check``): not through an API
 measure    the battery on the fork                     on a fork of its newest checkpoint; the
                                                        row into the life's record (``fork``)
@@ -80,6 +82,25 @@ def _ticks(seconds: Optional[float] = None, ticks: Optional[int] = None) -> int:
 def _step_data(protocol, step) -> Dict[str, Any]:
     data = {"protocol": protocol.ident, "index": step.index, "do": step.do}
     data.update({k: v for k, v in step.args.items() if k != "who"})
+    return data
+
+
+def _household(world, protocol, step, fork: bool, why: str = "") -> Dict[str, Any]:
+    """Run a protocol's household step against ``world`` (an in-process ``World``, or a
+    ``RealisticWorld`` holding the admin token: ``world/household_control.run_step``) and
+    return its row's data: the step's fields, the world's event and the status after it."""
+    from world.household_control import STEP_FIELDS, run_step
+
+    try:
+        done = run_step(world, step.args, by=protocol.ident[:40])
+    except (ValueError, PermissionError, TypeError) as error:
+        raise StepFailed(f"{step.where}: the world would not set the household {step.get('mode')!r}: "
+                         f"{error}") from None
+    data = {"protocol": protocol.ident, "index": step.index,
+            **{key: step.args[key] for key in STEP_FIELDS if key in step.args}, "fork": fork}
+    data.update(done["data"])                     # {"event", "household"}
+    if why:
+        data["why"] = why
     return data
 
 
@@ -369,6 +390,22 @@ class ForkLife:
             self.admin.close()
 
 
+def _room_problem(room: str) -> str:
+    """Why the reference world has no such room ("" when it has): checked before a fork
+    runs, as the world itself would check it."""
+    from types import SimpleNamespace
+
+    from world.household_control import resolve_room
+    from world.world import default_place
+
+    place = default_place()
+    try:
+        resolve_room(SimpleNamespace(place=place, furniture={f.id: f for f in place.furniture}), room)
+    except (ValueError, KeyError) as error:
+        return str(error).strip("'\"")
+    return ""
+
+
 # ------------------------------------------------------------------ a Godot world for a fork
 class GodotFork:
     """A Godot world served for a fork on a free port of this machine (lockstep, simulated
@@ -478,6 +515,10 @@ class ForkTarget:
         """What this fork cannot do for ``protocol``, said before anything runs."""
         out = []
         for step in protocol.steps:
+            if step.do == "household" and step.get("room") and self.world_kind == "reference":
+                problem = _room_problem(str(step.get("room")))
+                if problem:
+                    out.append(f"{step.where}: {problem}")
             if step.do == "scenario" and step.get("name") == "film":
                 if self.world_kind == "reference" and self.library is None:
                     out.append(f"{step.where}: the film scenario needs films: give the fork's world a "
@@ -633,6 +674,15 @@ class ForkTarget:
         self.write("scenario", data)
         return data
 
+    def household(self, protocol, step, why: str = "") -> Dict[str, Any]:
+        """The household's mode in the fork's world: its people, in this process (the
+        reference world), or its admin message (a world served for it)."""
+        life = self.life
+        data = _household(life.world if life.kind == "reference" else life.admin, protocol, step, fork=True,
+                          why=why)
+        self.write("household", data)
+        return data
+
     def perturb(self, kind: str, stream: str, strength: float, ticks=None, seconds=None, seed: int = 0) -> None:
         data = self.life.perturb(kind, stream, strength, _ticks(seconds, ticks), seed)
         from brain.eval.awareness import trained_kinds
@@ -699,9 +749,9 @@ class LiveTarget:
     def problems(self, protocol) -> List[str]:
         """What the live life cannot be asked for ``protocol``, said before anything runs."""
         out = []
-        if self.world is None and (protocol.uses("say") or protocol.uses("scenario")):
-            out.append("its say and scenario steps need the life's world: --live-world ws://worldpc:8800 and "
-                       "its admin token (--admin-token-file, or $WORLD_ADMIN_TOKEN)")
+        if self.world is None and (protocol.uses("say") or protocol.uses("scenario") or protocol.uses("household")):
+            out.append("its say, scenario and household steps need the life's world: --live-world "
+                       "ws://worldpc:8800 and its admin token (--admin-token-file, or $WORLD_ADMIN_TOKEN)")
         if self.source is None and protocol.uses("measure"):
             out.append("its measures run on a fork of the life's newest checkpoint: give --checkpoint (it "
                        "must exist here: run it on the life's machine)")
@@ -715,7 +765,8 @@ class LiveTarget:
         self.protocol = protocol
         head = self.client.head()                       # the life answers, the token is right
         self.log(f"[live] the life's record is at seq {head.get('seq')}")
-        if self.world is not None and (protocol.uses("scenario") or protocol.uses("say")):
+        if self.world is not None and (protocol.uses("scenario") or protocol.uses("say")
+                                       or protocol.uses("household")):
             self.world.hello()
 
     def write(self, kind: str, data: Dict[str, Any], who: str = "") -> Dict[str, Any]:
@@ -793,6 +844,12 @@ class LiveTarget:
         data = {"name": name, "args": args, "live": True, "fork": False, "asked": False,
                 "result": result, "summary": _summary(result)}
         self.write("scenario", data)
+        return data
+
+    def household(self, protocol, step, why: str = "") -> Dict[str, Any]:
+        """The life's household, through its world's admin message (the admin token)."""
+        data = _household(self._world(), protocol, step, fork=False, why=why)
+        self.write("household", data)
         return data
 
     def perturb(self, *_, **__) -> None:
