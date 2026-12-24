@@ -561,6 +561,8 @@ def _stores(args):
 
     def given(name: str) -> Optional[Path]:
         value = getattr(args, name, "")
+        if value is None and name == "experiments":         # where forks are made: fork.default_experiments
+            value = os.environ.get("HBP_EXPERIMENTS", "").strip() or None
         value = STORE_DEFAULTS[name] if value is None else value
         return Path(value) if value else None
 
@@ -615,7 +617,8 @@ def _store_arguments(parser: argparse.ArgumentParser) -> None:
                              f"{STORE_DEFAULTS['journal']}, in CORPORA between two accounts)")
     parser.add_argument("--experiments", default=None,
                         help="the life's fork experiments, each a copy of its memory with a record of its "
-                             f"own ('' for none; default {STORE_DEFAULTS['experiments']})")
+                             f"own ('' for none; default $HBP_EXPERIMENTS, else {STORE_DEFAULTS['experiments']}; "
+                             "between two accounts, HBP_EXPERIMENTS in the life's settings)")
     parser.add_argument("--sweep", action="append", default=[], metavar="FOLDER",
                         help="another folder to clean and scan, such as workspace/ or exports kept "
                              "elsewhere (repeatable; between two accounts, the life's workspace/ by default)")

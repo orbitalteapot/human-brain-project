@@ -96,14 +96,15 @@ class ResearchClient:
         self._open = opener()
 
     # ---------------------------------------------------------------- the wire
-    def _call(self, method: str, path: str, body: Optional[Dict[str, Any]] = None) -> Any:
+    def _call(self, method: str, path: str, body: Optional[Dict[str, Any]] = None,
+              timeout: Optional[float] = None) -> Any:
         data = None if body is None else json.dumps(body).encode("utf-8")
         request = urllib.request.Request(self.base + path, data=data, method=method,
                                          headers={"Authorization": f"Bearer {self.token}",
                                                   "Content-Type": "application/json",
                                                   "Accept": "application/json"})
         try:
-            with self._open.open(request, timeout=self.timeout) as response:
+            with self._open.open(request, timeout=self.timeout if timeout is None else float(timeout)) as response:
                 text = response.read().decode("utf-8")
         except urllib.error.HTTPError as error:
             raw = error.read().decode("utf-8", "replace")
@@ -115,6 +116,8 @@ class ResearchClient:
                                    said[:300]) from None
         except urllib.error.URLError as error:
             raise ResearchAPIError(f"{method} {path}: the life did not answer ({error.reason})") from None
+        except (TimeoutError, OSError) as error:          # it answered too slowly, or went away
+            raise ResearchAPIError(f"{method} {path}: the life did not answer ({error or 'timed out'})") from None
         return json.loads(text) if text.strip() else None
 
     # ---------------------------------------------------------------- contract §3
@@ -160,6 +163,13 @@ class ResearchClient:
         /api/research/rows``. A life that does not take it answers with an error, which is
         raised: a protocol's rows are never written as something else."""
         return self._call("POST", "/api/research/rows", {"kind": kind, "data": data, "who": who, "tick": tick})
+
+    def save(self, timeout: Optional[float] = None) -> Dict[str, Any]:
+        """Ask the running life to save itself now (its mind state, its people and life
+        memory, its Mind), so that a fork copied next is of its present (``targets.
+        life_snapshot``). Answered on the life's own machine only. ``{"saved", "t",
+        "seconds", "recent"}``: ``recent`` when it had saved for a fork moments before."""
+        return self._call("POST", "/api/research/save", {}, timeout=timeout) or {}
 
     def resume(self, reason: str, who: str = "") -> Dict[str, Any]:
         """Lift the welfare pause before the entity's next night (the owner's; answered on

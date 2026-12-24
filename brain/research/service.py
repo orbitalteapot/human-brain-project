@@ -17,10 +17,21 @@ While the welfare pause holds (a welfare rule ended sessions, and the entity has
 night since: ``record.py``), beginning a session answers 423 with the reason in words.
 Lifting the pause early (``POST /api/research/resume``) is the owner's: it is answered
 only on the life's own machine (loopback), with the token.
+
+``POST /api/research/save`` asks the life to save itself now (``Living.save``, between two
+ticks: its mind state, people and life memory, its Mind), so that a fork copied next is of
+its present (``brain/research/targets.py``, ``life_snapshot``): by day the people memory
+and the mind state are otherwise written only at the night's save. Like ``resume`` it is
+answered on the life's own machine only (forks are made where its checkpoint is), and at
+most once every ``SAVE_EVERY`` seconds (a save holds the life while it writes): a request
+sooner is answered with the save just made (``recent``). It asks nothing of the being and
+gives the life nothing: it holds its being token alone, as before.
 """
 
 from __future__ import annotations
 
+import threading
+import time
 from typing import Any, Dict, Optional
 
 from fastapi import Request
@@ -38,6 +49,19 @@ from .rows import RowRefused, accept
 PREFIX = "/api/research"
 #: The largest body a research call may send.
 MAX_BODY = 1 << 20
+#: A save asked for sooner than this after the last one (seconds) is answered with that one.
+SAVE_EVERY = 10.0
+
+
+def own_machine(request: Request) -> bool:
+    """Whether the caller is on the life's own machine (loopback)."""
+    host = request.client.host if request.client is not None else ""
+    try:
+        address = ipaddress.ip_address(host.split("%")[0])
+        address = getattr(address, "ipv4_mapped", None) or address
+        return address.is_loopback
+    except ValueError:
+        return False
 
 
 def refusal(request: Request, token: str) -> Optional[JSONResponse]:
@@ -184,14 +208,7 @@ def mount(app, capture, token: Optional[str] = None) -> None:
         return 200, {"alerts": found, "paused": capture.paused}
 
     async def resume(request: Request):
-        host = request.client.host if request.client is not None else ""
-        try:
-            address = ipaddress.ip_address(host.split("%")[0])
-            address = getattr(address, "ipv4_mapped", None) or address
-            own_machine = address.is_loopback
-        except ValueError:
-            own_machine = False
-        if not own_machine:
+        if not own_machine(request):
             return 403, {"error": "lifting the welfare pause is the owner's: run it on the life's "
                                   "own machine (--life http://127.0.0.1:<port>)"}
         body = await _body(request)
@@ -200,6 +217,32 @@ def mount(app, capture, token: Optional[str] = None) -> None:
         if row is None:
             return 409, {"error": "nothing to resume: research sessions are not paused"}
         return 200, public(row)
+
+    saving, last = threading.Lock(), {}
+
+    def save_now():
+        saver = getattr(capture, "save_life", None)       # Living.save, set by the life
+        with saving:
+            if last and time.time() - last["t"] < SAVE_EVERY:
+                return 200, {**last, "recent": True}
+            began = time.monotonic()
+            try:
+                saver()
+            except Exception as error:  # noqa: BLE001 — said; the fork falls back to its last save
+                return 503, {"error": f"the life could not save: {type(error).__name__}: {error}"[:300]}
+            now = time.time()
+            last.update(saved=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)), t=now,
+                        seconds=round(time.monotonic() - began, 3))
+            return 200, {**last, "recent": False}
+
+    async def save(request: Request):
+        if not own_machine(request):
+            return 403, {"error": "a save is asked for by a fork made on the life's own machine "
+                                  "(--life http://127.0.0.1:<port>)"}
+        await _body(request)
+        if getattr(capture, "save_life", None) is None:
+            return 409, {"error": "this life does not save on request (it is not living here)"}
+        return await run_in_threadpool(save_now)
 
     app.add_api_route(f"{PREFIX}/head", answer(head), methods=["GET"])
     app.add_api_route(f"{PREFIX}/sessions", answer(sessions), methods=["GET"])
@@ -211,3 +254,4 @@ def mount(app, capture, token: Optional[str] = None) -> None:
     app.add_api_route(f"{PREFIX}/rows", answer(rows), methods=["POST"])
     app.add_api_route(f"{PREFIX}/alerts", answer(alerts), methods=["GET"])
     app.add_api_route(f"{PREFIX}/resume", answer(resume), methods=["POST"])
+    app.add_api_route(f"{PREFIX}/save", answer(save), methods=["POST"])

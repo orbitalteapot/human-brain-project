@@ -909,13 +909,15 @@ _STOPPED_NOTE = re.compile(r"^forgetting ([A-Za-z]{1,3}[0-9]{1,6}) stopped part-
 
 
 def check_withdrawals(checklist: Checklist, record_root: Path, checkpoint: Optional[Path] = None,
-                      visitors_file: Optional[Path] = None) -> None:
+                      visitors_file: Optional[Path] = None, experiments: Optional[Path] = None) -> None:
     """Every withdrawal finished (``docs/research/governance.md``): no ``forget`` that
     stopped part-way (a ``note`` row saying so with no ``forget`` row after it, or a life
     pass's receipt that did not finish) — and, for one that did, where this account can
-    still read their name (the registry, which changes last, still knows it); every
-    person marked withdrawn has a ``forget`` row, no join token or visitors-file entry,
-    and every redacted copy is as its ``forget`` row committed."""
+    still read their name (the registry, which changes last, still knows it: the record,
+    the life's checkpoint folder and its forks, ``experiments``: default
+    ``$HBP_EXPERIMENTS``, else ``experiments/``); every person marked withdrawn has a
+    ``forget`` row, no join token or visitors-file entry, and every redacted copy is as
+    its ``forget`` row committed."""
     from brain.research import governance as gov
     from brain.research.participants import Registry, join_token_path
     from brain.research.record import rows
@@ -948,7 +950,11 @@ def check_withdrawals(checklist: Checklist, record_root: Path, checkpoint: Optio
     for pseudonym in sorted(unfinished):
         name = next((key for key, entry in registry.people.items()
                      if entry.get("pseudonym") == pseudonym and not entry.get("withdrawn")), None)
-        places = [root] + ([life.folder] if life is not None and life.folder is not None else [])
+        if experiments is None:
+            from brain.research.fork import default_experiments
+
+            experiments = default_experiments()
+        places = [root, Path(experiments)] + ([life.folder] if life is not None and life.folder is not None else [])
         held = gov.scan([p for p in places if p.exists()], gov.Redactor([name])) if name else []
         problems.append(f"{pseudonym}'s withdrawal stopped part-way"
                         + (f" ({len(held)} file(s) here still hold their name)" if held else ""))
