@@ -184,10 +184,30 @@ The same report is kept in `house.json` (`import`). What it does:
    kitchen table, counter, shelf, desk, TV, sink, stove, fridge, hearth, the front door,
    a window to the outside, the living room, kitchen and bedroom.
 
-**The household.** Its routines were written for the designed house (they need a front
-door, a hearth, a study...), so an imported home is lived in *without* the household
-(`"household": false` in `house.json`; real people visit). Set it to `true` to bring them
-anyway; the report's missing list says what their routines will not find.
+**The household.** Its routines were written for the designed house: they name its spots
+(the porch, the front door, the kitchen, the study, the hearth, the stove, the sofa). In
+an imported home each is mapped to the home's own (`world/household_spots.py`), so the
+household lives in any house (`"household": true` in `house.json`; `false` keeps them out,
+and real people visit):
+
+* a spot the home has under that name is itself; one it has under another name is that
+  (the door to the outside for `front_door`, a fireplace for `hearth`, the stove, another
+  seat for `sofa`, the same kind of thing for a thing);
+* a room the home does not have is the room the importer names for it (`room_aliases`:
+  no kitchen here, so the kitchen is the living room);
+* the porch and the garden only if a door leads outside; a scan without its front door is
+  entered and left by the room nearest the gate, as if by a door the scan missed (label
+  the front door and they use it, and Mara locks it at night);
+* a spot it has nothing like is left out of the routines, with the lines about it: with
+  no hearth Mara lights no fire and does not say "There, the fire is lit"; with no stove
+  Nell cooks nothing and does not call dinner. A model hosting a person asking for a goal
+  that needs it is told so ("cook: there is no stove in this house").
+
+The importer's report says what each became (`the household's routines here`, also in
+`house.json`'s `import.household`). The designed house, varied or not, is unchanged:
+every spot is its own. A home imported before this says `"household": false`: set it to
+`true`, or import it again. The realistic world (Godot) lives in an imported home without
+the household for now: its people (`people.gd`) do not map the spots yet.
 
 ### The labels file
 

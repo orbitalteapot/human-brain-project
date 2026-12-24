@@ -48,11 +48,12 @@ static func prepare(world, opts: Dictionary) -> Object:
 	if base.is_empty():
 		base = read("")
 		home = ""
-	if home != "" and not bool(base.get("household", false)) and bool(opts.get("people", true)):
-		# The household's routines were written for the designed house; a home brings them only
-		# when its house.json says "household": true (docs/houses.md). Real people visit.
+	if home != "" and home != "designed" and bool(opts.get("people", true)):
+		# The household's routines were written for the designed house. The reference world maps
+		# them to a home's own spots (world/household_spots.py); these people (people.gd) do not
+		# yet, so a home is lived in here without them (docs/houses.md). Real people visit.
 		opts["people"] = false
-		print("house: %s is lived in without the household (\"household\": true in its house.json brings them)" % base.get("name", home))
+		print("house: %s is lived in without the household here (the reference world brings them)" % base.get("name", home))
 	var vary = bool(opts.get("vary", false))
 	var state = {"name": str(base.get("name", "designed")), "dir": home_file(home).get_base_dir(), "base": base,
 		"vary": {}, "variation": {}, "day": -1, "history": [], "source": base.get("source", {})}

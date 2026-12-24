@@ -548,12 +548,14 @@ class Person:
                 self.plan = deque([rest])
         self.doing = self.routine = name
         if self.character.key:
-            door = world.doors.get("front_door")
+            spots = world.household_spots
+            door = world.doors.get(spots.door_out) if spots.door_out else None
             if door is not None:
                 world._set_door(door, False)
                 door.locked = not present
-            if name in ("light_fire", "evening"):
-                world.set_fire(True)
+            hearth, _ = spots.spot("hearth")
+            if name in ("light_fire", "evening") and hearth is not None:
+                world.set_fire(True, hearth)
 
     def _schedule(self) -> None:
         if self.scripted:
@@ -910,7 +912,8 @@ class Person:
             if target in world.furniture or target in world.things:
                 out.append(at(target))
         elif kind == "fire":
-            out.append(at("hearth") if "hearth" in world.furniture else None)
+            hearth = step[2] if len(step) > 2 else "hearth"
+            out.append(at(hearth) if hearth in world.furniture else None)
         elif kind in ("open", "close") and len(step) > 1 and step[1] in world.things:
             out.append(at(step[1]))
         elif kind == "verb" and len(step) > 2 and step[2] and step[2] != me.id:
@@ -1205,9 +1208,14 @@ class Person:
             return True, (Action(verb="stand") if me.posture != "standing" else None)
         if kind == "arrive":
             if not me.present:
-                gx, gy = world.place.gate
+                spots = world.household_spots
+                if spots.outside:                   # by the gate, and in at the door
+                    gx, gy = world.place.gate
+                    gy += 0.4
+                else:                               # no door out in this home: by its way in
+                    gx, gy = world.place.waypoints[spots.entrance]
                 me.present = True
-                me.x, me.y = world.free_spot(gx, gy + 0.4, me.id)
+                me.x, me.y = world.free_spot(gx, gy, me.id)
                 me.heading = math.pi / 2.0
                 me.posture, me.seat = "standing", None
             return True, None
@@ -1242,22 +1250,25 @@ class Person:
                 return True, Action(verb="drop")
             return True, None
         if kind == "fire":
+            hearth = step[2] if len(step) > 2 else "hearth"
+            if hearth not in world.furniture:
+                return True, None                  # no hearth in this house (world/household_spots.py)
             if not self.state.get("there"):
-                done, action = self._goto("hearth")
+                done, action = self._goto(hearth)
                 if not done:
                     return False, action
                 self.state = {"there": True}
-            world.set_fire(bool(step[1]))
+            world.set_fire(bool(step[1]), hearth)
             return True, None
         if kind in ("lock", "unlock"):
-            door = world.doors[step[1]]
-            if self.character.key:
+            door = world.doors.get(step[1])
+            if door is not None and self.character.key:
                 door.locked = kind == "lock"
                 world._noises.append(_noise("click", *world._mid(door)))
             return True, None
         if kind == "shut":
-            door = world.doors[step[1]]
-            if door.open:
+            door = world.doors.get(step[1])
+            if door is not None and door.open:
                 return True, Action(verb="close", target=door.id)
             return True, None
         if kind == "restock":
@@ -1395,7 +1406,7 @@ class Person:
         world, me = self.world, self.agent
         if me.holding:
             return False, Action(verb="drop")
-        done, action = self._goto("gate")
+        done, action = self._goto(world.household_spots.spot("gate")[0])   # or the way in, with no door out
         if not done:
             return False, action
         me.present = False
@@ -1609,7 +1620,7 @@ class Person:
             self.state.pop("route", None)
             self.state.pop("goal", None)
             return False, None
-        for zone in SEARCH_ORDER:
+        for zone in self._search_order():
             if zone in searched or (self.mode == "elsewhere" and zone == self.mode_room and not self.scripted):
                 continue
             waypoint = world.place.zone_waypoints[zone][0]
@@ -1622,6 +1633,22 @@ class Person:
             return False, Action()
         self._queue(f"I can't find the {_kind(world, thing_id)}.")
         return True, None
+
+    def _search_order(self) -> List[str]:
+        """The rooms to look through, in order: the designed house's order where this house
+        has those rooms (an imported home's aliases count, once each), then its other rooms;
+        the garden only if a door leads there."""
+        place, seen, out = self.world.place, set(), []
+        rooms = list(SEARCH_ORDER) + [z.name for z in place.zones]
+        for zone in rooms:
+            names = [n for n in place.zone_waypoints.get(zone, []) if n in place.waypoints]
+            if not names or names[0] in seen or zone in out:
+                continue
+            if zone == "garden" and not self.world.household_spots.outside:
+                continue
+            seen.add(names[0])
+            out.append(zone)
+        return out
 
     def _put(self, thing_id: str, target: Optional[str]) -> Tuple[bool, Optional[Action]]:
         world, me = self.world, self.agent

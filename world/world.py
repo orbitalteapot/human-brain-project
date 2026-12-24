@@ -312,7 +312,9 @@ class World(WorldClient):
         from .nature import Nature
         from .people import Person, character_of, load_household, plans_of
         self.household = load_household(household)
-        self.plans = plans_of(self.household)
+        from .household_spots import HouseholdSpots
+        self.household_spots = HouseholdSpots(self)     # the routines' spots in this house (any house)
+        self.plans = self.household_spots.adapt_plans(plans_of(self.household))
         self.nature = Nature(self.household.get("nature"))
         self.host_settings: Dict[str, object] = dict(self.household.get("host", {}))
         self.mind = mind if mind is not None else TemplateMind()
@@ -1570,7 +1572,8 @@ class World(WorldClient):
 
     # -------------------------------------------------------------- the world --
     def set_fire(self, lit: bool, hearth: str = "hearth") -> None:
-        self.furniture[hearth].lit = lit
+        if hearth in self.furniture:                     # a home without a hearth has no fire
+            self.furniture[hearth].lit = lit
 
     def restock(self) -> List[str]:
         """Put back any food that was eaten (someone brought more)."""

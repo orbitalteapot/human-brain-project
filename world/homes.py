@@ -39,13 +39,16 @@ def place_for(home: Optional[str] = None, vary: bool = False, seed: int = 0, lev
 
 
 def household_for(home: Optional[str]) -> bool:
-    """Whether the household's people live in this house (an imported home: only when its
-    house.json says ``"household": true``; their routines were written for the designed house)."""
+    """Whether the household's people live in this house: yes, unless its house.json says
+    ``"household": false``. Their routines name the designed house's spots; in an imported
+    home each is mapped to the home's own, or the step is left out
+    (``world/household_spots.py``). A home imported before that says false: set it to true,
+    or import it again."""
     if not home or home == "designed":
         return True
     from .place import read_house
 
-    return bool(read_house(home).get("household", False))
+    return bool(read_house(home).get("household", True))
 
 
 def house_of(world) -> Dict[str, object]:

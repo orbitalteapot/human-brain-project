@@ -193,6 +193,12 @@ def expand_goal(person, goal: Dict[str, object]) -> Tuple[List[tuple], Optional[
                 item = own
             step.append(item)
         steps.append(tuple(step))
+    spots = getattr(world, "household_spots", None)
+    if spots is not None:                              # an imported home: its own spots (or none)
+        steps, missing = spots.adapt_steps(steps)
+        lacking = [name for name in missing if not str(name).startswith(("$", "@"))]
+        if lacking:
+            return [], f"{do}: there is no {lacking[0]} in this house"
     return steps, None
 
 

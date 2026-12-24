@@ -7,7 +7,10 @@ worlds (docs/houses.md).
 * a synthetic two-room scan (a door, a sofa, a table, a fridge, a bed; tests/home_scans.py)
   in each supported format becomes a house both worlds load, with the right rooms, door and
   furniture, where a being walks from one room to the other and sits on the sofa;
-* the scenarios still run in the designed house; a life notes its move into the home.
+* the scenarios still run in the designed house; a life notes its move into the home;
+* the household lives in each imported home, its routines' spots mapped to the home's own
+  (world/household_spots.py): in by the way in or by the front door, no fire lit and no
+  dinner cooked where there is no hearth or stove, and nothing said about them.
 
 The Godot tests need a Godot 4.3+ binary (GODOT_BIN); the camera test also xvfb-run.
 """
@@ -483,4 +486,106 @@ def test_the_life_takes_home_and_vary(homes):
     cfg = SimpleNamespace(modalities="text,scene", image_size=64)
     world = live_in_world.world_factory("inprocess", cfg, 3, house=options)(0)
     assert world.place.name == "synthetic" and world.place.info["variation"]["level"] == 0.7
-    assert world.people == {}
+    # The household lives there too: their routines' spots mapped to the home's own.
+    assert {p.agent.name for p in world.people.values()} == {"Mara", "Teo", "Ilse", "Nell"}
+
+
+# ------------------------------------------------------------- the household at home --
+PEOPLE = ("Mara", "Teo", "Ilse", "Nell")
+
+
+def _said(world):
+    return [text for _, who, text in world.transcript if who in PEOPLE]
+
+
+@pytest.fixture(scope="module")
+def door_home(tmp_path_factory):
+    """The mesh scan with its front door labelled: a door in the living room's south wall."""
+    from world.realistic.import_home import import_scan
+
+    folder = tmp_path_factory.mktemp("door_home")
+    scan, labels = home_scans.mesh_scan(folder)
+    data = json.loads(labels.read_text())
+    data["doors"].append({"at": list(home_scans.raw((4.0, 0.0))), "width": 0.9})
+    data["front_door"] = list(home_scans.raw((4.0, 0.0)))
+    labels.write_text(json.dumps(data))
+    import_scan(scan, folder / "home", "synthetic-door", labels, log=lambda *_: None)
+    return folder / "home"
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_the_household_lives_in_each_imported_home(homes, fmt):
+    if fmt not in homes:
+        pytest.skip("reading USDZ needs usd-core")
+    house = json.loads((homes[fmt].folder / "house.json").read_text())
+    assert house["household"] is True                                    # the importer brings them
+    assert any(line.startswith("no door to the outside") for line in house["import"]["household"])
+    assert "hearth: none here (left out of the routines)" in house["import"]["household"]
+    place = load_place(str(homes[fmt].folder))
+    # The morning: no front door in this scan, so Mara lets herself in by the way in.
+    world = World(seed=0, place=place, start="07:20")
+    world.join("Ada")
+    spots = world.household_spots
+    assert spots.door_out is None and spots.entrance == "living"
+    report = spots.report()
+    assert report["spots"]["front_door"] is None and report["spots"]["hearth"] is None
+    assert report["spots"]["stove"] is None and report["spots"]["porch"] == "living (instead)"
+    assert {"front_door"} <= set(report["left_out"]["mara_morning"])
+    world.run(20 * 60)
+    mara = world.agent("Mara")
+    assert mara.present and place.zone_at(mara.x, mara.y) == "living room"
+    assert "Good morning! I brought fresh bread." in _said(world)
+    # The evening: no hearth to light, no stove to cook on, and nothing said about either.
+    world = World(seed=0, place=place, start="16:43")
+    world.join("Ada")
+    world.run(5 * 60)
+    world.set_time(17.45)
+    world.run(15 * 60)
+    nell = world.agent("Nell")
+    assert "light_fire" in world.household_spots.dropped                    # the plan ran, without its fire
+    assert nell.present and place.zone_at(nell.x, nell.y) == "living room"
+    assert not any("fire is lit" in t or "Dinner" in t for t in _said(world)), _said(world)
+    assert "meal" not in world.things                                    # nothing cooked
+    # At night Mara leaves by the way in; Nell sleeps on the sofa (a sofa bed here too).
+    world = World(seed=0, place=place, start="20:40")
+    world.join("Ada")
+    world.run(15 * 60)
+    assert not world.agent("Mara").present and "Good night, everyone. Sleep well." in _said(world)
+    night = World(seed=0, place=place, start="02:00")
+    assert night.agent("Nell").asleep and night.agent("Nell").seat == "sofa"
+
+
+def test_a_home_with_its_front_door_is_entered_by_it_and_locked_at_night(door_home):
+    place = load_place(str(door_home))
+    world = World(seed=0, place=place, start="07:20")
+    world.join("Ada")
+    spots = world.household_spots
+    assert spots.door_out == "front_door" and spots.entrance == "gate" and spots.outside
+    assert "porch" not in spots.report()["spots"]                        # the porch is its own
+    assert world.doors["front_door"].locked                              # before Mara comes
+    world.run(20 * 60)
+    mara = world.agent("Mara")
+    assert mara.present and place.zone_at(mara.x, mara.y) == "living room"
+    assert not world.doors["front_door"].locked                          # she unlocked it
+    world = World(seed=0, place=place, start="09:58")                    # the garden: out of the door
+    world.join("Ada")
+    world.run(6 * 60)
+    mara = world.agent("Mara")
+    assert place.zone_at(mara.x, mara.y) == "garden" and "I'll be in the garden for a while." in _said(world)
+    world = World(seed=0, place=place, start="20:40")
+    world.join("Ada")
+    world.run(15 * 60)
+    assert not world.agent("Mara").present and world.doors["front_door"].locked
+
+
+def test_a_hosted_goal_needs_what_the_home_has(homes):
+    from world.hosting import expand_goal
+
+    world = World(seed=0, place=load_place(str(homes["json"].folder)), start="18:00")
+    nell = world.person("Nell")
+    steps, error = expand_goal(nell, {"do": "cook"})
+    assert error == "cook: there is no stove in this house" and steps == []
+    steps, error = expand_goal(nell, {"do": "sleep"})
+    assert error is None and steps == [("rest", "sofa")]
+    steps, error = expand_goal(nell, {"do": "go", "to": "kitchen"})          # the living room, here
+    assert error is None and steps[-1][0] == "goto"
