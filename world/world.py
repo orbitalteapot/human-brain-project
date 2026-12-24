@@ -611,6 +611,7 @@ class World(WorldClient):
         self._deliver()
         for person in self.people.values():
             person.after_tick()
+        if getattr(self, "snapshots", None) is not None: self.snapshots.after_tick(self)  # noqa: E701 — world/snapshots.py
 
     # ------------------------------------------------------------------ action --
     def _event(self, agent: Agent, text: str) -> None:

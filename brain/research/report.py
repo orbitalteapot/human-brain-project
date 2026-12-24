@@ -111,8 +111,9 @@ def _short(column: str) -> str:
 
 
 # ------------------------------------------------------------------ session report
-def session_report(data: ResearchData, sid: str, identified: bool = False) -> str:
-    """The HTML report for one session (``data``: at least that session's rows)."""
+def session_report(data: ResearchData, sid: str, identified: bool = False, replay_href: str = "") -> str:
+    """The HTML report for one session (``data``: at least that session's rows;
+    ``replay_href``: a link to its replay, ``brain.research.replay``)."""
     if not identified:
         data = pseudonymise(data)
     data = data.subset(session=sid)
@@ -135,6 +136,8 @@ def session_report(data: ResearchData, sid: str, identified: bool = False) -> st
             f" · {c.duration(info['duration_s'])} · {status} · {'live' if info['live'] else 'not live'}"
             f" · {'learned from at night' if info['learn'] else 'not learned from (learn: false)'}")
     body = [_header("Research session report", title, meta, data)]
+    if replay_href:
+        body.append(f'<p class="meta"><a href="{c.esc(replay_href)}">Watch the session again: the replay</a></p>')
 
     heard_people = utter[(utter["kind"] == "heard") & ~utter["media"]] if not utter.empty else utter
     said = utter[(utter["kind"] == "said") & (utter["said_as"] != "thought")] if not utter.empty else utter
@@ -522,6 +525,8 @@ def main(argv=None) -> int:
     parser.add_argument("--out", type=Path, default=None, help="the HTML file to write")
     parser.add_argument("--identified", action="store_true", help="show people's names (keep the file on the Spark)")
     parser.add_argument("--allow-broken", action="store_true", help="report even if the chain does not verify")
+    parser.add_argument("--replay", action="store_true",
+                        help="also write the session's replay beside the report (<out>.replay.html) and link it")
     args = parser.parse_args(argv)
     if not args.development and not args.session:
         parser.error("give a session id, or --development")
@@ -531,8 +536,15 @@ def main(argv=None) -> int:
         out = args.out or Path("development-report.html")
     else:
         data = load(args.root, session=args.session, allow_broken=args.allow_broken)
-        html = session_report(data, args.session, identified=args.identified)
         out = args.out or Path(f"{args.session}.html")
+        href = ""
+        if args.replay:
+            from .replay import write_browser_replay
+            replay = write_browser_replay(args.root, args.session, out.with_name(out.stem + ".replay.html"),
+                                          identified=args.identified, allow_broken=args.allow_broken,
+                                          report_href=out.name)
+            href = replay.name
+        html = session_report(data, args.session, identified=args.identified, replay_href=href)
     out.write_text(html, encoding="utf-8")
     print(data.verdict.describe())
     print(f"wrote {out} ({'identified' if args.identified else 'pseudonymised'})")

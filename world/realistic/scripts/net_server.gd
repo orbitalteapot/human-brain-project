@@ -695,6 +695,7 @@ func _admin(s, t: String, m: Dictionary) -> void:
 		"control":
 			reply.merge(world.activities.control(str(m.get("op", "")), str(m.get("player", "tv")), m.get("item", null),
 				m.get("seconds", null), m.get("volume", null), null), true)
+		"snapshots": reply.merge(world.get_node("Snapshots").admin(m) if world.has_node("Snapshots") else {"error": "this world runs without --snapshots"}, true)
 		"catalogue":
 			var items = []
 			for item in world.activities.library.items:
