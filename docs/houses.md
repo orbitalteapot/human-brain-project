@@ -102,7 +102,14 @@ door out, for the second-order scenario (whose answers then follow what Teo actu
 has no television"). A fork's world is built in the house the life lives in
 (`docs/research/protocols.md`). Tested on the sample imports: false and true belief,
 unexpected contents, the mirror and the look-alike play in the two-room scan; second order
-in the scan with its front door labelled.
+in the scan with its front door labelled. The realistic world (Godot) stages them the same
+way (`stages.gd`, with its own walls and furniture for free floor and sight, so a spot may sit
+a grid cell or two from the reference world's, always in the same room) and says the same of
+what a house lacks; the same scenarios play there in the same homes (`tests/test_houses.py`).
+Playing them there needed two more things the reference world already had: people who see
+someone put a thing somewhere know where it went even when the thing is out of their sight
+(`witness`, behind a table in the scan), and a person turns to a shut door on their way
+before opening it (Teo stood by the bedroom door, "too far to reach", for ever).
 
 **The variation is reported** so the research record can store it: the realistic world's
 `hello` (and admin `house`, with the last 30 days) has `house: {name, source, vary,

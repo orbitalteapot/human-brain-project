@@ -8,10 +8,14 @@
 #   unobserved            a being and a visitor that never observe keep only the newest
 #   feet                  a thing at a person's feet is not missed when they look round
 #   put_turn              a person with their back to the basket turns to put the ball in it
+#   witness               who sees a thing put somewhere knows where it went, at once
+#   door_turn HOME        a person by a shut door, turned away from it, turns, opens it, goes through
 #   fridge_being HOME     the being opens a home's fridge, puts the apple in, shuts it
 #   fridge_person HOME    Mara puts the eggs in the fridge and fetches them, opening and shutting it
 #   spots [HOME]          what the routines' spots became (household_spots.gd), and hosted goals
 #   household_day HOME    the household lives a day in an imported home
+#   stage [HOME|varied]   where each research scenario stands bodies and puts things (stages.gd)
+#   scenario HOME NAME [OPTIONS JSON]   a scenario played through, stepped as the server steps it
 extends SceneTree
 
 const Conversation = preload("res://scripts/conversation.gd")
@@ -62,6 +66,10 @@ class Drawn:
 
 
 func _initialize() -> void:
+	# A script error stops _main before it quits: the watchdog ends the process all the same.
+	create_timer(420.0).timeout.connect(func():
+		print("CHECKS " + JSON.stringify({"error": "the checks did not finish"}))
+		quit(3))
 	_main()
 
 
@@ -79,6 +87,10 @@ func _main() -> void:
 			out = await _feet()
 		"put_turn":
 			out = await _put_turn()
+		"witness":
+			out = await _witness()
+		"door_turn":
+			out = await _door_turn(argv[1])
 		"fridge_being":
 			out = await _fridge_being(argv[1])
 		"fridge_person":
@@ -87,6 +99,11 @@ func _main() -> void:
 			out = await _spots(argv[1] if argv.size() > 1 else "")
 		"household_day":
 			out = await _household_day(argv[1])
+		"stage":
+			out = await _stage(argv[1] if argv.size() > 1 else "")
+		"scenario":
+			var options = JSON.parse_string(argv[3]) if argv.size() > 3 else {}
+			out = await _scenario(argv[1], argv[2], options if options is Dictionary else {})
 		_:
 			out = {"error": "unknown case '%s'" % case}
 	print("CHECKS " + JSON.stringify(out))
@@ -232,6 +249,52 @@ func _put_turn() -> Dictionary:
 	return out
 
 
+func _witness() -> Dictionary:
+	# Mara watches Teo put the ball in the basket; Ilse, in the kitchen, does not. Known at the
+	# put itself (before anyone looks round again), as the reference world's witness does.
+	var world = await make_world({"start": "16:00", "seed": 1})
+	world.join("Ada", "being", 0)
+	for p in world.people.values():
+		p.do([])
+		world._set_body_present(p.agent, true)
+	world.place_agent("Mara", 1.6, 1.0, 0.0)
+	world.place_agent("Ilse", 8.6, 6.6, 0.0)
+	world.place_agent("Teo", 3.4, 1.0, PI)
+	world.move_thing("basket", "floor", Vector2(2.9, 1.0))
+	hold(world, "Teo", "ball")
+	var mara = world.agent("Mara").controller
+	var ilse = world.agent("Ilse").controller
+	var teo = world.agent("Teo")
+	var before = mara.where_is("ball")
+	world._verb(teo, "put", "basket")
+	var of_teo = mara.others.get(teo.id, {}).get("ball", null)
+	var ilse_now = ilse.where_is("ball")
+	return {"on": world.things["ball"].on, "mara_before": before["where"] if before != null else null,
+		"mara": mara.where_is("ball")["where"], "mara_of_teo": of_teo["where"] if of_teo != null else null,
+		"ilse": ilse_now["where"] if ilse_now != null else null,
+		"asked": world.ask("Mara", "Where does Teo think the ball is?")}
+
+
+func _door_turn(home: String) -> Dictionary:
+	# Beside the bedroom door, his back to it, on his way through it (Teo stood there for ever,
+	# told "it is too far to reach", when the false-belief scenario was played in a home).
+	var world = await make_world({"home": home, "start": "16:00"})
+	world.join("Ada", "being", 0)
+	var teo = alone(world, "Teo")
+	world.place_agent("Teo", 4.58, 1.57, PI)
+	teo.do([["goto", "bedroom"]])
+	var ticks := 0
+	while ticks < 150 and not teo.idle():
+		world.step()
+		ticks += 1
+	var refused := 0
+	for e in world.log_entries:
+		if e[1] == teo.agent.id and str(e[4]) == "it is too far to reach":
+			refused += 1
+	return {"zone": world.layout.zone_at(Vector2(teo.agent.x, teo.agent.y)), "idle": teo.idle(), "ticks": ticks,
+		"refused": refused, "door": world.doors["bedroom_door"]["open"]}
+
+
 # ----------------------------------------------------------------- the fridge --
 func _fridge_being(home: String) -> Dictionary:
 	var world = await make_world({"home": home, "people": false})
@@ -369,6 +432,55 @@ func _household_day(home: String) -> Dictionary:
 	out["late"] = {"Nell": _person_at(world, "Nell")}
 	out["seconds"] = (Time.get_ticks_msec() - started) / 1000.0
 	return out
+
+
+# ------------------------------------------------------------ the scenarios --
+func _stage(home: String) -> Dictionary:
+	# home "varied": the designed house, varied (seed 3, level 1).
+	var Stages = load("res://scripts/stages.gd")
+	var options := {"vary": true, "vary_seed": 3, "vary_level": 1.0} if home == "varied" else {"home": home}
+	var world = await make_world(options)
+	var out := {}
+	for name in ["false_belief", "true_belief", "unexpected_contents", "second_order", "mirror_mark", "lookalike"]:
+		var staged: Dictionary = Stages.stage(world, name)
+		var rooms := {}
+		for k in staged:
+			var v = staged[k]
+			if v is Array and v.size() >= 2:
+				rooms[k] = world.layout.zone_at(Vector2(float(v[0]), float(v[1])))
+		out[name] = {"stage": staged, "rooms": rooms}
+	return out
+
+
+func _scenario(home: String, name: String, options: Dictionary) -> Dictionary:
+	# The admin "scenario", played as the server plays it with a being acting in lockstep:
+	# step, the runner's update, the being's observation recorded.
+	var Scenarios = load("res://scripts/scenarios.gd")
+	var world = await make_world({"home": home, "start": str(options.get("_start", "10:00"))})
+	options.erase("_start")
+	world.join("Ada", "being", 0)
+	options["being"] = "Ada"
+	var r = Scenarios.start(world, name, options)
+	if r is Dictionary:
+		return {"started": r}
+	var ticks := 0
+	var acting := bool(options.get("acting", true))      # false: stepped as the admin "advance" steps it
+	while not r.done and ticks < 4500:
+		world.step()
+		r.update(world)
+		if acting:
+			r.record(world, "Ada", world.observe("Ada"))
+		ticks += 1
+	var result: Dictionary = r.result.duplicate()
+	result["said"] = []
+	for e in r.result.get("transcript", []):
+		result["said"].append("%s: %s" % [e[1], e[2]])
+	result.erase("transcript")
+	var where := {}
+	for p in world.people.values():
+		where[p.agent.name] = [snappedf(p.agent.x, 0.01), snappedf(p.agent.y, 0.01), world.layout.zone_at(Vector2(p.agent.x, p.agent.y))]
+	result["people_at_end"] = where
+	return {"done": r.done, "ticks": ticks, "result": result}
 
 
 # ---------------------------------------------------------------------- talk --

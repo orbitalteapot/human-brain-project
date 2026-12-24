@@ -426,6 +426,36 @@ class Person:
 		_model_others(seen_agents, seen_things)
 		_react(seen_agents)
 
+	func sees(other) -> bool:
+		# Whether this person can see another body now (wide field, line of sight, light).
+		var me = agent
+		if not me.present or me.asleep or not other.present:
+			return false
+		var yaw: float = me.heading + me.gaze_yaw
+		if world.light_at(other.x, other.y) < C.MIN_LIGHT:
+			return false
+		var eye := Vector3(me.x, me.y, me.eye_z())
+		for p in other.points():
+			if absf(C.wrap(atan2(p.y - me.y, p.x - me.x) - yaw)) > C.PERSON_FIELD_OF_VIEW * 0.5:
+				continue
+			if world.line_clear(eye, p, [], me.id):
+				return true
+		return false
+
+	func witness(actor, thing_id: String) -> void:
+		# Someone moved a thing: if I saw them do it, I know where it went, and so do they (the
+		# reference world's witness: the thing itself may be out of my sight, behind a table).
+		var t = world.things.get(thing_id, null)
+		if t == null or actor == agent or not sees(actor):
+			return
+		var truth := _truth(t)
+		beliefs[thing_id] = truth
+		others.get_or_add(actor.id, {})[thing_id] = truth.duplicate()
+		if world.things.has(str(t.on)) and world.things[str(t.on)].lid:
+			var kinds: Array = inside.get_or_add(str(t.on), [])
+			if not kinds.has(t.kind):
+				kinds.append(t.kind)
+
 	func _notice_missing(seen_ids: Dictionary, fov: float) -> void:
 		var me = agent
 		var zone: String = world.layout.zone_at(Vector2(me.x, me.y))
@@ -1850,6 +1880,12 @@ class Person:
 						state.erase("route")
 						return [true, null]
 					door["locked"] = false
+				if not world.within_reach(me, "door", door):
+					# Near it but turned away (a hand reaches only so far round): turn to it
+					# first, or they try to open it for ever, "too far to reach".
+					var f: Array = _face((door["a"] + door["b"]) * 0.5)
+					if not f[0]:
+						return f
 				return [false, {"verb": "open", "target": door["id"]}]
 		var moved = Vector2(me.x, me.y).distance_to(state["last"])
 		state["last"] = Vector2(me.x, me.y)

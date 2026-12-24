@@ -968,10 +968,18 @@ func _log(a, verb: String, target, result: String) -> void:
 
 func _verb(a, verb: String, target) -> void:
 	var before: int = a.events.size()
+	var moved = a.holding if verb == "put" or verb == "drop" else (target if verb == "grab" else null)
+	var had_left = a.left
 	if has_method("_do_" + verb):
 		call("_do_" + verb, a, target)
 	var result: String = a.events[before] if a.events.size() > before else ""
 	_log(a, verb, target, result)
+	if verb == "grab" and a.holding != null:
+		moved = a.left if a.left != null and a.left != had_left else a.holding
+	if moved != null and (result.begins_with("you put") or result.begins_with("you picked") \
+			or result.begins_with("you dropped") or result.begins_with("you gave")):
+		for person in people.values():
+			person.witness(a, str(moved))             # people who see it done know where it went
 
 
 func _reach_anim(a, point) -> void:

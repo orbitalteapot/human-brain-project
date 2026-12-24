@@ -21,8 +21,13 @@ world/realistic/            the Godot project (runs from this folder; no export 
   scripts/people.gd         people: the household from world/household.json (the reference world reads the
                             same file), routines, beliefs (first and second order), walking, fetching, tidying,
                             hosting (goals a person's small model chooses, run here; the rule about what they are)
-  scripts/minds.gd          how people talk: templates from beliefs, or an OpenAI-compatible model
+  scripts/minds.gd          how people talk: templates from beliefs, or an OpenAI-compatible model; names
+                            read only from clear forms
+  scripts/conversation.gd   how people take turns: one answer a turn, conversations that end, a bound a
+                            minute (world/conversation.py's rules; tests/people_talk.json checks both)
+  scripts/household_spots.gd  the household's routines in any house: each spot mapped to the house's own
   scripts/scenarios.gd      false belief, unexpected contents, second order, mirror mark, look-alike
+  scripts/stages.gd         where the scenarios stand bodies and put things, in any house
   scripts/net_server.gd     the WebSocket server (the reference protocol, plus extensions)
   scripts/visit.gd          the owner's visit client (desktop, mic, text-to-speech, VR)
   scripts/activities.gd     API 2: the television, books, the radio, ball, hide-and-find, Lantern Path, the stove
@@ -36,6 +41,8 @@ world/realistic/            the Godot project (runs from this folder; no export 
 world/realistic_client.py   RealisticWorld: the WorldClient contract over the socket (reconnects, timeouts)
 world/household.json        the people, defined once for both worlds (docs/people.md)
 tests/test_realistic_world.py, tests/test_people_host.py
+tests/godot_people_checks.gd  the people, the house and the scenarios called directly in a headless Godot
+                            (tests/test_conversation.py, test_houses.py, test_world_people.py run it)
 ```
 
 ## The world PC
@@ -257,6 +264,10 @@ time the words are said at the world's next tick, up to 0.2 s later. On this con
 They are the reference world's scenarios (`world/scenarios.py`), with the same set-ups,
 lines, probes and measures. Here they play live. People act in world time, and the being
 watches or acts on its own connection. A beat ends when the people it scripted are done.
+In an imported home (`--home`) they are staged around what the home has (`stages.gd`, as
+`world/stages.py` stages them; `docs/houses.md`), and one the home cannot hold says why
+(`{"ok": false, "error": "second_order: this house needs a window from its living room onto
+the garden, and a door out to the garden"}`).
 
 | Name | What happens | What comes back |
 |---|---|---|
@@ -524,7 +535,13 @@ sound could not be heard here (no audio device). The tests
 cover the whole protocol, the logic, the people and their beliefs, the scenarios, the
 mirror and the rendered eyes, including the mirror reflection, a fetched-style material
 and model replacing their placeholders, the visit client hearing and being heard, and
-the local mode. The Forward+ look (SDFGI, SSR, volumetric fog, auto-exposure),
+the local mode. The people (headless, `tests/godot_people_checks.gd` and over the socket):
+the shared talk vectors (`tests/people_talk.json`) and the soak's reproduction paced; the
+household living a day in each sample home with the same spot report as the reference
+world; the fridge opened, filled, shut and emptied by the being and by Mara; every research
+scenario staged and played in the sample homes; a thing at a person's feet kept, a door and a
+box turned to before they are opened; a being that never observes keeping the newest 600.
+The Forward+ look (SDFGI, SSR, volumetric fog, auto-exposure),
 real fetched assets, rigged human figures, VR, the microphone, text-to-speech and GPU
 performance can only be seen on the world PC. So can a real visit's film night: a
 feature-length film from the NAS decoded at full rate, its sound in sync on the owner's

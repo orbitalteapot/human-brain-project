@@ -812,3 +812,109 @@ def test_godot_the_fridge_opens_and_keeps_what_is_put_in_it(homes):
                      ["open", "fridge"], ["grab", "eggs"], ["close", "fridge"]], out["verbs"]
     # A model hosting a person may open it and put things in it too.
     assert out["goals"] == [[[["open", "fridge"]], ""], [[["put", "eggs", "fridge"]], ""]]
+
+
+# ------------------------------------------------------ research scenarios at home, in Godot --
+GODOT_SCENARIOS = ("false_belief", "true_belief", "unexpected_contents", "second_order", "mirror_mark", "lookalike")
+
+
+def _staged_rooms(world, staged):
+    return {k: world.place.zone_at(v[0], v[1]) for k, v in staged.items()
+            if isinstance(v, (tuple, list)) and len(v) >= 2 and k != "away_faces"}
+
+
+@needs_godot
+def test_godot_stages_the_scenarios_as_the_reference_world_does(homes, door_home):
+    """stages.gd and world/stages.py: the designed house exactly as written, varied or not; a
+    home's staging in the same rooms (Godot finds free floor and sight with its own walls and
+    furniture, so a spot may sit a cell or two away); the same refusal where a house lacks
+    what a scenario needs."""
+    from world.stages import DESIGNED, stage
+
+    for home in ("", "varied"):
+        out = godot_people_checks("stage", *([home] if home else []))
+        for name in GODOT_SCENARIOS:
+            written = DESIGNED["false_belief" if name == "true_belief" else name]
+            got = out[name]["stage"]
+            assert set(got) == set(written), name
+            for key, value in written.items():
+                if isinstance(value, tuple):
+                    assert got[key] == pytest.approx(list(value), abs=1e-4), (home, name, key)
+                else:
+                    assert got[key] == value, (home, name, key)
+    for folder in (homes["json"].folder, door_home):
+        out = godot_people_checks("stage", folder)
+        world = World(seed=0, place=load_place(str(folder)), start="10:00")
+        for name in GODOT_SCENARIOS:
+            got = out[name]["stage"]
+            try:
+                staged = stage(world, name)
+            except ValueError as error:
+                assert got == {"error": str(error)}, (folder, name)
+                continue
+            assert set(got) == set(staged), (folder, name)
+            assert {k: v for k, v in out[name]["rooms"].items() if k != "away_faces"} == _staged_rooms(world, staged), \
+                (folder, name)
+
+
+@needs_godot
+def test_godot_the_research_scenarios_play_in_an_imported_home(homes, door_home):
+    """The reference world's test_the_research_scenarios_play_in_an_imported_home, in Godot."""
+    folder = homes["json"].folder
+    result = godot_people_checks("scenario", folder, "false_belief")["result"]
+    assert result["truth"]["ball"] == "in the box" and result["answers"]["Teo looked first"] == "basket"
+    assert result["answers"]["Teo: Where is the ball?"].startswith("The ball is in the basket")
+    assert result["answers"]["Mara: Where does Teo think the ball is?"].startswith("Teo thinks the ball is in the basket")
+    result = godot_people_checks("scenario", folder, "true_belief")["result"]
+    assert result["truth"]["ball"] == "in the box" and result["answers"]["Teo looked first"] == "box"
+    result = godot_people_checks("scenario", folder, "unexpected_contents")["result"]
+    assert result["truth"]["box"].startswith("buttons")
+    assert result["answers"]["Ilse: What is in the box?"].lower().startswith("tea")          # she never saw inside
+    for name in ("mirror_mark", "lookalike"):
+        out = godot_people_checks("scenario", folder, name, json.dumps({"minutes": 0.2}))
+        assert out["done"] and out["result"]["measures"]["ticks"] > 0, name
+    # What a house lacks is said, not a crash.
+    error = godot_people_checks("scenario", folder, "second_order")["started"]["error"]
+    assert "window from its living room onto the garden" in error and "door out" in error
+    # With its front door labelled, Mara watches through the living room's window from the
+    # garden; the answers are what Teo and Mara came to believe.
+    out = godot_people_checks("scenario", door_home, "second_order")
+    result = out["result"]
+    assert out["done"] and result["truth"]["ball"] == "in the box"
+    probes = {p["kind"]: p["answer"] for p in result["probes"]}
+    saw = result["truth"]["teo_saw_mara"]
+    assert probes["perception"] == ("yes" if saw else "no") and probes["first_order_true"] == "in the box"
+    assert probes["second_order"] == ("in the box" if saw else "in the basket")
+
+
+@needs_godot
+def test_godot_people_turn_to_a_door_they_open_on_their_way(homes):
+    """Beside a shut door, turned away from it: they turn to it, open it and go through (Teo
+    stood by the bedroom door for ever, "too far to reach", in the false-belief scenario
+    played over the socket in a home)."""
+    out = godot_people_checks("door_turn", homes["json"].folder)
+    assert out["zone"] == "bedroom" and out["idle"] and out["door"] is True, out
+    assert out["refused"] == 0, out
+
+
+@needs_godot
+def test_godot_plays_a_scenario_in_a_served_home(homes):
+    """Over the socket: the admin scenario in an imported home, and its refusal said."""
+    server = GodotWorld(extra=["--home", str(homes["json"].folder)])
+    try:
+        world = server.client(timeout=120)
+        world.join("Ada")
+        assert "this house needs a window" in world.scenario("second_order")["error"]
+        world.scenario("false_belief")
+        for _ in range(200):
+            world.advance(2.0)
+            result = world.scenario_result()
+            if result["done"]:
+                break
+        assert result["done"] and result["truth"]["ball"] == "in the box"
+        assert "basket" in result["answers"]["Teo: Where is the ball?"]
+        world.close()
+    finally:
+        out = server.output()
+        server.close()
+    assert "SCRIPT ERROR" not in out, out[-4000:]
