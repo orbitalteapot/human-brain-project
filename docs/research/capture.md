@@ -126,7 +126,14 @@ know, as the contract says); the rest are the contract's.
 such a row has no `who`), `distance`, `loudness` **+** `bearing`; **+** `night` (the
 night's state, for a line that reached it while the night's routine had its body and the
 brain was not perceiving); **+** `via` (`page` for the page's `/api/say` and microphone,
-`terminal` for `talk.py`) for words that reached it outside the world.
+`terminal` for `talk.py`) for words that reached it outside the world; **+** `source`
+(where the words came from, when the world says: `typed`, a person typed them; `speech`,
+a person's voice recognised by the ASR host; `household`, the household's people;
+`world`, a film, a scripted line or another being; `talk.py`'s lines are `typed`, the
+page's carry none, as its typed line and its microphone are not told apart there);
+**+** `confidence` (for speech, how sure the ASR host was, 0..1: `world/asr_host.py`
+gives the formula). A row the world gave neither has neither, as rows written before
+them.
 
 **`said`** — `text`, `kind`, `to`:
 
@@ -367,7 +374,8 @@ be read.
 
 `tests/test_research_capture.py`: a life in the fake world writes every kind above and the
 chain verifies; state is sampled at the rate asked, with the region hooks measuring only
-then; a film's lines are `media: true` and never answered; a life refuses a record
+then; a film's lines are `media: true` and never answered; a heard line keeps its
+`source` and `confidence`, and one without them is written as before; a life refuses a record
 another process writes; the API refuses without the token, with a wrong one, from a public
 address and from a name, accepts from loopback and the home network, and the sessions,
 markers and notes it took are in the record; the command line runs a session against a

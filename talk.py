@@ -423,7 +423,7 @@ def main(argv=None, read=input) -> None:
                 from brain.research.capture import held_journal
 
                 mind.journal = journal if learning() or journal is None else held_journal(journal)
-                heard_row = research.words(message, speaker=args.who, via="terminal")
+                heard_row = research.words(message, speaker=args.who, via="terminal", source="typed")
                 sample = research.state_due()
             # <<< research
             try:

@@ -128,6 +128,8 @@ $GODOT --path world/realistic -- --visit worldpc:8800 --name Anna --join-token-f
 - Add `--mic` to speak (hold V) and `--tts` to hear voices spoken. Your speech becomes
   words only if the world was started with the speech host (`--asr`); otherwise it
   reaches the entity as sound only. Typed lines (Enter) always reach it as words.
+  Recognised lines are marked as speech and carry how sure the speech host was; see
+  "Typed or spoken, and how sure" below.
 - Add `--protocol NAME` to label the sessions you begin, `--no-learn` to keep them out of
   its nights, and `--research-with "Ben,Cleo:guest"` for others taking part with you.
 - Always give `--join-token-file`, also on the world PC. Without it, the client on the
@@ -136,6 +138,39 @@ $GODOT --path world/realistic -- --visit worldpc:8800 --name Anna --join-token-f
 Walk with WASD, look with the mouse, Enter to talk, E to use what you look at, F1 for
 help. The full key list is in [../realistic-world.md](../realistic-world.md), "Visit as
 the owner".
+
+### Typed or spoken, and how sure
+
+Every line the entity hears says where its words came from (`source`):
+
+| `source` | The words came from |
+|---|---|
+| `typed` | a person typing (the visit client's Enter, `talk.py`) |
+| `speech` | a person's voice, turned into words by the speech host (Whisper) |
+| `household` | the household's people |
+| `world` | the world itself: a film or the radio, a protocol's scripted line, another being |
+
+A row with no `source` was written before lines had one, or came through the life's page
+(where its typed line and its microphone are not told apart).
+
+Speech recognition can invent words from silence or room noise ("Thank you for
+watching."). Two things guard against that:
+
+- **The speech host drops** what Whisper's own defaults call silence (it thought nobody
+  spoke, and was not sure of the words) or a repetition loop ("Thank you. Thank you.
+  ..."). Press V and say nothing, and usually nothing is heard.
+- **Every recognised line carries a `confidence`** from 0 to 1: how sure the host was of
+  the words. It multiplies the model's average probability of the words it chose by its
+  probability that someone spoke at all (`world/asr_host.py` gives the formula). Clear
+  speech should score about 0.6 to 0.9 (an estimate, not yet measured on the real model).
+  Below 0.5 the line is *unsure*: your talk log says
+  `(voice, confidence 0.42: unsure)`, the session report says `speech 0.42, unsure`, and
+  the entity hears the line marked unclear and a little quieter. It still hears it: an
+  unsure line is never dropped once the host passed it.
+
+The confidence says how sure the recogniser was, not that the words are right. A sure
+line can still be a mishearing, and an unsure one can be exactly what you said. When it
+matters, type the line, or add a note (F6) with what you said.
 
 ### Sessions, markers, notes
 
@@ -371,6 +406,10 @@ that browser tab only. The page shows:
   manifest);
 - the development report (each measure across days) and an export of the whole record.
 
+A session report's transcript says how each heard line came: `typed`, `speech 0.83` (with
+the speech host's confidence; `, unsure` below 0.5), `household` or `world`. To export
+without the unsure speech, add `min_confidence=0.5` to the export's address.
+
 Everything is pseudonymised: names become `R01`, `G01`, `H01`, and anyone unregistered
 `U01`, also inside sentences. Words stay word for word. If the chain does not verify,
 reports and exports are refused (409) unless asked for with `allow_broken=1`.
@@ -435,7 +474,12 @@ print(result.describe())
 - Spreadsheet programs run a cell that starts with `=`, `+`, `-` or `@` as a formula.
   Import CSVs as text, or read them with pandas or R.
 - Speech recognition can invent a short phrase ("Thank you.") from room noise. The record
-  can hold a line nobody said. If you see one, add a note.
+  can hold a line nobody said. If you see one, add a note. Heard rows say whether a line
+  was `typed` or recognised `speech`, and how sure the speech host was (`confidence`).
+  To leave out the lines it was unsure of, load with `min_confidence=0.5` (or export with
+  `--min-confidence 0.5`), and say in your report that you did. `sources=["typed"]` keeps
+  only typed lines. Rows written before lines had a source are never dropped for their
+  confidence ([analysis.md](analysis.md), "Loading").
 
 ## 10. Checking the study and its report
 

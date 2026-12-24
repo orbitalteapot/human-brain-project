@@ -31,6 +31,8 @@ from typing import Any, Dict, List, Sequence, Tuple
 import numpy as np
 import pandas as pd
 
+from world.api import UNSURE
+
 from . import _charts as c
 from .analysis import (ResearchData, attention, daily, development, ethogram, latency, load,
                        marker_locked, measure_values, time_in_place, trace_columns, turns, utc)
@@ -97,6 +99,16 @@ def _footer(data: ResearchData) -> str:
 def _s(value: Any) -> str:
     """A cell as text: empty for missing values (None or NaN)."""
     return "" if value is None or (isinstance(value, float) and value != value) else str(value)
+
+
+def _heard_as(row) -> str:
+    """How a heard line came: its source (typed, speech, household, world), and for speech
+    how sure the ASR host was, marked unsure below ``UNSURE`` as the entity hears it."""
+    source = _s(getattr(row, "source", ""))
+    confidence = getattr(row, "confidence", None)
+    if source != "speech" or not _s(confidence):
+        return source
+    return f"speech {float(confidence):.2f}" + (", unsure" if float(confidence) < UNSURE else "")
 
 
 def _yes(value: Any) -> str:
@@ -213,8 +225,10 @@ def _timeline(data: ResearchData, t0: float, t1: float, refs, markers: pd.DataFr
     for row in utter.itertuples() if not utter.empty else []:
         text = _s(row.text)
         if row.kind == "heard" and not row.media:
+            how = _heard_as(row)
             heard.marks.append({"t": row.t, "color": colors.get(row.speaker, "var(--ink2)"),
-                                "tip": f"{row.speaker}: {text[:160]}\n{c.clock(row.t)} UTC"})
+                                "tip": f"{row.speaker}: {text[:160]}{f' ({how})' if how else ''}"
+                                       f"\n{c.clock(row.t)} UTC"})
         elif row.kind == "heard":
             films.marks.append({"t": row.t, "shape": "ring", "color": "var(--ink2)",
                                 "tip": f"(film) {row.speaker}: {text[:160]}\n{c.clock(row.t)} UTC"})
@@ -258,7 +272,8 @@ def _transcript(data: ResearchData, t0: float, markers: pd.DataFrame) -> str:
     utter = data.utterances
     items: List[Tuple[float, int, List[Any], str]] = []
     for row in utter.itertuples() if not utter.empty else []:
-        flags = "film" if row.media else ("thought" if row.said_as == "thought" else "")
+        flags = "film" if row.media else ("thought" if row.said_as == "thought" else
+                                          _heard_as(row) if row.kind == "heard" else "")
         items.append((row.t, row.seq, [c.clock(row.t), f"+{c.duration(row.t - t0)}", row.speaker, row.to or "",
                                        row.text, flags], ""))
     for i, m in enumerate(markers.itertuples()):
@@ -269,8 +284,11 @@ def _transcript(data: ResearchData, t0: float, markers: pd.DataFrame) -> str:
                                        str(getattr(row, "name", "")), ""], "marker"))
     items.sort(key=lambda item: (item[0], item[1]))
     return ('<section class="card"><h2>Transcript</h2><p class="sub">Exactly what was said, in order, with the '
-            'markers and scenarios between the lines. “[forgotten]” marks words forgotten on request.</p>'
-            + c.table(["time (UTC)", "into session", "from", "to", "words", ""], [item[2] for item in items],
+            'markers and scenarios between the lines. “[forgotten]” marks words forgotten on request. The last '
+            'column says how a heard line came: typed, speech (recognised from a voice, with how sure the '
+            f'recogniser was, 0 to 1; “unsure” below {UNSURE:g}, as the entity hears it), household or world. '
+            'Speech can hold words nobody said.</p>'
+            + c.table(["time (UTC)", "into session", "from", "to", "words", "how"], [item[2] for item in items],
                       time_columns=[0, 1], row_classes=[item[3] for item in items], scroll=True,
                       empty="Nothing was heard or said.")
             + "</section>")

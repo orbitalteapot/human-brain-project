@@ -322,18 +322,27 @@ class Capture:
     # ---------------------------------------------------- what it lived
     def heard(self, heard, tick: Optional[int] = None, **extra) -> Optional[Dict[str, Any]]:
         """A ``world.api.Heard``: its words, who, from how far and how loud, and whether
-        it was a film's line (``media``) rather than someone in the room."""
+        it was a film's line (``media``) rather than someone in the room. ``source`` and
+        ``confidence`` when the world gave them: a line recognised from a voice is not a
+        typed one, and the recogniser may have been unsure of it (an invented phrase)."""
         from world.api import MEDIA_SPEAKERS
 
         media = heard.speaker in MEDIA_SPEAKERS
         data = {"text": heard.text, "speaker": heard.speaker, "media": media,
                 "distance": _num(heard.distance, 3), "loudness": _num(heard.loudness, 3),
-                "bearing": _num(heard.bearing, 3), **extra}
+                "bearing": _num(heard.bearing, 3)}
+        if getattr(heard, "source", ""):
+            data["source"] = str(heard.source)
+        if getattr(heard, "confidence", None) is not None:
+            data["confidence"] = _num(heard.confidence, 3)
+        data.update(extra)
         return self.write("heard", data, who="" if media else (heard.speaker or ""), tick=tick)
 
     def words(self, text: str, speaker: str = "", tick: Optional[int] = None,
               **extra) -> Optional[Dict[str, Any]]:
-        """Words that reached it outside the world (a typed turn, the page)."""
+        """Words that reached it outside the world (a typed turn, the page). ``source``
+        (``typed``) when the caller knows it: the page's ``/api/say`` and its microphone
+        are not told apart there, so its rows carry none."""
         return self.write("heard", {"text": text, "speaker": speaker, "media": False, **extra},
                           who=speaker or "", tick=tick)
 

@@ -280,12 +280,13 @@ def create_app(root: Path = DEFAULT_ROOT, token: Optional[str] = None, allow_ide
 
     @app.get("/api/export.zip", dependencies=[Depends(bearer)])
     def get_export(request: Request, session: Optional[str] = None, start: Optional[float] = None,
-                   end: Optional[float] = None):
+                   end: Optional[float] = None, min_confidence: Optional[float] = None):
         names = identified(request)
         if session is not None:
             session_id(session)
         with heavy(request):
-            data = loaded(request, session=session, start=start, end=end)
+            # min_confidence: without the speech the ASR host was unsure of (analysis.heard_kept)
+            data = loaded(request, session=session, start=start, end=end, min_confidence=min_confidence)
             payload = export_zip(data, pseudonymised=not names)
         label = session or "record"
         kind = "identified" if names else "pseudonymised"
