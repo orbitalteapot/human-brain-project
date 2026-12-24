@@ -118,7 +118,16 @@ and `brain/research/anchor.py` (`docs/setup.md`, step 5):
 What remains: the being's code still runs uncontained *inside the life's account* — it can
 do anything `hbp-life` can (its own files, the world's being token, the home network, its
 devices; a `night` report row it writes lifts the welfare pause early, since the writer
-cannot know the night happened). Recommendation 4 below stands, and matters more now:
+cannot know the night happened). And it runs outside its units' sandbox whenever the owner
+runs a command as `hbp-life` from its clone (`sudo -u hbp-life sh -c 'cd
+/srv/hbp/life/human-brain-project && ...'`: a fork, a live protocol with `measure` steps,
+`fork deposit`, a fork's `resume`; `docs/operations.md`, sections 5 to 7): the `cd` puts its
+own code first on `sys.path`, and `sudo` applies none of `IPAddressDeny` (the internet is
+open to that run), `ProtectHome` (file modes still keep the owner's home closed) or
+`NoNewPrivileges`. Found in the deployment rehearsal (`docs/rehearsal.md`); until such runs
+go through a transient unit with the life's unit's settings (`systemd-run --uid=hbp-life
+--gid=hbp-life -p IPAddressDeny=any -p IPAddressAllow=... -p ProtectHome=yes -p
+NoNewPrivileges=yes ...`), run them only while you watch. Recommendation 4 below stands, and matters more now:
 whoever loads the life's files runs what the life wrote. So forgetting, which spans both
 accounts' stores, is split into two passes, one per account
 (`docs/research/governance.md`, "Two passes, one plan"). The record pass runs inside the

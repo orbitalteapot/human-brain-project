@@ -2519,6 +2519,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args = parser.parse_args(argv)
     if args.command == "household":
         return _household_main(args)
+    # The life's files are its own, as its units keep them (UMask=0077): sudo -u brings the
+    # owner's umask (0002 for an account with its own group, on Ubuntu), which left the
+    # lifelog and the transcripts it rewrote group- and world-readable.
+    os.umask(0o077)
     answer_to = sys.stdout
     sys.stdout = sys.stderr                     # whatever else prints goes to the terminal, not the answer
     try:

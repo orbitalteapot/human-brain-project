@@ -434,7 +434,7 @@ entry on its standard input:
 ```bash
 sudo install -o hbp-life -m 0600 anna.wav /srv/hbp/life/anna.wav
 .venv/bin/python -m brain.research.participants --root /srv/hbp/research show Anna --as-registry \
-  | sudo -u hbp-life sh -c 'cd /srv/hbp/life/human-brain-project && exec env HOME=/srv/hbp/life \
+  | sudo -u hbp-life sh -c 'umask 077 && cd /srv/hbp/life/human-brain-project && exec env HOME=/srv/hbp/life \
       /srv/hbp/code/.venv/bin/python /srv/hbp/code/scripts/enrol_owner.py --role researcher --name Anna \
       --registry - --voice /srv/hbp/life/anna.wav --state checkpoints/world.state'
 sudo rm /srv/hbp/life/anna.wav

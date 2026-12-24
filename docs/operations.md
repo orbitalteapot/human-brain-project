@@ -326,7 +326,7 @@ in that experiment's own record, as the account that owns it. A new experiment s
 clear.
 
 ```bash
-sudo -u hbp-life sh -c 'cd /srv/hbp/life/human-brain-project && exec env HOME=/srv/hbp/life \
+sudo -u hbp-life sh -c 'umask 077 && cd /srv/hbp/life/human-brain-project && exec env HOME=/srv/hbp/life \
     /srv/hbp/code/.venv/bin/python -m brain.research --root experiments/<id>/research \
     resume --reason "checked the fork run; the perturbation was too strong" --who Owner'
 ```
@@ -398,7 +398,7 @@ cannot read the registry, so you pipe it the person's entry alone:
 sudo systemctl stop hbp-life
 sudo install -o hbp-life -m 0600 anna.wav /srv/hbp/life/anna.wav     # 10-30 s of them speaking
 .venv/bin/python -m brain.research.participants --root /srv/hbp/research show Anna --as-registry \
-  | sudo -u hbp-life sh -c 'cd /srv/hbp/life/human-brain-project && exec env HOME=/srv/hbp/life \
+  | sudo -u hbp-life sh -c 'umask 077 && cd /srv/hbp/life/human-brain-project && exec env HOME=/srv/hbp/life \
       /srv/hbp/code/.venv/bin/python /srv/hbp/code/scripts/enrol_owner.py --role researcher --name Anna \
       --registry - --voice /srv/hbp/life/anna.wav --state checkpoints/world.state'
 sudo rm /srv/hbp/life/anna.wav
@@ -496,7 +496,7 @@ What forgetting removes and what it cannot reach is in
      again, and the writer replaces its copies with them, redacted copies included:
 
      ```bash
-     sudo -u hbp-life sh -c 'cd /srv/hbp/life/human-brain-project && exec env HOME=/srv/hbp/life \
+     sudo -u hbp-life sh -c 'umask 077 && cd /srv/hbp/life/human-brain-project && exec env HOME=/srv/hbp/life \
          HBP_RECORD_SOCKET=/run/hbp-record/record.sock /srv/hbp/code/.venv/bin/python -m brain.research.fork deposit'
      ```
 
@@ -556,7 +556,7 @@ clone (`protocols/` there): bring a researcher's new protocol in as any code cha
 ### A fork
 
 ```bash
-sudo -u hbp-life sh -c 'cd /srv/hbp/life/human-brain-project && exec env HOME=/srv/hbp/life \
+sudo -u hbp-life sh -c 'umask 077 && cd /srv/hbp/life/human-brain-project && exec env HOME=/srv/hbp/life \
     HBP_RECORD_SOCKET=/run/hbp-record/record.sock \
     /srv/hbp/code/.venv/bin/python -m brain.research.protocol run protocols/mirror-mark.toml \
     --checkpoint checkpoints/life.pt'
@@ -593,7 +593,7 @@ If the writer was down when a run ended (the run says `did not reach the researc
 send what is missing later, as the life's account:
 
 ```bash
-sudo -u hbp-life sh -c 'cd /srv/hbp/life/human-brain-project && exec env HOME=/srv/hbp/life \
+sudo -u hbp-life sh -c 'umask 077 && cd /srv/hbp/life/human-brain-project && exec env HOME=/srv/hbp/life \
     HBP_RECORD_SOCKET=/run/hbp-record/record.sock /srv/hbp/code/.venv/bin/python -m brain.research.fork deposit'
 $AS_LIFE -m brain.research.fork --experiments $L/experiments list         # what is kept, what went where
 $AS_LIFE -m brain.research.fork --experiments $L/experiments prune --keep 0   # free every kept copy now
@@ -633,7 +633,7 @@ environment, never in a file of the life's:
 
 ```bash
 read -r WORLD_ADMIN_TOKEN < ~/.config/hbp/world-admin-token && export WORLD_ADMIN_TOKEN
-sudo --preserve-env=WORLD_ADMIN_TOKEN -u hbp-life sh -c 'cd /srv/hbp/life/human-brain-project && exec env \
+sudo --preserve-env=WORLD_ADMIN_TOKEN -u hbp-life sh -c 'umask 077 && cd /srv/hbp/life/human-brain-project && exec env \
     HOME=/srv/hbp/life HBP_RECORD_SOCKET=/run/hbp-record/record.sock \
     /srv/hbp/code/.venv/bin/python -m brain.research.protocol run protocols/stranger.toml --live \
     --life http://127.0.0.1:8080 --live-world ws://worldpc:8800 --checkpoint checkpoints/life.pt'

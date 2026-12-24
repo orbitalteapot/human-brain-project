@@ -292,3 +292,16 @@ def test_the_withdrawals_check_reads_the_registry_where_join_is_not_its_to_see(t
     sc.check_withdrawals(checklist, root, visitors_file=tmp_path / "none.json", experiments=tmp_path / "none")
     (check,) = checklist.checks
     assert check.state == sc.OK, check.detail
+
+
+def test_the_life_pass_and_the_owners_commands_as_the_life_keep_its_files_its_own():
+    # Run through sudo -u hbp-life, the forget pass rewrote the lifelog and transcripts 0664
+    # (the owner's umask); the units' UMask is 0077.
+    import inspect
+
+    from brain.research import governance
+
+    assert "os.umask(0o077)" in inspect.getsource(governance.main)
+    for doc in ("docs/setup.md", "docs/operations.md"):
+        text = (REPO / doc).read_text()
+        assert "sh -c 'cd /srv/hbp/life" not in text and "sh -c 'umask 077 && cd /srv/hbp/life" in text, doc
