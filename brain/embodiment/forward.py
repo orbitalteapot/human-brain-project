@@ -134,13 +134,22 @@ def felt_agency(model, outputs: Dict[str, torch.Tensor], copies: torch.Tensor):
 
 
 def efference_loss(out: Dict[str, torch.Tensor], change: torch.Tensor, mask: torch.Tensor,
-                   body_change: torch.Tensor) -> torch.Tensor:
-    """Both predictions, scored against what happened (things in view at both ticks)."""
+                   body_change: torch.Tensor, valid: Optional[torch.Tensor] = None) -> torch.Tensor:
+    """Both predictions, scored against what happened (things in view at both ticks).
+    ``valid`` ``[B]``: 0 for a being whose body did not do what was sent this tick (a
+    robot's safety layer refused or clipped it): its tick is left out."""
+    if valid is not None:
+        mask = mask.float() * valid.float().unsqueeze(-1)
     weights = mask.float().unsqueeze(-1)
     count = weights.sum().clamp_min(1.0) * change.shape[-1]
     target = change.float().detach()
     things = sum((F.smooth_l1_loss(out[k].float(), target, reduction="none") * weights).sum()
                  / count for k in ("things", "things_null"))
     target = body_change.float().detach()
-    body = sum(F.smooth_l1_loss(out[k].float(), target) for k in ("body", "body_null"))
+    if valid is None:
+        body = sum(F.smooth_l1_loss(out[k].float(), target) for k in ("body", "body_null"))
+    else:
+        rows = valid.float().to(target.device)
+        body = sum((F.smooth_l1_loss(out[k].float(), target, reduction="none").mean(-1) * rows).sum()
+                   / rows.sum().clamp_min(1.0) for k in ("body", "body_null"))
     return 0.5 * (things + body)

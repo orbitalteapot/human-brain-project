@@ -127,6 +127,7 @@ class Lived:
     change: torch.Tensor                 # [N, C]
     mask: torch.Tensor                   # [N]
     body_change: torch.Tensor            # [P]
+    ok: float = 1.0                      # 0: a robot's safety layer refused or clipped it
 
 
 @dataclass
@@ -225,7 +226,8 @@ class Adaptation:
                                  memory=outputs["memory"][row].detach().float().cpu(),
                                  copy=torch.tensor(efference(action, target_kind(option))),
                                  change=padded, mask=padded_mask,
-                                 body_change=torch.tensor(body_change(moment, after))))
+                                 body_change=torch.tensor(body_change(moment, after)),
+                                 ok=0.0 if getattr(after, "limited", False) else 1.0))
             self._ages = [age + 1 for age in self._ages]
         return out
 
@@ -244,7 +246,8 @@ class Adaptation:
             torch.stack([t.copy for t in lived]).to(device, dtype), build=scene["build"])
         return efference_loss(predicted, torch.stack([t.change for t in lived]).to(device),
                               torch.stack([t.mask for t in lived]).to(device),
-                              torch.stack([t.body_change for t in lived]).to(device))
+                              torch.stack([t.body_change for t in lived]).to(device),
+                              torch.tensor([t.ok for t in lived], device=device))
 
     def step(self) -> Dict[str, float]:
         """Live ``window`` ticks and learn from them once."""

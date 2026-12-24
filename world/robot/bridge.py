@@ -18,7 +18,9 @@ Every tick (``TICK_SECONDS``):
 4. the body is read again and becomes the ``Observation``: what the camera saw, through
    the detector and tracker (``perception.py``), as ``Seen`` with stable ids; words and
    sounds heard; the body felt (pose, posture, what it holds, contact as touch and pain,
-   the battery as energy, motor heat as warmth); and **events**: how its skills ended
+   the battery as energy, motor heat as warmth — ``world.sensors.Feeling``, exactly as the
+   worlds feel a body with the same sensors, ``docs/senses.md``); depth beside the view and
+   the camera's calibration (API 3); and **events**: how its skills ended
    ("you took hold of the cup", "you could not open the door: it is locked") and every
    refusal and stop of the safety layer, in words.
 
@@ -30,6 +32,10 @@ bed's edge, motors relaxed) — the contract's ``lying``.
 ``RobotWorld.from_config(path)`` builds one from a driver configuration (``sim.toml``,
 ``ros2.example.toml``): which driver, which detector, which safety limits, and whether
 to keep a trace of every tick for the sim-to-real checks (``sim2real.py``).
+
+A tick on which the safety layer refused a command or clipped its velocity says so
+(``Observation.limited``): what the body did is not what the brain sent, and the
+embodiment objective masks that tick out of the efference loss.
 """
 
 from __future__ import annotations
@@ -44,7 +50,9 @@ from collections import deque
 from pathlib import Path
 from typing import Any, Callable, Deque, Dict, List, Optional, Tuple, Union
 
-from ..api import TICK_SECONDS, Action, Body, Heard, Observation, Sound, WorldClient
+from ..api import TICK_SECONDS, Action, Body, Contact, Heard, Observation, Sound, WorldClient
+from ..body import Needs
+from ..sensors import Feeling, depth_for_view, part_of, sensor_spec
 from ..world import BACK_SPEED, STRAFE_SPEED, TURN_RATE, WALK_SPEED
 from .driver import RobotDriver, Sensing, Skill, SkillResult, Target, describe_skill
 from .perception import PEOPLE, Perception, Tracker, load_detector, square_view
@@ -72,6 +80,8 @@ NOT_THIS_BODY = {
 }
 #: Below this a velocity from the brain is standing still (m/s, rad/s).
 DEADBAND = (0.05, 0.05)
+#: A walk the safety layer changed by more than this (m/s, rad/s) was clipped.
+CLIPPED = 0.05
 PAST = {"walk_to": "you arrived at {what}", "grasp": "you took hold of {what}",
         "release": "you let go of {held}", "place": "you put {held} down", "touch": "you touched {what}",
         "open": "you opened {what}", "close": "you closed {what}", "sit": "you sat down",
@@ -87,14 +97,34 @@ class RobotWorld(WorldClient):
     microphones' raw sound on (``world.audio[name]`` as ``(meta, pcm16)``, as the
     realistic world's client does); ``record``: the research record for the safety
     layer's rows; ``trace``: a JSONL file of every tick (no words, no names);
-    ``transcriber``: ``f(pcm, rate) -> [Heard]`` for a body that gives raw sound only."""
+    ``transcriber``: ``f(pcm, rate) -> [Heard]`` for a body that gives raw sound only;
+    ``depth``: give the camera's depth beside the view (``Observation.depth``, API 3);
+    ``sensors``: the body's sensors (``world/sensors.py``: a name, a section, a spec), what
+    its readings are felt by (default: its body file's, ``body``); ``body``: the body it is
+    (``world/bodies``: a name or a ``BodySpec``; default the driver's ``body_spec``)."""
 
     def __init__(self, driver: RobotDriver, safety: Union[SafetyLayer, SafetyConfig, None] = None,
                  perception: Optional[Perception] = None, view_size: int = 0, audio: bool = False,
                  record=None, trace: Union[PathLike, "TraceWriter", None] = None,
                  transcriber: Optional[Callable[[bytes, int], List[Heard]]] = None,
-                 log: Callable[[str], None] = print):
+                 log: Callable[[str], None] = print, depth: bool = False, sensors=None, body=None):
         self.driver = driver
+        body = body if body is not None else getattr(driver, "body_spec", None)
+        if body is not None and not hasattr(body, "sensor_spec"):
+            from ..bodies import load_body
+
+            body = load_body(body)
+        #: The body it moves (``world.bodies.BodySpec``), when it is known (``bodies.of``).
+        self.body_spec = body
+        if sensors is None and body is not None:
+            sensors = body.sensor_spec()
+        self.sensors = sensor_spec(sensors)
+        self.feeling = Feeling(self.sensors)
+        self.depth = bool(depth)
+        self._needs = Needs()                        # rest: the need to sleep, as in the worlds
+        self._fallen = False
+        self._contacts_before: set = set()
+        self._limited = False
         self.safety = safety if isinstance(safety, SafetyLayer) else \
             SafetyLayer(driver, safety or SafetyConfig.load(), record=record, log=log)
         if record is not None:
@@ -133,10 +163,14 @@ class RobotWorld(WorldClient):
     def from_config(cls, path: PathLike, view_size: int = 0, audio: bool = False, record=None,
                     index: int = 0, seed: int = 0, realtime: Optional[bool] = None,
                     log: Callable[[str], None] = print, sim_options: Optional[Dict[str, Any]] = None,
-                    trace: Union[PathLike, "TraceWriter", None] = None) -> "RobotWorld":
+                    trace: Union[PathLike, "TraceWriter", None] = None, depth: bool = False,
+                    sensors=None, body=None) -> "RobotWorld":
         """A bridge from a driver configuration file (``docs/robot.md``).
         ``sim_options``: more of the simulated body's options (a script's start), ignored
-        by a real driver; ``trace``: instead of the configuration's."""
+        by a real driver; ``trace``: instead of the configuration's; ``depth``: depth
+        beside the view; ``sensors`` and ``body``: the body's sensors and body file
+        (default: the configuration's ``[body] name`` and ``[body] sensors``, else the
+        driver's body)."""
         import tomllib
 
         path = Path(path)
@@ -192,8 +226,14 @@ class RobotWorld(WorldClient):
             realtime = bool(bridge["realtime"])
         if realtime is not None and driver.simulated and hasattr(driver, "realtime"):
             driver.realtime = bool(realtime)         # a simulated body keeps real time itself
+        described = config.get("body", {})
+        if body is None and described.get("name"):
+            body = str(described["name"])
+        if sensors is None and described.get("sensors"):
+            sensors = described["sensors"]
         return cls(driver, SafetyLayer(driver, safety_config, record=record, log=log), perception,
-                   view_size=view_size, audio=audio, record=record, trace=trace, log=log)
+                   view_size=view_size, audio=audio, record=record, trace=trace, log=log,
+                   depth=depth, sensors=sensors, body=body)
 
     def attach_record(self, record) -> None:
         """The life's research record (or its capture): the safety layer writes to it."""
@@ -226,6 +266,7 @@ class RobotWorld(WorldClient):
 
     def act(self, name: str, action: Action) -> Observation:
         began = time.monotonic()
+        self._limited = False
         self.safety.beat()
         self.safety.tick = self.tick
         sensing = self.safety.sense()
@@ -304,9 +345,10 @@ class RobotWorld(WorldClient):
         arm_busy = self._running.get("arm") is not None and self._running["arm"].name in (
             "reach", "grasp", "place", "open", "close", "touch")
         if not base_busy and not arm_busy and (verb_skill is None or verb_skill.channel != "base"):
-            vx = float(action.forward) * (WALK_SPEED if action.forward >= 0 else BACK_SPEED)
-            vy = float(action.strafe) * STRAFE_SPEED
-            wz = float(action.turn) * TURN_RATE
+            walk, back, strafe, turn = self.speeds
+            vx = float(action.forward) * (walk if action.forward >= 0 else back)
+            vy = float(action.strafe) * strafe
+            wz = float(action.turn) * turn
             vx = vx if abs(vx) >= DEADBAND[0] else 0.0
             vy = vy if abs(vy) >= DEADBAND[0] else 0.0
             wz = wz if abs(wz) >= DEADBAND[1] else 0.0
@@ -324,6 +366,15 @@ class RobotWorld(WorldClient):
             skills.append(Skill("say", text=" ".join(str(action.say).split())[:200]))
         return skills
 
+    @property
+    def speeds(self) -> Tuple[float, float, float, float]:
+        """Walking, backwards, sideways (m/s) and turning (rad/s) at a full command: its
+        body file's (as the worlds move a being in that body), else the reference body's."""
+        spec = self.body_spec
+        if spec is None:
+            return WALK_SPEED, BACK_SPEED, STRAFE_SPEED, TURN_RATE
+        return spec.walk_speed, spec.back_speed, spec.strafe_speed, spec.turn_rate
+
     def _verb_skill(self, verb: str, target: Optional[Target]) -> Optional[Skill]:
         if verb in ("none", ""):
             return None
@@ -339,30 +390,42 @@ class RobotWorld(WorldClient):
         return Skill(name, target=target, text=text)
 
     def _submit(self, skill: Skill) -> None:
+        if skill.origin == "being" and skill.name not in ("say", "play_audio"):
+            asked = tuple(skill.velocity)
+            refused = self._submit_skill(skill)
+            clipped = skill.name == "walk" and any(abs(a - b) > CLIPPED for a, b in zip(asked, skill.velocity))
+            if refused or clipped:
+                self._limited = True                  # the body did not do what was sent
+            return
+        self._submit_skill(skill)
+
+    def _submit_skill(self, skill: Skill) -> bool:
+        """Pass one skill on; True when the safety layer refused it."""
         channel = skill.channel
         if skill.name == "grasp" and self._holding is not None and _tid(skill) == self._holding:
-            return                                      # it holds it already
+            return False                                # it holds it already
         target = skill.target
         if target is not None and not target.kind and target.position is None and target.native is None:
             self._events.append(f"you could not {describe_skill(skill)}: you do not know where that is")
-            return
+            return False
         running = self._running.get(channel)
         if skill.name not in ("walk", "look_at", "say", "play_audio", "stop") and running is not None:
             same = running.name == skill.name and _tid(running) == _tid(skill)
             if same:
-                return                                  # already doing it
+                return False                            # already doing it
             if running.name != "walk":
                 if running.id not in self._busy_said:
                     self._busy_said.add(running.id)
                     self._events.append(f"you are still busy: you {describe_skill(running)}")
-                return
+                return False
         if skill.name not in self.driver.capabilities and skill.name != "stop":
             if self.safety.would_refuse(skill):
                 self.safety.submit(skill)                # refused, and recorded as such
-            else:
-                self._events.append(f"this body cannot {describe_skill(skill)}")
-            return
-        if self.safety.submit(skill) is None:
+                return True
+            self._events.append(f"this body cannot {describe_skill(skill)}")
+            return False
+        refusal = self.safety.submit(skill)
+        if refusal is None:
             self._skills[skill.id] = skill
             if skill.name == "stop":
                 self._running.clear()
@@ -371,6 +434,7 @@ class RobotWorld(WorldClient):
             if len(self._skills) > 400:
                 for old in list(self._skills)[:200]:
                     del self._skills[old]
+        return refusal is not None
 
     # ------------------------------------------------------------------ senses -> observation
     def _take(self, sensing: Sensing) -> None:
@@ -417,9 +481,17 @@ class RobotWorld(WorldClient):
         heard, self._heard = self._heard, []
         sounds, self._sounds = self._sounds, []
         view = square_view(sensing.camera, self.view_size) if self.view_size else None
+        depth, camera = None, {}
+        frame = sensing.camera
+        if view is not None and frame is not None:
+            camera = self._calibration(frame)
+            if self.depth and frame.depth is not None:
+                depth = depth_for_view(frame.depth, self.view_size)   # API 3: nearest per cell
         obs = Observation(agent=self.name or "", tick=self.tick, clock=round(float(clock), 4),
                           day=int(day or 1), seen=seen, heard=heard, sounds=sounds, body=body,
-                          events=events, view=view, view_size=self.view_size if view is not None else 0)
+                          events=events, view=view, view_size=self.view_size if view is not None else 0,
+                          depth=depth, depth_size=self.view_size if depth is not None else 0, camera=camera,
+                          limited=self._limited)
         if self.trace is not None:
             self.trace.write(self, sensing, obs, results)
         return obs
@@ -469,41 +541,78 @@ class RobotWorld(WorldClient):
         self._battery_told = low
         return out
 
+    def _calibration(self, frame) -> Dict[str, float]:
+        """``Observation.camera`` for the square view cut from the middle of ``frame``: its
+        field of view (the narrower of the frame's two), the lens distortion if the frames
+        are not rectified (0 when they are), and the depth sensor's range (the sensors')."""
+        return {"fov": round(float(min(frame.hfov, frame.vfov)), 6),
+                "k1": float(getattr(frame, "k1", 0.0) or 0.0), "k2": float(getattr(frame, "k2", 0.0) or 0.0),
+                "baseline": self.sensors.camera.stereo_baseline_m,
+                "depth_min": self.sensors.depth.min_m, "depth_max": self.sensors.depth.max_m}
+
+    def _contacts(self, sensing: Sensing) -> List[Tuple[Contact, str]]:
+        """The driver's contacts as the contract's (``docs/senses.md``), each with its
+        link: the touch model's part for the link, the tracker's id for what it touched,
+        ``grip`` when expected (a hand closing on what it grasps), ``bump`` for a bumper or
+        a contact that was not there a tick before (an impact), else ``touch``."""
+        out: List[Tuple[Contact, str]] = []
+        now = set()
+        for contact in sensing.contacts:
+            ident = (self.perception.tracker.id_of(contact.other) if contact.other else None) or \
+                (str(contact.other) if contact.other else "")
+            key = (contact.link, ident)
+            now.add(key)
+            if contact.expected:
+                kind = "grip"
+            elif "bumper" in str(contact.link).lower() or key not in self._contacts_before:
+                kind = "bump"
+            else:
+                kind = "touch"
+            force = round(float(contact.force), 1)
+            out.append((Contact(part_of(contact.link), ident, kind, force, force if kind == "bump" else 0.0),
+                        str(contact.link)))
+        self._contacts_before = now
+        return out
+
     def _body(self, sensing: Sensing) -> Body:
-        cfg = self.safety.config
         holding = None
         if sensing.holding:
             holding = self.perception.tracker.id_of(sensing.holding) or self._holding or "something"
+        linked = self._contacts(sensing)
+        contacts = [c for c, _ in linked]
         touching = []
-        for contact in sensing.contacts:
-            ident = self.perception.tracker.id_of(contact.other) if contact.other else None
-            if ident and ident not in touching:
-                touching.append(ident)
+        for contact in contacts:
+            if contact.other and contact.other not in touching:
+                touching.append(contact.other)
         if holding and holding not in touching:
             touching.insert(0, holding)
-        hottest = max(sensing.temperatures.values(), default=40.0)
-        span = max(cfg.max_motor_temperature - 40.0, 1.0)
-        warmth = 0.5 + 0.5 * max(min((hottest - 40.0) / span, 1.0), -1.0)
-        if sensing.ambient is not None:
-            warmth = 0.5 * warmth + 0.5 * (0.5 + 0.5 * max(min((sensing.ambient - 21.0) / 15.0, 1.0), -1.0))
-        felt = 0.0
-        for contact in sensing.contacts:
-            if not contact.expected:
-                felt = max(felt, min(max((contact.force - 20.0) / max(cfg.max_contact, 1.0), 0.0), 1.0))
-        felt = max(felt, min(max((hottest - (cfg.max_motor_temperature - 15.0)) / 15.0, 0.0), 1.0))
-        if sensing.faults:
-            felt = max(felt, 0.3)
-        self._pain = max(self._pain * 0.9, felt)
         posture = {"resting": "lying"}.get(sensing.posture, sensing.posture)
+        faults = list(sensing.faults)
+        if posture == "fallen" and not self._fallen and "fell" not in faults:
+            faults.append("fell")                      # a fall costs health once, as in the worlds
+        self._fallen = posture == "fallen"
+        # Felt exactly as the worlds feel a body with these sensors (world.sensors.Feeling):
+        # the battery is energy, hot actuators warmth (and pain past 70 C), a contact past
+        # its part's limit pain (ISO/TS 15066), an overheated part 0.3 health an hour.
+        felt = self.feeling.feel(battery=sensing.battery, temperatures=sensing.temperatures,
+                                 contacts=[(link, c.force, c.kind) for c, link in linked],
+                                 faults=faults, ambient_c=sensing.ambient, seconds=TICK_SECONDS)
+        # Rest is the need to sleep (time awake), as in the worlds: not a motor's heat.
+        speed = math.hypot(*sensing.velocity[:2])
+        self._needs.update(TICK_SECONDS, asleep=self._asleep, posture=posture, in_bed=False,
+                           speed=speed, surroundings=0.5)
+        self._pain = felt["pain"]
         pose = sensing.pose
         return Body(position=(round(pose.x, 4), round(pose.y, 4), round(pose.z, 4)),
                     heading=round(_wrap(pose.heading), 4),
                     gaze=(round(sensing.head[0], 4), round(sensing.head[1], 4)), posture=posture,
-                    speed=round(math.hypot(*sensing.velocity[:2]), 4), holding=holding, touching=touching,
-                    energy=round(max(min(sensing.battery, 1.0), 0.0), 4),
-                    rest=round(max(min(1.0 - max(hottest - 40.0, 0.0) / span, 1.0), 0.0), 4),
-                    health=round(max(1.0 - 0.3 * len(sensing.faults), 0.0), 4), warmth=round(warmth, 4),
-                    pain=round(self._pain, 4), asleep=self._asleep)
+                    speed=round(speed, 4), holding=holding, touching=touching,
+                    energy=felt["energy"], rest=round(self._needs.rest, 4), health=felt["health"],
+                    warmth=felt["warmth"], pain=felt["pain"], asleep=self._asleep,
+                    battery=round(max(min(float(sensing.battery), 1.0), 0.0), 4),
+                    charging=bool(sensing.charging),
+                    temperatures={str(k): round(float(v), 2) for k, v in sensing.temperatures.items()},
+                    faults=[str(f) for f in sensing.faults], contacts=contacts)
 
     # ------------------------------------------------------------------ scripts (sim2real)
     def run_skill(self, skill: Skill, timeout: float = 60.0) -> SkillResult:

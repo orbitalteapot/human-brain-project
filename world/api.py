@@ -188,11 +188,17 @@ class Observation:
     depth: Optional[bytes] = None
     depth_size: int = 0
     camera: Dict[str, float] = field(default_factory=dict)
+    # API 3: a safety layer between the brain and a robot body (``world/robot/``) refused
+    # or clipped what was asked this tick: the body did not do what was sent. For learning
+    # only (the efference loss masks the tick), never perceived; the worlds leave it False.
+    limited: bool = False
 
     def to_dict(self) -> Dict[str, object]:
         data = asdict(self)
         data.pop("view", None)
         data.pop("depth", None)
+        if not data.get("limited"):
+            data.pop("limited", None)             # only a robot bridge ever sets it
         for media in data.get("media", []):
             media.pop("frame", None)      # bytes travel beside the JSON, like the view
         return data

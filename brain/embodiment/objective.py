@@ -130,7 +130,8 @@ def objective(trainer, states, batch, metrics: Dict[str, float]):
                                                state["memory"], world["action"][:, t],
                                                build=state.get("scene_build"))
         change, mask = world["change"][:, t], world["change_mask"][:, t]
-        efferences.append(efference_loss(predicted, change, mask, world["body_change"][:, t]))
+        valid = world["efference_ok"][:, t] if "efference_ok" in world else None   # robot: not clipped
+        efferences.append(efference_loss(predicted, change, mask, world["body_change"][:, t], valid))
         with torch.no_grad():
             errors = _error(predicted, change, mask, world["body_change"][:, t])
             row_progress = [curiosity.observe(f"world:{VERBS[int(v)]}", float(e))

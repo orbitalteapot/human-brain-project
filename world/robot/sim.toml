@@ -18,6 +18,10 @@ battery = 1.0
 # failures = { grasp = 0.1 }                # the chance a skill fails
 # at = [8.5, 6.9, 1.5708]                   # where it stands at first: x, y, heading
 
+[body]                         # the body it is (world/bodies/NAME.json, docs/body.md): its
+name = "optimus_like"          # walk at a full command, and the sensors its readings are felt
+# sensors = "optimus_like"     # by (world/sensors.py; default: the body file's own)
+
 [perception]
 detector = "standin"           # standin | none | package.module:Class
 eye_height = 1.6
