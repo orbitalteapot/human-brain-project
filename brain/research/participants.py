@@ -337,19 +337,35 @@ def _print_list(registry: Registry) -> None:
               f"{entry.get('withdrawn') or '-':<11} {key}")
 
 
-def _stores(args, base: Optional[Path] = None):
-    """The stores the arguments name; with ``base`` (the life's checkout, between two
-    accounts), relative paths are taken there."""
+#: Where the stores are in one account's checkout, unless told otherwise.
+STORE_DEFAULTS = {"checkpoint": "checkpoints/life.pt", "household_memory": "world/.people",
+                  "journal": "corpora/text/learned/journal.txt", "experiments": "experiments"}
+
+
+def _stores(args):
+    """The stores the arguments name, in this checkout (one account: a single-user setup).
+    An argument not given is its default (``STORE_DEFAULTS``); ``''`` is none."""
     from .governance import Stores
 
-    def where(value: str) -> Optional[Path]:
-        if not value:
-            return None
-        path = Path(value)
-        return path if base is None or path.is_absolute() else Path(base) / path
+    def given(name: str) -> Optional[Path]:
+        value = getattr(args, name, "")
+        value = STORE_DEFAULTS[name] if value is None else value
+        return Path(value) if value else None
 
-    return Stores(record=args.root, checkpoint=where(args.checkpoint), household=where(args.household_memory),
-                  journal=where(args.journal), sweep=[where(f) for f in getattr(args, "sweep", []) if f])
+    return Stores(record=args.root, checkpoint=given("checkpoint"), household=given("household_memory"),
+                  journal=given("journal"), sweep=[Path(f) for f in getattr(args, "sweep", []) if f],
+                  experiments=given("experiments"))
+
+
+def _life_paths(args):
+    """Between two accounts: where the life pass finds the life's stores. What is not
+    given it takes from the life's own settings (``--life-env``) in its checkout
+    (``--life-dir``), as the life's account: the owner cannot read them."""
+    from .governance import LifePaths
+
+    return LifePaths(life_dir=str(args.life_dir), life_env=str(args.life_env), checkpoint=args.checkpoint,
+                     household=args.household_memory, journal=args.journal,
+                     experiments=getattr(args, "experiments", None), sweep=list(getattr(args, "sweep", [])))
 
 
 def _writer_socket(args) -> Optional[str]:
@@ -365,25 +381,32 @@ def _withdraw_between_accounts(args, socket: str, who: str, dry_run: bool, log=p
     in the writer at ``socket``."""
     from .governance import LifeRunner, withdraw_split
 
-    runner = LifeRunner(_stores(args, base=args.life_dir), account=args.life_account)
+    runner = LifeRunner(_life_paths(args), account=args.life_account)
     return withdraw_split(who, socket, runner, also=getattr(args, "also", []), role=getattr(args, "role", "guest"),
                           case_sensitive=True if getattr(args, "case_sensitive", False) else None,
                           dry_run=dry_run, log=log)
 
 
 def _store_arguments(parser: argparse.ArgumentParser) -> None:
-    # Text, not Path: Path("") is ".", and '' must mean "none", not this folder.
-    parser.add_argument("--checkpoint", default="checkpoints/brain.pt",
-                        help="the brain checkpoint the life lives on: its folder holds the "
-                             "mind state, memory and diary (default %(default)s)")
-    parser.add_argument("--household-memory", default="world/.people",
-                        help="what the people of the house remember ('' for none; "
-                             "default %(default)s)")
-    parser.add_argument("--journal", default="corpora/text/learned/journal.txt",
-                        help="the journal its nights learn from ('' for none; default %(default)s)")
+    # Text, not Path: Path("") is ".", and '' must mean "none", not this folder. None (not
+    # given): the default here, or, between two accounts, what the life's settings say.
+    parser.add_argument("--checkpoint", default=None,
+                        help="the checkpoint the life lives on: its folder holds the mind state, "
+                             f"memory and diary (default {STORE_DEFAULTS['checkpoint']}; between two "
+                             "accounts, CHECKPOINT in the life's settings)")
+    parser.add_argument("--household-memory", default=None,
+                        help="what the people of the house remember, if it is on this machine ('' for "
+                             f"none; default {STORE_DEFAULTS['household_memory']}, when it is there; on "
+                             "the world PC: python -m brain.research.governance household)")
+    parser.add_argument("--journal", default=None,
+                        help="the journal its nights learn from ('' for none; default "
+                             f"{STORE_DEFAULTS['journal']}, in CORPORA between two accounts)")
+    parser.add_argument("--experiments", default=None,
+                        help="the life's fork experiments, each a copy of its memory with a record of its "
+                             f"own ('' for none; default {STORE_DEFAULTS['experiments']})")
     parser.add_argument("--sweep", action="append", default=[], metavar="FOLDER",
                         help="another folder to clean and scan, such as workspace/ or exports kept "
-                             "elsewhere (repeatable)")
+                             "elsewhere (repeatable; between two accounts, the life's workspace/ by default)")
     parser.add_argument("--socket", default=None,
                         help="the record's writer (default $HBP_RECORD_SOCKET): given, forgetting runs in "
                              "two passes, the record's inside the writer and the life's as --life-account")
@@ -393,6 +416,9 @@ def _store_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--life-dir", type=Path, default=Path("/srv/hbp/life/human-brain-project"),
                         help="between two accounts: the life's checkout, where relative --checkpoint, "
                              "--household-memory, --journal and --sweep are (default %(default)s)")
+    parser.add_argument("--life-env", type=Path, default=Path("/etc/hbp/life.env"),
+                        help="between two accounts: the life's settings, read by the life pass as the "
+                             "life's account (default %(default)s)")
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:

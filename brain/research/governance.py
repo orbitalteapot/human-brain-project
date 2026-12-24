@@ -484,13 +484,16 @@ def verify_redactions(root: PathLike = DEFAULT_ROOT) -> RedactionVerdict:
 @dataclass
 class Stores:
     """Where a life keeps what it keeps. ``checkpoint``'s folder holds the mind states,
-    episodic and entity stores, diary, and ``memory/`` (lifelog, people, moment vectors)."""
+    episodic and entity stores, diary, and ``memory/`` (lifelog, people, moment vectors).
+    ``experiments``: the folder of its forks (``brain/research/fork.py``), each a full copy
+    of all that, with a record of its own; None for none."""
 
     record: Optional[Path] = DEFAULT_ROOT
     checkpoint: Optional[Path] = Path("checkpoints/brain.pt")
     household: Optional[Path] = Path("world/.people")
     journal: Optional[Path] = Path("corpora/text/learned/journal.txt")
     sweep: Sequence[Path] = ()
+    experiments: Optional[Path] = None
 
     def __post_init__(self):
         self.record = Path(self.record) if self.record is not None else None
@@ -498,6 +501,7 @@ class Stores:
         self.household = Path(self.household) if self.household else None
         self.journal = Path(self.journal) if self.journal else None
         self.sweep = tuple(Path(p) for p in self.sweep)
+        self.experiments = Path(self.experiments) if self.experiments else None
 
     @property
     def folder(self) -> Optional[Path]:
@@ -510,12 +514,12 @@ class Stores:
     def life(self) -> "Stores":
         """The same stores without the record: what the life pass may touch."""
         return Stores(record=None, checkpoint=self.checkpoint, household=self.household,
-                      journal=self.journal, sweep=self.sweep)
+                      journal=self.journal, sweep=self.sweep, experiments=self.experiments)
 
     def scanned_life(self) -> List[Path]:
         """What the life pass's scan reads: the checkpoint folder (memory included), the
-        household's memories, the journal and every ``sweep`` folder."""
-        out = [self.folder, self.household, self.journal, *self.sweep]
+        household's memories, the journal, every ``sweep`` folder and the forks."""
+        out = [self.folder, self.household, self.journal, *self.sweep, self.experiments]
         return [p for p in out if p is not None and p.exists()]
 
     def scanned(self) -> List[Path]:
@@ -552,6 +556,12 @@ def what_is_running(stores: Stores, household_quiet: float = HOUSEHOLD_QUIET) ->
         lock = active(stores.folder)
         if lock is not None and lock.pid != os.getpid():
             reasons.append(f"a {lock.stage or 'training'} run (pid {lock.pid}) is using {stores.folder}")
+    for experiment in experiments_in(stores.experiments):
+        if _held(experiment / "research" / ".writer"):
+            reasons.append(f"a protocol is running on the fork {experiment.name} (its record is being written)")
+        for home, copy in fork_copies(experiment):
+            if copy.memory is not None and _held(copy.memory / "lifelog" / ".writer"):
+                reasons.append(f"a fork of the life is living in {home}")
     if stores.household is not None and stores.household.is_dir() and household_quiet > 0:
         recent = [p for p in stores.household.glob("*.json")
                   if time.time() - p.stat().st_mtime < household_quiet]
@@ -664,6 +674,7 @@ class PassResult:
     account: Optional[int] = None
     earlier: Optional[Dict[str, Any]] = None
     totals: Dict[str, Dict[str, int]] = field(default_factory=dict)
+    elsewhere: List[str] = field(default_factory=list)
 
     @property
     def done(self) -> bool:
@@ -708,6 +719,8 @@ class Report:
     stopped: Dict[str, str] = field(default_factory=dict)
     #: The record's folder, as its writer named it (a path, never a name).
     record_root: str = ""
+    #: What holds them on another machine and was not reached from here, with what to run there.
+    elsewhere: List[str] = field(default_factory=list)
 
     @property
     def finished(self) -> bool:
@@ -747,12 +760,16 @@ class Report:
                 lines.append("Still found (not removed):")
                 lines += [f"  {item}" for item in self.residue]
             elif self.finished:
-                lines.append("No file in the record, the checkpoint folder, the household's "
-                             "memories or the journal holds their name or their words.")
+                lines.append("No file it reached (the record, the life's checkpoint folder and memory, "
+                             "its forks, its journal, and the household's memories if they are here) "
+                             "holds their name or their words.")
             if not self.finished:
                 lines.append(f"Run withdraw {self.pseudonym} again to finish: each pass finds done what "
                              f"is done and does the rest; the registry, which alone still knows their "
                              f"name, changes last.")
+        if self.elsewhere:
+            lines.append("Not reached from here:")
+            lines += [f"  - {item}" for item in self.elsewhere]
         lines.append("What forgetting cannot reach:")
         lines += [f"  - {item}" for item in self.kept]
         return "\n".join(lines)
@@ -778,6 +795,7 @@ def combine(plan: Plan, life: PassResult, record: PassResult, dry_run: bool) -> 
     report.stores = stores
     report.checks = {**record.checks, **life.checks}
     report.residue = list(life.residue) + list(record.residue)
+    report.elsewhere = list(life.elsewhere) + list(record.elsewhere)
     if not dry_run:
         report.passes = {"life": life.status, "record": record.status}
         report.stopped = {name: result.stopped for name, result in (("life", life), ("record", record))
@@ -1355,6 +1373,8 @@ def _life_handled(stores: Stores) -> Tuple[List[Path], List[Path]]:
         folders.append(stores.household)
     if stores.journal is not None:
         files += [stores.journal]
+    if stores.experiments is not None:
+        folders.append(stores.experiments)
     if stores.folder is not None and stores.folder.is_dir():
         folders.append(stores.folder / RECEIPTS)
         for pattern in ("*.diary.jsonl", "*.diary.md", "*.state", "*.episodes", "*.entities"):
@@ -1575,47 +1595,276 @@ def _open_lifelog(stores: Stores):
     return log
 
 
+def _life_stores_pass(stores: Stores, person: _Person, dry_run: bool, lifelog, people,
+                      roots: Sequence[Optional[Path]], rewrite_limit: int, out: Dict[str, Dict[str, int]],
+                      at: List[str]) -> None:
+    """Every store of one life (the life's, or a fork's copy of it), into ``out``; ``at[0]``
+    says which store it is in, should one fail."""
+    at[0] = "lifelog"
+    out["lifelog"], ids = _lifelog(lifelog, stores, person, dry_run)
+    at[0] = "moment_vectors"
+    out["moment_vectors"] = _moment_vectors(stores, ids, dry_run)
+    at[0] = "people_memory"
+    out["people_memory"] = _people(people, stores, person, dry_run)
+    for name, part in LIFE_STORES:
+        at[0] = name
+        out[name] = part(stores, person, dry_run)
+    at[0] = "other_files"
+    out["other_files"] = _other_files(roots, _life_handled(stores), person, dry_run, rewrite_limit)
+
+
+# ------------------------------------------------------------------ forks of the life
+#: What a fork's summary counts, from each copy's and each experiment record's numbers.
+_FORK_SUMMARY = {("record", "rows_erased"): "record_rows_erased", ("record", "fields_erased"): "record_fields_erased",
+                 ("record", "sessions"): "record_sessions",
+                 ("lifelog", "rows_forgotten"): "lifelog_rows_forgotten",
+                 ("lifelog", "rows_redacted"): "lifelog_rows_redacted", ("people_memory", "people"): "people",
+                 ("people_memory", "voice_prints"): "voice_prints", ("people_memory", "face_views"): "face_views",
+                 ("transcripts", "turns_removed"): "turns_removed", ("episodic", "episodes_removed"): "episodes_removed",
+                 ("entities", "named_views_forgotten"): "named_views_forgotten", ("bonds", "bonds"): "bonds",
+                 ("other_files", "files_redacted"): "files_redacted", ("other_files", "files_left"): "files_left"}
+
+
+def experiments_in(folder: Optional[Path]) -> List[Path]:
+    """The fork experiments under ``folder`` (``brain/research/fork.py``: ``<id>/experiment.json``)."""
+    if folder is None or not folder.is_dir():
+        return []
+    return sorted(p for p in folder.iterdir() if (p / "experiment.json").is_file())
+
+
+def fork_copies(experiment: Path) -> List[Tuple[Path, Stores]]:
+    """Each copy of the life in an experiment — ``fork/`` and every ``runs/<n>/`` — with
+    its stores: its mind state, episodic and entity stores and memory in ``state/``, its
+    journal in ``journal/`` (as ``experiment.json``'s layout names them)."""
+    try:
+        layout = json.loads((experiment / "experiment.json").read_text(encoding="utf-8")).get("layout") or {}
+    except (OSError, ValueError, AttributeError):
+        layout = {}
+    state = str(layout.get("state") or "state/world.state")
+    journal = str(layout.get("journal") or "journal/journal.txt")
+    runs = experiment / "runs"
+    homes = [experiment / "fork"] + (sorted(p for p in runs.iterdir() if p.is_dir()) if runs.is_dir() else [])
+    return [(home, Stores(record=None, checkpoint=home / state, household=None, journal=home / journal))
+            for home in homes if home.is_dir()]
+
+
+def _fork_record(root: Path, plan: Plan, person: _Person, dry_run: bool) -> Dict[str, int]:
+    """An experiment's own record (written by the life's account, as a fork's protocol
+    runs): their rows erased, their name and words out of the rest (redacted copies), its
+    sessions, and a ``forget`` row of its own committing to its copies."""
+    if not (root / "days").is_dir():
+        return {}
+    counts, _ = _record(None, root, person, True)
+    pending = uncommitted_redactions(root)
+    if dry_run or not (counts["rows_erased"] or counts["fields_erased"] or counts["sessions"] or pending):
+        return counts
+    try:
+        writer = ResearchRecord(root, provenance_of={"via": "forget"})
+    except RecordLocked as error:
+        raise LifeIsRunning(f"a protocol is writing the fork's record ({error})") from error
+    try:
+        counts, _ = _record(writer, root, person, False)
+        writer.event("forget", {"pseudonym": plan.pseudonym, "rows": counts["rows_erased"],
+                                "fields": counts["fields_erased"], "sessions": counts["sessions"],
+                                "redacted": uncommitted_redactions(root), "date": plan.date, "stores": {},
+                                "fork": True})
+    finally:
+        writer.close()
+    return counts
+
+
+def _forks(stores: Stores, plan: Plan, person: _Person, dry_run: bool, rewrite_limit: int,
+           at: List[str]) -> Optional[Tuple[Dict[str, int], Dict[str, str]]]:
+    """Every fork experiment of the life (``stores.experiments``): each copy forgotten as
+    the life's own stores are, each experiment's record as the record is. Returns a
+    summary (``experiments`` and ``copies`` that held them, and the main numbers, summed)
+    and its check; None when there is no experiments folder."""
+    experiments = experiments_in(stores.experiments)
+    if stores.experiments is None or not stores.experiments.is_dir():
+        return None
+    summary = {"experiments": 0, "copies": 0, **{key: 0 for key in _FORK_SUMMARY.values()}}
+    broken = []
+
+    def add(numbers: Dict[str, Dict[str, int]]) -> bool:
+        found = False
+        for (store, key), name in _FORK_SUMMARY.items():
+            value = int((numbers.get(store) or {}).get(key, 0) or 0)
+            summary[name] += value
+            found = found or (value > 0 and name != "files_left")
+        return found
+
+    for experiment in experiments:
+        held = False
+        for home, copy in fork_copies(experiment):
+            at[0] = f"forks ({experiment.name}/{home.relative_to(experiment)})"
+            numbers: Dict[str, Dict[str, int]] = {}
+            lifelog = None if dry_run else _open_lifelog(copy)
+            try:
+                _life_stores_pass(copy, person, dry_run, lifelog, _load_people(copy), [home], rewrite_limit,
+                                  numbers, [""])
+            finally:
+                if lifelog is not None:
+                    lifelog.close()
+            if add(numbers):
+                summary["copies"] += 1
+                held = True
+        at[0] = f"forks ({experiment.name}: its record)"
+        research = experiment / "research"
+        held = add({"record": _fork_record(research, plan, person, dry_run)}) or held
+        others = _other_files([experiment], ([experiment / "fork", experiment / "runs", research / "days",
+                                              research / "sessions"], [research / "head.json"]),
+                              person, dry_run, rewrite_limit)
+        held = add({"other_files": others}) or held
+        summary["experiments"] += held
+        if not dry_run and (research / "days").is_dir():
+            verdict = verify(research)
+            if not verdict.ok:
+                broken.append(f"{experiment.name}: {verdict.describe()}")
+            elif not verify_redactions(research).ok:
+                broken.append(f"{experiment.name}: {verify_redactions(research).problem}")
+    check = (f"BROKEN: {'; '.join(broken[:3])}" if broken else
+             f"ok: {len(experiments)} experiment(s); every fork record's chain and redactions verify")
+    return summary, {"forks": check}
+
+
+# ------------------------------------------------------------------ where the life's stores are
+#: Between two accounts: the life's settings (root:hbp-life 0640, readable by the life's
+#: account and not the owner's) and its checkout, where its relative paths are.
+LIFE_ENV = "/etc/hbp/life.env"
+LIFE_DIR = "/srv/hbp/life/human-brain-project"
+HOUSEHOLD_ELSEWHERE = ("The household's memories are not on this machine (they are on the world PC, beside "
+                       "world.people_host): there, with world.people_host stopped, run "
+                       "python -m brain.research.governance household NAME --pseudonym {pseudonym} "
+                       "--household-memory world/.people (with --dry-run first; docs/operations.md, section 6).")
+
+
+def read_env(path: Optional[PathLike]) -> Dict[str, str]:
+    """``KEY=VALUE`` lines of an environment file (``/etc/hbp/life.env``); {} when it
+    cannot be read."""
+    out: Dict[str, str] = {}
+    try:
+        text = Path(path).read_text(encoding="utf-8") if path else ""
+    except OSError:
+        return out
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+            value = value[1:-1]
+        out[key.strip()] = value
+    return out
+
+
+@dataclass
+class LifePaths:
+    """Where the life pass finds the life's stores. A field left None is taken from the
+    life's own settings, as its unit runs it: ``CHECKPOINT`` and ``CORPORA`` in
+    ``life_env`` (the journal is ``<CORPORA>/text/learned/journal.txt``), ``world/.people``,
+    ``experiments/`` and ``workspace/`` in its checkout ``life_dir``, which every relative
+    path is in. ``""`` means none. Resolved (``stores``) by the life pass itself: only the
+    life's account reads its settings."""
+
+    life_dir: Optional[str] = None
+    life_env: Optional[str] = None
+    checkpoint: Optional[str] = None
+    household: Optional[str] = None
+    journal: Optional[str] = None
+    experiments: Optional[str] = None
+    sweep: List[str] = field(default_factory=list)
+
+    def arguments(self) -> List[str]:
+        """The life pass's command-line arguments for these paths (relative ones made
+        absolute here when no ``life_dir`` says where they are)."""
+        out: List[str] = []
+        for flag, value in (("--life-dir", self.life_dir), ("--life-env", self.life_env),
+                            ("--checkpoint", self.checkpoint), ("--household-memory", self.household),
+                            ("--journal", self.journal), ("--experiments", self.experiments)):
+            if value is None:
+                continue
+            if value and self.life_dir is None and flag not in ("--life-dir", "--life-env"):
+                value = str(Path(value).absolute())
+            out += [flag, str(value)]
+        for folder in self.sweep:
+            out += ["--sweep", str(Path(folder).absolute()) if self.life_dir is None else str(folder)]
+        return out
+
+    def stores(self) -> Stores:
+        base = Path(self.life_dir) if self.life_dir else None
+        env = read_env(self.life_env) if self.life_env else {}
+
+        def at(value: Optional[str]) -> Optional[Path]:
+            if not value:
+                return None
+            path = Path(value)
+            return path if base is None or path.is_absolute() else base / path
+
+        def given(value: Optional[str], default: str) -> Optional[Path]:
+            return at(default) if value is None else at(value)
+
+        corpora = env.get("CORPORA") or "corpora"
+        household = given(self.household, "world/.people")
+        if self.household is None and household is not None and not household.is_dir():
+            household = None                         # not here: the world PC's (HOUSEHOLD_ELSEWHERE)
+        sweep = [at(s) for s in self.sweep if s]
+        if not self.sweep and base is not None and (base / "workspace").is_dir():
+            sweep.append(base / "workspace")
+        return Stores(record=None, checkpoint=given(self.checkpoint, env.get("CHECKPOINT") or "checkpoints/life.pt"),
+                      household=household, journal=given(self.journal, f"{corpora}/text/learned/journal.txt"),
+                      sweep=[s for s in sweep if s is not None],
+                      experiments=given(self.experiments, "experiments"))
+
+
+def life_places(stores: Stores) -> Dict[str, Any]:
+    """Where the life pass looked, in paths (shown to the owner; never a name)."""
+    return {"checkpoint folder": str(stores.folder) if stores.folder else None,
+            "journal": str(stores.journal) if stores.journal else None,
+            "household": str(stores.household) if stores.household else None,
+            "experiments": str(stores.experiments) if stores.experiments else None,
+            "sweep": [str(p) for p in stores.sweep]}
+
+
 def life_pass(plan: Plan, stores: Stores, *, dry_run: bool = False, lifelog=None, people=None,
               household_quiet: float = HOUSEHOLD_QUIET, rewrite_limit: int = REWRITE_LIMIT,
               log: Callable[[str], None] = print) -> PassResult:
-    """The life pass: forget ``plan``'s person in the life's own stores (never the
-    record's folder), check them and scan them; with ``dry_run``, count and change
-    nothing. Run by the life's own account (``_loadable``). Without an open ``lifelog``
-    it checks that nothing of the life runs and takes the lifelog's lock itself
-    (``LifeIsRunning``, nothing changed). A store that fails stops the pass: the result
-    says where (``stopped``) and what was done; running it again finishes it. Leaves a
-    receipt beside the checkpoint (``read_receipt``)."""
+    """The life pass: forget ``plan``'s person in the life's own stores and in every fork
+    of the life (``stores.experiments``: each copy, and each experiment's own record) —
+    never the record's folder — then check them and scan them; with ``dry_run``, count
+    and change nothing. Run by the life's own account (``_loadable``). Without an open
+    ``lifelog`` it checks that nothing of the life runs (nor a fork) and takes the
+    lifelog's lock itself (``LifeIsRunning``, nothing changed). A store that fails stops
+    the pass: the result says where (``stopped``) and what was done; running it again
+    finishes it. Leaves a receipt beside the checkpoint (``read_receipt``)."""
     stores = stores.life()
     person = plan.person()
     result = PassResult("life", account=_uid())
     result.earlier = read_receipt(stores, plan.pseudonym)
+    if stores.household is None or not stores.household.is_dir():
+        result.elsewhere.append(HOUSEHOLD_ELSEWHERE.format(pseudonym=plan.pseudonym))
     own = None
     if not dry_run and lifelog is None:
         running = what_is_running(stores, household_quiet)
         if running:
             raise LifeIsRunning("Nothing was changed: " + "; ".join(running) + ". Stop it, then withdraw again.")
         own = lifelog = _open_lifelog(stores)
-    where = "the people memory"
+    at = ["the people memory"]
+    fork_checks: Dict[str, str] = {}
     try:
         try:
             if people is None:
                 people = _load_people(stores)
-            where = "lifelog"
-            result.stores["lifelog"], ids = _lifelog(lifelog, stores, person, dry_run)
-            where = "moment_vectors"
-            result.stores["moment_vectors"] = _moment_vectors(stores, ids, dry_run)
-            where = "people_memory"
-            result.stores["people_memory"] = _people(people, stores, person, dry_run)
-            for name, part in LIFE_STORES:
-                where = name
-                result.stores[name] = part(stores, person, dry_run)
-            where = "other_files"
-            result.stores["other_files"] = _other_files([stores.folder, *stores.sweep], _life_handled(stores),
-                                                        person, dry_run, rewrite_limit)
+            _life_stores_pass(stores, person, dry_run, lifelog, people, [stores.folder, *stores.sweep],
+                              rewrite_limit, result.stores, at)
+            at[0] = "forks"
+            forks = _forks(stores, plan, person, dry_run, rewrite_limit, at)
+            if forks is not None:
+                result.stores["forks"], fork_checks = forks
         except Exception as error:  # noqa: BLE001 — said plainly; the next run finishes it
             if dry_run:
                 raise
-            result.status, result.stopped = PARTLY, f"at {where}: {_said_plainly(error, person)}"
+            result.status, result.stopped = PARTLY, f"at {at[0]}: {_said_plainly(error, person)}"
             log(f"  the life pass stopped {result.stopped}")
         else:
             result.status = COUNTED if dry_run else DONE
@@ -1624,7 +1873,7 @@ def life_pass(plan: Plan, stores: Stores, *, dry_run: bool = False, lifelog=None
             own.close()
         if not dry_run:
             if result.status == NOT_RUN:                      # interrupted (a signal, exit)
-                result.status, result.stopped = PARTLY, f"at {where}: interrupted"
+                result.status, result.stopped = PARTLY, f"at {at[0]}: interrupted"
             result.totals = dict(_write_receipt(stores, plan.pseudonym, result, plan.date).get("stores") or {})
     if result.done:
         lifelog_check = _check_lifelog(stores, person)
@@ -1635,7 +1884,37 @@ def life_pass(plan: Plan, stores: Stores, *, dry_run: bool = False, lifelog=None
             left = [p for p in after if p.pid in person.pids or any(p.called(n) for n in person.names)]
             result.checks["people_memory"] = ("ok: no record of them" if not left
                                               else f"BROKEN: {len(left)} records still name them")
+        result.checks.update(fork_checks)
         for path, kind in scan(stores.scanned_life(), person.redactor):
+            result.residue.append(f"{person.redactor.text(str(path))} (their {kind})")
+    return result
+
+
+def household_pass(who: str, household: PathLike, *, also: Sequence[str] = (), pseudonym: str = "",
+                   case_sensitive: Optional[bool] = None, dry_run: bool = False,
+                   household_quiet: float = HOUSEHOLD_QUIET) -> PassResult:
+    """The household's memories alone, where they are kept (the world PC, beside
+    ``world.people_host``, which must be stopped): their lines and their entry removed,
+    their name and their words (as these memories themselves attribute them) taken out
+    of the rest; then a scan of the folder. Run by the account that runs the household's
+    host. A phrase of theirs that only the Spark's record knows, quoted by a housemate,
+    is not looked for here."""
+    stores = Stores(record=None, checkpoint=None, household=Path(household), journal=None)
+    if not stores.household.is_dir():
+        raise FileNotFoundError(f"no household memories at {household}")
+    if not dry_run:
+        running = what_is_running(stores, household_quiet)
+        if running:
+            raise LifeIsRunning("Nothing was changed: " + "; ".join(running) + ".")
+    plan = Plan(str(who).strip(), pseudonym or "X00", "guest", False, today_utc(), case_sensitive=case_sensitive)
+    plan.add([plan.key, *[a for a in also if a]])
+    plan.add(said=gather_life(plan, stores, None))
+    person = plan.person()
+    result = PassResult("household", account=_uid())
+    result.stores["household_memories"] = _household(stores, person, dry_run)
+    result.status = COUNTED if dry_run else DONE
+    if not dry_run:
+        for path, kind in scan([stores.household], person.redactor):
             result.residue.append(f"{person.redactor.text(str(path))} (their {kind})")
     return result
 
@@ -1843,13 +2122,13 @@ class LifeRunner:
     life STEP`` from this code's checkout (which the life cannot change), with the plan on
     its standard input, through ``sudo -u ACCOUNT`` unless this process is that account
     already. Its log lines go to this terminal (its standard error); its one answer, a
-    JSON line, comes back on its standard output. ``stores``: the life's, as absolute
-    paths."""
+    JSON line, comes back on its standard output. ``paths``: where the life's stores are
+    (``LifePaths``: by default, as the life's own settings name them)."""
 
-    def __init__(self, stores: Stores, account: str = LIFE_ACCOUNT, python: str = sys.executable,
-                 code: Optional[PathLike] = None, home: Optional[str] = None,
+    def __init__(self, paths: Optional["LifePaths"] = None, account: str = LIFE_ACCOUNT,
+                 python: str = sys.executable, code: Optional[PathLike] = None, home: Optional[str] = None,
                  household_quiet: float = HOUSEHOLD_QUIET, sudo: str = "sudo"):
-        self.stores = stores.life()
+        self.paths = paths if paths is not None else LifePaths(life_dir=LIFE_DIR, life_env=LIFE_ENV)
         self.account = account
         self.python = python
         self.code = Path(code) if code is not None else Path(__file__).resolve().parents[2]
@@ -1868,12 +2147,7 @@ class LifeRunner:
 
     def command(self, step: str) -> List[str]:
         args = [self.python, "-m", "brain.research.governance", "life", step,
-                "--household-quiet", str(self.household_quiet)]
-        for flag, value in (("--checkpoint", self.stores.checkpoint), ("--household-memory", self.stores.household),
-                            ("--journal", self.stores.journal)):
-            args += [flag, str(Path(value).absolute()) if value is not None else ""]
-        for folder in self.stores.sweep:
-            args += ["--sweep", str(Path(folder).absolute())]
+                "--household-quiet", str(self.household_quiet), *self.paths.arguments()]
         if self._is_me():
             return args
         import pwd
@@ -1942,6 +2216,10 @@ def withdraw_split(who: str, socket_path: PathLike, run_life: Callable[[str, Pla
         try:
             log(f"{plan.pseudonym}: what the life's stores keep, read as the life's account...")
             gathered = run_life("gather", plan)
+            places = gathered.get("where") or {}
+            if places:
+                log("  the life's stores: " + "; ".join(f"{k} {v if v else 'none here'}" for k, v in places.items()
+                                                       if k != "sweep") + "".join(f"; {s}" for s in places.get("sweep") or []))
             before = set(plan.names)
             plan.add(gathered.get("names") or [], gathered.get("pids") or [], gathered.get("said") or [])
             if set(plan.names) - before:
@@ -2007,8 +2285,9 @@ def _life_main(args) -> Tuple[int, Dict[str, Any]]:
         plan = Plan.from_dict(request.get("plan"))
     except ValueError as error:
         return 1, {"ok": False, "error": {"type": "ValueError", "message": f"no plan on standard input: {error}"}}
-    stores = Stores(record=None, checkpoint=args.checkpoint or None, household=args.household_memory or None,
-                    journal=args.journal or None, sweep=[p for p in args.sweep if p])
+    stores = LifePaths(life_dir=args.life_dir, life_env=args.life_env, checkpoint=args.checkpoint,
+                       household=args.household_memory, journal=args.journal, experiments=args.experiments,
+                       sweep=[p for p in args.sweep if p]).stores()
 
     def log(line: str) -> None:
         print(line, file=sys.stderr, flush=True)
@@ -2019,7 +2298,8 @@ def _life_main(args) -> Tuple[int, Dict[str, Any]]:
             expand(plan, people)
             said = gather_life(plan, stores, people)
             return 0, {"ok": True, "result": {"names": plan.names, "pids": plan.pids, "said": said,
-                                              "receipt": read_receipt(stores, plan.pseudonym)}}
+                                              "receipt": read_receipt(stores, plan.pseudonym),
+                                              "where": life_places(stores)}}
         result = life_pass(plan, stores, dry_run=args.step == "count", household_quiet=args.household_quiet,
                            log=log)
         return (0 if result.status in (DONE, COUNTED) else 4), {"ok": True, "result": result.as_dict()}
@@ -2030,23 +2310,57 @@ def _life_main(args) -> Tuple[int, Dict[str, Any]]:
                                           "message": _said_plainly(error, plan.person(words=False))}}
 
 
+def _household_main(args) -> int:
+    label = args.pseudonym or "this person"
+    try:
+        result = household_pass(args.who, args.household_memory, also=args.also, pseudonym=args.pseudonym,
+                                case_sensitive=True if args.case_sensitive else None, dry_run=args.dry_run,
+                                household_quiet=args.household_quiet)
+    except (LifeIsRunning, FileNotFoundError) as error:
+        print(str(error))
+        return 3
+    counts = result.stores["household_memories"]
+    shown = ", ".join(f"{k.replace('_', ' ')} {v}" for k, v in counts.items())
+    print(f"The household's memories of {label} — {'nothing was changed' if args.dry_run else 'forgotten'}: {shown}")
+    for item in result.residue:
+        print(f"  still found: {item}")
+    if not args.dry_run and not result.residue:
+        print("No file of the household's memories holds their name or their words. Start world.people_host again.")
+    return 0 if args.dry_run or not result.residue else 4
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     """``python -m brain.research.governance life gather|count|forget``: the life pass,
     run as the life's account by the owner's ``withdraw`` (``LifeRunner``). The plan comes
     on standard input; the answer is one JSON line on standard output; the rest goes to
     standard error. Not meant to be run by hand: use ``python -m
-    brain.research.participants withdraw``."""
+    brain.research.participants withdraw``. ``household NAME``: the household's memories,
+    on the machine that keeps them (the world PC), by hand."""
     parser = argparse.ArgumentParser(prog="python -m brain.research.governance",
                                      description=main.__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
     life = sub.add_parser("life", help="the life pass (the plan on standard input)")
     life.add_argument("step", choices=("gather", "count", "forget"))
-    life.add_argument("--checkpoint", default="", help="the life's checkpoint (its folder holds the memory)")
-    life.add_argument("--household-memory", default="", help="the household's memories ('' for none)")
-    life.add_argument("--journal", default="", help="the journal its nights learn from ('' for none)")
+    life.add_argument("--life-dir", default=None, help="the life's checkout: relative paths are there")
+    life.add_argument("--life-env", default=None, help="the life's settings (CHECKPOINT, CORPORA)")
+    life.add_argument("--checkpoint", default=None, help="the life's checkpoint (its folder holds the memory)")
+    life.add_argument("--household-memory", default=None, help="the household's memories ('' for none)")
+    life.add_argument("--journal", default=None, help="the journal its nights learn from ('' for none)")
+    life.add_argument("--experiments", default=None, help="the life's fork experiments ('' for none)")
     life.add_argument("--sweep", action="append", default=[], help="another folder of the life's (repeatable)")
     life.add_argument("--household-quiet", type=float, default=HOUSEHOLD_QUIET)
+    house = sub.add_parser("household", help="the household's memories, where they are (the world PC)")
+    house.add_argument("who", help="their name as the household knew them (the registry has it until the "
+                                   "Spark's withdrawal; you know it)")
+    house.add_argument("--also", action="append", default=[], help="another name they went by (repeatable)")
+    house.add_argument("--pseudonym", default="", help="their pseudonym, for the report (R01)")
+    house.add_argument("--household-memory", default="world/.people", help="default %(default)s")
+    house.add_argument("--case-sensitive", action="store_true")
+    house.add_argument("--dry-run", action="store_true", help="count; change nothing")
+    house.add_argument("--household-quiet", type=float, default=HOUSEHOLD_QUIET)
     args = parser.parse_args(argv)
+    if args.command == "household":
+        return _household_main(args)
     answer_to = sys.stdout
     sys.stdout = sys.stderr                     # whatever else prints goes to the terminal, not the answer
     try:

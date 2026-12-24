@@ -649,7 +649,12 @@ class LifeHere(gov.LifeRunner):
     def __init__(self, stores, after=None, guard=None, **options):
         import pwd
 
-        super().__init__(stores, account=pwd.getpwuid(ME).pw_name, **options)
+        def text(path):
+            return str(path) if path is not None else ""
+        paths = gov.LifePaths(checkpoint=text(stores.checkpoint), household=text(stores.household),
+                              journal=text(stores.journal), experiments=text(stores.experiments),
+                              sweep=[str(p) for p in stores.sweep])
+        super().__init__(paths, account=pwd.getpwuid(ME).pw_name, **options)
         self.after, self.guard, self.steps = after, guard, []
 
     def execute(self, command, payload):
@@ -875,13 +880,121 @@ def test_the_command_line_withdraws_between_two_accounts(life, tmp_path, capsys)
 
 
 def test_the_life_pass_runs_as_the_lifes_account_through_sudo(tmp_path):
-    stores = gov.Stores(record=None, checkpoint=tmp_path / "c" / "brain.pt", household=None, journal=None,
-                        sweep=[tmp_path / "workspace"])
-    runner = gov.LifeRunner(stores, account="nobody-here-42", python="/venv/bin/python", code=tmp_path,
+    runner = gov.LifeRunner(account="nobody-here-42", python="/venv/bin/python", code=tmp_path,
                             home="/srv/hbp/life")
     command = runner.command("forget")
     assert command[:7] == ["sudo", "-u", "nobody-here-42", "--", "env", "HOME=/srv/hbp/life",
                            "PYTHONDONTWRITEBYTECODE=1"]
     assert command[7:12] == ["/venv/bin/python", "-m", "brain.research.governance", "life", "forget"]
-    assert str(tmp_path / "c" / "brain.pt") in command and str(tmp_path / "workspace") in command
-    assert "--journal" in command and command[command.index("--journal") + 1] == ""
+    # By default the life pass takes its paths from the life's own settings, which only it reads.
+    assert command[command.index("--life-dir") + 1] == "/srv/hbp/life/human-brain-project"
+    assert command[command.index("--life-env") + 1] == "/etc/hbp/life.env" and "--checkpoint" not in command
+    life = tmp_path / "life"
+    (life / "workspace").mkdir(parents=True)
+    (life / "experiments").mkdir()
+    env = tmp_path / "life.env"
+    env.write_text('# the life\nCHECKPOINT="checkpoints/other.pt"\nCORPORA=corpora2\n')
+    stores = gov.LifePaths(life_dir=str(life), life_env=str(env)).stores()
+    assert stores.checkpoint == life / "checkpoints" / "other.pt" and stores.household is None
+    assert stores.journal == life / "corpora2" / "text" / "learned" / "journal.txt"
+    assert stores.sweep == (life / "workspace",) and stores.experiments == life / "experiments"
+    stores = gov.LifePaths(life_dir=str(life), life_env=str(tmp_path / "unreadable"), journal="",
+                           household="elsewhere/.people", sweep=["/abs"]).stores()
+    assert stores.checkpoint == life / "checkpoints" / "life.pt" and stores.journal is None
+    assert stores.household == life / "elsewhere" / ".people" and stores.sweep == (Path("/abs"),)
+
+
+# ------------------------------------------------------------------ forks, and the household's memories
+def test_forks_of_the_life_are_forgotten_too(life, tmp_path):
+    from brain.research.fork import Experiment, Source
+
+    stores, clock = life
+    torch.save({"w": torch.zeros(2)}, stores.checkpoint)                  # the weights a fork copies
+    experiments = tmp_path / "experiments"
+    experiment = Experiment.create(Source.of(checkpoint=stores.checkpoint, journal=stores.journal,
+                                             workspace=tmp_path / "workspace"),
+                                   root=experiments, label="mirror", log=lambda line: None)
+    run = experiment.new_run()
+    with rec.ResearchRecord(experiment.research, clock=clock, provenance_of={}) as record:
+        record.event("heard", {"text": f"Hello, {PHRASE}.", "speaker": NAME}, who=NAME)
+        record.event("said", {"text": f"Hello {NAME}, welcome back", "to": NAME}, who="entity")
+        record.note("the fork ran")
+    stores.experiments = experiments
+    assert [p for p in _holding(stores, NAME, PHRASE) if experiments in p.parents]
+
+    dry = gov.forget_person(NAME, stores, dry_run=True, log=lambda line: None)
+    report = gov.forget_person(NAME, stores, today="2027-01-06", log=lambda line: None)
+    assert report.complete, report.describe()
+    forks = report.stores["forks"]
+    assert forks["experiments"] == 1 and forks["copies"] == 2                 # fork/ and runs/1/
+    assert forks["record_rows_erased"] == 1 and forks["record_fields_erased"] >= 2
+    assert forks["voice_prints"] == 2 and forks["lifelog_rows_forgotten"] == 4 and forks["turns_removed"] == 2
+    assert dry.stores["forks"] == forks
+    assert report.checks["forks"].startswith("ok: 1 experiment")
+    assert _holding(stores, NAME, PHRASE, "blue umbrella was stolen") == []
+    # Each copy still loads, with everyone else in it; the fork's record verifies, with its own forget row.
+    for home in (experiment.fork, run.root):
+        people = PeopleMemory.load(home / "state" / "memory" / "people")
+        assert people.by_name(NAME) is None and people.by_name(OTHER) is not None
+        assert [t.speaker for t in MindState.load(home / "state" / "world.state").transcript] == ["being", OTHER]
+    assert rec.verify(experiment.research).ok and gov.verify_redactions(experiment.research).ok
+    fork_rows = list(rec.rows(experiment.research))
+    (forget,) = [r for r in fork_rows if r["kind"] == "forget"]
+    assert forget["data"]["fork"] is True and forget["data"]["pseudonym"] == "R01"
+    said = next(r for r in fork_rows if r["kind"] == "said")
+    assert said["redacted"]["text"] == "Hello [forgotten], welcome back"
+    # A protocol running on a fork stops the withdrawal before anything changes.
+    with rec.ResearchRecord(experiment.research, provenance_of={}):
+        with pytest.raises(gov.LifeIsRunning, match="fork"):
+            gov.forget_person(OTHER, stores, log=lambda line: None)
+
+
+def test_the_households_memories_are_forgotten_where_they_are(life, capsys):
+    stores, _ = life
+    household = stores.household
+    base = ["household", NAME, "--pseudonym", "R01", "--household-memory", str(household)]
+    assert gov.main(base + ["--dry-run"]) == 0
+    out = capsys.readouterr().out
+    assert "nothing was changed" in out and "lines removed 1" in out and NAME not in out
+    assert NAME in (household / "Mara.json").read_text()
+    assert gov.main(base) == 0
+    out = capsys.readouterr().out
+    assert "forgotten" in out and "No file of the household's memories" in out and NAME not in out
+    kept = (household / "Mara.json").read_text()
+    assert NAME not in kept and "blue umbrella" not in kept and OTHER in kept
+    assert time.time() - (household / "Mara.json").stat().st_mtime > 600, "its time kept: a rerun is not refused"
+    # On the Spark, where they are not, the report says where they are and what to run there.
+    stores.household = None
+    report = gov.forget_person(NAME, stores, dry_run=True, log=lambda line: None)
+    assert any("world PC" in item and "governance household" in item for item in report.elsewhere)
+    assert "Not reached from here" in report.describe() and NAME not in report.describe()
+
+
+def test_system_check_finds_a_withdrawal_that_did_not_finish(life, tmp_path, monkeypatch):
+    import system_check as sc
+
+    stores, _ = life
+    visitors = tmp_path / "visitors.json"
+
+    def check():
+        checklist = sc.Checklist()
+        sc.check_withdrawals(checklist, stores.record, stores.checkpoint, visitors)
+        (found,) = checklist.checks
+        return found
+
+    assert check().state == sc.OK
+    def broken(stores_, person, dry_run):
+        raise OSError("the disk is full")
+    monkeypatch.setattr(gov, "LIFE_STORES", [(n, broken if n == "journal" else part) for n, part in gov.LIFE_STORES])
+    assert not gov.forget_person(NAME, stores, log=lambda line: None).finished
+    found = check()
+    assert found.state == sc.FAIL and "R01's withdrawal stopped part-way" in found.detail
+    assert "file(s) here still hold their name" in found.detail and NAME not in found.detail + found.fix
+    assert "withdraw R01" in found.fix
+    monkeypatch.undo()
+    assert gov.forget_person(NAME, stores, log=lambda line: None).complete
+    found = check()
+    assert found.state == sc.OK and "1 withdrawn" in found.detail, found.detail
+    (stores.record / "join").mkdir(exist_ok=True)
+    (stores.record / "join" / "R01.token").write_text("left behind\n")
+    assert "R01's join token is still there" in check().detail
