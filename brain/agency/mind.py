@@ -389,7 +389,9 @@ class Decisions:
         return self.total
 
     def __bool__(self) -> bool:
-        return self.total > 0
+        """Whether there is a decision to read back (``if mind.decisions: ...[-1]``); a count
+        from ``mind.pt`` whose file is gone has none."""
+        return bool(self._items) or self._file_rows > 0
 
     @property
     def first_kept(self) -> int:

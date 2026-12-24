@@ -118,7 +118,8 @@ class _Saved:
     def appendable(self, path: Path, transcript: list) -> bool:
         """The file can take the new turns: same state, same list, the turns it holds
         still the first ones, and the file as this save left it."""
-        if self.state != path or self.transcript is not transcript or len(transcript) < self.turns:
+        if os.path.abspath(self.state) != os.path.abspath(path) or self.transcript is not transcript \
+                or len(transcript) < self.turns:
             return False
         if self.turns and transcript[self.turns - 1] is not self.last:
             return False
