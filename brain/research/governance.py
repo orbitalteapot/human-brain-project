@@ -1433,7 +1433,8 @@ def _record_handled(root: Path) -> Tuple[List[Path], List[Path]]:
     deposited = deposited_records(root)
     return ([root / "days", root / "sessions", root / JOIN_FOLDER, root / "experiments" / ".incoming",
              *[r / "days" for r in deposited], *[r / "sessions" for r in deposited]],
-            [root / "participants.json", root / "head.json", *[r / "head.json" for r in deposited]])
+            [root / "participants.json", root / "head.json", root / "verified.jsonl",   # digests, no words
+             *[r / "head.json" for r in deposited]])
 
 
 def _life_handled(stores: Stores) -> Tuple[List[Path], List[Path]]:
@@ -1827,7 +1828,7 @@ def _forks(stores: Stores, plan: Plan, person: _Person, dry_run: bool, rewrite_l
         held = add({"other_files": others}) or held
         summary["experiments"] += held
         if not dry_run and (research / "days").is_dir():
-            verdict = verify(research)
+            verdict = verify(research, incremental=True)
             if not verdict.ok:
                 broken.append(f"{experiment.name}: {verdict.describe()}")
             elif not verify_redactions(research).ok:
@@ -2156,7 +2157,7 @@ def record_pass(writer: Optional[ResearchRecord], plan: Plan, *, root: Optional[
             raise
         return result
     writer._sync(force=True)
-    chain = verify(root)
+    chain = verify(root, incremental=True)          # the days it rewrote are walked again
     result.checks["chain"] = ("ok: " if chain.ok else "") + chain.describe()
     result.checks["redactions"] = verify_redactions(root).describe()
     deposited = deposited_records(root)

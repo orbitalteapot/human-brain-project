@@ -190,8 +190,10 @@ as hbp-life chmod 0700 "$LIFE_REPO/research" "$LIFE_REPO/checkpoints" "$LIFE_REP
 as hbp-life mkdir -p "$LIFE_HOME/.config/hbp" "$LIFE_HOME/.brain"
 as hbp-life chmod 0700 "$LIFE_HOME/.config" "$LIFE_HOME/.config/hbp" "$LIFE_HOME/.brain"
 
-# The local copy of the daily anchors (brain/research/anchor.py), beside the record.
-as hbp-record touch "$RECORD/anchors.jsonl"
+# The local copy of the daily anchors (brain/research/anchor.py), beside the record, and the
+# verified prefix they vouch for (brain/research/verified.py): the anchor's units may write
+# these two files only.
+as hbp-record touch "$RECORD/anchors.jsonl" "$RECORD/verified.jsonl"
 
 # The record: the writer's account owns it, its readers' group reads it. Setgid folders
 # make the writer share each new file with the group (record.shared_with_group). The
@@ -348,8 +350,8 @@ Done. Next (docs/setup.md, step 5: the life's own account):
   sudoedit $ETC/life.env $ETC/record.env                  # WORLD, LIFE_ARGS; ANCHOR_TARGETS
   sudo systemctl enable --now hbp-record.service           # the record's writer
   sudo systemctl enable --now hbp-coordinator.service hbp-life.service hbp-research-page.service \\
-      hbp-battery.timer hbp-anchor.timer
-  sudo systemctl start hbp-anchor.service                  # the first anchor, now
+      hbp-battery.timer hbp-anchor.timer hbp-verify.timer
+  sudo systemctl start hbp-anchor.service                  # the first anchor, now (walks every row once)
   sudo deploy/searxng/install.sh                           # its computer's search (docs/computer.md)
   sudo systemctl enable --now hbp-searxng.service hbp-web-names.path hbp-web-names.service \
       hbp-web-gateway.service                              # its computer's read-only gateway

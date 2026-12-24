@@ -43,8 +43,10 @@ data = an.load("research", sources=["typed", "speech"])      # only the lines vi
 print(data.verdict.describe())                               # intact: 51234 rows, head 3f9a...
 ```
 
-**The chain is checked before anything is read.** `load` walks the whole chain:
-every row's hash, every link, and every seq in order. If the chain does not verify,
+**The chain is checked before anything is read.** `load` checks the whole chain:
+every row's hash, every link, and every seq in order. Closed days that the anchored
+verified prefix vouches for are confirmed by the SHA-256 of their bytes instead of being
+read again (`brain/research/verified.py`; `check(root, full=True)` walks every row). If the chain does not verify,
 `load` raises `BrokenRecord` and reads nothing. Use `allow_broken=True` to read a
 broken record anyway. Rows before the break then have `verified=True`, and rows from
 the break on have `verified=False`. Exports and reports say so in red.
@@ -350,7 +352,7 @@ Access rules:
 | Path | Answer |
 |---|---|
 | `GET /api/head` | `head.json` and the chain's verdict |
-| `GET /api/verify` | a fresh walk of the chain |
+| `GET /api/verify` | a fresh check of the chain (routine: closed days by their digest) |
 | `GET /api/sessions` | the sessions (pseudonymised) |
 | `GET /api/sessions/<id>/report` | the session report |
 | `GET /api/development/report` | the development report |

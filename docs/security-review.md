@@ -43,7 +43,7 @@ the internet"). Everywhere else in this review, "nothing reaches the internet" n
 | M5 | medium | Library: the sound route took any rate (a billion Hz: gigabytes) | fixed |
 | M6 | medium | Reference world server: no home-network check at all; WebSocket hijacking from any page | fixed |
 | M7 | medium | Self-change: `conftest.py` below `tests/self/`, the owner's toolchain (requirements, `.gitmodules`, coding-assistant instruction files, ...), submodules and `scripts/enrol_owner.py` were open to it | fixed |
-| M8 | medium | The record's hash chain has no key: whoever can write the folder can rewrite and recompute all of it | mitigated: a separate writer process (the life cannot write the folder) and daily anchors on another machine (a rewrite by anyone is caught) |
+| M8 | medium | The record's hash chain has no key: whoever can write the folder can rewrite and recompute all of it | mitigated: a separate writer process (the life cannot write the folder) and daily anchors on another machine (a rewrite by anyone is caught); routine checks confirm closed days by a verified prefix those anchors vouch for, and the whole walk runs weekly |
 | M9 | medium | The record's folder and files were made with the default umask (0755/0644): other accounts could read people's words | fixed |
 | M10 | medium | Life page (`brain/interface/server.py`): no token or Host check; `/api/pipeline?path=` reads any JSON file (the participants registry: real names) | fixed (after the merge) |
 | L1 | low | `owner_token` followed symbolic links and reused a token file others could read | fixed |
@@ -55,7 +55,7 @@ the internet"). Everywhere else in this review, "nothing reaches the internet" n
 | L7 | low | The self-change test run can be passed by code in the same process | accepted (a quality gate, not the boundary) |
 | L8 | low | Forgetting reads whole zip members into memory | accepted |
 | L9 | low | A report is opened as a same-origin document: an escaping bug would reach the token | verified escaped; recommendation |
-| L10 | low | The research page walks the whole chain again on each request while the record grows | accepted |
+| L10 | low | The research page walks the whole chain again on each request while the record grows | improved: it checks the routine way (closed days by their digest, the rest row by row); still linear in the record's bytes, accepted |
 
 What was checked and found sound is listed after the findings.
 
@@ -104,7 +104,7 @@ and `brain/research/anchor.py` (`docs/setup.md`, step 5):
   The life sends rows over a Unix socket; the writer reads the peer's uid from the kernel
   (`SO_PEERCRED`) and lets only `hbp-life` write and the owner also `resume`; it keeps the
   rows that are its own (`record.open`, sessions other than through begin/end, `welfare`,
-  `welfare.resume`, `forget`), gives each row its time, runs the welfare rules and holds
+  `welfare.resume`, `forget`, `record.verified`), gives each row its time, runs the welfare rules and holds
   the welfare pause itself, returns rows without their salts, bounds every message, and
   has no network (`PrivateNetwork=yes`). It runs the owner's checkout (`/srv/hbp/code`), not
   the life's clone. The life can add rows (and lie in them, as before); it can no longer
@@ -488,6 +488,67 @@ folder (now only `hbp-record`, whose own process also runs a forgetting's record
 and root) until the next anchor; an anchor more often (the timer's `OnCalendar`) narrows that.
 Researchers may still copy the head hash (the page shows it) into their notes.
 
+**The verified prefix: routine checks without the whole walk** (`brain/research/verified.py`;
+`docs/soak.md`, finding C). The whole walk reads and hashes every row (about 22 µs a row):
+on the Spark, after a year, about two hours, and each daily anchor walked it twice. The
+routine checks (each anchor `push` and `check`, `analysis.check` and so the research page,
+`python -m brain.research verify`, governance's checks after forgetting, the writer as it
+starts, `system_check`) now confirm each closed day (any day file but the newest: the writer
+only appends to the newest) by the SHA-256 of its bytes, and walk row by row only the rest.
+They read the digests from `verified.jsonl`, beside the local anchors: one entry per closed
+day (size, SHA-256, rows, first seq, the link to the day before, the last hash, the anchored
+rows inside it), chained to each other by their hashes like the rows. Whoever can write the
+folder can write that file too, so it must not become the weak point:
+
+* **An entry counts only as far as an anchor on another machine vouches for it.** Each anchor
+  carries the hash of the prefix's newest entry (`"verified"`); the entries up to the newest
+  such hash are trusted, and for each day the newest trusted entry is the one its bytes must
+  match. Every anchor's hash must still be in the prefix's chain: a prefix changed or lost
+  since an anchor is reported, and the check walks the whole chain instead.
+* **A push vouches only for what it confirmed.** Its walk checks, for every closed day, that
+  the newest entry describes the file's bytes; where one does not (an entry planted for a
+  copy to be put in later, or one a crash left behind), it adds an entry it confirmed and
+  commits to that; an entry for a day that is not closed makes it refuse. `anchor check` and
+  `push` trust the other machines' anchors; the other readers can only read the local copy.
+* **Forgetting changes closed days.** Inside the writer, the record pass's rewrite walks
+  again each closed day it rewrites, from where its entry says it begins, checks it holds
+  the same rows ending at the same hash, adds an entry for its new bytes (`rewritten`)
+  before the new copy replaces the day, and writes a `record.verified` row saying which days
+  and what it found. Until the next push those days are walked row by row; then the checks
+  are routine again. A fork's record, and the copies of them the writer keeps and forgets in
+  place, have no prefix (nobody anchors them; a deposit brings only days, sessions, head and
+  alerts): their checks are the whole walk, as before.
+
+*What a routine check catches, at once:* any changed byte in a closed day (its digest no
+longer matches, so the day is walked: a row whose hash no longer matches, a broken link, a
+missing or extra row is found and placed as the whole walk would); a change that keeps every
+hash, which the whole walk cannot see at all (a field erased or a redacted copy changed by
+hand, an older copy of a day put back after a forgetting): no entry describes the new bytes;
+a truncated day, a removed day (its entry says it was there), a day put in between; a day
+and its entry rewritten together (the prefix no longer passes through the other machine's
+anchor); and everything after the prefix (today, and yesterday until the next push), exactly
+as before.
+
+*What only the whole walk catches, and when:* checked against the other machines' anchors,
+nothing the routine check misses, short of a SHA-256 collision; it is a second, independent
+reading, which also catches a fault in the routine check itself. Checked against the local
+copy only (the research page, analysis, `python -m brain.research verify`, `system_check`,
+the writer as it starts), someone who can write the folder can rewrite a day, its entry and
+the local anchors together, and those checks trust the forged prefix; the whole walk still
+finds rows whose hashes were left wrong. Against someone who recomputes the hashes too,
+neither walk proves anything without the other machine's anchors (as above): `anchor check`
+with `--ssh`/`--to` does, and the daily push runs it. The whole walk runs each Sunday at 07:20
+(`hbp-verify.timer`: `anchor check --full`, as `hbp-record`, at idle priority, through every
+anchor), keeps its result in the prefix, and `system_check` warns when the last is older than
+8 days and fails when it found a problem. `python -m brain.research verify --full` and
+`anchor push --full` walk whole on demand.
+
+*What remains:* the prefix is one more file whoever can write the folder can damage. It
+cannot hide a rewrite from the other machines' anchors; a damaged or lost prefix is reported
+by every check until the owner re-baselines (`anchor rebase`, which sets it aside; the next
+push walks every day once). The other machine's `deploy/anchor-append.sh` must be this one,
+which takes the `verified` field; an older one refuses the new anchors, and the push says so.
+
 ### M9. The record was readable by other accounts (fixed)
 
 **Where:** `brain/research/record.py`, governance's rewrites. Folders were made 0755 and
@@ -611,9 +672,12 @@ names, words, markers, notes, measures and welfare rows
 HTML tokenizer: no event-handler attribute, no foreign element, no script but the report's
 own). Defence in depth: open reports with `noopener` into a sandboxed iframe.
 
-**L10. A chain walk per request (accepted).** `page.Verifier` walks the whole chain again
-whenever a day file changed, which while the life writes is every request. A token holder
-can keep a CPU busy; cache by time as well as by size if the record grows large.
+**L10. A chain walk per request (improved; accepted).** `page.Verifier` checks the chain again
+whenever a day file changed, which while the life writes is every request. It now checks the
+routine way (M8, "The verified prefix"): closed days by the SHA-256 of their bytes, the rest
+row by row. After a year on the Spark that is a few minutes of hashing and today's rows,
+instead of two hours. A token holder can still keep a CPU busy; cache by time as well as by
+size if that matters.
 
 ---
 
@@ -801,3 +865,14 @@ not see) is caught and located, a push then refused; the accounts script passes 
 (and `shellcheck` where installed) and its dry run never touches the life's files as root;
 the system units confine each account and pass `systemd-analyze verify`; `system_check`
 sees the accounts, the writer and the anchor's age.
+
+The verified prefix (M8): `tests/test_research_verified.py` — closed days are confirmed by
+their digest and only the rest walked, with the same verdict as the whole walk; without an
+anchored prefix the check is the whole walk; a changed byte in a closed day, a change that
+keeps every hash, an older copy put back, a truncated day, a removed day, a day and its entry
+rewritten together (also with the local anchors), an entry planted for a copy put in later,
+and an entry for the day being written are each caught; forgetting walks again the days it
+touched, says so in a `record.verified` row, and the checks are routine again after the next
+push; the whole walk is kept, a lost prefix is re-baselined; anchors with the prefix pass the
+real forced command, and an old one is said; the writer checks the chain as it starts;
+`system_check` says the chain and its last whole walk.
