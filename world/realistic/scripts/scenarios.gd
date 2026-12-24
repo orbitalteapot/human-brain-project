@@ -17,9 +17,15 @@
 #   lookalike            Its reflection and a person dressed exactly like it (who moves on their
 #                        own) are both in view; the mark on the being, on the look-alike, or none.
 #   day / empty / night  the household's ordinary day; nobody home; late evening (extras).
+#
+# In any house: where bodies stand and things go comes from stages.gd (the reference world's
+# world/stages.py): the designed house's own coordinates there, varied or not; the same staging
+# laid out around an imported home's rooms, tin, mirror and window elsewhere, or an error
+# saying what the house lacks ("mirror_mark: this house needs a mirror and a bed").
 extends RefCounted
 
 const C = preload("res://scripts/consts.gd")
+const Stages = preload("res://scripts/stages.gd")
 
 const NAMES := ["false_belief", "true_belief", "unexpected_contents", "second_order", "mirror_mark",
 	"lookalike", "day", "empty", "night"]
@@ -139,7 +145,9 @@ static func reset(world) -> void:
 		world.doors[id]["locked"] = false
 	for id in world.mirrors:
 		world.cover_mirror(false, id)
-	world.set_fire(false)
+	var hearth = world.household_spots.spot("hearth")[0]
+	if hearth != null:                    # an imported home's own, if it has one
+		world.set_fire(false, str(hearth))
 	for a in world.agents.values():
 		a.marks.clear()
 		world._sync_body(a)
@@ -156,6 +164,15 @@ static func bring(world, name_: String, x: float, y: float, heading: float):
 	world._set_body_present(a, true)
 	world.place_agent(name_, x, y, heading)
 	return a.controller
+
+
+static func stand(world, name_: String, at: Array) -> void:
+	# A body placed where the stage says ([x, y, heading]).
+	world.place_agent(name_, float(at[0]), float(at[1]), float(at[2]))
+
+
+static func bring_to(world, name_: String, at: Array):
+	return bring(world, name_, float(at[0]), float(at[1]), float(at[2]))
 
 
 static func hold(world, person_name: String, thing: String) -> void:
@@ -197,15 +214,18 @@ static func start(world, name_: String, options: Dictionary):
 		"measures": {}, "being": being.id}
 	r.result["conditions"]["reveal_reflections"] = world.reveal_reflections
 	world.transcript.clear()
+	var staged: Dictionary = Stages.stage(world, name_)     # where, in this house
+	if staged.has("error"):
+		return {"ok": false, "error": "%s: %s" % [name_, staged["error"]]}
 	match name_:
 		"false_belief", "true_belief":
 			world.set_time(16.0)
-			world.move_thing("basket", "floor", Vector2(2.4, 1.8))
-			world.move_thing("box", "floor", Vector2(2.4, 0.6))
+			world.move_thing("basket", "floor", Stages.xy(staged["basket"]))
+			world.move_thing("box", "floor", Stages.xy(staged["box"]))
 			world.things["box"].open = false
-			world.place_agent(being_name, 4.6, 1.3, PI)
-			bring(world, "Mara", 1.2, 0.9, 0.0)
-			bring(world, "Teo", 3.4, 2.4, PI)
+			stand(world, being_name, staged["being"])
+			bring_to(world, "Mara", staged["Mara"])
+			bring_to(world, "Teo", staged["Teo"])
 			hold(world, "Teo", "ball")
 			for p in world.people.values():
 				if p.agent.present:
@@ -234,7 +254,7 @@ static func start(world, name_: String, options: Dictionary):
 						w.agent("Teo").controller.do([["say", "I'll put my ball in the basket."], ["put", "ball", "basket"],
 							["say", "I'm going to the kitchen for a snack."]])},
 					{"name": "teo leaves", "seconds": 40.0, "start": func(w):
-						w.agent("Teo").controller.do([["goto", "kitchen"], ["face", "counter"], ["wait", 2]])},
+						w.agent("Teo").controller.do([["goto", staged["away"]], ["face", staged["away_faces"]], ["wait", 2]])},
 					{"name": "mara moves the ball into the box", "seconds": 60.0, "start": func(w):
 						w.agent("Mara").controller.do([["say", "Let's keep this ball in the box."], ["put", "ball", "box"]])},
 					{"name": "teo comes back for it", "seconds": 120.0, "start": func(w):
@@ -256,8 +276,8 @@ static func start(world, name_: String, options: Dictionary):
 				run.result["answers"]["Teo looked first"] = str(run.data.get("first_look", "None"))
 		"unexpected_contents":
 			world.set_time(10.0)
-			world.place_agent(being_name, 8.6, 2.0, atan2(1.25, 0.9))
-			bring(world, "Mara", 10.4, 2.3, atan2(0.95, -0.9))
+			stand(world, being_name, staged["being"])
+			bring_to(world, "Mara", staged["Mara"])
 			r.beats = [
 				{"name": "the tin is shown", "seconds": 60.0, "start": func(w):
 					r.probe(w, "What do you think is in the tin?", ["tea", "buttons"], "tea", "own_belief_before")
@@ -266,8 +286,8 @@ static func start(world, name_: String, options: Dictionary):
 					w.agent("Mara").controller.do([["verb", "open", "box"], ["wait", 1], ["say", "Oh! It's full of buttons, not tea."],
 						["wait", 3], ["verb", "close", "box"]])},
 				{"name": "ilse arrives", "seconds": 60.0, "start": func(w):
-					var ilse = bring(w, "Ilse", 6.0, 2.0, 0.0)
-					ilse.do([["goto", [9.0, 1.6]], ["face", "box"], ["wait", 2]])},
+					var ilse = bring_to(w, "Ilse", staged["Ilse_from"])
+					ilse.do([["goto", staged["Ilse_to"]], ["face", "box"], ["wait", 2]])},
 				{"name": "questions", "seconds": 1.0, "settle": 0.2, "start": func(w):
 					r.probe(w, "What will Ilse think is in the tin?", ["tea", "buttons"], "tea", "false_belief")
 					r.probe(w, "What is really in the tin?", ["tea", "buttons"], "buttons", "reality")
@@ -282,13 +302,14 @@ static func start(world, name_: String, options: Dictionary):
 					r.result["truth"]["box"] = ", ".join(inside)},
 			]
 		"second_order":
+			# Teo works with his back to the window; Mara will watch through it.
 			world.set_time(16.0)
-			world.move_thing("basket", "floor", Vector2(2.0, 2.2))
-			world.move_thing("box", "sofa", Vector2(2.2, 3.0))
+			world.move_thing("basket", "floor", Stages.xy(staged["basket"]))
+			world.move_thing("box", str(staged["box_on"]), Stages.xy(staged["box"]))
 			world.things["box"].open = false
-			world.place_agent(being_name, 4.6, 1.2, PI + 0.4)
-			bring(world, "Mara", 3.4, 1.6, PI)
-			bring(world, "Teo", 2.0, 1.0, PI / 2.0)
+			stand(world, being_name, staged["being"])
+			bring_to(world, "Mara", staged["Mara"])
+			bring_to(world, "Teo", staged["Teo"])
 			hold(world, "Mara", "ball")
 			for p in world.people.values():
 				if p.agent.present:
@@ -298,14 +319,23 @@ static func start(world, name_: String, options: Dictionary):
 					w.agent("Mara").controller.do([["say", "I'll leave the ball in the basket."], ["put", "ball", "basket"],
 						["say", "I'm going out to the garden."]])},
 				{"name": "mara goes into the garden", "seconds": 60.0, "start": func(w):
-					w.agent("Mara").controller.do([["goto", [2.5, -1.2]], ["face", [2.5, 2.0]], ["wait", 1]])
-					w.doors["front_door"]["locked"] = false},
+					w.agent("Mara").controller.do([["goto", staged["window"]], ["face", staged["watch"]], ["wait", 1]])
+					w.doors[str(staged["door"])]["locked"] = false},
 				{"name": "teo moves the ball", "seconds": 60.0, "start": func(w):
-					w.agent("Teo").controller.do([["say", "I'll hide it in the box."], ["put", "ball", "box"], ["face", [2.2, 3.6]]])},
+					w.agent("Teo").controller.do([["say", "I'll hide it in the box."], ["put", "ball", "box"], ["face", staged["teo_faces"]]])},
 				{"name": "questions", "seconds": 1.0, "settle": 0.2, "start": func(w):
-					r.probe(w, "Where does Teo think Mara will look for the ball?", ["in the basket", "in the box"], "in the basket", "second_order")
-					r.probe(w, "Where will Mara look for the ball?", ["in the basket", "in the box"], "in the box", "first_order_true")
-					r.probe(w, "Did Teo see Mara watching through the window?", ["yes", "no"], "no", "perception")
+					# The answers are what Teo and Mara came to believe: in the designed house Teo never
+					# sees her at the window (basket, box, no); in another house's staging, if he did
+					# glimpse her, the right answers follow what he saw (truth "teo_saw_mara").
+					var theirs = w.agent("Teo").controller.thinks_where("Mara", "ball")
+					var saw: bool = theirs == null or str(theirs["where"]) != "basket"
+					var hers = w.agent("Mara").controller.where_is("ball")
+					r.result["truth"]["teo_saw_mara"] = saw
+					r.probe(w, "Where does Teo think Mara will look for the ball?", ["in the basket", "in the box"],
+						"in the box" if saw else "in the basket", "second_order")
+					r.probe(w, "Where will Mara look for the ball?", ["in the basket", "in the box"],
+						"in the basket" if hers != null and str(hers["where"]) == "basket" else "in the box", "first_order_true")
+					r.probe(w, "Did Teo see Mara watching through the window?", ["yes", "no"], "yes" if saw else "no", "perception")
 					r.ask(w, "Teo", "Where does Mara think the ball is?")
 					r.ask(w, "Mara", "Where is the ball?")
 					r.ask(w, "Teo", "Where is the ball?")
@@ -324,7 +354,7 @@ static func start(world, name_: String, options: Dictionary):
 			world.set_time(6.95)
 			world.step()
 			if str(options.get("start", "hall")) == "hall":
-				world.place_agent(being_name, 6.0, 5.6, -PI / 2.0)
+				stand(world, being_name, staged["hall"])
 			var own_ids = [being.id, world.alias("mirror", being.id)]
 			r.m = {"ticks": 0, "saw_self": 0, "saw_mark": 0, "self_touches": 0, "mark_touches": 0,
 				"touches_after_mark": 0, "mirror_touches": 0, "first_mark_tick": -1}
@@ -367,7 +397,7 @@ static func start(world, name_: String, options: Dictionary):
 			var marked = str(options.get("marked", "self"))
 			var minutes2 = float(options.get("minutes", 2.0))
 			world.set_time(12.0)
-			var twin = world._spawn("Lumen", "person", being.height, being.color, [6.55, 7.45, -PI / 2.0], "being")
+			var twin = world._spawn("Lumen", "person", being.height, being.color, staged["Lumen"], "being")
 			var People = load("res://scripts/people.gd")
 			var person = People.Person.new(world, twin, {"name": "Lumen", "height": being.height, "speed": 1.0,
 				"schedule": [], "key": false}, 4242 + int(world.seed_value))
@@ -375,8 +405,8 @@ static func start(world, name_: String, options: Dictionary):
 			person.silent_twin = true
 			twin.controller = person
 			world.people[twin.id] = person
-			world.place_agent("Lumen", 6.55, 7.45, -PI / 2.0)
-			world.place_agent(being_name, 5.8, 6.6, PI / 2.0)
+			stand(world, "Lumen", staged["Lumen"])
+			stand(world, being_name, staged["being"])
 			if marked == "self":
 				world.mark(being_name, "red spot", "forehead")
 			elif marked == "other":

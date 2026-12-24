@@ -86,6 +86,9 @@ func load_data(parsed: Dictionary, base_dir: String = "res://data") -> bool:
 		furn["extent"] = [x0, y0, x1, y1]
 		furn["top"] = top
 		furn["size"] = maxf(maxf(x1 - x0, y1 - y0), top)
+		# A fridge's door opens (a home imported before it said so opens all the same).
+		furn["opens"] = bool(furn.get("opens", str(furn["kind"]) == "fridge"))
+		furn["open"] = bool(furn.get("open", false))
 		furniture[furn["id"]] = furn
 		furniture_order.append(furn["id"])
 	things = data.get("things", []).duplicate(true)

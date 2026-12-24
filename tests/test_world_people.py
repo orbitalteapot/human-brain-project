@@ -385,3 +385,52 @@ def test_lookalike_scenario(marked):
     assert world.agent("Ada").color == twin.color
     probe = next(p for p in result.probes if p.kind == "self_recognition")
     assert probe.answer == result.truth["reflection_id"]
+
+
+# --------------------------------------------------------- the realistic world --
+# The same people faults and the same bound, in the realistic world (Godot): people.gd and
+# world.gd called directly by tests/godot_people_checks.gd, in one headless Godot process.
+from test_realistic_world import godot_people_checks, needs_godot  # noqa: E402
+
+
+@needs_godot
+def test_godot_keeps_only_the_newest_for_a_body_that_never_observes():
+    """docs/soak.md, G, in the realistic world: a being whose connection dropped keeps its body,
+    and kept every line heard and every event until it came back."""
+    out = godot_people_checks("unobserved")
+    assert out["keep"] == 600                                       # consts.gd UNOBSERVED_KEEP
+    assert out["heard"] == 600 and out["last"] == "line 699"        # 700 heard: the newest 600 kept
+    assert out["events"] == 600 and out["last_event"] == "event 699"
+    assert out["dropped"] == 200                                    # 100 lines and 100 events
+    assert out["owner_heard"] == 600 and out["owner_dropped"] == 100   # a visitor that only speaks too
+    assert out["observed"] == 600 and out["observed_first"] == "line 100" and out["after"] == 0
+
+
+@needs_godot
+def test_godot_a_thing_at_their_feet_is_not_missed():
+    assert godot_people_checks("feet")["where"] == "basket"
+
+
+@needs_godot
+def test_godot_a_person_turns_to_what_they_put_a_thing_in():
+    """His back to the basket, Teo turns and puts the ball in it; to a shut box at his back, he
+    turns, opens it, puts the ball in and closes it (as the reference world's people do)."""
+    out = godot_people_checks("put_turn")
+    assert out["on"] == "basket" and out["holding"] is None, out
+    box = out["box"]
+    assert box["on"] == "box" and box["open"] is False, box
+    assert [v[:2] for v in box["verbs"][-3:]] == [["open", "box"], ["put", "box"], ["close", "box"]], box
+    assert not any(v[2] in ("the box is closed", "it is too far to reach") for v in box["verbs"]), box
+
+
+@needs_godot
+def test_godot_a_person_seeing_it_done_knows_and_one_who_does_not_does_not():
+    """The reference world's witness, in Godot: who sees someone put a thing somewhere knows
+    where it went at once, and that they know it (second order); who does not, does not. The
+    one who did it, seeing them watch, knows they saw it (Godot does not wait for a look)."""
+    out = godot_people_checks("witness")
+    assert out["on"] == "basket" and out["mara_before"] != "basket"
+    assert out["mara"] == "basket" and out["mara_of_teo"] == "basket"
+    assert out["ilse"] != "basket"
+    assert out["teo_of_mara"] == "basket" and out["teo_of_ilse"] != "basket"
+    assert "Teo thinks the ball is in the basket" in out["asked"]

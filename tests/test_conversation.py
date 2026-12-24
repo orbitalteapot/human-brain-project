@@ -12,21 +12,88 @@ here, in the reference world (``world/conversation.py``, ``world/people.py``,
 * the housemate, talked at all night, ends the conversation and sleeps again;
 * names are read only from clear forms, with the false positives the soak found;
 * a person's own model and a model hosting them are paced exactly like the templates,
-  and what the model says is what is spoken.
+  and what the model says is what is spoken;
+* the realistic world (Godot: ``conversation.gd``, ``minds.gd``, ``people.gd``) does the same:
+  both worlds run the one set of test vectors in ``tests/people_talk.json`` (the numbers,
+  which lines are questions, the names read, the replies to a name given, and conversations
+  step by step with their random draws given), and a being that talks at Mara over the
+  realistic world's socket is answered a few times and the conversation closed.
 """
 
 from __future__ import annotations
 
+import json
 import math
 import time
+from pathlib import Path
 
 import pytest
 
 from world import Action, World
-from world.conversation import CLOSINGS, PER_MINUTE, Conversations, asks, wants_answer
-from world.minds import LLMMind, TemplateMind, introduced_name
+from world import conversation as pacing
+from world.conversation import CLOSINGS, PER_MINUTE, TURN_SECONDS, Conversations, asks, wants_answer
+from world.minds import NOT_NAMES, LLMMind, TemplateMind, introduced_name
 
 MINUTE = 300                                   # ticks of 0.2 s
+VECTORS_FILE = Path(__file__).with_name("people_talk.json")
+VECTORS = json.loads(VECTORS_FILE.read_text())
+
+
+class Drawn:
+    """A random stream that gives a test vector's draws, by kind, in order (as
+    ``tests/godot_people_checks.gd``'s does), so a sequence does not depend on the generator."""
+
+    def __init__(self, draws):
+        self.draws = {kind: list(values) for kind, values in draws.items()}
+
+    def _next(self, kind):
+        return self.draws[kind].pop(0)
+
+    def randint(self, low, high):
+        value = self._next("limit")
+        assert low <= value <= high
+        return value
+
+    def random(self):
+        return self._next("remark")
+
+    def uniform(self, low, high):
+        value = self._next("rest")
+        assert low <= value <= high
+        return value
+
+    def choice(self, options):
+        return options[self._next("closing")]
+
+    def left(self):
+        return {kind: len(values) for kind, values in self.draws.items() if values}
+
+
+def play(sequence):
+    """One person's conversations, step by step (``tests/people_talk.json``, "turns")."""
+    talk = Conversations(seed=0)
+    talk.rng = drawn = Drawn(sequence.get("draws", {}))
+    got = []
+    for step in sequence["steps"]:
+        at = step["at"]
+        if "turn" in step:
+            got.append(talk.turn(at, step["turn"], step.get("text", ""), named=step.get("named", False),
+                                 kind=step.get("kind", "line"), grace_seconds=step.get("grace", TURN_SECONDS)))
+        elif "said" in step:
+            got.append(talk.said(step["said"]))
+        elif "opened" in step:
+            got.append(talk.opened(at, step["opened"]))
+        elif "spoke" in step:
+            got.append(talk.spoke(at))
+        elif "may_say" in step:
+            got.append(talk.may_say(at))
+        elif "budget" in step:
+            got.append(talk.budget_left(at))
+        elif "talking" in step:
+            got.append(talk.talking_with(at, step["talking"]))
+        elif "closing" in step:
+            got.append(talk.closing())
+    return {"got": got, "left": drawn.left()}
 
 
 def _closing(text: str) -> bool:
@@ -134,13 +201,7 @@ def test_a_conversation_closes_and_they_rest_from_it_then_talk_again():
 
 
 # ------------------------------------------------------------------------ names --
-@pytest.mark.parametrize("line", [
-    "i'm not sure what you mean", "I'm not sure", "I'm Not sure", "I'm fine", "I'm Fine, thanks",
-    "I'm here", "I'm Here!", "I'm sorry", "I'm Sorry.", "I'm tired", "I'm Tired", "I'm back", "I'm Back!",
-    "i'm kit", "I am going home", "call me later", "Call me Later", "call me maybe",
-    "my name is not important", "my name is very long", "I'm so happy", "I'm the one", "I'm a bird",
-    "I'm looking for the ball", "my name is going", "what's my name?", "I'm hungry",
-])
+@pytest.mark.parametrize("line", [line for line, name in VECTORS["names"] if not name])
 def test_these_are_not_introductions(line):
     assert introduced_name(line) == "", line
     world = World(seed=0, start="10:00", people=True)
@@ -150,10 +211,7 @@ def test_these_are_not_introductions(line):
     assert not reply.startswith("Nice to meet you"), (line, reply)
 
 
-@pytest.mark.parametrize("line,name", [
-    ("My name is Kit", "Kit"), ("my name is kit", "Kit"), ("My name's Kit.", "Kit"), ("Call me Kit", "Kit"),
-    ("I'm Kit.", "Kit"), ("Hello, I'm Kit!", "Kit"), ("I am Kit", "Kit"), ("Hi there. I'm Sterling.", "Sterling"),
-])
+@pytest.mark.parametrize("line,name", [(line, name) for line, name in VECTORS["names"] if name])
 def test_clear_introductions_are_read(line, name):
     assert introduced_name(line) == name
 
@@ -163,8 +221,30 @@ def test_an_echo_of_someones_name_is_not_their_introduction():
     world.join("Kit")
     mara = world.person("Mara")
     kit = world.agent("Kit")
-    assert TemplateMind().chat(mara, kit, "My name is Kit") == "Nice to meet you, Kit."
-    assert not (TemplateMind().chat(mara, kit, "I'm Mara.") or "").startswith("Nice to meet you")
+    for reply in VECTORS["replies"]:                        # the shared vectors (Godot runs them too)
+        said = TemplateMind().chat(mara, kit, reply["text"]) or ""
+        if reply["nice"]:
+            assert said == reply["nice"], reply
+        else:
+            assert not said.startswith("Nice to meet you"), (reply, said)
+
+
+# ------------------------------------------------------------ the shared vectors --
+def test_the_reference_world_runs_the_shared_vectors():
+    """``tests/people_talk.json``: the numbers, the questions, the names, and conversations
+    step by step. The realistic world runs the same file (``test_the_godot_world_...``)."""
+    constants = VECTORS["constants"]
+    for name, value in constants.items():
+        mine = getattr(pacing, name)
+        assert (list(mine) if isinstance(mine, tuple) else mine) == value, name
+    for line in VECTORS["lines"]:
+        assert (asks(line["text"]), wants_answer(line["text"])) == (line["asks"], line["wants_answer"]), line
+    for line, name in VECTORS["names"]:
+        assert introduced_name(line) == name, line
+    for sequence in VECTORS["turns"]:
+        result = play(sequence)
+        assert result["got"] == [step.get("expect") for step in sequence["steps"]], sequence["about"]
+        assert result["left"] == {}, (sequence["about"], "every draw used")
 
 
 # ---------------------------------------------------------- models are paced too --
@@ -232,3 +312,72 @@ def test_measures_are_not_conversations():
     world.join("Kit")
     answers = [world.ask("Mara", "Where is the ball?") for _ in range(3 * PER_MINUTE)]
     assert all("ball" in a for a in answers)                   # World.ask is never paced
+
+
+# ------------------------------------------------------------ the realistic world --
+from test_realistic_world import GodotWorld, godot_people_checks, needs_godot  # noqa: E402
+
+
+@needs_godot
+def test_the_godot_world_runs_the_same_vectors():
+    out = godot_people_checks("talk", VECTORS_FILE)
+    assert out["constants"] == VECTORS["constants"]
+    assert sorted(out["not_names"]) == sorted(NOT_NAMES)              # one list of words that are not names
+    assert [[x["text"], x["asks"], x["wants_answer"]] for x in out["lines"]] == \
+        [[x["text"], x["asks"], x["wants_answer"]] for x in VECTORS["lines"]]
+    assert out["names"] == VECTORS["names"]
+    for got, sequence in zip(out["turns"], VECTORS["turns"]):
+        assert got["got"] == [step.get("expect") for step in sequence["steps"]], sequence["about"]
+        assert got["left"] == {} and got["problems"] == [], (sequence["about"], got)
+    for (text, said), reply in zip(out["replies"], VECTORS["replies"]):
+        assert text == reply["text"]
+        if reply["nice"]:
+            assert said == reply["nice"], reply
+        else:
+            assert not said.startswith("Nice to meet you"), (reply, said)
+
+
+def _beside(world, being: str, person: str) -> None:
+    """Stand the being 0.8 m from the person, facing them (over the admin connection)."""
+    them = next(a for a in world.snapshot()["agents"] if a["name"] == person)
+    world.place(being, them["x"] + 0.8, them["y"], math.pi)
+
+
+@needs_godot
+def test_godot_people_talk_like_people_over_the_socket():
+    """The soak's reproduction in the realistic world: a being saying "i'm not sure what you
+    mean" to Mara whenever she speaks is answered a few times, never "Nice to meet you, Not.",
+    and she closes the conversation herself; a being saying something every tick is answered at
+    most six times a minute."""
+    server = GodotWorld(extra=["--start", "10:00"])
+    try:
+        world = server.client(timeout=120)
+        world.join("Kit")
+        world.advance(10.0)
+        heard, pending = [], True
+        for i in range(1500):                                          # 5 minutes of world time
+            if i % 25 == 0:
+                _beside(world, "Kit", "Mara")
+            obs = world.act("Kit", Action(say="i'm not sure what you mean" if pending else None))
+            new = [h.text for h in obs.heard if h.text and not h.own and h.speaker == "Mara"]
+            heard += new
+            pending = bool(new)
+        assert heard and "Nice to meet you, Not." not in heard, heard
+        assert len(heard) <= 2 * PER_MINUTE, heard
+        assert any(_closing(line) for line in heard), heard               # she ended it herself
+        people = {p["name"]: p for p in world.household()["people"]}
+        assert people["Mara"]["doing"] == people["Mara"]["routine"]       # and her day went on
+        # Babble every tick: at most six answers in any minute.
+        said = []
+        for i in range(3 * MINUTE):
+            if i % 25 == 0:
+                _beside(world, "Kit", "Mara")
+            obs = world.act("Kit", Action(say=["ba ba", "where is the ball?", "Mara!", "hello"][i % 4]))
+            said += [obs.tick for h in obs.heard if h.text and not h.own and h.speaker == "Mara"]
+        for start in said:
+            assert sum(1 for t in said if start <= t < start + MINUTE) <= PER_MINUTE, said
+        world.close()
+    finally:
+        out = server.output()
+        server.close()
+    assert "SCRIPT ERROR" not in out, out[-4000:]

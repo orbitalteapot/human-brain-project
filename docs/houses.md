@@ -102,7 +102,14 @@ door out, for the second-order scenario (whose answers then follow what Teo actu
 has no television"). A fork's world is built in the house the life lives in
 (`docs/research/protocols.md`). Tested on the sample imports: false and true belief,
 unexpected contents, the mirror and the look-alike play in the two-room scan; second order
-in the scan with its front door labelled.
+in the scan with its front door labelled. The realistic world (Godot) stages them the same
+way (`stages.gd`, with its own walls and furniture for free floor and sight, so a spot may sit
+a grid cell or two from the reference world's, always in the same room) and says the same of
+what a house lacks; the same scenarios play there in the same homes (`tests/test_houses.py`).
+Playing them there needed two more things the reference world already had: people who see
+someone put a thing somewhere know where it went even when the thing is out of their sight
+(`witness`, behind a table in the scan), and a person turns to a shut door on their way
+before opening it (Teo stood by the bedroom door, "too far to reach", for ever).
 
 **The variation is reported** so the research record can store it: the realistic world's
 `hello` (and admin `house`, with the last 30 days) has `house: {name, source, vary,
@@ -220,8 +227,11 @@ and real people visit):
 The importer's report says what each became (`the household's routines here`, also in
 `house.json`'s `import.household`). The designed house, varied or not, is unchanged:
 every spot is its own. A home imported before this says `"household": false`: set it to
-`true`, or import it again. The realistic world (Godot) lives in an imported home without
-the household for now: its people (`people.gd`) do not map the spots yet.
+`true`, or import it again. The realistic world (Godot) maps them the same way
+(`household_spots.gd`, read by `people.gd`), so both worlds live in a home with the same
+household: `tests/test_houses.py` checks that the two say the same of every sample home,
+and lives a day in them in Godot. Its admin `household` reply has the same report
+(`spots`).
 
 ### The labels file
 
@@ -324,6 +334,9 @@ The procedure for the move from the designed house to the real home:
 * The fridge opens and closes like the box's lid (`opens` in `house.json`; a fridge
   imported before is openable all the same): the being and the people open it, put
   things in and take them out, and what is in it is out of sight and reach while it is
-  shut. The realistic world (Godot) draws it shut and does not open it yet.
+  shut. The realistic world (Godot) does the same: its door swings open (drawn as a cabinet
+  with shelves behind a hinged door, `props.gd`), what is in it is drawn only while it is
+  open, the snapshot says `opened` and marks what is in it `hidden`, and the visit
+  client's E opens and shuts it (or puts in it what you hold).
 * RoomPlan does not see mirrors, small things, lamps or curtains: the importer assigns or
   places them, and says so.

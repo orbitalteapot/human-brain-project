@@ -159,7 +159,7 @@ func state() -> Dictionary:
 	var lights := {}
 	for t in world.things.values():
 		var p: Vector3 = world.thing_position(t)
-		var hidden: bool = world.things.has(str(t.on)) and not world.things[str(t.on)].open
+		var hidden: bool = world.shut_away(t)          # in a shut box or a shut fridge
 		var entry := {"kind": t.kind, "x": qp(p.x), "y": qp(p.y), "z": qp(p.z), "on": t.on, "by": t.held_by,
 			"open": t.open, "lit": t.lit, "full": t.full, "hidden": hidden, "color": rgb(t.color)}
 		if t.node != null and t.held_by == null and not world.things.has(str(t.on)):

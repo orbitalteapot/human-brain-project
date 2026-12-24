@@ -800,6 +800,7 @@ func _admin(s, t: String, m: Dictionary) -> void:
 			reply["people"] = people
 			reply["guarded"] = People.guard_log.slice(maxi(0, People.guard_log.size() - 50))
 			reply["household_modes"] = People.household_status(world)
+			reply["spots"] = world.household_spots.report()     # what the routines' spots are in this house
 		"household_mode":
 			var r: Dictionary = People.household_mode(world, m)
 			if r.has("error"):

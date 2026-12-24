@@ -1,0 +1,553 @@
+# The realistic world's people, called directly (tests/test_conversation.py, test_houses.py,
+# test_world_people.py):
+#   godot --headless --path world/realistic --script <this file> -- CASE [ARGS...]
+# Prints one line, "CHECKS <json>", and quits. A case that needs a world builds one in this
+# process (headless, placeholders, no eyes) and steps it by hand.
+#
+#   talk VECTORS          tests/people_talk.json through conversation.gd and minds.gd
+#   unobserved            a being and a visitor that never observe keep only the newest
+#   feet                  a thing at a person's feet is not missed when they look round
+#   put_turn              a person with their back to the basket turns to put the ball in it
+#   witness               who sees a thing put somewhere knows where it went, at once
+#   door_turn HOME        a person by a shut door, turned away from it, turns, opens it, goes through
+#   fridge_being HOME     the being opens a home's fridge, puts the apple in, shuts it
+#   fridge_person HOME    Mara puts the eggs in the fridge and fetches them, opening and shutting it
+#   spots [HOME]          what the routines' spots became (household_spots.gd), and hosted goals
+#   household_day HOME    the household lives a day in an imported home
+#   stage [HOME|varied]   where each research scenario stands bodies and puts things (stages.gd)
+#   scenario HOME NAME [OPTIONS JSON]   a scenario played through, stepped as the server steps it
+extends SceneTree
+
+const Conversation = preload("res://scripts/conversation.gd")
+const Minds = preload("res://scripts/minds.gd")
+const WorldScript = preload("res://scripts/world.gd")
+
+
+class Drawn:
+	# A random stream that gives a test vector's draws, by kind, in order.
+	var draws: Dictionary = {}
+	var problems: Array = []
+
+	func _init(given: Dictionary) -> void:
+		for k in given:
+			draws[k] = given[k].duplicate()
+
+	func _next(kind: String):
+		var list: Array = draws.get(kind, [])
+		if list.is_empty():
+			problems.append("no %s draw left" % kind)
+			return 0
+		return list.pop_front()
+
+	func randi_range(from: int, to: int) -> int:
+		var value := int(_next("limit"))
+		if value < from or value > to:
+			problems.append("a limit draw of %d is outside %d..%d" % [value, from, to])
+		return value
+
+	func randf() -> float:
+		return float(_next("remark"))
+
+	func randf_range(from: float, to: float) -> float:
+		var value := float(_next("rest"))
+		if value < from or value > to:
+			problems.append("a rest draw of %f is outside %f..%f" % [value, from, to])
+		return value
+
+	func randi() -> int:
+		return int(_next("closing"))
+
+	func left() -> Dictionary:
+		var out := {}
+		for k in draws:
+			if not draws[k].is_empty():
+				out[k] = draws[k].size()
+		return out
+
+
+func _initialize() -> void:
+	# A script error stops _main before it quits: the watchdog ends the process all the same.
+	create_timer(420.0).timeout.connect(func():
+		print("CHECKS " + JSON.stringify({"error": "the checks did not finish"}))
+		quit(3))
+	_main()
+
+
+func _main() -> void:
+	await process_frame                            # the root is in the tree from here
+	var argv := OS.get_cmdline_user_args()
+	var case := argv[0] if argv.size() > 0 else ""
+	var out := {}
+	match case:
+		"talk":
+			out = await _talk(argv[1])
+		"unobserved":
+			out = await _unobserved()
+		"feet":
+			out = await _feet()
+		"put_turn":
+			out = await _put_turn()
+		"witness":
+			out = await _witness()
+		"door_turn":
+			out = await _door_turn(argv[1])
+		"fridge_being":
+			out = await _fridge_being(argv[1])
+		"fridge_person":
+			out = await _fridge_person(argv[1])
+		"spots":
+			out = await _spots(argv[1] if argv.size() > 1 else "")
+		"household_day":
+			out = await _household_day(argv[1])
+		"stage":
+			out = await _stage(argv[1] if argv.size() > 1 else "")
+		"scenario":
+			var options = JSON.parse_string(argv[3]) if argv.size() > 3 else {}
+			out = await _scenario(argv[1], argv[2], options if options is Dictionary else {})
+		_:
+			out = {"error": "unknown case '%s'" % case}
+	print("CHECKS " + JSON.stringify(out))
+	for child in root.get_children():              # the worlds made here, freed before quitting
+		child.free()
+	quit()
+
+
+# -------------------------------------------------------------------- a world --
+func make_world(options: Dictionary = {}):
+	# A world in this process: headless, placeholders, no eyes; stepped only by world.step().
+	var opts := {"clock": "sim", "start": "10:00", "day": 1, "speed": 1.0, "seed": 0, "people": true,
+		"weather": false, "reveal_reflections": true, "quality": "low", "placeholders": true, "no_view": true,
+		"sun": "reference", "latitude": 59.9, "longitude": 10.7, "mind": "template", "mind_model": "local",
+		"mind_key_env": "", "lockstep": true, "smooth": false, "library": "", "household": "", "body": "",
+		"sensors": "", "home": "", "vary": false, "vary_seed": 0, "vary_level": 0.5, "vary_every": "day"}
+	opts.merge(options, true)
+	var world = WorldScript.new()
+	root.add_child(world)
+	world.lockstep = true
+	world.setup(opts)
+	world.driven = true
+	for _i in 3:                                   # the physics space takes in the house
+		await physics_frame
+	return world
+
+
+func act(world, who: String, action: Dictionary, tries: int = 20) -> Array:
+	# Act until something happens (a body's skill takes its time): the events, or [].
+	for _i in tries:
+		world.set_action(who, action.duplicate())
+		world.step()
+		var events: Array = world.observe(who)["events"]
+		if not events.is_empty():
+			return events
+	return []
+
+
+func seen(world, who: String) -> Dictionary:
+	var out := {}
+	for item in world.observe(who)["seen"]:
+		out[item["id"]] = item
+	return out
+
+
+func alone(world, person: String):
+	# Everyone set aside but this one, who is in the house and does nothing.
+	for p in world.people.values():
+		p.do([])
+		world._set_body_present(p.agent, false)
+	var me = world.agent(person)
+	world._set_body_present(me, true)
+	return me.controller
+
+
+func hold(world, who: String, thing: String) -> void:
+	var a = world.agent(who)
+	var t = world.things[thing]
+	t.held_by = a.id
+	t.on = null
+	a.holding = thing
+	world._update_thing_visual(t)
+
+
+# ---------------------------------------------------------------- the people --
+func _unobserved() -> Dictionary:
+	# docs/soak.md, G: a body that never observes (a being whose connection dropped, an
+	# in-process visitor) kept every line heard and every event.
+	var world = await make_world({"people": false, "start": "12:00"})
+	world.join("Kit", "being", 0)
+	world.join("Owner", "visitor", 0)
+	world.place_agent("Owner", 2.0, 1.5, 0.0)
+	world.place_agent("Kit", 2.8, 1.5, PI)
+	var kit = world.agent("Kit")
+	var owner = world.agent("Owner")
+	for k in 700:
+		world.say("Owner", "line %d" % k)
+		world._event(kit, "event %d" % k)
+		world.step()
+	var out := {"keep": world.C.UNOBSERVED_KEEP, "heard": kit.heard.size(), "last": kit.heard[-1]["text"],
+		"events": kit.events.size(), "last_event": kit.events[-1], "dropped": kit.dropped,
+		"owner_heard": owner.heard.size(), "owner_dropped": owner.dropped}
+	var obs: Dictionary = world.observe("Kit")
+	out["observed_first"] = obs["heard"][0]["text"]
+	out["observed"] = obs["heard"].size()
+	world.step()
+	out["after"] = kit.heard.size()
+	return out
+
+
+func _by_the_basket(heading: float):
+	var world = await make_world({"start": "16:00", "seed": 1})
+	world.join("Ada", "being", 0)
+	var teo = alone(world, "Teo")
+	world.move_thing("basket", "floor", Vector2(2.5, 0.9))
+	world.place_agent("Teo", 2.88, 0.92, heading)
+	return [world, teo]
+
+
+func _feet() -> Dictionary:
+	# Below the eyes' field (a ball in the basket at their feet) a thing is not looked at, so
+	# not missed (it was lost, and the false-belief scenario failed in a home where Teo stood
+	# that close).
+	var made: Array = await _by_the_basket(PI)
+	var world = made[0]
+	var teo = made[1]
+	world.move_thing("ball", "basket")
+	teo.beliefs["ball"] = teo._truth(world.things["ball"])
+	for _i in 3:
+		teo.look()
+	var b = teo.where_is("ball")
+	return {"where": b["where"] if b != null else null, "source": teo.beliefs["ball"]["source"]}
+
+
+func _put_turn() -> Dictionary:
+	# Near enough but turned away, a person turns to what they put a thing in (they dropped it
+	# on the floor).
+	var made: Array = await _by_the_basket(0.0)       # his back to the basket
+	var world = made[0]
+	var teo = made[1]
+	hold(world, "Teo", "ball")
+	teo.do([["put", "ball", "basket"]])
+	var ticks := 0
+	while ticks < 40 and str(world.things["ball"].on) != "basket":
+		world.step()
+		ticks += 1
+	var out := {"on": world.things["ball"].on, "ticks": ticks, "holding": teo.agent.holding}
+	# The box, shut, at his back: he turns to it, opens it, puts the ball in, and closes it.
+	world.move_thing("box", "floor", Vector2(2.5, 0.9))
+	world.things["box"].open = false
+	world.place_agent("Teo", 2.88, 0.92, 0.0)
+	hold(world, "Teo", "ball")
+	teo.do([["put", "ball", "box"]])
+	ticks = 0
+	while ticks < 60 and not (str(world.things["ball"].on) == "box" and teo.idle()):
+		world.step()
+		ticks += 1
+	var said := []
+	for e in world.log_entries:
+		if e[1] == teo.agent.id:
+			said.append([e[2], e[3], e[4]])
+	out["box"] = {"on": world.things["ball"].on, "open": world.things["box"].open, "ticks": ticks, "verbs": said}
+	return out
+
+
+func _witness() -> Dictionary:
+	# Mara watches Teo put the ball in the basket; Ilse, in the kitchen, does not. Known at the
+	# put itself (before anyone looks round again), as the reference world's witness does.
+	var world = await make_world({"start": "16:00", "seed": 1})
+	world.join("Ada", "being", 0)
+	for p in world.people.values():
+		p.do([])
+		world._set_body_present(p.agent, true)
+	world.place_agent("Mara", 1.6, 1.0, 0.0)
+	world.place_agent("Ilse", 8.6, 6.6, 0.0)
+	world.place_agent("Teo", 3.4, 1.0, PI)
+	world.move_thing("basket", "floor", Vector2(2.9, 1.0))
+	hold(world, "Teo", "ball")
+	var mara = world.agent("Mara").controller
+	var ilse = world.agent("Ilse").controller
+	var teo = world.agent("Teo")
+	var before = mara.where_is("ball")
+	world._verb(teo, "put", "basket")
+	var of_teo = mara.others.get(teo.id, {}).get("ball", null)
+	var of_mara = teo.controller.others.get(world.agent("Mara").id, {}).get("ball", null)
+	var of_ilse = teo.controller.others.get(world.agent("Ilse").id, {}).get("ball", null)
+	var ilse_now = ilse.where_is("ball")
+	return {"on": world.things["ball"].on, "mara_before": before["where"] if before != null else null,
+		"mara": mara.where_is("ball")["where"], "mara_of_teo": of_teo["where"] if of_teo != null else null,
+		"ilse": ilse_now["where"] if ilse_now != null else null,
+		"teo_of_mara": of_mara["where"] if of_mara != null else null,
+		"teo_of_ilse": of_ilse["where"] if of_ilse != null else null,
+		"asked": world.ask("Mara", "Where does Teo think the ball is?")}
+
+
+func _door_turn(home: String) -> Dictionary:
+	# Beside the bedroom door, his back to it, on his way through it (Teo stood there for ever,
+	# told "it is too far to reach", when the false-belief scenario was played in a home).
+	var world = await make_world({"home": home, "start": "16:00"})
+	world.join("Ada", "being", 0)
+	var teo = alone(world, "Teo")
+	world.place_agent("Teo", 4.58, 1.57, PI)
+	teo.do([["goto", "bedroom"]])
+	var ticks := 0
+	while ticks < 150 and not teo.idle():
+		world.step()
+		ticks += 1
+	var refused := 0
+	for e in world.log_entries:
+		if e[1] == teo.agent.id and str(e[4]) == "it is too far to reach":
+			refused += 1
+	return {"zone": world.layout.zone_at(Vector2(teo.agent.x, teo.agent.y)), "idle": teo.idle(), "ticks": ticks,
+		"refused": refused, "door": world.doors["bedroom_door"]["open"]}
+
+
+# ----------------------------------------------------------------- the fridge --
+func _fridge_being(home: String) -> Dictionary:
+	var world = await make_world({"home": home, "people": false})
+	world.join("Ada", "being", 0)
+	var fridge: Dictionary = world.furniture["fridge"]
+	var ap: Array = fridge["approach"]
+	var c: Vector2 = fridge["center"]
+	world.place_agent("Ada", float(ap[0]), float(ap[1]), atan2(c.y - float(ap[1]), c.x - float(ap[0])))
+	hold(world, "Ada", "apple")
+	world.skills.settle_hands(world.agent("Ada"))
+	var out := {"opens": fridge["opens"], "open_at_start": fridge["open"]}
+	out["put_shut"] = act(world, "Ada", {"verb": "put", "target": "fridge"})
+	out["open"] = act(world, "Ada", {"verb": "open", "target": "fridge"})
+	out["put"] = act(world, "Ada", {"verb": "put", "target": "fridge"})
+	out["apple_on"] = world.things["apple"].on
+	var looked := {}
+	for _i in 6:
+		world.set_action("Ada", {"look": [0.0, -1.0]})
+		world.step()
+		looked = seen(world, "Ada")
+	out["seen_open"] = [looked.get("fridge", {}).get("state", {}), looked.get("apple", {}).get("state", {})]
+	out["close"] = act(world, "Ada", {"verb": "close", "target": "fridge"})
+	world.step()
+	out["seen_shut"] = seen(world, "Ada").has("apple")
+	out["shut_away"] = world.shut_away(world.things["apple"])
+	var snap: Dictionary = world.snapshot()
+	out["opened"] = snap["opened"]
+	for t in snap["things"]:
+		if t["id"] == "apple":
+			out["hidden"] = t["hidden"]
+	out["apple_visible"] = world.things["apple"].node.visible
+	out["grab_shut"] = act(world, "Ada", {"verb": "grab", "target": "apple"}, 3)
+	act(world, "Ada", {"verb": "open", "target": "fridge"})
+	out["apple_visible_open"] = world.things["apple"].node.visible
+	out["grab"] = act(world, "Ada", {"verb": "grab", "target": "apple"})
+	out["holding"] = world.agent("Ada").holding
+	return out
+
+
+func _fridge_person(home: String) -> Dictionary:
+	# People open it to put something in and to take it out, and close it after.
+	var world = await make_world({"home": home})
+	world.join("Ada", "being", 0)
+	var mara = alone(world, "Mara")
+	world.place_agent("Mara", 2.5, 0.9, PI)
+	mara.do([["put", "eggs", "fridge"]])
+	var ticks := 0
+	while ticks < 200 and not (str(world.things["eggs"].on) == "fridge" and mara.idle()):
+		world.step()
+		ticks += 1
+	var fridge: Dictionary = world.furniture["fridge"]
+	var out := {"put": {"on": world.things["eggs"].on, "open": fridge["open"], "idle": mara.idle(), "ticks": ticks}}
+	out["where"] = world.ask("Mara", "Where are the eggs?")
+	mara.do([["fetch", "eggs"]])
+	ticks = 0
+	while ticks < 200 and not (mara.agent.holding == "eggs" and mara.idle()):
+		world.step()
+		ticks += 1
+	out["fetch"] = {"holding": mara.agent.holding, "open": fridge["open"], "idle": mara.idle(), "ticks": ticks}
+	var verbs := []
+	for e in world.log_entries:
+		if e[1] == mara.agent.id and e[2] in ["open", "close", "put", "grab"]:
+			verbs.append([e[2], e[3], e[4]])
+	out["verbs"] = verbs
+	# A model hosting a person may open it and put things in it too.
+	out["goals"] = [mara.expand_goal({"do": "open", "what": "fridge"}),
+		mara.expand_goal({"do": "put", "thing": "eggs", "on": "fridge"})]
+	return out
+
+
+# ------------------------------------------------------------ the household --
+func _spots(home: String) -> Dictionary:
+	var world = await make_world({"home": home, "start": "18:00"})
+	var nell = world.agent("Nell").controller
+	var out := {"report": world.household_spots.report(), "plans": world.plans}
+	out["goals"] = {"cook": nell.expand_goal({"do": "cook"}), "sleep": nell.expand_goal({"do": "sleep"}),
+		"go": nell.expand_goal({"do": "go", "to": "kitchen"}), "garden": nell.expand_goal({"do": "go", "to": "garden"})}
+	return out
+
+
+func _run_saying(world, ticks: int, said: Array) -> void:
+	# Step, and keep every line the people say (the transcript keeps only the newest 200).
+	for _i in ticks:
+		world.step()
+		for e in world.transcript.slice(maxi(0, world.transcript.size() - 8)):
+			if int(e[0]) == world.tick and world.agent(str(e[1])) != null and world.agent(str(e[1])).kind == "person":
+				said.append(str(e[2]))
+
+
+func _person_at(world, name: String) -> Dictionary:
+	var a = world.agent(name)
+	return {"present": a.present, "zone": world.layout.zone_at(Vector2(a.x, a.y)) if a.present else "away",
+		"asleep": a.asleep, "seat": a.seat, "doing": a.controller.doing}
+
+
+func _household_day(home: String) -> Dictionary:
+	var out := {}
+	var started := Time.get_ticks_msec()
+	# The morning: Mara lets herself in (by the way in, with no front door in the scan).
+	var world = await make_world({"home": home, "start": "07:20"})
+	world.join("Ada", "being", 0)
+	out["morning_report"] = world.household_spots.report()
+	out["front_door_locked"] = bool(world.doors.get("front_door", {}).get("locked", false))
+	var said := []
+	_run_saying(world, 6000, said)
+	out["morning"] = {"Mara": _person_at(world, "Mara"), "said": said,
+		"front_door_locked": bool(world.doors.get("front_door", {}).get("locked", false))}
+	world.queue_free()
+	# The garden, out of the door (when there is one).
+	world = await make_world({"home": home, "start": "09:58"})
+	world.join("Ada", "being", 0)
+	said = []
+	_run_saying(world, 1800, said)
+	out["garden"] = {"Mara": _person_at(world, "Mara"), "said": said}
+	world.queue_free()
+	# The evening: no hearth to light and no stove to cook on here, and nothing said of them.
+	world = await make_world({"home": home, "start": "16:43"})
+	world.join("Ada", "being", 0)
+	said = []
+	_run_saying(world, 1500, said)
+	world.set_time(17.45)
+	_run_saying(world, 4500, said)
+	out["evening"] = {"Nell": _person_at(world, "Nell"), "said": said, "meal": world.things.has("meal"),
+		"fire": world.household_spots.spot("hearth")[0]}
+	world.queue_free()
+	# At night Mara goes home; Nell sleeps on the sofa (a sofa bed here too).
+	world = await make_world({"home": home, "start": "20:40"})
+	world.join("Ada", "being", 0)
+	said = []
+	_run_saying(world, 4500, said)
+	out["night"] = {"Mara": _person_at(world, "Mara"), "said": said,
+		"front_door_locked": bool(world.doors.get("front_door", {}).get("locked", false))}
+	world.queue_free()
+	world = await make_world({"home": home, "start": "02:00"})
+	out["late"] = {"Nell": _person_at(world, "Nell")}
+	out["seconds"] = (Time.get_ticks_msec() - started) / 1000.0
+	return out
+
+
+# ------------------------------------------------------------ the scenarios --
+func _stage(home: String) -> Dictionary:
+	# home "varied": the designed house, varied (seed 3, level 1).
+	var Stages = load("res://scripts/stages.gd")
+	var options := {"vary": true, "vary_seed": 3, "vary_level": 1.0} if home == "varied" else {"home": home}
+	var world = await make_world(options)
+	var out := {}
+	for name in ["false_belief", "true_belief", "unexpected_contents", "second_order", "mirror_mark", "lookalike"]:
+		var staged: Dictionary = Stages.stage(world, name)
+		var rooms := {}
+		for k in staged:
+			var v = staged[k]
+			if v is Array and v.size() >= 2:
+				rooms[k] = world.layout.zone_at(Vector2(float(v[0]), float(v[1])))
+		out[name] = {"stage": staged, "rooms": rooms}
+	return out
+
+
+func _scenario(home: String, name: String, options: Dictionary) -> Dictionary:
+	# The admin "scenario", played as the server plays it with a being acting in lockstep:
+	# step, the runner's update, the being's observation recorded.
+	var Scenarios = load("res://scripts/scenarios.gd")
+	var world = await make_world({"home": home, "start": str(options.get("_start", "10:00"))})
+	options.erase("_start")
+	world.join("Ada", "being", 0)
+	options["being"] = "Ada"
+	var r = Scenarios.start(world, name, options)
+	if r is Dictionary:
+		return {"started": r}
+	var ticks := 0
+	var acting := bool(options.get("acting", true))      # false: stepped as the admin "advance" steps it
+	while not r.done and ticks < 4500:
+		world.step()
+		r.update(world)
+		if acting:
+			r.record(world, "Ada", world.observe("Ada"))
+		ticks += 1
+	var result: Dictionary = r.result.duplicate()
+	result["said"] = []
+	for e in r.result.get("transcript", []):
+		result["said"].append("%s: %s" % [e[1], e[2]])
+	result.erase("transcript")
+	var where := {}
+	for p in world.people.values():
+		where[p.agent.name] = [snappedf(p.agent.x, 0.01), snappedf(p.agent.y, 0.01), world.layout.zone_at(Vector2(p.agent.x, p.agent.y))]
+	result["people_at_end"] = where
+	return {"done": r.done, "ticks": ticks, "result": result}
+
+
+# ---------------------------------------------------------------------- talk --
+func _talk(path: String) -> Dictionary:
+	var vectors = JSON.parse_string(FileAccess.get_file_as_string(path))
+	var out := {}
+	out["constants"] = {"ANSWERS": Conversation.ANSWERS, "REST_SECONDS": Conversation.REST_SECONDS,
+		"LAPSE_SECONDS": Conversation.LAPSE_SECONDS, "TURN_SECONDS": Conversation.TURN_SECONDS,
+		"PER_MINUTE": Conversation.PER_MINUTE, "REMARK_CHANCE": Conversation.REMARK_CHANCE,
+		"CLOSINGS": Conversation.CLOSINGS}
+	out["not_names"] = Minds.NOT_NAMES
+	var lines := []
+	for line in vectors["lines"]:
+		lines.append({"text": line["text"], "asks": Conversation.asks(line["text"]),
+			"wants_answer": Conversation.wants_answer(line["text"])})
+	out["lines"] = lines
+	var names := []
+	for pair in vectors["names"]:
+		names.append([pair[0], Minds.introduced_name(pair[0])])
+	out["names"] = names
+	var turns := []
+	for sequence in vectors["turns"]:
+		turns.append(_play(sequence))
+	out["turns"] = turns
+	# What Mara's template says to Kit's lines, in a world with the household.
+	var world = await make_world()
+	world.join("Kit", "being", 0)
+	var mara = world.agent("Mara").controller
+	var kit = world.agent("Kit")
+	var replies := []
+	for r in vectors["replies"]:
+		replies.append([r["text"], world.mind.answer(mara, kit, str(r["text"]))])
+	out["replies"] = replies
+	return out
+
+
+func _play(sequence: Dictionary) -> Dictionary:
+	var talk = Conversation.new(0)
+	var drawn := Drawn.new(sequence.get("draws", {}))
+	talk.rng = drawn
+	var got := []
+	for step in sequence["steps"]:
+		var at := int(step["at"])
+		if step.has("turn"):
+			got.append(talk.turn(at, str(step["turn"]), str(step.get("text", "")), bool(step.get("named", false)),
+				str(step.get("kind", "line")), float(step.get("grace", Conversation.TURN_SECONDS))))
+		elif step.has("said"):
+			talk.said(str(step["said"]))
+			got.append(null)
+		elif step.has("opened"):
+			talk.opened(at, str(step["opened"]))
+			got.append(null)
+		elif step.has("spoke"):
+			talk.spoke(at)
+			got.append(null)
+		elif step.has("may_say"):
+			got.append(talk.may_say(at))
+		elif step.has("budget"):
+			got.append(talk.budget_left(at))
+		elif step.has("talking"):
+			got.append(talk.talking_with(at, str(step["talking"])))
+		elif step.has("closing"):
+			got.append(talk.closing())
+		else:
+			got.append("unknown step")
+	return {"got": got, "left": drawn.left(), "problems": drawn.problems}

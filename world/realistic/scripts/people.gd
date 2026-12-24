@@ -23,9 +23,16 @@
 # house and stay out); per person or all, with the admin message "household_mode". A
 # scenario's script outranks a mode. In quiet and elsewhere nobody talks over a visitor who
 # is speaking near the being. Beings and visitors in a room someone leaves are told so.
+#
+# Talk is paced like people's (conversation.gd, the reference world's world/conversation.py):
+# one answer a turn, not every remark answered, a conversation closed after a few answers and
+# a rest from it after, and at most a few answers a minute. The pacing decides whether they
+# answer at all; the template, the person's own model, or the model hosting them decides what
+# they say.
 extends RefCounted
 
 const C = preload("res://scripts/consts.gd")
+const Conversation = preload("res://scripts/conversation.gd")
 
 const SEARCH_ORDER := ["living room", "kitchen", "study", "bedroom", "hall", "garden"]
 const HIDDEN_PLACES := ["gate", "away"]
@@ -264,11 +271,15 @@ class Person:
 	var state: Dictionary = {}
 	var scripted = false
 	var current = null
-	var replies: Array = []            # [tick, text]
+	var replies: Array = []            # [due tick, text, whom it answers or ""]
 	var inbox: Array = []              # [speaker, text, level]
 	var greeted: Dictionary = {}
 	var introduced: Dictionary = {}
 	var conversing: Dictionary = {}
+	# Turns, conversations that end, and a bound a minute (conversation.gd), on a random stream
+	# of their own (the routines' stream is untouched).
+	var conversations
+	var _thinking: Array = []          # whom their own model is still answering
 	var reacted: Dictionary = {}
 	var doing = "idle"
 	var talks = true
@@ -296,9 +307,6 @@ class Person:
 	var _resume_quietly = false        # a day resumed after a mode: without its lines
 	var _kept_out = false              # elsewhere moved them or skipped a step
 
-	static func _plans() -> Dictionary:
-		return load("res://scripts/people.gd").plans()
-
 	func _init(w, a, ch: Dictionary, s: int) -> void:
 		world = w
 		agent = a
@@ -306,6 +314,7 @@ class Person:
 		seed_value = s
 		rng.seed = s
 		stagger = s % 5
+		conversations = Conversation.new(20000 + s)
 		_init_beliefs()
 
 	# --------------------------------------------------------------- beliefs --
@@ -417,6 +426,42 @@ class Person:
 		_model_others(seen_agents, seen_things)
 		_react(seen_agents)
 
+	func sees(other) -> bool:
+		# Whether this person can see another body now (wide field, line of sight, light).
+		var me = agent
+		if not me.present or me.asleep or not other.present:
+			return false
+		var yaw: float = me.heading + me.gaze_yaw
+		if world.light_at(other.x, other.y) < C.MIN_LIGHT:
+			return false
+		var eye := Vector3(me.x, me.y, me.eye_z())
+		for p in other.points():
+			if absf(C.wrap(atan2(p.y - me.y, p.x - me.x) - yaw)) > C.PERSON_FIELD_OF_VIEW * 0.5:
+				continue
+			if world.line_clear(eye, p, [], me.id):
+				return true
+		return false
+
+	func witness(actor, thing_id: String) -> void:
+		# Someone moved a thing: if I saw them do it, I know where it went, and so do they (the
+		# reference world's witness: the thing itself may be out of my sight, behind a table).
+		var t = world.things.get(thing_id, null)
+		if t == null or actor == agent or not sees(actor):
+			return
+		var truth := _truth(t)
+		beliefs[thing_id] = truth
+		others.get_or_add(actor.id, {})[thing_id] = truth.duplicate()
+		# And the one who did it, seeing me watch, knows I saw it (A believes B believes what B
+		# could see while A saw B). The reference world leaves this to the doer's next look,
+		# which a box closed straight after can come too late for.
+		var doer = actor.controller
+		if doer != null and doer.has_method("sees") and doer.sees(agent):
+			doer.others.get_or_add(agent.id, {})[thing_id] = truth.duplicate()
+		if world.things.has(str(t.on)) and world.things[str(t.on)].lid:
+			var kinds: Array = inside.get_or_add(str(t.on), [])
+			if not kinds.has(t.kind):
+				kinds.append(t.kind)
+
 	func _notice_missing(seen_ids: Dictionary, fov: float) -> void:
 		var me = agent
 		var zone: String = world.layout.zone_at(Vector2(me.x, me.y))
@@ -432,10 +477,16 @@ class Person:
 				var box = world.things[str(b["where"])]
 				if box.lid and not box.open:
 					continue
+			if world.shut_in(str(b["where"])):
+				continue                       # a shut fridge shows nothing of what is in it
 			var d = Vector2(b["x"] - eye.x, b["y"] - eye.y)
 			if d.length() > 6.0:
 				continue
 			if d.length() > 0.3 and absf(C.wrap(d.angle() - yaw)) > fov * 0.5:
+				continue
+			# Out of the eyes' vertical field (a thing at their feet, looked over): not looked at,
+			# so not missed, as look() would not have seen it there either.
+			if absf(atan2(float(b["z"]) + 0.05 - eye.z, d.length()) - me.gaze_pitch) > C.PERSON_VERTICAL_VIEW * 0.5:
 				continue
 			if world.light_at(b["x"], b["y"], b["z"]) < C.MIN_LIGHT:
 				continue
@@ -470,20 +521,29 @@ class Person:
 			inbox.append([speaker, text, level])
 
 	func touched_by(other) -> void:
+		if not talks or silent_twin:
+			return
+		var turn = conversations.turn(world.tick, other.id, "", false, "touch")
+		if turn == null:
+			return                         # felt; their answer to it is still to come
 		var nm: String = other.name if agent.known.has(other.id) else ""
-		if talks:
-			_queue("Oh! Hello%s." % ((", " + nm) if nm != "" else ""), true, other.kind == "being")
-		conversing[other.id] = world.tick
+		var line := "Oh! Hello%s." % ((", " + nm) if nm != "" else "")
+		if turn == "close":
+			line += " " + conversations.closing()
+			conversing.erase(other.id)
+		elif conversations.open.has(other.id):
+			conversing[other.id] = world.tick
+		_queue(line, true, other.kind == "being", other.id)
 
-	func _queue(text: String, soon: bool = false, reply: bool = false) -> void:
+	func _queue(text: String, soon: bool = false, reply: bool = false, to: String = "") -> void:
 		# reply: it answers someone; in quiet nothing else is said, and away says nothing
-		# (a scenario's script outranks both).
+		# (a scenario's script outranks both). to: the body whose turn it answers.
 		if text == "" or silent_twin:
 			return
 		if not scripted and (mode == "away" or (mode == "quiet" and not reply)):
 			return
 		var delay = 1 if soon else 2 + rng.randi_range(0, 3)
-		replies.append([world.tick + delay, text])
+		replies.append([world.tick + delay, text, to])
 
 	func _addressed(speaker, text: String) -> bool:
 		var me = agent
@@ -527,8 +587,7 @@ class Person:
 					if not reacted.has(key0):
 						reacted[key0] = true
 						if mode == "quiet" and other.kind == "being" and other.gesture == "wave":
-							_queue("Hello there!" if not me.known.has(other.id) else "Hello, %s!" % other.name, false, true)
-							conversing[other.id] = world.tick
+							_gesture_turn(other, "Hello there!" if not me.known.has(other.id) else "Hello, %s!" % other.name, true)
 				continue
 			if greeted.get(other.id, -1) != world.day() and float(item["distance"]) < 6.0:
 				greeted[other.id] = world.day()
@@ -539,16 +598,28 @@ class Person:
 					introduced[other.id] = true
 					line += " I'm %s." % me.name
 				_queue(line)
+				conversations.opened(world.tick, other.id)     # they began it: it counts
 				conversing[other.id] = world.tick
 			if other.gesture != "":
 				var key = "%s|%d" % [other.id, other.gesture_until]
 				if not reacted.has(key):
 					reacted[key] = true
 					if other.gesture == "wave":
-						_queue("Hello there!" if not me.known.has(other.id) else "Hello, %s!" % other.name)
+						_gesture_turn(other, "Hello there!" if not me.known.has(other.id) else "Hello, %s!" % other.name)
 					elif other.gesture == "point" and other.gesture_target != null:
-						_queue(world.mind.name_of(self, other, str(other.gesture_target)))
-					conversing[other.id] = world.tick
+						_gesture_turn(other, world.mind.name_of(self, other, str(other.gesture_target)))
+
+	func _gesture_turn(other, line: String, reply: bool = false) -> void:
+		# A wave or a point answered, when it is their turn (conversation.gd).
+		var turn = conversations.turn(world.tick, other.id, "", false, "gesture")
+		if turn == null:
+			return
+		if turn == "close":
+			line = "%s %s" % [line, conversations.closing()]
+			conversing.erase(other.id)
+		elif conversations.open.has(other.id):
+			conversing[other.id] = world.tick
+		_queue(line, false, reply, other.id)
 
 	# --------------------------------------------------------------- schedule --
 	func _jitter(d: int, index: int) -> float:
@@ -578,7 +649,7 @@ class Person:
 			world._set_body_present(me, false)
 			return
 		var name_: String = active[1]
-		var p: Dictionary = _plans().get(name_, {})
+		var p: Dictionary = world.plans.get(name_, {})
 		current = active[0]
 		if not bool(p.get("present", true)):
 			world._set_body_present(me, false)
@@ -605,11 +676,14 @@ class Person:
 				plan = [rest_step]
 		doing = name_
 		routine = name_
-		if bool(character.get("key", false)) and world.doors.has("front_door"):
-			world.set_door("front_door", false)
-			world.doors["front_door"]["locked"] = not bool(p.get("present", true))
-			if name_ == "light_fire" or name_ == "evening":
-				world.set_fire(true)
+		if bool(character.get("key", false)):
+			var spots = world.household_spots
+			if spots.door_out != null:
+				world.set_door(str(spots.door_out), false)
+				world.doors[str(spots.door_out)]["locked"] = not bool(p.get("present", true))
+			var hearth = spots.spot("hearth")[0]
+			if (name_ == "light_fire" or name_ == "evening") and hearth != null:
+				world.set_fire(true, str(hearth))
 		world._sync_body(me, true)
 
 	func _schedule() -> void:
@@ -624,7 +698,7 @@ class Person:
 			return
 		if goal != null:                   # the day goes on: the routine's next part wins
 			_end_goal("cancelled", "time for %s" % active[1], false)
-		var part: Dictionary = _plans().get(active[1], {})
+		var part: Dictionary = world.plans.get(active[1], {})
 		var steps: Array = part.get("steps", []).duplicate(true)
 		if _resume_quietly:                # back after a household mode: no lines again
 			var kept = []
@@ -660,14 +734,13 @@ class Person:
 		_schedule()
 		_check_goal()
 		for text in world.mind.poll(self):
-			_queue(text, true, true)
+			_queue(text, true, true, str(_thinking.pop_front()) if not _thinking.is_empty() else "")
 		for entry in inbox:
 			var speaker = entry[0]
 			var text: String = entry[1]
 			history.append([speaker.name if agent.known.has(speaker.id) else "someone", text])
 			if talks and not silent_twin and _addressed(speaker, text) and _may_answer(speaker):
-				conversing[speaker.id] = world.tick
-				_respond(speaker, text)
+				_take_turn(speaker, text)
 		inbox = []
 		_answer_awaiting(false)
 		if history.size() > 12:
@@ -686,8 +759,39 @@ class Person:
 			if due >= 0:
 				action["say"] = replies[due][1]
 				history.append([me.name, replies[due][1]])
+				if str(replies[due][2]) != "":
+					conversations.said(str(replies[due][2]))     # the turn is over
 				replies.remove_at(due)
 		return action
+
+	func _take_turn(speaker, text: String) -> void:
+		# A line said to them: answered if it is their turn (conversation.gd), by whatever speaks
+		# for them (_respond), or the conversation closed.
+		var named: bool = C.words(text).has(agent.name.to_lower())
+		var grace: float = Conversation.TURN_SECONDS
+		if hosted and not scripted:            # their model's grace, and a little more
+			var People = load("res://scripts/people.gd")
+			grace = maxf(grace, float(People.host_settings().get("reply_grace_seconds", 12.0)) + 3.0)
+		var turn = conversations.turn(world.tick, speaker.id, text, named, "line", grace)
+		if turn == null:
+			return
+		if turn == "close":
+			_close_conversation(speaker, text)
+			return
+		if conversations.open.has(speaker.id):     # a question by name while resting: no new one
+			conversing[speaker.id] = world.tick
+		_respond(speaker, text)
+
+	func _close_conversation(speaker, text: String) -> void:
+		# Their last turn: a question is still answered (from their beliefs), then they close the
+		# conversation and go back to what they were doing. The closing turn is the pacing's
+		# own: no model is asked for it.
+		var answered: String = world.mind.grounded(self, speaker, text) if text != "" else ""
+		var line: String = conversations.closing()
+		conversing.erase(speaker.id)
+		_queue("%s %s" % [answered, line] if answered != "" else line, false, true, speaker.id)
+		if hosted:
+			_note_addressed(speaker, text, "closed")
 
 	func after_tick() -> void:
 		var me = agent
@@ -858,7 +962,7 @@ class Person:
 		# Where to wait out of the session's room: their day's own place if it is not in it,
 		# else the first of REFUGES that is not.
 		var candidates = []
-		var planned: Dictionary = _plans().get(routine, {})
+		var planned: Dictionary = world.plans.get(routine, {})
 		if planned.has("where"):
 			candidates.append(str(planned["where"]))
 		for z in REFUGES:
@@ -916,8 +1020,9 @@ class Person:
 				if world.furniture.has(target) or world.things.has(target):
 					out.append_array(_target_point(target))
 			"fire":
-				if world.furniture.has("hearth"):
-					out.append_array(_target_point("hearth"))
+				var hearth: String = str(step[2]) if step.size() > 2 else "hearth"
+				if world.furniture.has(hearth):
+					out.append_array(_target_point(hearth))
 			"open", "close":
 				if step.size() > 1 and world.things.has(str(step[1])):
 					out.append_array(_target_point(step[1]))
@@ -1037,9 +1142,11 @@ class Person:
 				return [true, null]
 			"arrive":
 				if not me.present:
-					var g: Vector2 = world.layout.gate
+					var g: Vector2 = world.layout.gate + Vector2(0.0, 0.4)    # by the gate, and in at the door
+					if not world.household_spots.outside():                   # no door out in this home: by its way in
+						g = world.layout.waypoints[world.household_spots.entrance]
 					world._set_body_present(me, true)
-					var spot: Vector2 = world.free_spot(g.x, g.y + 0.4, me.id)
+					var spot: Vector2 = world.free_spot(g.x, g.y, me.id)
 					me.x = spot.x
 					me.y = spot.y
 					me.heading = PI / 2.0
@@ -1067,13 +1174,7 @@ class Person:
 			"put":
 				return _put(str(step[1]), str(step[2]) if step.size() > 2 else "")
 			"open", "close":
-				var target: String = str(step[1])
-				var obj = world.resolve(me, target)
-				if obj[0] == null:
-					return [true, null]
-				if not world.within_reach(me, obj[0], obj[1]):
-					return _goto(target if world.furniture.has(target) or world.doors.has(target) else _point(target))
-				return [true, {"verb": kind, "target": target}]
+				return _open_close(str(step[1]), kind)
 			"put_away":
 				if me.holding != null and world.things.has(me.holding):
 					var home: String = world.things[me.holding].home
@@ -1084,18 +1185,24 @@ class Person:
 					return [true, {"verb": "drop"}]
 				return [true, null]
 			"fire":
+				var hearth: String = str(step[2]) if step.size() > 2 else "hearth"
+				if not world.furniture.has(hearth):
+					return [true, null]            # no hearth in this house (household_spots.gd)
 				if not state.get("there", false):
-					var r: Array = _goto("hearth")
+					var r: Array = _goto(hearth)
 					if not r[0]:
 						return r
 					state["there"] = true
-				world.set_fire(bool(step[1]))
-				world._noise("crackle" if bool(step[1]) else "hiss", world.furniture["hearth"]["center"].x,
-					world.furniture["hearth"]["center"].y, 0.3, "")
+				world.set_fire(bool(step[1]), hearth)
+				world._noise("crackle" if bool(step[1]) else "hiss", world.furniture[hearth]["center"].x,
+					world.furniture[hearth]["center"].y, 0.3, "")
 				return [true, null]
 			"unlock", "lock":
-				if world.doors.has(str(step[1])):
-					world.doors[str(step[1])]["locked"] = kind == "lock"
+				if world.doors.has(str(step[1])) and bool(character.get("key", false)):
+					var door: Dictionary = world.doors[str(step[1])]
+					door["locked"] = kind == "lock"
+					var mid: Vector2 = (door["a"] + door["b"]) * 0.5
+					world._noise("click", mid.x, mid.y, 0.2, "")
 				return [true, null]
 			"shut":
 				var did: String = str(step[1])
@@ -1134,20 +1241,23 @@ class Person:
 
 	# ---------------------------------------------------------------- hosting --
 	func _respond(speaker, text: String) -> void:
-		# Someone spoke to this person. Hosted (and no scenario running), their model gets
-		# reply_grace_seconds to answer, and the template answers if it has not; a question
-		# about what they are is always the owner's.
+		# Someone spoke to this person and it is their turn. Hosted (and no scenario running),
+		# their model gets reply_grace_seconds to answer, and the template answers if it has
+		# not; a question about what they are is always the owner's.
 		var People = load("res://scripts/people.gd")
 		var asks: bool = People.asks_nature(text)
 		if hosted and not scripted and not asks:
 			var fallback: String = world.mind.answer(self, speaker, text)
 			var uid = _note_addressed(speaker, text, null)
 			var grace = float(People.host_settings().get("reply_grace_seconds", 12.0))
-			awaiting[uid] = {"fallback": fallback, "due": world.tick + maxi(1, int(grace / C.TICK_SECONDS))}
+			awaiting[uid] = {"fallback": fallback, "due": world.tick + maxi(1, int(grace / C.TICK_SECONDS)),
+				"to": speaker.id}
 			return
 		var reply: String = world.mind.reply(self, speaker, text)
 		if reply != "":
-			_queue(reply, false, true)
+			_queue(reply, false, true, speaker.id)
+		else:
+			_thinking.append(speaker.id)       # their model is answering: the turn waits
 		if hosted:
 			_note_addressed(speaker, text, "deflected" if asks else "template")
 
@@ -1169,7 +1279,9 @@ class Person:
 			if all_ or world.tick >= int(e["due"]):
 				awaiting.erase(uid)
 				if str(e["fallback"]) != "":
-					_queue(str(e["fallback"]), true, true)
+					_queue(str(e["fallback"]), true, true, str(e.get("to", "")))
+				else:
+					conversations.said(str(e.get("to", "")))
 
 	func host(on: bool) -> void:
 		if on and not hosted:
@@ -1216,9 +1328,16 @@ class Person:
 				if _leads_in(st):
 					return [false, "keep out of the %s for now (household mode: elsewhere)" % mode_room]
 		if say != null and str(say) != "" and do_ == "talk":
+			var answered = null
+			var uid0 := _uid(reply_to)
+			if uid0 >= 0:
+				answered = awaiting.get(uid0, null)
+				awaiting.erase(uid0)
+			if answered == null:               # words of their own: the minute's bound
+				if not conversations.may_say(world.tick):
+					return [false, _enough()]
+				conversations.spoke(world.tick)
 			steps.append(["say", People.guard(People._one_line(str(say)).left(300), me.name)[0]])
-			if reply_to != null:
-				awaiting.erase(int(reply_to))
 		var saved = goal["saved"] if goal != null else [plan, routine]
 		if goal != null:
 			_end_goal("cancelled", "a new goal", false)
@@ -1248,13 +1367,33 @@ class Person:
 			return [false, "the household is quiet: speak only when the young one speaks to you", ""]
 		var g: Array = People.guard(line, me.name)
 		line = g[0]
+		var to := ""
 		if reply_to != null:
-			var uid := int(reply_to)
+			var uid := _uid(reply_to)
+			if uid < 0:
+				return [false, "reply_to is the id of what was said to them", ""]
 			if not awaiting.has(uid):
 				return [false, "too late: the template already answered", g[1]]
+			to = str(awaiting[uid].get("to", ""))
 			awaiting.erase(uid)
-		_queue(line, true, true)
+		elif not conversations.may_say(world.tick):
+			return [false, _enough(), g[1]]    # unasked: the minute's bound
+		else:
+			conversations.spoke(world.tick)
+		_queue(line, true, true, to)
 		return [true, line, g[1]]
+
+	static func _uid(reply_to) -> int:
+		# What was said to them, by its id (a JSON number arrives as a float); -1 if none.
+		if reply_to is int or reply_to is float:
+			return int(reply_to)
+		if reply_to is String and reply_to.is_valid_int():
+			return int(reply_to)
+		return -1
+
+	func _enough() -> String:
+		return "%s has said enough for now (%d lines a minute at most): speak when someone speaks to you" % [
+			agent.name, Conversation.PER_MINUTE]
 
 	func _check_goal() -> void:
 		if goal != null and world.tick >= int(goal["deadline"]):
@@ -1315,7 +1454,8 @@ class Person:
 			return "with " + world.agents[where].name
 		if world.furniture.has(where):
 			var k = str(world.furniture[where]["kind"])
-			return ("in the sink " if k == "sink" else "on the " + k + " ") + room
+			var inside: bool = k == "sink" or bool(world.furniture[where].get("opens", false))
+			return ("in the " if inside else "on the ") + k + " " + room
 		if world.things.has(where):
 			return "in the %s %s" % [world.things[where].kind, room]
 		return ("on the floor " + room) if zone != "garden" else "on the ground in the garden"
@@ -1428,7 +1568,8 @@ class Person:
 				for fid in world.furniture:
 					var f: Dictionary = world.furniture[fid]
 					if _norm(raw) == _norm(fid) or _norm(raw) == _norm(f["kind"]):
-						if f.get("surface", null) == null and not bool(f.get("drink", false)) and not bool(f.get("stove", false)):
+						if f.get("surface", null) == null and not bool(f.get("drink", false)) and not bool(f.get("stove", false)) \
+								and not bool(f.get("opens", false)):
 							return [null, "you cannot put things on the %s" % f["kind"]]
 						return [str(fid), ""]
 				var t := _thing_named(raw)
@@ -1453,6 +1594,10 @@ class Person:
 				var t2 := _thing_named(raw)
 				if t2 != "" and world.things[t2].lid:
 					return [t2, ""]
+				for fid in world.furniture:                # the fridge
+					if bool(world.furniture[fid].get("opens", false)) and \
+							(_norm(raw) == _norm(fid) or _norm(raw) == _norm(world.furniture[fid]["kind"])):
+						return [str(fid), ""]
 				return [null, "'%s' is not a door or a box that opens" % str(raw)]
 			"seat":
 				for fid in world.furniture:
@@ -1510,7 +1655,11 @@ class Person:
 						return [[], "%s: %s has no %s in this house" % [do_, agent.name, item.substr(1)]]
 				step.append(v)
 			steps.append(step)
-		return [steps, ""]
+		var adapted: Array = world.household_spots.adapt_steps(steps)   # this house's own spots (or none)
+		for lacking in adapted[1]:
+			if not str(lacking).begins_with("$") and not str(lacking).begins_with("@"):
+				return [[], "%s: there is no %s in this house" % [do_, lacking]]
+		return [adapted[0], ""]
 
 	func _rest(furn: String) -> Array:
 		# Lie down in their own bed and sleep; woken, they stay awake while someone talks to
@@ -1594,7 +1743,7 @@ class Person:
 		var me = agent
 		if me.holding != null:
 			return [false, {"verb": "drop"}]
-		var r: Array = _goto("gate")
+		var r: Array = _goto(world.household_spots.spot("gate")[0])   # or the way in, with no door out
 		if not r[0]:
 			return r
 		world._set_body_present(me, false)
@@ -1625,11 +1774,13 @@ class Person:
 		if world.furniture.has(t):
 			var ap = world.furniture[t].get("approach", null)
 			return Vector2(float(ap[0]), float(ap[1])) if ap != null else world.furniture[t]["center"]
-		if world.doors.has(t):
+		if world.doors.has(t):                       # before it, on their own side (any house)
 			var d: Dictionary = world.doors[t]
 			var mid: Vector2 = (d["a"] + d["b"]) * 0.5
-			var hall = Vector2(6.0, mid.y if absf(d["a"].y - d["b"].y) > 0.01 else 0.6)
-			return mid + (hall - mid).normalized() * 0.6 if hall.distance_to(mid) > 0.01 else mid
+			var n: Vector2 = (d["b"] - d["a"]).orthogonal().normalized()
+			if (Vector2(agent.x, agent.y) - mid).dot(n) < 0.0:
+				n = -n
+			return mid + n * 0.6
 		if world.things.has(t):
 			var p: Vector3 = world.thing_position(world.things[t])
 			return Vector2(p.x, p.y)
@@ -1735,6 +1886,12 @@ class Person:
 						state.erase("route")
 						return [true, null]
 					door["locked"] = false
+				if not world.within_reach(me, "door", door):
+					# Near it but turned away (a hand reaches only so far round): turn to it
+					# first, or they try to open it for ever, "too far to reach".
+					var f: Array = _face((door["a"] + door["b"]) * 0.5)
+					if not f[0]:
+						return f
 				return [false, {"verb": "open", "target": door["id"]}]
 		var moved = Vector2(me.x, me.y).distance_to(state["last"])
 		state["last"] = Vector2(me.x, me.y)
@@ -1789,6 +1946,14 @@ class Person:
 			var r: Array = _goto(state["spot"])
 			if not r[0]:
 				return r
+			var turned: Array = _face(Vector2(float(belief["x"]), float(belief["y"])))
+			if not turned[0]:                  # turn to where it should be first
+				return turned
+			var holder := str(belief["where"])
+			if world.shut_in(holder) and not state.get("opened", false):
+				state["opened"] = true         # in the fridge: open it, look in, close it after
+				plan.insert(1, ["verb", "close", holder])
+				return [false, {"verb": "open", "target": holder}]
 			look()
 			belief = where_is(thing_id)
 			if t != null and belief != null and world.within_reach(me, "thing", t) and t.held_by == null \
@@ -1808,15 +1973,12 @@ class Person:
 			state.erase("route")
 			state.erase("goal")
 			return [false, null]
-		for zone in SEARCH_ORDER:
+		for zone in _search_order():
 			if searched.has(zone):
 				continue
 			if mode == "elsewhere" and zone == mode_room and not scripted:
 				continue
 			var wp: Array = world.layout.zone_waypoints.get(zone, [])
-			if wp.is_empty():
-				searched.append(zone)
-				continue
 			var r2: Array = _goto(wp[0])
 			if not r2[0]:
 				return r2
@@ -1826,6 +1988,29 @@ class Person:
 			return [false, {}]
 		_queue("I can't find the %s." % kind)
 		return [true, null]
+
+	func _search_order() -> Array:
+		# The rooms to look through, in order: the designed house's order where this house has
+		# those rooms (an imported home's aliases count, once each), then its other rooms; the
+		# garden only if a door leads there.
+		var layout = world.layout
+		var seen := {}
+		var out := []
+		var rooms: Array = SEARCH_ORDER.duplicate()
+		for z in layout.zones:
+			rooms.append(str(z["name"]))
+		for zone in rooms:
+			var names := []
+			for n in layout.zone_waypoints.get(zone, []):
+				if layout.waypoints.has(n):
+					names.append(str(n))
+			if names.is_empty() or seen.has(names[0]) or out.has(zone):
+				continue
+			if zone == "garden" and not world.household_spots.outside():
+				continue
+			seen[names[0]] = true
+			out.append(zone)
+		return out
 
 	func _put(thing_id: String, target: String) -> Array:
 		var me = agent
@@ -1845,9 +2030,7 @@ class Person:
 		var dest = world.resolve(me, target)
 		if dest[0] == null:
 			return [true, {"verb": "drop"}]
-		if dest[0] == "thing" and dest[1].lid and not dest[1].open:
-			if world.within_reach(me, "thing", dest[1]):
-				return [false, {"verb": "open", "target": target}]
+		var lidded: bool = (dest[0] == "thing" and dest[1].lid) or (dest[0] == "furniture" and bool(dest[1].get("opens", false)))
 		if not world.within_reach(me, dest[0], dest[1]):
 			var spot = state.get("put_spot", null)
 			if spot == null:
@@ -1860,13 +2043,64 @@ class Person:
 			var r3: Array = _goto(spot)
 			if not r3[0]:
 				return r3
-			state.erase("put_spot")
-			if not world.within_reach(me, dest[0], dest[1]):
-				var f = _face(target)
-				if not f[0]:
-					return f
+			var f: Array = _turn_to_reach(dest[0], dest[1])
+			if not f[0]:
+				return f
+		if lidded and not bool(dest[1].open if dest[0] == "thing" else dest[1].get("open", false)):
+			return [false, {"verb": "open", "target": target}]   # the box's lid or the fridge: open it first
+		if lidded:
+			plan.insert(1, ["verb", "close", target])            # and close it after
 		_after_put = [thing_id, target]
 		return [true, {"verb": "put", "target": target}]
+
+	func _turn_to_reach(kind: String, obj) -> Array:
+		# Near enough but turned away from it: turn to face it first (a hand reaches only so far
+		# round). Already within reach, nothing to do. (Without it, a person putting a thing in
+		# something at their back was told it is too far to reach and dropped it on the floor.)
+		if world.within_reach(agent, kind, obj) or int(state.get("turned", 0)) > 40:
+			return [true, null]
+		state["turned"] = int(state.get("turned", 0)) + 1
+		var centre: Vector2 = obj["center"] if kind == "furniture" else Vector2(world.thing_position(obj).x, world.thing_position(obj).y)
+		return _face(centre)
+
+	func _open_close(target: String, verb: String) -> Array:
+		# Go up to a door, a box or the fridge and open or close it (the reference world's).
+		var me = agent
+		var r = world.resolve(me, target)
+		var kind = r[0]
+		var obj = r[1]
+		if not (kind == "door" or (kind == "thing" and obj.lid) or (kind == "furniture" and bool(obj.get("opens", false)))):
+			return [true, null]
+		var is_open: bool = obj.open if kind == "thing" else bool(obj.get("open", false))
+		if is_open == (verb == "open"):
+			return [true, null]
+		var centre: Vector2
+		if kind == "door":
+			var mid: Vector2 = (obj["a"] + obj["b"]) * 0.5
+			var n: Vector2 = (obj["b"] - obj["a"]).orthogonal().normalized()
+			if (Vector2(me.x, me.y) - mid).dot(n) < 0.0:
+				n = -n
+			centre = mid
+			if not state.has("spot"):
+				state["spot"] = mid + n * 0.6           # before it, on their own side
+		elif kind == "furniture":                        # the fridge: stand at its front
+			centre = obj["center"]
+			if not state.has("spot"):
+				var ap = obj.get("approach", null)
+				state["spot"] = Vector2(float(ap[0]), float(ap[1])) if ap != null else stand_near(centre.x, centre.y)
+		else:
+			var tp: Vector3 = world.thing_position(obj)
+			centre = Vector2(tp.x, tp.y)
+			if not state.has("spot"):
+				state["spot"] = stand_near(centre.x, centre.y)
+		if not world.within_reach(me, kind, obj):
+			var g: Array = _goto(state["spot"])
+			if not g[0]:
+				return g
+		var f: Array = _face(centre)
+		if not f[0]:
+			return f
+		return [true, {"verb": verb, "target": target}]
 
 
 # ------------------------------------------------------------------ how people speak --
@@ -1876,7 +2110,7 @@ static func describe_where(world, person, b: Dictionary) -> String:
 		return "I have it" if where == person.agent.id else "%s has it" % world.agents[where].name
 	if world.furniture.has(where):
 		var k = str(world.furniture[where]["kind"])
-		return ("in the " if k == "sink" else "on the ") + k
+		return ("in the " if k == "sink" or bool(world.furniture[where].get("opens", false)) else "on the ") + k
 	if world.things.has(where):
 		return "in the " + str(world.things[where].kind)
 	var kinds = {}

@@ -48,6 +48,13 @@ const FALL_CHANCE := 0.25
 const FRONT_PLACES := ["forehead", "cheek", "nose", "chin", "chest"]
 const FACE_PLACES := ["forehead", "cheek", "nose", "chin"]
 
+# What waits for an observation. A body that does not observe keeps only the newest this many
+# lines heard, events and sounds (and pieces of a visitor's voice): a being whose connection
+# dropped keeps its body in the house, and would otherwise keep them for as long as it is
+# away (docs/soak.md, G). 600 is two minutes of world time with something heard every tick;
+# a client observes at least every few seconds, so it loses nothing. world/world.py's too.
+const UNOBSERVED_KEEP := 600
+
 # Physics layers (bits). Sight rays use WORLD only, hearing rays PARTITIONS only.
 const L_WORLD := 1          # walls, floors, furniture, closed doors, fences
 const L_BODIES := 2         # humanoids

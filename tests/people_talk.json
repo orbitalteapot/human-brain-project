@@ -1,0 +1,178 @@
+{
+  "about": "How the household talks, as test vectors both worlds are checked against: the reference world's world/conversation.py and world/minds.py (tests/test_conversation.py) and the realistic world's conversation.gd and minds.gd (tests/godot_people_checks.gd, run by tests/test_conversation.py with Godot). 'constants' are the numbers both use. 'lines': whether a line is a question (asks) and whether it is answered whenever they talk at all (wants_answer). 'names': the name a line gives for its speaker, or '' for none. 'replies': what Mara's template says to Kit's line ('nice': the introduction answered, or null: never 'Nice to meet you'). 'turns': one person's conversations, step by step at world ticks of 0.2 s; 'draws' are their random stream's values in order, by kind (limit: a conversation's answers; remark: a plain remark's chance, answered below 0.6; rest: the seconds of a rest; closing: which closing line), so the sequences do not depend on either world's random generator.",
+  "constants": {
+    "ANSWERS": [4, 6],
+    "REST_SECONDS": [120.0, 300.0],
+    "LAPSE_SECONDS": 20.0,
+    "TURN_SECONDS": 15.0,
+    "PER_MINUTE": 6,
+    "REMARK_CHANCE": 0.6,
+    "CLOSINGS": ["Anyway, I'd better get on.", "Right, I'll get on now.", "Let's talk again later.", "Well, back to what I was doing."]
+  },
+  "lines": [
+    {"text": "Nell, where is it", "asks": true, "wants_answer": true},
+    {"text": "is it raining?", "asks": true, "wants_answer": true},
+    {"text": "Is it?", "asks": true, "wants_answer": true},
+    {"text": "what time is it", "asks": true, "wants_answer": true},
+    {"text": "where's the cup", "asks": true, "wants_answer": true},
+    {"text": "Ok, can you help", "asks": true, "wants_answer": true},
+    {"text": "  How are you", "asks": true, "wants_answer": true},
+    {"text": "I like trees", "asks": false, "wants_answer": false},
+    {"text": "ba ba", "asks": false, "wants_answer": false},
+    {"text": "Mara!", "asks": false, "wants_answer": false},
+    {"text": "This is fine.", "asks": false, "wants_answer": false},
+    {"text": "history is fun", "asks": false, "wants_answer": false},
+    {"text": "byebye", "asks": false, "wants_answer": false},
+    {"text": "", "asks": false, "wants_answer": false},
+    {"text": "Thank you!", "asks": false, "wants_answer": true},
+    {"text": "thanks", "asks": false, "wants_answer": true},
+    {"text": "hello there", "asks": false, "wants_answer": true},
+    {"text": "hi", "asks": false, "wants_answer": true},
+    {"text": "Good morning, Mara", "asks": false, "wants_answer": true},
+    {"text": "good night", "asks": false, "wants_answer": true},
+    {"text": "Please pass the bread", "asks": false, "wants_answer": true},
+    {"text": "sorry", "asks": false, "wants_answer": true},
+    {"text": "Bye!", "asks": false, "wants_answer": true}
+  ],
+  "names": [
+    ["i'm not sure what you mean", ""], ["I'm not sure", ""], ["I'm Not sure", ""], ["I'm fine", ""],
+    ["I'm Fine, thanks", ""], ["I'm here", ""], ["I'm Here!", ""], ["I'm sorry", ""], ["I'm Sorry.", ""],
+    ["I'm tired", ""], ["I'm Tired", ""], ["I'm back", ""], ["I'm Back!", ""], ["i'm kit", ""],
+    ["I am going home", ""], ["call me later", ""], ["Call me Later", ""], ["call me maybe", ""],
+    ["my name is not important", ""], ["my name is very long", ""], ["I'm so happy", ""], ["I'm the one", ""],
+    ["I'm a bird", ""], ["I'm looking for the ball", ""], ["my name is going", ""], ["what's my name?", ""],
+    ["I'm hungry", ""], ["I'm Going now", ""], ["I'm Sleeping", ""], ["the ball is in the box", ""], ["", ""],
+    ["My name is Kit", "Kit"], ["my name is kit", "Kit"], ["My name's Kit.", "Kit"], ["Call me Kit", "Kit"],
+    ["I'm Kit.", "Kit"], ["Hello, I'm Kit!", "Kit"], ["I am Kit", "Kit"], ["Hi there. I'm Sterling.", "Sterling"],
+    ["I'm not sure, but call me Robin", "Robin"], ["my name is Anne-Marie", "Anne-Marie"], ["I'M Kit", "Kit"]
+  ],
+  "replies": [
+    {"text": "My name is Kit", "nice": "Nice to meet you, Kit."},
+    {"text": "Call me Sterling", "nice": "Nice to meet you, Sterling."},
+    {"text": "I am Robin.", "nice": "Nice to meet you, Robin."},
+    {"text": "I'm Mara.", "nice": null},
+    {"text": "I am Teo", "nice": null},
+    {"text": "my name is Nell", "nice": null},
+    {"text": "i'm not sure what you mean", "nice": null},
+    {"text": "I'm Not sure", "nice": null},
+    {"text": "I'm tired", "nice": null},
+    {"text": "call me later", "nice": null}
+  ],
+  "turns": [
+    {
+      "about": "one answer a turn; a conversation closes after its answers; resting, only a question by name or a touch is answered; rested, a new one begins",
+      "draws": {"limit": [4, 5], "rest": [150.0], "closing": [1]},
+      "steps": [
+        {"at": 0, "turn": "kit", "text": "Mara, where is the ball?", "named": true, "expect": "answer"},
+        {"at": 1, "turn": "kit", "text": "Mara, where is the cup?", "named": true, "expect": null},
+        {"at": 2, "turn": "kit", "text": "what time is it?", "expect": null},
+        {"at": 5, "said": "kit"},
+        {"at": 50, "turn": "kit", "text": "where is the cup?", "expect": "answer"},
+        {"at": 51, "said": "kit"},
+        {"at": 100, "turn": "kit", "text": "what time is it?", "expect": "answer"},
+        {"at": 101, "said": "kit"},
+        {"at": 150, "turn": "kit", "text": "hello", "expect": "answer"},
+        {"at": 151, "said": "kit"},
+        {"at": 152, "talking": "kit", "expect": true},
+        {"at": 200, "turn": "kit", "text": "where is the ball?", "expect": "close"},
+        {"at": 200, "closing": true, "expect": "Right, I'll get on now."},
+        {"at": 201, "talking": "kit", "expect": false},
+        {"at": 205, "said": "kit"},
+        {"at": 210, "turn": "kit", "text": "where is the cup?", "expect": null},
+        {"at": 220, "turn": "kit", "text": "hello!", "expect": null},
+        {"at": 230, "turn": "kit", "text": "Mara!", "named": true, "expect": null},
+        {"at": 260, "turn": "kit", "text": "Mara, where is the cup?", "named": true, "expect": "answer"},
+        {"at": 261, "said": "kit"},
+        {"at": 320, "turn": "kit", "kind": "touch", "expect": "answer"},
+        {"at": 321, "said": "kit"},
+        {"at": 949, "turn": "kit", "text": "hello", "expect": null},
+        {"at": 950, "turn": "kit", "text": "hello", "expect": "answer"},
+        {"at": 951, "talking": "kit", "expect": true}
+      ]
+    },
+    {
+      "about": "the first remark is answered; after it a plain remark only when the draw is below 0.6; a greeting, thanks or a name always",
+      "draws": {"limit": [6], "remark": [0.3, 0.9, 0.59, 0.6]},
+      "steps": [
+        {"at": 0, "turn": "kit", "text": "I like trees", "expect": "answer"},
+        {"at": 1, "said": "kit"},
+        {"at": 10, "turn": "kit", "text": "I like the garden", "expect": "answer"},
+        {"at": 11, "said": "kit"},
+        {"at": 20, "turn": "kit", "text": "the sky is blue", "expect": null},
+        {"at": 30, "turn": "kit", "text": "ba ba", "expect": "answer"},
+        {"at": 31, "said": "kit"},
+        {"at": 40, "turn": "kit", "text": "mm", "expect": null},
+        {"at": 50, "turn": "kit", "text": "thank you", "expect": "answer"},
+        {"at": 51, "said": "kit"},
+        {"at": 60, "turn": "kit", "text": "you know, Mara", "named": true, "expect": "answer"}
+      ]
+    },
+    {
+      "about": "at most six answers a minute, to anyone; a line of their own counts too",
+      "draws": {"limit": [6, 6, 6, 6, 6, 6, 6]},
+      "steps": [
+        {"at": 0, "turn": "kit", "text": "hello", "expect": "answer"},
+        {"at": 1, "turn": "ann", "text": "hello", "expect": "answer"},
+        {"at": 2, "turn": "bo", "text": "hello", "expect": "answer"},
+        {"at": 3, "turn": "cy", "text": "hello", "expect": "answer"},
+        {"at": 4, "turn": "di", "text": "hello", "expect": "answer"},
+        {"at": 5, "turn": "ed", "text": "hello", "expect": "answer"},
+        {"at": 6, "turn": "fy", "text": "where is the ball?", "expect": null},
+        {"at": 7, "may_say": true, "expect": false},
+        {"at": 299, "budget": true, "expect": 0},
+        {"at": 300, "budget": true, "expect": 1},
+        {"at": 300, "turn": "fy", "text": "where is the ball?", "expect": "answer"},
+        {"at": 300, "may_say": true, "expect": false},
+        {"at": 302, "may_say": true, "expect": true},
+        {"at": 302, "spoke": true},
+        {"at": 302, "budget": true, "expect": 1}
+      ]
+    },
+    {
+      "about": "a conversation nobody speaks in for 20 s is over by itself; a new one begins with its first remark answered",
+      "draws": {"limit": [4, 4]},
+      "steps": [
+        {"at": 0, "turn": "kit", "text": "hi", "expect": "answer"},
+        {"at": 1, "said": "kit"},
+        {"at": 100, "talking": "kit", "expect": true},
+        {"at": 101, "talking": "kit", "expect": false},
+        {"at": 110, "turn": "kit", "text": "I like trees", "expect": "answer"}
+      ]
+    },
+    {
+      "about": "a greeting of their own opens a conversation and counts as an answer",
+      "draws": {"limit": [4, 4], "rest": [200.0], "closing": [3]},
+      "steps": [
+        {"at": 0, "opened": "kit"},
+        {"at": 1, "talking": "kit", "expect": true},
+        {"at": 10, "turn": "kit", "text": "hello", "expect": "answer"},
+        {"at": 11, "said": "kit"},
+        {"at": 20, "turn": "kit", "text": "where is the ball?", "expect": "answer"},
+        {"at": 21, "said": "kit"},
+        {"at": 30, "turn": "kit", "text": "thanks", "expect": "answer"},
+        {"at": 31, "said": "kit"},
+        {"at": 40, "turn": "kit", "text": "how are you?", "expect": "close"},
+        {"at": 40, "closing": true, "expect": "Well, back to what I was doing."},
+        {"at": 41, "said": "kit"},
+        {"at": 1039, "turn": "kit", "text": "hello", "expect": null},
+        {"at": 1040, "turn": "kit", "text": "hello", "expect": "answer"}
+      ]
+    },
+    {
+      "about": "a gesture and a touch are answered; a turn waits its grace for its answer (each line said meanwhile keeps the conversation going)",
+      "draws": {"limit": [6]},
+      "steps": [
+        {"at": 0, "turn": "kit", "kind": "gesture", "expect": "answer"},
+        {"at": 1, "turn": "kit", "kind": "touch", "expect": null},
+        {"at": 2, "said": "kit"},
+        {"at": 3, "turn": "kit", "kind": "touch", "expect": "answer"},
+        {"at": 4, "said": "kit"},
+        {"at": 10, "turn": "kit", "text": "hello", "grace": 27.0, "expect": "answer"},
+        {"at": 60, "turn": "kit", "text": "hello?", "expect": null},
+        {"at": 110, "turn": "kit", "text": "hello?", "expect": null},
+        {"at": 144, "turn": "kit", "text": "hello?", "expect": null},
+        {"at": 146, "turn": "kit", "text": "hello", "expect": "answer"}
+      ]
+    }
+  ]
+}
