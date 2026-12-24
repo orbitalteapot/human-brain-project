@@ -47,6 +47,7 @@ from .regions import senses as sense_tokens
 from .regions.borrowed import BorrowedAuditoryCortex, BorrowedVisualCortex, blank_tokens
 from .regions.connectome import Wiring, for_brain as connectome_for   # connectome
 from .embodiment import wiring as embodied                            # embodiment
+from .selfhood import empathy as social                               # friendship
 from .regions import (
     AssociationCortex,
     AuditoryCortex,
@@ -165,6 +166,11 @@ class Brain(nn.Module):
         self.connectome = connectome_for(cfg)
         self._connectome_probe = None
         # <<< connectome
+        # >>> friendship: who is here as it feels about them, and how they feel
+        # (brain/selfhood/empathy.py) — a brain with a body only; made on its own random
+        # stream, so every region above is initialised as it was. None otherwise.
+        social.build(self, cfg)
+        # <<< friendship
 
     # ------------------------------------------------------------------ memory
     def initial_memory(self, batch_size: int, device: torch.device) -> torch.Tensor:
@@ -506,6 +512,7 @@ class Brain(nn.Module):
 
         # >>> embodiment: the scene, and the body felt (brain/embodiment/wiring.py)
         scene, interoception, drives = embodied.sense(self, world, interoception, drives)
+        scene = social.sense(self, scene, world)          # friendship: each person's bond
         # <<< embodiment
 
         # The thalamus relays the interoceptive state, not a zero vector. When no
@@ -631,6 +638,7 @@ class Brain(nn.Module):
         if self_tokens is not None:
             output["self_tokens"] = self_tokens
         embodied.finish(output, workspace, scene)                       # embodiment
+        social.finish(self, output, world)               # friendship: how they seem to feel
         # >>> connectome: what is read outside encode, and this moment's sources
         if wiring is not None:
             wiring.finish(self, output, seen=seen, heard=heard,

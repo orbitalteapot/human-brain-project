@@ -1,0 +1,680 @@
+# The owner's operations manual
+
+What the owner does once the life runs: the daily and weekly checks, what to do when
+something fails, enrolling and withdrawing people, updating the code, backups, and the
+day it moves into a robot. Setting it all up the first time is [setup.md](setup.md).
+Researchers have their own [handbook](research/handbook.md). Written on 24 December 2026.
+
+Commands are for the Spark set up with its own accounts ([setup.md](setup.md), step 5):
+the life runs as `hbp-life`, the record is written by `hbp-record`, and you are in the
+group `hbp-research`, which reads the record. Run them from your services' checkout,
+`/srv/hbp/code`, unless a step says otherwise. Two shorthands are used throughout:
+
+```bash
+cd /srv/hbp/code
+L=/srv/hbp/life/human-brain-project          # the life's own clone: its checkpoints, workspace, corpora
+AS_LIFE="sudo -u hbp-life env HOME=/srv/hbp/life /srv/hbp/code/.venv/bin/python"
+```
+
+`$AS_LIFE -m ...` runs your checkout's code as the life's account. You cannot `cd` into
+the life's folders yourself (they are its own), so give its files by absolute path.
+
+| | Two accounts (step 5) | Single user (step 4 only) |
+|---|---|---|
+| the record | `/srv/hbp/research` | `~/human-brain-project/research` |
+| the life's files | `/srv/hbp/life/human-brain-project/` | `~/human-brain-project/` |
+| units | `sudo systemctl ...`, `journalctl -u hbp-life` | `systemctl --user ...`, `journalctl --user -u hbp-life` |
+| lift the welfare pause | `python -m brain.research.recorder resume --reason TEXT` | `python -m brain.research resume --life http://127.0.0.1:8080 --reason TEXT` |
+| forgetting someone | the record lent to the life's account (section 6) | `python -m brain.research.participants withdraw R01 --checkpoint checkpoints/life.pt` with the life stopped |
+
+## 1. What runs, and when
+
+| When (Spark time) | What | Unit |
+|---|---|---|
+| always | the record's writer | `hbp-record.service` |
+| always | the life (`run_life.py`) | `hbp-life.service` |
+| always | the device coordinator | `hbp-coordinator.service` |
+| always | the research page, port 8090 | `hbp-research-page.service` |
+| 01:00-05:00 | its night, inside the life (diary, relive, consolidate, practice, connect, tune, improve) | (`hbp-life`) |
+| 05:30 | the daily battery on a fork of the newest checkpoint, on the CPU | `hbp-battery.timer` |
+| 06:10 (up to 10 min later) | the daily anchor: the record's newest hash to another machine | `hbp-anchor.timer` |
+
+On the world PC: `hbp-world.service` (user unit) and the person-runner (`python -m
+world.people_host`, started by hand, [setup.md](setup.md) step 3). On the GPU PC:
+`hbp-features`, `hbp-teacher` and `hbp-asr` (user units).
+
+## 2. Every morning
+
+After 06:30, so the night, the battery and the anchor have all run.
+
+**1. Every machine is green.** On each, a green/red list with the fix under each red:
+
+```bash
+# the Spark
+.venv/bin/python system_check.py --role spark --world ws://worldpc:8800 --preset spark-donor \
+    --modalities text,hearing,scene --admin-token-file ~/.config/hbp/world-admin-token \
+    --life http://127.0.0.1:8080 --page-token-file ~/.config/hbp/page-token
+# the world PC
+python system_check.py --role world --world ws://127.0.0.1:8800 --admin-token-file world/realistic/.admin-token \
+    --being-token-file world/realistic/.being-token --asr http://gpu-pc:8300/v1
+# the GPU PC
+python system_check.py --role gpu
+# each phone or small PC serving a person's model
+python system_check.py --role phone
+```
+
+On the Spark it also checks that the life runs as `hbp-life` and cannot read your
+tokens, that the writer runs as `hbp-record` and refuses other accounts, and that the
+newest anchor is under 26 hours old.
+
+**2. The night.** It should have run and finished by 05:00:
+
+```bash
+journalctl -u hbp-life --since "today 00:50" | grep -E "\[night\]|Night [0-9]"
+```
+
+Look for `[night] bedtime`, the report (`Night 01:00-05:00: slept ... to ...`, then one
+line per phase with its minutes and summary), and `[night] awake`. `[night] failed:`
+means the night stopped with an error; the morning still comes (section 4). The life's
+page (`http://spark:8080/mind`, with your page token) shows whether it is awake.
+
+**3. The battery.**
+
+```bash
+journalctl -u hbp-battery --since today | tail -n 20
+```
+
+The last line says `[battery] delivered: ...` (the measures written into the record) or
+`[battery] stopped: ...` and why. The development report on the research page draws
+each measure across days.
+
+**4. The anchor.**
+
+```bash
+journalctl -u hbp-anchor --since today | tail -n 5
+systemctl list-timers 'hbp-*'
+```
+
+A refused push means the chain no longer passes through an earlier anchor: the record
+was rewritten. Treat that as an incident: stop and read section 4, "The anchor push
+refused".
+
+**5. Welfare.**
+
+```bash
+.venv/bin/python -m brain.research.recorder status                  # "paused": null, or the pause
+.venv/bin/python -m brain.research.welfare --root /srv/hbp/research alerts -n 20
+```
+
+Read every alert. A pause from a welfare rule lifts by itself after its next night's
+report; section 5 says when and how to lift one sooner.
+
+**6. What it changed in itself.**
+
+```bash
+$AS_LIFE -m brain.guard.selfchange list --repo $L
+sudo -u hbp-life git -C $L log --oneline -10
+sudo -u hbp-life git -C $L status --short
+```
+
+Each change is listed with its status (`applied`, `undone`, `refused`, `failed`, `new`:
+waiting for you). Read the diff of anything new (`$AS_LIFE -m brain.guard.selfchange show
+ID --repo $L`). A commit that is neither yours (brought in by an update, section 8) nor in
+the list, or a file changed without a commit (`status`), did not go through the gate:
+investigate it ([security-review.md](security-review.md), H1).
+
+## 3. Every week
+
+**Disk.** `system_check.py` turns red under 60 GiB free beside the checkpoints. Watch the
+growth:
+
+```bash
+df -h /srv/hbp
+sudo du -sh /srv/hbp/research $L/checkpoints $L/experiments $L/workspace $L/corpora
+```
+
+| What | Grows by |
+|---|---|
+| the record (`/srv/hbp/research/days`) | 0.43-0.58 GB a day at one state sample a second ([research/capture.md](research/capture.md), "Cost"): about 160-210 GB a year. Never delete or compress day files: the chain is read from `.jsonl` |
+| the checkpoints | rewritten each night (the brain with its optimizer state, about 40 GB for `spark-donor`), plus its logs and memory |
+| battery experiments (`$L/experiments/battery-*`) | records only; the last 7 are kept |
+| research forks (`$L/experiments/<id>`) | **a full copy of the life each, about 40 GB, kept until you remove it** (section 7) |
+
+**The anchors against the other machine.** The morning check reads the local copy. Once
+a week walk the chain through the other machine's log too (the key is the record
+account's):
+
+```bash
+sudo -u hbp-record env HOME=/srv/hbp/record /srv/hbp/code/.venv/bin/python -m brain.research.anchor check \
+    --root /srv/hbp/research --key /srv/hbp/record/.ssh/hbp-anchor --ssh hbp-anchor@<anchor machine>
+```
+
+It says which anchors hold and, if one does not, between which rows history changed, and
+where the two logs disagree.
+
+**The whole chain.** `.venv/bin/python -m brain.research --root /srv/hbp/research verify`
+(it reads the whole record; it takes a while on a long life).
+
+**The welfare rules against the week.** `... welfare --root /srv/hbp/research replay`
+says what the rules would have raised. Use it before you change a threshold (section 5).
+
+**People.** `... participants --root /srv/hbp/research list`: who is registered, with
+what consent. Anyone who has stopped coming may be asked whether they want to withdraw.
+
+## 4. When something fails
+
+### The night overran, or failed
+
+The night runs inside the life. Each phase gets its share of the time left, and the last
+15 minutes are kept for saving, so a slow phase shortens the others, not the morning. The
+body stays asleep until the night's work is done.
+
+- **It is still asleep long after 05:00.** Look at the log for the phase it is in. If
+  the log has not moved for an hour, restart the life: `sudo systemctl restart
+  hbp-life`. The brain's weights are saved only at the end of a night, so a restart
+  mid-night loses that night's changes; the checkpoint saved the morning before stays.
+- **`[night] failed: ...`.** The error is on that line. A failed night writes a `report`
+  row saying so. Its changes were not saved. If it fails again the next night with the
+  same error, it is a bug: undo the latest self-change if one touched that phase (next
+  item), or update the code.
+- The battery never starts inside the night window or while a training run writes the
+  checkpoint, so a late night can make it skip a day. That is a missing point in the
+  development report, not a fault.
+
+### A self-change broke the start
+
+The unit restarts the life every 30 s, so stop it first:
+
+```bash
+sudo systemctl stop hbp-life
+journalctl -u hbp-life -n 80                          # the error, and the file it is in
+$AS_LIFE -m brain.guard.selfchange list --repo $L     # the newest applied change
+$AS_LIFE -m brain.guard.selfchange show <ID> --repo $L
+$AS_LIFE -m brain.guard.selfchange undo <ID> --repo $L   # a revert commit in its clone
+sudo systemctl start hbp-life
+journalctl -u hbp-life -f
+```
+
+`undo` takes only an `applied` change. If the breaking change is not in the list (not
+made through the gate), look with `sudo -u hbp-life git -C $L log -p -3` and revert it
+with git as `hbp-life`. Never run git in its clone as yourself.
+
+### The writer is down
+
+Signs: `hbp-life` refuses to start ("the record's writer did not answer"), or its log
+counts rows not written, or `recorder status` gets no answer.
+
+```bash
+systemctl status hbp-record
+journalctl -u hbp-record -n 50
+```
+
+- **A mistake in `/etc/hbp/welfare.toml`**: the writer refuses to start and names the
+  file and the key. Fix it (`sudoedit /etc/hbp/welfare.toml`), or move it aside to use
+  the defaults.
+- **The record still lent to the life's account** after a forgetting (section 6): the
+  writer cannot write its own files. `sudo deploy/accounts.sh --owner $USER` takes it
+  back.
+- **A full disk**: free space (section 3).
+
+Then `sudo systemctl restart hbp-record`. A running life connects again at its next row;
+no restart is needed. Rows the life tried to write while the writer was down are lost
+(the life counts them; a row is never retried, so none is written twice). Write a note
+saying when it was down:
+
+```bash
+HBP_RECORD_SOCKET=/run/hbp-record/record.sock .venv/bin/python -m brain.research \
+    --root /srv/hbp/research note "the record's writer was down from 14:02 to 14:40 UTC; rows from then are missing" --who Owner
+```
+
+### A host is missing
+
+`system_check.py` names it. By machine:
+
+- **GPU PC** (feature host, teacher host, ASR host): `systemctl --user status
+  hbp-features hbp-teacher hbp-asr` and `journalctl --user -u hbp-features -n 50` there.
+  Without the feature host the entity's borrowed senses are dark; without the ASR host a
+  visitor's speech reaches it as sound only (typed lines still work: tell the
+  researchers).
+- **A device the coordinator no longer knows** (`... distributed status` shows it
+  missing):
+
+  ```bash
+  $AS_LIFE -m brain.distributed status
+  $AS_LIFE -m brain.distributed pair --name gpu-pc --address spark:47475   # prints a join code
+  ```
+
+  Then on the GPU PC put the new code in `~/.config/hbp/host.env` or `teacher.env` and
+  restart that unit.
+- **The world PC**: `systemctl --user status hbp-world` there. When the world is back,
+  check the life's log; restart the life if it does not live again.
+- **A person's model** (a phone): the world talks for that person with templates and
+  tries the model again every five minutes. Charge the phone, check it is on the home
+  Wi-Fi.
+
+### The world refuses the life, or a researcher
+
+- **The life cannot join** ("refused"): the world's being or admin token changed (a
+  token file deleted on the world PC makes a new one). Copy the new file to
+  `~/.config/hbp/world-being-token` or `world-admin-token` (`chmod 600`), then
+  `sudo deploy/accounts.sh --owner $USER` gives the life its copy, and restart `hbp-life`.
+- **A researcher is refused**: the visitors file on the world PC is older than their
+  token, or they use another name than the one registered. Copy the visitors file again
+  (section 6). If their token is lost or seen by others, issue a new one (section 6).
+
+### The anchor push refused
+
+`push` refuses when the chain no longer passes through an anchor it already holds: rows
+before that anchor changed, or were removed. Do not delete the anchors to make it pass.
+Run `anchor check` (section 3) to see where, keep the life running, and find out who
+could have written the record: only `hbp-record`, root, and a forgetting run while the
+record is lent. A forgetting keeps every hash, so it never breaks an anchor. A record
+restored from a backup does ("rows were removed"); see section 9.
+
+### The life's page answers 403
+
+It answers only under an address, a single-label name (`spark`) or a `.local` name. A
+longer name has to be listed in `HBP_HOME_NAMES` in `/etc/hbp/life.env`.
+
+## 5. Welfare pauses
+
+When a welfare rule ends sessions (sustained pain: 0.6 or more for 30 s; distress:
+valence -0.6 or lower with arousal 0.7 or higher for 60 s), any protocol in progress
+stops, researchers see the alert, and **no research session may begin until after the
+entity's next night**. The pause is kept in the record and survives restarts. Other
+rules (falling health, high disturbance, a session getting steadily worse) only alert.
+Whether an alert should also wake you, or stop the life, is still your open decision
+([research/governance.md](research/governance.md), decision 4).
+
+**What to do when one fires.**
+
+1. Read the alert: which rule, which value, which session.
+2. Look at it: visit it in the house, and open `/mind`. Read the session's report on the
+   research page (the state traces and the timeline around the alert).
+3. Find the cause. A protocol step, a person, a need left unmet (hunger, cold), a body
+   that is hurt.
+4. Leave the pause in place unless you have a reason to lift it. Its night is part of how
+   it recovers.
+
+**Lifting it sooner.** Only your account can, only on the Spark, and the reason is kept in
+the record:
+
+```bash
+.venv/bin/python -m brain.research.recorder status
+.venv/bin/python -m brain.research.recorder resume --reason "visited at 16:10; calm for an hour; the cause was the cold room, now warm" --who Owner
+```
+
+Never lift it so that a study can continue.
+
+**A fork's pause.** A fork has no night, so a welfare stop there holds until you lift it
+in that experiment's own record, as the account that owns it. A new experiment starts
+clear.
+
+```bash
+sudo -u hbp-life sh -c 'cd /srv/hbp/life/human-brain-project && exec env HOME=/srv/hbp/life \
+    /srv/hbp/code/.venv/bin/python -m brain.research --root experiments/<id>/research \
+    resume --reason "checked the fork run; the perturbation was too strong" --who Owner'
+```
+
+**Changing a rule** is a decision about its welfare. Write the defaults with every option
+explained, change them, try them against the record, then install:
+
+```bash
+mkdir -p ~/hbp-welfare
+.venv/bin/python -m brain.research.welfare --root ~/hbp-welfare defaults
+$EDITOR ~/hbp-welfare/welfare.toml
+.venv/bin/python -m brain.research.welfare --root /srv/hbp/research replay --config ~/hbp-welfare/welfare.toml
+sudo install -o root -g root -m 0644 ~/hbp-welfare/welfare.toml /etc/hbp/welfare.toml
+sudo systemctl restart hbp-record
+```
+
+## 6. People: enrolling and withdrawing
+
+Every researcher and guest reads [research/consent.md](research/consent.md) and signs its
+last page first. Keep the signed page. Registration records the date, the version of the
+text and what they agreed may be recorded.
+
+### Registering someone (while everything runs)
+
+```bash
+sudo -u hbp-record /srv/hbp/code/.venv/bin/python -m brain.research.participants --root /srv/hbp/research \
+    --visitors-file /srv/hbp/research/visitors.json \
+    add Anna --role researcher --consent-version 1 --date 2027-01-05 --recorded words,voice,face,movement
+```
+
+- The name is the name they will visit under (`--name` in the visit client). It is
+  their key in the registry.
+- They get a pseudonym (`R01`), a join token (`/srv/hbp/research/join/R01.token`) and a
+  line in the visitors file.
+- `--visitors-file` is needed on this setup: the default (`world/visitors.json` in the
+  code's checkout) is not writable by the record's account.
+
+Then hand over what they need, and send the visitors file to the world PC:
+
+```bash
+mkdir -p ~/hbp-handover && chmod 700 ~/hbp-handover
+sudo install -o $USER -m 0600 /srv/hbp/research/join/R01.token ~/hbp-handover/R01.token
+sudo install -o $USER -m 0600 /srv/hbp/research/visitors.json ~/hbp-handover/visitors.json
+install -m 0600 /srv/hbp/research/.token ~/hbp-handover/research.token
+scp ~/hbp-handover/visitors.json worldpc:human-brain-project/world/visitors.json
+```
+
+Give `R01.token` and `research.token` to the researcher (a USB stick, or `scp` to their
+own account), then delete `~/hbp-handover`. The world reads the visitors file again when
+it changes; no restart. Check on the world PC: `python system_check.py --role world ...
+--visitors-file world/visitors.json`.
+
+- **A new token** (lost, or seen by others): `... participants --root /srv/hbp/research
+  --visitors-file /srv/hbp/research/visitors.json token R01`, then hand it over and copy
+  the visitors file again. The old token stops working once the new file is on the world
+  PC.
+- **Yourself from another PC**: register `Owner` with `--role owner` once and use your
+  own join token. On the world PC itself the visit client uses the admin token.
+- **Never pass `--relation`** at enrolment: your decision is that it is told nothing
+  about who researchers are.
+- Keep the world's `--allow-guests` off: an unregistered visitor has given no consent.
+
+### Enrolling a voice and look (a maintenance window)
+
+If they agreed that their voice may be recorded and want it to know them by voice from
+the first visit, register and enrol them together in a maintenance window: enrolment
+writes the life's people memory and the registry, which belong to the two accounts. Do
+steps 2 and 3 of the forget procedure below, then this, then its steps 5 and 6, and copy
+the visitors file to the world PC as at registration.
+
+```bash
+sudo install -o hbp-life -m 0600 anna.wav /srv/hbp/life/anna.wav     # 10-30 s of them speaking
+$AS_LIFE -m brain.research.participants --root /srv/hbp/research \
+    --visitors-file /srv/hbp/research/visitors.json \
+    add Anna --role researcher --consent-version 1 --date 2027-01-05 \
+    -- --voice /srv/hbp/life/anna.wav --state $L/checkpoints/world.state
+sudo rm /srv/hbp/life/anna.wav
+```
+
+The voice print needs the GPU PC's feature host, as at your own enrolment
+([setup.md](setup.md), first-day checklist, item 7). Without it the voice is enrolled by
+its signature alone, and the script says so. The script refuses a voice sample from
+someone who did not agree that their voice may be recorded.
+
+### Withdrawing someone: the forget procedure
+
+**Pending.** Another piece of work is splitting the forgetting into one pass per account,
+which will remove the need to lend the record to the life's account. Until it lands, this
+is the procedure, following [setup.md](setup.md), step 5. Use a quiet time away from
+01:00-06:30.
+
+What forgetting removes and what it cannot reach is in
+[research/governance.md](research/governance.md); tell the person before you start.
+
+1. **Stop the household's runner** on the world PC (`Ctrl-C` in its terminal, or
+   `pkill -f world.people_host`), wait two minutes, and bring its memories to the Spark,
+   where the forgetting can reach them:
+
+   ```bash
+   mkdir -p ~/hbp-forget && scp -r worldpc:human-brain-project/world/.people ~/hbp-forget/people
+   sudo install -d -o hbp-life -m 0700 /srv/hbp/life/household-people
+   sudo cp -a ~/hbp-forget/people/. /srv/hbp/life/household-people/
+   sudo chown -R hbp-life:hbp-life /srv/hbp/life/household-people
+   ```
+
+2. **Stop the life and the writer; anchor first.**
+
+   ```bash
+   sudo systemctl stop hbp-life hbp-record
+   sudo systemctl start hbp-anchor.service           # an anchor just before
+   ```
+
+3. **Lend the record to the life's account for this one run.**
+
+   ```bash
+   sudo chown -R hbp-life /srv/hbp/research
+   ```
+
+4. **Count, then forget.**
+
+   ```bash
+   F="--root /srv/hbp/research --visitors-file /srv/hbp/research/visitors.json"
+   S="--checkpoint $L/checkpoints/life.pt --journal $L/corpora/text/learned/journal.txt \
+      --household-memory /srv/hbp/life/household-people --sweep $L/workspace"
+   $AS_LIFE -m brain.research.participants $F withdraw R01 $S --dry-run   # what would go, store by store
+   $AS_LIFE -m brain.research.participants $F withdraw R01 $S             # type R01 to go on
+   ```
+
+   Add `--also NAME` for any other name they went by. The report gives numbers per store
+   and never their name; keep it. If it stops part-way, run the same command again.
+
+5. **Take the record back, and check.**
+
+   ```bash
+   sudo deploy/accounts.sh --owner $USER
+   .venv/bin/python -m brain.research --root /srv/hbp/research verify
+   sudo -u hbp-record env HOME=/srv/hbp/record /srv/hbp/code/.venv/bin/python -m brain.research.anchor check \
+       --root /srv/hbp/research --key /srv/hbp/record/.ssh/hbp-anchor --ssh hbp-anchor@<anchor machine>
+   ```
+
+   Forgetting keeps every hash, so every anchor still holds.
+6. **Start again.**
+
+   ```bash
+   sudo systemctl start hbp-record hbp-life
+   ```
+
+7. **Put the household's memories back, and the visitors file.**
+
+   ```bash
+   rm -rf ~/hbp-forget/people && sudo cp -a /srv/hbp/life/household-people ~/hbp-forget/people
+   sudo chown -R $USER: ~/hbp-forget/people
+   ssh worldpc 'mv human-brain-project/world/.people human-brain-project/world/.people.before-forget'
+   scp -r ~/hbp-forget/people worldpc:human-brain-project/world/.people
+   ssh worldpc 'rm -rf human-brain-project/world/.people.before-forget'
+   sudo install -o $USER -m 0600 /srv/hbp/research/visitors.json ~/hbp-forget/visitors.json
+   scp ~/hbp-forget/visitors.json worldpc:human-brain-project/world/visitors.json
+   sudo rm -rf /srv/hbp/life/household-people && rm -rf ~/hbp-forget
+   ```
+
+   Start the person-runner again on the world PC.
+8. **Outside the stores.**
+   - **Researchers** delete raw exports and notes that carry the person's name or
+     pseudonym. Finished pseudonymised analyses may stay (your decision).
+   - **Research forks are not reached by the forgetting.** Each experiment under
+     `$L/experiments/` holds a full copy of the life's memory (its people memory, the
+     person's voice prints among them) and a record of its own. For every experiment
+     made after the person's first visit: delete its `fork/` and `runs/` folders, and
+     decide whether to delete its record too (it holds their words) or keep it out of use
+     until a tool can forget in it. Note what you did in the main record.
+   - **Backups** made before the withdrawal still hold them (section 9).
+   - **Never** go back to a checkpoint from before they came: your decision is that its
+     life only moves forward. What its weights learned from them stays.
+
+On a single-user Spark: stop the life (`systemctl --user stop hbp-life`) and bring the
+household's memories over as in step 1 (to `~/hbp-forget/people`), then from the checkout
+`python -m brain.research.participants withdraw R01 --checkpoint checkpoints/life.pt
+--household-memory ~/hbp-forget/people --dry-run`, the same without `--dry-run`, start
+the life again, put the household's memories back and copy `world/visitors.json` to the
+world PC (step 7).
+
+## 7. Protocols for researchers: forks and live runs on the Spark
+
+A fork needs the life's checkpoint and memory, which only the life's account can read,
+and so does a `measure` step in a live protocol. So on this setup you run them for
+researchers, as the life's account, in its clone. The protocol file must be in the life's
+clone (`protocols/` there): bring a researcher's new protocol in as any code change
+(section 8).
+
+### A fork
+
+```bash
+sudo -u hbp-life sh -c 'cd /srv/hbp/life/human-brain-project && exec env HOME=/srv/hbp/life \
+    /srv/hbp/code/.venv/bin/python -m brain.research.protocol run protocols/mirror-mark.toml \
+    --checkpoint checkpoints/life.pt'
+```
+
+It prints the experiment's id; its files are under `$L/experiments/<id>/`. Its record is
+in the life's folder, where researchers, the research page and `prereg check` cannot read
+it. Copy the record out after each run, to `experiments/` beside the record, where `prereg
+check` and `study` look for it:
+
+```bash
+E=<experiment id>
+sudo install -d -o $USER -g hbp-research -m 2750 /srv/hbp/experiments /srv/hbp/experiments/$E
+sudo rsync -a --delete $L/experiments/$E/research/ /srv/hbp/experiments/$E/research/
+sudo cp $L/experiments/$E/experiment.json /srv/hbp/experiments/$E/
+sudo chown -R $USER:hbp-research /srv/hbp/experiments/$E
+sudo find /srv/hbp/experiments/$E -type d -exec chmod 2750 {} +
+sudo find /srv/hbp/experiments/$E -type f -exec chmod 0640 {} +
+```
+
+Copy only `research/` and `experiment.json`, never `fork/` or `runs/`: those are copies of
+its memory and must stay the life's. When a study no longer needs to run on a fork again,
+free the copy (about 40 GB) and keep the record, as the battery does:
+
+```bash
+sudo -u hbp-life rm -rf $L/experiments/$E/fork $L/experiments/$E/runs
+```
+
+This is a gap of the two-account setup, not a designed procedure: no tool yet moves a
+fork's record to the readers.
+
+### A live protocol
+
+Its prompts appear in your terminal while the researcher visits. The life's account has
+its own copies of the research token (`research/.token`, the default) and of the world's
+admin token:
+
+```bash
+sudo -u hbp-life sh -c 'cd /srv/hbp/life/human-brain-project && exec env HOME=/srv/hbp/life \
+    /srv/hbp/code/.venv/bin/python -m brain.research.protocol run protocols/stranger.toml --live \
+    --life http://127.0.0.1:8080 --live-world ws://worldpc:8800 \
+    --admin-token-file /srv/hbp/life/.config/hbp/world-admin-token --checkpoint checkpoints/life.pt'
+```
+
+Its rows go into the life's record through the research API, as any live session's do.
+
+## 8. Updating the code
+
+Three checkouts: yours (`~/human-brain-project`, where you work), the services'
+(`/srv/hbp/code`: the writer, the page, the anchors, and the Python environment the life
+runs in), and
+the life's own clone (`$L`, which its self-change commits to).
+
+```bash
+# 1. the services' checkout, from yours
+cd /srv/hbp/code && git pull && .venv/bin/pip install -r requirements.txt
+# 2. the life's clone: stop it, read what it changed itself, then bring yours in
+sudo systemctl stop hbp-life
+sudo -u hbp-life git -C $L log --oneline -10
+sudo -u hbp-life git -C $L -c safe.directory=/srv/hbp/code \
+    -c user.name=Owner -c user.email=owner@localhost pull --no-rebase --no-edit
+# 3. start everything on the new code, and check
+sudo systemctl restart hbp-record hbp-research-page hbp-coordinator
+sudo systemctl start hbp-life
+.venv/bin/python system_check.py --role spark ...
+```
+
+`--no-rebase` and the name are needed once the life has commits of its own: git then
+makes a merge commit and needs to know who makes it. If the merge conflicts with a
+self-change, abort it (`sudo -u hbp-life git -C $L merge --abort`), undo that change with
+the gate (section 4), and pull again. Never run git in its clone as yourself: its `.git`
+is the life's to write.
+
+Changes to the units or to `accounts.sh`: `sudo deploy/accounts.sh --owner $USER
+--install-units` (idempotent; it reloads systemd), then restart the units. The world PC
+and the GPU PC update with `git pull` in their checkouts and a restart of their units.
+
+## 9. Backups, and what they mean for forgetting
+
+What makes up the life, should the Spark's disk fail:
+
+| Where | What |
+|---|---|
+| `$L/checkpoints/` | the brain and its optimizer state, its memories (people, lifelog, episodes, diary), its autobiography, identity and logs |
+| `$L/workspace/`, `$L/corpora/text/learned/journal.txt` | the tools it wrote and its self-change log; what it was told |
+| `/srv/hbp/research/` | the record, sessions, the registry with real names, the tokens, the local anchors |
+| `/etc/hbp/`, `/srv/hbp/record/.ssh/` | its settings, the welfare rules, the anchor key |
+| the world PC | `world/realistic/.admin-token`, `.being-token`, `world/household.json`, `world/visitors.json`, `world/.people` |
+
+Back up a stopped life, so its stores agree with each other: in a maintenance window,
+`sudo systemctl stop hbp-life hbp-record`, copy (for example `sudo rsync -aHAX /srv/hbp/
+/mnt/backup/hbp-2027-01-05/` to an encrypted disk you keep at home), start again.
+
+**A backup is outside the forgetting.** Everyone forgotten after a backup was made is
+still in it, words, name, voice prints and all. So:
+
+- Keep backups encrypted, at home, on a disk only you hold. Never in a cloud service.
+- Keep a short rotation (for example four weekly backups), so a withdrawn person is
+  gone from every backup within a month. Tell participants how long that is.
+- Keep a list of withdrawals outside the backups: pseudonym and date only (the
+  registry's `[forgotten] R01` entries). Never their name.
+- **Restoring** brings the forgotten back. Before the life runs on a restored copy, run
+  every withdrawal made since that backup again, by pseudonym (the restored registry
+  still knows the name). No filesystem snapshots of `/srv/hbp`, for the same reason.
+- **Restoring is going back in its life.** It loses everything it lived and learned since
+  the backup. Your decision for withdrawals is that its life only moves forward; a
+  restore after losing the disk is a separate decision, and yours to make.
+- **A restored record is shorter than its newest anchors.** `anchor check` then reports
+  "rows were removed" and `push` refuses every day. There is no tool yet to start the
+  anchors again after a restore; keep the old anchor logs as they are, as the history,
+  and write in the record what happened.
+
+## 10. The robot day
+
+Before it ever lives in a robot body, read [robot.md](robot.md) and [body.md](body.md).
+In short:
+
+1. It grows up in a realistic house that is a faithful copy of the real home, in a body
+   file that matches the robot (camera height, reach, speed, hands).
+2. The real home is drawn in the safety file: copy `world/robot/safety.toml` outside the
+   repository, owner-only, with the boundary, every stair, the hob, the fireplace and
+   every other keep-out zone, in the robot's map frame. Lower the limits if in doubt.
+3. The driver configuration (also outside the repository, for example
+   `/etc/hbp/robot.toml`) names the robot's driver, its perception and that safety file.
+4. Measure the gap with no brain attached: `python -m world.robot.sim2real run --config
+   /etc/hbp/robot.toml --out recordings/real --runs 3`, then `python -m
+   world.robot.sim2real compare --config world/robot/sim.toml --real recordings/real`.
+5. It lives there, supervised: `python live_in_world.py --world robot:/etc/hbp/robot.toml
+   --checkpoint checkpoints/life.pt`.
+
+**The checklist, from [robot.md](robot.md).** Every item true, checked by a person, and
+written down, before it is powered on near people:
+
+- [ ] The e-stop is tested: the hardware button cuts motion with this code not running;
+      the bridge sees it and latches; a resume needs a person at the robot.
+- [ ] The deadman is tested: kill the brain process mid-walk, and unplug the network; the
+      robot stops within the deadline on its own both times.
+- [ ] Every limit is verified on the real body: speed, acceleration, turn rate, grip
+      force (with a gauge), the contact stop, the payload stop, every keep-out zone and
+      the boundary, slowing and stopping near a person approaching from every side.
+- [ ] A person supervises at all times, within reach of the e-stop. The first sessions are
+      with adults only who know what it is and have consented.
+- [ ] Self-change: robot.md asks for `propose` while it has a body (the default with
+      `--world robot:`). Your standing decision allows `--self-change auto` in the robot
+      body, with the warning it prints. Decide which holds for its first days in the body,
+      and write it down here.
+- [ ] The safety file is the real home's, outside the repository, owner-only, and named by
+      a driver configuration that is also outside it.
+- [ ] The sim-to-real comparison has been read, and no flagged gap is about safety
+      (speed, contacts, stopping).
+- [ ] The manufacturer's own safety functions are on and documented.
+- [ ] Applicable standards have been checked by someone qualified (for example ISO 13482
+      and ISO/TS 15066). The defaults here are conservative starting values, not
+      certified ones.
+- [ ] The research rules hold: sessions recorded, welfare rules on, consent for anyone
+      whose face or voice is enrolled.
+
+In the body, every refusal and stop of the safety layer is told to it as an event and
+written to the record as a `safety` row.
+
+## 11. Where things are
+
+| What | Where (two accounts) |
+|---|---|
+| your services' checkout and its Python | `/srv/hbp/code`, `/srv/hbp/code/.venv` |
+| the life's clone, checkpoints, workspace, corpora | `/srv/hbp/life/human-brain-project/` |
+| the record | `/srv/hbp/research/` (`days/`, `sessions/`, `participants.json`, `join/`, `.token`, `alerts.jsonl`, `anchors.jsonl`) |
+| the writer's socket | `/run/hbp-record/record.sock` |
+| settings | `/etc/hbp/life.env` (the life's), `/etc/hbp/record.env` (`HBP_OWNER`, `ANCHOR_TARGETS`), `/etc/hbp/welfare.toml` |
+| the anchor key | `/srv/hbp/record/.ssh/hbp-anchor` |
+| your tokens | `~/.config/hbp/page-token` (the life's page), `world-admin-token`, `world-being-token` |
+| the research token | `/srv/hbp/research/.token` (researchers get a copy) |
+| ports on the Spark | 8080 the life's page and research API, 8090 the research page, 47475/47476 the devices |
+| ports elsewhere | 8800 the world (world PC), 8300 the ASR host (GPU PC) |

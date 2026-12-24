@@ -115,7 +115,9 @@ def test_each_machine_fetches_what_it_serves():
     assert gpu == {"facebook/dinov2-base": "whole", "openai/whisper-large-v3-turbo": "whole",
                    frozen.SPEAKER_MODEL: "whole", "Qwen/Qwen3.5-9B": "whole"}
     spark = {name: what for name, what, _ in fetch.plan("spark", "spark-donor")}
-    assert spark == {"Qwen/Qwen3.5-9B": "tokenizer", "Qwen/Qwen3.5-2B": "whole"}
+    assert spark == {"Qwen/Qwen3.5-9B": "tokenizer", "Qwen/Qwen3.5-2B-Base": "whole"}
+    chat = {name: what for name, what, _ in fetch.plan("spark", "spark-donor-chat")}   # friendship
+    assert chat == {"Qwen/Qwen3.5-9B": "tokenizer", "Qwen/Qwen3.5-2B": "whole"}
     assert {n for n, _, _ in fetch.plan("spark", "spark")} == {"Qwen/Qwen3.5-9B"}
 
 

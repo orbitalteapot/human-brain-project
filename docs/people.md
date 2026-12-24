@@ -66,6 +66,27 @@ house needed no new room. Woken at night, she stays awake while someone talks to
 then goes back to sleep. With her, someone is home every evening and every night; by day
 Mara is (the being is on its own in the house only while she is out in the garden).
 
+## How it comes to like them, and how they feel
+
+It is not told whom to like. Each person's bond with it is learned from its own
+experience of them (`brain/selfhood/bonds.py`):
+
+- **Warmth** grows from time together that feels good, from comfort, and from being
+  answered. It falls from pain they cause and from being ignored.
+- **Trust** comes from promises kept.
+- **Familiarity** comes from time together.
+
+Its owner starts warm and everyone else starts neutral. Each person also has a **mood**
+(`world/moods.py`) that the world knows and the being never perceives directly. The mood
+shows in their face, sighs and laughs, and words, and it is moved by their day and by
+what the being does: answering them, helping with what they asked, bumping into them.
+Training uses those moods to teach the being to read how a person feels, so it can read
+real people later.
+
+Their requests are choices for it. It helps the people it is close to more, it can say
+"not now, I'm tired", and it proposes things itself. Forgetting a person removes their
+bond too. All of it is described in [friendship.md](friendship.md).
+
 ## During an experiment: household modes
 
 For a research session the owner, a researcher or a protocol step can set the household
