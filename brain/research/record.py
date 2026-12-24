@@ -327,6 +327,7 @@ class ResearchRecord:
         """Continue the chain: the last complete row of the newest day file. A line cut
         short by a crash is cut off (it was never committed)."""
         days = sorted((self.root / "days").glob("*.jsonl"))
+        self._latest_day = days[-1].stem if days else ""
         for path in reversed(days):
             last = _repair_tail(path)
             if last is not None:
@@ -385,7 +386,12 @@ class ResearchRecord:
             if self.closed:
                 raise RuntimeError("the research record is closed")
             when = float(self.clock() if t is None else t)
-            self._file_for(utc_day(when))
+            # Days only move forward: a clock set back across midnight (a time sync)
+            # keeps writing the newest day, so the files stay in the chain's order. The
+            # row's own ``t`` says what the clock said.
+            day = max(utc_day(when), self._latest_day)
+            self._latest_day = day
+            self._file_for(day)
             row = self._append(kind, data, who, tick, when)
             for listener in list(self.listeners):
                 if listener not in self.listeners:          # dropped while this row was out

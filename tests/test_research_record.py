@@ -165,7 +165,7 @@ def test_a_forgotten_persons_words_are_gone_and_the_chain_holds(tmp_path):
     lines[2] = json.dumps(heard)
     path.write_text("\n".join(lines) + "\n")
     assert rec.verify(tmp_path).ok
-    assert "4711" not in path.read_text()
+    assert "phone number" not in path.read_text()     # words, not digits: hex is all over the file
     said = json.loads(lines[3])                                  # its own words: only "to" goes
     rec.erase(said, ["to"])
     assert said["data"]["text"] == "hello Anna" and said["hash"] == rec.row_hash(said)
@@ -244,3 +244,18 @@ def test_an_action_aimed_at_a_person_can_be_forgotten(tmp_path):
     rec.erase(row, ["target"])
     assert row["data"] == {"verb": "wave", "target": rec.FORGOTTEN, "move": 0.0}
     assert rec.row_hash(row) == before
+
+
+def test_a_clock_set_back_across_midnight_keeps_the_chain_in_order(tmp_path):
+    clock = Clock(1_767_657_590.0)                               # 2026-01-05 23:59:50 UTC
+    with _record(tmp_path, clock) as record:
+        clock.t += 20                                            # 00:00:10 the next day
+        record.event("note", {"text": "after midnight"})
+        clock.t -= 30                                            # a time sync sets it back
+        record.event("note", {"text": "clock went back"})
+    with _record(tmp_path, clock) as record:                     # and after a restart
+        record.event("note", {"text": "restarted, clock still behind"})
+    assert rec.verify(tmp_path).ok
+    notes = list(rec.rows(tmp_path, kinds=["note"]))
+    assert [r["day"] for r in notes] == ["2026-01-06"] * 3
+    assert notes[1]["t"] < notes[0]["t"], "a row keeps the time its clock gave"
