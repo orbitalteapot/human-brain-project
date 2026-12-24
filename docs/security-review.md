@@ -20,6 +20,12 @@ browser on the home network opens (a page from the internet can make that browse
 requests to home addresses), local accounts on the machines, and the being itself, which
 may change its unprotected code and write helper tools (`docs/self-change.md`).
 
+Since the review the system is no longer fully isolated: the being's computer may read
+the public web through one door, a read-only gateway under its own account. What that
+door must withstand, and how, is its own section below ("Its computer: the one door to
+the internet"). Everywhere else in this review, "nothing reaches the internet" now reads
+"nothing reaches the internet but through its computer's read-only gateway".
+
 ## Summary
 
 | ID | Severity | Finding | Status |
@@ -625,6 +631,53 @@ can keep a CPU busy; cache by time as well as by size if the record grows large.
 * **No pickle from the network:** the services parse JSON and WAV only.
 * **Tokens are git-ignored** (`research/`, `world/.admin-token`,
   `world/realistic/.admin-token`); programs print the token file's path, never the token.
+
+---
+
+## Its computer: the one door to the internet (added after the review)
+
+The owner decided that the being may look things up on the live internet, read-only,
+whenever it sits at its computer (`docs/computer.md`). The door is `world/web_gateway.py`,
+run as `hbp-web` (`deploy/systemd/system/hbp-web-gateway.service`); the life asks it over
+`/run/hbp-web/web.sock`. What it must withstand, given this review's threat model:
+
+* **The being's own code.** Kept self-changes run as `hbp-life` with full access to its
+  own account (H1). That code can talk to the gateway (the gateway lets `hbp-life` ask)
+  and can rewrite the life's look-up tool (`brain/agency/computer.py` is its to change),
+  but not the gateway, the sanitiser, the blocklist or their units (protected: "it keeps
+  it safe online"). Every rule is enforced in the gateway's process, under another account:
+  whatever the life sends, it gets `GET`s of public pages as text, searches with safe search
+  and names stripped, refusals otherwise. It cannot reach the internet itself
+  (`hbp-life.service`: `IPAddressDeny=any` but the home ranges), and the house's SearXNG
+  listens on a Unix socket only `hbp-web`'s group may open, so it cannot search around the
+  sanitiser either. Accepted: the life can make the gateway fetch any public page (that is
+  the purpose), and so could carry information out in the addresses it asks for; the
+  sanitiser strips names, emails and phone numbers, not everything. The audit log and the
+  `web` rows show every address asked for.
+* **Server-side request forgery into the house.** A page, a search result or the being
+  could point the gateway at the router, the world PC, the Spark's own services or the
+  cloud metadata address. The gateway refuses loopback, private, link-local, carrier-NAT and
+  overlay (`100.64.0.0/10`), multicast, reserved, documentation and benchmarking ranges,
+  Teredo and 6to4, and IPv4-mapped and NAT64 forms of all of those, the home network and
+  the owner's own list (`refuse`: the house's public address); every redirect is checked
+  again (5 at most); ports are limited to the web's; addresses with credentials are refused.
+  A second wall: the gateway's unit denies those ranges at the kernel (`IPAddressDeny`),
+  allowing only the resolver's stub.
+* **DNS rebinding.** A name is resolved once, every address it resolves to must be public
+  (one private address refuses the name), and the connection goes to a checked address,
+  never to the name again (as `home_network.home_connection` does for the inverse).
+* **What a page can do.** Nothing runs: no JavaScript, no cookies kept or sent, no forms,
+  HTML parsed as text by the standard library, PDFs and every other type refused, bodies
+  bounded (2 MB, decompression bounded too), a look-up bounded in time (20 s).
+* **Who may ask.** `SO_PEERCRED`, as the record's writer: the life's account and the
+  owner's; a third account is refused before a byte of its request is read.
+* **Privacy.** Names (the participants registry, the household, the owner's list), emails
+  and phone numbers are replaced before a query or an address leaves the house. The
+  registry's names reach the gateway through a names-only file written by
+  `hbp-web-names.service` (as `hbp-record`), so the gateway never reads the record.
+
+Tested in `tests/test_computer.py` with fakes on loopback only (a resolver and an
+allow-list given to the gateway for the test; every other private address still refused).
 
 ---
 

@@ -410,6 +410,15 @@ class Living:
                     return result
             self.mind.turn = locked
         self._journal = self.mind.journal if self.mind is not None else None    # research
+        # >>> computer (docs/computer.md): its computer on the study desk, the one door to
+        # the internet, read-only, through the house's web gateway (never this process's own)
+        self.computer = None
+        if self.mind is not None:
+            from brain.agency.computer import open_computer
+
+            self.computer = open_computer(self.mind, research=self.research,
+                                          socket=getattr(args, "web_socket", None))
+        # <<< computer
         if self.research is not None:                                        # research
             self.research.lock = self.lock
             self.research.on_learning.append(self._learning_changed)
@@ -895,6 +904,8 @@ class Living:
             heard_rows = self._record_heard(obs) if research is not None else {}
             # <<< research
             moment = being.perceive(cfg)
+            if self.computer is not None:                               # computer: at its desk?
+                self.computer.observe(obs)
             world = {k: v.to(self.device) for k, v in stack([moment], session.tokenizer, cfg).items()}
             from brain.selfhood import empathy                              # friendship
             world.update({k: v.to(self.device) for k, v in
@@ -935,6 +946,8 @@ class Living:
                 self.replies.append((obs.tick, said.text, said.speaker, reply))
             else:
                 session.perceive(moment.heard_text)
+                if self.computer is not None:           # computer: alone at it, it may look something up
+                    self.computer.idle(self.mind)
             outputs = session.last_outputs
             actions, chosen = decide(self.model, outputs, [moment], session.tokenizer,
                                      greedy=False, say_max=24)
@@ -962,6 +975,8 @@ class Living:
                 errand.say = sent.say
                 led, guided, sent = errand, True, errand
             # <<< friendship
+            if self.computer is not None:               # computer: what its look-up brought, on its screen
+                sent.page = self.computer.take_page()
             feel = sent_and_felt(self.model, outputs, [moment], [sent])
             record = self._live_tick(moment, sent, {k: v[0] for k, v in chosen.items()},
                                      led=led, guided=guided)
@@ -1389,6 +1404,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--self-approve-tools", choices=["on", "off"], default="on")
     # <<< improve
     parser.add_argument("--consult", action="append", default=[])
+    parser.add_argument("--web-socket", default=None,
+                        help="its computer's way to the internet: the house's read-only web gateway's "
+                             "socket (world/web_gateway.py; default $HBP_WEB_SOCKET; without one its "
+                             "computer has no connection; docs/computer.md)")
     parser.add_argument("--no-mind", action="store_true", help="answer without the self's deliberation")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=0, help="serve /mind here (0: no page)")

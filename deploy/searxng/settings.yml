@@ -1,0 +1,46 @@
+# The house's SearXNG (docs/computer.md): /etc/hbp/searxng/settings.yml, root:hbp-searxng 0640.
+# deploy/searxng/install.sh copies it there with a secret key of its own. SearXNG's defaults
+# fill in everything not said here (use_default_settings).
+use_default_settings:
+  engines:
+    # A reasonable set of general and reference engines; SearXNG's other defaults are off.
+    keep_only:
+      - wikipedia
+      - wikidata
+      - wiktionary
+      - duckduckgo
+      - brave
+      - mojeek
+      - qwant
+      - startpage
+      - openlibrary
+      - arxiv
+
+general:
+  debug: false
+  instance_name: "home"
+  # No statistics of what is searched.
+  enable_metrics: false
+
+search:
+  # 0 off, 1 moderate, 2 strict. The gateway asks for strict with every search as well.
+  safe_search: 2
+  autocomplete: ""
+  default_lang: "auto"
+  # json is what the gateway reads; html for the owner's own browser (over the socket only).
+  formats:
+    - html
+    - json
+
+server:
+  # Replaced by install.sh with a random key of this house's own.
+  secret_key: "REPLACED-BY-INSTALL"
+  # One client (the gateway), on a socket of its own: no bot limiter, no public instance.
+  limiter: false
+  public_instance: false
+  image_proxy: false
+  method: "GET"
+
+outgoing:
+  request_timeout: 5.0
+  max_request_timeout: 10.0

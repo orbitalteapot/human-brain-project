@@ -1,0 +1,57 @@
+# The being's computer's read-only web gateway (DGX Spark): the one door to the internet
+# (world/web_gateway.py, docs/computer.md), as its own account hbp-web. The life asks it over
+# /run/hbp-web/web.sock (only hbp-life and the owner may: SO_PEERCRED); it reads the public
+# web only, and the house's SearXNG over that one's Unix socket. It cannot see the life's
+# folders, the record or the owner's home. Settings: /etc/hbp/web-gateway.toml.
+# Installed by: sudo deploy/accounts.sh --owner $USER --install-units
+# Single-user setups (no hbp-* accounts): run it as yourself with the same settings,
+# life_user = your account (docs/computer.md).
+[Unit]
+Description=Human Brain Project: its computer's read-only web gateway
+After=network-online.target hbp-searxng.service hbp-web-names.service
+Wants=network-online.target hbp-web-names.service
+Before=hbp-life.service
+
+[Service]
+Type=simple
+User=hbp-web
+Group=hbp-web
+UMask=0027
+Environment=PYTHONDONTWRITEBYTECODE=1 HOME=/var/lib/hbp-web
+WorkingDirectory=/srv/hbp/code
+ExecStart=/srv/hbp/code/.venv/bin/python -m world.web_gateway serve --config /etc/hbp/web-gateway.toml
+RuntimeDirectory=hbp-web
+RuntimeDirectoryMode=0755
+StateDirectory=hbp-web
+StateDirectoryMode=0750
+Restart=always
+RestartSec=5
+TimeoutStopSec=15
+# What it may touch: nothing but its own state (the audit log).
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+InaccessiblePaths=-/srv/hbp/research -/srv/hbp/life -/srv/hbp/record -/etc/hbp/record.env -/etc/hbp/life.env
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+# The public internet only: a second wall behind its own checks (it refuses these itself).
+# The one home address it needs is the resolver: systemd-resolved's stub (127.0.0.53). If
+# your names are resolved elsewhere (the router), or SearXNG runs on another home PC, allow
+# that one address in a drop-in (sudo systemctl edit hbp-web-gateway: IPAddressAllow=...).
+IPAddressDeny=0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.168.0.0/16 198.18.0.0/15 224.0.0.0/4 240.0.0.0/4 ::1/128 fc00::/7 fe80::/10 ff00::/8
+IPAddressAllow=127.0.0.53/32
+
+[Install]
+WantedBy=multi-user.target

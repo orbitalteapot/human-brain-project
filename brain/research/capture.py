@@ -392,8 +392,11 @@ class Capture:
         if media != self._media:
             self._media = media
             text = "; ".join(f"{source}: {title}" for source, title in media) or "nothing"
+            # A web page's title may name someone (docs/computer.md): it is kept in the
+            # sealed text only, as in the look-up's own web row.
             self.write("world", {"text": text, "kind": "media",
-                                 "media": [{"source": s, "title": t} for s, t in media]},
+                                 "media": [{"source": s, "title": t} if s != "computer" else {"source": s}
+                                           for s, t in media]},
                        tick=tick)
 
     # ------------------------------------------------------------- its inside

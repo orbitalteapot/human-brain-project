@@ -1,0 +1,47 @@
+# The being's computer's read-only web gateway (world/web_gateway.py, docs/computer.md).
+# On the Spark: /etc/hbp/web-gateway.toml, root:hbp-web 0640 (deploy/accounts.sh writes it
+# from this example, with your account as admin_user). Every key is optional; these are
+# the defaults unless said otherwise. The gateway reads it at start: restart
+# hbp-web-gateway.service after a change (the blocklists and name files are read again
+# by themselves when they change).
+
+# Where the life asks it, and who may: the life's account and yours (SO_PEERCRED).
+socket = "/run/hbp-web/web.sock"
+life_user = ["hbp-life"]
+admin_user = []                      # your account (accounts.sh fills it in)
+
+# The house's own SearXNG: its Unix socket (only hbp-web can open it), or
+# "http://192.168.1.20:8888" for one on another home PC (docs/computer.md says what that
+# needs). Safe search: strict | moderate | off.
+searxng = "unix:/run/hbp-searxng/searxng.sock"
+safe_search = "strict"
+language = ""                        # e.g. "en"; empty: SearXNG's own default
+max_results = 10
+
+# Sites it never opens: the shipped list (adult content), then yours (same format:
+# domain, .suffix, keyword:word).
+blocklist = ["/srv/hbp/code/world/web-blocklist.txt", "/etc/hbp/web-blocklist.txt"]
+
+# Whose names are stripped from what leaves the house: the registry's (written for the
+# gateway by hbp-web-names.service whenever the registry changes), the household's, and
+# your own list (one name a line: your full name, the family's).
+names = ["/run/hbp-web-names/names.txt", "/srv/hbp/code/world/household.json", "/etc/hbp/web-names.txt"]
+owner_names = []
+
+# Limits: bytes read of one page, characters kept of its text, seconds for one look-up,
+# redirects followed, web ports it opens.
+max_bytes = 2000000
+max_chars = 200000
+timeout = 20.0
+redirects = 5
+ports = [80, 443, 8080, 8443]
+
+# A safety valve only: you chose free use.
+rate_per_minute = 120
+
+# Addresses never reached besides the private ones it always refuses: your house's own
+# public address (its router's), say.
+refuse = []
+
+robots = true
+audit_log = "/var/lib/hbp-web/web.jsonl"

@@ -1,0 +1,42 @@
+# The house's own SearXNG (docs/computer.md): the search engine behind the being's computer,
+# safe search strict, JSON on, no request logs. Its own account (hbp-searxng) and venv
+# (/srv/hbp/searxng), no Docker: deploy/searxng/install.sh sets it up. It listens on a Unix
+# socket only (/run/hbp-searxng/searxng.sock, group hbp-searxng: the web gateway's account
+# is in it, the life's is not), so nothing in the house can search through it but the
+# gateway, which strips names first. It reaches the public internet only. Installed by
+# deploy/searxng/install.sh (not by accounts.sh: it needs SearXNG built first).
+[Unit]
+Description=Human Brain Project: the house's SearXNG (its computer's search)
+After=network-online.target
+Wants=network-online.target
+Before=hbp-web-gateway.service
+
+[Service]
+Type=simple
+User=hbp-searxng
+Group=hbp-searxng
+UMask=0007
+Environment=SEARXNG_SETTINGS_PATH=/etc/hbp/searxng/settings.yml LANG=C.UTF-8 HOME=/srv/hbp/searxng
+WorkingDirectory=/srv/hbp/searxng/searxng-src
+ExecStart=/srv/hbp/searxng/venv/bin/uwsgi --ini /etc/hbp/searxng/uwsgi.ini
+RuntimeDirectory=hbp-searxng
+RuntimeDirectoryMode=0750
+Restart=always
+RestartSec=5
+KillSignal=SIGQUIT
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+InaccessiblePaths=-/srv/hbp/research -/srv/hbp/life -/srv/hbp/record -/etc/hbp/record.env -/etc/hbp/life.env
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+# The public internet only (the search engines it asks), and the resolver's stub.
+IPAddressDeny=0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.168.0.0/16 198.18.0.0/15 224.0.0.0/4 240.0.0.0/4 ::1/128 fc00::/7 fe80::/10 ff00::/8
+IPAddressAllow=127.0.0.53/32
+
+[Install]
+WantedBy=multi-user.target

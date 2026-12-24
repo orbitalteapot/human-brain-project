@@ -53,6 +53,18 @@ in turn each player moves it 1, 2 or 3 stones (``play`` ``board`` once per stone
 ``board:N``); landing on a stream (stone 5 or 10) sends it back two; landing exactly on
 the lantern (15) wins; 40 moves without a winner is a draw.
 
+**Its computer** (``computer``, on the study desk; ``docs/computer.md``). Sitting at the desk
+(``sit`` ``desk``: its chair), ``open`` (or ``touch``) the computer turns it on for that
+body alone; ``close`` turns it off, and standing up, leaving, falling asleep or leaving
+the world closes it. While it is open its user takes in ``Media(source="computer")``: the
+page on its screen, a screenful (``SCREEN_CHARS``) at a time with ``position`` and
+``duration`` like a book's pages, turning at reading pace; ``item`` and ``url`` its
+address; nothing on it yet, the screen waiting (``item`` empty). What the screen shows
+comes from the being's own look-ups, which reach the internet only through the house's
+web gateway (``world/web_gateway.py``), never through the world: its ``Action.page``
+(``{"title", "text", "url"}``) is put on the screen of the computer it sits at, if that
+one is open. Every page shown is in ``history`` and the snapshot (``computers``).
+
 **Cooking.** Ingredients (the eggs, the potatoes, any food) put on the stove and
 ``cook``-ed become, after ``COOK_SECONDS``, one ``meal`` that gives more energy than
 they would raw: ``min(1, 0.1 + 1.4 x their sum)``.
@@ -60,6 +72,8 @@ they would raw: ``min(1, 0.1 + 1.4 x their sum)``.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 from collections import OrderedDict, deque
 from dataclasses import dataclass, field
@@ -88,6 +102,9 @@ BOARD_STREAMS = {5: 3, 10: 8}
 BOARD_STEPS = 3
 BOARD_MOVES = 40
 SHELF_BOOKS = 14
+SCREEN_CHARS = 900          # what the computer's screen shows at once (a book's page)
+SCREEN_WAITING = "Your computer. Look something up, or open a page."
+PAGE_LIMITS = {"title": 300, "url": 2048, "text": 200_000}
 
 NOTES_ON_CLOUDS = """Notes on Clouds
 
@@ -203,6 +220,54 @@ class HideAndFind:
 
 
 @dataclass
+class Computer:
+    """The being's computer: whether it is open, for whom, and the page on its screen."""
+
+    id: str
+    on: bool = False
+    user: str = ""                        # agent id of the one sitting at it
+    title: str = ""
+    url: str = ""
+    screens: List[str] = field(default_factory=list)
+    screen: int = 1
+    seconds: float = 0.0
+    digest: str = ""
+    shown: int = 0                        # pages shown since it was opened
+
+    def state(self) -> Dict[str, object]:
+        text = self.screens[self.screen - 1] if 1 <= self.screen <= len(self.screens) else ""
+        return {"on": self.on, "user": self.user, "title": self.title, "url": self.url,
+                "screen": self.screen if self.screens else 0, "screens": len(self.screens),
+                "text": text if self.on else "", "shown": self.shown}
+
+
+def screens_of(text: str, size: int = SCREEN_CHARS) -> List[str]:
+    """A page cut into screens of at most ``size`` characters at line breaks (a line
+    longer than that at spaces), keeping its lines: what a screen shows at once."""
+    lines: List[str] = []
+    for line in str(text).replace("\r", "").split("\n"):
+        line = line.rstrip()
+        while len(line) > size:
+            cut = line.rfind(" ", 0, size)
+            cut = cut if cut > 0 else size
+            lines.append(line[:cut])
+            line = line[cut:].lstrip()
+        lines.append(line)
+    out: List[str] = []
+    current: List[str] = []
+    length = 0
+    for line in lines:
+        if current and length + len(line) + 1 > size:
+            out.append("\n".join(current).strip("\n"))
+            current, length = [], 0
+        current.append(line)
+        length += len(line) + 1
+    if current:
+        out.append("\n".join(current).strip("\n"))
+    return [page for page in out if page.strip()] or [""]
+
+
+@dataclass
 class Board:
     """Lantern Path: one token, ``BOARD_GOAL`` stones, streams that send it back."""
 
@@ -243,6 +308,8 @@ class Activities:
         self.rally: Dict[Tuple[str, str], int] = {}
         self.cooking: Dict[str, Cooking] = {}
         self.board = Board() if "board" in world.things else None
+        self.computers: Dict[str, Computer] = {t.id: Computer(t.id) for t in world.things.values()
+                                               if t.kind == "computer"}
         self.hide: Optional[HideAndFind] = None
         self.games: Deque[Dict[str, object]] = deque(maxlen=200)
         self.history: Deque[Tuple[int, str, str, str, str]] = deque(maxlen=2000)
@@ -431,6 +498,7 @@ class Activities:
                     p.position, p.playing = p.duration, False
                     self._log("", "ended", p.item, p.title)
         self._read_on()
+        self._computers_on()
         self._fly()
         self._cook_on()
         self._board_on()
@@ -533,6 +601,13 @@ class Activities:
             title = thing.title if thing is not None else reading.book
             out.append(Media("book", title, reading.book, float(reading.page), float(len(pages)),
                              pages[reading.page - 1] if 1 <= reading.page <= len(pages) else "", True))
+        for c in self.computers.values():                # its computer's screen, for its user
+            if c.on and c.user == agent.id:
+                if c.screens and (c.title or c.url):
+                    out.append(Media("computer", c.title, c.url, float(c.screen), float(len(c.screens)),
+                                     c.screens[c.screen - 1], True, url=c.url))
+                else:
+                    out.append(Media("computer", "", "", 0.0, 0.0, SCREEN_WAITING, True))
         for p in self.radios.values():
             thing = world.things.get(p.id)
             if thing is None:
@@ -561,6 +636,8 @@ class Activities:
         return {}
 
     def thing_state(self, thing) -> Dict[str, object]:
+        if thing.id in self.computers:
+            return {"lit": self.computers[thing.id].on}
         if thing.id in self.radios:
             playing = self.radios[thing.id].playing
             return {"lit": playing, "playing": playing}
@@ -571,6 +648,9 @@ class Activities:
     def forget(self, agent) -> None:
         for table in (self.reading, self.watching, self.listening, self.ready, self.frame_sizes, self.sightings):
             table.pop(agent.id, None)
+        for c in self.computers.values():
+            if c.on and c.user == agent.id:
+                self._close(c, None)
 
     def snapshot(self) -> Dict[str, object]:
         return {
@@ -581,6 +661,7 @@ class Activities:
             "cooking": {s: {"cook": c.cook, "ingredients": c.ingredients, "ready": c.ready}
                         for s, c in self.cooking.items()},
             "board": self.board.state() if self.board is not None else None,
+            "computers": {i: c.state() for i, c in self.computers.items()},
             "hide": self.hide.score() if self.hide is not None else None,
             "games": list(self.games)[-10:],
             "history": [list(h) for h in list(self.history)[-20:]],
@@ -1171,6 +1252,13 @@ class Activities:
             else:
                 world._event(agent, "the radio hisses: there is no music")
             return True
+        if kind == "thing" and obj.id in self.computers:
+            c = self.computers[obj.id]
+            if c.on and c.user == agent.id:
+                world._event(agent, "you touched the computer's keys")
+            else:
+                self.computer_open(agent, obj, True)
+            return True
         if kind == "furniture" and obj.stove:
             if obj.id in self.cooking:
                 if agent.needs is not None:
@@ -1180,6 +1268,103 @@ class Activities:
                 world._event(agent, "the stove is cold")
             return True
         return False
+
+    # ------------------------------------------------------------ its computer --
+    def is_computer(self, thing) -> bool:
+        return getattr(thing, "id", None) in self.computers
+
+    def computer_open(self, agent, thing, opening: bool) -> None:
+        """``open``/``close`` (and ``touch``) on a computer: on for one body sitting at its
+        desk, off again (``World._open_close``)."""
+        world = self.world
+        c = self.computers[thing.id]
+        if world._refuse_reach(agent, "thing", thing):
+            return
+        user = world.agents.get(c.user) if c.user else None
+        if not opening:
+            if not c.on:
+                world._event(agent, "the computer is already closed")
+            elif user is not None and user is not agent:
+                world._event(agent, f"{world._what(agent, user.id)} is using the computer")
+            else:
+                self._close(c, "you closed the computer")
+            return
+        if c.on and c.user == agent.id:
+            world._event(agent, "the computer is already open")
+            return
+        if c.on and user is not None and user is not agent:
+            world._event(agent, f"{world._what(agent, user.id)} is using the computer")
+            return
+        desk = world.furniture.get(thing.on) if thing.on else None
+        if desk is None or agent.seat != desk.id or agent.posture != "sitting":
+            where = f"at the {desk.kind}" if desk is not None else "at it"
+            world._event(agent, f"sit {where} to use the computer")
+            return
+        c.on, c.user = True, agent.id
+        c.title, c.url, c.screens, c.screen, c.seconds, c.digest, c.shown = "", "", [], 1, 0.0, "", 0
+        world._event(agent, "you opened the computer: its screen lit up")
+        world._noises.append(_noise("click", thing.x, thing.y, 0.1, thing.id))
+        self._log(agent, "computer", thing.id, "open")
+
+    def show(self, agent, page) -> bool:
+        """``Action.page``: put a page its look-up brought back on the screen of the
+        computer it sits at (True if shown). Anything but an open computer of its own, or
+        a page that is not ``{"title", "text", "url"}`` text, is refused with an event."""
+        world = self.world
+        if not isinstance(page, dict):
+            world._event(agent, "your computer cannot show that")
+            return False
+        values = {}
+        for key, limit in PAGE_LIMITS.items():
+            value = page.get(key, "")
+            if value is None:
+                value = ""
+            if not isinstance(value, str):
+                world._event(agent, "your computer cannot show that")
+                return False
+            values[key] = value[:limit]
+        c = next((c for c in self.computers.values() if c.on and c.user == agent.id), None)
+        if c is None:
+            world._event(agent, "your computer is not open: sit at the desk and open it first")
+            return False
+        digest = hashlib.sha256(json.dumps(values, sort_keys=True).encode("utf-8")).hexdigest()
+        if digest == c.digest:
+            return True                                  # the same page again: it stays where it is
+        c.title, c.url = " ".join(values["title"].split()), values["url"].strip()
+        c.screens, c.screen, c.seconds, c.digest = screens_of(values["text"]), 1, 0.0, digest
+        c.shown += 1
+        world._event(agent, f"your computer shows {c.title or c.url or 'a page'}")
+        self._log(agent, "computer", c.url, c.title)
+        return True
+
+    def _close(self, c: Computer, text: Optional[str]) -> None:
+        agent = self.world.agents.get(c.user) if c.user else None
+        if agent is not None and text:
+            self.world._event(agent, text)
+        if agent is not None:
+            self._log(agent, "computer", c.id, "closed")
+        c.on, c.user = False, ""
+        c.title, c.url, c.screens, c.screen, c.seconds, c.digest = "", "", [], 1, 0.0, ""
+
+    def _computers_on(self) -> None:
+        """An open computer closes when its user leaves the desk (or the world, or falls
+        asleep); its pages turn at reading pace, and stay on the last."""
+        world = self.world
+        for c in self.computers.values():
+            if not c.on:
+                continue
+            thing = world.things.get(c.id)
+            agent = world.agents.get(c.user)
+            if thing is None or agent is None or not agent.present or agent.asleep \
+                    or agent.seat != thing.on or agent.posture != "sitting":
+                self._close(c, "the computer closed: you left the desk")
+                continue
+            if c.screens and c.screen < len(c.screens):
+                c.seconds += TICK_SECONDS
+                words = len(c.screens[c.screen - 1].split())
+                if c.seconds >= max(MIN_PAGE_SECONDS, words / WORDS_PER_MINUTE * 60.0):
+                    c.screen += 1
+                    c.seconds = 0.0
 
     # --------------------------------------------------------------- people --
     def person_screen(self, agent, op: str) -> None:

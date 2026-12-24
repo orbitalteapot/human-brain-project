@@ -207,6 +207,14 @@ class ToolBox:
         self.register(tool)
         return tool
 
+    def remove(self, name: str) -> Optional[Tool]:
+        """Take a shipped tool out of the set (one that is only there some of the time,
+        like its computer's look-ups while it sits at the desk). Returns it, or None."""
+        tool = self.tools.get(name)
+        if tool is None or tool.authored:
+            return None
+        return self.tools.pop(name)
+
     def catalogue(self) -> str:
         """What the being is told it can do."""
         lines = [t.signature() for t in sorted(self.tools.values(), key=lambda t: t.name)]

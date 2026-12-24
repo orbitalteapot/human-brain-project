@@ -45,7 +45,10 @@ What it checks (each only where the role needs it):
   opens it (``--being-token-file``, owner-only);
 * **the life's page** (``--life http://spark:8080``) — refuses a request without the owner's
   page token, and with it (``--page-token-file``) answers, and ``/api/pipeline`` reads no
-  file named in the request.
+  file named in the request;
+* **its computer's web gateway** (on the Spark, once it is installed or ``--web-socket`` names
+  it; ``docs/computer.md``) — it answers and lets the life's account ask, refuses a private
+  target, and the house's SearXNG answers a search with safe search on.
 
 Exit status 1 when anything is red. Nothing here changes anything.
 """
@@ -779,6 +782,61 @@ def _check_anchor(checklist: Checklist, path: Path, now: Optional[float]) -> Non
                       "other machine's log" if problems else "")
 
 
+# ------------------------------------------------------------------ its computer
+def check_web(checklist: Checklist, socket_path: Optional[str] = None, timeout: float = 30.0,
+              unit_dir: Path = SYSTEM_UNITS, lookup: Callable[[str], object] = None,
+              probe: str = "clouds") -> None:
+    """Its computer's read-only web gateway (docs/computer.md): it answers, lets the life's
+    account ask, refuses a private target, and the house's SearXNG answers with safe search
+    on. Skipped where no gateway is set up (it is the owner's choice to have one)."""
+    from world.web_gateway import DEFAULT_SOCKET, GatewayError, GatewayRefused, WebClient, web_socket
+
+    lookup = lookup or account
+    path = socket_path or web_socket() or DEFAULT_SOCKET
+    installed = (Path(unit_dir) / "hbp-web-gateway.service").exists()
+    if socket_path is None and not installed and not Path(path).exists():
+        checklist.add("web gateway", SKIP, "its computer has no web gateway here: it has no connection "
+                      "(docs/computer.md says how to set one up)")
+        return
+    client = WebClient(path, timeout=timeout)
+    try:
+        hello = client.hello()
+    except GatewayRefused as error:
+        checklist.add("web gateway", WARN, f"it answers, and refused this account: {error}",
+                      "run the check as the owner (admin_user in /etc/hbp/web-gateway.toml)")
+        return
+    except GatewayError as error:
+        checklist.add("web gateway", FAIL, f"{path} does not answer ({error})",
+                      "sudo systemctl enable --now hbp-web-gateway.service (docs/computer.md)")
+        return
+    life = lookup(LIFE_ACCOUNT) if installed else None
+    allowed = (hello.get("allowed") or {}).get("life") or []
+    if life is not None and life[0] not in allowed:
+        checklist.add("web gateway", FAIL, f"it answers, but does not let {LIFE_ACCOUNT} (uid {life[0]}) ask "
+                      f"(it lets {allowed})", "life_user = [\"hbp-life\"] in /etc/hbp/web-gateway.toml")
+    else:
+        checklist.add("web gateway", OK, f"answers at {path} and lets the life ask (uid(s) {allowed}); "
+                      f"{hello.get('blocklist')} blocklist entries, {hello.get('names')} names stripped, "
+                      f"robots.txt {'respected' if hello.get('robots') else 'ignored'}")
+    refused = client.open("http://192.168.1.1/")
+    if refused.get("refused") and refused.get("code") == "private":
+        checklist.add("web: private", OK, "refuses a home-network target (192.168.1.1)")
+    else:
+        checklist.add("web: private", FAIL, f"did not refuse a home-network target: {refused}",
+                      "the gateway's code or settings were changed: reinstall world/web_gateway.py")
+    if hello.get("safe_search") != "strict":
+        checklist.add("searxng", WARN, f"safe search is {hello.get('safe_search')!r}, not strict",
+                      "safe_search = \"strict\" in /etc/hbp/web-gateway.toml")
+        return
+    found = client.search(probe)
+    if found.get("refused"):
+        checklist.add("searxng", FAIL, f"a search was refused: {found.get('reason')}",
+                      "sudo deploy/searxng/install.sh; sudo systemctl enable --now hbp-searxng.service")
+    else:
+        checklist.add("searxng", OK, f"answers with safe search strict ({found.get('count')} results for "
+                      f"{probe!r})")
+
+
 # ------------------------------------------------------------------ withdrawals
 def _record_here(given: Path) -> Path:
     """The record to check: ``--record-root`` (the two-account default) when it is there,
@@ -1097,6 +1155,7 @@ def run_checks(args, cfg=None) -> Checklist:
         _guard(checklist, "life's account", lambda: check_accounts(
             checklist, getattr(args, "record_root", RECORD_ROOT), getattr(args, "record_socket", None),
             getattr(args, "anchors", None)))
+        _guard(checklist, "web gateway", lambda: check_web(checklist, getattr(args, "web_socket", None)))
     if world_pc:
         _guard(checklist, "godot", lambda: check_godot(checklist))
         _guard(checklist, "assets", lambda: check_assets(checklist))
@@ -1154,6 +1213,9 @@ def main(argv=None) -> int:
                              "/run/hbp-record/record.sock)")
     parser.add_argument("--anchors", type=Path, default=None,
                         help="the local copy of the daily anchors (default <record-root>/anchors.jsonl)")
+    parser.add_argument("--web-socket", default=None,
+                        help="its computer's web gateway's socket (default $HBP_WEB_SOCKET, else "
+                             "/run/hbp-web/web.sock; docs/computer.md)")
     parser.add_argument("--no-color", action="store_true")
     from brain import modalities
 

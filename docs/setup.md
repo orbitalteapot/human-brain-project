@@ -7,7 +7,10 @@ you visit as a person in its world. The people of the house (Mara, Teo, Ilse and
 the housemate who lives there) talk
 through small models on **phones or small PCs**. Everything stays on your home network:
 **the being's world never reaches the internet** (only you, at set-up, download software,
-weights and assets).
+weights and assets). The one door is the being's own computer on the study desk: sitting
+there, it may search and read pages through a **read-only web gateway** on the Spark
+(names stripped first, every look-up in the research record; [computer.md](computer.md),
+step 6).
 
 ![What you see when you visit: the being in the hall, before the mirror](life-owner-view.png)
 
@@ -23,7 +26,7 @@ illumination. `python scripts/screenshots.py --out docs` makes both again.*
 ## What runs where
 
 ```
-                 home network only (no route to the internet for any of this)
+   home network only (no route to the internet for any of this, but its computer's gateway)
  ┌──────────────────────────── DGX Spark (128 GB) ────────────────────────────┐
  │ run_life.py  — the brain (spark-donor, 3.99B): senses, self, Mind, motor     │
  │                cortex; its infancy accelerated, then real time; its night    │
@@ -75,8 +78,11 @@ world.people_host`, `docs/people.md`), which uses the same `mind`.
 | your PC / headset | world PC | TCP 8800 | visiting |
 | your browser | Spark | TCP 8080 | the `/mind` page |
 
-Nothing else. After set-up you can firewall the Spark, the world PC and the phones off the
-internet entirely; the life does not notice.
+Nothing else on the home network. After set-up you can firewall the world PC and the
+phones off the internet entirely, and the Spark too but for its computer's gateway
+(`hbp-web` and `hbp-searxng`: outbound HTTP and HTTPS to the public internet, and DNS;
+[computer.md](computer.md)). Without that the life does not notice, except that its
+computer has no connection.
 
 ## Step by step
 
@@ -308,9 +314,10 @@ hash is copied to another machine:
 
 | Account | Runs | Owns | Cannot |
 |---|---|---|---|
-| `hbp-life` | the life, its nights, the battery, the device coordinator (system units, `User=hbp-life`) | `/srv/hbp/life`: its own clone of the code (self-change commits there), `checkpoints/`, `workspace/`, `corpora/`, `research/.token` (the research API's), `~/.config/hbp` (the world's admin token), `~/.brain` (its devices) | read your home (`ProtectHome=yes`), the record's files, the anchor key, or `/etc/hbp/record.env`; change its settings (`/etc/hbp/life.env` is root's); reach the internet (home addresses only) |
+| `hbp-life` | the life, its nights, the battery, the device coordinator (system units, `User=hbp-life`) | `/srv/hbp/life`: its own clone of the code (self-change commits there), `checkpoints/`, `workspace/`, `corpora/`, `research/.token` (the research API's), `~/.config/hbp` (the world's admin token), `~/.brain` (its devices) | read your home (`ProtectHome=yes`), the record's files, the anchor key, or `/etc/hbp/record.env`; change its settings (`/etc/hbp/life.env` is root's); reach the internet (home addresses only: its computer's look-ups go through the gateway's socket) |
 | `hbp-record` | the record's writer (`brain/research/recorder.py`) and the daily anchor | `/srv/hbp/research` (folders 2750, files 0640) and the anchor key | be written to by anyone but the life's account (rows) and yours (`resume`): it reads the peer's account from the socket itself |
 | group `hbp-research` | you and the research page (its own account each start) | — | write the record |
+| `hbp-web` | its computer's read-only web gateway (`world/web_gateway.py`, step 6) | its audit log (`/var/lib/hbp-web`) | see the record, the life's folders or your home; reach any home address (it refuses them, and its unit denies them) |
 
 The life sends its rows to the writer through `/run/hbp-record/record.sock`: it can add
 rows, not change one already written, read what others said, or forget anyone. The
@@ -418,6 +425,28 @@ the life writes `research/` itself.
 `system_check.py` with `--role all` on each machine, any time: a green/red list, the fix
 under each red.
 
+### 6. Its computer: the read-only web gateway (the Spark)
+
+The being's computer on the study desk may look things up on the internet: search and
+read pages as text, through a gateway that runs as its own account (`hbp-web`) and a
+SearXNG of the house's own (`hbp-searxng`, no Docker), names stripped from every look-up
+before it leaves the house, every look-up a `web` row in the record. Everything about it
+— its rules, privacy, how researchers read its browsing, switching it off in a protocol —
+is in [computer.md](computer.md).
+
+```bash
+sudo deploy/accounts.sh --owner $USER --install-units     # again: hbp-web, /etc/hbp/web-gateway.toml
+sudo deploy/searxng/install.sh                             # SearXNG in its own venv (downloads it, once)
+sudoedit /etc/hbp/web-names.txt /etc/hbp/web-blocklist.txt # your names to strip; sites you block
+sudo systemctl enable --now hbp-searxng.service hbp-web-names.path hbp-web-names.service \
+    hbp-web-gateway.service
+sudo systemctl restart hbp-life.service
+python system_check.py --role spark                        # web gateway, web: private, searxng
+```
+
+Without it the computer still opens, and its look-ups are refused: "its computer has no
+connection".
+
 ## The first-day checklist
 
 In this order:
@@ -449,7 +478,8 @@ In this order:
    record under another, with daily anchors on another machine — step 5,
    `sudo deploy/accounts.sh --owner $USER --install-units`, then the system units instead
    of your user units; `system_check.py --role spark` checks the accounts, the writer and
-   the newest anchor.
+   the newest anchor. Its computer's read-only web gateway, if you give it one: step 6
+   (`deploy/searxng/install.sh`, then the gateway's units; `system_check.py` checks them).
 9. Open `http://spark:8080/mind` — its body, needs, regions and thoughts, live. It asks
    for the owner's page token: paste the contents of `research/.page-token` on the Spark
    (`~/.config/hbp/page-token` once the life has its own account).

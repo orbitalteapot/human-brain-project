@@ -153,7 +153,7 @@ class Media:
     speaker ``"film"`` (dialogue, from subtitles or the soundtrack) and ``Sound``s.
     """
 
-    source: str                    # "screen" | "book" | "music"
+    source: str                    # "screen" | "book" | "music" | "computer"
     title: str = ""                # what the owner's library calls it
     item: str = ""                 # library id of the film, book or track
     position: float = 0.0          # seconds into a film or track; page number in a book
@@ -163,6 +163,11 @@ class Media:
     frame: Optional[bytes] = None  # the film frame it is looking at, if a screen
     frame_size: int = 0
     shared_with: List[str] = field(default_factory=list)   # who is doing it with it
+    # Its computer (``docs/computer.md``): while it sits at the study desk with the computer
+    # open, ``Media(source="computer")`` is the screen it reads — a page it looked up, a
+    # screenful (``position`` of ``duration``) at a time like a book's, at this address. An
+    # empty ``item`` is the computer waiting for a look-up. Additive: absent elsewhere.
+    url: str = ""
 
 
 @dataclass
@@ -237,9 +242,17 @@ class Action:
     target: Optional[str] = None   # id of the thing the verb is for
     say: Optional[str] = None      # words spoken aloud this tick (heard by those near)
     item: Optional[str] = None     # API 3: which held thing put/drop/eat/drink use (two hands)
+    # What its computer shows now (``docs/computer.md``): a page its look-up brought back
+    # through the house's web gateway, ``{"title", "text", "url"}``. The world puts it on the
+    # screen only while it sits at its open computer; the next observation's media carries
+    # it. The world itself never reaches the internet. Additive: None everywhere else.
+    page: Optional[Dict[str, str]] = None
 
     def to_dict(self) -> Dict[str, object]:
-        return asdict(self)
+        data = asdict(self)
+        if data.get("page") is None:
+            data.pop("page", None)        # only a being at its computer ever sends one
+        return data
 
     @staticmethod
     def from_dict(data: Dict[str, object]) -> "Action":

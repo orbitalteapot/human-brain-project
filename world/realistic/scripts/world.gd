@@ -614,6 +614,9 @@ func _apply(a, action: Dictionary) -> void:
 	var say = action.get("say", null)
 	if say != null and str(say) != "":
 		_say(a, str(say))
+	var page = action.get("page", null)
+	if page != null and activities != null:
+		activities.computer_show(a, page)        # its computer's screen (docs/computer.md)
 	var look = action.get("look", [0.0, 0.0])
 	if look is Array and look.size() >= 2:
 		a.gaze_yaw = clampf(a.gaze_yaw + float(look[0]), -a.gaze_yaw_limit, a.gaze_yaw_limit)
@@ -1166,6 +1169,9 @@ func _open_close(a, target, opening: bool) -> void:
 		_event(a, "you %s the door" % ("opened" if opening else "closed"))
 		_noise("door", mid.x, mid.y, 0.5, "")
 		return
+	if kind == "thing" and activities != null and activities.is_computer(obj):
+		activities.computer_open(a, obj, opening)     # its computer (docs/computer.md)
+		return
 	if kind == "thing" and obj.lid:
 		if _refuse_reach(a, kind, obj):
 			return
@@ -1342,7 +1348,7 @@ func _rest_on(a, target, posture: String) -> void:
 			return
 		spot = free
 	_seat_on(a, obj, spot, posture)
-	_event(a, "you %s on the %s" % [verb, obj["kind"]])
+	_event(a, "you %s %s the %s" % [verb, "at" if str(obj["kind"]) == "desk" else "on", obj["kind"]])
 
 
 func _stand_up(a) -> void:

@@ -74,6 +74,8 @@ static func furniture(furn: Dictionary, assets) -> Node3D:
 			size = Vector3(d, top, w)
 		assets.fit(model, size, true)
 		root.add_child(holder)
+		if furn.get("seat", null) != null and str(furn["kind"]) == "desk":
+			_desk_chair(root, furn, assets)
 		return root
 	var kind = str(furn["kind"])
 	var wood = assets.material("wood")
@@ -129,6 +131,8 @@ static func furniture(furn: Dictionary, assets) -> Node3D:
 					box(Vector3(0.05, top - 0.04, 0.05), wood, Vector3(sx * (w * 0.5 - 0.06), (top - 0.04) * 0.5, sz * (d * 0.5 - 0.06)), root)
 			if kind == "desk":
 				box(Vector3(0.45, 0.5, d - 0.1), wood, Vector3(w * 0.5 - 0.3, top - 0.29, 0), root)
+				if furn.get("seat", null) != null:
+					_desk_chair(root, furn, assets)
 		"shelf":
 			_shelf(root, w, d, top, assets)
 		"television":
@@ -319,6 +323,44 @@ static func _shelf(root: Node3D, w: float, d: float, top: float, assets) -> void
 
 
 # ---------------------------------------------------------------------------- things --
+static func _desk_chair(root: Node3D, furn: Dictionary, assets) -> void:
+	# The desk's chair, where its seat is (sitting at the desk: the computer is in front).
+	var seat: Array = furn["seat"]
+	var centre: Vector2 = furn["center"]
+	var at = Vector3(float(seat[0]) - centre.x, 0.0, -(float(seat[1]) - centre.y))
+	var height = float(seat[2])
+	var chair = Node3D.new()
+	chair.name = "chair"
+	chair.position = at
+	root.add_child(chair)
+	var wood = assets.material("wood_dark")
+	box(Vector3(0.42, 0.04, 0.42), wood, Vector3(0, height - 0.02, 0), chair)
+	for sx in [-1.0, 1.0]:
+		for sz in [-1.0, 1.0]:
+			box(Vector3(0.035, height - 0.04, 0.035), wood, Vector3(sx * 0.18, (height - 0.04) * 0.5, sz * 0.18), chair)
+	# its back, away from the desk (the seat faces the desk: plan heading north, Godot -z)
+	box(Vector3(0.42, 0.4, 0.03), wood, Vector3(0, height + 0.22, 0.2), chair)
+
+
+static func computer_screen_text(title: String, text: String) -> String:
+	# What the computer's screen reads: the page's title, then as much of the screenful on
+	# it as fits the glass (about 24 lines of 70 characters; the being reads it all, from
+	# its observation).
+	var lines: Array = []
+	if title != "":
+		lines = [title, ""]
+	lines.append_array(Array(text.split("\n")))
+	var out: Array = []
+	var used := 0
+	for line in lines:
+		var rows = maxi(1, int(ceil(float(str(line).length()) / 70.0)))
+		if used + rows > 24:
+			break
+		out.append(str(line))
+		used += rows
+	return "\n".join(out).strip_edges()
+
+
 static func thing(t, assets) -> Node3D:
 	# A thing's visual, origin at its bottom centre. Lamps get a light ("light" child),
 	# boxes a lid ("lid" pivot), cups water ("water").
@@ -444,6 +486,36 @@ static func thing(t, assets) -> Node3D:
 			if model == null:
 				cyl(0.09, 0.06, assets.plain(Color(0.93, 0.92, 0.88), 0.2), Vector3(0, 0.03, 0), root, 0.06, Vector3.ZERO, false)
 				cyl(0.08, 0.01, assets.plain(col, 0.7), Vector3(0, 0.055, 0), root)
+		"computer":
+			# Its computer (docs/computer.md): a monitor facing the desk's chair (plan south,
+			# Godot +z) and a keyboard. The picture is "computer_screen", unshaded: dark while
+			# closed, lit when open; "computer_text" is the page on it (scripts/activities.gd).
+			var shell = assets.plain(col, 0.4, 0.3)
+			box(Vector3(0.16, 0.012, 0.12), shell, Vector3(0, 0.006, -0.06), root)
+			box(Vector3(0.04, 0.12, 0.03), shell, Vector3(0, 0.07, -0.07), root)
+			box(Vector3(0.52, 0.34, 0.03), shell, Vector3(0, 0.3, -0.06), root)
+			var glass = StandardMaterial3D.new()
+			glass.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			glass.albedo_color = Color(0.03, 0.035, 0.04)
+			var quad = QuadMesh.new()
+			quad.size = Vector2(0.48, 0.3)
+			var picture = mesh(quad, glass, Vector3(0, 0.3, -0.0445), root)
+			picture.name = "computer_screen"
+			var words = Label3D.new()
+			words.name = "computer_text"
+			words.text = ""
+			words.font_size = 22
+			words.pixel_size = 0.00055
+			words.width = 0.44 / 0.00055
+			words.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			words.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+			words.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+			words.modulate = Color(0.08, 0.09, 0.12)
+			words.outline_size = 0
+			words.double_sided = false
+			words.position = Vector3(-0.22, 0.44, -0.0405)       # its left edge, the top of the screen
+			root.add_child(words)
+			box(Vector3(0.42, 0.018, 0.14), assets.plain(Color(0.2, 0.21, 0.23), 0.6), Vector3(0, 0.009, 0.12), root)
 		"basket":
 			if model == null:
 				var wicker = assets.plain(col, 0.95)
@@ -542,6 +614,10 @@ static func thing_shape(t) -> Array:
 			var b3 = BoxShape3D.new()
 			b3.size = Vector3(0.2, 0.13, 0.15)
 			return [b3, 0.065]
+		"computer":
+			var b5 = BoxShape3D.new()
+			b5.size = Vector3(0.52, 0.46, 0.3)
+			return [b5, 0.23]
 		"basket":
 			var c3 = CylinderShape3D.new()
 			c3.radius = 0.22

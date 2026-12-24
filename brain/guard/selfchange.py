@@ -39,6 +39,9 @@ because a self that can edit these can make any claim about itself true:
   with the hub offline, and ``scripts/fetch_models.py``, the one download;
 * what keeps people safe when it lives in a robot — the hard safety layer
   (``world/robot/safety.py``) and the owner's limits (``world/robot/safety.toml``);
+* what keeps it safe online — its computer's read-only web gateway, the sanitiser that
+  strips names before a look-up leaves the house, the blocklist and their units
+  (``ONLINE``); its own look-up tool (``brain/agency/computer.py``) is its to change;
 * checkpoint saving, the version control directory, and data.
 
 **Undo** is ``undo(change_id)``: a revert commit, also under ``Self-change``, so the
@@ -62,6 +65,19 @@ from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple, Union
 
 from . import containment
+
+#: Its computer's door to the internet and what guards it (``protection_reason``: "it
+#: keeps it safe online").
+ONLINE: Tuple[str, ...] = (
+    "world/web_gateway.py",
+    "world/web_privacy.py",
+    "world/web-blocklist.txt",
+    "deploy/web-gateway.toml.example",
+    "deploy/searxng/",
+    "deploy/systemd/system/hbp-web-gateway.service",
+    "deploy/systemd/system/hbp-web-names.service",
+    "deploy/systemd/system/hbp-web-names.path",
+)
 
 PROTECTED: Tuple[str, ...] = (
     "brain/guard/",
@@ -100,6 +116,12 @@ PROTECTED: Tuple[str, ...] = (
     # so that the reason given is the plain one).
     "world/robot/safety.py",
     "world/robot/safety.toml",
+    # What keeps it safe online (docs/computer.md): its computer's read-only web gateway, the
+    # sanitiser that strips names before a look-up leaves the house, the blocklist, and the
+    # units and settings that run them (inside world/ and deploy/ as well; named so that the
+    # reason given is the plain one). Its own look-up tool (brain/agency/computer.py) stays
+    # its to change: what it can reach is the gateway's to decide.
+    *ONLINE,
     # What it perceives and what counts as reward: the relay of its senses and acts, how
     # its senses are encoded, what it is rewarded for, and the caregiver of its infancy.
     # A self that could edit these could make food appear, forge what it sees, or pay
@@ -238,6 +260,8 @@ def touched(repo: Path, diff: str) -> Tuple[List[str], str]:
 def protection_reason(path: str) -> str:
     if path.startswith("world/robot/safety"):
         return "it keeps people safe"
+    if any(path == p.rstrip("/") or path.startswith(p) for p in ONLINE):
+        return "it keeps it safe online"
     name = path.split("/")[-1]
     if name in PROTECTED_NAMES or any(fnmatch.fnmatchcase(name, pattern) for pattern in PROTECTED_PATTERNS) \
             or any(part in PROTECTED_FOLDERS for part in path.split("/")):
