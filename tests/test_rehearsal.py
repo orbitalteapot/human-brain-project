@@ -162,3 +162,27 @@ def test_record_env_is_not_the_lifes_to_read_by_its_mode(tmp_path):
     assert "+ chown root:hbp-research /etc/hbp/record.env" in out
     assert "+ chmod 0640 /etc/hbp/record.env" in out
     assert 'chmod 0644 "$ETC/record.env"' not in (REPO / "deploy" / "accounts.sh").read_text()
+
+
+def test_the_re_consent_refusal_says_who_records_it_and_where():
+    # A researcher refused for an older consent passes the line to the owner; run as written
+    # from /srv/hbp/code it looked for research/participants.json there and found nobody.
+    from brain.research.participants import CONSENT_VERSION, consent_outdated
+
+    said = consent_outdated({"pseudonym": "G02", "role": "guest",
+                             "consent": {"text_version": "1", "date": "2026-12-24"}})
+    assert f"consent NAME --consent-version {CONSENT_VERSION}" in said
+    assert "sudo -u hbp-record" in said and "--root /srv/hbp/research" in said
+
+
+def test_the_account_check_does_not_say_root_when_systemd_does_not_answer(tmp_path):
+    # Without systemd (systemctl show prints nothing) it said "hbp-life.service runs as 'root'".
+    import system_check as sc
+
+    (tmp_path / "hbp-life.service").write_text("[Service]\nUser=hbp-life\n")
+    checklist = sc.Checklist()
+    sc.check_accounts(checklist, record_root=tmp_path / "research", unit_dir=tmp_path,
+                      unit=lambda name: {}, lookup=lambda name: (4242, {4242}), owner_paths=[],
+                      anchors=tmp_path / "anchors.jsonl")
+    check = next(c for c in checklist.checks if c.name == "life's account")
+    assert check.state == sc.WARN and "systemd did not answer" in check.detail and "root" not in check.detail

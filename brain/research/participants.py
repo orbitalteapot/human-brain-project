@@ -125,8 +125,10 @@ def consent_outdated(entry: Dict[str, Any]) -> str:
         return ""
     return (f"{entry.get('pseudonym', '?')} consented to version {version or '?'} of the consent text; "
             f"it is now version {CONSENT_VERSION} (docs/research/consent.md). They take part again once "
-            f"they have read it and agreed: python -m brain.research.participants consent NAME "
-            f"--consent-version {CONSENT_VERSION}")
+            f"they have read it and agreed, and the owner has recorded that as the account that writes "
+            f"the registry: python -m brain.research.participants consent NAME --consent-version "
+            f"{CONSENT_VERSION} (on the Spark with its own accounts: sudo -u hbp-record ... --root "
+            f"/srv/hbp/research; docs/operations.md, section 6)")
 
 
 def forgotten_key(pseudonym: str) -> str:

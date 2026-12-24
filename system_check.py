@@ -666,6 +666,12 @@ def check_accounts(checklist: Checklist, record_root: Path = RECORD_ROOT,
         if life is None:
             checklist.add("life's account", FAIL, f"there is no account {LIFE_ACCOUNT}",
                           "sudo deploy/accounts.sh --owner $USER")
+        elif not props:
+            # No answer from systemd (it is not running here): its unit's User= and MainPID are
+            # not known, which is not the same as the life running as root.
+            checklist.add("life's account", WARN, "systemd did not answer (systemctl show "
+                          "hbp-life.service): which account runs the life is not known here",
+                          "Run this check on the Spark, where systemd runs the units.")
         elif props.get("User") != LIFE_ACCOUNT:
             checklist.add("life's account", FAIL, f"hbp-life.service runs as {props.get('User') or 'root'!r}",
                           "sudo deploy/accounts.sh --owner $USER --install-units (User=hbp-life)")
