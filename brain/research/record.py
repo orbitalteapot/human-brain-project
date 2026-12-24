@@ -100,8 +100,11 @@ fields they do not know, and the writer may add more):
 * ``forget`` — a person was forgotten on request: ``{"pseudonym", "rows": n}``; and
   (governance, ``brain/research/governance.py``) ``"fields"`` (personal fields of
   other rows that named them or quoted them), ``"sessions"``, ``"redacted"``
-  (``{seq: sha256}`` of each redacted copy, below), ``"stores"`` (what was removed
-  from each of the life's other stores, as numbers) and ``"date"``.
+  (``{seq: sha256}`` of each redacted copy no earlier ``forget`` row committed to,
+  below), ``"stores"`` (what was removed from each of the life's other stores, as
+  numbers, summed over the life pass's runs), ``"passes"`` (``{"life", "record"}``: how
+  each pass ended) and ``"date"``; in a fork experiment's own record, ``"fork": true``.
+  Between two accounts the record's writer writes it, in its record pass.
 * ``prereg`` — a study's plan registered before its first session
   (``brain/research/prereg.py``, ``docs/research/rigour.md``): ``{"action"*:
   "register"|"amend", "study"*, "sha256"* (of the plan file), "plan"* (its full text),

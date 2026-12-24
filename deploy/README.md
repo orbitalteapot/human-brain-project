@@ -34,3 +34,13 @@ and M8): system units instead of the user units above, everything under `/srv/hb
 | `systemd/system/hbp-web-names.service` + `.path` | DGX Spark | as `hbp-record`, whenever the participants registry changes: the names-only file the gateway strips from every look-up |
 | `searxng/` (`install.sh`, `settings.yml`, `uwsgi.ini`, `hbp-searxng.service`) | DGX Spark (`sudo`, once) | the house's own SearXNG, no Docker: its own account and venv, safe search strict, JSON on, no request log, a Unix socket only the gateway can open |
 | `anchor-append.sh`, `anchor-authorized_keys.example` | the anchors' other machine | the one command the Spark's anchor key may run: append one anchor line, or read the log |
+
+**Forgetting someone between the two accounts** (`docs/research/governance.md`, "Two
+passes, one plan"; `docs/operations.md`, section 6) needs no change here. You run `python -m
+brain.research.participants withdraw R01` as yourself, with `hbp-life` stopped and
+`hbp-record.service` running. The record's part runs inside the writer (its `forget`
+operation, which only `HBP_OWNER` may ask for). The life's part runs as `hbp-life` through
+`sudo -u hbp-life`, so your account needs sudo for that one command. The life pass reads
+`/etc/hbp/life.env` (it is `root:hbp-life 0640`, so only the life's account and root can)
+to find the checkpoint and the corpora, in `/srv/hbp/life/human-brain-project`. Nothing is
+lent, and `accounts.sh` need not run afterwards.

@@ -144,7 +144,10 @@ the Godot world.
 
 **Research.** Researchers visit it in the house and analyse a tamper-evident record of
 everything it lived (`docs/research/`: the record, capture, protocols, analysis,
-governance and consent, visiting). **A robot body, later:** the house, body and senses are
+governance and consent, visiting; [docs/research/README.md](docs/research/README.md) lists
+them in reading order). Researchers start with the
+[handbook](docs/research/handbook.md); the owner's daily running is
+[docs/operations.md](docs/operations.md). **A robot body, later:** the house, body and senses are
 being made to match a humanoid robot, and `docs/robot.md` describes the bridge into one
 and the hard safety layer between them.
 

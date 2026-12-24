@@ -204,7 +204,9 @@ def main(argv=None) -> int:
                              "tell it (default: nothing)")
     parser.add_argument("--registry", type=Path, default=Path("research/participants.json"),
                         help="the research registry a researcher or guest must be in, with "
-                             "consent (default %(default)s)")
+                             "consent (default %(default)s); - reads it from standard input "
+                             "(python -m brain.research.participants show NAME --as-registry: the "
+                             "life's account cannot read the record's folder)")
     from brain.config import Config
     from brain.regionparallel.launch import add_feature_arguments
 
@@ -218,7 +220,9 @@ def main(argv=None) -> int:
         from brain.research.participants import Registry
 
         voiced = bool(args.voice) or args.record > 0
-        allowed, why = Registry(args.registry).allows(args.name, "voice" if voiced else None)
+        registry = (Registry.from_text(sys.stdin.read()) if str(args.registry) == "-"
+                    else Registry(args.registry))
+        allowed, why = registry.allows(args.name, "voice" if voiced else None)
         if not allowed:
             print(f"Not enrolled: {why}. Register them with their consent first: "
                   f"python -m brain.research.participants add {args.name} --role {args.role} ...")

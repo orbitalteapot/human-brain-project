@@ -290,6 +290,108 @@ def test_a_withdrawn_participant_is_refused_by_the_writer(tmp_path):
         writer.stop()
 
 
+def _until(condition, seconds: float = 5.0) -> None:
+    deadline = time.monotonic() + seconds
+    while not condition() and time.monotonic() < deadline:
+        time.sleep(0.02)
+
+
+def test_forgetting_is_the_owners_and_runs_in_the_writer(tmp_path):
+    """The record pass through the writer, as the owner (``governance.withdraw_split`` does
+    this between the life pass's steps; tests/test_research_governance.py runs it all)."""
+    from brain.research import governance as gov
+    from brain.research.participants import Registry, issue_join_token
+
+    root = tmp_path / "record"
+    registry = Registry.at(root)
+    registry.add("Anna", "researcher", text_version="1")
+    issue_join_token(registry, "Anna", root)
+    registry.save()
+    with ResearchRecord(root, clock=Clock(), provenance_of={}) as record:
+        record.event("heard", {"text": "my sister lives in Tromsø by the harbour", "speaker": "Anna"}, who="Anna")
+        record.event("said", {"text": "hello Anna, how is your sister in Tromsø", "to": "Anna"}, who="entity")
+    accounts = []
+    writer = _writer(tmp_path, life=(5001,), admin=(5002,), credentials=lambda conn: (4242, accounts.pop(0), 4242))
+    try:
+        accounts.append(5001)
+        life = _remote(tmp_path)
+        with pytest.raises(RecorderRefused, match="forget is the owner's"):
+            life.call("forget", step="plan", who="Anna")
+        accounts.append(5002)
+        owner = _remote(tmp_path)
+        # While the life's account is connected, nothing is done; counting is allowed.
+        with pytest.raises(gov.LifeIsRunning, match="1 connection"):
+            owner.call("forget", step="plan", who="R01")
+        counted = gov.Plan.from_dict(owner.call("forget", step="plan", who="R01", dry_run=True))
+        assert counted.key == "Anna" and counted.said == ["my sister lives in Tromsø by the harbour"]
+        life.note("Anna waved")                                   # no hold for a count
+        life.close()
+        _until(lambda: not writer.life_connections())
+
+        plan = gov.Plan.from_dict(owner.call("forget", step="plan", who="R01", date="2027-01-16"))
+        assert plan.pseudonym == "R01" and plan.registered
+        # From the plan on, a row naming her is refused, whoever asks; others are written.
+        accounts.append(5001)
+        with _remote(tmp_path) as again:
+            with pytest.raises(RecorderRefused, match="R01 is being forgotten"):
+                again.note("Anna is back")
+            with pytest.raises(RecorderRefused, match="being forgotten"):
+                again.begin("visit", participants=[{"name": "anna", "role": "researcher"}])
+            again.note("the kettle boiled")
+        _until(lambda: not writer.life_connections())
+        with pytest.raises(RecorderRefused, match="being forgotten"):
+            owner.event("heard", {"text": "hi", "speaker": "Anna"}, who="Anna")
+        result = gov.PassResult.from_dict(owner.call("forget", step="record", plan=plan.as_dict(), life=None))
+        assert result.status == "done" and result.residue == [] and result.checks["chain"].startswith("ok")
+        assert result.stores["record"]["rows_erased"] == 1 and result.stores["registry"] == {
+            "withdrawn": 1, "join_tokens": 1}
+        owner.note("Anna's desk is free now")                     # the hold ended with the pass
+        with pytest.raises(gov.AlreadyWithdrawn, match="R01 withdrew on 2027-01-16"):
+            owner.call("forget", step="plan", who="R01")
+        owner.close()
+    finally:
+        writer.stop()
+    found = list(rows(root))
+    (forget,) = [r for r in found if r["kind"] == "forget"]
+    assert forget["data"]["passes"] == {"life": "not run", "record": "done"} and forget["data"]["rows"] == 1
+    said = next(r for r in found if r["kind"] == "said")
+    assert said["data"]["text"] == "[forgotten]" and said["redacted"]["text"] == "hello [forgotten], how is your sister in Tromsø"
+    assert verify(root).ok and gov.verify_redactions(root).ok
+    assert not (root / "join" / "R01.token").exists() and "[forgotten] R01" in Registry.at(root).people
+    notes = [r for r in found if r["kind"] == "note"]
+    assert [r["data"]["text"] for r in notes] == ["[forgotten]", "the kettle boiled", "Anna's desk is free now"]
+    assert notes[0]["redacted"] == {"text": "[forgotten] waved"}       # written before: forgotten too
+
+
+def test_the_owners_hold_lapses_and_can_be_released(tmp_path):
+    from brain.research.participants import Registry
+
+    registry = Registry.at(tmp_path / "record")
+    registry.add("Anna", "researcher", text_version="1")
+    registry.save()
+    writer = _writer(tmp_path, life=(ME + 1,), admin=(ME,))
+    try:
+        with _remote(tmp_path) as owner:
+            owner.call("forget", step="plan", who="Anna")
+            with pytest.raises(RecorderRefused):
+                owner.note("Anna again")
+            owner.call("forget", step="release")
+            owner.note("Anna again")
+            writer.forget_hold = 0.0
+            owner.call("forget", step="plan", who="Anna")
+            owner.note("Anna once more")                          # lapsed at once
+            with pytest.raises(ValueError, match="step"):
+                owner.call("forget", step="nothing")
+            with pytest.raises(ValueError, match="a plan"):
+                owner.call("forget", step="record", plan={"key": "Anna"})
+            # The owner's requests may be large (a plan carries all they said); the life's may not.
+            big = "word " * 300_000
+            with pytest.raises(ValueError):
+                owner.call("forget", step="plan", who="Anna", also=[big], role="nobody")
+    finally:
+        writer.stop()
+
+
 def _raw(path: Path) -> socket.socket:
     conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     conn.settimeout(5.0)

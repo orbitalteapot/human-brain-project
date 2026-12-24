@@ -164,9 +164,10 @@ So a registration always comes before the study's data.
 While the life runs, it holds the record's writer lock, so the row goes through its
 research API (`--life http://spark:8080`, default `http://127.0.0.1:8080`, with the
 research token). `POST /api/research/rows` takes only the kinds listed in
-`brain/research/rows.py`. Until `prereg` and `coding` are listed there, the row goes in
-as a note whose text is `[prereg] {"kind": "prereg", "data": {...}}`. The tools here
-read both forms back (`_rigour.tagged`).
+`brain/research/rows.py`, `prereg` and `coding` among them. A life running older code
+that does not list them answers 400; the row then goes in as a note whose text is
+`[prereg] {"kind": "prereg", "data": {...}}`. The tools here read both forms back
+(`_rigour.tagged`).
 
 **Amendments.** `register PLAN --amend "why"` registers a changed plan. An amendment made
 before the study's first session becomes the plan in effect. An amendment made after the
