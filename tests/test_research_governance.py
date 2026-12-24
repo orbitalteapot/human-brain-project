@@ -948,15 +948,22 @@ def test_forks_of_the_life_are_forgotten_too(life, tmp_path):
     stores, clock = life
     torch.save({"w": torch.zeros(2)}, stores.checkpoint)                  # the weights a fork copies
     experiments = tmp_path / "experiments"
+    stores.experiments = experiments
+    assert gov.forget_person(NAME, stores, dry_run=True, log=lambda line: None).checks["forks"].startswith(
+        f"ok: no fork experiments at {experiments}")                    # where it looked, said
     experiment = Experiment.create(Source.of(checkpoint=stores.checkpoint, journal=stores.journal,
                                              workspace=tmp_path / "workspace"),
                                    root=experiments, label="mirror", log=lambda line: None, keep=True)
+    # A store kept beside a copy's checkpoint (an older fork's night ring): forgotten as one.
+    ring = EpisodicStore(8, capacity=16)
+    ring.write(torch.ones(8), text=f"{NAME}: Hello, {PHRASE}.", source="live")
+    ring.write(torch.ones(8) * 2, text=f"{OTHER}: {OTHER_PHRASE}", source="live")
+    ring.save(experiment.fork / "checkpoints" / "brain.pt.episodes")
     run = experiment.new_run()                                           # kept: fork/ and runs/1/
     with rec.ResearchRecord(experiment.research, clock=clock, provenance_of={}) as record:
         record.event("heard", {"text": f"Hello, {PHRASE}.", "speaker": NAME}, who=NAME)
         record.event("said", {"text": f"Hello {NAME}, welcome back", "to": NAME}, who="entity")
         record.note("the fork ran")
-    stores.experiments = experiments
     assert [p for p in _holding(stores, NAME, PHRASE) if experiments in p.parents]
 
     dry = gov.forget_person(NAME, stores, dry_run=True, log=lambda line: None)
@@ -966,11 +973,14 @@ def test_forks_of_the_life_are_forgotten_too(life, tmp_path):
     assert forks["experiments"] == 1 and forks["copies"] == 2                 # fork/ and runs/1/
     assert forks["record_rows_erased"] == 1 and forks["record_fields_erased"] >= 2
     assert forks["voice_prints"] == 2 and forks["lifelog_rows_forgotten"] == 4 and forks["turns_removed"] == 2
+    assert forks["episodes_removed"] == 4                       # world.episodes and the ring beside, twice
     assert dry.stores["forks"] == forks
     assert report.checks["forks"].startswith("ok: 1 experiment")
     assert _holding(stores, NAME, PHRASE, "blue umbrella was stolen") == []
     # Each copy still loads, with everyone else in it; the fork's record verifies, with its own forget row.
     for home in (experiment.fork, run.root):
+        assert [e.text for e in EpisodicStore.load(home / "checkpoints" / "brain.pt.episodes").episodes
+                if e is not None] == [f"{OTHER}: {OTHER_PHRASE}"]
         people = PeopleMemory.load(home / "state" / "memory" / "people")
         assert people.by_name(NAME) is None and people.by_name(OTHER) is not None
         assert [t.speaker for t in MindState.load(home / "state" / "world.state").transcript] == ["being", OTHER]
@@ -984,6 +994,87 @@ def test_forks_of_the_life_are_forgotten_too(life, tmp_path):
     with rec.ResearchRecord(experiment.research, provenance_of={}):
         with pytest.raises(gov.LifeIsRunning, match="fork"):
             gov.forget_person(OTHER, stores, log=lambda line: None)
+
+
+def _fork_of(stores, root, clock, label="stranger"):
+    """A fork of the synthetic life made after their visit, with a record of its own that
+    names them (what the forked life heard and said)."""
+    from brain.research.fork import Experiment, Source
+
+    torch.save({"w": torch.zeros(2)}, stores.checkpoint)
+    experiment = Experiment.create(Source.of(checkpoint=stores.checkpoint, journal=stores.journal,
+                                             workspace=stores.checkpoint.parent.parent / "workspace"),
+                                   root=root, label=label, log=lambda line: None)
+    with rec.ResearchRecord(experiment.research, clock=clock, provenance_of={}) as record:
+        sid = record.begin("on a fork", participants=[{"name": NAME, "role": "researcher"}])
+        record.event("heard", {"text": f"Hello, {PHRASE}.", "speaker": NAME}, who=NAME)
+        record.event("said", {"text": f"Hello {NAME}, welcome back", "to": NAME}, who="entity")
+        record.end(sid)
+    return experiment
+
+
+def _naming(folder: Path):
+    return [p for p in folder.rglob("*") if p.is_file()
+            and any(n.lower().encode() in p.read_bytes().lower() for n in (NAME, PHRASE))]
+
+
+def test_withdraw_reaches_the_forks_where_the_life_makes_them(life, tmp_path, monkeypatch, capsys):
+    """The soak's withdrawal named no --experiments, and its forks were not in experiments/
+    here: 20 files of one still held them. Forks are made where HBP_EXPERIMENTS says (the
+    life's settings, which its protocol and battery units read): withdraw looks there."""
+    stores, clock = life
+    elsewhere = tmp_path / "forks-elsewhere"
+    experiment = _fork_of(stores, elsewhere, clock)
+    assert len(_naming(elsewhere)) >= 8                       # its lifelog, people, state, record...
+    monkeypatch.chdir(tmp_path)                               # no experiments/ here
+    monkeypatch.setenv("HBP_EXPERIMENTS", str(elsewhere))
+    code = parts.main(["--root", str(stores.record), "--visitors-file", str(tmp_path / "visitors.json"),
+                       "withdraw", NAME, "--yes", "--checkpoint", str(stores.checkpoint), "--journal",
+                       str(stores.journal), "--household-memory", str(stores.household)])
+    out = capsys.readouterr().out
+    assert code == 0 and "was forgotten" in out, out
+    assert f"1 experiment(s) in {elsewhere}" in out and NAME not in out
+    assert _naming(elsewhere) == [] and rec.verify(experiment.research).ok
+    # Between two accounts the life pass reads it from the life's own settings.
+    monkeypatch.delenv("HBP_EXPERIMENTS")
+    settings = tmp_path / "life.env"
+    settings.write_text(f"CHECKPOINT=checkpoints/brain.pt\nHBP_EXPERIMENTS={elsewhere}\n")
+    assert gov.LifePaths(life_dir=str(tmp_path), life_env=str(settings)).stores().experiments == elsewhere
+    assert gov.LifePaths(life_dir=str(tmp_path), life_env=str(settings), experiments="").stores().experiments is None
+
+
+def test_a_forks_record_on_the_research_side_is_forgotten_and_can_still_be_sent_again(life, tmp_path):
+    """Between two accounts a fork's record is deposited on the research side. The
+    record pass forgets that copy in place (no row added: its head stays), so the
+    withdrawal reports nothing left there; the life's own copy, forgotten by the life pass
+    with a forget row of its own, still continues it and is taken when sent again."""
+    from brain.research.fork import deposit
+
+    stores, clock = life
+    stores.experiments = tmp_path / "experiments"
+    experiment = _fork_of(stores, stores.experiments, clock)
+    writer, socket = _writer_at(stores, tmp_path)
+    try:
+        deposit(experiment, socket, log=lambda line: None)
+        kept = stores.record / "experiments" / experiment.id / "research"
+        head = rec.verify(kept).head
+        assert _naming(kept)
+        report = _split(stores, socket, LifeHere(stores))
+        assert report.complete, report.describe()             # nothing of them left on either side
+        assert report.stores["deposited_forks"] == {"experiments": 1, "rows_erased": 1, "fields_erased": 3,
+                                                    "sessions": 1}      # who began it with them; what it said
+        assert report.checks["deposited_forks"].startswith("ok: 1 fork record")
+        assert _naming(kept.parent) == [] and rec.verify(kept).ok and rec.verify(kept).head == head
+        _forgotten_everywhere(stores)
+        # Sent again: the life's forgotten copy continues it, with its forget row and redacted copies.
+        answer = deposit(experiment, socket, log=lambda line: None)
+        assert answer["rows"] == rec.verify(kept).rows > 0 and rec.verify(kept).ok
+        assert [r["data"]["fork"] for r in rec.rows(kept) if r["kind"] == "forget"] == [True]
+        said = next(r for r in rec.rows(kept) if r["kind"] == "said")
+        assert said["redacted"]["text"] == "Hello [forgotten], welcome back"
+        assert gov.verify_redactions(kept).ok and _naming(kept.parent) == []
+    finally:
+        writer.stop()
 
 
 def test_the_households_memories_are_forgotten_where_they_are(life, capsys):
