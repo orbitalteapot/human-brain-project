@@ -446,8 +446,9 @@ What forgetting removes and what it cannot reach is in
 
    ```bash
    F="--root /srv/hbp/research --visitors-file /srv/hbp/research/visitors.json"
-   .venv/bin/python -m brain.research.participants $F withdraw R01 --dry-run   # store by store, both passes
-   .venv/bin/python -m brain.research.participants $F withdraw R01             # type R01 to go on
+   W="--socket /run/hbp-record/record.sock"         # through the writer: the two passes
+   .venv/bin/python -m brain.research.participants $F withdraw R01 $W --dry-run   # store by store, both passes
+   .venv/bin/python -m brain.research.participants $F withdraw R01 $W             # type R01 to go on
    ```
 
    It prints where the life pass found the life's stores (read from `/etc/hbp/life.env` in

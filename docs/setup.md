@@ -408,9 +408,9 @@ running, and run the one command as yourself:
 ```bash
 sudo systemctl stop hbp-life hbp-battery.service hbp-battery.timer hbp-night.timer
 .venv/bin/python -m brain.research.participants --root /srv/hbp/research \
-    --visitors-file /srv/hbp/research/visitors.json withdraw R01 --dry-run
+    --visitors-file /srv/hbp/research/visitors.json withdraw R01 --socket /run/hbp-record/record.sock --dry-run
 .venv/bin/python -m brain.research.participants --root /srv/hbp/research \
-    --visitors-file /srv/hbp/research/visitors.json withdraw R01      # type R01 to go on
+    --visitors-file /srv/hbp/research/visitors.json withdraw R01 --socket /run/hbp-record/record.sock   # type R01
 sudo systemctl start hbp-life hbp-battery.timer hbp-night.timer
 ```
 

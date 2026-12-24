@@ -186,3 +186,24 @@ def test_the_account_check_does_not_say_root_when_systemd_does_not_answer(tmp_pa
                       anchors=tmp_path / "anchors.jsonl")
     check = next(c for c in checklist.checks if c.name == "life's account")
     assert check.state == sc.WARN and "systemd did not answer" in check.detail and "root" not in check.detail
+
+
+def test_a_withdrawal_without_the_writers_socket_is_refused_where_another_account_writes(
+        tmp_path, monkeypatch, capsys):
+    # As documented (no socket, no HBP_RECORD_SOCKET), the owner's dry run on the two-account
+    # Spark read the record as a reader and looked for the life's stores in /srv/hbp/code:
+    # "lifelog: nothing", "people_memory: 0" -- numbers that looked like an answer.
+    import os
+
+    from brain.research.participants import main
+
+    root = tmp_path / "research"
+    root.mkdir()
+    (root / ".writer").write_text("")                         # the writer's lock, another account's
+    monkeypatch.delenv("HBP_RECORD_SOCKET", raising=False)
+    real = os.getuid()
+    monkeypatch.setattr(os, "getuid", lambda: real + 4321)
+    assert main(["--root", str(root), "withdraw", "R01", "--dry-run"]) == 3
+    said = capsys.readouterr().out
+    assert said.startswith("Nothing was changed") and "--socket /run/hbp-record/record.sock" in said
+    assert main(["--root", str(root), "show", "R01", "--holdings"]) in (1, 3)
