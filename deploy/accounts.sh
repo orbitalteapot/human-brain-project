@@ -132,11 +132,11 @@ say "Owner: $OWNER ($OWNER_HOME) · code: $CODE · everything else under $HBP_DI
 # ------------------------------------------------------------------ accounts
 getent group hbp-research >/dev/null 2>&1 || run groupadd --system hbp-research
 id -u hbp-life >/dev/null 2>&1 || run useradd --system --user-group --home-dir "$LIFE_HOME" \
-    --shell /usr/sbin/nologin --comment "Human Brain Project: the life" hbp-life
+    --shell /usr/sbin/nologin --comment "Human Brain Project (the life)" hbp-life
 id -u hbp-record >/dev/null 2>&1 || run useradd --system --gid hbp-research --home-dir "$RECORD_HOME" \
-    --shell /usr/sbin/nologin --comment "Human Brain Project: the research record's writer" hbp-record
+    --shell /usr/sbin/nologin --comment "Human Brain Project (the research record's writer)" hbp-record
 id -u hbp-web >/dev/null 2>&1 || run useradd --system --user-group --home-dir /var/lib/hbp-web \
-    --shell /usr/sbin/nologin --comment "Human Brain Project: its computer's web gateway" hbp-web
+    --shell /usr/sbin/nologin --comment "Human Brain Project (its computer's web gateway)" hbp-web
 run usermod -a -G hbp-research "$OWNER"
 # The life is in no group that reads the record (it writes through the writer's socket).
 if [ "$DRY" != 1 ] && grep -qx hbp-research <<< "$(id -nG hbp-life | tr ' ' '\n')"; then
@@ -323,8 +323,13 @@ done
 
 # ------------------------------------------------------------------ the anchor key
 if [ ! -e "$RECORD_HOME/.ssh/hbp-anchor" ]; then
-    as hbp-record ssh-keygen -q -t ed25519 -N "" -C "hbp-record@$(hostname) anchors" \
-        -f "$RECORD_HOME/.ssh/hbp-anchor"
+    if [ "$DRY" = 1 ] || command -v ssh-keygen >/dev/null 2>&1; then
+        as hbp-record ssh-keygen -q -t ed25519 -N "" -C "hbp-record@$(hostname) anchors" \
+            -f "$RECORD_HOME/.ssh/hbp-anchor"
+    else
+        say "NOTE: no ssh-keygen here, so no anchor key yet: install it (sudo apt install openssh-client)"
+        say "  and run this again; anchors to another machine over --ssh need the key (--to DIR does not)"
+    fi
 fi
 if [ -e "$RECORD_HOME/.ssh/hbp-anchor.pub" ]; then
     say ""
@@ -341,7 +346,11 @@ if [ "$INSTALL_UNITS" = 1 ]; then
         chmod 0644 "$UNITS/$name.new"
         mv -f "$UNITS/$name.new" "$UNITS/$name"
     done
-    run systemctl daemon-reload
+    if [ "$DRY" = 1 ] || [ -d /run/systemd/system ]; then
+        run systemctl daemon-reload
+    else
+        say "NOTE: systemd is not running on this machine: the units are in $UNITS, and nothing loads them"
+    fi
 fi
 
 cat <<EOF
@@ -353,7 +362,7 @@ Done. Next (docs/setup.md, step 5: the life's own account):
       hbp-battery.timer hbp-anchor.timer hbp-verify.timer
   sudo systemctl start hbp-anchor.service                  # the first anchor, now (walks every row once)
   sudo deploy/searxng/install.sh                           # its computer's search (docs/computer.md)
-  sudo systemctl enable --now hbp-searxng.service hbp-web-names.path hbp-web-names.service \
+  sudo systemctl enable --now hbp-searxng.service hbp-web-names.path hbp-web-names.service \\
       hbp-web-gateway.service                              # its computer's read-only gateway
   cd $CODE && .venv/bin/python system_check.py --role spark ...   # the accounts, the writer, the anchor
 If your own user units ran the life before: systemctl --user disable --now hbp-life.service
