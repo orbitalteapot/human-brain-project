@@ -8,7 +8,8 @@
   (forks: the battery, protocols, studies) kept, one more each time;
 * (``BRAIN_SLOW_TESTS=1``) one simulated day of the soak with everything on: infancy, the
   battery, the anchor, a research session through the API, a protocol on a fork, a
-  withdrawal (stop, forget, restart), the night with self-change through the gate.
+  withdrawal (stop, forget, restart), the night with self-change through the gate;
+* the episodic and entity stores take memory as they fill, not when they are made (F).
 """
 
 from __future__ import annotations
@@ -284,3 +285,64 @@ def test_a_fork_lets_go_of_its_films_and_of_the_welfare_global(tmp_path):
     assert not films, "a film is still open"
     decoders = [t for t in threading.enumerate() if t.name.startswith("av:")]
     assert not decoders
+
+
+# ------------------------------------------------------------------ F: stores that grow as they fill
+def test_an_episodic_store_takes_memory_as_it_fills_with_the_same_ring():
+    """A store made whole was 5.4 GB on the Spark's preset before a moment was in it, and a
+    night held four (finding F). It grows by doubling now; what it holds, finds and
+    overwrites once full is the ring's as before."""
+    from brain.memory.episodic import EpisodicStore
+
+    store = EpisodicStore(64, capacity=250_000, identity_dim=128)
+    assert store.vectors.shape[0] <= 1024 and store.visual.shape[0] <= 1024
+    assert len(store.episodes) <= 1024
+
+    class Small(EpisodicStore):
+        FIRST = 2
+
+    torch.manual_seed(0)
+    ring, written = Small(4, capacity=7, identity_dim=3), []
+    for i in range(18):
+        vector = torch.randn(4)
+        ring.write(vector, text=f"moment {i}", timestamp=float(i), visual=torch.randn(3) if i % 2 else None)
+        written.append(vector.half())
+        assert ring.allocated == min(7, max(2, 1 << (min(i + 1, 7) - 1).bit_length()))
+    assert len(ring) == 7 and ring.pointer == 18 % 7
+    for slot in range(7):                      # the oldest overwritten, slot by slot
+        newest = max(i for i in range(18) if i % 7 == slot)
+        assert torch.equal(ring.vectors[slot], written[newest]) and ring.episodes[slot].text == f"moment {newest}"
+    assert ring.search(written[17].float(), top_k=1)[0].text == "moment 17"
+    assert [e.text for e in ring.recent(3)] == ["moment 15", "moment 16", "moment 17"]
+
+
+def test_an_old_episodic_file_loads_into_a_store_that_grows(tmp_path):
+    """A file saved by a ring made whole (its rows the ring's, or the count it held) loads,
+    and the store goes on as the ring would have."""
+    from dataclasses import asdict
+
+    from brain.memory.episodic import Episode, EpisodicStore
+
+    rows = 5
+    payload = {"dim": 4, "identity_dim": 3, "capacity": 5, "pointer": 2, "count": rows,
+               "vectors": torch.arange(20, dtype=torch.float16).reshape(5, 4),
+               "visual": torch.ones(5, 3, dtype=torch.float16), "has_visual": torch.ones(5, dtype=torch.bool),
+               "episodes": [asdict(Episode(index=i, timestamp=float(i), age_years=0.0, salience=0.0,
+                                           text=f"e{i}")) for i in range(rows)]}
+    torch.save(payload, tmp_path / "world.episodes")
+    store = EpisodicStore.load(tmp_path / "world.episodes")
+    assert len(store) == 5 and store.allocated == 5 and torch.equal(store.active(), payload["vectors"])
+    store.write(torch.full((4,), 9.0), text="new")             # overwrites slot 2, the oldest
+    assert store.episodes[2].text == "new" and store.pointer == 3
+
+
+def test_an_entity_store_takes_memory_as_it_meets_them():
+    from brain.memory import EntityStore
+
+    torch.manual_seed(0)
+    store = EntityStore(dim=128)                    # was 4096 x 16 x 128 floats from the start
+    assert store.bank.shape[0] <= 64
+    for _ in range(100):
+        store.observe(torch.nn.functional.normalize(torch.randn(128), dim=-1))
+    assert len(store) == 100 and 100 <= store.bank.shape[0] <= 200
+    assert store.match(store.bank[42, 0])[0].identifier == 42
