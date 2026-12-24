@@ -173,7 +173,7 @@ def _participants(data: ResearchData, info: pd.Series, talk: pd.DataFrame) -> st
         entry = registry.get(name, {})
         row = stats.get(name)
         rows.append([name, listed.get(name, "") or "(not listed)", entry.get("role") or "",
-                     "withdrawn " + str(entry["withdrawn"]) if entry.get("withdrawn") else "",
+                     "withdrawn " + str(entry["withdrawn"]) if entry.get("withdrawn") else "",  # forgotten since
                      row.heard if row else 0, row.said_to if row else 0, row.exchanges if row else 0,
                      f"{row.answered}/{row.prompts}" if row else "–",
                      row.median_latency_s if row else None])
@@ -183,7 +183,7 @@ def _participants(data: ResearchData, info: pd.Series, talk: pd.DataFrame) -> st
         note += " This session's participant list was forgotten on request."
     return (f'<section class="card"><h2>Participants</h2><p class="sub">{c.esc(note)} Everyone who spoke or was '
             f'spoken to is listed, whether or not the session named them.</p>'
-            + c.table(["person", "in session as", "registry role", "", "lines heard", "lines to them", "exchanges",
+            + c.table(["person", "in session as", "registry role", "consent", "lines heard", "lines to them", "exchanges",
                        "prompts answered", "median latency (s)"], rows, numeric=[4, 5, 6, 8])
             + "</section>")
 
