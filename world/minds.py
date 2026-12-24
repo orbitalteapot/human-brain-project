@@ -120,8 +120,8 @@ class TemplateMind:
             return f"with {world.agents[where].name}"
         if where in world.furniture:
             furn = world.furniture[where]
-            if furn.kind == "sink":
-                return f"in the sink {room}"
+            if furn.kind == "sink" or furn.opens:
+                return f"in the {furn.kind} {room}"
             return f"on the {furn.kind} {room}"
         if where in world.things or any(s.id == where for s in world.place.things):
             kind = world.things[where].kind if where in world.things else where

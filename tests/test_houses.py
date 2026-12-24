@@ -589,3 +589,56 @@ def test_a_hosted_goal_needs_what_the_home_has(homes):
     assert error is None and steps == [("rest", "sofa")]
     steps, error = expand_goal(nell, {"do": "go", "to": "kitchen"})          # the living room, here
     assert error is None and steps[-1][0] == "goto"
+
+
+# ------------------------------------------------------------- the fridge --
+def test_the_fridge_opens_and_keeps_what_is_put_in_it(homes):
+    from world.hosting import expand_goal
+
+    house = json.loads((homes["json"].folder / "house.json").read_text())
+    assert next(f for f in house["furniture"] if f["id"] == "fridge")["opens"] is True
+    world = World(seed=0, place=load_place(str(homes["json"].folder)), people=False, start="10:00")
+    world.join("Ada")
+    ada, fridge, apple = world.agent("Ada"), world.furniture["fridge"], world.things["apple"]
+    ax, ay = fridge.approach
+    world.place_agent("Ada", ax, ay, math.atan2(fridge.center[1] - ay, fridge.center[0] - ax))
+    apple.held_by, apple.on, ada.holding = ada.id, None, "apple"
+
+    def do(verb, target="fridge"):
+        for _ in range(20):                                   # a body's skill takes its time
+            events = world.act("Ada", Action(verb=verb, target=target)).events
+            if events:
+                return events
+        return []
+
+    assert do("put") == ["the fridge is closed"]
+    assert do("open") == ["you opened the fridge"] and fridge.open
+    assert do("put") == ["you put the apple in the fridge"] and apple.on == "fridge"
+    seen = {s.id: s for s in world.act("Ada", Action(look=(0.0, -1.0))).seen}
+    for _ in range(5):
+        seen = {s.id: s for s in world.act("Ada", Action(look=(0.0, -1.0))).seen}
+    assert seen["fridge"].state["open"] is True and seen["apple"].state["in"] == "fridge"
+    assert do("close") == ["you closed the fridge"]
+    seen = {s.id for s in world.act("Ada", Action()).seen}
+    assert "apple" not in seen and world.shut_away(apple)                 # out of sight when shut
+    assert world.snapshot()["opened"] == {"fridge": False}
+    assert world.act("Ada", Action(verb="grab", target="apple")).events == ["you reach for nothing"]
+    do("open")
+    assert do("grab", "apple") == ["you picked up the apple"]
+    # People open it to put something in and to take it out, and close it after.
+    world = World(seed=0, place=load_place(str(homes["json"].folder)), start="10:00")
+    world.join("Ada")
+    mara = world.person("Mara")
+    mara.agent.present = True
+    world.place_agent("Mara", 2.5, 0.9, math.pi)
+    mara.do([("put", "eggs", "fridge")])
+    world.run(40)
+    fridge = world.furniture["fridge"]
+    assert world.things["eggs"].on == "fridge" and not fridge.open and mara.idle
+    assert "in the fridge in the living room" in world.ask("Mara", "Where are the eggs?")
+    mara.do([("fetch", "eggs")])
+    world.run(40)
+    assert mara.agent.holding == "eggs" and not fridge.open
+    # A model hosting a person may open it and put things in it too.
+    assert expand_goal(mara, {"do": "open", "what": "fridge"}) == ([("open", "fridge")], None)
+    assert expand_goal(mara, {"do": "put", "thing": "eggs", "on": "fridge"})[1] is None

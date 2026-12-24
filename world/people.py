@@ -351,6 +351,9 @@ class Person:
             box = world.things.get(belief.where) if belief.where in world.things else None
             if box is not None and box.lid and not box.open:
                 continue
+            furn = world.furniture.get(belief.where)
+            if furn is not None and furn.opens and not furn.open:
+                continue                               # a shut fridge shows nothing of what is in it
             dx, dy = belief.x - ex, belief.y - ey
             distance = math.hypot(dx, dy)
             if distance > 6.0:
@@ -1322,7 +1325,8 @@ class Person:
         """Go up to a door or a box and open or close it."""
         world, me = self.world, self.agent
         kind, obj = world.resolve(me, target)
-        if kind not in ("door", "thing") or (kind == "thing" and not obj.lid):
+        if kind not in ("door", "thing", "furniture") or (kind == "thing" and not obj.lid) \
+                or (kind == "furniture" and not obj.opens):
             return True, None
         if obj.open == (verb == "open"):
             return True, None
@@ -1336,6 +1340,9 @@ class Person:
                 nx, ny = -nx, -ny
             centre = (mx, my)
             spot = (mx + 0.6 * nx, my + 0.6 * ny)
+        elif kind == "furniture":                  # the fridge: stand at its front
+            centre = obj.center
+            spot = self.state.get("spot") or obj.approach or self.stand_near(*centre)
         else:
             centre = world.thing_position(obj)[:2]
             spot = self.state.get("spot") or self.stand_near(*centre)
@@ -1595,6 +1602,12 @@ class Person:
             turned, action = self._face((belief.x, belief.y))
             if not turned:                               # turn to where it should be first
                 return False, action
+            holder = world.furniture.get(belief.where)
+            if holder is not None and holder.opens and not holder.open:
+                if not self.state.get("opened"):        # in the fridge: open it, look in
+                    self.state["opened"] = True
+                    self.plan.insert(1, ("verb", "close", holder.id))
+                    return False, Action(verb="open", target=holder.id)
             self.look()
             belief = self.where_is(thing_id)
             if thing is not None and belief is not None and world._within_reach(me, "thing", thing) \
@@ -1673,7 +1686,13 @@ class Person:
                     return False, action
                 return False, Action(verb="open", target=target)
         elif target in world.furniture:
-            tx, ty = world.furniture[target].approach or world.furniture[target].center
+            furn = world.furniture[target]
+            tx, ty = furn.approach or furn.center
+            if furn.opens and not furn.open:            # the fridge: open it first, close it after
+                done, action = self._goto((tx, ty))
+                if not done:
+                    return False, action
+                return False, Action(verb="open", target=target)
         else:
             return True, Action(verb="drop")
         done, action = self._goto((tx, ty))
@@ -1683,7 +1702,8 @@ class Person:
             return True, Action(verb="drop")
         self.state["tries"] = self.state.get("tries", 0) + 1
         action = Action(verb="put", target=target)
-        if target in world.things and world.things[target].lid:
+        if (target in world.things and world.things[target].lid) or \
+                (target in world.furniture and world.furniture[target].opens):
             self.plan.insert(1, ("verb", "close", target))
         self._after_put = (thing_id, target)
         return True, action

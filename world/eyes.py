@@ -309,7 +309,7 @@ class Eyes:
         ex, ey, ez = eye
         items = []
         for thing in world.things.values():
-            if thing.on in world.things and not world.things[thing.on].open:
+            if world.shut_away(thing):                 # in a shut box or a shut fridge
                 continue
             x, y, z = world.thing_position(thing)
             color = thing.color

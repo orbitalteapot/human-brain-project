@@ -169,7 +169,7 @@ The same report is kept in `house.json` (`import`). What it does:
    id: bed `bed`, sofa `sofa` (a seat and a back, three seats), the first table in a
    kitchen or dining room `table` (a second table elsewhere is the `desk`), a low kitchen
    cabinet `counter`, a cabinet 0.5–1.7 m high outside a kitchen `shelf`, refrigerator
-   `fridge`, stove `stove`, oven `oven`, sink `sink` (`drink`), television `tv` (its
+   `fridge` (its door opens: what is put in it is inside, unseen while it is shut), stove `stove`, oven `oven`, sink `sink` (`drink`), television `tv` (its
    screen facing the room: films play on it), fireplace `hearth` (a fire to light),
    chairs, toilet and bench with a seat, the bath to lie in, storage, washer, dishwasher,
    stairs. Each faces away from the wall it stands against; each gets a place to stand at
@@ -307,7 +307,9 @@ The procedure for the move from the designed house to the real home:
   chords); rooms are unions of rectangles in the aligned frame (a room at an odd angle
   is its bounding rectangles).
 * A scanned object turned off the walls' axes is its axis-aligned bounding box.
-* The fridge is a `fridge` (seen, bumped into, approached); opening it needs the body's
-  skills to know furniture doors.
+* The fridge opens and closes like the box's lid (`opens` in `house.json`; a fridge
+  imported before is openable all the same): the being and the people open it, put
+  things in and take them out, and what is in it is out of sight and reach while it is
+  shut. The realistic world (Godot) draws it shut and does not open it yet.
 * RoomPlan does not see mirrors, small things, lamps or curtains: the importer assigns or
   places them, and says so.

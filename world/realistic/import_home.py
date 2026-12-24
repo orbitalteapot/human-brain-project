@@ -825,6 +825,9 @@ class Importer:
         if kind == "fire":
             f["fire"] = True
             f["lit"] = False
+        if kind == "fridge":                              # its door opens: things go in it
+            f["opens"] = True
+            f["open"] = False
         if kind == "television":
             f["screen"] = [fx, fy]
             f["boxes"] = [[x0, y0, x1, y1, max(top, 1.0)]]

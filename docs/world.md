@@ -373,7 +373,9 @@ and the mirror theirs; bodies have opaque ids (`p1`, `p2`, …) that never revea
 `kind`: the thing's kind; every body is `"person"`. `name`: a body's name only if the
 observer knows it. `state`, by kind — things: `on` (support id) or `in` (container id)
 or `held_by` (holder's id); `open` for lidded containers; `lit` for lamps; `full` for
-the cup; `label` within 2.5 m; `title` within 1.5 m. Furniture: `lit` for the hearth.
+the cup; `label` within 2.5 m; `title` within 1.5 m. Furniture: `lit` for the hearth;
+`open` for furniture with a door (an imported home's fridge), and what is in it is `in` it,
+out of sight and out of reach while it is shut.
 Doors: `open`. Mirror: `covered`. Bodies: `posture`, `facing` (the body's heading
 minus the direction from it to the eye, wrapped: 0 = facing the eye, positive = turned
 to its left), `moving` (m/s), `holding` (a kind), `gesture` ("wave"/"point") and
@@ -440,8 +442,8 @@ Unknown targets: "you reach for nothing". Each verb's first event:
 |---|---|---|
 | grab | "you picked up the cup" | "your hand is full", "it is too far to reach", "you cannot lift the table", "Mara is holding the cup" |
 | drop | "you dropped the cup" (at the hand, on the floor) | "you are not holding anything" |
-| put | "you put the cup on the table" / "in the basket" / "you gave the apple to Mara"; on the sink the cup fills | "the box is closed", "you cannot put things on the door" |
-| open / close | "you opened the door" / "the box" | "the door is locked", "the door is already open", "something is in the way of the door" |
+| put | "you put the cup on the table" / "in the basket" / "in the fridge" / "you gave the apple to Mara"; on the sink the cup fills | "the box is closed", "the fridge is closed", "you cannot put things on the door" |
+| open / close | "you opened the door" / "the box" / "the fridge" | "the door is locked", "the door is already open", "something is in the way of the door" |
 | eat | "you ate the apple" (apple +0.2, bread +0.3 energy; the thing is gone) | "you are full" (energy ≥ 0.97), "you cannot eat the book" |
 | drink | "you drank water from the tap" / "you drank the water" (+0.02) | "the cup is empty", "there is nothing to drink there" |
 | sit / lie | "you sat down on the sofa" / "you lay down on the bed" / "on the floor" | "Teo is already there", "you cannot lie on the table" |

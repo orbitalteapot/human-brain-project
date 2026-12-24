@@ -98,6 +98,15 @@ class Furniture:
     seats: List[Tuple[float, float, float, float]] = field(default_factory=list)  # more places to sit
     screen: Optional[Tuple[float, float]] = None   # a television: unit normal its picture faces
     stove: bool = False                       # cooks what is put on it
+    # Furniture with a door (the fridge): opened and closed like a door or the box's lid;
+    # what is put in it is inside, out of sight and out of reach while it is shut.
+    opens: bool = False
+    open: bool = False
+
+    @property
+    def inside(self) -> float:
+        """The height things stand at inside it (a shelf at a little under half its height)."""
+        return round(0.45 * self.top, 3)
 
     @property
     def top(self) -> float:
@@ -491,7 +500,8 @@ def place_from_house(data: Dict[str, object]) -> "Place":
             seat=_tuple(f.get("seat")), bed=_tuple(f.get("bed")), approach=_tuple(f.get("approach")),
             drink=bool(f.get("drink", False)), fire=bool(f.get("fire", False)), lit=bool(f.get("lit", False)),
             seats=[tuple(float(v) for v in s) for s in f.get("seats", [])],
-            screen=_tuple(f.get("screen")), stove=bool(f.get("stove", False))))
+            screen=_tuple(f.get("screen")), stove=bool(f.get("stove", False)),
+            opens=bool(f.get("opens", str(f["kind"]) == "fridge")), open=bool(f.get("open", False))))
     zones = [Zone(str(z["name"]), tuple(float(v) for v in z["rect"]), indoor=bool(z.get("indoor", True)),
                   daylight=float(z.get("daylight", 0.7)), floor=_color(z.get("floor_color"), (0.62, 0.48, 0.32)))
              for z in data.get("zones", [])]
