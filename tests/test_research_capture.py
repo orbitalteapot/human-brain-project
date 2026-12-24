@@ -211,12 +211,14 @@ def test_the_research_api_needs_the_token_and_the_home_network(tmp_path):
     begun = home.post("/api/research/sessions", headers=auth, json={
         "title": "first visit", "protocol": "greeting-v1",
         "participants": [{"name": "Anna", "role": "researcher"}], "learn": False,
-        "notes": "quiet house", "live": True, "who": "Anna"})
+        "notes": "quiet house", "live": True, "who": "Anna", "meta": {"blind": True},
+        "a field it does not know": 1})
     assert begun.status_code == 200, begun.text
     sid = begun.json()["id"]
     assert capture.learning() is False
     listed = home.get("/api/research/sessions", headers=auth).json()
     assert [s["id"] for s in listed] == [sid] and listed[0]["learn"] is False
+    assert listed[0]["meta"] == {"blind": True}
 
     marker = home.post("/api/research/markers", headers=auth,
                        json={"label": "it turned", "note": "towards Anna", "who": "Anna"}).json()
@@ -227,6 +229,8 @@ def test_the_research_api_needs_the_token_and_the_home_network(tmp_path):
     assert home.post("/api/research/sessions", headers=auth,
                      json={"title": "x", "learn": "no"}).status_code == 400
     assert home.post("/api/research/sessions", headers=auth, json={"protocol": "x"}).status_code == 400
+    assert home.post("/api/research/sessions", headers=auth,
+                     json={"title": "x", "meta": [1]}).status_code == 400
     assert home.post("/api/research/markers", headers=auth, content=b"[1]",).status_code == 400
     assert home.post("/api/research/sessions/s-nope/end", headers=auth, json={}).status_code == 404
 
@@ -245,6 +249,32 @@ def test_the_research_api_needs_the_token_and_the_home_network(tmp_path):
     assert begin["data"]["participants"] == [{"name": "Anna", "role": "researcher"}]
     assert [row["kind"] for row in rows(root, session=sid)] == ["session.begin", "marker", "note",
                                                                  "session.end"]
+
+
+def test_a_turn_taken_on_the_page_is_recorded_and_not_learned_from_in_a_quiet_session(
+        tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from brain.interface.server import create_app
+
+    living = _living(tmp_path, monkeypatch, world=lambda: FakeWorld(seed=4, chatter=0.0))
+    app = create_app(session=living.session, mode="live", mind=living.mind,
+                     checkpoint=living.args.checkpoint, research=living.research, learn_every=1)
+    page = TestClient(app, client=("127.0.0.1", 50000))
+    first = page.post("/api/say", json={"text": "hello from the page"}).json()
+    assert "policy_update" in first                       # learning: trained as usual
+    quiet = living.research.begin("watching it", learn=False)
+    second = page.post("/api/say", json={"text": "a quiet question"}).json()
+    assert "policy_update" not in second                  # not from a learn:false session
+    living.research.end(quiet)
+    living.close()
+    root = tmp_path / "research"
+    heard = [row for row in rows(root, kinds=["heard"]) if row["data"].get("via") == "page"]
+    said = [row for row in rows(root, kinds=["said"])
+            if row["data"].get("via") == "page" and row["data"]["kind"] == "reply"]
+    assert [row["data"]["text"] for row in heard] == ["hello from the page", "a quiet question"]
+    assert [row["data"]["answers"] for row in said] == [row["seq"] for row in heard]
+    assert said[1]["session"] == quiet and said[0]["data"]["text"] == first["reply"]
 
 
 def _free_port() -> int:

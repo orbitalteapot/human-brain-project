@@ -21,7 +21,6 @@ import hmac
 import json
 import math
 import os
-import secrets
 import stat
 import threading
 import time
@@ -79,25 +78,16 @@ def held_journal(journal) -> Path:
 # ------------------------------------------------------------------ the token
 def research_token(root, create: bool = True) -> str:
     """The research API's token: ``<root>/.token``, made at the first start (owner-only,
-    0600) and reused after. A token file others could read is made owner-only again."""
+    0600) and reused after — by ``world.hosting.owner_token``, the one implementation the
+    owner's token files share. A token file others could read is made owner-only again."""
+    from world.hosting import owner_token
+
     path = Path(root) / TOKEN_FILE
-    if not path.exists():
-        if not create:
-            raise FileNotFoundError(f"no research token at {path}")
-        path.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        except FileExistsError:
-            pass                                   # made by someone else just now
-        else:
-            with os.fdopen(descriptor, "w") as handle:
-                handle.write(secrets.token_urlsafe(32) + "\n")
-    mode = stat.S_IMODE(path.stat().st_mode)
-    if mode & 0o077:
+    if not path.exists() and not create:
+        raise FileNotFoundError(f"no research token at {path}")
+    token = owner_token(path)
+    if stat.S_IMODE(path.stat().st_mode) & 0o077:
         os.chmod(path, 0o600)
-    token = path.read_text(encoding="utf-8").strip()
-    if not token:
-        raise ValueError(f"the research token at {path} is empty")
     return token
 
 
@@ -370,7 +360,9 @@ class Capture:
                 "look": [_num(v, 3) for v in (tuple(sent.look) + (0.0, 0.0))[:2]],
                 "guided": bool(guided), **extra}
         if guided and own is not None:
-            data["own"] = {"verb": own.verb, "target": own.target}
+            # its own choice's verb only: a target can be a person, and is sealed only in
+            # the row's own ``target`` field
+            data["own"] = {"verb": own.verb}
         return self.write("action", data, who="entity", tick=tick)
 
     def world(self, obs, tick: Optional[int] = None) -> None:

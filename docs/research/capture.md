@@ -76,9 +76,10 @@ brain was not perceiving); **+** `via` (`page` for the page's `/api/say` and mic
 * `kind: "speech"` — words its motor cortex chose to say that were not a reply.
 
 **`action`** — every tick it decided: `verb`, `target`, `move` (`[forward, strafe]`),
-`turn`, `guided` **+** `look` (`[yaw, pitch]`), `own` (`{verb, target}`: its own choice,
-when a caregiver's hand was sent instead), `by: "night"` (the night's routine: to bed,
-waking; recorded only when it does something, not each tick it rests).
+`turn`, `guided` **+** `look` (`[yaw, pitch]`), `own` (`{verb}`: the verb it chose itself,
+when a caregiver's hand was sent instead — not its target, which can be a person and is
+sealed only in `target`), `by: "night"` (the night's routine: to bed, waking; recorded
+only when it does something, not each tick it rests).
 
 **`world`** — `text`, `kind`: `kind: "event"` for each event its observation reports
 ("you picked up the cup"); `kind: "media"` when what it watches, reads or listens to
@@ -141,7 +142,8 @@ what the measure printed is in `text`.
 `speaker`, `to`, `label`, `note`, `name`, ... and `who`). Capture never copies anyone's
 words or name into another field: a reply cut short to be said aloud is recorded by its
 length (`aloud_chars`), not as a second copy; a measure's printout goes in `text`, never
-in `result`; the owner's name is not in `life.start`. Tool errors and the gate's reasons
+in `result`; a guided action's own choice keeps its verb, not its target; the owner's name
+is not in `life.start`. Tool errors and the gate's reasons
 are the entity's and the gate's own words.
 
 ## The research API
@@ -152,7 +154,8 @@ On the life's page server (`--port`), exactly as [contract.md](contract.md) sect
 `POST /api/research/notes`, `GET /api/research/state`.
 
 * **The token** is `research/.token`: made at the life's first start, owner-only (0600;
-  made owner-only again if someone loosened it), and reused after. Give each researcher a
+  made owner-only again if someone loosened it), and reused after
+  (`world.hosting.owner_token`, as the owner's other token files). Give each researcher a
   copy, owner-only on their PC too (`scp spark:hbp/research/.token ~/.hbp/research-token
   && chmod 600 ~/.hbp/research-token`). `talk.py` makes none: it serves no API.
 * **Every call** needs `Authorization: Bearer <token>` (compared in constant time); 401
@@ -163,8 +166,10 @@ On the life's page server (`--port`), exactly as [contract.md](contract.md) sect
   before its token is looked at. Nothing here reaches out: the API only answers.
 * Bodies are JSON objects: `title` (sessions) and `label` / `text` (markers / notes) are
   required; `learn` and `live` must be a literal `true` or `false`; `participants` is
-  `[{"name", "role"}]`; `who` (optional) is who did it; `meta` (optional) is kept in the
-  session's file. 400 for anything else, 404 for a session that is not open.
+  `[{"name", "role"}]`; `who` (optional) is who did it; `meta` (optional, an object such
+  as `{"blind": true}`) is passed to `ResearchRecord.begin(meta=...)` and kept in the
+  session's file. Fields the API does not know are ignored. 400 for a malformed field,
+  404 for a session that is not open.
 * Rows come back without their salts (the salts never leave the record: they are what
   makes forgotten words unrecoverable). `state` is the newest `state` row, or `{}`.
 * Beginning or ending a session takes the life's lock, so what may be learned from
@@ -246,7 +251,8 @@ so the share is smaller still.
 **Size.** At 1 Hz state, a real-time hour of life writes **18 MB** in the reference
 world and **24 MB** in the fake room, where someone talks with it (0.43-0.58 GB a day). Most of a row is the
 chain (`prev` and `hash`, 64 hex characters each, and a salt per sealed field): an
-`action` row is ~420 bytes of which ~110 are its data; a `state` row ~1.8 kB (the 21-verb
+`action` row is ~420 bytes of which ~110 are its data (~465 once `target` is a sealed
+field, as the record now has it: about 0.8 MB more an hour); a `state` row ~1.8 kB (the 21-verb
 policy, ~25 interoceptive channels and ~16 regions). Day files are plain JSON lines;
 `gzip -9` shrinks one about 5x (a fake-room day file here: 78 kB to 16 kB), but
 `record.rows` and `verify` read only `.jsonl`, so a compressed day has to be unpacked to
