@@ -38,6 +38,12 @@ These are the owner's decisions. They hold in every session, whatever the protoc
 | **Withdrawal.** | Anyone may withdraw at any time and be forgotten ([consent.md](consent.md)). What its weights already learned stays: the owner has decided it is never rolled back to an earlier checkpoint. |
 | **After someone withdraws.** | Delete raw exports and your own notes that carry their name or pseudonym. Finished analyses of pseudonymised data may stay. |
 
+One more rule is the record's own, not the owner's: **no session outlives its night.** Its
+night (01:00) ends every session still open, before it learns, and it ends one begun while
+it slept as it wakes; a session open 12 hours ends too. So `--no-learn` never lasts past
+the night it was in. End your sessions yourself; the record marks the others "ended by the
+night" or "open too long" (section 5).
+
 ## 3. Consent and enrolment
 
 The owner does this with you once, before your first visit.
@@ -72,7 +78,10 @@ The owner does this with you once, before your first visit.
    owner decides whether to change it for everyone.
 
 To see what is kept about you at any time, ask the owner (`participants show R01
---holdings`). To withdraw, tell the owner; you need not give a reason.
+--holdings`). To withdraw, tell the owner; you need not give a reason. After that, a
+session or a visit under your name is refused, saying you withdrew. To take part again,
+you consent again: you are registered anew, with a new pseudonym and a new join token.
+Your old pseudonym stays with what was forgotten and is never given back.
 
 ## 4. Your PC
 
@@ -128,6 +137,8 @@ $GODOT --path world/realistic -- --visit worldpc:8800 --name Anna --join-token-f
 - Add `--mic` to speak (hold V) and `--tts` to hear voices spoken. Your speech becomes
   words only if the world was started with the speech host (`--asr`); otherwise it
   reaches the entity as sound only. Typed lines (Enter) always reach it as words.
+  Recognised lines are marked as speech and carry how sure the speech host was; see
+  "Typed or spoken, and how sure" below.
 - Add `--protocol NAME` to label the sessions you begin, `--no-learn` to keep them out of
   its nights, and `--research-with "Ben,Cleo:guest"` for others taking part with you.
 - Always give `--join-token-file`, also on the world PC. Without it, the client on the
@@ -136,6 +147,39 @@ $GODOT --path world/realistic -- --visit worldpc:8800 --name Anna --join-token-f
 Walk with WASD, look with the mouse, Enter to talk, E to use what you look at, F1 for
 help. The full key list is in [../realistic-world.md](../realistic-world.md), "Visit as
 the owner".
+
+### Typed or spoken, and how sure
+
+Every line the entity hears says where its words came from (`source`):
+
+| `source` | The words came from |
+|---|---|
+| `typed` | a person typing (the visit client's Enter, `talk.py`) |
+| `speech` | a person's voice, turned into words by the speech host (Whisper) |
+| `household` | the household's people |
+| `world` | the world itself: a film or the radio, a protocol's scripted line, another being |
+
+A row with no `source` was written before lines had one, or came through the life's page
+(where its typed line and its microphone are not told apart).
+
+Speech recognition can invent words from silence or room noise ("Thank you for
+watching."). Two things guard against that:
+
+- **The speech host drops** what Whisper's own defaults call silence (it thought nobody
+  spoke, and was not sure of the words) or a repetition loop ("Thank you. Thank you.
+  ..."). Press V and say nothing, and usually nothing is heard.
+- **Every recognised line carries a `confidence`** from 0 to 1: how sure the host was of
+  the words. It multiplies the model's average probability of the words it chose by its
+  probability that someone spoke at all (`world/asr_host.py` gives the formula). Clear
+  speech should score about 0.6 to 0.9 (an estimate, not yet measured on the real model).
+  Below 0.5 the line is *unsure*: your talk log says
+  `(voice, confidence 0.42: unsure)`, the session report says `speech 0.42, unsure`, and
+  the entity hears the line marked unclear and a little quieter. It still hears it: an
+  unsure line is never dropped once the host passed it.
+
+The confidence says how sure the recogniser was, not that the words are right. A sure
+line can still be a mishearing, and an unsure one can be exactly what you said. When it
+matters, type the line, or add a note (F6) with what you said.
 
 ### Sessions, markers, notes
 
@@ -190,7 +234,11 @@ python -m brain.research end   $LIFE s-20270105-140200-a1b2 --reason "done"
 ```
 
 If your client closed mid-session, start it again: it takes up your open session, and F4
-ends it. Or end it from the terminal as above.
+ends it. Or end it from the terminal as above. A session nobody ends is ended for you: by
+its night (01:00), as it wakes if you began it while it slept, or after 12 hours
+(`session.end` with reason `night` or `timeout`, and no one's name). Begin a new one to go
+on. `--reason` is yours to word: `night`, `timeout` and `welfare` are refused, since they
+mean that nobody ended it.
 
 ### The household during your visit
 
@@ -270,7 +318,8 @@ it in `/srv/hbp/research/experiments/<id>/research/` as soon as the run ends.
 If a welfare rule or a person ends the session, the protocol stops at once: nothing more
 is asked of the entity, a perturbation in progress is removed, the household is put back
 to `normal`, and the command exits 1 saying `STOPPED`. Do not try again before its next
-night: no session may begin until then (a 423 answer says so in words). A fork's
+night: no session may begin until then (a 423 answer says so in words). Its night ends a
+live protocol's session too (`STOPPED`, reason `night`): run live protocols by day. A fork's
 experiment keeps its own pause until the owner lifts it there; a new experiment starts
 clear.
 
@@ -371,6 +420,14 @@ that browser tab only. The page shows:
   manifest);
 - the development report (each measure across days) and an export of the whole record.
 
+A session that no person ended says what did in its state: "ended by the night",
+"ended: open too long, nobody ended it" or "ended by a welfare rule" (the `ended_by`
+column of the `sessions` table: `night`, `timeout`, `welfare`).
+
+A session report's transcript says how each heard line came: `typed`, `speech 0.83` (with
+the speech host's confidence; `, unsure` below 0.5), `household` or `world`. To export
+without the unsure speech, add `min_confidence=0.5` to the export's address.
+
 Everything is pseudonymised: names become `R01`, `G01`, `H01`, and anyone unregistered
 `U01`, also inside sentences. Words stay word for word. If the chain does not verify,
 reports and exports are refused (409) unless asked for with `allow_broken=1`.
@@ -435,7 +492,12 @@ print(result.describe())
 - Spreadsheet programs run a cell that starts with `=`, `+`, `-` or `@` as a formula.
   Import CSVs as text, or read them with pandas or R.
 - Speech recognition can invent a short phrase ("Thank you.") from room noise. The record
-  can hold a line nobody said. If you see one, add a note.
+  can hold a line nobody said. If you see one, add a note. Heard rows say whether a line
+  was `typed` or recognised `speech`, and how sure the speech host was (`confidence`).
+  To leave out the lines it was unsure of, load with `min_confidence=0.5` (or export with
+  `--min-confidence 0.5`), and say in your report that you did. `sources=["typed"]` keeps
+  only typed lines. Rows written before lines had a source are never dropped for their
+  confidence ([analysis.md](analysis.md), "Loading").
 
 ## 10. Checking the study and its report
 
@@ -510,8 +572,11 @@ notes that carry their name or pseudonym (consent.md, "What being forgotten cann
 | You see | It means | Do |
 |---|---|---|
 | `refused` when you join the house | wrong or missing join token, or a name other than the one it was issued for | check `--name` and `--join-token-file`; ask the owner for a new token |
+| `... withdrew from the research and was forgotten` | the name is one of someone who withdrew (a join or a session) | they take part again only by consenting again; the owner registers them anew |
 | `HTTP 401, the token was refused` | wrong research token | copy `research.token` again |
-| 403 | not on the home network, a name the page does not accept, or a participant who withdrew | use the Spark's address or short name |
+| 403 | not on the home network, a name the page does not accept, a participant who withdrew, or one of the household and a registered person under one name | use the Spark's address or short name; name the participants as the registry has them |
+| 400 on end | a reason of `night`, `timeout` or `welfare`: those mean nobody ended it | say why in other words |
+| a session ended you did not end | its night began (or it woke) with it open, or it was open 12 hours | begin a new one |
 | 423, `PAUSED` | a welfare rule ended a session; research waits for its next night | stop; tell the owner |
 | 404 on end | the session is not open (already ended) | `python -m brain.research sessions` on the Spark |
 | 409 from the research page | the chain does not verify | tell the owner at once |

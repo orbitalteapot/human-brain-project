@@ -145,6 +145,7 @@ The life (`live_in_world.py`, `run_life.py`) and `talk.py` take:
 | `--research-root PATH` | `research/` beside the checkpoints' folder (`checkpoints/life.pt` -> `research/`), as `docs/setup.md` runs it | the record's folder; with `--research-socket`, the life's own folder for the API's token |
 | `--research-socket PATH` | `$HBP_RECORD_SOCKET` (the system units set `/run/hbp-record/record.sock`); unset: none | the record's writer process: rows go there instead of into `--research-root` |
 | `--research-state-hz HZ` | `1.0` | how many times a second of real time its inside is sampled (`state` rows); `0`: never |
+| `--research-max-session-hours H` | `12` | a research session open this long is ended (reason `timeout`), whoever began it; `0`: no longest. Its night ends every open session anyway (below) |
 | `--no-research` | | no record |
 
 `talk.py` also takes `--who NAME` (default `you`): who is typing, as the record (and its
@@ -170,7 +171,14 @@ know, as the contract says); the rest are the contract's.
 such a row has no `who`), `distance`, `loudness` **+** `bearing`; **+** `night` (the
 night's state, for a line that reached it while the night's routine had its body and the
 brain was not perceiving); **+** `via` (`page` for the page's `/api/say` and microphone,
-`terminal` for `talk.py`) for words that reached it outside the world.
+`terminal` for `talk.py`) for words that reached it outside the world; **+** `source`
+(where the words came from, when the world says: `typed`, a person typed them; `speech`,
+a person's voice recognised by the ASR host; `household`, the household's people;
+`world`, a film, a scripted line or another being; `talk.py`'s lines are `typed`, the
+page's carry none, as its typed line and its microphone are not told apart there);
+**+** `confidence` (for speech, how sure the ASR host was, 0..1: `world/asr_host.py`
+gives the formula). A row the world gave neither has neither, as rows written before
+them.
 
 **`said`** — `text`, `kind`, `to`:
 
@@ -260,7 +268,10 @@ observes its record keeper on the one instance it makes.
 `memory` (`talk.py`). `result` keeps only the numbers (and true/false) of what was found;
 what the measure printed is in `text`.
 
-**`session.begin` / `session.end` / `marker` / `note`** — through the API (below).
+**`session.begin` / `session.end` / `marker` / `note`** — through the API (below). A
+`session.end` no person wrote has `who` empty and one of three reasons: `night` (its night
+ended the session, below), `timeout` (open longer than `--research-max-session-hours`) or
+`welfare` (a welfare rule, `governance.md`).
 
 ### People's words stay forgettable
 
@@ -278,8 +289,9 @@ On the life's page server (`--port`), exactly as [contract.md](contract.md) sect
 `GET /api/research/head`, `GET|POST /api/research/sessions`,
 `POST /api/research/sessions/<id>/end`, `POST /api/research/markers`,
 `POST /api/research/notes`, `GET /api/research/state`, `POST /api/research/rows` (a
-protocol's rows, through `brain.research.rows.accept`), `GET /api/research/alerts` and
-`POST /api/research/resume`.
+protocol's rows, through `brain.research.rows.accept`), `GET /api/research/alerts`,
+`POST /api/research/resume` and `POST /api/research/save` (a fork asks the life to save
+before it is copied; `Living` hands its `save` to its capture as `save_life`).
 
 * **The token** is `research/.token`: made at the life's first start, owner-only (0600;
   made owner-only again if someone loosened it), and reused after
@@ -306,8 +318,14 @@ protocol's rows, through `brain.research.rows.accept`), `GET /api/research/alert
   nothing is paused), writes a `welfare.resume` row. The pause is read from the record, so
   a restart keeps it (`record.py`).
 * **Participants** are checked against `research/participants.json` when it exists: one
-  who withdrew is refused (403, by pseudonym); a name the registry does not have may take
+  who withdrew is refused (403), by pseudonym or by the salted digest the registry keeps
+  of their name, and the answer says they withdrew and come back only by consenting
+  again; so is one of the household named by a registered person's name, or the other
+  way round (`governance.md`, "Participants"). A name the registry does not have may take
   part, with a `note` row in the session saying so.
+* **Ending a session**: `reason` is the person's own words. `night`, `timeout` and
+  `welfare` are refused (400): they say that no person ended it (below, and the welfare
+  rules).
 * `GET /api/research/alerts?n=20`: `{"alerts": the welfare monitor's newest alerts,
   "paused": the pause or null}`.
 * `POST /api/research/rows` takes only `scenario`, `measure`, `protocol.step`,
@@ -364,6 +382,29 @@ practised, the held journal and its size); `state` rows carry `learning`.
 A session left open across a restart still applies: the record reloads open sessions,
 and the life starts with learning off. Several sessions may overlap; learning is off
 while any open one asked for it.
+
+**No session outlives its night.** A session nobody ended (a browser closed, an `end`
+forgotten) would otherwise stay open for ever: every row would carry its id, and, had it
+asked not to be learned from, nothing would be learned from again (`docs/soak.md`, K). So
+the life ends them itself, with a `session.end` row whose `who` is empty and whose reason
+says why:
+
+| When | Which sessions | Reason |
+|---|---|---|
+| its night begins (bedtime, 01:00 by default; `--window`), before the night learns | every open one | `night` |
+| it wakes (the night's routine gives its body back) | every open one: begun while it slept | `night` |
+| once a minute, and when the life starts | open longer than `--research-max-session-hours` (12 h by default) | `timeout` |
+| when the life starts | one a night came for while no life was running (its night could not end it) | `night` |
+
+Learning comes back on at once (the night's own relive, practice and improve still
+leave out what was lived while the session was open: its span ends where it was ended).
+A protocol running live in such a session stops, as for any session ended from outside
+(`protocols.md`). Researchers see it: the analysis's `sessions` table has `ended_by`
+(`night`, `timeout` or `welfare`; empty when a person ended it), and the research page
+and the session's report say "ended by the night". To go on watching after it woke,
+begin a new session. `talk.py` has no night: it ends a session open too long, at its
+start and before each turn. A fork has no night either (`protocols.md`), only the
+longest session.
 
 **Limits, plainly.** The boundary is time. A line heard after the session ended —
 someone answering, a moment later, what it said inside — is learnable. The ticks of the
@@ -423,7 +464,8 @@ gets most of the space without any of that.
 
 `tests/test_research_capture.py`: a life in the fake world writes every kind above and the
 chain verifies; state is sampled at the rate asked, with the region hooks measuring only
-then; a film's lines are `media: true` and never answered; a life refuses a record
+then; a film's lines are `media: true` and never answered; a heard line keeps its
+`source` and `confidence`, and one without them is written as before; a life refuses a record
 another process writes; the API refuses without the token, with a wrong one, from a public
 address and from a name, accepts from loopback and the home network, and the sessions,
 markers and notes it took are in the record; the command line runs a session against a
@@ -449,4 +491,10 @@ tamper it must catch (`docs/security-review.md`, M8, "The verified prefix").
 takes a protocol's rows and only those; sustained pain ends the session with reason
 `welfare` and a live protocol waiting in it stops at once; sessions then answer 423 until
 the next night's report or the owner's `resume`, through a restart and from the command
-line; a withdrawn participant is refused and an unknown one noted.
+line; a withdrawn participant is refused and an unknown one noted; one who withdrew is
+refused by name (the registry keeps only a salted digest of it) until they consent again,
+under a new pseudonym; one of the household is not taken for a registered person; a person
+cannot end a session with the life's own reasons. `tests/test_research_capture.py` also:
+the night ends every open session before it learns (and one begun while it slept as it
+wakes), learning comes back on, and analysis and the page say so; a session open too
+long, or over a night no life lived, is ended (`timeout`, `night`).

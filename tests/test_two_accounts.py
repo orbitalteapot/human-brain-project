@@ -457,7 +457,7 @@ def test_a_forks_record_is_deposited_through_the_writer_and_its_copy_freed(tmp_p
     experiments = tmp_path / "life" / "experiments"                       # the life's account's
     writer, sock = _writer_at(tmp_path, record)
     try:
-        first = F.Experiment.create(source, experiments, label="mirror", log=lambda *_: None)
+        first = F.Experiment.create(source, experiments, label="mirror", log=lambda *_: None, keep=True)
         target = ForkTarget(first, log=lambda *_: None, deposit_to=str(sock), keep_forks=1)
         target.run = first.new_run()
         assert (target.run.root / ".running").exists() and first.running() == [1]
@@ -503,7 +503,7 @@ def test_a_forks_record_is_deposited_through_the_writer_and_its_copy_freed(tmp_p
             [0, target._verdict.rows]
 
         # A newer experiment: the older one's copy of the life is freed (keep 1), its record stays.
-        second = F.Experiment.create(source, experiments, label="false-belief", log=lambda *_: None)
+        second = F.Experiment.create(source, experiments, label="false-belief", log=lambda *_: None, keep=True)
         newest = ForkTarget(second, log=lambda *_: None, deposit_to="", keep_forks=1)
         newest.run = second.new_run()
         _lived(second)
@@ -518,7 +518,7 @@ def test_a_forks_record_is_deposited_through_the_writer_and_its_copy_freed(tmp_p
         assert F.main(["--experiments", str(experiments), "deposit", "--record-socket", str(sock)]) == 0
         assert verify(record / "experiments" / second.id / "research").ok
         # Never freed while a run is still going.
-        third = F.Experiment.create(source, experiments, label="third", log=lambda *_: None)
+        third = F.Experiment.create(source, experiments, label="third", log=lambda *_: None, keep=True)
         busy = third.new_run()
         assert F.prune(experiments, keep=0, log=lambda *_: None) == [second.id]
         assert third.kept and busy.root.exists()
@@ -570,7 +570,7 @@ def test_a_protocol_run_on_a_fork_reaches_the_research_side_and_leaves_no_copy_b
     out = capsys.readouterr().out
     (made,) = [p for p in experiments.iterdir()]
     assert "on the research side" in out
-    assert not list((made / "runs").iterdir()) and (made / "fork").is_dir()
+    assert not (made / "fork").exists() and not (made / "runs").exists()    # deposited: its copy went
     kept = record / "experiments" / made.name / "research"
     assert verify(kept).ok and verify(kept).rows == verify(made / "research").rows
     assert any(r["kind"] == "session.begin" for r in rows(kept))

@@ -390,6 +390,7 @@ class Living:
         self._learning, self._world_turn, self._stopped = True, False, False
         self._unlearned_ticks, self._night_reported = 0, True
         self._tools_before: dict = {}
+        self._stale_at = 0.0                      # when to look for sessions nobody ended
         # <<< research
         model = Brain(cfg).to(device=device, dtype=cfg.torch_dtype)
         if args.checkpoint.exists():
@@ -450,6 +451,7 @@ class Living:
         # <<< computer
         if self.research is not None:                                        # research
             self.research.lock = self.lock
+            self.research.save_life = self.save     # a fork asks it to save first (POST /api/research/save)
             self.research.on_learning.append(self._learning_changed)
             self.research.watch_model(model)
             if self.mind is not None:
@@ -510,7 +512,8 @@ class Living:
                 stage="realtime", house=self.house)
             if self.house_move is not None:                                  # docs/houses.md: moving in
                 self.research.write("world", self.house_move)
-            with self.lock:                       # a session left open asked not to learn
+            with self.lock:                       # a session left open asked not to learn,
+                self._close_stale(at_start=True)  # unless a night or too long has passed
                 self._learning_changed(self.research.learning())
 
     def _replay(self):                                                # research: replay
@@ -867,6 +870,33 @@ class Living:
             self._night_reported = True
             self.research.night("report", summary="the night wrote no report (see the log)",
                                 kept=False)
+        if now in ("bedtime", "awake"):
+            # The night ends every open research session before it learns (at bedtime),
+            # and one begun while it slept as it wakes: no session, and no ``learn: false``,
+            # is carried past the night it was in (reason ``night``; docs/research/capture.md).
+            from brain.research.capture import NIGHT
+
+            for info in self.research.end_open(NIGHT):
+                print(f"[research] the night ended session {info.get('id')} ({info.get('title') or 'untitled'})")
+
+    def _close_stale(self, at_start: bool = False) -> None:
+        """Sessions nobody ended (``Capture.close_stale``), looked for once a minute: one
+        open longer than ``--research-max-session-hours`` ends (reason ``timeout``). At the
+        start, also one a night came for while no life was running, which its night could
+        not end (reason ``night``)."""
+        now = time.monotonic()
+        if not at_start and now < self._stale_at:
+            return
+        self._stale_at = now + 60.0
+        from brain.agency.night import Window
+        from brain.research.capture import MAX_SESSION_HOURS
+
+        hours = getattr(self.args, "research_max_session_hours", None)
+        hours = MAX_SESSION_HOURS if hours is None else float(hours)
+        window = Window.parse(self.args.window) if at_start else None
+        for info in self.research.close_stale(longest=hours * 3600.0 if hours > 0 else None, window=window):
+            print(f"[research] session {info.get('id')} ({info.get('title') or 'untitled'}) was ended: "
+                  f"{info.get('end_reason')}, nobody had ended it")
     # <<< research
 
     def _woke(self, report) -> None:
@@ -915,6 +945,8 @@ class Living:
         override = self.night.tick(obs)
         if research is not None and self.night.state != night_was:      # research
             self._night_moved(night_was, self.night.state)
+        if research is not None:                                        # research: sessions
+            self._close_stale()                                         # nobody ended
         if override is not None:
             if research is not None:                                    # research
                 self._record_resting(obs, override)

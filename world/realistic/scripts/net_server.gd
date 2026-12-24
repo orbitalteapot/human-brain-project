@@ -18,7 +18,9 @@
 #             -> {"type": "audio", "rate": 16000} + binary PCM16 mono, then {"type": "audio_end"}
 #                (the owner's voice: heard as sound by beings that asked for audio, and
 #                transcribed with --asr into speech everyone hears; the ASR host must be on the
-#                home network, as the people's minds must: python -m world.asr_host)
+#                home network, as the people's minds must: python -m world.asr_host). Every
+#                heard line says where its words came from ("source": typed, speech, household,
+#                world) and a recognised one how sure the ASR host was ("confidence", 0..1)
 #   being     join with "depth": true (API 3) -> "depth": true in each observation that has a view,
 #             and a binary frame right after the view: depth aligned with it, little-endian uint16
 #             millimetres (0 = no reading); join with "sensors": name or section -> its body's
@@ -120,7 +122,7 @@ class Session:
 	var action = null
 	var waiting = false
 	var input = {"forward": 0.0, "strafe": 0.0, "turn": 0.0}
-	var say: Array = []
+	var say: Array = []             # [{"text", "source", "confidence"?}]: typed, or recognised speech
 	var verb = null
 	var outbox: Array = []          # [text or PackedByteArray] waiting behind a view capture
 	var holding_for_view = 0
@@ -283,7 +285,11 @@ func tick() -> void:
 		elif s.kind == "visitor":
 			var act = {"forward": s.input["forward"], "strafe": s.input["strafe"], "turn": s.input["turn"]}
 			if not s.say.is_empty():
-				act["say"] = s.say.pop_front()
+				var line: Dictionary = s.say.pop_front()
+				act["say"] = line["text"]
+				act["say_source"] = line["source"]          # world.gd honours these for visitors only
+				if line.has("confidence"):
+					act["say_confidence"] = line["confidence"]
 			if s.verb != null:
 				act["verb"] = s.verb[0]
 				act["target"] = s.verb[1]
@@ -557,7 +563,7 @@ func _handle(s, m: Dictionary) -> void:
 				return
 			var text = str(m.get("text", "")).strip_edges().left(300)
 			if s.kind == "visitor" and text != "":
-				s.say.append(text)
+				s.say.append({"text": text, "source": "typed"})
 		"verb":
 			var vb = str(m.get("verb", "none"))
 			if s.kind == "visitor" and C.VERBS.has(vb):
@@ -870,27 +876,33 @@ static func wav(pcm: PackedByteArray, rate: int) -> PackedByteArray:
 func _transcribe(speaker: String, pcm: PackedByteArray, rate: int) -> void:
 	# An OpenAI-compatible transcription endpoint (python -m world.asr_host on the GPU PC;
 	# faster-whisper-server, speaches, ...): the words become speech in the world, heard
-	# like any voice.
+	# like any voice, marked as speech with how sure the host was ("confidence", when it
+	# says: another server's verbose_json has none, and the line then carries none). The
+	# host has already dropped what it judged silence or a repetition loop.
 	if asr_url == "":
 		return
 	var boundary = "----hbp%d" % Time.get_ticks_usec()
 	var body = PackedByteArray()
 	body.append_array(("--%s\r\nContent-Disposition: form-data; name=\"file\"; filename=\"speech.wav\"\r\nContent-Type: audio/wav\r\n\r\n" % boundary).to_utf8_buffer())
 	body.append_array(wav(pcm, rate))
-	body.append_array(("\r\n--%s\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nwhisper-1\r\n--%s--\r\n" % [boundary, boundary]).to_utf8_buffer())
+	body.append_array(("\r\n--%s\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nwhisper-1" % boundary).to_utf8_buffer())
+	body.append_array(("\r\n--%s\r\nContent-Disposition: form-data; name=\"response_format\"\r\n\r\nverbose_json\r\n--%s--\r\n" % [boundary, boundary]).to_utf8_buffer())
 	var http = HTTPRequest.new()
 	http.timeout = 30.0
 	add_child(http)
 	http.request_completed.connect(func(result: int, code: int, _h, data: PackedByteArray):
 		if result == HTTPRequest.RESULT_SUCCESS and code >= 200 and code < 300:
 			var parsed = JSON.parse_string(data.get_string_from_utf8())
-			var text = ""
+			var line := {"text": "", "source": "speech"}
 			if typeof(parsed) == TYPE_DICTIONARY:
-				text = str(parsed.get("text", "")).strip_edges()
-			if text != "":
+				line["text"] = str(parsed.get("text", "")).strip_edges().left(300)
+				var sure = parsed.get("confidence", null)
+				if typeof(sure) in [TYPE_INT, TYPE_FLOAT] and is_finite(float(sure)):
+					line["confidence"] = snappedf(clampf(float(sure), 0.0, 1.0), 0.001)
+			if line["text"] != "":
 				for s in sessions:
 					if s.name == speaker:
-						s.say.append(text.left(300))
+						s.say.append(line)
 		else:
 			print("ASR: %s did not answer (result %d, HTTP %d): %s was heard as sound only" % [asr_url, result, code, speaker])
 		http.queue_free())

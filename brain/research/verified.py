@@ -52,6 +52,12 @@ ones written after the newest re-baseline (``anchor rebase`` sets the prefix asi
 * a trusted entry whose day file is gone, or an entry for a day that is not closed, is
   reported.
 
+A fork's record (``experiments/<id>/research``, and the copies the writer keeps of them) has
+no prefix: a fork starts its own, a deposit brings only days, sessions, head and alerts, and
+nobody anchors it. So its checks are the whole walk, and forgetting it in place (the record
+pass) needs nothing here. The record pass's sweep of other files leaves ``verified.jsonl``
+alone: it holds digests, no words.
+
 What this catches, and what only the whole walk catches: ``docs/security-review.md``, M8.
 
 No external services: the standard library and files.

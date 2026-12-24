@@ -301,7 +301,7 @@ func _speak_film(x: float, y: float, text: String, volume: float) -> void:
 		var bearing = world._bearing(l, x, y) if distance > 1e-6 else 0.0
 		if level >= C.WORDS_LOUDNESS:
 			l.heard.append({"speaker": "film", "text": text, "bearing": C.r4(bearing), "distance": C.r4(distance),
-				"loudness": C.r4(level), "own": false})
+				"loudness": C.r4(level), "own": false, "source": "world"})
 		else:
 			l.sounds["voice|film"] = {"kind": "voice", "bearing": C.r4(bearing), "distance": C.r4(distance),
 				"loudness": C.r4(level)}

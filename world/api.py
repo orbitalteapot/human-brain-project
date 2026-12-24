@@ -44,6 +44,15 @@ VERBS: Tuple[str, ...] = (
 # may follow them, but nobody is speaking to it, so they are never answered.
 MEDIA_SPEAKERS = frozenset({"film"})
 
+# Where a line's words came from (``Heard.source``): a person typed them, a person's voice
+# was recognised by the ASR host (``world/asr_host.py``), the household's people said them,
+# or the world made them (a film or the radio, a scripted line, another being).
+HEARD_SOURCES: Tuple[str, ...] = ("typed", "speech", "household", "world")
+# A recognised line below this confidence is one the recogniser was unsure of (clear
+# speech should score about 0.6 to 0.9): the being hears it marked unclear
+# (brain/embodiment/senses.py), and the visit client and the research report say so.
+UNSURE = 0.5
+
 
 @dataclass
 class Seen:
@@ -72,6 +81,12 @@ class Heard:
     own: bool = False              # its own voice, heard back
     delay: float = 0.0             # API 3: seconds the sound took to reach it (the path,
                                    # round through an open door when a wall is in the way)
+    # Where the words came from (one of HEARD_SOURCES; "" when the world does not say) and,
+    # for speech, how sure the recognition was, 0..1 (None when not known). Additive within
+    # API 3: absent from the wire when unset, and a client that does not know them ignores
+    # them, so a line recognised from a voice can be told from a typed one.
+    source: str = ""
+    confidence: Optional[float] = None
 
 
 @dataclass
@@ -204,6 +219,11 @@ class Observation:
         data.pop("depth", None)
         if not data.get("limited"):
             data.pop("limited", None)             # only a robot bridge ever sets it
+        for heard in data.get("heard", []):
+            if not heard.get("source"):
+                heard.pop("source", None)         # unset: the old protocol, exactly
+            if heard.get("confidence") is None:
+                heard.pop("confidence", None)
         for media in data.get("media", []):
             media.pop("frame", None)      # bytes travel beside the JSON, like the view
         return data
@@ -214,7 +234,9 @@ class Observation:
         data = dict(data)
         data.pop("depth", None)
         data["seen"] = [Seen(**{**s, "color": tuple(s.get("color", (0.5, 0.5, 0.5)))}) for s in data.get("seen", [])]
-        data["heard"] = [Heard(**h) for h in data.get("heard", [])]
+        heard_fields = Heard.__dataclass_fields__                   # a newer world may say more
+        data["heard"] = [h if isinstance(h, Heard) else Heard(**{k: v for k, v in h.items() if k in heard_fields})
+                         for h in data.get("heard", [])]
         data["sounds"] = [Sound(**s) for s in data.get("sounds", [])]
         body = dict(data.get("body", {}))
         for name in ("position", "gaze"):

@@ -9,6 +9,7 @@
     python -m brain.research.participants withdraw R01         # forget her, for good
     python -m brain.research.participants token R01            # a new join token (the old one stops)
     python -m brain.research.participants visitors             # write the world's visitors file again
+    python -m brain.research.participants refuse Quinlan        # refuse a name forgotten before digests were kept
 
 The registry is ``research/participants.json`` (``docs/research/contract.md`` §2): one
 entry per person, keyed by their name as the world knows them, with a **pseudonym**
@@ -27,7 +28,16 @@ withdrawn, or did not agree to their voice being recorded.
 
 **Withdrawing** forgets the person across the record and every store the life keeps
 (``brain/research/governance.py``), then re-keys their entry ``[forgotten] R01``: their
-name is kept nowhere, their pseudonym stays taken. It needs the life to be stopped. With
+name is kept nowhere in clear, their pseudonym stays taken. What is kept is a salted
+digest of the name (``withdrawn_names``: ``{"salt", "names"}``, ``world.join_tokens.
+name_digest``), apart from their entry: neither their pseudonym nor the date beside it. It
+is what lets a session (``check``) or a join (the visitors file) that names them be
+refused, saying they withdrew, instead of taking them for a stranger. They come back only
+by consenting again (``add``), which gives them a new pseudonym, never the old one, and
+takes the digest of their name away: their old data was forgotten, and their old pseudonym
+may still label finished pseudonymised analyses (``consent.md``), so nothing may tie the
+new registration to it. ``refuse NAME`` keeps the digest for someone forgotten before
+names were kept this way. It needs the life to be stopped. With
 a record's writer (``--socket``, or ``$HBP_RECORD_SOCKET``: the life under its own account,
 ``deploy/accounts.sh``) it runs in two passes, each by the account that owns what it
 changes: the life's stores as ``--life-account`` (through ``sudo -u hbp-life``; relative
@@ -81,6 +91,8 @@ VISITS = ("owner", "researcher", "guest")
 JOIN_FOLDER = "join"
 #: The world's visitors file, written beside the registry unless told otherwise.
 VISITORS_NAME = "visitors.json"
+#: Where the registry keeps the salted digests of the names of people who withdrew.
+WITHDRAWN_NAMES = "withdrawn_names"
 
 
 class RegistryError(ValueError):
@@ -89,6 +101,13 @@ class RegistryError(ValueError):
 
 def today_utc() -> str:
     return dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d")
+
+
+def withdrew_message(name: str) -> str:
+    """What a session that names someone who withdrew is refused with."""
+    return (f"{name} withdrew from the research and was forgotten, and takes part no more: they "
+            f"come back only by consenting again, which registers them anew with a new pseudonym "
+            f"(python -m brain.research.participants add, with their consent)")
 
 
 def forgotten_key(pseudonym: str) -> str:
@@ -156,6 +175,8 @@ class Registry:
         try:
             key, entry = self.find(name)
         except KeyError as error:
+            if self.withdrew(name):
+                return False, withdrew_message(str(name).strip())
             return False, str(error.args[0])
         if entry.get("withdrawn"):
             return False, f"{entry['pseudonym']} withdrew on {entry['withdrawn']}"
@@ -168,6 +189,97 @@ class Registry:
             return False, (f"{key} ({entry['pseudonym']}) did not agree that their {what} may "
                            f"be recorded (consent: {', '.join(consent.get('recorded') or []) or 'nothing'})")
         return True, ""
+
+    def check(self, participants: Sequence[Dict[str, str]]) -> List[str]:
+        """A session's participants against the registry (``record.check_participants``):
+        ``ParticipantRefused`` for one who withdrew, found by pseudonym or, once their name
+        is kept nowhere, by the digest of it (``withdrew``); and for one whose role says
+        they are someone else than the registry's entry of that name — a person of the
+        house given a registered person's name, or a visitor given the name of one of the
+        house — since the record knows people by name and would take one for the other.
+        Returns the names it does not have (they may take part; ``begin`` notes it)."""
+        from .record import ParticipantRefused
+
+        unknown: List[str] = []
+        for person in participants:
+            name = str((person or {}).get("name", "") or "").strip()
+            role = str((person or {}).get("role", "") or "").strip()
+            if not name:
+                continue
+            try:
+                key, entry = self.find(name)
+            except KeyError:
+                if self.withdrew(name):
+                    hint = (f" If {name} here is one of the house who shares their name, register them as "
+                            f"such first (participants add {name} --role household)." if role == "household" else "")
+                    raise ParticipantRefused(withdrew_message(name) + "." + hint) from None
+                unknown.append(name)
+                continue
+            if entry.get("withdrawn"):
+                raise ParticipantRefused(f"{entry.get('pseudonym', name)} withdrew on {entry['withdrawn']} "
+                                         f"and takes part no more")
+            registered = str(entry.get("role") or "")
+            if role and registered and (role == "household") != (registered == "household"):
+                if role == "household":
+                    raise ParticipantRefused(
+                        f"{key} is in the participants registry as a {registered} ({entry.get('pseudonym')}), "
+                        f"not one of the house: a person of the house who shares their name would be taken "
+                        f"for them in the record and its exports. Name the participants as the registry has "
+                        f"them, or give the person of the house another name.")
+                raise ParticipantRefused(
+                    f"{key} is one of the house in the participants registry ({entry.get('pseudonym')}), not "
+                    f"a {role}: a visitor who shares their name would be taken for them in the record and "
+                    f"its exports. Visit under the name you are registered by.")
+        return unknown
+
+    # -------------------------------------------------------------- who withdrew
+    def withdrawn_names(self) -> Dict[str, Any]:
+        """``{"salt", "names"}``: the salted digest (``world.join_tokens.name_digest``) of
+        the name of each person who withdrew, sorted, with nothing else beside it (no
+        pseudonym, no date); {} when nobody has. The visitors file carries the same."""
+        value = self.data.get(WITHDRAWN_NAMES)
+        return dict(value) if isinstance(value, dict) else {}
+
+    def withdrew(self, name: str) -> bool:
+        """Whether ``name`` is the name of someone who withdrew (by its digest)."""
+        from world.join_tokens import withdrawn_names, withdrew
+
+        return withdrew(name, withdrawn_names(self.data.get(WITHDRAWN_NAMES)))
+
+    def keep_withdrawn(self, name: str) -> None:
+        """Keep ``name`` among the names of people who withdrew: its salted digest only.
+        The salt is made with the first (random, 16 bytes) and kept, so a name can be
+        checked again later."""
+        import secrets
+
+        from world.join_tokens import name_digest
+
+        name = str(name or "").strip()
+        if not name or name.startswith(FORGOTTEN):
+            return
+        kept = self.data.get(WITHDRAWN_NAMES)
+        kept = dict(kept) if isinstance(kept, dict) else {}
+        salt = str(kept.get("salt") or "") or secrets.token_hex(16)
+        names = {str(n) for n in kept.get("names") or []}
+        names.add(name_digest(name, salt))
+        self.data[WITHDRAWN_NAMES] = {"salt": salt, "names": sorted(names)}
+
+    def unkeep_withdrawn(self, name: str) -> bool:
+        """Take ``name``'s digest away (they registered again). Returns whether it was
+        there."""
+        from world.join_tokens import name_digest
+
+        kept = self.withdrawn_names()
+        mine = name_digest(name, str(kept.get("salt") or ""))
+        names = [str(n) for n in kept.get("names") or []]
+        if not mine or mine not in names:
+            return False
+        names.remove(mine)
+        if names:
+            self.data[WITHDRAWN_NAMES] = {"salt": kept["salt"], "names": names}
+        else:
+            self.data.pop(WITHDRAWN_NAMES, None)
+        return True
 
     # -------------------------------------------------------------- writing
     def next_pseudonym(self, role: str) -> str:
@@ -182,7 +294,14 @@ class Registry:
     def add(self, name: str, role: str, consent_date: Optional[str] = None,
             text_version: Optional[str] = None, recorded: Optional[Sequence[str]] = None) -> Dict[str, Any]:
         """A new participant with a pseudonym of their own. Researchers and guests need
-        a consent text version; ``recorded`` defaults to everything in ``RECORDED``."""
+        a consent text version; ``recorded`` defaults to everything in ``RECORDED``.
+
+        Someone who withdrew comes back this way only: a new entry and a new pseudonym,
+        never their old one (their old data was forgotten, and the old pseudonym may still
+        label finished pseudonymised analyses: nothing may tie the two together). The
+        digest of their name is taken away, so the name is refused no more, and nothing in
+        the registry links the name to the withdrawal. The same for one of the house given
+        that name: the registry then knows the name as theirs."""
         name = str(name).strip()
         if not name:
             raise RegistryError("a participant needs a name (the one the world knows them by)")
@@ -212,6 +331,7 @@ class Registry:
                        "recorded": [w for w in RECORDED if w in what]}
         pseudonym = self.next_pseudonym(role)
         entry = {"pseudonym": pseudonym, "role": role, "consent": consent, "withdrawn": None}
+        self.unkeep_withdrawn(name)
         self.people[name] = entry
         letter = ROLES[role]
         issued = self.data.setdefault("issued", {})
@@ -219,24 +339,30 @@ class Registry:
         return entry
 
     def record_withdrawn(self, role: str, date: Optional[str] = None,
-                         pseudonym: Optional[str] = None) -> str:
+                         pseudonym: Optional[str] = None, name: Optional[str] = None) -> str:
         """Someone forgotten who was never registered (a visitor who asked afterwards):
         an entry with a pseudonym of their own, no name and no consent record, so the
-        ``forget`` row can say who without saying who. Returns the pseudonym."""
+        ``forget`` row can say who without saying who; and the digest of ``name``
+        (``keep_withdrawn``), so a session that names them is refused from now on. Returns
+        the pseudonym."""
         pseudonym = pseudonym or self.next_pseudonym(role)
         self.people[forgotten_key(pseudonym)] = {"pseudonym": pseudonym, "role": role,
                                                  "consent": None, "withdrawn": date or today_utc()}
         issued = self.data.setdefault("issued", {})
         issued[pseudonym[0]] = max(int(issued.get(pseudonym[0], 0)), int(pseudonym[1:]))
+        if name:
+            self.keep_withdrawn(name)
         return pseudonym
 
     def withdraw(self, key: str, date: Optional[str] = None) -> str:
-        """Mark ``key`` withdrawn on ``date`` and re-key it without the name. Returns the
-        new key."""
+        """Mark ``key`` withdrawn on ``date`` and re-key it without the name, keeping only
+        the digest of the name (``keep_withdrawn``) apart from the entry. Returns the new
+        key."""
         entry = self.people.pop(key)
         entry["withdrawn"] = date or today_utc()
         new = forgotten_key(entry["pseudonym"])
         self.people[new] = entry
+        self.keep_withdrawn(key)
         return new
 
     def save(self) -> None:
@@ -304,14 +430,16 @@ def visitors_file(root: PathLike, given: Optional[PathLike] = None) -> Path:
 
 
 def write_visitors_file(registry: Registry, path: PathLike) -> Path:
-    """The world's visitors file (``world/join_tokens.py``): names and token digests.
-    Owner-only — or 0640 in a record shared with its readers' group, as the registry
-    (``record.file_mode``), so the owner can copy it to the world PC."""
+    """The world's visitors file (``world/join_tokens.py``): names and token digests, and
+    the digests of the names of people who withdrew (``Registry.withdrawn_names``), so the
+    world refuses a join under one of them. Owner-only — or 0640 in a record shared with
+    its readers' group, as the registry (``record.file_mode``), so the owner can copy it to
+    the world PC."""
     from world.join_tokens import write_visitors
 
     from .record import file_mode
 
-    written = write_visitors(path, visitors(registry))
+    written = write_visitors(path, visitors(registry), withdrawn=registry.withdrawn_names())
     mode = file_mode(written.parent)
     if mode != 0o600:
         os.chmod(written, mode)
@@ -415,6 +543,10 @@ def _print_list(registry: Registry) -> None:
         agreed = (f"{consent.get('date', '?')} v{consent.get('text_version', '?')}" if consent else "-")
         print(f"{entry.get('pseudonym', '?'):<10} {entry.get('role', '?'):<11} {agreed:<22} "
               f"{entry.get('withdrawn') or '-':<11} {key}")
+    kept = len(registry.withdrawn_names().get("names") or [])
+    if kept:
+        print(f"{kept} name{'s' if kept != 1 else ''} of people who withdrew {'are' if kept != 1 else 'is'} "
+              f"kept as a salted digest, not as written: a session or a join that names them is refused.")
 
 
 #: Where the stores are in one account's checkout, unless told otherwise.
@@ -429,6 +561,8 @@ def _stores(args):
 
     def given(name: str) -> Optional[Path]:
         value = getattr(args, name, "")
+        if value is None and name == "experiments":         # where forks are made: fork.default_experiments
+            value = os.environ.get("HBP_EXPERIMENTS", "").strip() or None
         value = STORE_DEFAULTS[name] if value is None else value
         return Path(value) if value else None
 
@@ -483,7 +617,8 @@ def _store_arguments(parser: argparse.ArgumentParser) -> None:
                              f"{STORE_DEFAULTS['journal']}, in CORPORA between two accounts)")
     parser.add_argument("--experiments", default=None,
                         help="the life's fork experiments, each a copy of its memory with a record of its "
-                             f"own ('' for none; default {STORE_DEFAULTS['experiments']})")
+                             f"own ('' for none; default $HBP_EXPERIMENTS, else {STORE_DEFAULTS['experiments']}; "
+                             "between two accounts, HBP_EXPERIMENTS in the life's settings)")
     parser.add_argument("--sweep", action="append", default=[], metavar="FOLDER",
                         help="another folder to clean and scan, such as workspace/ or exports kept "
                              "elsewhere (repeatable; between two accounts, the life's workspace/ by default)")
@@ -536,6 +671,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     sub.add_parser("visitors", help="write the world's visitors file again (to --visitors-file)")
 
+    refuse = sub.add_parser("refuse", help="refuse a name as one who withdrew (only a salted digest of it "
+                                           "is kept): for someone forgotten before names were kept this way")
+    refuse.add_argument("name", help="their name as the world knew them")
+
     show = sub.add_parser("show", help="one participant's entry")
     show.add_argument("who", help="a name or a pseudonym")
     show.add_argument("--holdings", action="store_true",
@@ -565,6 +704,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     registry = Registry.at(args.root)
     if args.command == "add":
         recorded = [w.strip() for w in args.recorded.split(",") if w.strip()]
+        again = registry.withdrew(args.name)
         try:
             entry = registry.add(args.name, args.role, consent_date=args.date,
                                  text_version=args.consent_version, recorded=recorded)
@@ -582,6 +722,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             print(f"Not added, nothing changed: {error}. {_WRITER_HINT}")
             return 1
         print(f"{args.name} is {entry['pseudonym']} ({args.role}) in {registry.path}.")
+        if again:
+            print(f"Someone called {args.name} withdrew before. This is a new registration with a new "
+                  f"pseudonym: what was forgotten stays forgotten, and nothing here ties {entry['pseudonym']} "
+                  f"to the old one. The name is no longer refused.")
         if args.role in VISITS:
             print(f"Their join token: {path} (readable only by the record's account; give them the file, "
                   f"for the visit client's --join-token-file). The world learns it from {written}: "
@@ -616,6 +760,28 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(f"A new join token: {path} (readable only by the record's account; give them the file). "
               f"The old one stops working once {written} is copied to the world PC.")
         return 0
+    if args.command == "refuse":
+        try:
+            key, entry = registry.find(args.name)
+        except KeyError:
+            entry = None
+        if entry is not None:
+            print(f"Not refused: {key} ({entry.get('pseudonym')}) is in the registry"
+                  + (" (give their name, not a pseudonym)." if entry.get("withdrawn")
+                     else f"; to forget them: withdraw {entry.get('pseudonym')}."))
+            return 2
+        if not args.name.strip() or args.name.strip().startswith(FORGOTTEN):
+            print("Not refused: give the name the world knew them by.")
+            return 2
+        registry.keep_withdrawn(args.name)
+        try:
+            written = save_with_visitors(registry, args.visitors_file)
+        except OSError as error:
+            print(f"Not refused, nothing changed: {error}. {_WRITER_HINT}")
+            return 1
+        print(f"A session or a join that names {args.name.strip()} is refused from now on, as one who "
+              f"withdrew; only a salted digest of the name is kept. Copy {written} to the world PC.")
+        return 0
     if args.command == "visitors":
         try:
             path = write_visitors_file(registry, args.visitors_file)
@@ -628,7 +794,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         try:
             key, entry = registry.find(args.who)
         except KeyError as error:
-            print(error.args[0])
+            print(withdrew_message(args.who.strip()) + "; only a salted digest of the name is kept."
+                  if registry.withdrew(args.who) else error.args[0])
             return 1
         if args.as_registry:
             alone = {k: v for k, v in entry.items() if k != "join"}

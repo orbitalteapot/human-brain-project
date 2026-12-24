@@ -34,10 +34,12 @@ import sys
 import zipfile
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Sequence
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 import numpy as np
 import pandas as pd
+
+from world.api import HEARD_SOURCES
 
 from .analysis import TABLES, ResearchData, _a_person, _iso, load
 from .record import DEFAULT_ROOT, FORGOTTEN, provenance
@@ -197,6 +199,9 @@ _KNOWN: Dict[str, str] = {
     "end": "When it ended (UTC).",
     "duration_s": "How long the session lasted, in seconds.",
     "end_reason": "Why it ended.",
+    "ended_by": "Set when no person ended it: night (its night began, or it woke, with the session open), "
+                "timeout (open longer than the life's longest session) or welfare (a welfare rule); empty "
+                "when a person or a protocol ended it, and while it is open.",
     "open": "The session has not ended.",
     "first_seq": "The seq of its session.begin row.",
     "last_seq": "The seq of its session.end row.",
@@ -204,6 +209,17 @@ _KNOWN: Dict[str, str] = {
     "source": "chain: the session's details come from its hash-chained session.begin row; file: only from "
               "sessions/<id>.json, which is not chained.",
     "meta": "Extra session details from the session file (JSON).",
+}
+#: Columns whose meaning depends on the table they are in.
+_IN_TABLE: Dict[Tuple[str, str], str] = {
+    ("utterances", "source"): "For a heard line, where its words came from: typed (a person typed them), speech "
+                              "(a person's voice, recognised by the ASR host), household (the household's people), "
+                              "world (a film, a scripted line, another being); empty when the row does not say.",
+    ("utterances", "confidence"): "For a heard speech line, how sure the ASR host was of the words (0..1; "
+                                  "docs/research/handbook.md); for its reply, the Mind's own confidence.",
+    ("events", "data.source"): "For a heard row, where its words came from (typed, speech, household, world).",
+    ("events", "data.confidence"): "For a heard speech row, how sure the ASR host was (0..1); for a reply, "
+                                   "the Mind's own confidence.",
 }
 _PREFIXES = {
     "data.": "Data field '{rest}' of the row as written (JSON for lists and nested values).",
@@ -228,7 +244,9 @@ _TABLE_NOTES = {
 }
 
 
-def describe_column(column: str) -> str:
+def describe_column(column: str, table: Optional[str] = None) -> str:
+    if (table, column) in _IN_TABLE:
+        return _IN_TABLE[(table, column)]
     if column in _KNOWN:
         return _KNOWN[column]
     for prefix, text in _PREFIXES.items():
@@ -242,7 +260,7 @@ def data_dictionary(tables: Dict[str, pd.DataFrame]) -> pd.DataFrame:
     for table, frame in tables.items():
         for column in frame.columns:
             rows.append({"table": table, "column": column, "dtype": str(frame[column].dtype),
-                         "non_empty": int(frame[column].notna().sum()), "description": describe_column(column),
+                         "non_empty": int(frame[column].notna().sum()), "description": describe_column(column, table),
                          "table_description": _TABLE_NOTES.get(table, "")})
     return pd.DataFrame(rows, columns=["table", "column", "dtype", "non_empty", "description", "table_description"])
 
@@ -398,10 +416,15 @@ def main(argv=None) -> int:
     parser.add_argument("--identified", action="store_true", help="keep people's names (stays on the Spark)")
     parser.add_argument("--no-parquet", action="store_true", help="CSV only")
     parser.add_argument("--allow-broken", action="store_true", help="export even if the chain does not verify")
+    parser.add_argument("--source", action="append", default=None, choices=HEARD_SOURCES,
+                        help="only heard lines from this source (repeatable): typed, speech, household, world")
+    parser.add_argument("--min-confidence", type=float, default=None, metavar="C",
+                        help="leave out speech the ASR host recognised with a confidence below C (0..1)")
     args = parser.parse_args(argv)
     start = float(args.start) if args.start and args.start.replace(".", "", 1).isdigit() else args.start
     end = float(args.end) if args.end and args.end.replace(".", "", 1).isdigit() else args.end
-    data = load(args.root, session=args.session, start=start, end=end, allow_broken=args.allow_broken)
+    data = load(args.root, session=args.session, start=start, end=end, allow_broken=args.allow_broken,
+                sources=args.source, min_confidence=args.min_confidence)
     body = export(data, args.out, pseudonymised=not args.identified, parquet=not args.no_parquet)
     print(f"{data.verdict.describe()}")
     print(f"wrote {len(body['files'])} files to {args.out} ({'pseudonymised' if body['pseudonymised'] else 'IDENTIFIED'})")

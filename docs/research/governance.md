@@ -10,7 +10,7 @@ Researchers visit the entity in its house and analyse the record afterwards
 
 | File | What it is |
 |---|---|
-| `brain/research/participants.py` | the registry `research/participants.json`, and the command line `python -m brain.research.participants add\|list\|show\|withdraw` |
+| `brain/research/participants.py` | the registry `research/participants.json`, and the command line `python -m brain.research.participants add\|list\|show\|withdraw\|refuse` |
 | `docs/research/consent.md` | the consent text participants read (version 1) |
 | `brain/research/governance.py` | forgetting a person across every store, and checking it |
 | `brain/research/welfare.py` | the welfare rules, attached to the record as a listener; `python -m brain.research.welfare defaults\|alerts\|replay` |
@@ -53,9 +53,52 @@ python -m brain.research.participants show R01 --holdings   # what is kept about
   {"date", "with": ["voice", "look"]}`.
 - The file holds names, so it is written owner-only (mode 0600).
 - **Sessions are checked against it** when it exists (`record.check_participants`, for
-  the API and the command line alike): a participant who withdrew is refused. Their name
-  is kept nowhere, so this finds them by pseudonym (`R02`). A name the registry does not
-  have may take part, and a `note` row in the session says so.
+  the API and the command line alike; `Registry.check`):
+  - a participant who withdrew is refused, found by pseudonym (`R02`) or by name through
+    the salted digest the registry keeps of it (below, "Someone who withdrew"). The
+    refusal says they withdrew and come back only by consenting again;
+  - one given the role `household` under a name the registry has for a person (owner,
+    researcher, guest) is refused, and so is a person's role under the name of one of the
+    household. The record knows people by name: an in-world person of the house who
+    shares a researcher's name would be taken for the researcher, in the record, in its
+    exports (their pseudonym) and when the researcher is forgotten. Rename one of them.
+    A researcher, a guest and the owner are not told apart this way: the visit client
+    gives every visitor the role `researcher`;
+  - a name the registry does not have may take part, and a `note` row in the session
+    says so.
+
+### Someone who withdrew
+
+Withdrawing re-keys their entry `[forgotten] R02`: the name is kept nowhere in clear. On
+its own that made them a stranger: a session naming them was admitted with a note
+(`docs/soak.md`, J). So the registry also keeps `withdrawn_names` (`contract.md` §2): the
+SHA-256 of a random salt and their name (stripped, lower-cased), one per person who
+withdrew, sorted, with neither their pseudonym nor the date beside it. It is written by
+the record pass with the re-keying (and, for someone never registered, with their new
+pseudonym), and copied into the visitors file, so the world refuses a join under their
+name too (`visiting.md`, "Join tokens"). The scan after forgetting finds no name: a digest
+is not one.
+
+- **What it is not.** The digest is not the name: neither the registry nor the visitors
+  file can be read for who withdrew. But whoever can read either file and guesses a name
+  can test it, since that is exactly how a session or a join that names them is
+  recognised. Names are few and guessable. That is why nothing else sits beside it: a
+  guess tells only that someone of that name withdrew, not which pseudonym they had
+  (with a single withdrawal, the one `[forgotten]` entry says it anyway).
+- **Coming back.** Only by consenting again, which is an ordinary registration:
+  `participants add NAME --role researcher --consent-version N`. They get a new
+  pseudonym, never the old one, and the digest of their name leaves the list. The old
+  pseudonym stays with what was forgotten: finished pseudonymised analyses that carry it
+  may stay (`consent.md`), and if the new registration took it, or kept anything that
+  ties the two, those analyses would be theirs by name again. The command says when the
+  name was one of someone who withdrew. Registering one of the household under that name
+  takes the digest away the same way: the registry then has the name as theirs, and a
+  session that names it as a researcher is refused for the role.
+- **Withdrawals from before.** A withdrawal made before digests were kept left none. The
+  owner, who knows the name, adds it: `participants refuse NAME` (refused for anyone in
+  the registry). Then copy the visitors file to the world PC.
+- `participants list` says how many names are kept this way; `participants show NAME`
+  says when a name is one of them. Enrolment (`scripts/enrol_owner.py`) refuses them too.
 
 ## Consent
 
@@ -108,7 +151,7 @@ the writer's socket and on the life pass's standard input.
 | 1. Plan | the writer (`hbp-record`) | Finds them in the registry and gathers their words from the record. From now until step 4 ends, it **refuses any new row that names them**, whoever sends it. |
 | 2. Gather | the life pass (`hbp-life`) | Adds every alias the people memory has for them, and their words from the life's stores. The writer then gathers the record's words again for the new names. |
 | 3. **The life pass** | `hbp-life`, through `sudo -u hbp-life` | The life's own stores and its forks (the table below, all but the record and the registry). Then their checks and a scan of their bytes. It never touches the record's folder. |
-| 4. **The record pass** | inside the writer process, under the record's lock | Rows, redacted copies, session files, world snapshots (`replay.py`, when present), other files in `research/`. Each closed day it rewrites is walked again and gets a new entry in the verified prefix, said in a `record.verified` row. Then the `forget` row, carrying the life pass's counts, and only then the registry and their join token. Then the chain, the redactions and a scan of `research/`. |
+| 4. **The record pass** | inside the writer process, under the record's lock | Rows, redacted copies, session files, world snapshots (`replay.py`, when present), the forks' records it keeps (`research/experiments/<id>/`), other files in `research/`. Each closed day it rewrites is walked again and gets a new entry in the verified prefix, said in a `record.verified` row. Then the `forget` row, carrying the life pass's counts, and only then the registry and their join token. Then the chain, the redactions and a scan of `research/`. |
 
 The writer's `forget` operation (`brain/research/recorder.py`) is the owner's alone: the
 writer reads the caller's account from the socket (`SO_PEERCRED`) and refuses the life's.
@@ -140,7 +183,9 @@ in the other's.
 
 `python system_check.py --role spark` reports a withdrawal that did not finish (a `note`
 row or a receipt without a `forget` row after it). For each one it counts the files it can
-read that still hold their name; the registry still knows it. It also reports a withdrawn
+read that still hold their name (in the record, the life's checkpoint folder and its forks,
+`$HBP_EXPERIMENTS` or `experiments/`), until a finishing run has cleaned them; the registry
+still knows it. It also reports a withdrawn
 person with no `forget` row, a join token left behind, a visitors file that still lists
 them, and redacted copies that no longer match.
 
@@ -153,14 +198,18 @@ the writer cannot even see them. Every other file is read as text, JSON or bytes
 through `torch.load(weights_only=True)`.
 
 **Where the life's stores are.** Between two accounts the life pass reads the life's own
-settings, which only its account can read (`/etc/hbp/life.env`: `CHECKPOINT`, and
-`CORPORA` for the journal). It looks in its checkout (`--life-dir`, default
+settings, which only its account can read (`/etc/hbp/life.env`: `CHECKPOINT`, `CORPORA`
+for the journal, and `HBP_EXPERIMENTS` for its forks, where its protocol and battery units
+make them). It looks in its checkout (`--life-dir`, default
 `/srv/hbp/life/human-brain-project`) for those paths and for `workspace/` and
 `experiments/`. `--checkpoint`, `--journal`, `--experiments`, `--sweep` and
 `--household-memory` override any of them; `''` means none. In one account, the defaults
 are `checkpoints/life.pt`, `corpora/text/learned/journal.txt`, `world/.people` and
-`experiments/`, in the checkout. Only the checkpoint's folder matters, which is the same
-for `life.pt` and `brain.pt`.
+`$HBP_EXPERIMENTS`, else `experiments/`, in the checkout (where `protocol run` and the
+battery make forks: `fork.default_experiments`). The report's `forks` check names the
+folder it looked in ("no fork experiments at ..." when there is none): forks made with
+`--experiments` somewhere else are reached only with the same `--experiments`. Only the
+checkpoint's folder matters, which is the same for `life.pt` and `brain.pt`.
 
 **The household's memories** live on the world PC, beside `world.people_host`. When they
 are not on the machine running the withdrawal, the report says so ("Not reached from
@@ -225,9 +274,10 @@ not where someone else said the same thing.
 | Their bond (`memory/people/bonds.json`, `brain/selfhood/bonds.py`) | How warm it felt toward them and how far it trusted them: all of it removed. |
 | The household's memories (`world/.people`) | Their lines removed, their entry removed, and their name and words taken out of the rest. On the world PC: `python -m brain.research.governance household` (above). |
 | The journal (`corpora/text/learned/journal.txt`) | Redacted. The consolidation marker's offset is moved to match. |
-| **Forks of the life** (`experiments/<id>/`, `brain/research/fork.py`) | Each copy of the life (`fork/` and every `runs/<n>/`) as the life's own stores above: lifelog, people memory and voice prints, transcripts, episodic and entity stores, bond, journal, other files. Each experiment's own record as the record: rows erased, redacted copies, sessions, and a `forget` row of its own (`"fork": true`). The report counts `forks` (experiments and copies that held them, and the main numbers). A fork's copies no longer match the sizes in its `experiment.json`. |
+| **Forks of the life** (`experiments/<id>/`, `brain/research/fork.py`) | Each copy of the life (`fork/` and every `runs/<n>/`) as the life's own stores above: lifelog, people memory and voice prints, transcripts, episodic and entity stores (those in `state/` and any kept beside its checkpoint in `checkpoints/`), diary, bond, journal, other files. Each experiment's own record as the record: rows erased, redacted copies, sessions, and a `forget` row of its own (`"fork": true`). The report counts `forks` (experiments and copies that held them, and the main numbers). A fork's copies no longer match the sizes in its `experiment.json`. Most forks hold no copy by then: a fork's copy is deleted once its run's rows are safe (`protocols.md`, "Forks"); its record stays, and is forgotten here. |
+| **Forks' records on the research side** (`research/experiments/<id>/`, kept by the writer: `fork.deposit`) | The record pass forgets each in place, by erasure alone: rows they acted in erased, other rows' fields that name or quote them erased, session files redacted. No row is added and no redacted copy made (there is no `forget` row in it to commit to one), so every hash and its head stay: its chain verifies, and the life's copy of the same record, forgotten by the life pass with its own `forget` row and redacted copies, still continues it. `python -m brain.research.fork deposit` sends that copy again, as the life's account, and the writer replaces this one with it ("hello [forgotten]" readable again). The report counts `deposited_forks`. |
 | Every other file in `research/`, beside the checkpoint, or in a `--sweep FOLDER` (such as `workspace/`) | Text and JSON files are redacted. Small torch files (up to 2 GB, such as the Mind's `.mind.pt`) are redacted through `torch.load`. Anything else that holds them (code, binary files) is reported, for the owner to edit: a name replaced inside code could break it. |
-| **The registry** | `withdrawn` is set to the date and the entry is re-keyed `[forgotten] R01`. Their name is kept nowhere, and their pseudonym stays taken. Their join token file and its digest are deleted, and the visitors file is written again without them: copy it to the world PC (`visiting.md`, "Join tokens"). |
+| **The registry** | `withdrawn` is set to the date and the entry is re-keyed `[forgotten] R01`. Their name is kept nowhere in clear, and their pseudonym stays taken. A salted digest of their name goes into `withdrawn_names`, apart from the entry ("Someone who withdrew", above). Their join token file and its digest are deleted, and the visitors file is written again without them, with the digest: copy it to the world PC (`visiting.md`, "Join tokens"). |
 
 **Then it checks**:
 
@@ -237,7 +287,8 @@ not where someone else said the same thing.
 - the lifelog's word index has no entry for their name or id;
 - neither a word search nor a meaning search for their sentences finds them;
 - the people memory has no record of them;
-- every fork's record verifies, and so do its redacted copies;
+- every fork's record verifies, and so do its redacted copies; so does every fork's record
+  kept on the research side;
 - **a scan of the bytes** of every file under the record, the checkpoint folder (memory
   included), the forks, the household's memories (when here), the journal and every
   `--sweep` folder finds no name and no run of their words. Between two accounts the
@@ -462,3 +513,9 @@ These changes are additive and reported:
    protocol run with neither `--fork` nor `--live` runs on a fork.
 8. **Stopping the household's runner before a withdrawal**, so their memories are not
    written back. The household pass on the world PC refuses while it runs (above).
+10. **Open: whether the consent text says that a digest of a withdrawn person's name is
+    kept.** Since `docs/soak.md` J, withdrawing keeps a salted digest of their name
+    ("Someone who withdrew", above), so they are not taken in again as a stranger.
+    `consent.md` version 1 says their name is removed. Saying it there changes the text,
+    so its version is raised with `CONSENT_VERSION` (above, "Consent"). The owner
+    decides.

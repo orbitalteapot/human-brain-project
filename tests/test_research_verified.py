@@ -302,20 +302,35 @@ def test_an_erase_walks_again_the_days_it_touched_and_the_checks_stay_routine(tm
 
 def test_forgetting_through_the_writer_keeps_the_prefix(tmp_path):
     """The record pass runs in the writer (governance): its rewrite walks again the closed
-    days it touched, and the record pass's own chain check is the routine one."""
+    days it touched, and the record pass's own chain check is the routine one. A fork's
+    record kept on the research side is forgotten in place, beside it: it has no prefix of
+    its own (a deposit brings days, sessions, head and alerts only), so its checks are the
+    whole walk, before and after; and the sweep of other files leaves the prefix alone."""
     from brain.research import governance as gov
     from brain.research.participants import Registry
 
     root, other, clock = _anchored(tmp_path, days=2)
+    kept = root / "experiments" / "fork-1" / "research"            # as the writer keeps a deposit
+    fork_clock = Clock(T0 + 3600.0)
+    _live(kept, fork_clock, 30)                                      # two days, naming Anna
+    head = verify(kept).head
     registry = Registry.at(root)
     registry.add("Anna", "researcher", text_version="1")
     registry.save()
+    prefix = vp.read(root)
     stores = gov.Stores(record=root, checkpoint=None, household=None, journal=None)
     report = gov.forget_person("Anna", stores, log=lambda text: None, clock=clock)
     assert report.passes["record"] == gov.DONE, report
     assert report.checks["chain"].startswith("ok: intact"), report.checks
+    assert report.stores["deposited_forks"]["rows_erased"] > 0
+    assert report.checks["deposited_forks"].startswith("ok:"), report.checks
     kinds = [r["kind"] for r in rows(root)]
     assert kinds.index("record.verified") < kinds.index("forget")
+    assert vp.read(root).entries[:len(prefix.entries)] == prefix.entries    # added to, never changed
+    assert not vp.log_path(kept).exists()
+    for verdict in (verify(kept), verify(kept, incremental=True)):
+        assert verdict.ok and verdict.head == head and not verdict.how
+    assert all(r["who"] != "Anna" for r in rows(kept)) and "Anna" not in str(list(rows(kept)))
     assert vp.walk(root, live=True).ok
     assert anchors.push(root, root / "anchors.jsonl", [other], clock=clock)[0] == 0
     assert vp.walk(root, live=True).digested == 2

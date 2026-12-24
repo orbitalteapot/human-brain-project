@@ -32,7 +32,9 @@ themselves), and then, store by store:
   text, JSON or small torch file beside the checkpoint or in the record's folder.
 * **its bond with them** (``memory/people/bonds.json``, ``brain/selfhood/bonds.py``):
   how warm it felt toward them, how far it trusted them, all of it, removed.
-* **the registry**: ``withdrawn`` set, the entry re-keyed ``[forgotten] R01``.
+* **the registry**: ``withdrawn`` set, the entry re-keyed ``[forgotten] R01``, and a
+  salted digest of their name kept apart from it (``withdrawn_names``), so a session or a
+  join that names them later is refused (``participants.py``).
 
 Then it checks: the chain and every redacted copy verify, the lifelog's indexes find
 nothing of them, and no file under the record, the checkpoint folder (memory included),
@@ -103,8 +105,8 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple, Union
 
 from .participants import Registry, forget_join_tokens, today_utc
-from .record import (DEFAULT_ROOT, FORGOTTEN, WHO, RecordLocked, ResearchRecord, erase, file_mode,
-                     personal_keys, rows, verify)
+from .record import (DEFAULT_ROOT, FORGOTTEN, WHO, RecordLocked, ResearchRecord, day_files, erase, file_mode,
+                     personal_keys, row_hash, rows, verify)
 
 PathLike = Union[str, Path]
 
@@ -130,6 +132,8 @@ HOUSEHOLD_QUIET = 90.0
 RECEIPTS = "forgetting"
 #: The life's account, between two accounts (``deploy/accounts.sh``).
 LIFE_ACCOUNT = "hbp-life"
+#: Where the life's forks are when nothing else says (``brain/research/fork.py``).
+EXPERIMENTS_ENV = "HBP_EXPERIMENTS"
 TEXT_SUFFIXES = (".json", ".jsonl", ".md", ".txt", ".csv", ".tsv", ".log", ".toml")
 #: Names that are also everyday words are matched only as written ("Will", not "will").
 COMMON_WORDS = frozenset("""
@@ -1023,7 +1027,14 @@ def _record(writer: Optional[ResearchRecord], root: Path, person: _Person,
             change(row)
     else:
         writer.rewrite_rows(change)
-    for path in sorted((root / "sessions").glob("*.json")):
+    _sessions(root, person, dry_run, counts)
+    return counts, digests
+
+
+def _sessions(root: Path, person: _Person, dry_run: bool, counts: Dict[str, int]) -> None:
+    """A record's session files: their name in ``participants`` becomes ``[forgotten]``
+    with their pseudonym; title, notes, meta, end reason and protocol are redacted."""
+    for path in sorted((Path(root) / "sessions").glob("*.json")):
         try:
             info = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -1037,7 +1048,65 @@ def _record(writer: Optional[ResearchRecord], root: Path, person: _Person,
             if not dry_run:
                 new["forgotten"] = sorted(set(new.get("forgotten") or []) | {person.pseudonym})
                 _write_json(path, new)
-    return counts, digests
+
+
+# ------------------------------------------------------------------ forks' records, deposited
+def deposited_records(root: PathLike) -> List[Path]:
+    """The forks' records the record's writer keeps (``fork.deposit``):
+    ``<record>/experiments/<id>/research``."""
+    folder = Path(root) / "experiments"
+    if not folder.is_dir():
+        return []
+    return sorted(p / "research" for p in folder.iterdir()
+                  if p.is_dir() and not p.name.startswith(".") and (p / "research" / "days").is_dir())
+
+
+def _erased_only(row: Dict[str, Any], person: _Person, counts: Dict[str, int]) -> bool:
+    """``_forget_row`` without a new redacted copy: in a fork's record kept on the research
+    side no ``forget`` row is written (below), so a new copy would have none to commit to."""
+    before = set(row.get("redacted") or {})
+    changed = _forget_row(row, person, counts)
+    copies = row.get("redacted")
+    if changed and copies:
+        for key in [k for k in copies if k not in before]:
+            del copies[key]
+        if not copies:
+            row.pop("redacted", None)
+    return changed
+
+
+def _deposited(root: Path, person: _Person, dry_run: bool) -> Dict[str, int]:
+    """Every fork's record kept on the research side (``deposited_records``), forgotten
+    in place by the record pass: rows they acted in erased, others' fields that name or
+    quote them erased (no new redacted copy), session files redacted. No row is added, so
+    every hash, and the head, stay as they were: the chain verifies, and the life's side
+    of the same record (forgotten by the life pass, with its own ``forget`` row and
+    redacted copies) still continues it, so sending it again (``fork deposit``) replaces
+    this copy with that one. Until then this copy holds nothing of them."""
+    counts = {"experiments": 0, "rows_erased": 0, "fields_erased": 0, "sessions": 0}
+    for research in deposited_records(root):
+        mine = {"rows_erased": 0, "fields_erased": 0, "fields_with_redacted_copy": 0, "sessions": 0,
+                "left_in_plain_fields": 0}
+        for path in day_files(research):
+            lines, touched = [], 0
+            with path.open("r", encoding="utf-8") as handle:
+                for line in handle:
+                    row = json.loads(line) if line.endswith("\n") else None
+                    if row is not None and _erased_only(row, person, mine):
+                        if row_hash(row) != row.get("hash"):
+                            raise ValueError(f"forgetting in {research} would change row {row.get('seq')}'s "
+                                             f"hash: refused")
+                        line = json.dumps(row, ensure_ascii=False, separators=(",", ":"), allow_nan=False) + "\n"
+                        touched += 1
+                    lines.append(line)
+            if touched and not dry_run:
+                _write_text(path, "".join(lines))
+        _sessions(research, person, dry_run, mine)
+        if mine["rows_erased"] or mine["fields_erased"] or mine["sessions"]:
+            counts["experiments"] += 1
+            for key in ("rows_erased", "fields_erased", "sessions"):
+                counts[key] += mine[key]
+    return counts
 
 
 # ------------------------------------------------------------------ the lifelog
@@ -1358,12 +1427,14 @@ def _record_handled(root: Path) -> Tuple[List[Path], List[Path]]:
     from .participants import JOIN_FOLDER
 
     root = Path(root)
-    # experiments/: the forks' records the writer keeps (fork.deposit), each a chain of its
-    # own that a text sweep would break. They are copies of the life's experiments'
-    # records, which the life pass forgets in place (_forks); sending them again
-    # (python -m brain.research.fork deposit) replaces these.
-    return ([root / "days", root / "sessions", root / JOIN_FOLDER, root / "experiments"],
-            [root / "participants.json", root / "head.json"])
+    # The forks' records the writer keeps (fork.deposit) are each a chain of its own, which
+    # a text sweep would break: _deposited forgets them; their other files are swept. A
+    # deposit still being sent (.incoming) is the writer's to finish or drop.
+    deposited = deposited_records(root)
+    return ([root / "days", root / "sessions", root / JOIN_FOLDER, root / "experiments" / ".incoming",
+             *[r / "days" for r in deposited], *[r / "sessions" for r in deposited]],
+            [root / "participants.json", root / "head.json", root / "verified.jsonl",   # digests, no words
+             *[r / "head.json" for r in deposited]])
 
 
 def _life_handled(stores: Stores) -> Tuple[List[Path], List[Path]]:
@@ -1636,20 +1707,43 @@ def experiments_in(folder: Optional[Path]) -> List[Path]:
     return sorted(p for p in folder.iterdir() if (p / "experiment.json").is_file())
 
 
-def fork_copies(experiment: Path) -> List[Tuple[Path, Stores]]:
-    """Each copy of the life in an experiment — ``fork/`` and every ``runs/<n>/`` — with
-    its stores: its mind state, episodic and entity stores and memory in ``state/``, its
-    journal in ``journal/`` (as ``experiment.json``'s layout names them)."""
+def _layout(experiment: Path) -> Dict[str, str]:
     try:
         layout = json.loads((experiment / "experiment.json").read_text(encoding="utf-8")).get("layout") or {}
     except (OSError, ValueError, AttributeError):
         layout = {}
+    return layout if isinstance(layout, dict) else {}
+
+
+def fork_copies(experiment: Path) -> List[Tuple[Path, Stores]]:
+    """Each copy of the life in an experiment — ``fork/`` and every ``runs/<n>/`` — with
+    its stores: its mind state, episodic and entity stores and memory in ``state/``, its
+    journal in ``journal/`` (as ``experiment.json``'s layout names them)."""
+    layout = _layout(experiment)
     state = str(layout.get("state") or "state/world.state")
     journal = str(layout.get("journal") or "journal/journal.txt")
     runs = experiment / "runs"
     homes = [experiment / "fork"] + (sorted(p for p in runs.iterdir() if p.is_dir()) if runs.is_dir() else [])
     return [(home, Stores(record=None, checkpoint=home / state, household=None, journal=home / journal))
             for home in homes if home.is_dir()]
+
+
+#: What a copy keeps beside its checkpoint that has a store of its own (in the life these
+#: sit with the mind state, in one folder; a fork's copy has them in ``checkpoints/``).
+_BESIDE: Tuple[Tuple[str, Callable[[Stores, _Person, bool], Dict[str, int]]], ...] = (
+    ("diary", _diary), ("transcripts", _transcripts), ("episodic", _episodic), ("entities", _entities))
+
+
+def _checkpoint_side(experiment: Path, home: Path, copy: Stores) -> Optional[Stores]:
+    """A copy's ``checkpoints/`` folder as stores of their own (its diary, an episodic
+    ring or mind state kept beside the checkpoint), when it is not its state's folder."""
+    weights = str(_layout(experiment).get("checkpoint") or "")
+    if not weights:
+        return None
+    side = Stores(record=None, checkpoint=home / weights, household=None, journal=None)
+    if side.folder is None or not side.folder.is_dir() or side.folder.resolve() == copy.folder.resolve():
+        return None
+    return side
 
 
 def _fork_record(root: Path, plan: Plan, person: _Person, dry_run: bool) -> Dict[str, int]:
@@ -1684,8 +1778,12 @@ def _forks(stores: Stores, plan: Plan, person: _Person, dry_run: bool, rewrite_l
     summary (``experiments`` and ``copies`` that held them, and the main numbers, summed)
     and its check; None when there is no experiments folder."""
     experiments = experiments_in(stores.experiments)
-    if stores.experiments is None or not stores.experiments.is_dir():
+    if stores.experiments is None:
         return None
+    if not stores.experiments.is_dir():
+        return {"experiments": 0, "copies": 0}, {
+            "forks": f"ok: no fork experiments at {stores.experiments} (forks made in another folder are not "
+                     f"reached: --experiments DIR, or {EXPERIMENTS_ENV})"}
     summary = {"experiments": 0, "copies": 0, **{key: 0 for key in _FORK_SUMMARY.values()}}
     broken = []
 
@@ -1702,10 +1800,19 @@ def _forks(stores: Stores, plan: Plan, person: _Person, dry_run: bool, rewrite_l
         for home, copy in fork_copies(experiment):
             at[0] = f"forks ({experiment.name}/{home.relative_to(experiment)})"
             numbers: Dict[str, Dict[str, int]] = {}
+            side = _checkpoint_side(experiment, home, copy)
             lifelog = None if dry_run else _open_lifelog(copy)
             try:
-                _life_stores_pass(copy, person, dry_run, lifelog, _load_people(copy), [home], rewrite_limit,
+                _life_stores_pass(copy, person, dry_run, lifelog, _load_people(copy), [], rewrite_limit,
                                   numbers, [""])
+                if side is not None:             # the diary and any store kept beside its checkpoint
+                    for name, part in _BESIDE:
+                        _merge_counts(numbers, {name: part(side, person, dry_run)})
+                folders, files = _life_handled(copy)
+                if side is not None:
+                    more = _life_handled(side)
+                    folders, files = folders + more[0], files + more[1]
+                numbers["other_files"] = _other_files([home], (folders, files), person, dry_run, rewrite_limit)
             finally:
                 if lifelog is not None:
                     lifelog.close()
@@ -1727,7 +1834,9 @@ def _forks(stores: Stores, plan: Plan, person: _Person, dry_run: bool, rewrite_l
             elif not verify_redactions(research).ok:
                 broken.append(f"{experiment.name}: {verify_redactions(research).problem}")
     check = (f"BROKEN: {'; '.join(broken[:3])}" if broken else
-             f"ok: {len(experiments)} experiment(s); every fork record's chain and redactions verify")
+             f"counted: {len(experiments)} experiment(s) in {stores.experiments}" if dry_run else
+             f"ok: {len(experiments)} experiment(s) in {stores.experiments}; every fork record's chain and "
+             f"redactions verify")
     return summary, {"forks": check}
 
 
@@ -1766,10 +1875,10 @@ def read_env(path: Optional[PathLike]) -> Dict[str, str]:
 class LifePaths:
     """Where the life pass finds the life's stores. A field left None is taken from the
     life's own settings, as its unit runs it: ``CHECKPOINT`` and ``CORPORA`` in
-    ``life_env`` (the journal is ``<CORPORA>/text/learned/journal.txt``), ``world/.people``,
-    ``experiments/`` and ``workspace/`` in its checkout ``life_dir``, which every relative
-    path is in. ``""`` means none. Resolved (``stores``) by the life pass itself: only the
-    life's account reads its settings."""
+    ``life_env`` (the journal is ``<CORPORA>/text/learned/journal.txt``; its forks are in
+    ``HBP_EXPERIMENTS``), ``world/.people``, ``experiments/`` and ``workspace/`` in its
+    checkout ``life_dir``, which every relative path is in. ``""`` means none. Resolved
+    (``stores``) by the life pass itself: only the life's account reads its settings."""
 
     life_dir: Optional[str] = None
     life_env: Optional[str] = None
@@ -1815,10 +1924,14 @@ class LifePaths:
         sweep = [at(s) for s in self.sweep if s]
         if not self.sweep and base is not None and (base / "workspace").is_dir():
             sweep.append(base / "workspace")
+        # Its forks are where its protocols and batteries make them: HBP_EXPERIMENTS in its
+        # settings (their units read the same file), else experiments/ in its checkout.
+        experiments = env.get(EXPERIMENTS_ENV) or (os.environ.get(EXPERIMENTS_ENV, "").strip()
+                                                   if self.life_env is None else "") or "experiments"
         return Stores(record=None, checkpoint=given(self.checkpoint, env.get("CHECKPOINT") or "checkpoints/life.pt"),
                       household=household, journal=given(self.journal, f"{corpora}/text/learned/journal.txt"),
                       sweep=[s for s in sweep if s is not None],
-                      experiments=given(self.experiments, "experiments"))
+                      experiments=given(self.experiments, experiments))
 
 
 def life_places(stores: Stores) -> Dict[str, Any]:
@@ -1865,6 +1978,7 @@ def life_pass(plan: Plan, stores: Stores, *, dry_run: bool = False, lifelog=None
             forks = _forks(stores, plan, person, dry_run, rewrite_limit, at)
             if forks is not None:
                 result.stores["forks"], fork_checks = forks
+                result.checks.update(fork_checks)          # where it looked for forks, said even counting
         except Exception as error:  # noqa: BLE001 — said plainly; the next run finishes it
             if dry_run:
                 raise
@@ -1888,7 +2002,6 @@ def life_pass(plan: Plan, stores: Stores, *, dry_run: bool = False, lifelog=None
             left = [p for p in after if p.pid in person.pids or any(p.called(n) for n in person.names)]
             result.checks["people_memory"] = ("ok: no record of them" if not left
                                               else f"BROKEN: {len(left)} records still name them")
-        result.checks.update(fork_checks)
         for path, kind in scan(stores.scanned_life(), person.redactor):
             result.residue.append(f"{person.redactor.text(str(path))} (their {kind})")
     return result
@@ -1995,6 +2108,9 @@ def record_pass(writer: Optional[ResearchRecord], plan: Plan, *, root: Optional[
     try:
         counts, _ = _record(None if dry_run else writer, root, person, dry_run)
         result.stores["record"] = counts
+        where = "deposited_forks"
+        if deposited_records(root):
+            result.stores["deposited_forks"] = _deposited(root, person, dry_run)
         where = "world_snapshots"
         snapshots = _world_snapshots(root, person, None if dry_run else writer, dry_run)
         if snapshots is not None:
@@ -2022,7 +2138,7 @@ def record_pass(writer: Optional[ResearchRecord], plan: Plan, *, root: Optional[
         if plan.registered:
             registry.withdraw(plan.key, plan.date)
         else:
-            registry.record_withdrawn(plan.role, plan.date, plan.pseudonym)
+            registry.record_withdrawn(plan.role, plan.date, plan.pseudonym, name=plan.key)
         tokens = forget_join_tokens(registry, root)
         registry.save()
         result.stores["registry"] = {"withdrawn": 1, **({"join_tokens": tokens} if tokens else {})}
@@ -2044,6 +2160,13 @@ def record_pass(writer: Optional[ResearchRecord], plan: Plan, *, root: Optional[
     chain = verify(root, incremental=True)          # the days it rewrote are walked again
     result.checks["chain"] = ("ok: " if chain.ok else "") + chain.describe()
     result.checks["redactions"] = verify_redactions(root).describe()
+    deposited = deposited_records(root)
+    if deposited:
+        broken = [f"{r.parent.name}: {v.describe()}" for r in deposited for v in [verify(r)] if not v.ok]
+        result.checks["deposited_forks"] = (
+            f"BROKEN: {'; '.join(broken[:3])}" if broken else
+            f"ok: {len(deposited)} fork record(s) on the research side, each chain verifies (forgotten in place; "
+            f"python -m brain.research.fork deposit sends the life's forgotten copies, redacted copies included)")
     for path, kind in scan([root], person.redactor):
         result.residue.append(f"{person.redactor.text(str(path))} (their {kind})")
     return result

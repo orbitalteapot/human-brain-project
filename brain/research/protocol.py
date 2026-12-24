@@ -9,6 +9,8 @@ A protocol is a TOML file (``protocols/*.toml``, ``docs/research/protocols.md``)
     learn = false                  # may the night learn from it? (contract §4; default true)
     seed = 7                       # fixes every draw in a fork (default 0)
     start = "07:00"                # a fork's world clock at the start (default "10:00")
+    keep = false                   # keep the fork's copy to run on again (default false)
+    trains = false                 # it trains the fork's brain: copy its optimizer state too
 
     [[participants]]
     name = "Anna"                  # as the world knows them
@@ -188,6 +190,8 @@ class Protocol:
     start: str = "10:00"
     path: str = ""
     digest: str = ""                        # sha256 of the file as it was run
+    keep: bool = False                      # a fork's copy is kept to run on again (--experiment)
+    trains: bool = False                    # it trains the fork's brain: its optimizer state is copied
 
     @property
     def ident(self) -> str:
@@ -250,7 +254,7 @@ def _build(data: Dict[str, Any], problems: List[str]) -> Protocol:
     if not isinstance(meta, dict):
         problems.append("no [protocol] table: it needs name, version, description and learn")
         meta = {}
-    known = {"name", "version", "description", "learn", "seed", "start"}
+    known = {"name", "version", "description", "learn", "seed", "start", "keep", "trains"}
     for key in sorted(set(meta) - known):
         problems.append(f"protocol.{key} is not a protocol field (they are {sorted(known)})")
     name = meta.get("name")
@@ -276,6 +280,13 @@ def _build(data: Dict[str, Any], problems: List[str]) -> Protocol:
     start = meta.get("start", "10:00")
     if not isinstance(start, str) or not CLOCK.match(start):
         problems.append(f"protocol.start must be a time of day, HH:MM (got {start!r})")
+    keep, trains = meta.get("keep", False), meta.get("trains", False)
+    if not isinstance(keep, bool):
+        problems.append("protocol.keep must be true or false: whether the fork's copy of the life is kept "
+                        "after the run, to run on again (default false: it is deleted once its rows are safe)")
+    if not isinstance(trains, bool):
+        problems.append("protocol.trains must be true or false: whether it trains the fork's brain, so its "
+                        "copy needs the checkpoint's optimizer state (default false)")
 
     participants = data.get("participants", [])
     people: List[Dict[str, str]] = []
@@ -337,7 +348,7 @@ def _build(data: Dict[str, Any], problems: List[str]) -> Protocol:
     return Protocol(name=name if isinstance(name, str) else "", version=str(version or "").strip(),
                     description=str(description), learn=learn if isinstance(learn, bool) else True,
                     participants=people, steps=steps, seed=seed if isinstance(seed, int) else 0,
-                    start=start if isinstance(start, str) else "10:00")
+                    start=start if isinstance(start, str) else "10:00", keep=keep is True, trains=trains is True)
 
 
 #: Steps whose fields their own module checks (``check``): the household's.
@@ -780,8 +791,12 @@ def _common(parser: argparse.ArgumentParser) -> None:
                       help=f"where forks are made (default ${EXPERIMENTS_ENV}, else experiments/ here)")
     fork.add_argument("--experiment", default=None, help="run on this experiment's fork again")
     fork.add_argument("--keep-forks", type=int, default=KEEP_FORKS,
-                      help="the experiments that keep their copy of the life (~40 GB each), the newest; "
-                           "older ones are freed when a run ends, their records kept (default %(default)s)")
+                      help="of the kept forks (--keep), the newest that keep their copy of the life (~40 GB "
+                           "each); older ones are freed when a run ends, their records kept (default %(default)s)")
+    fork.add_argument("--save-timeout", type=float, default=60.0,
+                      help="seconds to wait for the running life (--life, with the research token) to save "
+                           "itself before its fork is copied, so the fork knows its day so far; past it, or "
+                           "with 0, the fork is of its last save, and its rows say so (default %(default)s)")
     fork.add_argument("--record-socket", default=None,
                       help="the record's writer a fork's finished record is sent to, so it reaches the "
                            "research side (<record>/experiments/<id>/; default $HBP_RECORD_SOCKET; '' for "
@@ -816,8 +831,13 @@ def build_parser() -> argparse.ArgumentParser:
                         help="a twentieth of its length, every measure at its smallest: checks that it "
                              "runs (its rows say +smoke), never a result")
     runner.add_argument("--json", type=Path, default=None, help="also write what happened here")
+    runner.add_argument("--keep", action="store_true",
+                        help="a fork: keep its copy of the life after the run, to run on again (--experiment); "
+                             "without it (or keep = true in the protocol) the copy is deleted once the run's "
+                             "rows are safe")
     live = runner.add_argument_group("--live")
-    live.add_argument("--life", default="http://127.0.0.1:8080", help="the life's page server")
+    live.add_argument("--life", default="http://127.0.0.1:8080",
+                      help="the life's page server (a fork asks it to save itself first: --save-timeout)")
     live.add_argument("--token", default="", help="the research token (else --token-file)")
     live.add_argument("--token-file", type=Path, default=None,
                       help="default: $RESEARCH_TOKEN, else research/.token")

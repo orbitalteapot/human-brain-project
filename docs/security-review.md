@@ -515,7 +515,9 @@ folder can write that file too, so it must not become the weak point:
   the same rows ending at the same hash, adds an entry for its new bytes (`rewritten`)
   before the new copy replaces the day, and writes a `record.verified` row saying which days
   and what it found. Until the next push those days are walked row by row; then the checks
-  are routine again.
+  are routine again. A fork's record, and the copies of them the writer keeps and forgets in
+  place, have no prefix (nobody anchors them; a deposit brings only days, sessions, head and
+  alerts): their checks are the whole walk, as before.
 
 *What a routine check catches, at once:* any changed byte in a closed day (its digest no
 longer matches, so the day is walked: a row whose hash no longer matches, a broken link, a

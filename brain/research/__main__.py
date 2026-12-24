@@ -10,6 +10,7 @@ import json
 import sys
 from pathlib import Path
 
+from .capture import ENDED_BY
 from .client import COMMANDS as RESEARCHER, add_commands, run_command
 from .record import DEFAULT_ROOT, list_sessions, verify
 
@@ -35,7 +36,9 @@ def main(argv=None) -> int:
         return 0 if verdict.ok else 1
     if args.command == "sessions":
         for info in list_sessions(args.root):
-            state = "open" if not info.get("ended") else f"ended {info.get('end_reason') or ''}".strip()
+            reason = str(info.get("end_reason") or "")
+            state = ("open" if not info.get("ended") else ENDED_BY[reason] if reason in ENDED_BY
+                     else f"ended {reason}".strip())
             people = ", ".join(p.get("name", "?") for p in info.get("participants", []))
             print(f"{info['id']}  {info.get('title', '')}  [{state}]  {people}")
         return 0

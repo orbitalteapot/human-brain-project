@@ -131,6 +131,24 @@ film list (left) and the talk (bottom left).
   orange below, which the sign and the word also say. While a book's page is open on
   the right, the panel moves to its left.
 
+## Your voice
+
+With `--mic` (hold V to speak) and a world started with `--asr`, what you say becomes
+words through the ASR host (`world/asr_host.py`: Whisper on the GPU PC). Whisper can
+invent a phrase from silence or room noise ("Thank you for watching."). So:
+
+- The host drops what Whisper's own defaults call silence or a repetition loop. If you
+  press V and say nothing, usually nothing is heard. That is the filter working.
+- Every line it passes is marked as recognised (`source: "speech"`) and carries how sure
+  the host was (`confidence`, 0 to 1; clear speech should score about 0.6 to 0.9, an
+  estimate). Typed lines are
+  `source: "typed"` and carry no confidence.
+- Your talk log shows it: `you (voice, confidence 0.83): is the kettle on?`, with
+  `: unsure` added below 0.5. If the words are wrong, say it again, type it, or add a note
+  (F6).
+- The entity hears a line below 0.5 marked unclear, and a little quieter. It is never
+  dropped.
+
 ## Blind mode
 
 A blind observer must not see the entity's inner state. `--blind` removes the observer
@@ -152,7 +170,9 @@ Each call is one row in the record (`brain/research/record.py`):
 
 While your session is open, everything the life records anyway carries the session's
 id. That covers what it heard (you included), what it said and did, its sampled state,
-the world's events and its nights. Titles, labels, notes, participants and `who` are
+the world's events and its nights. A `heard` row says where its words came from
+(`source`: `typed`, `speech`, `household` or `world`) and, for speech, how sure the ASR
+host was (`confidence`). Titles, labels, notes, participants and `who` are
 personal fields, so a participant can be forgotten later without breaking the chain.
 `reason` is not, so the client never puts a name in it.
 
@@ -195,8 +215,13 @@ How a join token gets from the owner to the world and the visit client:
 **A new token.** `python -m brain.research.participants token R01` issues a new token and
 rewrites the visitors file. The old token stops working once the new file is on the
 world PC. **Withdrawing** (`participants withdraw R01`) deletes the token file and the
-digest, and takes the name out of the visitors file. Copy the file to the world PC again
-so the name leaves the world PC too. `participants visitors` rewrites the file on its own.
+digest, and takes the name out of the visitors file, which keeps instead a salted digest
+of it (`"withdrawn": {"salt", "names"}`; never the name). Copy the file to the world PC
+again so the name leaves the world PC too. From then on a visitor's join under that name
+is refused, with any token (the owner's too) and with guests let in, and the refusal says
+they withdrew. They come back only by consenting again: a new registration, a new
+pseudonym and a new token, and the digest leaves the file (`governance.md`, "Someone who
+withdrew"). `participants visitors` rewrites the file on its own.
 
 **Guests.** A guest of the record (someone who consented, role `guest`) is a registered
 person and joins with their own token. `--allow-guests` is for unregistered visitors. They
@@ -221,7 +246,9 @@ owner can add themselves to the registry (`--role owner`) and use their own join
 - At start the client lists the record's sessions (`GET /api/research/sessions`). If
   one you are a participant of is still open (your client closed mid-session), it is
   taken up, so F4 or `--research-end` can end it. Nothing new is begun while it is
-  open. Without the client, `python -m brain.research end` ends a session.
+  open. Without the client, `python -m brain.research end` ends a session. One left open
+  is ended by the life at its night, or after 12 hours (`capture.md`, "No session
+  outlives its night"); the client then finds nothing to take up.
 
 ## Tested
 
@@ -245,6 +272,13 @@ join rules on both worlds (the being without its token, a researcher without the
 with another's, guests only with `--allow-guests`, a browser from another origin, the
 cap on sessions, a flood, a guesser), the visit client joining with its token and refused
 without it, and the participants command issuing, reissuing and withdrawing tokens.
+
+Your voice: `tests/test_asr_host.py` checks the host's confidence and what it drops with
+a fake recogniser (no Whisper is loaded), and, under Godot, that a spoken line reaches the
+entity as `source: "speech"` with its confidence, a typed one as `typed`, and that the
+world tells the visit client the same of your own lines. The talk log's
+`(voice, confidence ...)` note was checked by calling it under Godot, not on screen. The
+real Whisper's confidences on real voices were not measured here.
 
 Under Xvfb the HUD, the panel, the palette and the typed line were rendered and looked
 at for overlaps, and so was the welfare pause (the session line, the reason under it,

@@ -169,8 +169,10 @@ report or by the owner (``resume``: ``python -m brain.research resume --reason T
 
 **Participants** given to ``begin`` are checked against ``participants.json`` in the
 record's folder when it exists (``brain/research/participants.py``): one who withdrew is
-refused (``ParticipantRefused``); a name the registry does not have may take part, and a
-``note`` row in the session says so.
+refused (``ParticipantRefused``), by pseudonym or by the salted digest the registry keeps
+of their name; so is one of the house given a registered person's name, and the other way
+round; a name the registry does not have may take part, and a ``note`` row in the session
+says so.
 
 No external services: the standard library and files.
 """
@@ -791,12 +793,14 @@ def pause_of(root: PathLike = DEFAULT_ROOT) -> Optional[Dict[str, Any]]:
 
 def check_participants(root: PathLike, participants: Sequence[Dict[str, str]]) -> List[str]:
     """Participants against the registry in ``root`` (``participants.json``), when it
-    exists: ``ParticipantRefused`` for one who withdrew (found by name or pseudonym);
-    returns the names it does not have (they may take part; ``begin`` notes it)."""
+    exists (``participants.Registry.check``): ``ParticipantRefused`` for one who withdrew
+    (found by pseudonym, or by the salted digest the registry keeps of their name) and for
+    one whose role makes them someone the registry has under that name as another (one of
+    the house, or a registered person); returns the names it does not have (they may take
+    part; ``begin`` notes it)."""
     path = Path(root) / REGISTRY
     names = [str((p or {}).get("name", "")).strip() for p in participants]
-    names = [n for n in names if n]
-    if not names or not path.exists():
+    if not any(names) or not path.exists():
         return []
     from .participants import Registry
 
@@ -805,17 +809,7 @@ def check_participants(root: PathLike, participants: Sequence[Dict[str, str]]) -
     except (OSError, ValueError) as error:
         raise ParticipantRefused(f"the participants registry {path} cannot be read ({error}): "
                                  f"no one can be checked against it") from error
-    unknown = []
-    for name in names:
-        try:
-            _key, entry = registry.find(name)
-        except KeyError:
-            unknown.append(name)
-            continue
-        if entry.get("withdrawn"):
-            raise ParticipantRefused(f"{entry.get('pseudonym', name)} withdrew on {entry['withdrawn']} "
-                                     f"and takes part no more")
-    return unknown
+    return registry.check(participants)
 
 
 def _previous_day(root: Path, day: str) -> str:
