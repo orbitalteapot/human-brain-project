@@ -509,6 +509,11 @@ class WelfareMonitor:
         self.record = record
         self.alerts_path = Path(alerts_path) if alerts_path is not None else None
         self.alerts: Deque[Dict[str, Any]] = deque(maxlen=int(self.config["alerts_kept"]))
+        # The newest alerts kept before this start too: the research API and the writer's
+        # ``alerts`` answer from here, and a restart (a reboot, an update) must not make an
+        # alert of a minute ago vanish from what researchers see.
+        if self.alerts_path is not None:
+            self.alerts.extend(_read_alerts_file(self.alerts_path, self.alerts.maxlen or 0))
         self._alerts_lock = threading.Lock()            # the page reads while the life writes
         self.on_alert: List[Callable[[Dict[str, Any]], None]] = []
         self.log = log
@@ -618,11 +623,16 @@ def attach(record, config_path: Optional[PathLike] = None, alerts_path: Optional
 
 def read_alerts(root: PathLike = DEFAULT_ROOT, limit: int = 20) -> List[Dict[str, Any]]:
     """The newest alerts kept in ``<root>/alerts.jsonl``, newest last."""
-    path = Path(root) / ALERTS_NAME
-    if not path.exists():
+    return _read_alerts_file(Path(root) / ALERTS_NAME, limit)
+
+
+def _read_alerts_file(path: Path, limit: int) -> List[Dict[str, Any]]:
+    try:
+        handle = path.open("r", encoding="utf-8")
+    except OSError:                      # none yet, or not this account's to read
         return []
     kept: Deque[Dict[str, Any]] = deque(maxlen=max(int(limit), 0))
-    with path.open("r", encoding="utf-8") as handle:
+    with handle:
         for line in handle:
             if line.strip():
                 try:

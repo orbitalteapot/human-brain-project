@@ -86,3 +86,48 @@ def test_the_world_check_never_says_the_life_holds_the_admin_token():
 
     source = Path(system_check.__file__).read_text()
     assert "the life's token opens it" not in source and "give the life the same" not in source
+
+
+def test_alerts_from_before_a_restart_are_still_the_newest_alerts(tmp_path):
+    # The writer answers the research API's alerts from its monitor's memory: after its
+    # restart (every update) a pain alert of a minute before was "No welfare alerts".
+    import json
+
+    from brain.research.welfare import ALERTS_NAME, WelfareMonitor, load_config
+
+    alert = {"t": 1.0, "seq": 4, "channel": "pain", "rule": "pain", "action": "alert",
+             "message": "pain at or above 0.60 for 31 s (now 0.79)"}
+    (tmp_path / ALERTS_NAME).write_text(json.dumps(alert) + "\n\n{not json\n")
+    monitor = WelfareMonitor(load_config(None), alerts_path=tmp_path / ALERTS_NAME, log=lambda text: None)
+    assert monitor.newest(20) == [alert]
+    assert WelfareMonitor(load_config(None), alerts_path=tmp_path / "none.jsonl").newest(20) == []
+
+
+def test_a_local_command_never_begins_a_new_record_beside_the_records_writer(tmp_path, monkeypatch, capsys):
+    # The pause's message said "python -m brain.research resume --reason TEXT". The owner ran it
+    # from /srv/hbp/code, as the manual says to run everything: without HBP_RECORD_SOCKET it
+    # opened a new, empty record in /srv/hbp/code/research and said "not paused".
+    from brain.research import recorder
+    from brain.research.__main__ import main
+
+    socket = tmp_path / "record.sock"
+    socket.write_text("")                                  # this machine's writer, as /run/hbp-record has it
+    monkeypatch.setattr(recorder, "DEFAULT_SOCKET", str(socket))
+    monkeypatch.delenv("HBP_RECORD_SOCKET", raising=False)
+    monkeypatch.chdir(tmp_path)
+    for command in (["resume", "--reason", "checked on it"], ["begin", "--title", "x"], ["note", "a note"]):
+        assert main(command) == 1
+        said = capsys.readouterr().out
+        assert "holds no record" in said and "HBP_RECORD_SOCKET=" in said and "recorder resume" in said
+    assert not (tmp_path / "research").exists()
+    # Where there is no writer (a single-user Spark), a record is still begun as before.
+    monkeypatch.setattr(recorder, "DEFAULT_SOCKET", str(tmp_path / "none.sock"))
+    assert main(["begin", "--title", "prepared"]) == 0 and (tmp_path / "research" / "days").is_dir()
+
+
+def test_the_pause_names_the_owners_commands_that_lift_it():
+    from brain.research.record import _pause
+
+    message = _pause({"seq": 3, "t": 0.0, "data": {"rule": "pain", "sessions": ["s"]}})["message"]
+    assert "python -m brain.research.recorder resume --reason TEXT" in message
+    assert "python -m brain.research resume --life http://127.0.0.1:8080 --reason TEXT" in message

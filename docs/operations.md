@@ -660,7 +660,7 @@ sudo systemctl stop hbp-life
 sudo -u hbp-life git -C $L log --oneline -10
 sudo -u hbp-life git -C $L -c user.name=Owner -c user.email=owner@localhost pull --no-rebase --no-edit
 # 3. start everything on the new code, and check
-sudo systemctl restart hbp-record hbp-research-page hbp-coordinator
+sudo systemctl restart hbp-record hbp-research-page hbp-coordinator hbp-web-names hbp-web-gateway
 sudo systemctl start hbp-life
 .venv/bin/python system_check.py --role spark ...
 ```

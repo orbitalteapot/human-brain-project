@@ -3,9 +3,10 @@
 # Install as the account that keeps the log (e.g. hbp-anchor):
 #   sudo useradd --create-home --shell /bin/sh hbp-anchor
 #   sudo install -o root -g root -m 0755 anchor-append.sh /home/hbp-anchor/anchor-append.sh
-#   sudo -u hbp-anchor touch /home/hbp-anchor/anchors.jsonl
+#   sudo -u hbp-anchor sh -c 'umask 077; touch ~/anchors.jsonl; mkdir -p ~/.ssh'
 #   sudo chattr +a /home/hbp-anchor/anchors.jsonl     # append-only, even for its owner
-# and the key in ~hbp-anchor/.ssh/authorized_keys as deploy/anchor-authorized_keys.example.
+# and the key in ~hbp-anchor/.ssh/authorized_keys as deploy/anchor-authorized_keys.example
+# (made with umask 077 too: sshd refuses a group-writable ~/.ssh; docs/setup.md, step 5).
 #
 #   append   one anchor line on standard input: checked, then appended under a lock — an
 #            anchor (with "verified": the hash of the record's verified prefix, the closed days

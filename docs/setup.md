@@ -372,16 +372,23 @@ or read it (`deploy/anchor-append.sh`, `deploy/anchor-authorized_keys.example`):
 ```bash
 sudo useradd --create-home --shell /bin/sh hbp-anchor
 sudo install -m 0755 deploy/anchor-append.sh /home/hbp-anchor/anchor-append.sh
-sudo -u hbp-anchor sh -c 'touch ~/anchors.jsonl; mkdir -p ~/.ssh'
+sudo -u hbp-anchor sh -c 'umask 077; touch ~/anchors.jsonl; mkdir -p ~/.ssh'
 sudo chattr +a /home/hbp-anchor/anchors.jsonl              # append-only, even for its owner
-# the line accounts.sh printed, into /home/hbp-anchor/.ssh/authorized_keys
+# the line accounts.sh printed (between the single quotes), into its authorized_keys:
+echo 'restrict,command="/home/hbp-anchor/anchor-append.sh" ssh-ed25519 AAAA... hbp-record@spark anchors' \
+    | sudo -u hbp-anchor sh -c 'umask 077; cat >> ~/.ssh/authorized_keys'
 ```
+
+`umask 077` matters: on Ubuntu and Debian a new account's own group makes `sudo -u` create
+`~/.ssh` group-writable (0775), and sshd then refuses the key (`bad ownership or modes`).
 
 Then on the Spark `ANCHOR_TARGETS=--ssh hbp-anchor@<that machine>` in
 `/etc/hbp/record.env`, and the first anchor at once: `sudo systemctl start
-hbp-anchor.service`. Any time: `python -m brain.research.anchor check --root
-/srv/hbp/research --ssh hbp-anchor@<that machine> --key ...` (or as `hbp-record`) walks the
-chain through every anchor and says plainly if anything was rewritten since one of them.
+hbp-anchor.service`. Any time, as the record's account (the key is its alone: your own
+account cannot read it): `sudo -u hbp-record env HOME=/srv/hbp/record
+/srv/hbp/code/.venv/bin/python -m brain.research.anchor check --root /srv/hbp/research --key
+/srv/hbp/record/.ssh/hbp-anchor --ssh hbp-anchor@<that machine>`, from `/srv/hbp/code`, walks
+the chain through every anchor and says plainly if anything was rewritten since one of them.
 
 **What you run yourself** from `/srv/hbp/code`, with `export
 HBP_RECORD_SOCKET=/run/hbp-record/record.sock`: the researcher commands without `--life`

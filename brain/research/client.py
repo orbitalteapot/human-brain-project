@@ -9,7 +9,8 @@ From the command line, beside ``verify|sessions|head``::
     python -m brain.research end   --life http://spark:8080 --token-file ... s-20270105-140200-a1b2
     python -m brain.research state --life http://spark:8080 --token-file ...
     python -m brain.research alerts --life http://spark:8080 --token-file ...
-    python -m brain.research resume --reason "I checked on it; it is well"   # the owner's
+    python -m brain.research resume --life http://127.0.0.1:8080 --reason "I checked on it; it is well"
+    # the owner's, on the Spark; with the record's own writer: python -m brain.research.recorder resume
 
 From code (a protocol's live mode, the daily battery)::
 
@@ -324,8 +325,18 @@ def _local(args, payload) -> int:
 
         _print_alerts(read_alerts(root, args.n), pause_of(root), args.n)
         return 0
+    from . import recorder
     from .recorder import RECORDER_ERRORS, open_writer
 
+    if (not getattr(args, "root_given", True) and not recorder.writer_socket()
+            and Path(recorder.DEFAULT_SOCKET).exists()
+            and not (root / "head.json").exists() and not (root / "days").exists()):
+        # The two-account Spark: the record is /srv/hbp/research, written by its own process. Run
+        # from /srv/hbp/code without the socket, this would have begun a new, empty record here.
+        print(f"{root.resolve()} holds no record, and this machine's record has its own writer: "
+              f"set HBP_RECORD_SOCKET={recorder.DEFAULT_SOCKET} (the owner may write and resume "
+              f"there; or python -m brain.research.recorder resume --reason TEXT), or give --life")
+        return 1
     try:
         record = open_writer(root)            # the writer process's, when $HBP_RECORD_SOCKET names it
     except RecordLocked:

@@ -165,7 +165,8 @@ may begin until after the entity's next night. ``begin`` raises ``ResearchPaused
 pause is read from the record itself (``pause_of``): the newest such ``welfare`` row that
 is later than the newest night ``report`` row (``{"phase": "report"}``) and the newest
 ``welfare.resume`` row. So it survives restarts, and it is lifted by the next night's
-report or by the owner (``resume``: ``python -m brain.research resume --reason TEXT``).
+report or by the owner (``resume``: ``python -m brain.research.recorder resume --reason TEXT``
+with the record's own writer, else ``python -m brain.research resume --life ... --reason TEXT``).
 
 **Participants** given to ``begin`` are checked against ``participants.json`` in the
 record's folder when it exists (``brain/research/participants.py``): one who withdrew is
@@ -762,7 +763,9 @@ def _pause(row: Dict[str, Any]) -> Dict[str, Any]:
     said = f" ({data['message']})" if data.get("message") else ""
     message = (f"No research session may begin until after its next night: the welfare rule "
                f"{data.get('rule', '?')!r} ended the research sessions at {when} UTC{said}. "
-               f"The owner can lift this sooner: python -m brain.research resume --reason TEXT")
+               f"The owner can lift this sooner, on the Spark: python -m brain.research.recorder resume "
+               f"--reason TEXT where the record has its own writer, else python -m brain.research "
+               f"resume --life http://127.0.0.1:8080 --reason TEXT (docs/operations.md, section 5)")
     return {"seq": row.get("seq"), "t": row.get("t"), "rule": data.get("rule"),
             "sessions": data.get("sessions"), "message": message}
 

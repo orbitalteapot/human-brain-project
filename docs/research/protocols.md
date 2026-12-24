@@ -173,8 +173,9 @@ has no way to stop one); nothing is asked of the life after it.
 
 After a welfare stop **no research session may begin until after the entity's next
 night** (`record.py`, contract §3): a live protocol is refused (423) and the command line
-says why; the owner can lift the pause earlier (`python -m brain.research resume --reason
-TEXT`, on the life's machine). A fork's experiment keeps its own pause in its own record:
+says why; the owner can lift the pause earlier, on the life's machine (`python -m
+brain.research.recorder resume --reason TEXT` where the record has its own writer, else
+`python -m brain.research resume --life http://127.0.0.1:8080 --reason TEXT`). A fork's experiment keeps its own pause in its own record:
 a fork has no night, so a new run on that experiment is refused until the owner resumes
 it there (`python -m brain.research --root experiments/<id>/research resume --reason
 TEXT`); a new experiment starts clear.

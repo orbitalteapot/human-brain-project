@@ -436,9 +436,10 @@ line, so worse-then-better is not "steadily worse".
      answers 423 with the reason in words, and `ResearchRecord.begin` refuses the same
      way (`ResearchPaused`). The pause is read from the record: a `welfare` row that ended
      sessions, later than the newest night `report` row. It survives restarts. The next
-     night's report lifts it; the owner can lift it sooner with
-     `python -m brain.research resume --reason TEXT` (on the life's machine), which writes
-     a `welfare.resume` row with the reason.
+     night's report lifts it; the owner can lift it sooner, on the life's machine, with
+     `python -m brain.research.recorder resume --reason TEXT` where the record has its own
+     writer, else `python -m brain.research resume --life http://127.0.0.1:8080 --reason
+     TEXT`; either writes a `welfare.resume` row with the reason.
 
 A rule that raises an error is noted in the record once and stops. The other rules keep
 watching, and the listener is never dropped.
