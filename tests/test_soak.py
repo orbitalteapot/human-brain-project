@@ -12,7 +12,9 @@
 * what a life adds to all its life stays on disk, not in memory (finding B): its
   decisions, its replies, the index of its moment vectors; its transcript is appended at
   a save, not rewritten; the logs beside its checkpoint are kept a day a file;
-* the episodic and entity stores take memory as they fill, not when they are made (F).
+* the episodic and entity stores take memory as they fill, not when they are made (F);
+* turns in the world train the policy as turns on the page do, but not while a research
+  session asks not to be learned from (I).
 """
 
 from __future__ import annotations
@@ -568,4 +570,37 @@ def test_the_replies_kept_in_memory_are_the_newest_counted_from_the_first(tmp_pa
     assert len(answered) == len(living.replies) >= 30                # none missed, none twice
     assert len(living.replies._items) <= 8 + 64 and list(living.replies) == answered[-8:]
     assert living.replies[-1] == answered[-1]
+    living.close()
+
+
+# ------------------------------------------------------------------ I: turns in the world train the policy
+def test_turns_in_the_world_train_the_policy_unless_a_session_asks_not_to(tmp_path, monkeypatch):
+    """Only a turn on the page (and ``talk.py``'s) called ``Mind.improve``; turns in the world
+    only queued their inputs, so what it learned about when to think, ask or consult came
+    from the page alone. They train it every ``learn_every`` turns now, with the same
+    minimum batch, and not while a research session that asked not to be learned from is
+    open."""
+    from test_research_capture import _living
+
+    living = _living(tmp_path, monkeypatch, world=lambda: FakeWorld(seed=4, chatter=0.9))
+    mind = living.mind
+    ganglia = mind.brain.basal_ganglia
+    weights = {k: v.detach().clone() for k, v in ganglia.state_dict().items()}
+    living.run(ticks=60)
+    assert living.policy_updates > 0, "its turns in the world trained it"
+    assert any(not torch.equal(weights[k], v) for k, v in ganglia.state_dict().items())
+    assert len(mind._pending_states) < 8
+    seen = len(living.replies)
+    quiet = living.research.begin("a quiet visit", learn=False)
+    updates = living.policy_updates
+    steps = int(mind.optimizer.state[next(iter(ganglia.parameters()))]["step"])
+    living.run(ticks=60)
+    assert len(living.replies) > seen, "it was spoken to in the quiet session"
+    assert living.policy_updates == updates, "nothing trained it in the quiet session"
+    assert int(mind.optimizer.state[next(iter(ganglia.parameters()))]["step"]) == steps
+    living.research.end(quiet)
+    living.run(ticks=2)
+    assert len(mind._pending_states) <= 2                       # the quiet turns were dropped
+    living.run(ticks=60)
+    assert living.policy_updates > updates
     living.close()

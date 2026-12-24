@@ -364,10 +364,11 @@ class Living:
     ``research``: a ``brain.research.capture.Capture`` already open (``run_life.py``'s,
     kept open across its stages); otherwise the life opens its own from ``args``."""
 
-    #: The Mind's policy inputs queued by turns in the world, at most: they are trained on
-    #: only when a turn on the page calls ``Mind.improve`` (``brain/interface/server.py``),
-    #: so a life nobody visits on the page kept one state per turn for as long as it lived
-    #: (``docs/soak.md``). The newest are kept.
+    #: The Mind's policy inputs queued by turns, at most. Turns in the world train the
+    #: policy every ``learn_every`` turns, as the page's do (``_learn_from_turns``); while a
+    #: research session asks not to be learned from, nothing trains it and the queue is
+    #: dropped when the session ends, so this bounds it in the meantime (``docs/soak.md``).
+    #: The newest are kept.
     PENDING_TURNS = 4096
     #: What it answered (``replies``: tick, heard, speaker, reply), the newest kept in
     #: memory (``len`` counts them all): every one is also in its transcript and lifelog,
@@ -504,6 +505,8 @@ class Living:
         from brain.agency.logs import Recent
 
         self.replies = Recent(self.REPLIES)       # (tick, heard, speaker, reply); len counts all
+        self._world_turns = 0                     # turns in the world, for learn_every
+        self.policy_updates = 0                   # steps those turns trained the policy
         self.nights: list = []                    # NightReport of each night lived
         from brain.embodiment.addressee import Addressee
         self.addressee = Addressee()              # whom a line is said to (it answers its own)
@@ -972,6 +975,7 @@ class Living:
                         result = self.mind.turn(said.text, said.speaker or "someone")
                     finally:
                         self._world_turn = False
+                    self._learn_from_turns()
                     self._bound_pending()
                 else:
                     result = session.respond(said.text, said.speaker or "someone")
@@ -1162,6 +1166,24 @@ class Living:
                 if hasattr(pending, "clear"):
                     pending.clear()
         self.recorder.gap()
+
+    def _learn_from_turns(self) -> None:
+        """(Under the life's lock, after a turn in the world.) The policy trained on what
+        its last choices did, every ``learn_every`` turns, as a turn on the page does
+        (``brain/interface/server.py``) and ``talk.py``'s: the same ``Mind.improve``, the
+        same minimum batch, and only while learning is on (``_learning``, which follows
+        the research record: no session open that asked not to be learned from). Before,
+        turns in the world only queued their inputs, and what it learned about when to
+        think, ask or consult came from the page alone (``docs/soak.md``, finding I). One
+        step of the policy on the few states queued since: 2.7 ms on the tiny brain on one
+        core (4.4 at most), every fourth turn, against a tick's ~30."""
+        self._world_turns += 1
+        every = max(int(getattr(self.args, "learn_every", 4) or 4), 1)
+        if self._world_turns % every or not self._learning:
+            return
+        update = self.mind.improve()
+        if update is not None:
+            self.policy_updates += 1
 
     def _bound_pending(self) -> None:
         """The policy inputs the Mind queued, at most ``PENDING_TURNS`` of the newest (the
@@ -1461,6 +1483,8 @@ def build_parser() -> argparse.ArgumentParser:
                              "socket (world/web_gateway.py; default $HBP_WEB_SOCKET; without one its "
                              "computer has no connection; docs/computer.md)")
     parser.add_argument("--no-mind", action="store_true", help="answer without the self's deliberation")
+    parser.add_argument("--learn-every", type=int, default=4,
+                        help="train the policy after this many turns, in the world and on the page")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=0, help="serve /mind here (0: no page)")
     parser.add_argument("--ticks", type=int, default=None, help="stop after this many ticks")
@@ -1512,7 +1536,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         from brain.interface import create_app, serve
 
         app = create_app(session=living.session, mode="live", mind=living.mind,
-                         checkpoint=args.checkpoint, research=living.research)  # research
+                         checkpoint=args.checkpoint, research=living.research,  # research
+                         learn_every=args.learn_every)
         threading.Thread(target=serve, args=(app, args.host, args.port), daemon=True).start()
 
     def typed() -> None:
