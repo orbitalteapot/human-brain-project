@@ -95,7 +95,7 @@ def test_admin_calls_need_the_token(godot_house):
     mode = stat.S_IMODE(os.stat(godot_house.token_file).st_mode)
     assert mode == 0o600 and len(godot_house.token) >= 32               # the owner's alone
     stranger = RealisticWorld(godot_house.url, admin_token="", timeout=30)
-    assert stranger.hello()["api"] == 2                                   # hello stays open
+    assert stranger.hello()["api"] >= 2                                   # hello stays open (API 3 now)
     for call in (stranger.snapshot, lambda: stranger.set_time(3.0), lambda: stranger.control("play")):
         with pytest.raises(WorldError, match="admin token"):
             call()
