@@ -56,8 +56,11 @@ def cached(load: Callable[..., T], name: str, *args, **kwargs) -> T:
         except NotFetched:
             raise
         except (OSError, ValueError) as error:
-            raise NotFetched(f"{name} is not in this machine's Hugging Face cache; fetch it "
-                             f"once with `{fetch_command(name)}`") from error
+            # The reason as the library gave it (a file missing, a file unreadable), then
+            # what to do if the model was never fetched.
+            raise NotFetched(f"{name} could not be read from this machine's Hugging Face "
+                             f"cache ({type(error).__name__}: {error}); if it was never "
+                             f"fetched, fetch it once with `{fetch_command(name)}`") from error
 
 
 def fetch(name: str, patterns: Optional[Sequence[str]] = None) -> str:
