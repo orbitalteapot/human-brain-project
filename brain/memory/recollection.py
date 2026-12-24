@@ -187,9 +187,18 @@ class EpisodeVectors:
     have one — turns of conversation — so a recalled moment can enter the workspace
     the way a recalled episode does. Appended on disk, one file per vector width; the
     newest ``CACHE`` read or written are kept in memory too (a vector is
-    ``model_dim`` floats: 10 KB on the Spark, and a life adds hundreds of thousands)."""
+    ``model_dim`` floats: 10 KB on the Spark, and a life adds hundreds of thousands).
+
+    Which place in the files holds a row's vector is read from the rows file itself
+    (``rows.i64``), not from a dict: rows are appended in the order the lifelog numbered
+    them, so a row is found by bisection over the file, and a forgotten one (its id -1)
+    is stepped over. A dict of every moment of the life cost ~100 B a moment in memory
+    for as long as the process lived (``docs/soak.md``, finding B). Should the file ever
+    hold rows out of order (nothing here writes them so), it is read into a dict as
+    before."""
 
     CACHE = 4096
+    CHUNK = 65_536            # rows read at once when stepping over forgotten ones
 
     def __init__(self, root: Path, dim: int):
         self.root = Path(root) / f"d{dim}"
@@ -200,21 +209,98 @@ class EpisodeVectors:
         for path in (self._vectors, self._rows):
             path.touch(exist_ok=True)
         count = min(self._rows.stat().st_size // 8, self._vectors.stat().st_size // (2 * dim))
-        rows = np.fromfile(self._rows, dtype=np.int64, count=count)
-        self.slot = {int(r): i for i, r in enumerate(rows)}
+        # A crash between the two appends of ``add`` leaves one file longer: both are cut
+        # back to the moments both hold, so the next vector goes where its row says.
+        for path, width in ((self._vectors, 2 * dim), (self._rows, 8)):
+            if path.stat().st_size != count * width:
+                os.truncate(path, count * width)
         self.count = count
         self._cache: Dict[int, np.ndarray] = {}
+        self._map: Optional[np.ndarray] = None
+        self._dict: Optional[Dict[int, int]] = None      # only for a file out of order
+        self._last, self._known = self._scan()
+        self.slot = _Slots(self)
 
+    # ------------------------------------------------------------- the index
+    def _scan(self) -> Tuple[int, int]:
+        """The newest row and how many are not forgotten; a file whose rows are not in
+        increasing order is read into ``_dict`` instead."""
+        last, known = -1, 0
+        with open(self._rows, "rb") as handle:
+            for start in range(0, self.count, 1 << 20):
+                block = np.fromfile(handle, dtype=np.int64, count=min(1 << 20, self.count - start))
+                valid = block[block >= 0]
+                if valid.size and (valid[0] <= last or np.any(np.diff(valid) <= 0)):
+                    self._dict = {int(r): i for i, r in
+                                  enumerate(np.fromfile(self._rows, dtype=np.int64, count=self.count))
+                                  if r >= 0}
+                    return (max(self._dict) if self._dict else -1), len(self._dict)
+                if valid.size:
+                    last = int(valid[-1])
+                known += int(valid.size)
+        return last, known
+
+    def _rows_now(self) -> np.ndarray:
+        if self._map is None or len(self._map) != self.count:
+            self._map = np.memmap(self._rows, dtype=np.int64, mode="r", shape=(self.count,))
+        return self._map
+
+    def find(self, row: int) -> Optional[int]:
+        """Where ``row``'s vector is in the files, or None."""
+        row = int(row)
+        if self._dict is not None:
+            return self._dict.get(row)
+        if row < 0 or row > self._last or self.count == 0:
+            return None
+        rows = self._rows_now()
+        lo, hi = 0, self.count
+        while lo < hi:
+            mid = (lo + hi) // 2
+            at = self._kept_from(rows, mid, hi)
+            if at == hi:                      # only forgotten rows from mid on
+                hi = mid
+                continue
+            value = int(rows[at])
+            if value == row:
+                return at
+            if value < row:
+                lo = at + 1
+            else:
+                hi = mid
+        return None
+
+    def _kept_from(self, rows: np.ndarray, at: int, end: int) -> int:
+        """The first place at or after ``at`` (before ``end``) whose row is not forgotten;
+        ``end`` if there is none."""
+        while at < end:
+            if rows[at] >= 0:
+                return at
+            stop = min(end, at + self.CHUNK)
+            found = np.flatnonzero(np.asarray(rows[at:stop]) >= 0)
+            if found.size:
+                return at + int(found[0])
+            at = stop
+        return end
+
+    # ------------------------------------------------------------- writing
     def add(self, row: int, vector: np.ndarray) -> None:
         vector = np.asarray(vector, dtype=np.float16).reshape(-1)
-        if vector.size != self.dim or row in self.slot:
+        row = int(row)
+        if vector.size != self.dim or row < 0 or (row <= self._last and self.find(row) is not None):
             return
+        if self._dict is None and row <= self._last:
+            # Out of order (a lifelog numbered again?): kept, and looked up by a dict from now.
+            self._dict = {int(r): i for i, r in
+                          enumerate(np.fromfile(self._rows, dtype=np.int64, count=self.count)) if r >= 0}
         with open(self._vectors, "ab") as handle:
             handle.write(vector.tobytes())
         with open(self._rows, "ab") as handle:
             handle.write(np.int64(row).tobytes())
-        self.slot[row] = self.count
+        if self._dict is not None:
+            self._dict[row] = self.count
         self.count += 1
+        self._known += 1
+        self._last = max(self._last, row)
         self._remember(row, vector.astype(np.float32))
 
     def _remember(self, row: int, vector: np.ndarray) -> None:
@@ -229,10 +315,13 @@ class EpisodeVectors:
         request, ``brain/research/governance.py``): each one is zeroed where it lies and
         its row id becomes -1, in place, so the others stay where they are. Returns how
         many were removed."""
-        slots = sorted(self.slot[int(r)] for r in set(int(r) for r in rows) if int(r) in self.slot)
-        if not slots:
+        found = {int(r): self.find(int(r)) for r in set(int(r) for r in rows)}
+        found = {r: s for r, s in found.items() if s is not None}
+        if not found:
             return 0
+        slots = sorted(found.values())
         zero = np.zeros(self.dim, dtype=np.float16).tobytes()
+        self._map = None
         with open(self._vectors, "r+b") as vectors, open(self._rows, "r+b") as ids:
             for slot in slots:
                 vectors.seek(2 * self.dim * slot)
@@ -243,16 +332,17 @@ class EpisodeVectors:
             ids.flush()
             os.fsync(vectors.fileno())
             os.fsync(ids.fileno())
-        gone = set(slots)
-        for row in [r for r, s in self.slot.items() if s in gone]:
-            del self.slot[row]
+        for row in found:
             self._cache.pop(row, None)
+            if self._dict is not None:
+                self._dict.pop(row, None)
+        self._known -= len(slots)
         return len(slots)
 
     def get(self, row: int) -> Optional[np.ndarray]:
         if row in self._cache:
             return self._cache[row]
-        slot = self.slot.get(row)
+        slot = self.find(row)
         if slot is None:
             return None
         with open(self._vectors, "rb") as handle:
@@ -260,6 +350,40 @@ class EpisodeVectors:
             vector = np.frombuffer(handle.read(2 * self.dim), dtype=np.float16).astype(np.float32)
         self._remember(row, vector)
         return vector
+
+
+class _Slots:
+    """``EpisodeVectors.slot``: row -> place, read from the rows file (``in``, ``get``,
+    ``[]``, ``len``), as the dict it replaces was used."""
+
+    def __init__(self, vectors: EpisodeVectors):
+        self._vectors = vectors
+
+    def __contains__(self, row) -> bool:
+        try:
+            return self._vectors.find(int(row)) is not None
+        except (TypeError, ValueError):
+            return False
+
+    def get(self, row, default=None):
+        found = self._vectors.find(int(row))
+        return default if found is None else found
+
+    def __getitem__(self, row) -> int:
+        found = self._vectors.find(int(row))
+        if found is None:
+            raise KeyError(row)
+        return found
+
+    def __len__(self) -> int:
+        return self._vectors._known
+
+    def __iter__(self):
+        vectors = self._vectors
+        with open(vectors._rows, "rb") as handle:
+            for start in range(0, vectors.count, 1 << 20):
+                block = np.fromfile(handle, dtype=np.int64, count=min(1 << 20, vectors.count - start))
+                yield from (int(r) for r in block if r >= 0)
 
 
 class LifeMemory:

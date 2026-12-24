@@ -1,8 +1,8 @@
 """The lifelog: everything it lived and everything said, on disk, for good.
 
 The episodic ring (``episodic.py``) holds a million model-space vectors and overwrites
-the oldest; ``MindState.transcript`` is rewritten whole at every save. Neither is a
-memory you can be sure of in ten years. This is: an append-only log of structured rows,
+the oldest; ``MindState.transcript`` keeps the conversation's words but not who was there,
+where, or what happened around them. Neither is a memory you can be sure of in ten years. This is: an append-only log of structured rows,
 never compacted and never rewritten, that survives restarts and crashes, and is indexed
 four ways so that any row can be found again in milliseconds:
 

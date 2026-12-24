@@ -319,9 +319,10 @@ class Config:
     # <<< embodiment
 
     # Episodic memory.
-    # Episodes the store holds at once. It allocates the whole bank up front, so this
-    # is real memory: at model_dim 2816 in fp16 a million episodes is 5.6 GiB, which a
-    # 128 GB machine can hold and a 16 GB card cannot. The presets set it per machine.
+    # Episodes the store holds at once. The bank grows as it fills (doubling, up to this),
+    # so a full one is real memory: at model_dim 2816 in fp16 a million episodes is
+    # 5.6 GiB, which a 128 GB machine can hold and a 16 GB card cannot. The presets set it
+    # per machine.
     #
     # A life produces far more events than any bank can keep — an event every thirty
     # seconds over thirty years is twenty-one million — and that is not a flaw to

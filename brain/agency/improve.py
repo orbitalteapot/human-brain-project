@@ -1259,10 +1259,14 @@ def status_lines(improver: Improver, mind=None, tool_rows: Sequence[Dict[str, ob
     if improver.aside:
         lines.append("  Set aside for now: " + ", ".join(f"{d} ({n} more night(s))" for d, n in improver.aside.items()))
     if mind is not None:
-        tools = [d for d in mind.decisions if d.action == "use_tool"]
-        if mind.decisions:
-            lines.append(f"  By day: use_tool chosen {len(tools)} of {len(mind.decisions)} times"
-                         + (f", mean reward {sum(d.reward for d in tools) / len(tools):+.3f}" if tools else ""))
+        # Over the decisions it keeps (the newest MAX_DECISIONS), counted without
+        # reading them back from their file.
+        value = mind.instrument_value()
+        chosen = sum(int(v["times"]) for v in value.values())
+        tools = value.get("use_tool")
+        if chosen:
+            lines.append(f"  By day: use_tool chosen {int(tools['times']) if tools else 0} of {chosen} times"
+                         + (f", mean reward {tools['mean_reward']:+.3f}" if tools else ""))
     return lines
 
 

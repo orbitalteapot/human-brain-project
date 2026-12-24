@@ -211,8 +211,8 @@ trains on them and empties them (and a research session that switches learning o
 drops them). A life that is only spoken to in the world kept one state a turn: 42 to 477 in
 a simulated day here, a 10 KB state per turn at the Spark's width, and the first page turn
 after a quiet week would train on all of them at once. `Living` now keeps the newest 4,096
-(`PENDING_TURNS`). Whether turns in the world should train the policy by day, as `talk.py`'s
-and the page's do, is left to whoever owns the Mind (for others, I). Test:
+(`PENDING_TURNS`). Turns in the world now train the policy by day as the page's do (10, which
+fixes I); the bound stays for the turns of a session that asked not to be learned from. Test:
 `test_the_policy_inputs_queued_by_turns_in_the_world_are_bounded`.
 
 **7. A fork that watched a film kept it open, and the welfare module kept the last fork alive**
@@ -224,6 +224,96 @@ And `attach` kept the newest monitor in a module global (`_CURRENT`, read by not
 the next fork replaced the global. Now `ForkLife.close` closes its library and only a life's
 monitor (one without `time_of`) becomes the process's. Test:
 `test_a_fork_lets_go_of_its_films_and_of_the_welfare_global`.
+
+**8. What the life adds to all its life is kept on disk; only the newest is in memory** (finding
+B; `brain/agency/mind.py`, `brain/agency/logs.py`, `brain/memory/state.py`,
+`brain/memory/recollection.py`, `live_in_world.py`). The owner's rule: nothing it remembers is
+dropped, the newest is held in memory, and the rest is read from disk when asked for.
+
+* `Mind.decisions` (`Decisions`): `len` counts every choice and positions count from its
+  first, so `decisions[start:]` (`InstrumentAudit`) and `decisions[-12:]` (`/mind`) read as they
+  did. The newest 1,024 are in memory (~2.4 KB each: ~2.5 MB, flat); each decision is appended,
+  as it is made, to `<checkpoint>.mind.decisions.log` (JSON lines) beside `mind.pt` (~1.15 KB a
+  row; not `.jsonl`, so a fork copies it with the rest of the Mind, not leaving it out as a log), cut
+  back to the newest 20,000 (`MAX_DECISIONS`) once it holds twice that. Iterating gives those
+  20,000, read from the file: what `mind.pt` always kept, so what the battery reads on a fork,
+  `/aware`, `instrument_value` and the night's status give the same results as before. `mind.pt`
+  no longer carries them (here 737 KB went to 99 KB); an old one's list starts the file. The
+  decision log beside the checkpoint keeps every choice for good.
+* The logs beside the checkpoint (`brain/agency/logs.py`): `<checkpoint>.<kind>.jsonl` holds the
+  current day; an append on a later day, or past 64 MB, first moves it whole to
+  `<checkpoint>.logs/<kind>/<day>.jsonl`. `load_records` and `selfcheck.py` read the days back in
+  order: the same rows as the one file. A fork copies the files beside the checkpoint and not the
+  folder of days (for D: a fork can skip `<checkpoint>.logs/` and the logs beside it too; none of
+  its measures reads them). Rows that wait for a save (`MAX_LOG`, 20,000 a kind) are appended
+  when the queue is full, instead of the oldest being dropped: a talkative day on the Spark
+  makes more than that before its night.
+* The transcript: a `*.state` keeps its turns in `memory/episodes/transcripts/<name>.<n>.jsonl`,
+  one line a turn (~130 B), and a save appends the ones said since the last; the turns are
+  flushed before the state file that counts them (turns and bytes) is replaced, so a crash
+  leaves the previous state and its turns. A transcript that is not the saved one plus new
+  turns (forgetting, a measure's restore after other saves) is written whole as the next `<n>`.
+  Here `world.state` went from 134 KB (all 1,512 turns, rewritten at every save) to 3 KB. Under
+  `memory/` a fork copies it; `memory/episodes/` is a store the forgetting pass reaches through
+  `MindState` (it rewrites every `*.state`), not through its sweep of other files, so a dry run
+  and a real one count the same. The night's `.learnable` copy keeps its turns inside it as
+  before, for the sweep. Old state files load as they did. In memory the transcript is still
+  whole (~300 B a turn): practice draws its questions from all of it (left open).
+* The moment index (`EpisodeVectors.slot`): rows are appended in the order the lifelog numbers
+  them, so a row is found by bisection over `rows.i64`, stepping over forgotten ones; nothing
+  per moment is held in memory (it was a dict, ~83 B a moment, measured).
+* `Living.replies` (`Recent`): the newest 1,024 in memory, `len` counting all, so `ForkLife`'s
+  `replies[seen:]` reads what came since. Each reply is also in the transcript, the lifelog and
+  the record.
+
+Tests: `test_a_mind_keeps_its_newest_decisions_in_memory_and_the_rest_beside_mind_pt`,
+`test_the_logs_beside_the_checkpoint_are_kept_a_day_a_file`,
+`test_log_rows_waiting_for_a_save_are_written_not_dropped`,
+`test_a_save_appends_the_turns_said_since_the_last_one`,
+`test_an_old_state_file_with_its_turns_inside_still_loads`,
+`test_the_moment_index_is_read_from_its_file_not_kept_in_memory`,
+`test_the_replies_kept_in_memory_are_the_newest_counted_from_the_first`.
+
+**9. The episodic and entity stores take memory as they fill** (finding F;
+`brain/memory/episodic.py`, `brain/memory/entities.py`). A store starts at 1,024 rows (the entity
+bank at 64 identities) and doubles when a write needs the next, up to its capacity. Until the
+ring is full it is a prefix either way, and once full it holds the whole capacity and
+overwrites the oldest, so what is written, searched, recognised and saved is the same (checked
+against the old store, write by write); `prune` and `forget` rebuild it at the size the
+survivors need, and old files load as they did. The night's throwaway sessions (practice,
+improve) now hold the few episodes they write, and the session's and the night trainer's hold
+what the life has written: on the Spark ~16-135 MB a day of episodes each, 5.4 GB each only
+once full. Tests: `test_an_episodic_store_takes_memory_as_it_fills_with_the_same_ring`,
+`test_an_old_episodic_file_loads_into_a_store_that_grows`,
+`test_an_entity_store_takes_memory_as_it_meets_them`.
+
+**10. Turns in the world train the policy** (finding I; `live_in_world.py`
+`Living._learn_from_turns`). After every `learn_every`-th turn in the world (4, `--learn-every`,
+which the page is given too) the life calls `Mind.improve`, with its own minimum batch of 4, as
+the page and `talk.py` do, and only while learning is on: while a research session that asked
+not to be learned from is open, nothing trains it, and its queued turns are dropped when it ends
+(`_learning_changed`), as before. One step cost 2.7 ms on average (4.4 at most) on the tiny
+brain on one core, every fourth turn, against a tick's ~30 ms; the mean tick did not change.
+Test: `test_turns_in_the_world_train_the_policy_unless_a_session_asks_not_to`.
+
+Measured for 8 to 10 with a short scripted life (`scripts/soak.py`'s setup: the tiny brain in the
+in-process house with its household, the record and the page on; 6,000 ticks, a save every
+1,000, then the night's phases run directly at 15 s each), the same script before and after.
+The life behaves differently once its policy learns by day (it answered 756 times before and
+1,013 after), so counts are per thing.
+
+| | before | after |
+|---|---|---|
+| RSS on starting | 891 MB | 763 MB |
+| the session's episodic ring, entity bank | 96.0 MB, 33.6 MB | 0.4 MB, 0.5 MB |
+| the night's peak RSS (rise over the day's end) | 1,511 MB (+488) | 947 MB (+50) |
+| the night trainer's ring | 96.0 MB | 0.4 MB |
+| decisions in memory | all 1,245 (2.95 MB) | the newest 1,131 of 1,518 (bounded at 1,024 + 128) |
+| moment index in memory | 2,580 entries (0.22 MB) | none (3,132 moments, in `rows.i64`) |
+| policy steps by day | 0 (1,245 queued) | 213 (3 queued) |
+| `world.state` | 134 KB (1,512 turns, rewritten whole) | 3.2 KB (2,022 turns appended to 260 KB) |
+| `life.pt.mind.pt` | 737 KB | 99 KB (+1.75 MB of decisions beside it, appended) |
+| mean tick | 29.8 ms | 29.1 ms |
 
 **The soak's own** (`scripts/soak.py`, not the life's): a visitor that never leaves hears for
 ever (G); FastAPI keeps every endpoint it has classified in module-level caches (4,096 each,
@@ -280,9 +370,9 @@ moment index `EpisodeVectors.slot` (one dict entry per moment of the whole life)
 logs beside the checkpoint, appended for ever (and copied into every fork, until D):
 `life.pt.decisions.jsonl` (1.5 KB a decision), `.competence.jsonl`, `.instruments.jsonl`,
 `.thoughts.jsonl`. None is a leak in a week at a calm house's pace; with A they are, and all of
-them are linear in the life's length. Not changed here: `replies` and `decisions` are read by
-position elsewhere (`ForkLife`, `eval/selfhood.py`), and how much conversation the life keeps
-is a decision about what it remembers.
+them are linear in the life's length. **Fixed** (8): each is kept on disk and only its newest
+in memory, the transcript and the decisions appended rather than rewritten, the logs a file a
+day; nothing is dropped. The transcript is still whole in memory (open).
 
 **C. The research record and its checks grow with the whole life** (`brain/research/record.py`,
 `anchor.py`). **The checks: fixed** (after the soak, `brain/research/verified.py`; below). ~1 KB of rows per awake tick (an `action` row of 460-520 B every tick, a `world`
@@ -379,8 +469,8 @@ anyone withdraws. Tests: `tests/test_research_governance.py`
 and its callers). The live session's, the night trainer's, and a new one in each night's
 practice and improve phases (`practice.py`, `improve.py`: their throwaway sessions), and every
 fork's: 1,000,000 x (2,560 + 128) halves = 5.4 GB each on the Spark before a moment is written,
-four of them during a night, and on the CPU in a fork. Suggested: grow the ring on demand up to
-its capacity, and give the night's throwaway sessions a small one.
+four of them during a night, and on the CPU in a fork. **Fixed** (9): the ring grows on demand up
+to its capacity, the entity bank too; the throwaway sessions hold what they write.
 
 **G. A visitor that never observes hears for ever** (`world/world.py`). Every present agent's
 `heard`, `events` and `sounds` grow until someone calls `observe` for it. The served world's
@@ -413,8 +503,8 @@ given nothing. Tests: `tests/test_research_fork.py`
 **I. Turns in the world never train the Mind's policy by day** (`live_in_world.py`,
 `brain/agency/mind.py`). `talk.py` and the page call `Mind.improve()` after a turn; the life's
 tick does not, so what it learns about when to think, ask or consult in conversation comes only
-from the page (and the night's practice). Bounded now (6); whether to call it is the Mind's
-owner's decision.
+from the page (and the night's practice). **Fixed** (10): turns in the world train it every
+fourth turn, as the page's do, unless a research session asked not to be learned from.
 
 **J (fixed). One who withdrew is admitted again, as a stranger** (`brain/research/participants.py`,
 `record.check_participants`). Withdrawing re-keys their entry `[forgotten] R02`, so the
@@ -481,16 +571,22 @@ moment vectors and the episodic rings do (scaled below).
 | the whole walk (`verify --full`, weekly) | 21-26 us a row, linear | +19-25 s per day lived | ~2 h after a year, once a week (`hbp-verify.timer`) | finding C |
 | a routine check (each anchor push and check, the page, analysis) | hashing ~1 GB/s over closed days; 25 us a row after the prefix | +0.5 s of hashing per day lived | ~3 min of hashing and ~30 s of rows after a year, once a day for the anchor | finding C, fixed |
 | lifelog | 10-160 B a tick | 4-60 MB | 1.5-21 GB | its embedder is 128 wide on any brain |
-| moment vectors (`memory/episodes/d2560`) | 0.02-0.37 moments a tick | 7k-132k moments: 35 MB-0.7 GB | 13-245 GB | 5 KB each at width 2,560; the index (`slot`) ~100 B each in memory for ever |
-| logs beside the checkpoint (`*.jsonl`) | 47-436 B a tick | 17-157 MB | 6-57 GB | never rotated; no longer copied into forks (D, fixed) |
-| `Mind.decisions` in memory | 0.01-0.21 a tick, ~1.5 KB | 4k-76k: 6-110 MB | until a restart | finding B |
-| transcript (memory, `world.state`) | 0.02-0.29 turns a tick | 6k-106k turns | until it is forgotten | rewritten whole at every save (B) |
+| moment vectors (`memory/episodes/d2560`) | 0.02-0.37 moments a tick | 7k-132k moments: 35 MB-0.7 GB | 13-245 GB | 5 KB each at width 2,560; the index is `rows.i64` (8 B each), nothing per moment in memory (8) |
+| logs beside the checkpoint (`*.jsonl`) | 47-436 B a tick | 17-157 MB | 6-57 GB | a file a day, earlier days in `<checkpoint>.logs/` (8); not copied into forks (D, fixed) |
+| `Mind.decisions` | 0.01-0.21 a tick | 4k-76k | | in memory the newest 1,024 (~2.5 MB, flat); the newest 20,000 in `.mind.decisions.log` (23-46 MB: cut back at twice that); every one in the decision log (8) |
+| transcript (`memory/episodes/transcripts`) | 0.02-0.29 turns a tick | 6k-106k turns: 1-14 MB | 0.3-5 GB | ~130 B a turn, appended at a save (8); in memory whole, ~300 B a turn: 2-32 MB a day, until a restart (open) |
 | episodic ring (`world.episodes`) | 0.008-0.07 episodes a tick | 3k-25k | full (1M) in 40 days to a year | then 5.4 GB a file at every save; two files (fix 1, F) |
 | checkpoint generations | 3 kept | | | 3 x (31-73 GB) with optimizer state |
 | a protocol experiment | 10-100 MB here (before D); its record after | the weights without optimizer state + the memory, while it runs | its record | was kept for ever (D, fixed: deleted once its rows are safe) |
-| episodic rings in RAM | | 5.4 GB each | | the session's, the night trainer's, practice's and improve's at night, each fork's (F) |
+| episodic rings in RAM | | as written: 3k-25k episodes, 16-135 MB each | 5.4 GB each once full | the session's and the night trainer's; practice's and improve's hold the few they write; a fork's what it copied (9) |
 
-**RAM.** With the fixes, run C's process (the life, its page, and two forks a day in the same
+**RAM.** Since 8 and 9 (after the runs above), a night no longer allocates four rings whole:
+on the Spark that was 21.6 GB before a moment was written, and is now what the session and the
+night trainer hold (a few hundred MB in the first weeks, 10.8 GB once both are full), and a fork
+the same. What B's lists added is flat: ~2.5 MB of decisions, ~0.3 MB of replies, no moment
+index; the transcript in memory is what still grows with the conversation.
+
+With the fixes 1 to 7, run C's process (the life, its page, and two forks a day in the same
 process) went from 1.66 GB on the first morning to 2.55 GB on the ninth: +320 MB of it the
 stopped life kept by FastAPI's caches (the soak's own, now cleared), the rest the C heap after
 forks (each fork allocates a 96 MB ring and a 33.5 MB bank and frees them) and finding B's

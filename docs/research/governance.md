@@ -268,7 +268,7 @@ not where someone else said the same thing.
 | Moment vectors (`memory/episodes`) | The hippocampal summaries of every changed row are zeroed and unlinked. |
 | **The people memory** (`memory/people`) | Their record (name, aliases, facts, relationships), every view of their voice, look and face, their voice prints with the thresholds kept for them, and their token (`PeopleMemory.forget`). Other people's facts and relationships that name them are redacted. Ids are never reused. |
 | The diary (`<checkpoint>.diary.jsonl`, `.md`) | Entries redacted, and the readable diary rewritten. |
-| The Mind's transcripts (`*.state`) | Their turns removed, and their name and words taken out of the rest. |
+| The Mind's transcripts (`*.state`, their turns in `memory/episodes/transcripts/`) | Their turns removed, and their name and words taken out of the rest. |
 | Episodic stores (`*.episodes`) | Every episode that names or quotes them is removed: text, vector and visual signature. |
 | Entity store (`*.entities`) | The entity named for them: name, contexts and every stored face view. |
 | Their bond (`memory/people/bonds.json`, `brain/selfhood/bonds.py`) | How warm it felt toward them and how far it trusted them: all of it removed. |
