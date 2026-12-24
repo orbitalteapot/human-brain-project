@@ -173,11 +173,16 @@ is still there. Before the connection is closed, `leave` waits for the world to 
 ## Visit as the owner
 
 ```bash
-$GODOT --path world/realistic -- --visit worldpc:8800 --name Owner          # from any PC (desktop)
+$GODOT --path world/realistic -- --visit worldpc:8800 --name Owner --join-token-file ~/hbp/O01.token   # from any PC (desktop)
 $GODOT --path world/realistic -- --visit worldpc:8800 --mic --tts           # speak and listen
 $GODOT --xr-mode on --path world/realistic -- --visit worldpc:8800 --vr     # a PC VR headset via OpenXR
 $GODOT --path world/realistic -- --local                                    # server and visitor in one window
 ```
+
+From another PC the client joins with your **join token** (`--join-token-file`). On
+the world PC (and with `--local`) it joins with the world's admin token. Nobody joins under
+a registered person's name without that person's token
+(`docs/research/visiting.md`, "Join tokens").
 
 You are a person in the house. The being and the people see you, hear you and can be
 bumped into, given things and touched. The household knows your name. The client walks
@@ -268,14 +273,15 @@ The protocol uses JSON text frames over a WebSocket. An observation that has a v
 followed by one binary frame of `view_size × view_size × 3` RGB bytes, top row first.
 
 ```
-being    -> {"type": "join", "name": "Ada", "kind": "being", "view": 224}
+being    -> {"type": "join", "name": "Ada", "kind": "being", "view": 224, "token": T}   the being token (or the admin token)
          <- {"type": "observation", "observation": {...Observation.to_dict()...}, "view": true}  + RGB bytes
          -> {"type": "act", "action": {...Action.to_dict()...}}
          <- {"type": "observation", ...}             after the tick that applied the action
          -> {"type": "leave"}                        (the world then closes the connection)
          <- {"type": "error", "error": "unknown verb fly"}
-visitor  -> {"type": "join", "name": "Owner", "kind": "visitor"}
-         <- {"type": "joined", "id": "p5", "map": {...}}
+visitor  -> {"type": "join", "name": "Owner", "kind": "visitor", "token": T}   their join token (or the admin token)
+         <- {"type": "joined", "id": "p5", "name": "Owner", "guest": false, "map": {...}}
+         <- {"type": "error", "error": "...", "refused": "token"}   a refused join: nothing changed
          -> {"type": "input", "forward", "strafe", "turn"} | {"type": "say", "text"} | {"type": "verb", "verb", "target"}
          <- {"type": "tick", "state": {...}, "you": "p5", "heard": [...], "events": [...], "sounds": [...]}   every tick
 ```
@@ -323,7 +329,19 @@ file); from another PC pass it (`RealisticWorld(url, admin_token=...)` or
 `admin_token_file=...`, or set `WORLD_ADMIN_TOKEN`) — the life on the Spark takes an
 owner-only copy of the file with `--admin-token-file` (`live_in_world.py`,
 `run_life.py`, `system_check.py`; `docs/setup.md`). Delete the file to make a new one.
-Beings and the visit client never need it.
+Beings and the visit client do not need it.
+
+**Who may join** (`docs/security-review.md` H5; `net_gate.gd`, `net_join.gd`). The world
+takes connections from the home network only. A browser's handshake is taken only from
+the world's own origin, and at most `--max-sessions` (32) at once. The being joins with the
+**being token** (`world/realistic/.being-token`, made at the first start like the admin
+token, `--being-token-file`; the life keeps a copy) or the admin token. It never joins or
+renames itself under a visitor's or a guest's name. A visitor whose name is in the
+visitors file (`world/visitors.json`, `--visitors-file`; written by `python -m
+brain.research.participants`) joins only with their own join token. Anyone else joins
+only with `--allow-guests`, as "guest N". Each connection has a message budget. A
+connection that sends five refused tokens is closed. Visitor sound is taken at 8-48 kHz
+only.
 
 ## Activities
 

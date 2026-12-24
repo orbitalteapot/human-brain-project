@@ -69,16 +69,17 @@ def token_from(path: Optional[os.PathLike] = None, token: str = "",
     if none has one."""
     if token:
         return token.strip()
+    from world.hosting import owner_token
+
     if path:
-        found = Path(path).expanduser().read_text(encoding="utf-8").strip()
-        if not found:
-            raise ValueError(f"{path} holds no token")
-        return found
+        # A copy of the token: never a link, never written; one's own made owner-only, the
+        # record's (another account's, read through the group) taken if no one else can read it.
+        return owner_token(path, create=False, shared=True)
     if os.environ.get(TOKEN_ENV, "").strip():
         return os.environ[TOKEN_ENV].strip()
     try:
-        return (Path(root) / TOKEN_NAME if root else TOKEN_FILE).read_text(encoding="utf-8").strip()
-    except OSError:
+        return owner_token(Path(root) / TOKEN_NAME if root else TOKEN_FILE, create=False, shared=True)
+    except (OSError, ValueError):
         return ""
 
 

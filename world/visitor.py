@@ -13,6 +13,13 @@ It speaks the visitor half of the world server protocol (``world/server.py``,
 ``world/realistic/scripts/net_server.gd``): ``join`` as ``visitor``, then ``say``,
 ``input``, ``verb`` and, on the realistic world, ``pose``; every tick the world sends
 what this body heard, the events that touched it and the whole house's state.
+
+A visitor joins under their own name with their join token (``world/join_tokens.py``):
+``token``, else the file ``token_file`` (the one ``python -m brain.research.participants
+add`` made for them), else ``$WORLD_JOIN_TOKEN``, else the world's admin token (the owner,
+on the world PC: ``admin_token``, ``$WORLD_ADMIN_TOKEN`` or ``world/realistic/.admin-token``).
+With none, it joins as a guest if the world lets guests in, and ``name`` becomes the name
+the world gave ("guest 2").
 """
 
 from __future__ import annotations
@@ -26,8 +33,12 @@ from .realistic_client import normalize_url
 
 
 class Visitor:
-    def __init__(self, url: str, name: str = "Owner", timeout: float = 30.0):
+    def __init__(self, url: str, name: str = "Owner", timeout: float = 30.0, token: str = "",
+                 token_file=None, admin_token: Optional[str] = None):
         from websockets.sync.client import connect
+
+        from .join_tokens import visitor_tokens
+        from .realistic_client import admin_token_from
 
         self.url = normalize_url(url)
         self.name = name
@@ -39,14 +50,26 @@ class Visitor:
         self.id = ""
         self._lock = threading.Condition()
         self._socket = connect(self.url, open_timeout=self.timeout, max_size=None).__enter__()
-        self._socket.send(json.dumps({"type": "join", "name": name, "kind": "visitor"}))
+        owner = admin_token_from() if admin_token is None else admin_token
+        tokens = visitor_tokens(token, token_file, owner) or [""]
         deadline = time.monotonic() + self.timeout
-        while not self.id:
-            message = self._next(deadline)
-            if message.get("type") == "error":
-                raise RuntimeError(message.get("error"))
-            if message.get("type") == "joined":
-                self.id = str(message.get("id", ""))
+        for i, key in enumerate(tokens):
+            join = {"type": "join", "name": name, "kind": "visitor"}
+            if key:
+                join["token"] = key
+            self._socket.send(json.dumps(join))
+            while not self.id:
+                message = self._next(deadline)
+                if message.get("type") == "error":
+                    if message.get("refused") == "token" and i < len(tokens) - 1:
+                        break                                # try the next token
+                    self._socket.close()
+                    raise RuntimeError(message.get("error"))
+                if message.get("type") == "joined":
+                    self.id = str(message.get("id", ""))
+                    self.name = str(message.get("name") or name)
+            if self.id:
+                break
         self._open = True
         self._thread = threading.Thread(target=self._listen, name=f"visitor-{name}", daemon=True)
         self._thread.start()

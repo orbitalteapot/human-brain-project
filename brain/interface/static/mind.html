@@ -104,6 +104,15 @@
 </style>
 </head>
 <body>
+<!-- The owner's page token (brain/interface/server.py): asked for here, kept in this tab only. -->
+<div id="token-gate" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.75);align-items:center;justify-content:center;z-index:99">
+  <form id="token-form" style="background:#161b22;color:#e6edf3;border:1px solid #30363d;border-radius:8px;padding:18px;max-width:420px;font:14px system-ui,sans-serif">
+    <p id="token-why" style="margin:0 0 8px">This page needs the owner's page token.</p>
+    <p style="margin:0 0 10px;color:#8b949e;font-size:12px">It is in research/.page-token on the life's machine, readable only by its owner. It is kept in this tab only, never in the address.</p>
+    <input id="token-input" type="password" autocomplete="off" aria-label="The owner's page token" style="width:100%;padding:6px">
+    <button style="margin-top:8px">Open</button>
+  </form>
+</div>
 <div class="viz-root">
   <header>
     <h1>The mind, live</h1>
@@ -215,6 +224,37 @@
 </div>
 
 <script>
+// The owner's page token: sent as a header on every request, in the socket's first message.
+const PAGE_TOKEN = 'hbp-page-token';
+const pageToken = () => sessionStorage.getItem(PAGE_TOKEN) || '';
+function askToken(why) {
+  const gate = document.getElementById('token-gate');
+  if (why) document.getElementById('token-why').textContent = why;
+  gate.style.display = 'flex';
+  document.getElementById('token-input').focus();
+  return new Promise(resolve => {
+    document.getElementById('token-form').onsubmit = e => {
+      e.preventDefault();
+      const input = document.getElementById('token-input');
+      sessionStorage.setItem(PAGE_TOKEN, input.value.trim());
+      input.value = '';
+      gate.style.display = 'none';
+      resolve();
+    };
+  });
+}
+let asking = null;
+async function api(path, options = {}) {
+  const headers = Object.assign({}, options.headers || {}, { Authorization: 'Bearer ' + pageToken() });
+  const res = await fetch(path, Object.assign({}, options, { headers, cache: 'no-store' }));
+  if (res.status === 401 && !asking) {
+    sessionStorage.removeItem(PAGE_TOKEN);
+    asking = askToken("The token was refused: give the owner's page token.").then(() => location.reload());
+  }
+  return res;
+}
+const tokenReady = pageToken() ? Promise.resolve() : askToken();
+
 "use strict";
 const NS = "http://www.w3.org/2000/svg";
 const $ = (id) => document.getElementById(id);
@@ -625,7 +665,7 @@ function drawBody(body, choosing) {
   }
 }
 async function decide(path, body) {
-  const res = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const res = await api(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) alert(data.error || `refused (${res.status})`);
   refresh();
@@ -726,7 +766,7 @@ function draw(snap) {
 }
 async function refresh() {
   try {
-    const res = await fetch("/api/mind", { cache: "no-store" });
+    const res = await api("/api/mind");
     if (res.status === 404) { $("absent").hidden = false; $("main").hidden = true; return; }
     draw(await res.json());
   } catch (e) { /* keep the last picture rather than flashing empty */ }
@@ -736,7 +776,7 @@ $("say").addEventListener("submit", async (e) => {
   const text = $("text").value.trim(); if (!text) return;
   $("text").value = ""; $("text").disabled = true;
   try {
-    await fetch("/api/say", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text }) });
+    await api("/api/say", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text }) });
   } finally { $("text").disabled = false; $("text").focus(); refresh(); }
 });
 $("numbers").addEventListener("click", () => {
@@ -751,8 +791,7 @@ $("theme").addEventListener("click", () => {
   root.dataset.theme = dark ? "light" : "dark";
   if (last) draw(last);
 });
-refresh();
-setInterval(refresh, 1000);
+tokenReady.then(() => { refresh(); setInterval(refresh, 1000); });
 </script>
 </body>
 </html>

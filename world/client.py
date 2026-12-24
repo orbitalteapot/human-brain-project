@@ -8,6 +8,10 @@
 Each body joined through it gets its own connection. ``act`` blocks until the server
 has applied the action and stepped (real time: the next tick; lockstep: once every
 connected being has acted). Needs the ``websockets`` package.
+
+A being joins with the life's token (``world/join_tokens.py``): ``token``, else the file
+``token_file`` (a copy of the world's ``world/.being-token``), else ``$WORLD_BEING_TOKEN``,
+else this PC's own worlds' being tokens; each is tried in turn until one is taken.
 """
 
 from __future__ import annotations
@@ -16,6 +20,7 @@ import json
 from typing import Dict, Optional
 
 from .api import Action, Observation, WorldClient
+from .join_tokens import REFUSED, TokenRefused, being_tokens
 
 
 def attach_frames(obs: Observation, frames) -> None:
@@ -31,8 +36,10 @@ class RemoteWorld(WorldClient):
     (API 2; default: its view size, else 224; 0 for none)."""
 
     def __init__(self, url: str = "ws://127.0.0.1:8800/ws", view_size: int = 0, timeout: float = 30.0,
-                 media_size: Optional[int] = None, body: Optional[str] = None):
+                 media_size: Optional[int] = None, body: Optional[str] = None, token: str = "",
+                 token_file=None):
         self.url = url
+        self.token, self.token_file = token, token_file
         self.body = body                     # API 3: the body a being joins in (world/bodies/)
         self.view_size = view_size
         self.media_size = (view_size or 224) if media_size is None else int(media_size)
@@ -44,7 +51,7 @@ class RemoteWorld(WorldClient):
         while True:
             message = json.loads(socket.recv(timeout=self.timeout), strict=False)
             if message.get("type") == "error":
-                raise RuntimeError(message.get("error"))
+                raise (TokenRefused if message.get("refused") == REFUSED else RuntimeError)(message.get("error"))
             if message.get("type") == "observation":
                 view: Optional[bytes] = None
                 if message.get("view"):
@@ -69,8 +76,16 @@ class RemoteWorld(WorldClient):
             message["unnamed"] = True        # a handle, not a name: no one calls it this
         if self.body and kind == "being":
             message["body"] = self.body
-        socket.send(json.dumps(message))
-        return self._receive(name)
+        tokens = being_tokens(self.token, self.token_file) or [""]
+        for i, token in enumerate(tokens):
+            if token:
+                message["token"] = token
+            socket.send(json.dumps(message))
+            try:
+                return self._receive(name)
+            except TokenRefused:
+                if i == len(tokens) - 1:
+                    raise
 
     def rename(self, name: str, new: str) -> None:
         """It was given a name: the world calls it ``new`` from now on."""

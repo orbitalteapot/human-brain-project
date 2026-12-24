@@ -7,6 +7,8 @@ const { chromium } = require("playwright");
   const [base, name, text, shot] = process.argv.slice(2);
   const browser = await chromium.launch();
   const page = await browser.newPage({ viewport: { width: 1280, height: 760 }, deviceScaleFactor: shot ? 2 : 1 });
+  // The visitor's join token (world/join_tokens.py), as the page keeps it: in the tab, never in the address.
+  if (process.env.WORLD_JOIN_TOKEN) await page.addInitScript(t => sessionStorage.setItem("join-token", t), process.env.WORLD_JOIN_TOKEN);
   const errors = [];
   page.on("pageerror", e => errors.push(String(e)));
   await page.goto(`${base}/?name=${encodeURIComponent(name)}`);

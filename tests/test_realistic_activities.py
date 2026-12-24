@@ -182,7 +182,7 @@ def test_ball_and_hide_and_find_with_the_owner_in_the_realistic_world(godot_hous
     world = godot_house.client(timeout=60)
     world.join("Bo")
     with connect(godot_house.url) as owner:
-        owner.send(json.dumps({"type": "join", "name": "Owner", "kind": "visitor"}))
+        owner.send(json.dumps({"type": "join", "name": "Owner", "kind": "visitor", "token": godot_house.token}))
         while json.loads(owner.recv(timeout=30)).get("type") != "joined":
             pass
         bo = next(a["id"] for a in world.snapshot()["agents"] if a["name"] == "Bo")

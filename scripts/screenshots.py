@@ -109,7 +109,11 @@ def main(argv=None) -> int:
         # The owner walks in with the visit client and takes a picture after a few seconds;
         # the being keeps acting (lockstep: the world steps as it acts).
         shot = args.out / "life-owner-view.png"
-        visit = launch(godot, ["--visit", f"127.0.0.1:{port}", "--name", "Owner",
+        key = logs / f"screenshot-owner-{port}.token"          # the owner joins with this run's admin token
+        key.touch(mode=0o600)
+        key.chmod(0o600)
+        key.write_text(token + "\n")
+        visit = launch(godot, ["--visit", f"127.0.0.1:{port}", "--name", "Owner", "--join-token-file", str(key),
                                "--at", ",".join(map(str, OWNER)), "--screenshot", str(shot),
                                "--screenshot-after", "30", "--quit-after", "60"],
                        args.xvfb, logs / "screenshot-visit.log")

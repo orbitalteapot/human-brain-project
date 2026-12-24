@@ -12,7 +12,8 @@
 #   hbp-life      the life, its trainer and nights, the battery, the device coordinator.
 #                 Home /srv/hbp/life: its own clone of the code (it changes it: self-change),
 #                 checkpoints/, workspace/, corpora/, research/ (the research API's token
-#                 only), ~/.config/hbp (the world's admin token), ~/.brain (its devices).
+#                 and the page's token only), ~/.config/hbp (the world's admin token, its
+#                 being token), ~/.brain (its devices).
 #                 It cannot read the owner's home, the record, or the anchors' key.
 #   hbp-record    the record's writer (brain/research/recorder.py) and the daily anchor
 #                 push; owns /srv/hbp/research. Home /srv/hbp/record (.ssh: the anchor key).
@@ -211,6 +212,30 @@ for source in "$OWNER_HOME/.config/hbp/world-admin-token" "$FROM/world/realistic
         break
     fi
 done
+
+# The world's being token (docs/security-review.md H5): what the life joins the world with,
+# instead of the admin token, if the owner gives it --being-token-file
+# (world/realistic/.being-token on the world PC; copied as the admin token is).
+for source in "$OWNER_HOME/.config/hbp/world-being-token" "$FROM/world/realistic/.being-token"; do
+    if [ -s "$source" ] 2>/dev/null; then
+        write_as hbp-life 0600 "$LIFE_HOME/.config/hbp/world-being-token" < "$source"
+        break
+    fi
+done
+
+# The owner's page token (brain/interface/server.py; docs/security-review.md M10): what the
+# life's page (/, /mind, the dashboard, tool approval) wants. One value, two copies, as the
+# research token: the owner's (~/.config/hbp/page-token, pasted into the page) and the
+# life's own (research/.page-token: its page answers with it).
+page=""
+if [ "$DRY" != 1 ] && [ -s "$OWNER_HOME/.config/hbp/page-token" ]; then
+    page="$(tr -d ' \n' < "$OWNER_HOME/.config/hbp/page-token")"
+fi
+[ "${#page}" -ge 32 ] || page="$(new_token)"
+run runuser -u "$OWNER" -- mkdir -p -m 0700 "$OWNER_HOME/.config/hbp"
+printf '%s\n' "$page" | write_as "$OWNER" 0600 "$OWNER_HOME/.config/hbp/page-token"
+printf '%s\n' "$page" | write_as hbp-life 0600 "$LIFE_REPO/research/.page-token"
+page=""
 
 # Its own device registry, if the owner gives one: the devices that serve the life.
 if [ -n "$DEVICES" ]; then

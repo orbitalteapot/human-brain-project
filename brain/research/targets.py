@@ -435,7 +435,8 @@ class GodotFork:
         self.log_file = open(folder / "godot.log", "w+")
         command = [binary, "--headless", "--path", str(project), "--", "--server", "--bind", "127.0.0.1",
                    "--port", str(self.port), "--clock", "sim", "--start", start, "--pace", "lockstep",
-                   "--seed", str(seed), "--admin-token-file", str(self.token_file), "--quit-after", "86400"]
+                   "--seed", str(seed), "--admin-token-file", str(self.token_file), "--quit-after", "86400",
+                   "--being-token-file", str(folder / ".being-token")]      # the fork joins with the admin token
         self.process = subprocess.Popen(command, stdout=self.log_file, stderr=subprocess.STDOUT,
                                         start_new_session=True)
         deadline = time.monotonic() + 120

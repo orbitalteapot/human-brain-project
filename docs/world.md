@@ -25,8 +25,18 @@ python -m world.server --port 8800
 #   --library /mnt/nas/library    the owner's films, books and music (see Activities)
 #   --household world/household.json   the people (role cards, routines; docs/people.md)
 #   --body optimus_like           the being's body: a humanoid robot's (docs/body.md)
+#   --allow-guests                visitors without a join token come in as "guest N"
+#   --being-token-file, --visitors-file, --max-sessions   who may join as whom (below)
 python -m world.people_host --world ws://127.0.0.1:8800/ws    # the people, played by small models
 ```
+
+**Who may join as whom** (`world/join_tokens.py`, the realistic world's rules too). The
+being joins with the being token (`world/.being-token`, made owner-only at the first
+start; `RemoteWorld(url, token=...)` or `token_file=...`, `$WORLD_BEING_TOKEN`) or the
+admin token. A visitor whose name the visitors file lists (`world/visitors.json`) joins
+only with their own join token. Anyone else joins only with `--allow-guests`, as
+"guest N". The owner's page asks for a join token and keeps it in the tab. The admin
+token works there too.
 
 A brain elsewhere connects with `world.client.RemoteWorld("ws://<host>:8800/ws",
 view_size=224)`, which has the same `join` / `act` / `leave` as `World`. The owner

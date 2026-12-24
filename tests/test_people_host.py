@@ -565,7 +565,7 @@ def test_hosting_over_the_reference_worlds_socket():
         with pytest.raises(PermissionError):
             SocketLink(url, token="wrong").open("Nell")
         with pytest.raises(RuntimeError):
-            RemoteWorld(url, timeout=5).join("Mara")                   # a being cannot take a person's body
+            RemoteWorld(url, timeout=5, token=token).join("Mara")      # a being cannot take a person's body
         host = PeopleHost(SocketLink(url, token), {"Nell": model}, fast_household())
         host.start()
         deadline = time.time() + 60
