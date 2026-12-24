@@ -14,9 +14,18 @@ body its world does not move natively, by standing between the two on the contra
   body's is refused, with the world's own words ("it is too far to reach");
 * **eye height** — set on the world's body where the world exposes it.
 
+* **depth** — a body with a depth sense asks its world for depth beside the view, where
+  the world can give it (``set_depth``, or a ``depth`` switch like the fake room's).
+
 What it does **not** do, and leaves to the world's own body file: how long a skill takes
-and how often it fails, the battery's drain, the depth camera. A world that already moves
-this body (its ``body_spec`` names it) is passed through unscaled.
+and how often it fails, the battery's drain, the sensors' noise. Those are the worlds'
+(``world/skills.py``, ``world/sensing.py``, ``world/realistic/scripts/skills.gd`` read the
+body file itself): a world that already moves this body (its ``body_spec`` names it:
+``World(body=...)``, the realistic world joined with ``body``, a robot bridge with its
+body file) is passed through unscaled, and ``Life(body=...)`` does not wrap it at all.
+The scaling here is for a world that cannot move the body (the fake room, a reference
+world built without it): the same figures (``bodies.load`` reads ``world.bodies``), but
+only speeds, gaze, reach and eye height — skills there stay instant and certain.
 
 It also keeps, for the embodied measures only, **who caused each change**
 (``truth[agent][id] = self | other | both | none``) in a world that does not keep it
@@ -43,8 +52,11 @@ REACHING = ("grab", "eat", "drink", "open", "close", "touch", "put")
 
 
 def native_body(world) -> bodies.BodyDescriptor:
-    """The body ``world`` moves by itself: the one its body file names, else a human's."""
+    """The body ``world`` moves by itself: the one its body file names (``body_spec``, or a
+    client's ``body`` name), else a human's."""
     spec = getattr(world, "body_spec", None)
+    if spec is None and isinstance(getattr(world, "body", None), str):
+        spec = world.body
     if spec is None:
         return bodies.HUMAN
     try:
@@ -94,7 +106,12 @@ class BodiedWorld(WorldClient):
 
     # ------------------------------------------------------------ the contract
     def join(self, name: str, kind: str = "being") -> Observation:
+        if kind == "being" and "depth" in self.body.senses and not callable(getattr(self.world, "set_depth", None)) \
+                and isinstance(getattr(self.world, "depth", None), bool):
+            self.world.depth = True                    # a depth sense (the fake room's switch)
         observation = self.world.join(name, kind)
+        if kind == "being" and "depth" in self.body.senses and callable(getattr(self.world, "set_depth", None)):
+            self.world.set_depth(name, True)           # a depth sense (the reference world)
         self._fit(name)
         observation = self.world.observe(name)
         self._gaze[name] = tuple(observation.body.gaze)[:2]

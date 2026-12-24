@@ -237,7 +237,8 @@ def test_a_change_keeps_every_non_body_weight_and_records_itself(tmp_path):
     assert (entry["from"], entry["to"], entry["at"]) == ("human_adult", ROBOT, 1234.0)
     assert entry["carried"] > 100 and "motor_cortex" in entry["adapting"]
     assert any("optimizer moments" in r for r in entry["reset"])
-    assert entry["senses"]["body_only"] == ["depth", "battery"]
+    # depth is a modality (the senses' depth encoder): gained; a battery gauge is the body's only
+    assert entry["senses"]["gained"] == ["depth"] and entry["senses"]["body_only"] == ["battery"]
     assert entry["interoception"]["energy"].endswith("battery charge")
     assert body_of(after).name == ROBOT and body_of(before).name == "human_adult"
     episodes = after["self_model"]["autobiography"]
@@ -554,7 +555,7 @@ def test_the_command_line_keeps_its_name_its_memory_and_its_self(tmp_path, capsy
     written = torch.load(out, weights_only=False)
     assert written["body"]["name"] == ROBOT and len(written["body_history"]) == 1
     from brain.config import read_config_sidecar
-    assert read_config_sidecar(out).modalities == ("text", "scene")
+    assert read_config_sidecar(out).modalities == ("text", "scene", "depth")   # the robot's depth sense
     # the original is untouched; loading the new one gives a brain in the robot body
     assert "body" not in torch.load(path, weights_only=False)
     again = trainer_for(cfg)

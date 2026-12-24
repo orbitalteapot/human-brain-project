@@ -30,8 +30,9 @@ descriptor entry        from ``world.bodies``       scaled by (the human body re
                                                     touch, battery, temperature
 ======================  ==========================  =====================================
 
-**Senses.** ``world.bodies`` does not list a body's sensors yet; they are read from a
-``senses`` field when a body file has one, and otherwise follow its kind: a human body
+**Senses.** A body file's ``sensors`` section (``world/sensors.py``) describes its
+hardware; the senses the brain is told of are read from a ``senses`` field when a body
+file has one, and otherwise follow its kind: a human body
 sees (a camera without depth), hears, feels touch and its own warmth; a robot like the
 one its owner expects (the owner's choice: camera with depth, microphones and a
 speaker, touch and bumps, battery and temperature) has all six.
@@ -86,11 +87,15 @@ FEEDS: Dict[str, Dict[str, str]] = {
     "human": {"energy": "food energy (hunger)", "rest": "rest (tiredness)",
               "warmth": "body warmth", "pain": "pain from bumps and falls",
               "health": "health"},
-    "robot": {"energy": "battery charge", "rest": "actuator rest (motor heat and wear)",
-              "warmth": "body temperature", "pain": "contact force from bumps and falls",
-              "health": "faults its self-test finds",
+    # As the worlds and the robot bridge feed them (``world/sensors.py``: ``RobotBody.feel``,
+    # ``Feeling``; ``docs/senses.md``, "How it is felt").
+    "robot": {"energy": "battery charge",
+              "rest": "rest (the need to sleep, from time awake; not a motor's heat)",
+              "warmth": "the room's warmth, raised by hot actuators",
+              "pain": "contact force past a body part's limit, and heat past 70 C",
+              "health": "faults: an overheated part while it lasts, each fall once",
               # dedicated channels, where a brain's channel list has them (``ALIASES``)
-              "battery": "battery charge", "temperature": "body temperature"},
+              "battery": "battery charge", "temperature": "actuator temperatures"},
 }
 #: Dedicated channels a newer channel list may give a body, and the channel whose
 #: meaning each takes over (``change_body`` copies the learned columns across).

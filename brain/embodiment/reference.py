@@ -53,6 +53,11 @@ class Feeding(WorldClient):
         self._due = False
 
     # ----------------------------------------------------------- the contract
+    @property
+    def body_spec(self):
+        """The body its kitchen moves (``world.bodies``), so a life does not move it twice."""
+        return self.world.body_spec
+
     def join(self, name: str, kind: str = "being") -> Observation:
         self.world.join(name, kind)
         self.name = name

@@ -107,7 +107,7 @@ def grow_now(args, own, cfg, device, schedule, log=print, research=None) -> bool
                               **live_in_world.body_option(args))
     guidance = schedule.fading(args.guidance) if args.guidance > 0 else 0.0
     life = Life(trainer, worlds, names=[f"{called}-{i}" for i in range(len(worlds))],
-                guidance=guidance)
+                guidance=guidance, body=getattr(args, "body", None))
     voice = None                                 # improve: --voice, loaded once for its nights
     if getattr(args, "voice", "") and args.corpora.exists():
         from brain.agency.build import load_instrument

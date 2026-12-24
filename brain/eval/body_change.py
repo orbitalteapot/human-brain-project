@@ -168,8 +168,14 @@ def self_predictions(before_brain, after_brain, cfg_before, cfg_after, probes: i
                      seed: int = 0) -> Check:
     """On moments without a world, what its self predicts of itself is unchanged."""
     from .. import modalities
+    from ..config import MODALITIES
 
-    if modalities.present(cfg_before) != modalities.present(cfg_after):
+    # Moments without a world read the streams (text, hearing, sight); a body's own senses
+    # (the scene, depth) are not read here, so a body gaining depth is still compared.
+    def streams(cfg):
+        return tuple(m for m in modalities.present(cfg) if m in MODALITIES)
+
+    if streams(cfg_before) != streams(cfg_after):
         return Check("self-predictions", True,
                      "its senses changed with the body: compared nowhere (each brain reads "
                      "different streams)")

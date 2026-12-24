@@ -124,9 +124,11 @@ checkout without them — is recorded as the body's (`senses.body_only`).
 
 **Interoception, by name and meaning.** The world-body channels keep their names in
 every body (`energy`, `rest`, `warmth`, `pain`, `health`); what feeds each is the new
-body's (`bodies.FEEDS`): a human's `energy` is food, a robot's is its battery charge;
-`warmth` becomes body temperature, `pain` contact force from bumps and falls, `health`
-the faults its self-test finds. So what it learned — "low energy: go and refill" —
+body's (`bodies.FEEDS`, as the worlds and the robot bridge feed them, `docs/senses.md`):
+a human's `energy` is food, a robot's is its battery charge; `warmth` is the room's
+warmth raised by hot actuators, `pain` contact force past a body part's limit (and heat
+past 70 °C), `health` falls with an overheated part and once with each fall; `rest` stays
+the need to sleep, not a motor's heat. So what it learned — "low energy: go and refill" —
 carries by meaning. Where the channel list has a dedicated channel for the new meaning
 (`bodies.ALIASES`: `battery` for `energy`, `temperature` for `warmth` — if the senses
 work adds them), its untrained columns start as a copy of the old meaning's, in the
@@ -290,28 +292,42 @@ will differ:
 * **The safety layer** (the robot bridge, `world/robot/`): every command — babbling
   included — passes through its limits (speed, turn rate, grip force), a deadman that
   stops the body if the brain stalls, and the hardware emergency stop. A command it
-  refuses or clips has an outcome the efference copy did not ask for: the bridge must
-  say so, and that tick must be masked out of the efference loss (or the copy replaced
-  by what was actually sent), or the forward model learns that its commands sometimes
-  do nothing.
+  refuses or clips has an outcome the efference copy did not ask for: the bridge says so
+  (`Observation.limited`), and that tick is masked out of the efference loss (the life's
+  `TickRecord.efference_ok`, the world input `efference_ok`, and the adaptation phase's
+  `Lived.ok`), so the forward model does not learn that its commands sometimes do
+  nothing.
 * **The reality gap.** Whatever the simulated robot taught is a start, not the answer.
   The move to the real robot should drop and recover as the simulated move did — that
   is a prediction, to be measured the same way on the robot — and the record keeps both
   moves in `body_history`.
 
-## 6. What is not reconciled yet
+## 6. With the worlds' bodies and senses
 
-* `world/bodies.py` and `--body` in the worlds are being built beside this; the brain
-  reads `world.bodies.load_body` when it is installed and the descriptor maps its fields
-  one to one (table above). The worlds should expose the body they move as `body_spec`
-  (a `BodySpec`), so `bodies.of(world)` gives the being its descriptor and `BodiedWorld`
-  passes it through; `live_in_world.py`'s `--body` should hand it to `Life(body=...)` and
-  `Body.inhabit(..., form=descriptor.title)`.
-* New interoceptive channels or a depth modality from the senses work: a depth modality
-  is gained through `change_modalities` once `config.KNOWN_MODALITIES` has it
-  (`change_body.SENSE_MODALITY`); a `battery` or `temperature` channel is remapped by
-  meaning (`bodies.ALIASES`), but `brain/embodiment/senses.py`'s `INTEROCEPTION` (the five
-  world-body channels a moment feeds) must be told what feeds it in a robot body.
+* **The body a world moves.** The reference world (`World(body=...)`, `world.body_spec`),
+  the realistic world's client (`body`, the join's), the reference kitchen
+  (`Feeding.body_spec`) and the robot bridge (`RobotWorld.body_spec`, its configuration's
+  `[body]`) say which body they move, so `bodies.of(world)` gives the being its descriptor
+  and `Life(body=...)` does not wrap them in `BodiedWorld`. `live_in_world.py --body`
+  (and `run_life.py --body`) hands the body to `Life(body=...)`, wraps a world that cannot
+  move it (the fake room), and tells the self which body it is (`Body.inhabit(...,
+  form=descriptor.title)`).
+* **`BodiedWorld` and `world/skills.py`.** `BodiedWorld`'s scaling (speeds, gaze, reach,
+  eye height) uses the same figures (`bodies.load` reads `world.bodies`); skill timing,
+  failures, the battery and the sensors' noise are only in the worlds' own body
+  (`world/skills.py`, `world/sensing.py`, `skills.gd`), which a world built with the body
+  gives and `BodiedWorld` passes through. In a world that cannot move the body, skills stay
+  instant and certain. A body with a depth sense asks its world for depth.
+* **Senses.** Depth is a modality (`config.KNOWN_MODALITIES`), so a move into a body with
+  a depth camera gains it through `change_modalities` (the scene cortex's depth encoder,
+  built fresh); a battery gauge stays the body's own (`senses.body_only`). Moments
+  without a world are still compared across such a move (`self_predictions` reads the
+  streams, not the body's senses). The five world-body channels are fed in a robot body
+  as the worlds and the bridge feed them (`docs/senses.md`, "How it is felt"):
+  `energy` the battery, `warmth` the room raised by hot actuators, `pain` contact past a
+  part's limit and heat past 70 °C, `health` overheating and falls, `rest` the need to
+  sleep — `bodies.FEEDS` says the same, and `bodies.ALIASES` remaps a dedicated
+  `battery`/`temperature` channel by that meaning.
 * The contingency test (b) and the mark test (a) are not in the curve: (b) needs a
   replaying mirror the reference world does not have, and (a) reads a motor policy the
   adaptation phase does not train.

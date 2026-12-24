@@ -180,12 +180,15 @@ def change_modalities(payload: dict, cfg, model_keys: Iterable[str],
     keys = set(model_keys)
     out = dict(payload)
     model = payload.get("model", {}) or {}
-    out["model"] = {k: v for k, v in model.items() if k in keys}
+    # The connections it formed (the connectome's pathways) are no fresh brain's: they are
+    # kept, and the trainer's load adopts those the new brain can have.
+    formed = {k for k in model if k.startswith("connectome.pathways.")}
+    out["model"] = {k: v for k, v in model.items() if k in keys or k in formed}
     remapped = remap_stream_rows(out["model"], was, now)
-    dropped = sorted(set(model) - keys)
+    dropped = sorted(set(model) - keys - formed)
     target = payload.get("target")
     if isinstance(target, dict):
-        wanted = {f"modules_.{k}" for k in keys}
+        wanted = {f"modules_.{k}" for k in keys | formed}
         out["target"] = {k: v for k, v in target.items() if k in wanted}
     fresh = sorted(keys - set(model))
     gained = [m for m in now if m not in was]
