@@ -47,6 +47,7 @@ class StandIn:
         self.token = token
         self.calls = []
         self.sessions = {}
+        self.paused = None                 # the welfare pause in force, as the record has it
         self.seq = 100
         self.lock = threading.Lock()
         stand_in = self
@@ -109,6 +110,8 @@ class StandIn:
         if method == "POST" and path == "/api/research/sessions":
             if not body.get("title"):
                 return 400, {"error": '"title" is required'}
+            if self.paused is not None:               # contract §3: the welfare pause
+                return 423, {"error": self.paused["message"], "paused": self.paused}
             sid = f"s-20270105-1402{len(self.sessions):02d}-a1b2"
             row = self.row("session.begin", {k: body.get(k) for k in ("title", "protocol", "participants",
                                                                        "learn", "notes", "live")}, body.get("who", ""))
@@ -143,6 +146,13 @@ class StandIn:
         self.server.server_close()
 
 
+#: The pause as ``brain/research/record.py`` words it, after a welfare rule ended a session.
+PAUSE = {"seq": 812, "t": 1799162520.0, "rule": "pain", "sessions": ["s-20270105-140200-a1b2"],
+         "message": "No research session may begin until after its next night: the welfare rule 'pain' "
+                    "ended the research sessions at 2027-01-05 14:02 UTC (pain held at or above 0.6 for "
+                    "30 s). The owner can lift this sooner: python -m brain.research resume --reason TEXT"}
+
+
 def test_the_stand_in_speaks_the_contract():
     """The stand-in itself, as the contract has it, before anything is tested against it."""
     import urllib.error
@@ -170,6 +180,9 @@ def test_the_stand_in_speaks_the_contract():
         status, info = call("POST", f"/api/research/sessions/{begun['id']}/end", {"reason": ""})
         assert status == 200 and info["ended"] and info["last_seq"] > info["first_seq"]
         assert call("GET", "/api/research/state")[1]["data"]["valence"] == -0.31
+        api.paused = PAUSE
+        status, refused = call("POST", "/api/research/sessions", {"title": "t", "participants": []})
+        assert status == 423 and refused == {"error": PAUSE["message"], "paused": PAUSE}
     finally:
         api.close()
 
@@ -419,3 +432,28 @@ def test_a_session_left_open_is_taken_up_and_ended(world, api):
     assert not api.of("POST", "/api/research/sessions")                            # nothing new begun
     assert api.sessions["s-20270105-090000-0000"]["ended"] is None                 # another's stays open
     assert "SCRIPT ERROR" not in out, out[-4000:]
+
+
+@needs_godot
+def test_the_welfare_pause_is_said_plainly_and_the_visit_goes_on(world, api):
+    """A welfare rule ended a session: the API answers a begin with 423 and the reason. The
+    visit says it in the API's own words (the talk log, and the HUD until a session
+    begins), takes none of the scripted steps, and goes on; once the pause is lifted, a
+    session begins and the pause is no longer shown."""
+    api.paused = PAUSE
+    client = visit(world, "Fay", "--research", api.url, "--research-token-file", token_file(world),
+                   "--research-begin", "After the pause", "--research-mark", "never marked",
+                   "--research-mark-after", "0.5", log="paused.log")
+    try:
+        client.wait_for(lambda: "research paused:" in client.output(), 90, "the pause to be shown")
+        time.sleep(2.0)                                          # the scripted mark would be due by now
+        assert client.process.poll() is None                     # still visiting
+        out = client.output()
+    finally:
+        client.close()
+    assert "research paused: begin session refused. " + PAUSE["message"] in out
+    assert "the scripted steps were not taken: the session did not begin" in out
+    assert "HTTP 423" not in out                                 # the reason, not a status code
+    assert len(api.of("POST", "/api/research/sessions")) == 1 and not api.of("POST", "/api/research/markers")
+    assert "you are in the world as Fay" in out
+    assert TOKEN not in out and "SCRIPT ERROR" not in out, out[-4000:]
