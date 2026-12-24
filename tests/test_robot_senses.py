@@ -565,3 +565,100 @@ def test_godot_renders_depth_through_the_same_lens_and_old_clients_see_no_change
         server.close()
     assert "SCRIPT ERROR" not in out, out[-4000:]
     assert "shader compilation failed" not in out.lower(), out[-4000:]
+
+
+# ------------------------------------------------------------ a real robot --
+def test_a_real_robots_readings_are_felt_as_the_worlds_feel_them():
+    """``Feeling`` is what a bridge to a body uses (``world/robot/``): the same channels,
+    the same limits, as a simulated body with the same sensors."""
+    from world.sensors import Feeling, depth_for_view, part_of
+
+    assert part_of("right_hand_index") == "right_hand" and part_of("bumper") == "torso"
+    assert part_of("left_foot") == "legs" and part_of("something odd") == "torso"
+    feeling = Feeling(OPTIMUS_LIKE)
+    calm = feeling.feel(battery=0.6, temperatures={"knee": 35.0}, contacts=[("right_hand", 3.0, "grip")])
+    assert calm == {"energy": 0.6, "warmth": 0.5, "pain": 0.0, "health": 1.0}
+    squeezed = feeling.feel(battery=0.6, contacts=[("right_hand_palm", 400.0, "press")])
+    assert squeezed["pain"] == pytest.approx(pain_of(400.0, "right_hand", OPTIMUS_LIKE.touch, transient=False), abs=1e-3)
+    robot = RobotBody(OPTIMUS_LIKE)
+    robot.temperatures["arms"] = 78.0
+    simulated = robot.feel(0.6, 0.5, 0.0, 1.0, 0.2)
+    real = Feeling(OPTIMUS_LIKE).feel(battery=0.6, temperatures={"elbow": 78.0}, ambient_c=22.0)
+    assert real["warmth"] == pytest.approx(simulated["warmth"], abs=1e-3)
+    assert real["pain"] == pytest.approx(simulated["pain"], abs=1e-3)
+    fell = Feeling(OPTIMUS_LIKE)
+    assert fell.feel(faults=["fell"])["health"] == pytest.approx(0.95)
+    assert fell.feel(faults=["fell"])["health"] == pytest.approx(0.95)   # once, not every tick
+    frame = np.full((480, 640), 2.0)
+    frame[:, :240] = np.nan                                            # no reading on the left
+    depth = decode_depth(depth_for_view(frame, 64), 64)
+    assert not depth[:, :10].any() and np.allclose(depth[:, 40:], 2.0)
+
+
+@pytest.mark.skipif(GODOT is None, reason="no Godot binary")
+def test_godot_robot_body_bumps_charges_and_hears_the_owner_in_its_room():
+    from websockets.sync.client import connect
+
+    server = GodotWorld()                                         # headless: no eyes needed
+    try:
+        world = server.client(timeout=60, audio=True, sensors="optimus_like")
+        obs = world.join("Bot")
+        assert obs.body.battery == pytest.approx(0.8, abs=0.01) and obs.body.energy == obs.body.battery
+        world.place("Bot", 4.6, 7.0, 0.0)                         # the bedroom's east wall ahead
+        bumps, pain = [], 0.0
+        for _ in range(10):
+            obs = world.act("Bot", Action(forward=1.0))
+            bumps += [c for c in obs.body.contacts if c.kind == "bump"]
+            pain = max(pain, obs.body.pain)
+        assert bumps and bumps[0].part == "torso" and bumps[0].impact > 500.0 and pain > 0.1
+        charger = next(t for t in world.snapshot()["things"] if t["kind"] == "charger")
+        world.place("Bot", charger["x"], charger["y"] - 0.55, 1.5708)
+        events, start = [], None
+        for _ in range(8):
+            obs = world.act("Bot", Action())
+            start = obs.body.battery if start is None else start
+            events += obs.events
+        assert "you are charging" in events and obs.body.charging and obs.body.battery > start
+        # The owner speaks half a metre away, in the bedroom: its ears hear the room too.
+        world.place("Bot", 3.0, 6.0, 0.0)
+        with connect(server.url, max_size=None) as owner:
+            owner.send(json.dumps({"type": "join", "name": "Owner", "kind": "visitor"}))
+            assert json.loads(owner.recv(timeout=30))["type"] == "joined"
+            world.place("Owner", 3.6, 6.0, 0.0)
+            where = {a["name"]: (a["x"], a["y"]) for a in world.snapshot()["agents"]}
+            apart = math.dist(where["Owner"], where["Bot"])
+            rng = np.random.default_rng(3)
+            pcm = (rng.normal(0.0, 3000.0, 4000)).clip(-32000, 32000).astype("<i2").tobytes()
+            owner.send(json.dumps({"type": "audio", "rate": 16000}))
+            owner.send(pcm)
+            for _ in range(3):
+                world.act("Bot", Action())
+        heard = world.audio.get("Bot", [])
+        assert heard
+        got = np.frombuffer(heard[0][1], dtype="<i2").astype(float)
+        sent = np.frombuffer(pcm, dtype="<i2").astype(float)
+        assert len(got) == len(sent) and not np.array_equal(got, sent)
+        # Delayed by the path (~0.6 m: ~28 samples), still the owner's voice.
+        lag = int(np.argmax(np.correlate(got, sent[:3000], mode="valid")))
+        assert lag == pytest.approx(apart / 343.0 * 16000, abs=2)
+        world.close()
+    finally:
+        out = server.output()
+        server.close()
+    assert "SCRIPT ERROR" not in out, out[-4000:]
+
+
+def test_a_life_with_depth_asks_its_worlds_for_it():
+    from brain.embodiment.growing import reference_worlds
+    from live_in_world import world_factory
+    from test_embodiment import tiny
+
+    cfg = tiny("text,scene,depth", body_sensors="current")
+    world = world_factory("inprocess", cfg)(0)
+    obs = world.join("Ada")
+    assert world.depth and obs.depth is not None and obs.body.temperatures
+    fake = world_factory("fake", cfg)(0)
+    assert fake.join("kit").depth is not None
+    for made in reference_worlds(cfg, 2):
+        inner = getattr(made, "world", made)
+        assert inner.depth and inner.sensors == "current"

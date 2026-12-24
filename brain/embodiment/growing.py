@@ -134,7 +134,8 @@ def reference_worlds(cfg, beings: int, seed: int = 0) -> List[object]:
 
     from .reference import Feeding
 
-    renders = "vision" in cfg.modalities
+    depth = "depth" in cfg.modalities               # API 3: depth beside the view
+    renders = "vision" in cfg.modalities or depth
     size = max(int(cfg.image_size), 64)
     out: List[object] = []
     for index in range(max(int(beings), 1)):
@@ -142,6 +143,9 @@ def reference_worlds(cfg, beings: int, seed: int = 0) -> List[object]:
             out.append(Feeding(seed=seed, eyes=renders, view_size=size))
         else:
             out.append(World(seed=seed + index, start="07:00", eyes=renders, view_size=size))
+        world = getattr(out[-1], "world", out[-1])
+        world.sensors = getattr(cfg, "body_sensors", "") or world.sensors   # its body's sensors
+        world.depth = depth
     return out
 
 

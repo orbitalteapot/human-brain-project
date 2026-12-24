@@ -1022,6 +1022,97 @@ class RobotBody:
                 "faults": list(self.faults)}
 
 
+# ================================================================ a real robot ==
+#: A driver's link names (``world/robot/driver.py``'s ``Contact.link``) as the touch
+#: model's body parts.
+LINK_PARTS = (("right_hand", "right_hand"), ("left_hand", "left_hand"), ("hand", "right_hand"),
+              ("finger", "right_hand"), ("wrist", "arm"), ("forearm", "arm"), ("elbow", "arm"),
+              ("arm", "arm"), ("shoulder", "arm"), ("head", "head"), ("face", "face"),
+              ("neck", "head"), ("back", "back"), ("foot", "legs"), ("leg", "legs"), ("knee", "legs"),
+              ("thigh", "legs"), ("shin", "legs"), ("hip", "legs"), ("bumper", "torso"),
+              ("chest", "torso"), ("torso", "torso"), ("pelvis", "seat"), ("seat", "seat"))
+
+
+def part_of(link: str) -> str:
+    """The touch model's body part for a robot's link name (``torso`` if unknown)."""
+    name = str(link).lower()
+    for key, part in LINK_PARTS:
+        if key in name:
+            return part
+    return "torso"
+
+
+class Feeling:
+    """A real robot's readings felt exactly as the worlds feel them, for a bridge to a
+    body (``world/robot/``): one per body, ``feel`` every tick.
+
+    * ``energy`` is the battery's charge;
+    * ``warmth`` is the room's warmth (from ``ambient_c`` if measured, else neutral)
+      raised by hot actuators as ``RobotBody.feel`` raises it, and heat past ``pain_c``
+      hurts;
+    * a contact hurts by the touch model (``pain_of``: the part's ISO/TS 15066 limit;
+      a ``bump`` is transient, anything else steady); a grip on what it holds never
+      hurts unless it is crushed past the hand's limit; pain decays as the worlds' does
+      (90 s time constant);
+    * an overheated part costs health while it lasts, any other fault (a fall) once.
+
+    ``rest`` is not here: it is the need to sleep, the brain's own time awake, as in the
+    worlds — not a motor's heat.
+    """
+
+    def __init__(self, spec: SensorSpec):
+        self.spec = spec
+        self.pain = 0.0
+        self.health = 1.0
+        self._faults: set = set()
+
+    def feel(self, *, battery: float = 1.0, temperatures: Optional[Dict[str, float]] = None,
+             contacts: Sequence[Tuple[str, float, str]] = (), faults: Sequence[str] = (),
+             ambient_c: Optional[float] = None, seconds: float = 0.2) -> Dict[str, float]:
+        """``contacts``: ``(link or part, newtons, kind)``. Returns the five channels."""
+        th, touch = self.spec.thermal, self.spec.touch
+        warmth = 0.5
+        if ambient_c is not None:
+            warmth = 0.5 + (float(ambient_c) - th.ambient_c) / max(th.ambient_per_warmth_c, 1e-6)
+        self.pain *= math.exp(-seconds / 90.0)
+        for link, force, kind in contacts:
+            self.pain = max(self.pain, pain_of(float(force), part_of(link), touch, transient=kind == "bump"))
+        temps = dict(temperatures or {})
+        if temps:
+            hot = max(temps.values())
+            over = (hot - th.warm_c) / max(th.pain_c - th.warm_c, 1e-6)
+            warmth += 0.35 * min(max(over, 0.0), 1.25)
+            if hot > th.pain_c:
+                self.pain = max(self.pain, min(0.7 * (hot - th.pain_c) / max(th.fault_c - th.pain_c, 1e-6), 0.8))
+        hours = seconds / 3600.0
+        for fault in faults:
+            if fault.endswith("overheated") or "overheat" in fault or "hot" in fault:
+                self.health -= 0.3 * hours
+            elif fault not in self._faults:
+                self.health -= 0.05
+        self._faults = set(faults)
+        self.health = min(max(self.health, 0.0), 1.0)
+        return {"energy": round(min(max(float(battery), 0.0), 1.0), 4),
+                "warmth": round(min(max(warmth, 0.0), 1.0), 4), "pain": round(min(self.pain, 1.0), 4),
+                "health": round(self.health, 4)}
+
+
+def depth_for_view(metres: np.ndarray, size: int) -> bytes:
+    """A depth frame aligned with the colour frame (any size, metres, 0/NaN: none) as the
+    contract's ``Observation.depth`` at a square ``size`` view cut from its middle: the
+    same crop and scaling as the colour view, each pixel the nearest reading in its cell
+    (depth is never averaged across an edge)."""
+    z = np.nan_to_num(np.asarray(metres, dtype=np.float64), nan=0.0, posinf=0.0)
+    h, w = z.shape
+    side = min(h, w)
+    top, left = (h - side) // 2, (w - side) // 2
+    z = z[top:top + side, left:left + side]
+    starts = np.minimum(np.linspace(0, side, size + 1).astype(int)[:-1], side - 1)
+    big = np.where(z > 0, z, np.inf)
+    cells = np.minimum.reduceat(np.minimum.reduceat(big, starts, axis=0), starts, axis=1)
+    return encode_depth(np.where(np.isfinite(cells), cells, 0.0))
+
+
 # ==================================================================== the command ==
 def godot_data() -> Dict[str, object]:
     """What the realistic world reads: every named spec, as plain data."""

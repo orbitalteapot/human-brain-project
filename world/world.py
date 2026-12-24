@@ -221,17 +221,20 @@ class World(WorldClient):
     sensors: API 3 — the sensors every being that joins has (``world/sensors.py``: a
         name such as ``"optimus_like"``, or a sensors section); None for the ideal senses
         of API 1-2. ``set_sensors`` changes one being's, ``set_depth`` asks for depth.
+    depth: API 3 — every being that joins (with eyes) is given a depth image too.
     """
 
     def __init__(self, seed: int = 0, clock: str = "sim", start: str = "07:00", day: int = 1,
                  people=True, place: Optional[Place] = None, eyes: bool = False,
                  view_size: int = 224, reveal_reflections: bool = True, weather: bool = False,
                  now: Optional[Callable[[], dt.datetime]] = None, mind=None, library=None,
-                 activities: bool = True, media_frames: int = 224, household=None, sensors=None):
+                 activities: bool = True, media_frames: int = 224, household=None, sensors=None,
+                 depth: bool = False):
         if clock not in ("sim", "real"):
             raise ValueError("clock is 'sim' or 'real'")
         self.seed = seed
         self.sensors = sensors                   # API 3: every being's sensors (world/sensors.py)
+        self.depth = depth                       # API 3: and a depth image beside its view
         self.rng = random.Random(seed)
         self.clock_mode = clock
         self._now = now or dt.datetime.now
@@ -463,6 +466,8 @@ class World(WorldClient):
                 agent.view_size = self.view_size
             if kind == "being" and self.sensors is not None:
                 sensing.attach(self, agent, self.sensors)
+            if kind == "being" and self.depth:
+                self.set_depth(name)
         return self.observe(name)
 
     def rename(self, name: str, new: str) -> None:
@@ -1710,6 +1715,9 @@ class World(WorldClient):
                 n = agent.needs
                 entry["needs"] = {"energy": _r(n.energy), "rest": _r(n.rest), "health": _r(n.health),
                                   "warmth": _r(n.warmth), "pain": _r(n.pain)}
+            robot = sensing.body_fields(agent, agent.needs)           # API 3: battery, heat
+            if robot:
+                entry["robot"] = robot
             if agent.controller is not None:
                 entry["doing"] = agent.controller.doing
             agents.append(entry)

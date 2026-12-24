@@ -68,11 +68,13 @@ def world_factory(spec: str, cfg, seed: int = 0, realtime: bool = False
     world served elsewhere (``ws://host:8800/ws``, through ``world.client.RemoteWorld``).
     Returns a function of an index (each being of an accelerated life gets its own
     world)."""
-    renders = "vision" in cfg.modalities
+    depth = "depth" in cfg.modalities              # API 3: a depth image beside the view
+    renders = "vision" in cfg.modalities or depth
+    sensors = getattr(cfg, "body_sensors", "") or None
     if spec == "fake":
         from brain.embodiment.fake_world import FakeWorld
 
-        return lambda i: FakeWorld(seed=seed + i, render=renders)
+        return lambda i: FakeWorld(seed=seed + i, render=renders, depth=depth)
     if spec == "inprocess":
         try:
             from world import World          # the reference world
@@ -80,7 +82,8 @@ def world_factory(spec: str, cfg, seed: int = 0, realtime: bool = False
             raise SystemExit(f"--world inprocess needs world.World ({error}); "
                              f"use --world fake") from error
         return lambda i: _construct(World, seed=seed + i, clock="real" if realtime else "sim",
-                                    eyes=renders, view_size=max(cfg.image_size, 64))
+                                    eyes=renders, view_size=max(cfg.image_size, 64),
+                                    sensors=sensors, depth=depth)
     try:
         # A world served elsewhere — the realistic world (Godot) or the reference server,
         # which speak one protocol. Its client reconnects and takes the body back.
@@ -90,7 +93,8 @@ def world_factory(spec: str, cfg, seed: int = 0, realtime: bool = False
                          f"use --world fake or --world inprocess") from error
     return lambda i: _construct(RealisticWorld, url=spec,
                                 view_size=max(cfg.image_size, 64) if renders else 0,
-                                audio="hearing" in cfg.modalities, timeout=120.0)
+                                audio="hearing" in cfg.modalities, timeout=120.0,
+                                depth=depth, sensors=sensors)
 
 
 def _construct(kind, **options):

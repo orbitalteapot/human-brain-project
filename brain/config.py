@@ -308,6 +308,9 @@ class Config:
     scene_objects: int = 16          # things, voices, sounds and events per moment
     scene_word_tokens: int = 8       # lexicon tokens per kind/name word
     depth_size: int = 32             # API 3: the depth image's side as the depth encoder reads it
+    # API 3: the sensors of the body it lives in, in the worlds this process makes or joins
+    # (``world/sensors.py``: ideal, current, optimus_like); "" for the ideal senses.
+    body_sensors: str = ""
     motor_weight: float = 0.10       # the actor-critic objective over its own actions
     efference_weight: float = 0.10   # the cerebellum's prediction from its efference copy
     imitation_weight: float = 0.50   # copying the caregiver, while one guides it

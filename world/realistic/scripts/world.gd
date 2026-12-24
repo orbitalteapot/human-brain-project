@@ -2257,6 +2257,8 @@ func snapshot() -> Dictionary:
 		if a.needs != null:
 			entry["needs"] = {"energy": C.r4(a.needs.energy), "rest": C.r4(a.needs.rest), "health": C.r4(a.needs.health),
 				"warmth": C.r4(a.needs.warmth), "pain": C.r4(a.needs.pain)}
+		if a.senses != null and a.senses.robot != null:
+			entry["robot"] = Sensors.body_fields(a)                 # API 3: battery, heat
 		if a.controller != null:
 			entry["doing"] = a.controller.doing
 		list.append(entry)

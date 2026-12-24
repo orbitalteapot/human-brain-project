@@ -277,6 +277,13 @@ Extensions (this world only; a client that does not use them never sees them):
   visitor has the remote — `{"type": "screen"|"radio", "op", "item", "seconds"}` →
   `{"type": "control", ...}` — and `{"type": "catalogue"}`; the `joined` reply says
   where the library is (`"library"`), and each `tick` carries the visitor's own media.
+* API 3: a being's `join` with `"depth": true` gets a depth image aligned with its view
+  (uint16 millimetres, one binary frame right after the view; the message says
+  `"depth": true`), and `"sensors": "optimus_like"` (or a sensors section) gives it a
+  robot's senses with real sensors' errors: a camera model, depth holes and noise,
+  contacts with forces, a battery and a charger, motor temperatures, its room's
+  acoustics on the owner's voice. `--sensors` sets every being's; the admin `press`
+  pushes or squeezes a being. See `docs/senses.md`.
 
 **The admin token.** Admin calls move bodies and things, set the time, make people
 speak and read the god view, so they are never open. Without `--admin-token` the world
