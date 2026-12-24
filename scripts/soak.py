@@ -225,6 +225,19 @@ def proc_stats(pid: Optional[int] = None) -> Dict[str, Any]:
             "fds": fds, "threads": field("Threads")}
 
 
+def trimmed_rss() -> Optional[float]:
+    """RSS (MB) after giving the C heap's free pages back (``malloc_trim``): what is still
+    in use, rather than what a fork's brain and stores left behind in the heap."""
+    try:
+        import ctypes
+
+        gc.collect()
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except (OSError, AttributeError):
+        return None
+    return proc_stats().get("rss_mb")
+
+
 def fd_kinds() -> Dict[str, int]:
     """Where this process's descriptors point, by kind (to see what leaks)."""
     kinds: collections.Counter = collections.Counter()
@@ -434,6 +447,22 @@ class Served:
         self.thread.join(timeout=15)
 
 
+
+def forget_served_apps() -> None:
+    """FastAPI keeps every endpoint it has classified in module-level caches (4,096 each,
+    ``fastapi.dependencies.models``), and the page's endpoints close over the session, the
+    Mind and the record: a life stopped and started again in one process stays alive
+    through them. A real restart is a new process; the soak's is not, so it lets go."""
+    try:
+        from fastapi.dependencies import models
+    except ImportError:
+        return
+    for name in dir(models):
+        cached = getattr(models, name)
+        if callable(getattr(cached, "cache_clear", None)) and name.endswith("_cached"):
+            cached.cache_clear()
+
+
 # ------------------------------------------------------------------ the soak
 class Soak:
     def __init__(self, opts):
@@ -623,20 +652,6 @@ class Soak:
             forget_served_apps()
 
 
-def forget_served_apps() -> None:
-    """FastAPI keeps every endpoint it has classified in module-level caches (4,096 each,
-    ``fastapi.dependencies.models``), and the page's endpoints close over the session, the
-    Mind and the record: a life stopped and started again in one process stays alive
-    through them. A real restart is a new process; the soak's is not, so it lets go."""
-    try:
-        from fastapi.dependencies import models
-    except ImportError:
-        return
-    for name in dir(models):
-        cached = getattr(models, name)
-        if callable(getattr(cached, "cache_clear", None)) and name.endswith("_cached"):
-            cached.cache_clear()
-
     # -------------------------------------------------------------- self-change at night
     def _with_selfchange(self, phases: Dict[str, Callable]) -> Dict[str, Callable]:
         improve = phases.get("improve")
@@ -817,7 +832,8 @@ def forget_served_apps() -> None:
             info = self.client.end(session["id"], reason="done")
             self.day["sessions"]["end_reason"] = info.get("end_reason")
         except ResearchAPIError as error:      # ended already (a welfare rule)
-            self.day["sessions"]["end_reason"] = f"{error.status}: {str(error)[:80]}"
+            self.day["sessions"]["end_reason"] = ("ended before (welfare)" if error.status == 404
+                                                  else f"{error.status}: {str(error)[:80]}")
         for who in session["people"]:
             self.leave(who)
         self.day["sessions"]["lines"] = session["lines"]
@@ -947,6 +963,7 @@ def forget_served_apps() -> None:
             row["day"] = self.day_number
             row["wall_minutes"] = round((time.monotonic() - self.began) / 60, 1)
             row["process"] = proc_stats()
+            row["process"]["rss_trimmed_mb"] = trimmed_rss()   # less what the C heap holds free
             row["fd_kinds"] = fd_kinds()
             row["thread_names"] = dict(collections.Counter(
                 re.sub(r"[-_ ]?\d+$", "", t.name) for t in threading.enumerate()))
@@ -1092,7 +1109,7 @@ def forget_served_apps() -> None:
 def write_table(out: Path) -> str:
     days = [json.loads(line) for line in (out / "days.jsonl").read_text().splitlines() if line.strip()]
     days = [d for d in days if d.get("day")]
-    head = ("| day | wall min | RSS MB | fds | thr | ticks/s | awake ticks | record MB | lifelog MB | "
+    head = ("| day | wall min | RSS MB (trimmed) | fds | thr | ticks/s | awake ticks | record MB | lifelog MB | "
             "ck folder MB | episodes MB | experiments MB | verify s | night over budget | woke | "
             "welfare | session | protocol | battery s | anchor | tracebacks | failed |")
     lines = [head, "|" + "|".join("---" for _ in head.split("|")[1:-1]) + "|"]
@@ -1100,10 +1117,14 @@ def write_table(out: Path) -> str:
         disk = d.get("disk", {})
         sessions = d.get("sessions", {})
         protocol = d.get("protocol", {})
+        reason = str(sessions.get("end_reason", "?"))
+        reason = "ended before (welfare)" if reason.startswith("404") else reason
         session = ("refused" if "refused" in sessions else
-                   f"{sessions.get('end_reason', '?')}{'' if sessions.get('learn', True) else ' (no learn)'}")
+                   f"{reason}{'' if sessions.get('learn', True) else ' (no learn)'}")
         lines.append("| " + " | ".join(str(v) for v in (
-            d["day"], d.get("wall_minutes"), d.get("process", {}).get("rss_mb"), d.get("process", {}).get("fds"),
+            d["day"], d.get("wall_minutes"),
+            f"{d.get('process', {}).get('rss_mb')} ({d.get('process', {}).get('rss_trimmed_mb')})",
+            d.get("process", {}).get("fds"),
             d.get("process", {}).get("threads"), d.get("ticks_per_second"), d.get("awake_ticks"),
             f"{disk.get('record', 0) / 1e6:.1f}", f"{disk.get('lifelog', 0) / 1e6:.1f}",
             f"{disk.get('checkpoint_folder', 0) / 1e6:.0f}", f"{disk.get('ck_episodes', 0) / 1e6:.0f}",
