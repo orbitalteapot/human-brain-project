@@ -7,7 +7,10 @@ worlds (docs/houses.md).
 * a synthetic two-room scan (a door, a sofa, a table, a fridge, a bed; tests/home_scans.py)
   in each supported format becomes a house both worlds load, with the right rooms, door and
   furniture, where a being walks from one room to the other and sits on the sofa;
-* the scenarios still run in the designed house; a life notes its move into the home.
+* the scenarios still run in the designed house; a life notes its move into the home;
+* the household lives in each imported home, its routines' spots mapped to the home's own
+  (world/household_spots.py): in by the way in or by the front door, no fire lit and no
+  dinner cooked where there is no hearth or stove, and nothing said about them.
 
 The Godot tests need a Godot 4.3+ binary (GODOT_BIN); the camera test also xvfb-run.
 """
@@ -483,4 +486,240 @@ def test_the_life_takes_home_and_vary(homes):
     cfg = SimpleNamespace(modalities="text,scene", image_size=64)
     world = live_in_world.world_factory("inprocess", cfg, 3, house=options)(0)
     assert world.place.name == "synthetic" and world.place.info["variation"]["level"] == 0.7
-    assert world.people == {}
+    # The household lives there too: their routines' spots mapped to the home's own.
+    assert {p.agent.name for p in world.people.values()} == {"Mara", "Teo", "Ilse", "Nell"}
+
+
+# ------------------------------------------------------------- the household at home --
+PEOPLE = ("Mara", "Teo", "Ilse", "Nell")
+
+
+def _said(world):
+    return [text for _, who, text in world.transcript if who in PEOPLE]
+
+
+@pytest.fixture(scope="module")
+def door_home(tmp_path_factory):
+    """The mesh scan with its front door labelled: a door in the living room's south wall."""
+    from world.realistic.import_home import import_scan
+
+    folder = tmp_path_factory.mktemp("door_home")
+    scan, labels = home_scans.mesh_scan(folder)
+    data = json.loads(labels.read_text())
+    data["doors"].append({"at": list(home_scans.raw((4.0, 0.0))), "width": 0.9})
+    data["front_door"] = list(home_scans.raw((4.0, 0.0)))
+    labels.write_text(json.dumps(data))
+    import_scan(scan, folder / "home", "synthetic-door", labels, log=lambda *_: None)
+    return folder / "home"
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_the_household_lives_in_each_imported_home(homes, fmt):
+    if fmt not in homes:
+        pytest.skip("reading USDZ needs usd-core")
+    house = json.loads((homes[fmt].folder / "house.json").read_text())
+    assert house["household"] is True                                    # the importer brings them
+    assert any(line.startswith("no door to the outside") for line in house["import"]["household"])
+    assert "hearth: none here (left out of the routines)" in house["import"]["household"]
+    place = load_place(str(homes[fmt].folder))
+    # The morning: no front door in this scan, so Mara lets herself in by the way in.
+    world = World(seed=0, place=place, start="07:20")
+    world.join("Ada")
+    spots = world.household_spots
+    assert spots.door_out is None and spots.entrance == "living"
+    report = spots.report()
+    assert report["spots"]["front_door"] is None and report["spots"]["hearth"] is None
+    assert report["spots"]["stove"] is None and report["spots"]["porch"] == "living (instead)"
+    assert {"front_door"} <= set(report["left_out"]["mara_morning"])
+    world.run(20 * 60)
+    mara = world.agent("Mara")
+    assert mara.present and place.zone_at(mara.x, mara.y) == "living room"
+    assert "Good morning! I brought fresh bread." in _said(world)
+    # The evening: no hearth to light, no stove to cook on, and nothing said about either.
+    world = World(seed=0, place=place, start="16:43")
+    world.join("Ada")
+    world.run(5 * 60)
+    world.set_time(17.45)
+    world.run(15 * 60)
+    nell = world.agent("Nell")
+    assert "light_fire" in world.household_spots.dropped                    # the plan ran, without its fire
+    assert nell.present and place.zone_at(nell.x, nell.y) == "living room"
+    assert not any("fire is lit" in t or "Dinner" in t for t in _said(world)), _said(world)
+    assert "meal" not in world.things                                    # nothing cooked
+    # At night Mara leaves by the way in; Nell sleeps on the sofa (a sofa bed here too).
+    world = World(seed=0, place=place, start="20:40")
+    world.join("Ada")
+    world.run(15 * 60)
+    assert not world.agent("Mara").present and "Good night, everyone. Sleep well." in _said(world)
+    night = World(seed=0, place=place, start="02:00")
+    assert night.agent("Nell").asleep and night.agent("Nell").seat == "sofa"
+
+
+def test_a_home_with_its_front_door_is_entered_by_it_and_locked_at_night(door_home):
+    place = load_place(str(door_home))
+    world = World(seed=0, place=place, start="07:20")
+    world.join("Ada")
+    spots = world.household_spots
+    assert spots.door_out == "front_door" and spots.entrance == "gate" and spots.outside
+    assert "porch" not in spots.report()["spots"]                        # the porch is its own
+    assert world.doors["front_door"].locked                              # before Mara comes
+    world.run(20 * 60)
+    mara = world.agent("Mara")
+    assert mara.present and place.zone_at(mara.x, mara.y) == "living room"
+    assert not world.doors["front_door"].locked                          # she unlocked it
+    world = World(seed=0, place=place, start="09:58")                    # the garden: out of the door
+    world.join("Ada")
+    world.run(6 * 60)
+    mara = world.agent("Mara")
+    assert place.zone_at(mara.x, mara.y) == "garden" and "I'll be in the garden for a while." in _said(world)
+    world = World(seed=0, place=place, start="20:40")
+    world.join("Ada")
+    world.run(15 * 60)
+    assert not world.agent("Mara").present and world.doors["front_door"].locked
+
+
+def test_a_hosted_goal_needs_what_the_home_has(homes):
+    from world.hosting import expand_goal
+
+    world = World(seed=0, place=load_place(str(homes["json"].folder)), start="18:00")
+    nell = world.person("Nell")
+    steps, error = expand_goal(nell, {"do": "cook"})
+    assert error == "cook: there is no stove in this house" and steps == []
+    steps, error = expand_goal(nell, {"do": "sleep"})
+    assert error is None and steps == [("rest", "sofa")]
+    steps, error = expand_goal(nell, {"do": "go", "to": "kitchen"})          # the living room, here
+    assert error is None and steps[-1][0] == "goto"
+
+
+# ------------------------------------------------------------- the fridge --
+def test_the_fridge_opens_and_keeps_what_is_put_in_it(homes):
+    from world.hosting import expand_goal
+
+    house = json.loads((homes["json"].folder / "house.json").read_text())
+    assert next(f for f in house["furniture"] if f["id"] == "fridge")["opens"] is True
+    world = World(seed=0, place=load_place(str(homes["json"].folder)), people=False, start="10:00")
+    world.join("Ada")
+    ada, fridge, apple = world.agent("Ada"), world.furniture["fridge"], world.things["apple"]
+    ax, ay = fridge.approach
+    world.place_agent("Ada", ax, ay, math.atan2(fridge.center[1] - ay, fridge.center[0] - ax))
+    apple.held_by, apple.on, ada.holding = ada.id, None, "apple"
+
+    def do(verb, target="fridge"):
+        for _ in range(20):                                   # a body's skill takes its time
+            events = world.act("Ada", Action(verb=verb, target=target)).events
+            if events:
+                return events
+        return []
+
+    assert do("put") == ["the fridge is closed"]
+    assert do("open") == ["you opened the fridge"] and fridge.open
+    assert do("put") == ["you put the apple in the fridge"] and apple.on == "fridge"
+    seen = {s.id: s for s in world.act("Ada", Action(look=(0.0, -1.0))).seen}
+    for _ in range(5):
+        seen = {s.id: s for s in world.act("Ada", Action(look=(0.0, -1.0))).seen}
+    assert seen["fridge"].state["open"] is True and seen["apple"].state["in"] == "fridge"
+    assert do("close") == ["you closed the fridge"]
+    seen = {s.id for s in world.act("Ada", Action()).seen}
+    assert "apple" not in seen and world.shut_away(apple)                 # out of sight when shut
+    assert world.snapshot()["opened"] == {"fridge": False}
+    assert world.act("Ada", Action(verb="grab", target="apple")).events == ["you reach for nothing"]
+    do("open")
+    assert do("grab", "apple") == ["you picked up the apple"]
+    # People open it to put something in and to take it out, and close it after.
+    world = World(seed=0, place=load_place(str(homes["json"].folder)), start="10:00")
+    world.join("Ada")
+    mara = world.person("Mara")
+    mara.agent.present = True
+    world.place_agent("Mara", 2.5, 0.9, math.pi)
+    mara.do([("put", "eggs", "fridge")])
+    world.run(40)
+    fridge = world.furniture["fridge"]
+    assert world.things["eggs"].on == "fridge" and not fridge.open and mara.idle
+    assert "in the fridge in the living room" in world.ask("Mara", "Where are the eggs?")
+    mara.do([("fetch", "eggs")])
+    world.run(40)
+    assert mara.agent.holding == "eggs" and not fridge.open
+    # A model hosting a person may open it and put things in it too.
+    assert expand_goal(mara, {"do": "open", "what": "fridge"}) == ([("open", "fridge")], None)
+    assert expand_goal(mara, {"do": "put", "thing": "eggs", "on": "fridge"})[1] is None
+
+
+# ------------------------------------------------------------- research scenarios at home --
+def _play(world, name, **options):
+    """A scenario played live in ``world`` (as the world server and a fork play it)."""
+    from world.live_scenarios import Staged, ticks_for
+
+    staged = Staged(world)
+    runner = staged.play(name, dict(options, being="Ada"))
+    if isinstance(runner, dict):
+        return runner
+    for _ in range(ticks_for(900)):
+        staged.act("Ada", Action())
+        if runner.done:
+            break
+    assert runner.done, name
+    return runner.result
+
+
+def _home_world(folder):
+    world = World(seed=0, place=load_place(str(folder)), start="10:00")
+    world.join("Ada")
+    return world
+
+
+def test_the_research_scenarios_play_in_an_imported_home(homes, door_home):
+    folder = homes["json"].folder
+    result = _play(_home_world(folder), "false_belief")
+    assert result["truth"]["ball"] == "in the box" and result["answers"]["Teo looked first"] == "basket"
+    assert result["answers"]["Teo: Where is the ball?"].startswith("The ball is in the basket")
+    assert result["answers"]["Mara: Where does Teo think the ball is?"].startswith("Teo thinks the ball is in the basket")
+    result = _play(_home_world(folder), "true_belief")
+    assert result["truth"]["ball"] == "in the box" and result["answers"]["Teo looked first"] == "box"
+    result = _play(_home_world(folder), "unexpected_contents")
+    assert result["truth"]["box"].startswith("buttons")
+    assert result["answers"]["Ilse: What is in the box?"].startswith("Tea.")             # she never saw inside
+    for name in ("mirror_mark", "lookalike"):
+        result = _play(_home_world(folder), name, minutes=0.2)
+        assert result["measures"]["ticks"] > 0, name
+    # What a house lacks is said, not a crash.
+    assert _play(_home_world(folder), "film") == {"ok": False, "error": "film: this house has no television"}
+    error = _play(_home_world(folder), "second_order")["error"]
+    assert "window from its living room onto the garden" in error and "door out" in error
+    # With its front door labelled, Mara watches through the living room's window from the garden;
+    # the answers are what Teo and Mara came to believe.
+    result = _play(_home_world(door_home), "second_order")
+    assert result["truth"]["ball"] == "in the box"
+    probes = {p["kind"]: p["answer"] for p in result["probes"]}
+    saw = result["truth"]["teo_saw_mara"]
+    assert probes["perception"] == ("yes" if saw else "no") and probes["first_order_true"] == "in the box"
+    assert probes["second_order"] == ("in the box" if saw else "in the basket")
+
+
+def test_scenarios_are_staged_as_written_in_the_designed_house_varied_or_not():
+    from world.stages import DESIGNED, stage
+
+    for place in (default_place(), varied_place(None, 3, 1, 1.0)):
+        world = World(seed=0, place=place, people=False)
+        for name in DESIGNED:
+            assert stage(world, name) == DESIGNED[name], name
+
+
+def test_a_fork_lives_in_the_house_the_life_lives_in(tmp_path, homes):
+    from brain.research.targets import _room_problem, fork_house
+    from world.homes import house_of, last_house, note_house, place_for
+
+    checkpoint = tmp_path / "life.pt"
+    assert last_house(checkpoint) == {"home": None, "vary": False}
+    assert fork_house(checkpoint) == (None, True)                                   # the designed house
+    folder = str(homes["json"].folder)
+    home = World(seed=0, place=place_for(folder, vary=True, seed=4, level=0.3), people=False)
+    note_house(checkpoint, house_of(home), "inprocess")
+    lived = last_house(checkpoint)
+    assert lived == {"home": folder, "vary": True, "vary_seed": 4, "vary_level": 0.3}
+    place, people = fork_house(checkpoint, seed=9)
+    assert place.name == "synthetic" and place.info["variation"]["seed"] == 4 and people
+    assert _room_problem("kitchen", place) == "" and _room_problem("bedroom", place) == ""
+    assert "attic" in _room_problem("attic", place)
+    said = []
+    assert fork_house(checkpoint, {"home": str(tmp_path / "gone")}, log=said.append) == (None, True)
+    assert "not on this machine" in said[0]

@@ -62,9 +62,61 @@ The world walks them where they decide to go and handles the physics.
 
 Nell sleeps on the living-room sofa, which is a sofa bed in both worlds (it always had a
 place to lie: `bed` in `world/place.py` and `world/realistic/data/house.json`), so the
-house needed no new room. Woken at night, she stays awake while someone talks to her,
+house needed no new room.
+
+The routines name the designed house's spots. In an imported home (the owner's real
+home, `docs/houses.md`) each is mapped to the home's own: its front door, its fireplace,
+its stove, the room it calls the kitchen; where the home has nothing like a spot, the
+step is left out with the lines about it (no fire lit, no dinner cooked). The reference
+world does this (`world/household_spots.py`); the realistic world does not yet, and lives
+in an imported home without them. Woken at night, she stays awake while someone talks to her,
 then goes back to sleep. With her, someone is home every evening and every night; by day
 Mara is (the being is on its own in the house only while she is out in the garden).
+
+## How they talk with it
+
+They talk like people, not like a service that answers every line
+(`world/conversation.py`). A long soak found them doing that: a being that answered every
+line it heard got 547 answers in ten minutes of world time, all day long
+(`docs/soak.md`, finding A). Now each person decides, for each line said to them, whether
+to take a turn, and only then does anything speak for them (the template, their own
+model, or the model hosting them):
+
+- **One answer a turn.** Lines said to them while their answer is still to come (on their
+  lips, or their model still thinking) are part of the same turn. A turn waits for its
+  answer at most 15 s (a hosted person's grace, `reply_grace_seconds`, plus 3 s).
+- **Not every line.** A question, a greeting, goodbye, thanks, their own name, a wave, a
+  point or a touch is answered while the conversation lasts. Any other remark after the
+  first is answered about six times in ten; they listen to the rest.
+- **Conversations end.** After four to six answers they close it with a line of their own
+  ("Anyway, I'd better get on.", answering a question first if it was one) and go back
+  to what they were doing. For two to five minutes after, they start nothing with it and
+  answer only a question that names them, or a touch. A conversation nobody speaks in
+  for 20 s is over by itself. Nell, woken at night and talked to, ends it and sleeps again.
+- **At most six answers a minute** of world time, to anyone (closing lines and gestures
+  answered count). A hosted model's own unasked lines count too, and are refused past
+  it ("has said enough for now").
+
+The numbers are the constants at the top of `world/conversation.py` (`ANSWERS`,
+`REST_SECONDS`, `LAPSE_SECONDS`, `TURN_SECONDS`, `PER_MINUTE`, `REMARK_CHANCE`). They
+draw on each person's own random stream, so a seeded world plays the same conversations.
+The questions the measures and scenarios ask (`World.ask`) are not conversations and are
+never paced.
+
+**Names they are told.** "Nice to meet you, Not." was said 1,490 times on the soak's first
+day, because "i'm not sure" read as an introduction. A name is now read only from the
+clear forms (`world/minds.py`, `introduced_name`): "my name is X", "call me X", "I'm X"
+and "I am X". After "call me" and "I'm" the name must be written with a capital, and it is
+never a common word ("not", "fine", "here", "sorry", "tired", "back", "going"...). A name
+that is someone else's in the house ("I'm Mara", said to Mara) is an echo, not an
+introduction.
+
+**With a model.** The pacing is around every mind the same way. A person's own model
+(`world/people_minds.py`, `LLMMind`) is asked only for the turns they take, and what it
+answers is what they say. A hosted person's runner is told only of the lines that are
+their turn (`addressed`), and its answer within the grace is spoken as it is. The closing
+turn is the pacing's own (no model is asked for it). The Godot world's people
+(`people.gd`) are not paced yet.
 
 ## How it comes to like them, and how they feel
 
@@ -129,7 +181,8 @@ plays the people of the reference world and of the realistic world in Godot.
   day to the next. False beliefs arise by themselves: a ball moved while Teo was at
   school is remembered where he last saw it.
 - **What they decide.** Every `decide_every_seconds` of world time (10), and at once when
-  someone speaks to them, the model is asked what to say and what to do. It answers with
+  someone speaks to them and it is their turn (see "How they talk with it"), the model is
+  asked what to say and what to do. It answers with
   one JSON object: `{"say": "...", "goal": {"do": ...} or null, "note": "..."}`. A goal
   comes from a fixed menu (in the household file):
 

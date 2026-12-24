@@ -103,12 +103,12 @@
   ],
 
   "plans": {
-    "about": "Each plan: what they would say they are doing, whether the person is in the house while it runs, where they stand if the world starts in the middle of it, and its steps (arrive, leave, goto, fetch, put, give, say, wait, stand, sit, rest, fire, unlock, lock, shut, open, close, restock, tidy, put_away, drop, face, look, verb, screen).",
+    "about": "Each plan: what they would say they are doing, whether the person is in the house while it runs, where they stand if the world starts in the middle of it, and its steps (arrive, leave, goto, fetch, put, give, say, wait, stand, sit, rest, fire, unlock, lock, shut, open, close, restock, tidy, put_away, drop, face, look, verb, screen). They name the designed house's spots; another house (an imported home) maps each to its own or leaves the step out (world/household_spots.py). A say step's optional third element is the spot the line is about: it is said only where the house has that spot.",
     "mara_morning": {"doing": "putting the bread away", "present": true, "where": "kitchen", "steps": [["arrive"], ["goto", "porch"], ["unlock", "front_door"], ["goto", "kitchen"], ["restock"], ["say", "Good morning! I brought fresh bread."], ["wait", 900]]},
-    "garden": {"doing": "working in the garden", "present": true, "where": "garden_w", "steps": [["stand"], ["put_away"], ["say", "I'll be in the garden for a while."], ["goto", "garden_w"], ["wait", 6000]]},
+    "garden": {"doing": "working in the garden", "present": true, "where": "garden_w", "steps": [["stand"], ["put_away"], ["say", "I'll be in the garden for a while.", "garden_w"], ["goto", "garden_w"], ["wait", 6000]]},
     "lunch": {"doing": "having lunch", "present": true, "where": "kitchen", "steps": [["goto", "kitchen"], ["wait", 1500], ["say", "That was a good lunch."]]},
     "read": {"doing": "reading my book", "present": true, "where": "living", "steps": [["fetch", "book"], ["sit", "sofa"], ["say", "This book is all about clouds."], ["wait", 9000]]},
-    "light_fire": {"doing": "keeping the fire going", "present": true, "where": "living", "steps": [["stand"], ["put_away"], ["fire", true], ["say", "There, the fire is lit. That's warmer."], ["wait", 1200]]},
+    "light_fire": {"doing": "keeping the fire going", "present": true, "where": "living", "steps": [["stand"], ["put_away"], ["fire", true], ["say", "There, the fire is lit. That's warmer.", "hearth"], ["wait", 1200]]},
     "evening": {"doing": "tidying the kitchen", "present": true, "where": "kitchen", "steps": [["stand"], ["goto", "kitchen"], ["wait", 5000]]},
     "mara_leave": {"doing": "going home", "present": false, "where": "away", "steps": [["stand"], ["put_away"], ["fire", false], ["say", "Good night, everyone. Sleep well."], ["goto", "porch"], ["shut", "front_door"], ["lock", "front_door"], ["leave"]]},
     "teo_home": {"doing": "playing with my ball", "present": true, "where": "garden_e", "steps": [["arrive"], ["say", "I'm home!"], ["fetch", "ball"], ["goto", "garden_e"], ["say", "Watch me kick it!"], ["wait", 3000]]},
@@ -120,7 +120,7 @@
     "nell_morning": {"doing": "making tea", "present": true, "where": "kitchen", "steps": [["verb", "wake"], ["stand"], ["goto", "kitchen"], ["say", "Morning. Time for tea."], ["wait", 4200]]},
     "nell_study": {"doing": "reading in the study", "present": true, "where": "study", "steps": [["goto", "study"], ["wait", 7800]]},
     "nell_out": {"doing": "off to work", "present": false, "where": "away", "steps": [["stand"], ["put_away"], ["say", "I'm off to the shop. See you this evening!"], ["leave"]]},
-    "nell_home": {"doing": "cooking dinner", "present": true, "where": "kitchen", "steps": [["arrive"], ["say", "I'm home!"], ["goto", "kitchen"], ["put", "eggs", "stove"], ["put", "potatoes", "stove"], ["verb", "cook", "stove"], ["say", "Dinner's on."], ["wait", 40], ["say", "Dinner's ready. There's plenty, help yourself."], ["wait", 5000]]},
+    "nell_home": {"doing": "cooking dinner", "present": true, "where": "kitchen", "steps": [["arrive"], ["say", "I'm home!"], ["goto", "kitchen"], ["put", "eggs", "stove"], ["put", "potatoes", "stove"], ["verb", "cook", "stove"], ["say", "Dinner's on.", "stove"], ["wait", 40], ["say", "Dinner's ready. There's plenty, help yourself.", "stove"], ["wait", 5000]]},
     "nell_evening": {"doing": "watching a film", "present": true, "where": "living", "steps": [["stand"], ["goto", "living"], ["sit", "sofa"], ["screen", "play"], ["wait", 10000]]},
     "nell_late": {"doing": "reading before bed", "present": true, "where": "living", "steps": [["screen", "stop"], ["stand"], ["fetch", "book"], ["sit", "sofa"], ["say", "Just a few pages before bed."], ["wait", 10000]]}
   }

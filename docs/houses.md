@@ -90,6 +90,20 @@ stays reachable, and what stands on it moves with it. A piece in a corner, a bui
 bath...) or one someone is sitting or lying on when the day changes stays where it is.
 The scenarios play the same in a varied house (`tests/test_houses.py`).
 
+**The research scenarios in a home.** In the designed house, varied or not, a scenario
+stands bodies and puts things exactly where it was written to. In any other house
+(`world/stages.py`) the same staging is laid out around what the house has: the free floor
+of the room it calls the living room for the ball, the basket and the box, with the being
+where it sees them and another room Teo goes to that has no sight of them (even with every
+door open); the tin where the house keeps it, and a room Ilse comes in from; the mirror and
+the floor before it; the television; a window of the living room onto the garden, with a
+door out, for the second-order scenario (whose answers then follow what Teo actually saw:
+`truth.teo_saw_mara`). A house without what a scenario needs is told so ("film: this house
+has no television"). A fork's world is built in the house the life lives in
+(`docs/research/protocols.md`). Tested on the sample imports: false and true belief,
+unexpected contents, the mirror and the look-alike play in the two-room scan; second order
+in the scan with its front door labelled.
+
 **The variation is reported** so the research record can store it: the realistic world's
 `hello` (and admin `house`, with the last 30 days) has `house: {name, source, vary,
 variation}`; each new variation is a `house` entry in its log (admin `log`) and a printed
@@ -169,7 +183,7 @@ The same report is kept in `house.json` (`import`). What it does:
    id: bed `bed`, sofa `sofa` (a seat and a back, three seats), the first table in a
    kitchen or dining room `table` (a second table elsewhere is the `desk`), a low kitchen
    cabinet `counter`, a cabinet 0.5–1.7 m high outside a kitchen `shelf`, refrigerator
-   `fridge`, stove `stove`, oven `oven`, sink `sink` (`drink`), television `tv` (its
+   `fridge` (its door opens: what is put in it is inside, unseen while it is shut), stove `stove`, oven `oven`, sink `sink` (`drink`), television `tv` (its
    screen facing the room: films play on it), fireplace `hearth` (a fire to light),
    chairs, toilet and bench with a seat, the bath to lie in, storage, washer, dishwasher,
    stairs. Each faces away from the wall it stands against; each gets a place to stand at
@@ -184,10 +198,30 @@ The same report is kept in `house.json` (`import`). What it does:
    kitchen table, counter, shelf, desk, TV, sink, stove, fridge, hearth, the front door,
    a window to the outside, the living room, kitchen and bedroom.
 
-**The household.** Its routines were written for the designed house (they need a front
-door, a hearth, a study...), so an imported home is lived in *without* the household
-(`"household": false` in `house.json`; real people visit). Set it to `true` to bring them
-anyway; the report's missing list says what their routines will not find.
+**The household.** Its routines were written for the designed house: they name its spots
+(the porch, the front door, the kitchen, the study, the hearth, the stove, the sofa). In
+an imported home each is mapped to the home's own (`world/household_spots.py`), so the
+household lives in any house (`"household": true` in `house.json`; `false` keeps them out,
+and real people visit):
+
+* a spot the home has under that name is itself; one it has under another name is that
+  (the door to the outside for `front_door`, a fireplace for `hearth`, the stove, another
+  seat for `sofa`, the same kind of thing for a thing);
+* a room the home does not have is the room the importer names for it (`room_aliases`:
+  no kitchen here, so the kitchen is the living room);
+* the porch and the garden only if a door leads outside; a scan without its front door is
+  entered and left by the room nearest the gate, as if by a door the scan missed (label
+  the front door and they use it, and Mara locks it at night);
+* a spot it has nothing like is left out of the routines, with the lines about it: with
+  no hearth Mara lights no fire and does not say "There, the fire is lit"; with no stove
+  Nell cooks nothing and does not call dinner. A model hosting a person asking for a goal
+  that needs it is told so ("cook: there is no stove in this house").
+
+The importer's report says what each became (`the household's routines here`, also in
+`house.json`'s `import.household`). The designed house, varied or not, is unchanged:
+every spot is its own. A home imported before this says `"household": false`: set it to
+`true`, or import it again. The realistic world (Godot) lives in an imported home without
+the household for now: its people (`people.gd`) do not map the spots yet.
 
 ### The labels file
 
@@ -287,7 +321,9 @@ The procedure for the move from the designed house to the real home:
   chords); rooms are unions of rectangles in the aligned frame (a room at an odd angle
   is its bounding rectangles).
 * A scanned object turned off the walls' axes is its axis-aligned bounding box.
-* The fridge is a `fridge` (seen, bumped into, approached); opening it needs the body's
-  skills to know furniture doors.
+* The fridge opens and closes like the box's lid (`opens` in `house.json`; a fridge
+  imported before is openable all the same): the being and the people open it, put
+  things in and take them out, and what is in it is out of sight and reach while it is
+  shut. The realistic world (Godot) draws it shut and does not open it yet.
 * RoomPlan does not see mirrors, small things, lamps or curtains: the importer assigns or
   places them, and says so.

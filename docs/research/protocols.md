@@ -274,7 +274,11 @@ experiments/<id>/              never committed (/experiments/ in .gitignore; --e
   its options: by default that would be the life's own `research/`. A record outside the
   experiment is refused.
 * **Its world** is the reference world in this process by default (seeded; `--library` gives
-  it the owner's films), or `--world godot`: a Godot world started for it on a free port of
+  it the owner's films), built in the house the life lives in: the designed house, or its
+  imported home (varied as the life's was), from the house history the fork copies beside
+  the checkpoint (`world.homes.last_house`; a home not on this machine: the designed house,
+  said). Scenarios are laid out in that house (`world/stages.py`; `docs/houses.md`). Or
+  `--world godot`: a Godot world started for it on a free port of
   this machine (127.0.0.1, lockstep, simulated clock, its own admin token in the run), or a
   world served for it at `ws://...` (never the life's own).
 * **Runs start from the same fork** (a kept one). Each run gets a fresh working copy (above).

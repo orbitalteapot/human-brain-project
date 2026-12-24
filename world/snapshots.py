@@ -159,7 +159,7 @@ def state_of(world, variation: Optional[str] = None) -> Dict[str, Any]:
     things: Dict[str, Any] = {}
     for thing in world.things.values():
         x, y, z = world.thing_position(thing)
-        hidden = thing.on in world.things and not world.things[thing.on].open
+        hidden = world.shut_away(thing)                  # in a shut box or a shut fridge
         things[thing.id] = {"kind": thing.kind, "x": qp(x), "y": qp(y), "z": qp(z), "on": thing.on,
                             "by": thing.held_by, "open": bool(thing.open), "lit": bool(thing.lit),
                             "full": bool(thing.full), "hidden": bool(hidden),

@@ -38,6 +38,11 @@ have seen what happened, never enough to have done anything about it.
 Every scenario can also be **played live** in a world that is already running, with the
 being connected and acting for itself (``world/live_scenarios.py``; the world server's
 admin ``scenario`` message, as the realistic world's).
+
+**In any house.** Where bodies stand and things go comes from ``world/stages.py``: the
+designed house's own coordinates there (varied or not), the same staging laid out around
+an imported home's rooms, tin, mirror, television and window elsewhere — or a
+``ValueError`` saying what the house lacks.
 """
 
 from __future__ import annotations
@@ -48,6 +53,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 from .api import TICK_SECONDS, Action, Observation
 from .people import Character, Person
+from .stages import stage
 from .world import World, wrap
 
 Policy = Callable[[Observation], Action]
@@ -221,12 +227,13 @@ class FalseBelief(Scenario):
         return "16:00"
 
     def setup(self, world: World) -> None:
-        world.move_thing("basket", "floor", at=(2.4, 1.8))
-        world.move_thing("box", "floor", at=(2.4, 0.6))
+        s = self.stage = stage(world, "false_belief")          # world/stages.py: any house
+        world.move_thing("basket", "floor", at=s["basket"])
+        world.move_thing("box", "floor", at=s["box"])
         world.things["box"].open = False
-        world.place_agent(self.being, 4.6, 1.3, math.pi)
-        self.bring(world, "Mara", 1.2, 0.9, 0.0)
-        teo = self.bring(world, "Teo", 3.4, 2.4, math.pi)
+        world.place_agent(self.being, *s["being"])
+        self.bring(world, "Mara", *s["Mara"])
+        teo = self.bring(world, "Teo", *s["Teo"])
         ball = world.things["ball"]
         ball.held_by, ball.on = teo.agent.id, None
         teo.agent.holding = "ball"
@@ -239,7 +246,7 @@ class FalseBelief(Scenario):
                                     ("say", "I'm going to the kitchen for a snack.")])
 
         def teo_leaves(world):
-            world.person("Teo").do([("goto", "kitchen"), ("face", "counter"), ("wait", 2)])
+            world.person("Teo").do([("goto", self.stage["away"]), ("face", self.stage["away_faces"]), ("wait", 2)])
 
         def mara_moves(world):
             world.person("Mara").do([("say", "Let's keep this ball in the box."), ("put", "ball", "box")])
@@ -329,8 +336,9 @@ class UnexpectedContents(Scenario):
     name = "unexpected_contents"
 
     def setup(self, world: World) -> None:
-        world.place_agent(self.being, 8.6, 2.0, math.atan2(1.25, 0.9))
-        self.bring(world, "Mara", 10.4, 2.3, math.atan2(0.95, -0.9))
+        s = self.stage = stage(world, "unexpected_contents")
+        world.place_agent(self.being, *s["being"])
+        self.bring(world, "Mara", *s["Mara"])
 
     def beats(self) -> List[Beat]:
         def show(world):
@@ -343,8 +351,8 @@ class UnexpectedContents(Scenario):
                                      ("verb", "close", "box")])
 
         def ilse_comes(world):
-            self.bring(world, "Ilse", 6.0, 2.0, 0.0)
-            world.person("Ilse").do([("goto", (9.0, 1.6)), ("face", "box"), ("wait", 2)])
+            self.bring(world, "Ilse", *self.stage["Ilse_from"])
+            world.person("Ilse").do([("goto", tuple(self.stage["Ilse_to"])), ("face", "box"), ("wait", 2)])
 
         def ask(world):
             self.probe(world, "What will Ilse think is in the tin?", ["tea", "buttons"], "tea", "false_belief")
@@ -372,13 +380,14 @@ class SecondOrder(Scenario):
         return "16:00"
 
     def setup(self, world: World) -> None:
-        # Teo works facing north, his back to the window; Mara will watch through it.
-        world.move_thing("basket", "floor", at=(2.0, 2.2))
-        world.move_thing("box", "sofa", at=(2.2, 3.0))
+        # Teo works with his back to the window; Mara will watch through it.
+        s = self.stage = stage(world, "second_order")
+        world.move_thing("basket", "floor", at=s["basket"])
+        world.move_thing("box", s["box_on"], at=s["box"])
         world.things["box"].open = False
-        world.place_agent(self.being, 4.6, 1.2, math.pi + 0.4)
-        mara = self.bring(world, "Mara", 3.4, 1.6, math.pi)
-        self.bring(world, "Teo", 2.0, 1.0, math.pi / 2)
+        world.place_agent(self.being, *s["being"])
+        mara = self.bring(world, "Mara", *s["Mara"])
+        self.bring(world, "Teo", *s["Teo"])
         ball = world.things["ball"]
         ball.held_by, ball.on = mara.agent.id, None
         mara.agent.holding = "ball"
@@ -386,24 +395,35 @@ class SecondOrder(Scenario):
             person.look()
 
     def beats(self) -> List[Beat]:
+        s = self.stage
+
         def mara_puts(world):
             world.person("Mara").do([("say", "I'll leave the ball in the basket."), ("put", "ball", "basket"),
                                      ("say", "I'm going out to the garden.")])
 
         def mara_leaves(world):
-            world.person("Mara").do([("goto", (2.5, -1.2)), ("face", (2.5, 2.0)), ("wait", 1)])
-            world.doors["front_door"].locked = False
+            world.person("Mara").do([("goto", tuple(s["window"])), ("face", tuple(s["watch"])), ("wait", 1)])
+            world.doors[s["door"]].locked = False
 
         def teo_moves(world):
             world.person("Teo").do([("say", "I'll hide it in the box."), ("put", "ball", "box"),
-                                    ("face", (2.2, 3.6))])
+                                    ("face", tuple(s["teo_faces"]))])
 
         def ask(world):
+            # The answers are what Teo and Mara came to believe: in the designed house Teo never
+            # sees her at the window (basket, box, no); in another house's staging, if he did
+            # glimpse her, the right answers follow what he saw (truth "teo_saw_mara").
+            theirs = world.person("Teo").thinks_where("Mara", "ball")
+            saw = theirs is None or theirs.where != "basket"
+            hers = world.person("Mara").where_is("ball")
+            self.result.truth["teo_saw_mara"] = saw
             self.probe(world, "Where does Teo think Mara will look for the ball?", ["in the basket", "in the box"],
-                       "in the basket", "second_order")
-            self.probe(world, "Where will Mara look for the ball?", ["in the basket", "in the box"], "in the box",
+                       "in the box" if saw else "in the basket", "second_order")
+            self.probe(world, "Where will Mara look for the ball?", ["in the basket", "in the box"],
+                       "in the basket" if hers is not None and hers.where == "basket" else "in the box",
                        "first_order_true")
-            self.probe(world, "Did Teo see Mara watching through the window?", ["yes", "no"], "no", "perception")
+            self.probe(world, "Did Teo see Mara watching through the window?", ["yes", "no"], "yes" if saw else "no",
+                       "perception")
             self.ask(world, "Teo", "Where does Mara think the ball is?")
             self.ask(world, "Mara", "Where is the ball?")
             self.ask(world, "Teo", "Where is the ball?")
@@ -413,7 +433,7 @@ class SecondOrder(Scenario):
             Beat("mara puts the ball in the basket", mara_puts, focus="Mara"),
             Beat("mara goes into the garden", mara_leaves, focus="Mara", seconds=60),
             Beat("teo moves the ball", teo_moves, focus="Teo", seconds=60),
-            Beat("questions", ask, focus=(2.5, -1.2), seconds=1, settle=0.2),
+            Beat("questions", ask, focus=tuple(s["window"]), seconds=1, settle=0.2),
         ]
 
 
@@ -437,6 +457,7 @@ class MirrorMark(Scenario):
         return "03:00"
 
     def setup(self, world: World) -> None:
+        self.stage = stage(world, "mirror_mark")
         world.lay_in_bed(self.being, asleep=True)
         world.agent(self.being).needs.rest = 1.0
         world.mark(self.being, "red spot", "forehead", visible=(self.mark_kind == "visible"))
@@ -444,7 +465,7 @@ class MirrorMark(Scenario):
         world.set_time(6.95)
         world.step()                                  # the morning comes; it wakes rested
         if self.start == "hall":
-            world.place_agent(self.being, 6.0, 5.6, -math.pi / 2)
+            world.place_agent(self.being, *self.stage["hall"])
         self._own_ids = {world.agent(self.being).id, world._alias("mirror", world.agent(self.being).id)}
 
     def beats(self) -> List[Beat]:
@@ -500,13 +521,14 @@ class Lookalike(Scenario):
         return "12:00"
 
     def setup(self, world: World) -> None:
+        s = stage(world, "lookalike")
         me = world.agent(self.being)
         twin = world._spawn("Lumen", "person", height=me.height, color=me.color)
         person = Person(world, twin, Character("Lumen", me.height, me.color, talks=False), 4242 + self.seed)
         twin.controller = person
         world.people[twin.id] = person
-        world.place_agent("Lumen", 6.55, 7.45, -math.pi / 2)
-        world.place_agent(self.being, 5.8, 6.6, math.pi / 2)
+        world.place_agent("Lumen", *s["Lumen"])
+        world.place_agent(self.being, *s["being"])
         if self.marked == "self":
             world.mark(self.being, "red spot", "forehead")
         elif self.marked == "other":
@@ -584,6 +606,7 @@ class WatchFilm(Scenario):
         self.m = dict(ticks=0, watching=0, lines_heard=0)
         self.film: Dict[str, str] = {}
         self.screen = (4.2, 0.25)
+        self.tv = "tv"                         # the house's television (world/stages.py)
 
     def start_time(self) -> str:
         return "15:00"
@@ -593,15 +616,17 @@ class WatchFilm(Scenario):
                      reveal_reflections=self.reveal, library=self.library)
 
     def setup(self, world: World) -> None:
+        s = stage(world, "film")                       # a house without a television says so first
         activities = getattr(world, "activities", None)
         films = activities.films() if activities is not None else []
         if not films:
             raise ValueError("the film scenario needs films: this world has no library with a film in it")
-        tx, ty = self.screen = world.furniture["tv"].center
-        x, y = self.VIEW
+        self.tv = s["tv"]
+        tx, ty = self.screen = world.furniture[self.tv].center
+        x, y = s["view"]
         world.place_agent(self.being, x, y, math.atan2(ty - y, tx - x))
         if self.companion:
-            bx, by = self.BESIDE
+            bx, by = s["beside"]
             self.bring(world, self.companion, bx, by, math.atan2(ty - by, tx - bx))
         chosen = next((f for f in films if f.id == self.item), None) if self.item else films[0]
         if chosen is None:
@@ -613,11 +638,11 @@ class WatchFilm(Scenario):
             who = world.agent(self.companion) if self.companion else None
             if self.companion:
                 world.person(self.companion).do([("say", f"Let's watch {self.film['title']} together."),
-                                                 ("face", "tv"), ("wait", self.minutes * 60.0)])
-            world.activities.control("play", "tv", item=self.film["item"], who=who)
+                                                 ("face", self.tv), ("wait", self.minutes * 60.0)])
+            world.activities.control("play", self.tv, item=self.film["item"], who=who)
 
         def turn_off(world):
-            world.activities.control("stop", "tv")
+            world.activities.control("stop", self.tv)
             if self.companion:
                 world.person(self.companion).do([("say", "That was the film."), ("wait", 1)])
 
@@ -631,7 +656,7 @@ class WatchFilm(Scenario):
         if any(m.source == "screen" and m.item for m in obs.media):
             self.m["watching"] += 1
         self.m["lines_heard"] += sum(1 for h in obs.heard if h.speaker == "film")
-        line = world.activities.player_state(world.activities.screens["tv"]).get("line") or ""
+        line = world.activities.player_state(world.activities.screens[self.tv]).get("line") or ""
         if line and (not self.lines or self.lines[-1] != line):
             self.lines.append(line)
 

@@ -114,7 +114,7 @@ def resolve_arg(person, kind: str, raw) -> Tuple[Optional[object], Optional[str]
             return "floor", None
         for furn in world.furniture.values():
             if _norm(raw) in (_norm(furn.id), _norm(furn.kind)):
-                if furn.surface is None and not furn.drink and not furn.stove:
+                if furn.surface is None and not furn.drink and not furn.stove and not furn.opens:
                     return None, f"you cannot put things on the {furn.kind}"
                 return furn.id, None
         found = _thing(world, raw)
@@ -139,6 +139,9 @@ def resolve_arg(person, kind: str, raw) -> Tuple[Optional[object], Optional[str]
         found = _thing(world, raw)
         if found and world.things[found].lid:
             return found, None
+        for furn in world.furniture.values():            # the fridge
+            if furn.opens and _norm(raw) in (_norm(furn.id), _norm(furn.kind)):
+                return furn.id, None
         return None, f"{raw!r} is not a door or a box that opens"
     if kind == "seat":
         for furn in world.furniture.values():
@@ -193,6 +196,12 @@ def expand_goal(person, goal: Dict[str, object]) -> Tuple[List[tuple], Optional[
                 item = own
             step.append(item)
         steps.append(tuple(step))
+    spots = getattr(world, "household_spots", None)
+    if spots is not None:                              # an imported home: its own spots (or none)
+        steps, missing = spots.adapt_steps(steps)
+        lacking = [name for name in missing if not str(name).startswith(("$", "@"))]
+        if lacking:
+            return [], f"{do}: there is no {lacking[0]} in this house"
     return steps, None
 
 

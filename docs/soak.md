@@ -262,6 +262,15 @@ print(len(heard), set(heard))                  # 547 {'Nice to meet you, Not.'}
 Suggested: a person tires of a conversation (a few exchanges, then a cooldown), and the
 introduction pattern refuses words that are not names ("not", "going", "sure", ...).
 
+**Fixed** (the household's side; the life's Mind answering every line it hears is
+`brain/agency/mind.py`'s, still open there). The people take turns (`world/conversation.py`):
+one answer a turn, not every remark answered, a conversation closed after four to six answers
+and two to five minutes' rest from it, at most six answers a minute, around the templates,
+a person's own model and a hosting model alike. Names are read only from clear forms
+(`world/minds.py`, `introduced_name`). The reproduction above now hears 5 lines, the last
+her closing one; a being saying something every tick hears at most six a minute. Tests:
+`tests/test_conversation.py`; how they talk: `docs/people.md`, "How they talk with it".
+
 **B. What the life keeps adding to, for as long as the process lives** (`brain/agency/mind.py`,
 `live_in_world.py`, `brain/memory/state.py`, `brain/memory/recollection.py`). The per-day table's
 `watch` columns: `Mind.decisions` (kept whole in memory; trimmed to the newest 20,000 only in
@@ -363,6 +372,11 @@ its capacity, and give the night's throwaway sessions a small one.
 `heard`, `events` and `sounds` grow until someone calls `observe` for it. The served world's
 clients do; an in-process script, scenario or test that joins a visitor and only speaks (the
 soak's first version, its owner) makes a list that grows every tick.
+
+**Fixed.** A body that has not observed keeps the newest `UNOBSERVED_KEEP` (600, in
+`world/world.py`: two minutes of world time with something heard every tick) of each; the
+oldest are dropped and counted (`Agent.dropped`). Test:
+`test_a_visitor_that_never_observes_keeps_only_the_newest` (`tests/test_world_people.py`).
 
 **H. A fork knows the life as of its last save.** The lifelog is written as things happen, but
 the people memory and the mind state only at the night's save: a protocol at 14:00 on a fork

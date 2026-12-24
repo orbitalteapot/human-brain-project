@@ -31,6 +31,11 @@ is moved while someone is out.
 People are never stuck for good: if a step makes no progress for eight seconds they
 skip the waypoint, and after twenty they step there directly (documented, rare).
 
+**Talk is paced like people's** (``world/conversation.py``): one answer a turn, not every
+remark answered, a conversation closed after a few answers and a rest from it after, and
+at most a few answers a minute. The pacing decides whether they answer at all; the
+template, the person's own model, or the model hosting them decides what they say.
+
 **Household modes** (``world/household_control.py``, ``docs/research/household.md``): for
 an experiment the owner or a protocol sets the household ``normal``, ``quiet`` (they stay,
 start no conversation, put nothing on, and answer only the being), ``elsewhere`` (they
@@ -54,6 +59,7 @@ from pathlib import Path
 from typing import Deque, Dict, List, Optional, Tuple
 
 from .api import TICK_SECONDS, Action, Body, Observation
+from .conversation import TURN_SECONDS, Conversations
 from .moods import Mood                                     # friendship: how they feel
 from .world import PERSON_FIELD_OF_VIEW, PERSON_VERTICAL_VIEW, MIN_LIGHT, TURN_RATE, WALK_SPEED, Agent
 
@@ -172,11 +178,15 @@ class Person:
         self.state: Dict[str, object] = {}
         self.scripted = False
         self.current: Optional[Tuple[int, int]] = None
-        self.replies: List[Tuple[int, str]] = []
+        self.replies: List[Tuple[int, str, str]] = []     # (due tick, line, whom it answers or "")
         self.inbox: List[Tuple[Agent, str, float]] = []
         self.greeted: Dict[str, int] = {}
         self.introduced: set = set()
         self.conversing: Dict[str, int] = {}
+        # Turns, conversations that end, and a bound a minute (world/conversation.py), on
+        # a random stream of their own (the routines' stream is untouched).
+        self.conversations = Conversations(seed=20_000 + seed)
+        self._thinking: Deque[str] = deque()          # whom their own model is still answering
         self.reacted: set = set()
         self.doing = "idle"
         self.routine = "idle"                       # the routine plan running (or held behind a goal)
@@ -341,11 +351,18 @@ class Person:
             box = world.things.get(belief.where) if belief.where in world.things else None
             if box is not None and box.lid and not box.open:
                 continue
+            furn = world.furniture.get(belief.where)
+            if furn is not None and furn.opens and not furn.open:
+                continue                               # a shut fridge shows nothing of what is in it
             dx, dy = belief.x - ex, belief.y - ey
             distance = math.hypot(dx, dy)
             if distance > 6.0:
                 continue
             if distance > 0.3 and abs(_wrap(math.atan2(dy, dx) - yaw)) > fov / 2.0:
+                continue
+            # Out of the eyes' vertical field (a thing at their feet, looked over): not looked at,
+            # so not missed — as ``look`` would not have seen it there either.
+            if abs(math.atan2(belief.z + 0.05 - ez, distance) - me.gaze_pitch) > PERSON_VERTICAL_VIEW / 2.0:
                 continue
             if world.light_at(belief.x, belief.y, belief.z) < MIN_LIGHT:
                 continue
@@ -400,20 +417,29 @@ class Person:
     def touched_by(self, other: Agent) -> None:
         if not self.character.talks:
             return
+        turn = self.conversations.turn(self.world.tick, other.id, kind="touch")
+        if turn is None:
+            return                                   # felt; their answer to it is still to come
         name = other.name if other.id in self.agent.known else ""
-        self._queue(f"Oh! Hello{', ' + name if name else ''}.", soon=True, reply=other.kind == "being")
-        self.conversing[other.id] = self.world.tick
+        line = f"Oh! Hello{', ' + name if name else ''}."
+        if turn == "close":
+            line += " " + self.conversations.closing()
+            self.conversing.pop(other.id, None)
+        elif other.id in self.conversations.open:
+            self.conversing[other.id] = self.world.tick
+        self._queue(line, soon=True, reply=other.kind == "being", to=other.id)
 
     def answer(self, question: str, asker: Optional[Agent] = None) -> str:
         return self.world.mind.answer(self, asker, question)
 
-    def _queue(self, text: str, soon: bool = False, reply: bool = False) -> None:
+    def _queue(self, text: str, soon: bool = False, reply: bool = False, to: str = "") -> None:
         """A line to say soon. ``reply``: it answers someone; in ``quiet`` nothing else is
-        said, and ``away`` says nothing (a scenario's script outranks both)."""
+        said, and ``away`` says nothing (a scenario's script outranks both). ``to``: the
+        body whose turn it answers (``world/conversation.py``)."""
         if not self.scripted and (self.mode == "away" or (self.mode == "quiet" and not reply)):
             return
         delay = 1 if soon else 2 + self.rng.randrange(4)
-        self.replies.append((self.world.tick + delay, text))
+        self.replies.append((self.world.tick + delay, text, to))
 
     def _addressed(self, speaker: Agent, text: str) -> bool:
         world, me = self.world, self.agent
@@ -452,9 +478,8 @@ class Person:
                 if other.gesture and (other.id, other.gesture_until) not in self.reacted:
                     self.reacted.add((other.id, other.gesture_until))
                     if self.mode == "quiet" and other.kind == "being" and other.gesture == "wave":
-                        self._queue("Hello there!" if other.id not in me.known else f"Hello, {other.name}!",
-                                    reply=True)
-                        self.conversing[other.id] = world.tick
+                        self._gesture_turn(other, "Hello there!" if other.id not in me.known
+                                           else f"Hello, {other.name}!", reply=True)
                 continue
             if self.greeted.get(other.id) != world.day and item.distance < 6.0:
                 self.greeted[other.id] = world.day
@@ -465,14 +490,27 @@ class Person:
                     self.introduced.add(other.id)
                     line += f" I'm {me.name}."
                 self._queue(line)
+                self.conversations.opened(world.tick, other.id)     # they began it: it counts
                 self.conversing[other.id] = world.tick
             if other.gesture and (other.id, other.gesture_until) not in self.reacted:
                 self.reacted.add((other.id, other.gesture_until))
                 if other.gesture == "wave":
-                    self._queue("Hello there!" if other.id not in me.known else f"Hello, {other.name}!")
+                    self._gesture_turn(other, "Hello there!" if other.id not in me.known else f"Hello, {other.name}!")
                 elif other.gesture == "point" and other.gesture_target:
-                    self._queue(self.world.mind.name_of(self, other, other.gesture_target))
-                self.conversing[other.id] = world.tick
+                    self._gesture_turn(other, self.world.mind.name_of(self, other, other.gesture_target))
+
+    def _gesture_turn(self, other: Agent, line: str, reply: bool = False) -> None:
+        """A wave or a point answered, when it is their turn (``world/conversation.py``)."""
+        world = self.world
+        turn = self.conversations.turn(world.tick, other.id, kind="gesture")
+        if turn is None:
+            return
+        if turn == "close":
+            line = f"{line} {self.conversations.closing()}"
+            self.conversing.pop(other.id, None)
+        elif other.id in self.conversations.open:
+            self.conversing[other.id] = world.tick
+        self._queue(line, reply=reply, to=other.id)
 
     # ------------------------------------------------------------- schedule --
     def _jitter(self, day: int, index: int) -> float:
@@ -517,12 +555,14 @@ class Person:
                 self.plan = deque([rest])
         self.doing = self.routine = name
         if self.character.key:
-            door = world.doors.get("front_door")
+            spots = world.household_spots
+            door = world.doors.get(spots.door_out) if spots.door_out else None
             if door is not None:
                 world._set_door(door, False)
                 door.locked = not present
-            if name in ("light_fire", "evening"):
-                world.set_fire(True)
+            hearth, _ = spots.spot("hearth")
+            if name in ("light_fire", "evening") and hearth is not None:
+                world.set_fire(True, hearth)
 
     def _schedule(self) -> None:
         if self.scripted:
@@ -570,11 +610,10 @@ class Person:
         self._check_goal()
         if hasattr(world.mind, "poll"):
             for text in world.mind.poll(self):
-                self._queue(text, soon=True, reply=True)
+                self._queue(text, soon=True, reply=True, to=self._thinking.popleft() if self._thinking else "")
         for speaker, text, level in self.inbox:
             if self.character.talks and self._addressed(speaker, text) and self._may_answer(speaker):
-                self.conversing[speaker.id] = world.tick
-                self._respond(speaker, text)
+                self._take_turn(speaker, text)
         self.inbox = []
         self._answer_awaiting()
         if self.mode == "elsewhere" and me.present and not self.scripted:
@@ -590,12 +629,48 @@ class Person:
                 first = min(due)
                 self.replies.remove(first)
                 action.say = first[1]
+                if first[2]:
+                    self.conversations.said(first[2])     # the turn is over
         return action
 
+    def _take_turn(self, speaker: Agent, text: str) -> None:
+        """A line said to them: answered if it is their turn (``world/conversation.py``),
+        by whatever speaks for them (``_respond``), or the conversation closed."""
+        world, me = self.world, self.agent
+        named = me.name.lower() in _words(text)
+        grace = TURN_SECONDS
+        if self.hosted and not self.scripted:            # their model's grace, and a little more
+            grace = max(grace, float(world.host_settings.get("reply_grace_seconds", 12.0)) + 3.0)
+        turn = self.conversations.turn(world.tick, speaker.id, text, named=named, grace_seconds=grace)
+        if turn is None:
+            return
+        if turn == "close":
+            self._close_conversation(speaker, text)
+            return
+        if speaker.id in self.conversations.open:      # a question by name while resting: no new one
+            self.conversing[speaker.id] = world.tick
+        self._respond(speaker, text)
+
+    def _close_conversation(self, speaker: Agent, text: str) -> None:
+        """Their last turn: a question is still answered (from their beliefs), then they
+        close the conversation and go back to what they were doing. The closing turn is
+        the pacing's own: no model is asked for it."""
+        from .minds import TemplateMind
+
+        world = self.world
+        mind = world.mind if isinstance(world.mind, TemplateMind) else TemplateMind()
+        answer = TemplateMind.grounded(mind, self, speaker, text) if text else None
+        line = self.conversations.closing()
+        self.conversing.pop(speaker.id, None)
+        self._queue(f"{answer} {line}" if answer else line, reply=True, to=speaker.id)
+        if self.hosted:
+            self._note_addressed(speaker, text, "closed")
+
     def _respond(self, speaker: Agent, text: str) -> None:
-        """Someone spoke to this person. Hosted (and no scenario running), their model
-        gets ``reply_grace_seconds`` to answer, and the template answers if it has not;
-        a question about what they are is always the owner's (``world/nature.py``)."""
+        """Someone spoke to this person and it is their turn. Hosted (and no scenario
+        running), their model gets ``reply_grace_seconds`` to answer, and the template
+        answers if it has not; a question about what they are is always the owner's
+        (``world/nature.py``)."""
         world = self.world
         nature = world.nature
         if self.hosted and not self.scripted and not nature.asks(text):
@@ -604,11 +679,16 @@ class Person:
             fallback = TemplateMind.reply(mind, self, speaker, text)        # grounded in beliefs; may learn
             uid = self._note_addressed(speaker, text, None)
             grace = float(world.host_settings.get("reply_grace_seconds", 12.0))
-            self._awaiting[uid] = {"fallback": fallback, "due": world.tick + max(1, int(grace / TICK_SECONDS))}
+            self._awaiting[uid] = {"fallback": fallback, "due": world.tick + max(1, int(grace / TICK_SECONDS)),
+                                   "to": speaker.id}
             return
         reply = world.mind.reply(self, speaker, text)
         if reply:
-            self._queue(reply, reply=True)
+            self._queue(reply, reply=True, to=speaker.id)
+        elif hasattr(world.mind, "poll"):
+            self._thinking.append(speaker.id)            # their model is answering: the turn waits
+        else:
+            self.conversations.said(speaker.id)          # nothing to say after all
         if self.hosted:
             self._note_addressed(speaker, text, "deflected" if nature.asks(text) else "template")
 
@@ -629,7 +709,9 @@ class Person:
             if all_ or tick >= entry["due"]:
                 del self._awaiting[uid]
                 if entry["fallback"]:
-                    self._queue(str(entry["fallback"]), soon=True, reply=True)
+                    self._queue(str(entry["fallback"]), soon=True, reply=True, to=str(entry.get("to", "")))
+                else:
+                    self.conversations.said(str(entry.get("to", "")))
 
     def after_tick(self) -> None:
         world, me = self.world, self.agent
@@ -837,7 +919,8 @@ class Person:
             if target in world.furniture or target in world.things:
                 out.append(at(target))
         elif kind == "fire":
-            out.append(at("hearth") if "hearth" in world.furniture else None)
+            hearth = step[2] if len(step) > 2 else "hearth"
+            out.append(at(hearth) if hearth in world.furniture else None)
         elif kind in ("open", "close") and len(step) > 1 and step[1] in world.things:
             out.append(at(step[1]))
         elif kind == "verb" and len(step) > 2 and step[2] and step[2] != me.id:
@@ -950,12 +1033,17 @@ class Person:
         if self.mode == "elsewhere" and any(self._leads_in(step) for step in steps):
             return False, f"keep out of the {self.mode_room} for now (household mode: elsewhere)"
         if say and do == "talk":
-            line, _ = self.world.nature.guard(" ".join(str(say).split())[:300], me.name)
-            steps.append(("say", line))
+            answered = None
             try:
-                self._awaiting.pop(int(reply_to), None)
+                answered = self._awaiting.pop(int(reply_to), None)
             except (TypeError, ValueError):
                 pass
+            if answered is None:                         # words of their own: the minute's bound
+                if not self.conversations.may_say(world.tick):
+                    return False, self._enough()
+                self.conversations.spoke(world.tick)
+            line, _ = self.world.nature.guard(" ".join(str(say).split())[:300], me.name)
+            steps.append(("say", line))
         saved = self.goal["saved"] if self.goal is not None else (self.plan, self.routine)
         if self.goal is not None:
             self._end_goal("cancelled", "a new goal", restore=False)
@@ -983,15 +1071,28 @@ class Person:
         if self.mode == "quiet" and reply_to is None:
             return False, "the household is quiet: speak only when the young one speaks to you", None
         text, why = self.world.nature.guard(text, me.name)
+        to = ""
         if reply_to is not None:
             try:
                 reply_to = int(reply_to)
             except (TypeError, ValueError):
                 return False, "reply_to is the id of what was said to them", None
-            if self._awaiting.pop(reply_to, None) is None:
+            entry = self._awaiting.pop(reply_to, None)
+            if entry is None:
                 return False, "too late: the template already answered", why
-        self._queue(text, soon=True, reply=True)
+            to = str(entry.get("to", ""))
+        elif not self.conversations.may_say(self.world.tick):
+            return False, self._enough(), why               # unasked: the minute's bound
+        else:
+            self.conversations.spoke(self.world.tick)
+        self._queue(text, soon=True, reply=True, to=to)
         return True, text, why
+
+    def _enough(self) -> str:
+        from .conversation import PER_MINUTE
+
+        return (f"{self.agent.name} has said enough for now ({PER_MINUTE} lines a minute at most): "
+                f"speak when someone speaks to you")
 
     def _check_goal(self) -> None:
         if self.goal is not None and self.world.tick >= int(self.goal["deadline"]):
@@ -1114,9 +1215,14 @@ class Person:
             return True, (Action(verb="stand") if me.posture != "standing" else None)
         if kind == "arrive":
             if not me.present:
-                gx, gy = world.place.gate
+                spots = world.household_spots
+                if spots.outside:                   # by the gate, and in at the door
+                    gx, gy = world.place.gate
+                    gy += 0.4
+                else:                               # no door out in this home: by its way in
+                    gx, gy = world.place.waypoints[spots.entrance]
                 me.present = True
-                me.x, me.y = world.free_spot(gx, gy + 0.4, me.id)
+                me.x, me.y = world.free_spot(gx, gy, me.id)
                 me.heading = math.pi / 2.0
                 me.posture, me.seat = "standing", None
             return True, None
@@ -1151,22 +1257,25 @@ class Person:
                 return True, Action(verb="drop")
             return True, None
         if kind == "fire":
+            hearth = step[2] if len(step) > 2 else "hearth"
+            if hearth not in world.furniture:
+                return True, None                  # no hearth in this house (world/household_spots.py)
             if not self.state.get("there"):
-                done, action = self._goto("hearth")
+                done, action = self._goto(hearth)
                 if not done:
                     return False, action
                 self.state = {"there": True}
-            world.set_fire(bool(step[1]))
+            world.set_fire(bool(step[1]), hearth)
             return True, None
         if kind in ("lock", "unlock"):
-            door = world.doors[step[1]]
-            if self.character.key:
+            door = world.doors.get(step[1])
+            if door is not None and self.character.key:
                 door.locked = kind == "lock"
                 world._noises.append(_noise("click", *world._mid(door)))
             return True, None
         if kind == "shut":
-            door = world.doors[step[1]]
-            if door.open:
+            door = world.doors.get(step[1])
+            if door is not None and door.open:
                 return True, Action(verb="close", target=door.id)
             return True, None
         if kind == "restock":
@@ -1220,7 +1329,8 @@ class Person:
         """Go up to a door or a box and open or close it."""
         world, me = self.world, self.agent
         kind, obj = world.resolve(me, target)
-        if kind not in ("door", "thing") or (kind == "thing" and not obj.lid):
+        if kind not in ("door", "thing", "furniture") or (kind == "thing" and not obj.lid) \
+                or (kind == "furniture" and not obj.opens):
             return True, None
         if obj.open == (verb == "open"):
             return True, None
@@ -1234,6 +1344,9 @@ class Person:
                 nx, ny = -nx, -ny
             centre = (mx, my)
             spot = (mx + 0.6 * nx, my + 0.6 * ny)
+        elif kind == "furniture":                  # the fridge: stand at its front
+            centre = obj.center
+            spot = self.state.get("spot") or obj.approach or self.stand_near(*centre)
         else:
             centre = world.thing_position(obj)[:2]
             spot = self.state.get("spot") or self.stand_near(*centre)
@@ -1304,7 +1417,7 @@ class Person:
         world, me = self.world, self.agent
         if me.holding:
             return False, Action(verb="drop")
-        done, action = self._goto("gate")
+        done, action = self._goto(world.household_spots.spot("gate")[0])   # or the way in, with no door out
         if not done:
             return False, action
         me.present = False
@@ -1493,6 +1606,12 @@ class Person:
             turned, action = self._face((belief.x, belief.y))
             if not turned:                               # turn to where it should be first
                 return False, action
+            holder = world.furniture.get(belief.where)
+            if holder is not None and holder.opens and not holder.open:
+                if not self.state.get("opened"):        # in the fridge: open it, look in
+                    self.state["opened"] = True
+                    self.plan.insert(1, ("verb", "close", holder.id))
+                    return False, Action(verb="open", target=holder.id)
             self.look()
             belief = self.where_is(thing_id)
             if thing is not None and belief is not None and world._within_reach(me, "thing", thing) \
@@ -1518,7 +1637,7 @@ class Person:
             self.state.pop("route", None)
             self.state.pop("goal", None)
             return False, None
-        for zone in SEARCH_ORDER:
+        for zone in self._search_order():
             if zone in searched or (self.mode == "elsewhere" and zone == self.mode_room and not self.scripted):
                 continue
             waypoint = world.place.zone_waypoints[zone][0]
@@ -1531,6 +1650,30 @@ class Person:
             return False, Action()
         self._queue(f"I can't find the {_kind(world, thing_id)}.")
         return True, None
+
+    def _search_order(self) -> List[str]:
+        """The rooms to look through, in order: the designed house's order where this house
+        has those rooms (an imported home's aliases count, once each), then its other rooms;
+        the garden only if a door leads there."""
+        place, seen, out = self.world.place, set(), []
+        rooms = list(SEARCH_ORDER) + [z.name for z in place.zones]
+        for zone in rooms:
+            names = [n for n in place.zone_waypoints.get(zone, []) if n in place.waypoints]
+            if not names or names[0] in seen or zone in out:
+                continue
+            if zone == "garden" and not self.world.household_spots.outside:
+                continue
+            seen.add(names[0])
+            out.append(zone)
+        return out
+
+    def _turn_to_reach(self, kind: str, obj, centre: Tuple[float, float]) -> Tuple[bool, Optional[Action]]:
+        """Near enough but turned away from it: turn to face it first (a hand reaches only
+        so far round). Already within reach, nothing to do."""
+        if self.world._within_reach(self.agent, kind, obj) or self.state.get("turned", 0) > 40:
+            return True, None
+        self.state["turned"] = self.state.get("turned", 0) + 1
+        return self._face(centre)
 
     def _put(self, thing_id: str, target: Optional[str]) -> Tuple[bool, Optional[Action]]:
         world, me = self.world, self.agent
@@ -1549,23 +1692,37 @@ class Person:
             if "spot" not in self.state:
                 self.state["spot"] = self.stand_near(*world.thing_position(box)[:2])
             tx, ty = self.state["spot"]
+            reach = ("thing", box, world.thing_position(box)[:2])
             if box.lid and not box.open:
                 done, action = self._goto((tx, ty))
                 if not done:
                     return False, action
-                return False, Action(verb="open", target=target)
+                turned, action = self._turn_to_reach(*reach)
+                return False, action if not turned else Action(verb="open", target=target)
         elif target in world.furniture:
-            tx, ty = world.furniture[target].approach or world.furniture[target].center
+            furn = world.furniture[target]
+            tx, ty = furn.approach or furn.center
+            reach = ("furniture", furn, furn.center)
+            if furn.opens and not furn.open:            # the fridge: open it first, close it after
+                done, action = self._goto((tx, ty))
+                if not done:
+                    return False, action
+                turned, action = self._turn_to_reach(*reach)
+                return False, action if not turned else Action(verb="open", target=target)
         else:
             return True, Action(verb="drop")
         done, action = self._goto((tx, ty))
         if not done:
             return False, action
+        turned, action = self._turn_to_reach(*reach)
+        if not turned:
+            return False, action
         if self.state.get("tries", 0) >= 2:
             return True, Action(verb="drop")
         self.state["tries"] = self.state.get("tries", 0) + 1
         action = Action(verb="put", target=target)
-        if target in world.things and world.things[target].lid:
+        if (target in world.things and world.things[target].lid) or \
+                (target in world.furniture and world.furniture[target].opens):
             self.plan.insert(1, ("verb", "close", target))
         self._after_put = (thing_id, target)
         return True, action

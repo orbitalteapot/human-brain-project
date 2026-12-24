@@ -64,6 +64,12 @@ REACH_ANGLE = math.radians(100.0)           # how far round from straight ahead 
 GESTURE_TICKS = 5
 FALL_SPEED = 1.2                            # bumping at or above this may knock it over
 FALL_CHANCE = 0.25
+# --- what waits for an observation -------------------------------------------------
+#: A body that does not observe keeps only the newest this many lines heard, events and
+#: sounds (an in-process visitor or script that joins and only speaks would otherwise keep
+#: them for ever: docs/soak.md, G). 600 is two minutes of world time with something heard
+#: every tick; a client observes at least every few seconds, so it loses nothing.
+UNOBSERVED_KEEP = 600
 
 
 def _r(value: float) -> float:
@@ -143,6 +149,7 @@ class Agent:
     bumping: Optional[str] = None
     last_refusal: int = -100
     controller: object = None                # a people.Person for people
+    dropped: int = 0                         # heard/events/sounds dropped unobserved (UNOBSERVED_KEEP)
     # API 3: the body (world/bodies.py) a being lives in, and its skills (world/skills.py).
     # People and visitors keep the reference body's figures.
     spec: Optional[BodySpec] = None
@@ -312,7 +319,9 @@ class World(WorldClient):
         from .nature import Nature
         from .people import Person, character_of, load_household, plans_of
         self.household = load_household(household)
-        self.plans = plans_of(self.household)
+        from .household_spots import HouseholdSpots
+        self.household_spots = HouseholdSpots(self)     # the routines' spots in this house (any house)
+        self.plans = self.household_spots.adapt_plans(plans_of(self.household))
         self.nature = Nature(self.household.get("nature"))
         self.host_settings: Dict[str, object] = dict(self.household.get("host", {}))
         self.mind = mind if mind is not None else TemplateMind()
@@ -371,7 +380,8 @@ class World(WorldClient):
 
     def _support_z(self, on: Optional[str]) -> float:
         if on in self.furniture:
-            return self.furniture[on].surface or self.furniture[on].top
+            furn = self.furniture[on]
+            return furn.inside if furn.opens else (furn.surface or furn.top)
         if on is not None and on in getattr(self, "things", {}):
             return self.things[on].z + 0.03
         for spec in self.place.things:                 # during construction
@@ -627,6 +637,9 @@ class World(WorldClient):
         self._deliver()
         for person in self.people.values():
             person.after_tick()
+        for agent in self.agents.values():
+            if agent.controller is None:
+                _keep_newest(agent)                  # docs/soak.md, G
         if getattr(self, "snapshots", None) is not None: self.snapshots.after_tick(self)  # noqa: E701 — world/snapshots.py
 
     # ------------------------------------------------------------------ action --
@@ -759,7 +772,7 @@ class World(WorldClient):
             return "self", agent
         if target in self.things:
             thing = self.things[target]
-            if thing.on in self.things and not self.things[thing.on].open:
+            if self.shut_away(thing):
                 return None, None                   # shut away: not there for a hand
             return "thing", thing
         if target in self.furniture:
@@ -775,6 +788,14 @@ class World(WorldClient):
         if target in self.names and self.agents[self.names[target]].present:
             return "agent", self.agents[self.names[target]]
         return None, None
+
+    def shut_away(self, thing: Thing) -> bool:
+        """Whether a thing is inside something shut: a box with its lid closed, or a piece
+        of furniture with its door closed (the fridge)."""
+        if thing.on in self.things:
+            return not self.things[thing.on].open
+        furn = self.furniture.get(thing.on) if thing.on else None
+        return furn is not None and furn.opens and not furn.open
 
     def thing_position(self, thing: Thing) -> Tuple[float, float, float]:
         if thing.held_by and thing.held_by in self.agents:
@@ -1056,7 +1077,7 @@ class World(WorldClient):
         my = min(0.12, (y1 - y0) / 2.0)
         thing.x = min(max(near[0], x0 + mx), x1 - mx)
         thing.y = min(max(near[1], y0 + my), y1 - my)
-        thing.z = furn.surface if furn.surface is not None else top
+        thing.z = furn.inside if furn.opens else (furn.surface if furn.surface is not None else top)
         thing.on, thing.held_by = furn.id, None
 
     def put_in(self, thing: Thing, container: Thing) -> None:
@@ -1105,6 +1126,14 @@ class World(WorldClient):
             agent.holding = None
             self._event(agent, f"you put the {thing.kind} in the {obj.kind}")
             return
+        if kind == "furniture" and obj.opens:            # in the fridge, when it is open
+            if not obj.open:
+                self._event(agent, f"the {obj.kind} is closed")
+                return
+            self.put_on(thing, obj, (agent.x, agent.y))
+            agent.holding = None
+            self._event(agent, f"you put the {thing.kind} in the {obj.kind}")
+            return
         if kind == "furniture" and obj.surface is not None:
             self.put_on(thing, obj, (agent.x, agent.y))
             agent.holding = None
@@ -1127,11 +1156,25 @@ class World(WorldClient):
     def _open_close(self, agent: Agent, target: Optional[str], opening: bool) -> None:
         word = "open" if opening else "close"
         if target is None:
-            target = self._nearest(agent, lambda k, o: k == "door" or (k == "thing" and o.lid))
+            target = self._nearest(agent, lambda k, o: k == "door" or (k == "thing" and o.lid)
+                                   or (k == "furniture" and o.opens))
             if target is None:
                 self._event(agent, f"there is nothing here to {word}")
                 return
         kind, obj = self.resolve(agent, target)
+        if kind == "furniture" and obj.opens:            # the fridge: its door, like a box's lid
+            if self._refuse_reach(agent, kind, obj):
+                return
+            if obj.open == opening:
+                self._event(agent, f"the {obj.kind} is already {'open' if opening else 'closed'}")
+                return
+            if self._sticks(agent, "door"):
+                self._event(agent, f"the {obj.kind} door is stuck")
+                return
+            obj.open = opening
+            self._event(agent, f"you {'opened' if opening else 'closed'} the {obj.kind}")
+            self._noises.append(Noise("door", *obj.center, 0.3, ""))
+            return
         if kind == "door":
             if self._refuse_reach(agent, kind, obj):
                 return
@@ -1569,7 +1612,8 @@ class World(WorldClient):
 
     # -------------------------------------------------------------- the world --
     def set_fire(self, lit: bool, hearth: str = "hearth") -> None:
-        self.furniture[hearth].lit = lit
+        if hearth in self.furniture:                     # a home without a hearth has no fire
+            self.furniture[hearth].lit = lit
 
     def restock(self) -> List[str]:
         """Put back any food that was eaten (someone brought more)."""
@@ -1662,15 +1706,15 @@ class World(WorldClient):
         """Everything that could be seen: one dict per thing, with the points to aim at."""
         targets = []
         for thing in self.things.values():
-            if thing.on in self.things:
-                box = self.things[thing.on]
-                if not box.open:
-                    continue
+            if self.shut_away(thing):
+                continue
             x, y, z = self.thing_position(thing)
             state: Dict[str, object] = {}
+            inside = None if thing.held_by else self.furniture.get(thing.on)
+            inside = inside if inside is not None and inside.opens else None
             if thing.held_by:
                 state["held_by"] = thing.held_by
-            elif thing.on in self.things:
+            elif thing.on in self.things or inside is not None:
                 state["in"] = thing.on
             elif thing.on:
                 state["on"] = thing.on
@@ -1682,13 +1726,16 @@ class World(WorldClient):
                 state["full"] = thing.full
             if self.activities is not None:
                 state.update(self.activities.thing_state(thing))
+            ignore = (self._box_index[inside.id] + [-1, -1])[:2] if inside is not None else [-1, -1]
             targets.append(dict(id=thing.id, kind=thing.kind, obj=thing, points=[(x, y, z + thing.size / 2.0)],
-                                size=thing.size, color=thing.color, state=state, ignore=(-1, -1),
+                                size=thing.size, color=thing.color, state=state, ignore=tuple(ignore),
                                 glow=thing.light > 0 and thing.lit, agent=None))
         for furn in self.furniture.values():
             cx, cy = furn.center
             boxes = (self._box_index[furn.id] + [-1, -1])[:2]
             state = {"lit": furn.lit} if furn.fire else {}
+            if furn.opens:
+                state["open"] = furn.open
             glow = furn.fire and furn.lit
             if self.activities is not None:
                 state.update(self.activities.furniture_state(furn))
@@ -2018,10 +2065,7 @@ class World(WorldClient):
             agents.append(entry)
         things = []
         for thing in self.things.values():
-            if thing.on in self.things and not self.things[thing.on].open:
-                hidden = True
-            else:
-                hidden = False
+            hidden = self.shut_away(thing)
             x, y, z = self.thing_position(thing)
             things.append({"id": thing.id, "kind": thing.kind, "x": _r(x), "y": _r(y), "z": _r(z),
                            "on": thing.on, "held_by": thing.held_by, "open": thing.open, "lit": thing.lit,
@@ -2032,9 +2076,25 @@ class World(WorldClient):
             "doors": [{"id": d.id, "open": d.open, "locked": d.locked} for d in self.doors.values()],
             "mirrors": [{"id": m.id, "covered": m.covered} for m in self.mirrors.values()],
             "fire": any(f.lit for f in self.furniture.values() if f.fire),
+            "opened": {f.id: f.open for f in self.furniture.values() if f.opens},
             "speech": [{"tick": t, "speaker": s, "text": x} for t, s, x in list(self.transcript)[-30:]],
             "activities": self.activities.snapshot() if self.activities is not None else None,
         }
+
+
+def _keep_newest(agent: Agent) -> None:
+    """What a body has heard, felt and sounded since it last observed, kept to the newest
+    ``UNOBSERVED_KEEP`` of each: the oldest go first, and ``agent.dropped`` counts them."""
+    keep = UNOBSERVED_KEEP
+    for name in ("heard", "events"):
+        items = getattr(agent, name)
+        if len(items) > keep:
+            agent.dropped += len(items) - keep
+            del items[:-keep]
+    if len(agent.sounds) > keep:
+        for key in list(agent.sounds)[:len(agent.sounds) - keep]:
+            del agent.sounds[key]
+            agent.dropped += 1
 
 
 def _introduces(text: str, name: str) -> bool:

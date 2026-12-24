@@ -95,7 +95,10 @@ bed at night (01:00–05:00), so the house is shut at night but the being is not
 
 They walk the same physics as the being, open doors, carry and put things, greet the
 being the first time each day they see it ("Good morning, Ada! I'm Mara."), answer when
-spoken to, name what is pointed at, wave back. Their talk is a template mind by default
+spoken to, name what is pointed at, wave back. They talk like people
+(`world/conversation.py`, [`docs/people.md`](people.md)): one answer a turn, not every
+remark answered, a conversation closed after a few answers and a rest from it after, at
+most six answers a minute. Their talk is a template mind by default
 (`world/minds.py`); `LLMMind(url=...)` or `LLMMind(call=...)` adds open conversation,
 but where things are, what is in a box and who someone is are still answered from the
 person's own beliefs, never by the model and never from the world's truth.
@@ -370,7 +373,9 @@ and the mirror theirs; bodies have opaque ids (`p1`, `p2`, …) that never revea
 `kind`: the thing's kind; every body is `"person"`. `name`: a body's name only if the
 observer knows it. `state`, by kind — things: `on` (support id) or `in` (container id)
 or `held_by` (holder's id); `open` for lidded containers; `lit` for lamps; `full` for
-the cup; `label` within 2.5 m; `title` within 1.5 m. Furniture: `lit` for the hearth.
+the cup; `label` within 2.5 m; `title` within 1.5 m. Furniture: `lit` for the hearth;
+`open` for furniture with a door (an imported home's fridge), and what is in it is `in` it,
+out of sight and out of reach while it is shut.
 Doors: `open`. Mirror: `covered`. Bodies: `posture`, `facing` (the body's heading
 minus the direction from it to the eye, wrapped: 0 = facing the eye, positive = turned
 to its left), `moving` (m/s), `holding` (a kind), `gesture` ("wave"/"point") and
@@ -418,7 +423,9 @@ footsteps (0.25 × speed / 1.4 per tick, not one's own), door (0.5), thud (0.35�
 bump (0.3), crackle (lit fire, 0.25), lid, click, water, crunch, rattle (a locked door),
 rain. Bearings are relative to the head. A sleeper hears nothing below 0.5 and wakes at
 0.5. Everything heard, every sound (latest per source) and every event since a body's
-last observation arrive with its next one.
+last observation arrive with its next one, up to the newest 600 of each
+(`UNOBSERVED_KEEP`: two minutes of something heard every tick): a body that never
+observes (an in-process visitor that only speaks) does not keep them for ever.
 
 **Moving.** Walking 1.4 m/s at `forward` 1, backwards 0.7, sideways 0.8, turning 2
 rad/s at `turn` ±1 (inputs clamped to ±1); half speed when rest < 0.1 or energy < 0.05,
@@ -440,8 +447,8 @@ Unknown targets: "you reach for nothing". Each verb's first event:
 |---|---|---|
 | grab | "you picked up the cup" | "your hand is full", "it is too far to reach", "you cannot lift the table", "Mara is holding the cup" |
 | drop | "you dropped the cup" (at the hand, on the floor) | "you are not holding anything" |
-| put | "you put the cup on the table" / "in the basket" / "you gave the apple to Mara"; on the sink the cup fills | "the box is closed", "you cannot put things on the door" |
-| open / close | "you opened the door" / "the box" | "the door is locked", "the door is already open", "something is in the way of the door" |
+| put | "you put the cup on the table" / "in the basket" / "in the fridge" / "you gave the apple to Mara"; on the sink the cup fills | "the box is closed", "the fridge is closed", "you cannot put things on the door" |
+| open / close | "you opened the door" / "the box" / "the fridge" | "the door is locked", "the door is already open", "something is in the way of the door" |
 | eat | "you ate the apple" (apple +0.2, bread +0.3 energy; the thing is gone) | "you are full" (energy ≥ 0.97), "you cannot eat the book" |
 | drink | "you drank water from the tap" / "you drank the water" (+0.02) | "the cup is empty", "there is nothing to drink there" |
 | sit / lie | "you sat down on the sofa" / "you lay down on the bed" / "on the floor" | "Teo is already there", "you cannot lie on the table" |

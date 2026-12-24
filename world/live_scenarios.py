@@ -8,7 +8,9 @@ staging and the same result), used by the world server's admin ``scenario`` mess
 (``world/server.py``) and by protocols run on a fork in process
 (``brain/research/protocol.py``):
 
-* ``start(world, name, options)`` stages the scenario in ``world``: the house reset
+* ``start(world, name, options)`` stages the scenario in ``world``, in whatever house it is
+  (the designed house, varied or not, or an imported home: ``world/stages.py`` lays the
+  scenario out there, or says what the house lacks for it): the house reset
   (things back where it keeps them, doors as built, the mirror bare, marks gone, nobody
   home), the clock set to the scenario's hour (a real clock becomes simulated, unless
   ``keep_clock``), reflections hidden or shown as the scenario wants, then its own
@@ -93,8 +95,10 @@ def reset(world) -> None:
             door.locked = original.locked
     for mirror in world.mirrors:
         world.cover_mirror(False, mirror)
-    if "hearth" in world.furniture:
-        world.set_fire(False)
+    spots = getattr(world, "household_spots", None)
+    hearth = spots.spot("hearth")[0] if spots is not None else "hearth"
+    if hearth in world.furniture:                         # an imported home's own, if it has one
+        world.set_fire(False, hearth)
     for agent in world.agents.values():
         agent.marks.clear()
     for person in world.people.values():

@@ -825,6 +825,9 @@ class Importer:
         if kind == "fire":
             f["fire"] = True
             f["lit"] = False
+        if kind == "fridge":                              # its door opens: things go in it
+            f["opens"] = True
+            f["open"] = False
         if kind == "television":
             f["screen"] = [fx, fy]
             f["boxes"] = [[x0, y0, x1, y1, max(top, 1.0)]]
@@ -1425,12 +1428,34 @@ class Importer:
             "scenery": {"ground_size": 120.0,
                         "ground_centre": [r3((bounds[0] + bounds[2]) * 0.5), r3((bounds[1] + bounds[3]) * 0.5)]},
             "spots": spots,
-            # The household's routines were written for the designed house (a front door, a hearth,
-            # a study...): an imported home is lived in without them unless this says so.
-            "household": False,
+            # The household lives here: the reference world maps their routines' spots (the
+            # front door, the hearth, the study...) to this home's own, or leaves a step out
+            # (world/household_spots.py). false: lived in without them.
+            "household": True,
         }
         house["import"] = {"found": self.found, "assigned": self.assigned, "missing": self.missing, "notes": self.notes}
+        house["import"]["household"] = household_lines(house)
         return house
+
+
+def household_lines(house: Dict[str, object]) -> List[str]:
+    """What the household's routines do in this home (``world/household_spots.py``): each
+    spot of the designed house the routines name and what stands in for it, and the steps
+    left out. Worked out on the reference world's Place for the home."""
+    from world.place import place_from_house
+    from world.world import World
+
+    world = World(place=place_from_house(house), people=False, seed=0)
+    report = world.household_spots.report()
+    lines = []
+    if report["door_out"] is None:
+        lines.append(f"no door to the outside: the household comes and goes by {report['entrance']} "
+                     f"(label your front door in labels.json)")
+    for name, found in report["spots"].items():
+        lines.append(f"{name}: {found if found is not None else 'none here (left out of the routines)'}")
+    for plan, missing in report["left_out"].items():
+        lines.append(f"{plan}: leaves out what needs {', '.join(sorted(set(missing)))}")
+    return lines
 
 
 def import_scan(scan_path: Path, out: Path, name: Optional[str] = None, labels_path: Optional[Path] = None,
@@ -1459,7 +1484,7 @@ def import_scan(scan_path: Path, out: Path, name: Optional[str] = None, labels_p
     report = house["import"]
     log(f"Imported {scan_path.name} ({house['source']['format']}) as the home '{name}': {out / 'house.json'}")
     for title, key in (("found", "found"), ("assigned (not in the scan)", "assigned"), ("missing", "missing"),
-                       ("notes", "notes")):
+                       ("notes", "notes"), ("the household's routines here", "household")):
         if report[key]:
             log(f"  {title}:")
             for line in report[key]:
