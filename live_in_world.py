@@ -71,18 +71,20 @@ import torch
 
 
 # ------------------------------------------------------------------ worlds
-def world_factory(spec: str, cfg, seed: int = 0, realtime: bool = False, body: Optional[str] = None
-                  ) -> Callable[[int], object]:
+def world_factory(spec: str, cfg, seed: int = 0, realtime: bool = False, body: Optional[str] = None,
+                  house=None) -> Callable[[int], object]:
     """``fake`` (``brain/embodiment/fake_world.py``), ``inprocess`` (the reference world,
     ``world.World``: its time of day the machine's clock when living in real time), or a
     world served elsewhere (``ws://host:8800/ws``, through ``world.client.RemoteWorld``).
     Returns a function of an index (each being of an accelerated life gets its own
     world). ``body``: the body it lives in (``--body``; ``world/bodies``)."""
-    renders = "vision" in cfg.modalities
+    depth = "depth" in cfg.modalities              # API 3: a depth image beside the view
+    renders = "vision" in cfg.modalities or depth
+    sensors = getattr(cfg, "body_sensors", "") or None
     if spec == "fake":
         from brain.embodiment.fake_world import FakeWorld
 
-        return lambda i: FakeWorld(seed=seed + i, render=renders)
+        return lambda i: FakeWorld(seed=seed + i, render=renders, depth=depth)
     if spec.startswith("robot:"):
         # A robot body (world/robot/, docs/robot.md): the bridge, its hard safety layer
         # and a driver, from the driver configuration named after "robot:".
@@ -91,15 +93,26 @@ def world_factory(spec: str, cfg, seed: int = 0, realtime: bool = False, body: O
         config = spec[len("robot:"):]
         return lambda i: RobotWorld.from_config(config, view_size=max(cfg.image_size, 64) if renders else 0,
                                                 audio="hearing" in cfg.modalities, index=i, seed=seed,
-                                                realtime=realtime)
+                                                realtime=realtime, depth=depth, sensors=sensors,
+                                                body=body)       # API 3: its depth and sensors
     if spec == "inprocess":
         try:
             from world import World          # the reference world
         except ImportError as error:
             raise SystemExit(f"--world inprocess needs world.World ({error}); "
                              f"use --world fake") from error
+        if house is not None and (house.home or house.vary):  # docs/houses.md: a home, or varied
+            from world.homes import household_for, place_for
+
+            return lambda i: _construct(World, seed=seed + i, clock="real" if realtime else "sim",
+                                        eyes=renders, view_size=max(cfg.image_size, 64),
+                                        place=place_for(house.home, house.vary, house.vary_seed + i,
+                                                        house.vary_level),
+                                        people=household_for(house.home), body=body,
+                                        sensors=sensors, depth=depth)
         return lambda i: _construct(World, seed=seed + i, clock="real" if realtime else "sim",
-                                    eyes=renders, view_size=max(cfg.image_size, 64), body=body)
+                                    eyes=renders, view_size=max(cfg.image_size, 64), body=body,
+                                    sensors=sensors, depth=depth)
     try:
         # A world served elsewhere — the realistic world (Godot) or the reference server,
         # which speak one protocol. Its client reconnects and takes the body back.
@@ -109,7 +122,31 @@ def world_factory(spec: str, cfg, seed: int = 0, realtime: bool = False, body: O
                          f"use --world fake or --world inprocess") from error
     return lambda i: _construct(RealisticWorld, url=spec,
                                 view_size=max(cfg.image_size, 64) if renders else 0,
-                                audio="hearing" in cfg.modalities, timeout=120.0, body=body)
+                                audio="hearing" in cfg.modalities, timeout=120.0, body=body,
+                                depth=depth, sensors=sensors)
+
+
+def held_admin_token(args) -> str:
+    """The world's admin token, only if the owner gave the life one (``--admin-token``,
+    ``--admin-token-file``) — never from the environment or the world PC's own file. The
+    life lives with its being token (``--being-token-file``): it makes no admin call of its
+    own (docs/security-review.md, H1 and H5), so holding the owner's key is a warning."""
+    from world.realistic_client import admin_token_from
+
+    given = getattr(args, "admin_token", "") or ""
+    path = getattr(args, "admin_token_file", None)
+    if not given and not path:
+        return ""
+    try:
+        token = admin_token_from(path, token=given)
+    except OSError as error:                  # a copy taken back (deploy/accounts.sh): it lives on without
+        print(f"[world] the admin token file {path} cannot be read ({type(error).__name__}); the life "
+              f"joins with its being token alone, as it should (leave --admin-token-file out)", flush=True)
+        return ""
+    if token:
+        print("[world] WARNING: this life holds the world's admin token. It needs only its being "
+              "token (--being-token-file): leave --admin-token(-file) out (docs/setup.md).", flush=True)
+    return token
 
 
 def body_option(args) -> Dict[str, str]:
@@ -294,13 +331,14 @@ def accelerated(args, cfg, device) -> int:
         trainer.load(args.checkpoint)
     else:
         trainer.begin_life()
-    make = world_factory(args.world, cfg, args.seed, **body_option(args))
+    make = world_factory(args.world, cfg, args.seed, **body_option(args), **house_choice(args))
     guidance = fading(args.guidance, args.guidance_years) if args.guidance > 0 else 0.0
     from brain.embodiment.identity import Identity
 
     called = Identity.load(args.checkpoint, getattr(args, "name", None)).world_name
     life = Life(trainer, [make(i) for i in range(args.beings)],
-                names=[f"{called}-{i}" for i in range(args.beings)], guidance=guidance)
+                names=[f"{called}-{i}" for i in range(args.beings)], guidance=guidance,
+                body=getattr(args, "body", None))          # --body: a world that cannot move it is wrapped
     began = time.monotonic()
     for step in range(1, args.accelerated + 1):
         metrics = life.step()
@@ -401,20 +439,27 @@ class Living:
                     return result
             self.mind.turn = locked
         self._journal = self.mind.journal if self.mind is not None else None    # research
+        # >>> computer (docs/computer.md): its computer on the study desk, the one door to
+        # the internet, read-only, through the house's web gateway (never this process's own)
+        self.computer = None
+        if self.mind is not None:
+            from brain.agency.computer import open_computer
+
+            self.computer = open_computer(self.mind, research=self.research,
+                                          socket=getattr(args, "web_socket", None))
+        # <<< computer
         if self.research is not None:                                        # research
             self.research.lock = self.lock
             self.research.on_learning.append(self._learning_changed)
             self.research.watch_model(model)
             if self.mind is not None:
                 self.research.watch_toolbox(self.mind.toolbox)
-        self.world = world_factory(args.world, cfg, args.seed, realtime=not args.fast, **body_option(args))(0)
+        self.world = world_factory(args.world, cfg, args.seed, realtime=not args.fast,
+                                   **body_option(args), **house_choice(args))(0)
         if hasattr(self.world, "attach_record"):        # robot: its safety rows, in the record
             self.world.attach_record(getattr(self, "research", None))
-        if hasattr(self.world, "admin_token"):                         # life: admin messages
-            from world.realistic_client import admin_token_from
-
-            self.world.admin_token = admin_token_from(getattr(args, "admin_token_file", None),
-                                                      token=getattr(args, "admin_token", "") or "")
+        if hasattr(self.world, "admin_token"):                         # life: its key is the being token
+            self.world.admin_token = held_admin_token(args)
         if getattr(args, "being_token_file", None) is not None:          # its key to the world
             if hasattr(self.world, "being_token_file"):
                 self.world.being_token_file = args.being_token_file
@@ -422,11 +467,26 @@ class Living:
                 self.world.token_file = args.being_token_file
         # A world served elsewhere paces the ticks itself (act waits for its step).
         self.paced = args.world not in ("fake", "inprocess")
+        # The body it lives in (--body; docs/body-change.md): a world that cannot move that
+        # body itself (the fake room) is lived in through BodiedWorld; its self is told which.
+        from brain.embodiment import bodies as body_kinds
+
+        if getattr(args, "body", None):
+            from brain.embodiment.bodied import BodiedWorld, native_body
+
+            wanted = body_kinds.load(args.body)
+            if body_kinds.of(self.world).name != wanted.name and native_body(self.world).name != wanted.name:
+                self.world = BodiedWorld(self.world, wanted)
+        self.form = body_kinds.of(self.world).title
+        # Session replay (docs/research/replay.md): the world's snapshots while a research
+        # session is open, sealed into the record when it ends.
+        self.snapshots = self._replay() if self.research is not None else None
         # >>> life: it joins as its name, or by a handle no one calls it by while it has none
         called = self.identity.world_name
         self.being = Being(called, self.world, perceiver=Perceiver(cfg.scene_objects))
         self.being.observation = self._join(args.kind)
-        self.body.inhabit(args.world, self.identity.name or "someone with no name yet")
+        self.body.inhabit(args.world, self.identity.name or "someone with no name yet", form=self.form)
+        self.house, self.house_move = note_move(args, self.world)   # the designed house, or its home
         print(self.identity.describe())
         self.recorder = Recorder(cfg, self.session.tokenizer.pad_id, called)
         self.night = self._night()
@@ -442,13 +502,160 @@ class Living:
         from brain.embodiment.addressee import Addressee
         self.addressee = Addressee()              # whom a line is said to (it answers its own)
         # <<< life
+        self._befriend()                          # friendship: its bonds, requests, errands
         if self.research is not None:                                        # research
             self.research.life_start(
                 checkpoint=args.checkpoint, name=self.identity.name or called, world=args.world,
                 preset=getattr(args, "preset", None), modalities=cfg.modalities,
-                stage="realtime")
+                stage="realtime", house=self.house)
+            if self.house_move is not None:                                  # docs/houses.md: moving in
+                self.research.write("world", self.house_move)
             with self.lock:                       # a session left open asked not to learn
                 self._learning_changed(self.research.learning())
+
+    def _replay(self):                                                # research: replay
+        """Wire the world's snapshots to the record (``replay.wire``): the reference world
+        in process gets a writer in the record's ``replay/`` folder, recording while a
+        session is open; a world over a socket (the realistic world, or the reference
+        server, started with ``--snapshots DIR``) is asked over its admin socket when a
+        session begins and ends. A world that keeps none (the fake room, a robot) gets
+        nothing. Returns the writer (closed when the life ends) or None."""
+        from brain.embodiment.bodied import BodiedWorld
+        from brain.research import replay
+
+        world = self.world.world if isinstance(self.world, BodiedWorld) else self.world
+        try:
+            return replay.wire(self.research.record, world)
+        except Exception as error:  # noqa: BLE001 — replay is extra; the record goes on
+            self.research.note(f"replay: the world's snapshots are not recorded "
+                               f"({type(error).__name__}: {error})")
+            return None
+
+    # >>> friendship ------------------------------------------------ docs/friendship.md
+    def _befriend(self) -> None:
+        """Its bonds (beside its people memory, shared with the Mind), learned as it lives
+        (``brain/selfhood/bonds.py``); whom a person the world shows is to it (the people
+        memory's id); its own felt valence; and the Mind told who is asking and what it is
+        absorbed in, so a request is weighed as a choice (``brain/agency/requests.py``)."""
+        from brain.agency.mind import _bonds_of
+        from brain.selfhood.bonds import Bonds, Friendship
+
+        session = self.session
+        bonds = _bonds_of(session) or Bonds()
+        session.bonds = bonds
+        life = getattr(session, "life", None)
+
+        def resolve(name: str, track: str):
+            people = getattr(life, "people", None)
+            if people is not None:
+                person = (people.by_name(name) if name else None) or (
+                    people.by_track(f"{life.run}:{track}") if track else None)
+                if person is not None:
+                    return person.pid, person.name or name or track
+            return (name or track), (name or track)
+
+        def is_owner(key: str) -> bool:
+            owner = getattr(getattr(life, "people", None), "owner", None)
+            return (owner is not None and key == owner.pid) or key == self.owner
+
+        def felt():
+            observation = session.self_observation
+            state = observation.get("state") if isinstance(observation, dict) else None
+            if state is None:
+                return None
+            from brain.selfhood.bonds import body_valence
+
+            body = getattr(self.being.observation, "body", None)
+            own = float(getattr(state, "valence", 0.0))
+            return own if body is None else 0.5 * own + 0.5 * body_valence(body)
+
+        friendship = Friendship(bonds, owner=is_owner, resolve=resolve)
+        friendship.valence = felt
+        friendship.clock = time.time              # real time: bonds age across restarts
+        self.being.friendship = friendship
+        self.friendship = friendship
+        self.errand = None                        # a physical request it chose to help with
+        self._errand_from = None                  # (asker key, their feeling when it began)
+        if self.mind is not None:
+            self.mind.bonds = bonds
+            self.mind.who = lambda speaker: resolve(speaker, "") if speaker else ("", "")
+            self.mind.doing = self._doing
+
+    def _doing(self):
+        """What it is absorbed in now, for weighing a request: an activity it is doing
+        (a film, a book, music, play), how much it is learning from it, and its verb."""
+        obs = self.being.observation
+        media = list(getattr(obs, "media", []) or [])
+        if media:
+            first = media[0]
+            verb = {"screen": "watch", "book": "read", "music": "listen"}.get(first.source, "watch")
+            phrase = {"watch": "watching", "read": "reading", "listen": "listening to"}[verb]
+            title = first.title or {"watch": "the film", "read": "the book", "listen": "the music"}[verb]
+            return f"{phrase} {title}", 0.7, verb
+        if getattr(self.being.last_action, "verb", "") == "play":
+            return "playing", 0.6, "play"
+        return "", 0.0, ""
+
+    def _requests_now(self, obs, said, result, sent):
+        """A request it chose to help with becomes its errand; one it put off and can now
+        do is done; and now and then, with someone it cares about near, it proposes
+        something itself. Returns the action its errand sends this tick (a skill step,
+        sent as a guide its motor cortex learns from), or None."""
+        from brain.agency.requests import Errand
+        from brain.selfhood.empathy import estimate_of
+
+        mind, friendship = self.mind, self.friendship
+        if mind is None:
+            return None
+        choice = (result or {}).get("request") if result else None
+        if choice is not None and choice.get("choice") == "help" and said is not None:
+            request = mind.last_request.request if mind.last_request is not None else None
+            errand = Errand.of(request, person=said.speaker) if request is not None else None
+            if errand is not None:
+                self.errand = errand
+                key = request.who or said.speaker
+                self._errand_from = (key, estimate_of(self.session.last_outputs, self.session.world, key))
+        if self.errand is not None:
+            action = self.errand.next(obs)
+            if action is not None:
+                return action
+            key, before = self._errand_from or ("", None)
+            after = estimate_of(self.session.last_outputs, self.session.world, key) if key else None
+            mind.helped(their_change=None if before is None or after is None else after - before)
+            if self.research is not None:
+                self.research.write("request", {
+                    "direction": "done", "kind": self.errand.request.kind,
+                    "action": self.errand.request.action, "completed": bool(self.errand.done),
+                    "their_change": None if before is None or after is None else round(after - before, 4)},
+                    who=self.errand.person or "", tick=obs.tick)
+            self.errand, self._errand_from = None, None
+            return None
+        if said is not None or sent.say or obs.tick % 25:
+            return None
+        situation = mind.situation()
+        due = mind.requests.due(situation)
+        if due is not None:
+            sent.say = f"Now I can {due.what} for you" + (f", {due.label}" if due.label else "") + "."
+            self.errand = Errand.of(due, person=due.label)
+            self._write_request({"direction": "kept_later", "kind": due.kind, "action": due.action,
+                                 "text": due.text, "reply": sent.say}, due.label or "", obs.tick)
+            return None
+        now = friendship.clock() if friendship.clock is not None else time.time()
+        people = [(key, friendship.label(key), friendship.bonds.get(key))
+                  for key, seen_at in friendship.present.items()
+                  if now - seen_at <= 5.0 and friendship.bonds.get(key) is not None]
+        proposal = mind.requests.propose(situation, people)
+        if proposal is not None:
+            sent.say = proposal["text"]
+            self._write_request({"direction": "proposed", "what": proposal["what"],
+                                 "care": proposal["care"], "reply": proposal["text"],
+                                 "to": proposal["label"]}, "entity", obs.tick)
+        return None
+
+    def _write_request(self, data, who: str, tick) -> None:
+        if self.research is not None:
+            self.research.write("request", data, who=who, tick=tick)
+    # <<< friendship
 
     # >>> life ------------------------------------------------------- joining, naming
     def _join(self, kind: str = "being"):
@@ -486,7 +693,7 @@ class Living:
         else:
             self.being.name = name
         self.recorder.name = name
-        self.body.inhabit(self.args.world, name)
+        self.body.inhabit(self.args.world, name, form=getattr(self, "form", ""))
         print(f"[name] {given_by} named it {name}." + (f" (It was {previous}.)" if previous else ""))
     # <<< life
 
@@ -723,7 +930,12 @@ class Living:
             heard_rows = self._record_heard(obs) if research is not None else {}
             # <<< research
             moment = being.perceive(cfg)
+            if self.computer is not None:                               # computer: at its desk?
+                self.computer.observe(obs)
             world = {k: v.to(self.device) for k, v in stack([moment], session.tokenizer, cfg).items()}
+            from brain.selfhood import empathy                              # friendship
+            world.update({k: v.to(self.device) for k, v in
+                          empathy.stack([moment], [being], session.tokenizer, cfg).items()})
             session.world = world
             session.world_body = dict(zip(INTEROCEPTION, moment.interoception))
             self.body.feel({"posture": obs.body.posture, "holding": obs.body.holding,
@@ -761,6 +973,8 @@ class Living:
                 self.replies.append((obs.tick, said.text, said.speaker, reply))
             else:
                 session.perceive(moment.heard_text)
+                if self.computer is not None:           # computer: alone at it, it may look something up
+                    self.computer.idle(self.mind)
             outputs = session.last_outputs
             actions, chosen = decide(self.model, outputs, [moment], session.tokenizer,
                                      greedy=False, say_max=24)
@@ -777,6 +991,19 @@ class Living:
                 sent.say = " ".join("".join(c if c.isprintable() else " " for c in reply)
                                     .split())[:200] or None
             # <<< life
+            # >>> friendship: whom it is speaking to; its errand (its own choice to help,
+            # carried out by its skills, learned from as a guide); a request it put off,
+            # now done; something it proposes itself
+            self.friendship.addressing = (self.friendship.key_of(said.speaker, "")[0]
+                                          if said is not None and said.speaker else None)
+            errand = self._requests_now(obs, said, result, sent)
+            self._errand_now = errand is not None and not guided
+            if self._errand_now:
+                errand.say = sent.say
+                led, guided, sent = errand, True, errand
+            # <<< friendship
+            if self.computer is not None:               # computer: what its look-up brought, on its screen
+                sent.page = self.computer.take_page()
             feel = sent_and_felt(self.model, outputs, [moment], [sent])
             record = self._live_tick(moment, sent, {k: v[0] for k, v in chosen.items()},
                                      led=led, guided=guided)
@@ -826,9 +1053,23 @@ class Living:
                 extra["policy"] = mind_policy(self.mind)
             research.turn(result, to=said.speaker or "someone", tick=tick,
                           answers=heard_rows.get(id(said)), **extra)
+            chosen_about = result.get("request")                     # friendship
+            if chosen_about:
+                asked = chosen_about.get("request") or {}
+                research.write("request", {
+                    "direction": "asked", "text": asked.get("text", ""), "kind": asked.get("kind"),
+                    "action": asked.get("action"), "thing": asked.get("thing"),
+                    "effort": asked.get("effort"), "choice": chosen_about.get("choice"),
+                    "reason": chosen_about.get("reason"), "because": chosen_about.get("because"),
+                    "values": chosen_about.get("values"),
+                    "probabilities": chosen_about.get("probabilities"),
+                    "terms": chosen_about.get("terms"), "care": chosen_about.get("care"),
+                    "reply": chosen_about.get("said"),
+                    "answers": heard_rows.get(id(said))}, who=said.speaker or "", tick=tick)
         elif sent.say:
             research.said(sent.say, kind="speech", tick=tick)
-        research.action(sent, guided=guided, tick=tick, own=own)
+        research.action(sent, guided=guided, tick=tick, own=own,
+                        **({"by": "errand"} if getattr(self, "_errand_now", False) else {}))
         if not sample:
             return
         policy = {}
@@ -844,7 +1085,19 @@ class Living:
             "asleep": bool(body.asleep), "night": self.night.state,
             "place": getattr(getattr(self.session, "life", None), "place", "") or None,
             "posture": body.posture, "holding": body.holding,
-            "learning": self._learning}, tick=tick)
+            "learning": self._learning, **self._friendship_state()}, tick=tick)
+
+    def _friendship_state(self) -> dict:
+        """Its bonds (by name: sealed, ``record.MAY_NAME``) and how the people it cares
+        about seem to feel, for a ``state`` row (``docs/friendship.md``)."""
+        friendship = getattr(self, "friendship", None)
+        if friendship is None:
+            return {}
+        from brain.selfhood.empathy import felt_for_others
+
+        return {"bonds": friendship.snapshot(),
+                "felt_for_others": round(felt_for_others(self.session.last_outputs,
+                                                         self.session.world), 4)}
 
     def _record_resting(self, obs, sent) -> None:
         """A tick the night's routine took (to bed, asleep, waking): what reached it while
@@ -1060,6 +1313,9 @@ class Living:
         with self.lock:
             self.session.save()
             self.identity.save()                                        # life
+            bonds = getattr(getattr(self, "friendship", None), "bonds", None)   # friendship
+            if bonds is not None and bonds.path is not None:
+                bonds.save()
             if self.mind is not None:
                 from brain.agency.build import save_mind
 
@@ -1075,6 +1331,19 @@ class Living:
             server = getattr(self.args, "_feature_server", None)
             if server is not None:
                 server.stop()
+            snapshots, self.snapshots = getattr(self, "snapshots", None), None
+            if snapshots is not None and hasattr(snapshots, "close"):  # research: replay
+                try:
+                    # A session still open: its last segment is sealed now, and given its
+                    # row (segments a session's end already gave a row are not again).
+                    sealed = [{k: v for k, v in info.items() if k != "_returned"}
+                              for info in snapshots.close() if not info.get("_returned")]
+                    if sealed and self.research is not None and not self._stopped:
+                        from brain.research import replay
+
+                        replay.seal(self.research.record, sealed)
+                except Exception as error:  # noqa: BLE001 — the record goes on
+                    print(f"[replay] the last snapshots were not sealed: {type(error).__name__}: {error}")
             # The life memory is kept open per folder for the whole process
             # (``recollection._OPEN``) and holds the brain through its voice listener: a
             # process that lives several lives (forks: the battery, protocols, studies)
@@ -1092,6 +1361,42 @@ class Living:
                                         nights=len(self.nights))
                 if self._owns_research:
                     self.research.close()
+
+
+def house_options(args):
+    """--home / --vary as one value (world_factory's ``house``)."""
+    seed = getattr(args, "vary_seed", None)
+    return argparse.Namespace(home=getattr(args, "home", None), vary=bool(getattr(args, "vary", False)),
+                              vary_seed=int(getattr(args, "seed", 0) if seed is None else seed),
+                              vary_level=float(getattr(args, "vary_level", 0.5)))
+
+
+def house_choice(args) -> dict:
+    """world_factory's ``house`` keyword, only when --home or --vary asks for one."""
+    options = house_options(args)
+    return {"house": options} if options.home or options.vary else {}
+
+
+def note_move(args, world):
+    """The house it lives in, in its house history beside the checkpoint; a move (the
+    designed house -> its home) is said, and goes in the research record (a ``world`` row,
+    kind ``house.move``; the house itself in ``life.start``). A world served elsewhere is
+    asked (hello) — its house is the world PC's --home, which --home here only checks.
+    Returns (the house, the move or None)."""
+    from world.homes import house_of, note_house
+
+    house = house_of(world)
+    wanted = getattr(args, "home", None)
+    if not house:
+        return {}, None
+    name = str(house.get("name") or "designed")
+    if wanted and wanted != name and Path(str(wanted)).name != name:
+        print(f"[house] --home {wanted}, but the world is {name!r}: start the world with --home {wanted}")
+    move = note_house(args.checkpoint, house, str(args.world))
+    if move is not None:
+        print(f"[house] it {move['text']} (its memories of the old house are kept; "
+              f"{args.checkpoint.name}.houses.json)")
+    return house, move
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1122,11 +1427,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--live-guidance", type=float, default=0.0,
                         help="in real time, how often a caregiver's hand guides it (0..1)")
     parser.add_argument("--admin-token", default="",
-                        help="the realistic world's admin token (scenarios, measures); or "
-                             "--admin-token-file, or $WORLD_ADMIN_TOKEN (default: the world "
-                             "PC's own world/realistic/.admin-token, when it runs there)")
+                        help="the world's admin token: not needed, and better not given (the life "
+                             "joins with its being token and makes no admin call; a warning says "
+                             "so). Never taken from $WORLD_ADMIN_TOKEN or the world PC's own file")
     parser.add_argument("--admin-token-file", type=Path, default=None,
-                        help="an owner-only file holding the world's admin token")
+                        help="an owner-only file holding the world's admin token (as --admin-token)")
     parser.add_argument("--being-token-file", type=Path, default=None,
                         help="an owner-only copy of the world's being token, what it joins the world "
                              "with (world/realistic/.being-token or world/.being-token on the world PC; "
@@ -1145,6 +1450,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--self-approve-tools", choices=["on", "off"], default="on")
     # <<< improve
     parser.add_argument("--consult", action="append", default=[])
+    parser.add_argument("--web-socket", default=None,
+                        help="its computer's way to the internet: the house's read-only web gateway's "
+                             "socket (world/web_gateway.py; default $HBP_WEB_SOCKET; without one its "
+                             "computer has no connection; docs/computer.md)")
     parser.add_argument("--no-mind", action="store_true", help="answer without the self's deliberation")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=0, help="serve /mind here (0: no page)")
@@ -1160,6 +1469,14 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--log-every", type=int, default=20)
     parser.add_argument("--total-steps", type=int, default=200_000)
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--home", default=None,
+                        help="live in an imported home (world/realistic/homes/NAME, made by python -m "
+                             "world.realistic.import_home) instead of the designed house; a world served "
+                             "elsewhere is started with --home there (docs/houses.md)")
+    parser.add_argument("--vary", action="store_true",
+                        help="the in-process house varied (light, materials, furniture, clutter, doors)")
+    parser.add_argument("--vary-seed", type=int, default=None, help="its seed (default --seed)")
+    parser.add_argument("--vary-level", type=float, default=0.5, help="0 (as drawn) .. 1 (the full ranges)")
     parser.add_argument("--device", default="auto")
     parser.add_argument("--preset", default=None)
     parser.add_argument("--set", action="append", metavar="field=value")

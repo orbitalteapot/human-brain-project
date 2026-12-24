@@ -416,7 +416,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                                      description="The report of a preregistered study (offline HTML, and markdown).")
     parser.add_argument("plan", help="the plan file, or the study's id")
     parser.add_argument("--root", type=Path, default=DEFAULT_ROOT, help="the life's record")
-    parser.add_argument("--experiments", type=Path, default=None, help="the forks' folder (default experiments/)")
+    parser.add_argument("--experiments", type=Path, default=None,
+                        help="the forks' folder (default: the forks' records in <root>/experiments/, where "
+                             "the record's writer keeps them, and in experiments/ beside the record)")
     parser.add_argument("--record", type=Path, action="append", help="another record to include (repeatable)")
     parser.add_argument("--explore", type=Path, action="append", default=[], help="further hypotheses, exploratory")
     parser.add_argument("--allow-broken", action="store_true")

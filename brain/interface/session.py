@@ -279,6 +279,15 @@ class InteractionSession:
         progress = self.curiosity.observe("live:world", surprise)
         if self.goal_stream is not None:
             progress += self.curiosity.progress(self.goal_stream)
+        # >>> friendship: the people it cares about seeming to feel better or worse is
+        # things going well or badly for it (empathy by closeness; zero without a body,
+        # or with no one it cares about perceived) — brain/selfhood/empathy.py
+        from ..selfhood.empathy import FELT_FOR_OTHERS, felt_for_others
+
+        felt = felt_for_others(outputs, self.world)
+        progress += FELT_FOR_OTHERS * (felt - getattr(self, "felt_for_others", 0.0))
+        self.felt_for_others = felt
+        # <<< friendship
         expected = outputs.get("expected_progress")
         expected = float(expected.detach().float().mean()) if expected is not None else 0.0
 

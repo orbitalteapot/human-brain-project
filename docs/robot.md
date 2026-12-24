@@ -120,9 +120,20 @@ Every tick (0.2 s):
      onboard speech recognition) or through a `transcriber` you plug in. Raw sound also
      goes to `world.audio[name]` as `(meta, pcm16)` for a brain that hears.
    * **body**: pose, head angles, posture, speed, what it holds (the being's id for it)
-     and touches. Energy is the battery. Rest is how much heat headroom the motors have.
-     Warmth combines motor and room temperature. Pain comes from unexpected contact
-     force, overheating and faults. Health falls with faults.
+     and touches; and (API 3) the battery and whether it charges, the motor
+     temperatures and faults, and each contact as the touch model's part and kind. It is
+     felt exactly as the worlds feel a body with the same sensors
+     (`world.sensors.Feeling`, `docs/senses.md`): energy is the battery; warmth the room
+     (if measured) raised by hot motors; pain a contact past its body part's limit
+     (ISO/TS 15066) and heat past 70 °C; health falls 0.3 an hour while a part is
+     overheated and 0.05 once for each fall. Rest stays the need to sleep (time awake),
+     not the motors' heat.
+   * **depth and calibration** (API 3, `--modalities ...,depth` or
+     `from_config(depth=True)`): the aligned depth frame cropped and pooled to the view
+     (`depth_for_view`, the nearest reading per cell) and `Observation.camera`.
+   * **limited**: true on a tick on which the safety layer refused a command or clipped a
+     walk below what the command does in this body; the embodiment objective leaves such
+     ticks out of the efference loss.
    * **events**: how its skills ended ("you took hold of the cup", "you could not open
      the door: the door is locked"), and every refusal and stop of the safety layer, in
      words.
@@ -370,7 +381,7 @@ seconds; `velocity` as body-frame vx, vy, wz; `results` only on the tick a skill
    perception noise in the driver configuration.
 6. **Let it live there**, supervised:
 
-        python live_in_world.py --world robot:/etc/hbp/robot.toml --checkpoint checkpoints/brain.pt
+        python live_in_world.py --world robot:/etc/hbp/robot.toml --checkpoint checkpoints/life.pt
 
    With `--world robot:`, self-change defaults to **propose**: every change to its code
    waits for you. `--self-change auto` must be asked for explicitly, and a warning is
@@ -391,9 +402,11 @@ Every item must be true, checked by a person, and written down:
       person (a person walking up from every side, including behind it).
 - [ ] **A person supervises at all times**, within reach of the e-stop, and the first
       sessions are with adults only who know what it is and have consented.
-- [ ] **Self-change is limited to `propose`** while it has a body (the default with
-      `--world robot:`). The safety layer and the owner's safety file are protected and
-      outside its reach (`tests/test_robot_bridge.py` checks the gate).
+- [ ] **The self-change mode is chosen and written down.** In a robot body it defaults to
+      `propose` (every change waits for you); the owner has decided that `auto` may be
+      switched on, with a warning. Whichever mode is chosen, the safety layer and the
+      owner's safety file are protected and outside its reach (`tests/test_robot_bridge.py`
+      checks the gate), so no change of its own can loosen them.
 - [ ] **The safety file is the real home's**, kept outside the repository, owner-only,
       and named by a driver configuration that is also outside it.
 - [ ] **The sim-to-real comparison has been read**, and no flagged gap is about safety

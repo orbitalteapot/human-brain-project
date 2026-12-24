@@ -7,7 +7,10 @@ you visit as a person in its world. The people of the house (Mara, Teo, Ilse and
 the housemate who lives there) talk
 through small models on **phones or small PCs**. Everything stays on your home network:
 **the being's world never reaches the internet** (only you, at set-up, download software,
-weights and assets).
+weights and assets). The one door is the being's own computer on the study desk: sitting
+there, it may search and read pages through a **read-only web gateway** on the Spark
+(names stripped first, every look-up in the research record; [computer.md](computer.md),
+step 6).
 
 ![What you see when you visit: the being in the hall, before the mirror](life-owner-view.png)
 
@@ -23,7 +26,7 @@ illumination. `python scripts/screenshots.py --out docs` makes both again.*
 ## What runs where
 
 ```
-                 home network only (no route to the internet for any of this)
+   home network only (no route to the internet for any of this, but its computer's gateway)
  ┌──────────────────────────── DGX Spark (128 GB) ────────────────────────────┐
  │ run_life.py  — the brain (spark-donor, 3.99B): senses, self, Mind, motor     │
  │                cortex; its infancy accelerated, then real time; its night    │
@@ -75,8 +78,11 @@ world.people_host`, `docs/people.md`), which uses the same `mind`.
 | your PC / headset | world PC | TCP 8800 | visiting |
 | your browser | Spark | TCP 8080 | the `/mind` page |
 
-Nothing else. After set-up you can firewall the Spark, the world PC and the phones off the
-internet entirely; the life does not notice.
+Nothing else on the home network. After set-up you can firewall the world PC and the
+phones off the internet entirely, and the Spark too but for its computer's gateway
+(`hbp-web` and `hbp-searxng`: outbound HTTP and HTTPS to the public internet, and DNS;
+[computer.md](computer.md)). Without that the life does not notice, except that its
+computer has no connection.
 
 ## Step by step
 
@@ -121,10 +127,10 @@ server makes a random token at its first start, keeps it in
 `world/realistic/.admin-token` (or `--admin-token-file PATH`), created owner-only (0600),
 and prints where it is; it reuses it on every start, and deleting the file makes a new
 one. Python on the world PC finds it by itself. Copy it to the Spark as
-`~/.config/hbp/world-admin-token` (`chmod 600`); the life reads it with
-`--admin-token-file` (or `$WORLD_ADMIN_TOKEN`). `system_check.py` checks that the world
-refuses admin messages without it, that the life's token opens it, and that the file is
-owner-only.
+`~/.config/hbp/world-admin-token` (`chmod 600`) for your own tools there (`system_check`,
+live protocols: `--admin-token-file`, or `$WORLD_ADMIN_TOKEN`). The life is never given it.
+`system_check.py` checks that the world refuses admin messages without it, that the life's
+token opens it, and that the file is owner-only.
 
 **Who may join, and as whom** (`docs/research/visiting.md`, "Join tokens";
 `docs/security-review.md` H5). The world lets in only peers on the home network, and
@@ -134,17 +140,22 @@ without that person's join token:
 
 - **The being token.** The world makes it at its first start, as it makes the admin token
   (`world/realistic/.being-token`, owner-only; `--being-token-file PATH` elsewhere). It lets
-  the life join as the being and do nothing else: no admin message, and no visitor's name.
-  Copy it to the Spark as `~/.config/hbp/world-being-token` (`chmod 600`). The life reads it
-  with `--being-token-file` (or `$WORLD_BEING_TOKEN`). The admin token opens the being's
-  join too. A life that also has `--admin-token-file` (the default `life.env`) joins with
-  that. Give it the being token alone if it should not hold the admin token (`docs/security-review.md` H1).
+  the life join as the being and do nothing else: no visitor's name, and no admin message
+  but the session replay's `snapshots` (begin, end, status: its record drives them for its
+  research sessions). Copy it to the Spark as `~/.config/hbp/world-being-token` (`chmod
+  600`). The life reads it with `--being-token-file` (or `$WORLD_BEING_TOKEN`), and joins
+  with it alone: it makes no admin call of its own, so it is never given the admin token
+  (`docs/security-review.md` H1, H5). The `life.env` examples name only
+  `--being-token-file`; a life given `--admin-token-file` anyway says so in its log, and
+  `system_check` warns.
 - **The visitors file.** `world/visitors.json` lists who may join under their own name:
   names and the SHA-256 of each person's join token. `python -m brain.research.participants`
-  writes it on the Spark whenever someone is added, given a new token or withdraws. Copy
-  it here, to `world/visitors.json`
-  (`scp spark:human-brain-project/world/visitors.json world/`), as you copy the tokens the
-  other way. The world reads it again when it changes (`--visitors-file PATH` elsewhere).
+  writes it on the Spark, beside the research registry (`research/visitors.json`;
+  `/srv/hbp/research/visitors.json` once the record has its own account, step 5), whenever
+  someone is added, given a new token or withdraws. Copy it here, to `world/visitors.json`
+  (`scp spark:human-brain-project/research/visitors.json world/visitors.json`, or
+  `spark:/srv/hbp/research/visitors.json`), as you copy the tokens the other way. The world
+  reads it again when it changes (`--visitors-file PATH` elsewhere).
 - **Guests.** Unregistered visitors are refused unless the world is started with
   `--allow-guests`. They then join as "guest 1", "guest 2", ... whatever name they give.
 - **Limits.** At most `--max-sessions` (32) connections at once. Each connection has a
@@ -170,8 +181,8 @@ To visit on the world PC: `$GODOT --path world/realistic -- --visit 127.0.0.1:88
 --mic --tts` (`--xr-mode on ... --vr` for a headset). It joins with the world's admin
 token file, the owner's. From any other PC, add yourself to the research registry once
 (`python -m brain.research.participants add Owner --role owner` on the Spark). Copy the
-visitors file to the world PC and your join token (`research/join/O01.token`) to your
-PC, then add `--join-token-file ~/hbp/O01.token`. **Owner** is the name the life listens
+visitors file (`research/visitors.json` on the Spark) to the world PC's `world/visitors.json`
+and your join token (`research/join/O01.token`) to your PC, then add `--join-token-file ~/hbp/O01.token`. **Owner** is the name the life listens
 to for naming it (`--owner` on the Spark); keep it yours.
 
 ### 2. The GPU PC: feature host, teacher host and ASR host
@@ -250,7 +261,8 @@ python scripts/fetch_corpora.py --root corpora --all      # books and speech (vi
 python -m brain.distributed coordinator &                 # or deploy/systemd/hbp-coordinator.service
 mkdir -p ~/.config/hbp && cp deploy/life.env.example ~/.config/hbp/life.env    # edit WORLD, LIFE_ARGS
 python system_check.py --role spark --world ws://worldpc:8800 --preset spark-donor \
-    --modalities text,hearing,scene --admin-token-file ~/.config/hbp/world-admin-token
+    --modalities text,hearing,scene --admin-token-file ~/.config/hbp/world-admin-token \
+    --being-token-file ~/.config/hbp/world-being-token
 ```
 
 `--modalities text,hearing,scene` gives it hearing and a body; add `,vision` to see the
@@ -270,11 +282,8 @@ which runs, with your `life.env`:
 ```bash
 python run_life.py --world ws://worldpc:8800 --checkpoint checkpoints/life.pt \
     --preset spark-donor --modalities text,hearing,scene --corpora corpora --port 8080 \
-    --owner Owner --admin-token-file ~/.config/hbp/world-admin-token
+    --owner Owner --being-token-file ~/.config/hbp/world-being-token
 ```
-
-With only the being token (no `--admin-token-file`), add `--being-token-file
-~/.config/hbp/world-being-token` to `LIFE_ARGS`.
 
 **The life's page** (`--port 8080`: `/`, `/mind`, the dashboard, the research API) answers
 the home network only, and only under a home-network name. An address, a single-label or
@@ -308,9 +317,10 @@ hash is copied to another machine:
 
 | Account | Runs | Owns | Cannot |
 |---|---|---|---|
-| `hbp-life` | the life, its nights, the battery, the device coordinator (system units, `User=hbp-life`) | `/srv/hbp/life`: its own clone of the code (self-change commits there), `checkpoints/`, `workspace/`, `corpora/`, `research/.token` (the research API's), `~/.config/hbp` (the world's admin token), `~/.brain` (its devices) | read your home (`ProtectHome=yes`), the record's files, the anchor key, or `/etc/hbp/record.env`; change its settings (`/etc/hbp/life.env` is root's); reach the internet (home addresses only) |
+| `hbp-life` | the life, its nights, the battery, the device coordinator (system units, `User=hbp-life`) | `/srv/hbp/life`: its own clone of the code (self-change commits there), `checkpoints/`, `workspace/`, `corpora/`, `research/.token` (the research API's), `~/.config/hbp` (the world's admin token), `~/.brain` (its devices) | read your home (`ProtectHome=yes`), the record's files, the anchor key, or `/etc/hbp/record.env`; change its settings (`/etc/hbp/life.env` is root's); reach the internet (home addresses only: its computer's look-ups go through the gateway's socket) |
 | `hbp-record` | the record's writer (`brain/research/recorder.py`) and the daily anchor | `/srv/hbp/research` (folders 2750, files 0640) and the anchor key | be written to by anyone but the life's account (rows) and yours (`resume`): it reads the peer's account from the socket itself |
 | group `hbp-research` | you and the research page (its own account each start) | — | write the record |
+| `hbp-web` | its computer's read-only web gateway (`world/web_gateway.py`, step 6) | its audit log (`/var/lib/hbp-web`) | see the record, the life's folders or your home; reach any home address (it refuses them, and its unit denies them) |
 
 The life sends its rows to the writer through `/run/hbp-record/record.sock`: it can add
 rows, not change one already written, read what others said, or forget anyone. The
@@ -336,14 +346,17 @@ group, the folders and their owners, the life's clone of `/srv/hbp/code`, copies
 `--from`'s checkpoints, workspace, corpora and record into the empty new places, gives the
 life one copy of the research token and the record another (the same token), does the same
 for the owner's page token (the life's copy in its `research/.page-token`, yours in
-`~/.config/hbp/page-token`), copies your `~/.config/hbp/world-admin-token` (and
-`world-being-token`, if you keep one there) for the life's own use, makes the anchor key and prints
-the line for the other machine, and installs the system units
+`~/.config/hbp/page-token`), copies your `~/.config/hbp/world-being-token` for the life's
+own use (never the admin token: a copy an earlier run gave it is taken back, and an old
+`/etc/hbp/life.env`'s `--admin-token-file` becomes `--being-token-file`), makes the anchor
+key and prints the line for the other machine, and installs the system units
 (`deploy/systemd/system/`). `--devices FILE` gives the life its own device registry (the
 GPU PC's hosts, aux phones; or pair them again as `hbp-life`). Log out and in once: you
 joined `hbp-research`. The life's code changes only in its own clone; you bring your
 changes to it with `sudo -u hbp-life git -C /srv/hbp/life/human-brain-project -c
-safe.directory=/srv/hbp/code pull`, and read its own with `sudo -u hbp-life git -C ... log`
+safe.directory=/srv/hbp/code -c user.name=Owner -c user.email=owner@localhost pull
+--no-rebase --no-edit` (once the life has commits of its own, git makes a merge commit
+and needs a name for it), and read its own with `sudo -u hbp-life git -C ... log`
 (never run git in its clone as yourself: its `.git` is the life's to write).
 
 **The anchors' other machine** (any Linux box but the Spark: the GPU PC, a NAS): an
@@ -368,24 +381,79 @@ chain through every anchor and says plainly if anything was rewritten since one 
 HBP_RECORD_SOCKET=/run/hbp-record/record.sock`: the researcher commands without `--life`
 (`python -m brain.research begin|end|mark|note|resume`), preregistration and blind coding
 write through the writer as you; reading (`verify`, reports, exports, the page) reads the
-files. **Forgetting someone** (`participants withdraw`) and enrolling with `--` rewrite the
-record and the life's stores, which belong to two accounts: stop both
-(`sudo systemctl stop hbp-life hbp-record`), push an anchor
-(`sudo systemctl start hbp-anchor`), lend the record to the life's account for that one run
-(`sudo chown -R hbp-life /srv/hbp/research`), run it as the life's account (`sudo -u
-hbp-life env HOME=/srv/hbp/life /srv/hbp/code/.venv/bin/python -m brain.research.participants
---root /srv/hbp/research withdraw R01 ...`, from `/srv/hbp/life/human-brain-project`), then
-`sudo deploy/accounts.sh --owner $USER` (takes the record back), `anchor check` (forgetting
-keeps every hash, so every anchor still holds) and start both again. Adding a participant
-to the registry alone (no enrolment): `sudo -u hbp-record /srv/hbp/code/.venv/bin/python -m
-brain.research.participants --root /srv/hbp/research add ...`, from `/srv/hbp/code`, while
-everything runs (the writer reads the registry at each session's start).
+files. Adding a participant to the registry: `sudo -u hbp-record /srv/hbp/code/.venv/bin/python
+-m brain.research.participants --root /srv/hbp/research add ...`, from `/srv/hbp/code`, while
+everything runs (the writer reads the registry at each session's start). It writes the
+registry, the person's join token (`/srv/hbp/research/join/`, the record account's alone:
+0700, the token 0600) and the visitors file (`/srv/hbp/research/visitors.json`, beside the
+registry, readable by your group) together; copy the visitors file to the world PC.
+
+**Forgetting someone** spans both accounts' files, and each account does its own part
+(`docs/research/governance.md`, "Two passes, one plan"). Stop the life, keep the writer
+running, and run the one command as yourself:
+
+```bash
+sudo systemctl stop hbp-life hbp-battery.service hbp-battery.timer hbp-night.timer
+.venv/bin/python -m brain.research.participants --root /srv/hbp/research \
+    --visitors-file /srv/hbp/research/visitors.json withdraw R01 --dry-run
+.venv/bin/python -m brain.research.participants --root /srv/hbp/research \
+    --visitors-file /srv/hbp/research/visitors.json withdraw R01      # type R01 to go on
+sudo systemctl start hbp-life hbp-battery.timer hbp-night.timer
+```
+
+The record pass runs inside the writer, which lets only your account ask. The life pass
+runs as `hbp-life` through `sudo -u hbp-life` (sudo may ask for your password). It finds
+the life's stores from the life's own settings (`/etc/hbp/life.env`) in its clone, its
+forks under `experiments/` included. Nothing runs as root, and nothing is lent. If it stops
+part-way, the report says which pass, and the same command finishes it. Forgetting keeps
+every hash, so every anchor still holds (`anchor check`). The household's memories are on
+the world PC: forget them there first, with `world.people_host` stopped (`python -m
+brain.research.governance household NAME --pseudonym R01 --household-memory world/.people`).
+Then copy the visitors file there (it is the record account's to write: if the command
+says it was not written, `sudo -u hbp-record /srv/hbp/code/.venv/bin/python -m
+brain.research.participants --root /srv/hbp/research visitors` writes it). `docs/operations.md`,
+section 6, has the whole procedure.
+
+**Enrolling** a voice into the life's people memory runs as the life's account, with the
+life stopped. The life's account cannot read the registry, so you give it the person's
+entry on its standard input:
+
+```bash
+sudo install -o hbp-life -m 0600 anna.wav /srv/hbp/life/anna.wav
+.venv/bin/python -m brain.research.participants --root /srv/hbp/research show Anna --as-registry \
+  | sudo -u hbp-life sh -c 'cd /srv/hbp/life/human-brain-project && exec env HOME=/srv/hbp/life \
+      /srv/hbp/code/.venv/bin/python /srv/hbp/code/scripts/enrol_owner.py --role researcher --name Anna \
+      --registry - --voice /srv/hbp/life/anna.wav --state checkpoints/world.state'
+sudo rm /srv/hbp/life/anna.wav
+```
 
 A single-user setup (step 4's user units, no `accounts.sh`) still works exactly as before:
 the life writes `research/` itself.
 
 `system_check.py` with `--role all` on each machine, any time: a green/red list, the fix
 under each red.
+
+### 6. Its computer: the read-only web gateway (the Spark)
+
+The being's computer on the study desk may look things up on the internet: search and
+read pages as text, through a gateway that runs as its own account (`hbp-web`) and a
+SearXNG of the house's own (`hbp-searxng`, no Docker), names stripped from every look-up
+before it leaves the house, every look-up a `web` row in the record. Everything about it
+— its rules, privacy, how researchers read its browsing, switching it off in a protocol —
+is in [computer.md](computer.md).
+
+```bash
+sudo deploy/accounts.sh --owner $USER --install-units     # again: hbp-web, /etc/hbp/web-gateway.toml
+sudo deploy/searxng/install.sh                             # SearXNG in its own venv (downloads it, once)
+sudoedit /etc/hbp/web-names.txt /etc/hbp/web-blocklist.txt # your names to strip; sites you block
+sudo systemctl enable --now hbp-searxng.service hbp-web-names.path hbp-web-names.service \
+    hbp-web-gateway.service
+sudo systemctl restart hbp-life.service
+python system_check.py --role spark                        # web gateway, web: private, searxng
+```
+
+Without it the computer still opens, and its look-ups are refused: "its computer has no
+connection".
 
 ## The first-day checklist
 
@@ -418,14 +486,15 @@ In this order:
    record under another, with daily anchors on another machine — step 5,
    `sudo deploy/accounts.sh --owner $USER --install-units`, then the system units instead
    of your user units; `system_check.py --role spark` checks the accounts, the writer and
-   the newest anchor.
+   the newest anchor. Its computer's read-only web gateway, if you give it one: step 6
+   (`deploy/searxng/install.sh`, then the gateway's units; `system_check.py` checks them).
 9. Open `http://spark:8080/mind` — its body, needs, regions and thoughts, live. It asks
    for the owner's page token: paste the contents of `research/.page-token` on the Spark
    (`~/.config/hbp/page-token` once the life has its own account).
    Researchers: on the Spark, `python -m brain.research.participants add NAME --role
    researcher --consent-version 1` for each. Give them their join token file
-   (`research/join/R0n.token`) and a copy of `research/.token`. Copy `world/visitors.json`
-   to the world PC (`docs/research/visiting.md`).
+   (`research/join/R0n.token`) and a copy of `research/.token`. Copy `research/visitors.json`
+   to the world PC's `world/visitors.json` (`docs/research/visiting.md`).
 10. When the log says it lives in real time (`living in real time (2 accelerated day(s)
     behind it)`), visit it: `$GODOT --path world/realistic -- --visit worldpc:8800 --name
     Owner --mic --tts`. Walk up to it and say hello. Give it a name: "your name is …".

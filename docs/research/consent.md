@@ -49,6 +49,14 @@ Only on the owner's own machines at home, on the home network. Nothing is upload
 sent to the internet, and no cloud service is used. The household's models also run on
 the owner's own devices.
 
+The entity has a computer of its own in the house, and while it sits at it, it may look
+things up on the internet (search, and read pages), during research sessions too. Before
+anything it looks up leaves the house, the names of everyone taking part (yours
+included), email addresses and phone numbers are taken out. Every look-up is kept in the
+record (what it searched for or opened, whether anything was taken out), so researchers
+can see what it looked up, and when; a research protocol may switch its computer's
+connection off for a session.
+
 ## Who sees it
 
 - The **owner** sees everything.

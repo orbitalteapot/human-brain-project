@@ -34,6 +34,10 @@ What it checks (each only where the role needs it):
   lets only the life's account write and refuses every other (``SO_PEERCRED``); and the
   newest daily anchor on another machine's log (``brain/research/anchor.py``) is under 26
   hours old;
+* **withdrawals** (on the Spark, either setup) — every withdrawal finished: none stopped
+  part-way (and, for one that did, how many files this account can read still hold their
+  name), a ``forget`` row for everyone marked withdrawn, no join token or visitors-file
+  entry left for them, every redacted copy as its ``forget`` row committed;
 * **who may join** (``world/join_tokens.py``) — the world refuses a being without the life's
   token, a visitor under a registered researcher's name without their join token (the
   first name in ``--visitors-file``; with no file, an unknown visitor must be refused unless
@@ -41,7 +45,10 @@ What it checks (each only where the role needs it):
   opens it (``--being-token-file``, owner-only);
 * **the life's page** (``--life http://spark:8080``) — refuses a request without the owner's
   page token, and with it (``--page-token-file``) answers, and ``/api/pipeline`` reads no
-  file named in the request.
+  file named in the request;
+* **its computer's web gateway** (on the Spark, once it is installed or ``--web-socket`` names
+  it; ``docs/computer.md``) — it answers and lets the life's account ask, refuses a private
+  target, and the house's SearXNG answers a search with safe search on.
 
 Exit status 1 when anything is red. Nothing here changes anything.
 """
@@ -51,13 +58,15 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
+import stat
 import subprocess
 import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, List, Optional
+from typing import Callable, Dict, List, Optional
 
 ROOT = Path(__file__).resolve().parent
 OK, FAIL, WARN, SKIP = "ok", "fail", "warn", "skip"
@@ -293,7 +302,7 @@ def check_world(checklist: Checklist, url: str, sees: bool = False, timeout: flo
         refused = "token" in str(error) or "being" in str(error)
         checklist.add("world server", FAIL, f"{url}: {type(error).__name__}: {error}"[:300],
                       "Give the life a copy of the world's being token (world/realistic/.being-token on "
-                      "the world PC; --being-token-file, owner-only), or its admin token."
+                      "the world PC; --being-token-file, owner-only): it joins with that alone."
                       if refused else
                       "Start it on the world PC: godot --path world/realistic -- --server "
                       "(or python -m world.server --port 8800), open TCP 8800 in its firewall, "
@@ -583,15 +592,62 @@ def _process_uid(pid: int) -> Optional[int]:
     return None
 
 
+def _process_args(pid: int) -> List[str]:
+    """A process's command line (``/proc/<pid>/cmdline``: readable by every account)."""
+    try:
+        return [a for a in Path(f"/proc/{pid}/cmdline").read_bytes().decode("utf-8", "replace").split("\0") if a]
+    except OSError:
+        return []
+
+
+#: Where accounts.sh once put the life's copy of the world's admin token (it holds none now).
+LIFE_ADMIN_TOKEN = Path("/srv/hbp/life/.config/hbp/world-admin-token")
+
+
+def check_life_admin(checklist: Checklist, pid: int, life, admin_files: List[Path],
+                     process_args: Callable[[int], List[str]] = _process_args,
+                     readable: Callable[..., bool] = readable_by) -> None:
+    """The life joins its world with its being token only (docs/security-review.md, H1, H5):
+    a warning if its command line names the world's admin token, or if its account could
+    read a copy (its own old one, or yours given with --admin-token-file)."""
+    args = process_args(pid) if pid else []
+    named = [a for a in args if a.split("=", 1)[0] in ("--admin-token", "--admin-token-file")]
+    readable_copies = []
+    for path in admin_files:
+        try:
+            path.lstat()
+        except PermissionError:
+            continue                                  # not ours to see: the life's own folder
+        except OSError:
+            continue
+        if readable(path, life[0], life[1]):
+            readable_copies.append(path)
+    if named or readable_copies:
+        where = f"its command line names {named[0]}" if named else f"it could read {readable_copies[0]}"
+        checklist.add("life's world key", WARN, f"the life can read the world's admin token ({where}); it "
+                      f"needs only its being token",
+                      "take --admin-token(-file) out of LIFE_ARGS in /etc/hbp/life.env (sudoedit) for "
+                      "--being-token-file /srv/hbp/life/.config/hbp/world-being-token; sudo deploy/accounts.sh "
+                      "--owner $USER (takes its copy back); sudo systemctl restart hbp-life")
+    else:
+        checklist.add("life's world key", OK, "the life holds its being token only: its command line names "
+                      "no admin token" + (", and it can read none of " + ", ".join(map(str, admin_files))
+                                          if admin_files else ""))
+
+
 def check_accounts(checklist: Checklist, record_root: Path = RECORD_ROOT,
                    socket_path: Optional[str] = None, anchors: Optional[Path] = None,
                    owner_paths: Optional[List[Path]] = None, unit_dir: Path = SYSTEM_UNITS,
                    unit: Callable[[str], dict] = _unit, lookup: Callable[[str], object] = account,
                    process_uid: Callable[[int], Optional[int]] = _process_uid,
-                   readable: Callable[..., bool] = readable_by, now: Optional[float] = None) -> None:
+                   readable: Callable[..., bool] = readable_by, now: Optional[float] = None,
+                   process_args: Callable[[int], List[str]] = _process_args,
+                   admin_files: Optional[List[Path]] = None) -> None:
     """The life under its own account and the record under another (docs/security-review.md,
-    H1 and M8): which account the life runs as, what of the owner's it could read, who owns
-    the record, whom the record's writer lets write, and how old the newest anchor is."""
+    H1 and M8): which account the life runs as, what of the owner's it could read, whether
+    it holds the world's admin token (``admin_files``: copies to look at, by default its
+    old copy), who owns the record, whom the record's writer lets write, and how old the
+    newest anchor is."""
     installed = (Path(unit_dir) / "hbp-life.service").exists()
     life = lookup(LIFE_ACCOUNT)
     record_account = lookup(RECORD_ACCOUNT)
@@ -637,6 +693,8 @@ def check_accounts(checklist: Checklist, record_root: Path = RECORD_ROOT,
                 else:
                     checklist.add("owner's tokens", OK, f"{LIFE_ACCOUNT} can read none of "
                                   f"{', '.join(str(p) for p in paths)}")
+            check_life_admin(checklist, pid, life, [LIFE_ADMIN_TOKEN] if admin_files is None else admin_files,
+                             process_args, readable)
     record_root = Path(record_root)
     if installed or record_root.exists():
         _check_record_owner(checklist, record_root, life, record_account, readable)
@@ -671,9 +729,17 @@ def _check_record_owner(checklist: Checklist, root: Path, life, record_account,
             group = str(info.st_gid)
         if owner != RECORD_ACCOUNT or info.st_mode & 0o007:
             wrong.append(f"{path} is {owner}:{group} {stat_mode(info.st_mode)}")
+    join = root / "join"                 # the visitors' join tokens: the record account's alone
+    try:
+        info = join.lstat()
+    except OSError:
+        info = None
+    if info is not None and (not stat.S_ISDIR(info.st_mode) or info.st_mode & 0o077):
+        wrong.append(f"{join} (the join tokens) is {stat_mode(info.st_mode)}, not 0700")
     if wrong:
         checklist.add("record's owner", FAIL, "; ".join(wrong[:2]),
-                      "sudo deploy/accounts.sh --owner $USER (re-applies hbp-record:hbp-research, 2750/0640)")
+                      "sudo deploy/accounts.sh --owner $USER (re-applies hbp-record:hbp-research, 2750/0640, "
+                      "join/ 0700 and its tokens 0600)")
         return
     if life is not None and any(readable(p, life[0], life[1]) for p in newest if p.is_file()):
         checklist.add("record's owner", FAIL, f"{LIFE_ACCOUNT} could read the record's files",
@@ -710,7 +776,10 @@ def _check_writer(checklist: Checklist, socket_path: str, life, record_account) 
             return
         from brain.research.recorder import MAX_REPLY, receive_message, send_message
 
-        send_message(conn, {"op": "hello", "provenance": {}})
+        try:
+            send_message(conn, {"op": "hello", "provenance": {}})
+        except OSError:
+            pass               # a writer that refuses this account says why and closes at once
         reply = receive_message(conn, MAX_REPLY) or {}
     except (OSError, ValueError, RuntimeError) as error:
         checklist.add("record's writer", FAIL, f"{socket_path}: {type(error).__name__}: {error}")
@@ -772,6 +841,144 @@ def _check_anchor(checklist: Checklist, path: Path, now: Optional[float]) -> Non
                       f"the newest anchor (row {newest['seq']}) is {age:.1f} hours old{extra}",
                       "python -m brain.research.anchor check --root ... --ssh ...: compare with the "
                       "other machine's log" if problems else "")
+
+
+# ------------------------------------------------------------------ its computer
+def check_web(checklist: Checklist, socket_path: Optional[str] = None, timeout: float = 30.0,
+              unit_dir: Path = SYSTEM_UNITS, lookup: Callable[[str], object] = None,
+              probe: str = "clouds") -> None:
+    """Its computer's read-only web gateway (docs/computer.md): it answers, lets the life's
+    account ask, refuses a private target, and the house's SearXNG answers with safe search
+    on. Skipped where no gateway is set up (it is the owner's choice to have one)."""
+    from world.web_gateway import DEFAULT_SOCKET, GatewayError, GatewayRefused, WebClient, web_socket
+
+    lookup = lookup or account
+    path = socket_path or web_socket() or DEFAULT_SOCKET
+    installed = (Path(unit_dir) / "hbp-web-gateway.service").exists()
+    if socket_path is None and not installed and not Path(path).exists():
+        checklist.add("web gateway", SKIP, "its computer has no web gateway here: it has no connection "
+                      "(docs/computer.md says how to set one up)")
+        return
+    client = WebClient(path, timeout=timeout)
+    try:
+        hello = client.hello()
+    except GatewayRefused as error:
+        checklist.add("web gateway", WARN, f"it answers, and refused this account: {error}",
+                      "run the check as the owner (admin_user in /etc/hbp/web-gateway.toml)")
+        return
+    except GatewayError as error:
+        checklist.add("web gateway", FAIL, f"{path} does not answer ({error})",
+                      "sudo systemctl enable --now hbp-web-gateway.service (docs/computer.md)")
+        return
+    life = lookup(LIFE_ACCOUNT) if installed else None
+    allowed = (hello.get("allowed") or {}).get("life") or []
+    if life is not None and life[0] not in allowed:
+        checklist.add("web gateway", FAIL, f"it answers, but does not let {LIFE_ACCOUNT} (uid {life[0]}) ask "
+                      f"(it lets {allowed})", "life_user = [\"hbp-life\"] in /etc/hbp/web-gateway.toml")
+    else:
+        checklist.add("web gateway", OK, f"answers at {path} and lets the life ask (uid(s) {allowed}); "
+                      f"{hello.get('blocklist')} blocklist entries, {hello.get('names')} names stripped, "
+                      f"robots.txt {'respected' if hello.get('robots') else 'ignored'}")
+    refused = client.open("http://192.168.1.1/")
+    if refused.get("refused") and refused.get("code") == "private":
+        checklist.add("web: private", OK, "refuses a home-network target (192.168.1.1)")
+    else:
+        checklist.add("web: private", FAIL, f"did not refuse a home-network target: {refused}",
+                      "the gateway's code or settings were changed: reinstall world/web_gateway.py")
+    if hello.get("safe_search") != "strict":
+        checklist.add("searxng", WARN, f"safe search is {hello.get('safe_search')!r}, not strict",
+                      "safe_search = \"strict\" in /etc/hbp/web-gateway.toml")
+        return
+    found = client.search(probe)
+    if found.get("refused"):
+        checklist.add("searxng", FAIL, f"a search was refused: {found.get('reason')}",
+                      "sudo deploy/searxng/install.sh; sudo systemctl enable --now hbp-searxng.service")
+    else:
+        checklist.add("searxng", OK, f"answers with safe search strict ({found.get('count')} results for "
+                      f"{probe!r})")
+
+
+# ------------------------------------------------------------------ withdrawals
+def _record_here(given: Path) -> Path:
+    """The record to check: ``--record-root`` (the two-account default) when it is there,
+    else ``research/`` (a single-user setup)."""
+    return Path(given) if Path(given).exists() else Path("research")
+
+
+_STOPPED_NOTE = re.compile(r"^forgetting ([A-Za-z]{1,3}[0-9]{1,6}) stopped part-way")
+
+
+def check_withdrawals(checklist: Checklist, record_root: Path, checkpoint: Optional[Path] = None,
+                      visitors_file: Optional[Path] = None) -> None:
+    """Every withdrawal finished (``docs/research/governance.md``): no ``forget`` that
+    stopped part-way (a ``note`` row saying so with no ``forget`` row after it, or a life
+    pass's receipt that did not finish) — and, for one that did, where this account can
+    still read their name (the registry, which changes last, still knows it); every
+    person marked withdrawn has a ``forget`` row, no join token or visitors-file entry,
+    and every redacted copy is as its ``forget`` row committed."""
+    from brain.research import governance as gov
+    from brain.research.participants import Registry, join_token_path
+    from brain.research.record import rows
+
+    root = Path(record_root)
+    if not (root / "days").is_dir():
+        checklist.add("withdrawals", SKIP, f"no record at {root} (--record-root)")
+        return
+    registry = Registry.at(root)
+    forgotten: Dict[str, int] = {}
+    stopped: Dict[str, int] = {}
+    for row in rows(root, kinds=["forget", "note"]):
+        data = row.get("data") or {}
+        if row["kind"] == "forget" and data.get("pseudonym"):
+            forgotten[str(data["pseudonym"])] = int(row["seq"])
+        elif row["kind"] == "note":
+            match = _STOPPED_NOTE.match(str(data.get("text") or ""))
+            if match:
+                stopped[match.group(1)] = int(row["seq"])
+    unfinished = {p for p, seq in stopped.items() if forgotten.get(p, -1) < seq}
+    life = gov.Stores(record=None, checkpoint=checkpoint) if checkpoint is not None else None
+    try:
+        for receipt in gov.receipts(life) if life is not None else []:
+            pseudonym = str(receipt.get("pseudonym"))
+            if receipt.get("status") != gov.DONE or pseudonym not in forgotten:
+                unfinished.add(pseudonym)
+    except OSError:
+        life = None                                   # the life's folder is the life's account's
+    problems = []
+    for pseudonym in sorted(unfinished):
+        name = next((key for key, entry in registry.people.items()
+                     if entry.get("pseudonym") == pseudonym and not entry.get("withdrawn")), None)
+        places = [root] + ([life.folder] if life is not None and life.folder is not None else [])
+        held = gov.scan([p for p in places if p.exists()], gov.Redactor([name])) if name else []
+        problems.append(f"{pseudonym}'s withdrawal stopped part-way"
+                        + (f" ({len(held)} file(s) here still hold their name)" if held else ""))
+    withdrawn = sorted(str(e.get("pseudonym")) for e in registry.people.values() if e.get("withdrawn"))
+    problems += [f"{p} is marked withdrawn, but no forget row says they were forgotten"
+                 for p in withdrawn if p not in forgotten]
+    problems += [f"{p}'s join token is still there ({join_token_path(root, p)})"
+                 for p in withdrawn if join_token_path(root, p).exists()]
+    if visitors_file is None:
+        from world.join_tokens import VISITORS_FILE as visitors_file
+    visitors = Path(visitors_file)
+    if visitors.is_file():
+        try:
+            listed = (json.loads(visitors.read_text(encoding="utf-8")).get("visitors") or {}).values()
+            problems += [f"{entry.get('pseudonym')} withdrew but is still in {visitors}" for entry in listed
+                         if isinstance(entry, dict) and entry.get("pseudonym") in withdrawn]
+        except (OSError, ValueError, AttributeError) as error:
+            problems.append(f"{visitors} cannot be read ({error})")
+    redactions = gov.verify_redactions(root)
+    if not redactions.ok:
+        problems.append(f"redacted copies: {redactions.problem}")
+    if problems:
+        first = sorted(unfinished)[0] if unfinished else "R0n"
+        checklist.add("withdrawals", FAIL, "; ".join(problems[:3]) + (f" (and {len(problems) - 3} more)"
+                                                                     if len(problems) > 3 else ""),
+                      f"python -m brain.research.participants withdraw {first} (again: it finds done what "
+                      f"is done and finishes the rest; the visitors file is written after it)")
+        return
+    checklist.add("withdrawals", OK, f"{len(withdrawn)} withdrawn, each forgotten (a forget row each, no join "
+                  f"token left); every redacted copy as its forget row committed")
 
 
 def check_disk(checklist: Checklist, checkpoints: Path, needed_gb: float = 60.0) -> None:
@@ -1003,9 +1210,15 @@ def run_checks(args, cfg=None) -> Checklist:
         _guard(checklist, "disk", lambda: check_disk(checklist, args.checkpoint.parent))
         _guard(checklist, "memory budget", lambda: check_memory(
             checklist, cfg, args.batch_size, args.encode_on_coordinator))
+        _guard(checklist, "withdrawals", lambda: check_withdrawals(
+            checklist, _record_here(getattr(args, "record_root", RECORD_ROOT)), args.checkpoint,
+            getattr(args, "visitors_file", None)))
         _guard(checklist, "life's account", lambda: check_accounts(
             checklist, getattr(args, "record_root", RECORD_ROOT), getattr(args, "record_socket", None),
-            getattr(args, "anchors", None)))
+            getattr(args, "anchors", None),
+            admin_files=[LIFE_ADMIN_TOKEN] + ([Path(args.admin_token_file)] if getattr(args, "admin_token_file", None)
+                                              else [])))
+        _guard(checklist, "web gateway", lambda: check_web(checklist, getattr(args, "web_socket", None)))
     if world_pc:
         _guard(checklist, "godot", lambda: check_godot(checklist))
         _guard(checklist, "assets", lambda: check_assets(checklist))
@@ -1063,6 +1276,9 @@ def main(argv=None) -> int:
                              "/run/hbp-record/record.sock)")
     parser.add_argument("--anchors", type=Path, default=None,
                         help="the local copy of the daily anchors (default <record-root>/anchors.jsonl)")
+    parser.add_argument("--web-socket", default=None,
+                        help="its computer's web gateway's socket (default $HBP_WEB_SOCKET, else "
+                             "/run/hbp-web/web.sock; docs/computer.md)")
     parser.add_argument("--no-color", action="store_true")
     from brain import modalities
 

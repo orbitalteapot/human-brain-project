@@ -11,7 +11,7 @@ goes through the life's research API (`contract.md`, section 3). The code is
 ## Before the visit
 
 - **Your join token.** Nobody can join the world under your name but you. When the owner
-  adds you (`python -m brain.research.participants add "Anna Ruiz" --role researcher
+  adds you (`python -m brain.research.participants add Anna --role researcher
   --consent-version 1`), you are given a *join token*, a file
   (`research/join/R01.token` on the Spark, owner-only). Keep your copy owner-only
   (`chmod 600`) and give it to the visit client with `--join-token-file`. Without it, the
@@ -176,10 +176,12 @@ How a join token gets from the owner to the world and the visit client:
    prints the file's path, never the token. The household's models are not given one: they
    do not visit.
 2. **To the world PC.** The same command writes the **visitors file**,
-   `world/visitors.json` (names and digests, no tokens; owner-only), again on every change.
-   The owner copies it to the world PC, to `world/visitors.json` there, as the admin token
-   is copied the other way:
-   `scp world/visitors.json worldpc:human-brain-project/world/visitors.json`. The world
+   `research/visitors.json` beside the registry (names and digests, no tokens; owner-only,
+   or readable by the record's readers' group on the Spark with its own accounts), again on
+   every change, together with the registry. The owner copies it to the world PC, to
+   `world/visitors.json` there, as the admin token is copied the other way:
+   `scp research/visitors.json worldpc:human-brain-project/world/visitors.json`
+   (`/srv/hbp/research/visitors.json` with the record's own account). The world
    reads it again whenever it changes. No restart is needed. A world started with
    `--visitors-file PATH` reads that file instead.
 3. **To the researcher.** The owner gives the researcher their token file (a USB stick,

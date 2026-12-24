@@ -126,6 +126,32 @@ WORDS_PER_MINUTE = 250.0
 BYTES_PER_WORD = 5.0
 
 
+def _with_pathways(names, checkpoint: dict):
+    """Optimizer groups by name (a fresh brain's layout, ``names``) with the pathways the
+    checkpoint's brain formed appended where forming put them (``connectome_training``:
+    matrices last in the first group, the rest last in the second), in its order — so a
+    brain that formed connections keeps every moment through a change of senses."""
+    model = checkpoint.get("model") or {}
+    prefix = "connectome.pathways."
+    record = checkpoint.get("connectome") or {}
+    order = list(record.get("pathways") or [])
+    for key in model:
+        if key.startswith(prefix):
+            name = key[len(prefix):].split(".", 1)[0]
+            if name not in order:
+                order.append(name)
+    if not order:
+        return names
+    out = [list(group) for group in names]
+    present = {n for group in out for n in group}
+    for name in order:
+        for key, value in model.items():
+            if key.startswith(f"{prefix}{name}.") and key not in present and torch.is_tensor(value) \
+                    and value.is_floating_point():                     # parameters, not ``born``
+                out[0 if value.ndim > 1 or len(out) < 2 else 1].append(key)
+    return out
+
+
 class LifespanTrainer:
     """Trains one brain across every corpus the curriculum draws from."""
 
@@ -1889,6 +1915,12 @@ class LifespanTrainer:
             # The connections it formed (which, in what order, how much each matters,
             # the history); their weights are in "model".
             "connectome": connectomics.state(self.model),
+            # >>> body change: the body it is in and every change of body it has lived
+            # (brain/embodiment/change_body.py); absent for a brain that never changed.
+            **({"body": self.body_record} if getattr(self, "body_record", None) else {}),
+            **({"body_history": self.body_history} if getattr(self, "body_history", None)
+               else {}),
+            # <<< body change
         }
         result = safe_save(payload, path, keep=keep, milestone=milestone)
         if not result["saved"]:
@@ -1933,7 +1965,7 @@ class LifespanTrainer:
         try:
             old = Config(**{k: v for k, v in stored.items() if k in known})
             return assemble.merge_optimizer_states(
-                [(layout_before(assemble.layout(old), checkpoint["model"]),
+                [(_with_pathways(layout_before(assemble.layout(old), checkpoint["model"]), checkpoint),
                   checkpoint["optimizer"])], self._group_names)
         except Exception as error:      # never crash a load over moments
             print(f"Optimizer moments not carried across the change of senses ({error}); "
@@ -2003,13 +2035,6 @@ class LifespanTrainer:
 
         checkpoint = replace_senses(checkpoint, getattr(self.cfg, "senses", "grown"))
         checkpoint = modalities.change_modalities(checkpoint, self.cfg, self._whole_keys())
-        if ("senses_replaced" in checkpoint or "modalities_changed" in checkpoint) \
-                and checkpoint.get("optimizer"):
-            # The core keeps its Adam moments: matched by parameter name against the
-            # layout of the brain that wrote them, not by position.
-            checkpoint["optimizer"] = self._moments_by_name(checkpoint)
-            if checkpoint["optimizer"] is None:
-                checkpoint.pop("optimizer")
         record = checkpoint.get("senses") or {}
         if self.borrowed and record.get("mode") == "pretrained":
             digests = {name: (entry or {}).get("digest")
@@ -2021,6 +2046,14 @@ class LifespanTrainer:
         # checkpoint's order) before their weights and moments load
         connectomics.adopt(self, checkpoint)
         # <<< connectome
+        if ("senses_replaced" in checkpoint or "modalities_changed" in checkpoint) \
+                and checkpoint.get("optimizer"):
+            # The core keeps its Adam moments: matched by parameter name against the
+            # layout of the brain that wrote them, not by position (after the pathways it
+            # formed are back, so theirs are kept too).
+            checkpoint["optimizer"] = self._moments_by_name(checkpoint)
+            if checkpoint["optimizer"] is None:
+                checkpoint.pop("optimizer")
         if self.regions is not None and self.regions.names():
             checkpoint = self._load_regions(checkpoint)
         loaded, skipped, missing = load_compatible(self.model, checkpoint["model"])
@@ -2078,6 +2111,10 @@ class LifespanTrainer:
         self._last_surprise = float(checkpoint.get("last_surprise", 0.0))
         self._learning_progress = float(checkpoint.get("learning_progress", 0.0))
         self.narrative_horizon = int(checkpoint.get("narrative_horizon", 0))   # continuity
+        # >>> body change: carried through every later save
+        self.body_record = checkpoint.get("body")
+        self.body_history = list(checkpoint.get("body_history") or [])
+        # <<< body change
 
         # The JSON copy is authoritative when it is newer or the checkpoint predates
         # the self-system: it is the one file written to survive an architecture change.

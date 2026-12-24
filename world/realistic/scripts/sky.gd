@@ -3,6 +3,7 @@
 extends Node3D
 
 const C = preload("res://scripts/consts.gd")
+const V = preload("res://scripts/variation.gd")
 
 var sun: DirectionalLight3D
 var moon: DirectionalLight3D
@@ -16,6 +17,10 @@ var longitude = 10.7
 var forward_plus = false
 var level = 1.0                   # 0 night .. 1 full day, what the logic calls the sun
 var raining = false
+# The day's light when the house is varied (scripts/house.gd, variation.json): where the sun
+# stands and how its day runs, how hazy, how clouded, how warm, how bright indoors. It
+# changes what is seen, never the logic's sun level. Empty: as drawn.
+var lighting: Dictionary = {}
 
 
 func setup(assets, quality: String, sun_model: String, lat: float, lon: float) -> void:
@@ -147,28 +152,40 @@ var builder = null
 func update(hours: float, day_of_year: int, is_raining: bool) -> void:
 	raining = is_raining
 	level = light_level(hours, day_of_year)
-	var angles = sun_angles(hours, day_of_year)
-	var e = angles.x
-	var a = angles.y
+	# What is seen: the day's sun (an earlier or later day, a turned house, a lower or
+	# higher sun, cloud); as drawn when the house is not varied.
+	var seen_hours = hours - float(lighting.get("day_shift_h", 0.0))
+	var seen = level
+	if not lighting.is_empty():
+		seen = light_level(seen_hours, day_of_year) * (1.0 - float(lighting.get("cloud", 0.0)))
+	var angles = sun_angles(seen_hours, day_of_year)
+	var e = angles.x * float(lighting.get("sun_elevation_scale", 1.0))
+	var a = angles.y + deg_to_rad(float(lighting.get("sun_azimuth_deg", 0.0)))
 	var dir = Vector3(cos(e) * cos(a), sin(e), -cos(e) * sin(a))
 	_aim(sun, dir)
 	var low = clampf(1.0 - sin(maxf(e, 0.0)) * 2.5, 0.0, 1.0)
 	sun.light_color = Color(1.0, 0.95, 0.88).lerp(Color(1.0, 0.62, 0.35), low)
-	sun.light_energy = (1.6 if not raining else 0.7) * level
-	sun.visible = level > 0.001
+	if lighting.has("sun_kelvin"):
+		sun.light_color = V.retint(sun.light_color, float(lighting["sun_kelvin"]), 5800.0)
+		sky_mat.turbidity = float(lighting.get("turbidity", 4.0))
+	sun.light_energy = (1.6 if not raining else 0.7) * seen
+	sun.visible = seen > 0.001
 	var moon_dir = Vector3(-dir.x, maxf(-dir.y, 0.25), -dir.z).normalized()
 	_aim(moon, moon_dir)
-	moon.light_energy = 0.06 * (1.0 - level)
-	moon.visible = level < 0.5
-	sky_mat.energy_multiplier = 0.15 + 0.85 * level
+	moon.light_energy = 0.06 * (1.0 - seen)
+	moon.visible = seen < 0.5
+	sky_mat.energy_multiplier = 0.15 + 0.85 * seen
 	for e2 in [env] + mirrors_env:
-		e2.ambient_light_energy = 0.25 + 0.75 * level
+		e2.ambient_light_energy = 0.25 + 0.75 * seen
 		e2.fog_density = 0.0015 + (0.01 if raining else 0.0)
-		e2.background_energy_multiplier = 1.0 if level > 0.05 else 0.6
+		e2.background_energy_multiplier = 1.0 if seen > 0.05 else 0.6
 		if not forward_plus:
-			e2.tonemap_exposure = 1.0 + 1.5 * (1.0 - level)
+			e2.tonemap_exposure = 1.0 + 1.5 * (1.0 - seen)
 	if builder != null:
-		builder.daylight(level, forward_plus and env.sdfgi_enabled)
+		var fill = Color(0.95, 0.97, 1.0)
+		if lighting.has("sun_kelvin"):
+			fill = V.retint(fill, float(lighting["sun_kelvin"]), 5800.0)
+		builder.daylight(seen * float(lighting.get("intensity", 1.0)), forward_plus and env.sdfgi_enabled, fill)
 
 
 func _aim(light: DirectionalLight3D, towards_light: Vector3) -> void:

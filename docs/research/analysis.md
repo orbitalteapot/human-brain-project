@@ -15,6 +15,7 @@ change (`brain/guard/selfchange.py`).
 | `brain/research/report.py` | Writes self-contained HTML reports: one per session, and one across days. |
 | `brain/research/page.py` | Serves the read-only research page: sessions, reports, exports and the chain's verdict. |
 | `brain/research/synthetic.py` | Writes a made-up life for trying all of this. Nothing in it is a measurement. |
+| `brain/research/milestones.py` | Developmental milestones and trajectories by age, and their report ([milestones](milestones.md)). |
 
 ## Try it
 
@@ -25,7 +26,8 @@ python scripts/research_example.py            # writes outputs/research-example/
 The script writes a synthetic record: three days, three visits, one visitor forgotten on
 request. It then does each step below and leaves an export and two reports beside the
 record. On the Spark, point the same calls at `research/`. For a fork, point them at
-`experiments/<id>/research/`.
+`experiments/<id>/research/` (on the Spark with its own accounts, the copy the record's
+writer keeps: `/srv/hbp/research/experiments/<id>/research/`).
 
 ## Loading
 

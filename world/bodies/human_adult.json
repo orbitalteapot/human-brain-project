@@ -35,6 +35,8 @@
 
   "battery": null,
 
+  "sensors": {"base": "ideal"},
+
   "skills": {
     "go_to": 0.0, "stop": 0.0,
     "grab": 0.0, "put": 0.0, "drop": 0.0, "give": 0.0,
@@ -78,6 +80,7 @@
     "grasp": "The reference world: a thing within reach is always picked up"
   },
   "estimated": {
+    "sensors": "The ideal senses (world/sensors.py): what the reference world always gave, a perfect eye, exact depth if asked for, sound with no room, no battery",
     "shoulder_height": "Adult proportions (about 0.82 x stature)",
     "mass": "An adult's typical mass",
     "arm_length": "Adult proportions",

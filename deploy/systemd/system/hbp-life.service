@@ -9,10 +9,11 @@
 # Installed by: sudo deploy/accounts.sh --owner $USER --install-units
 [Unit]
 Description=Human Brain Project: the life (run_life.py), as hbp-life
-After=network-online.target hbp-record.service hbp-coordinator.service
+After=network-online.target hbp-record.service hbp-coordinator.service hbp-web-gateway.service
 # Its writer first; a writer restarted later is connected to again (rows it missed meanwhile
-# are counted as not written, as with a full disk: recording never stops the life).
-Wants=network-online.target hbp-record.service
+# are counted as not written, as with a full disk: recording never stops the life). Its
+# computer's web gateway too: without it the computer has no connection, nothing more.
+Wants=network-online.target hbp-record.service hbp-web-gateway.service
 
 [Service]
 Type=simple
@@ -20,7 +21,7 @@ User=hbp-life
 Group=hbp-life
 UMask=0077
 EnvironmentFile=/etc/hbp/life.env
-Environment=HBP_RECORD_SOCKET=/run/hbp-record/record.sock HOME=/srv/hbp/life
+Environment=HBP_RECORD_SOCKET=/run/hbp-record/record.sock HBP_WEB_SOCKET=/run/hbp-web/web.sock HOME=/srv/hbp/life
 WorkingDirectory=/srv/hbp/life/human-brain-project
 ExecStart=/srv/hbp/code/.venv/bin/python run_life.py --world ${WORLD} --checkpoint ${CHECKPOINT} $LIFE_ARGS
 # A stop saves it (Living.save on SIGINT); a crash restarts it and it takes its body back.
@@ -42,7 +43,9 @@ ProtectKernelLogs=yes
 ProtectControlGroups=yes
 ProtectClock=yes
 LockPersonality=yes
-# The home network only: its world never reaches the internet (docs/setup.md).
+# The home network only: neither it nor the code it writes reaches the internet itself
+# (docs/setup.md). Its computer's look-ups go through the read-only web gateway's socket
+# (hbp-web-gateway.service, docs/computer.md), never from here.
 IPAddressDeny=any
 IPAddressAllow=localhost link-local multicast 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 fc00::/7
 

@@ -173,6 +173,15 @@ bytes: walls, doors, window glass, furniture, things and bodies, lit as the worl
 and the mirror by a second pass from the reflected eye, which is the only place the
 being's own body is drawn.
 
+**A robot's senses (API 3).** With `World(sensors="optimus_like")` (or `current`, or
+`set_sensors`), a being senses as a robot does, with real sensors' errors: a camera with
+a lens, exposure, noise and blur; depth aligned with its view (`World(depth=True)` or
+`set_depth`); contacts with forces; a battery that charges at the `charger`; motor
+temperatures; its room's acoustics. Without it, a being has its body file's sensors
+(`World(body="optimus_like")`: the file's `sensors` section, and its battery drained by
+what the body does, `docs/body.md`); the default body's (`human_adult`, `ideal`) is
+everything above, unchanged. See `docs/senses.md`.
+
 ## Speed (measured on one CPU core, x86, this container)
 
 | | |
@@ -230,6 +239,7 @@ request. Point the world PC at the folder with `--library`; nothing is copied.
 | | `play` the ball on the floor | "you kicked the ball" (rolls up to 1.6 m) |
 | hide-and-find | `play` `hide` (or `hide:<name>`), holding a thing | the nearest other being or visitor seeks: "you are hiding the ball from Ada" / "Owner is hiding the ball from you"; the thing put down is hidden: "Owner hid the ball: find it!"; seen or taken: "you found the ball!" |
 | Lantern Path | `play` `board` (a stone a tick) or `board:N` (1–3) | an original race game on the study desk: one token, 15 stones; each turn moves it 1–3; landing on a stream (5 or 10) sends it back two; exactly on the lantern (15) wins; a tick without a step ends the turn; 40 moves draw |
+| its computer | `sit` `desk`, then `open` (or `touch`) `computer` | on for whoever sits at the desk: "you opened the computer: its screen lit up"; its user takes in `Media(source="computer")`, the page its look-up brought (`Action.page`), a screenful at a time like a book; `close`, standing up or leaving: "the computer closed: you left the desk". Its look-ups reach the internet only through the house's read-only web gateway, never through the world (`docs/computer.md`) |
 | the stove | `cook` with food or ingredients on it | "you started cooking the eggs and the potatoes"; 30 s later one **meal** (energy `min(1, 0.1 + 1.4 × Σ)`, more than raw): "the meal is ready"; a lit stove burns a hand. Raw eggs and potatoes cannot be eaten; Mara restocks them |
 
 The sofa seats three (`Furniture.seats`): its main seat first, then the free place

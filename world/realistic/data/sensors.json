@@ -1,0 +1,418 @@
+{
+ "about": "Written by python -m world.sensors --write-godot from world/sensors.py; do not edit by hand.",
+ "depth_encoding": "uint16le_mm",
+ "specs": {
+  "current": {
+   "battery": {
+    "act_w": 60.0,
+    "capacity_wh": 1000.0,
+    "carry_w_per_kg": 8.0,
+    "charge_w": 500.0,
+    "dock_m": 0.8,
+    "idle_w": 60.0,
+    "low": 0.2,
+    "shutdown": 0.02,
+    "sleep_w": 20.0,
+    "taper_from": 0.8,
+    "voltage": 48.0,
+    "walk_w": 300.0
+   },
+   "camera": {
+    "ae_target": 0.45,
+    "ae_time_constant_s": 0.5,
+    "awb_drift": 0.01,
+    "awb_time_constant_s": 1.5,
+    "exposure_max_s": 0.03333333333333333,
+    "exposure_min_s": 0.0001,
+    "exposure_ref_s": 0.01,
+    "fps": 30.0,
+    "full_well_e": 6000.0,
+    "height": 640,
+    "height_m": 1.6,
+    "hfov_deg": 90.0,
+    "k1": -0.05,
+    "k2": 0.0,
+    "max_gain": 8.0,
+    "motion_blur": true,
+    "read_noise_e": 4.0,
+    "stereo_baseline_m": 0.0,
+    "vignetting": 0.15,
+    "width": 640
+   },
+   "depth": {
+    "dark_holes": 0.5,
+    "dark_threshold": 0.06,
+    "disparity_sigma_px": 0.0,
+    "dropout": 0.005,
+    "edge_holes": 0.6,
+    "edge_threshold": 0.05,
+    "max_m": 10.0,
+    "min_m": 0.2,
+    "mode": "active",
+    "shiny_holes": 0.6,
+    "sigma_m": 0.001,
+    "sigma_quad": 0.0025,
+    "sigma_rel": 0.001,
+    "texture_holes": 0.0,
+    "texture_threshold": 0.0,
+    "transparent_holes": 0.7
+   },
+   "hearing": {
+    "absorption": 0.25,
+    "acoustics": true,
+    "door_loss_db": 20.0,
+    "fan_noise_db": 35.0,
+    "microphones": 2,
+    "motor_noise_db": 55.0,
+    "noise_floor_db": 35.0,
+    "outdoor_rt60_s": 0.05,
+    "rate": 16000,
+    "room_height_m": 2.6,
+    "self_noise_db": 30.0,
+    "spacing_m": 0.15,
+    "voice_db": 60.0,
+    "wall_loss_db": 35.0,
+    "window_loss_db": 28.0
+   },
+   "name": "current",
+   "sources": {
+    "all": "estimate: a hobby humanoid of the current body's size with a consumer camera and an active-stereo depth module (RealSense D435-class)"
+   },
+   "speaker": {
+    "level_db": 62.0,
+    "mic_distance_m": 0.1,
+    "mouth_drop_m": 0.1
+   },
+   "thermal": {
+    "ambient_c": 22.0,
+    "ambient_per_warmth_c": 40.0,
+    "enabled": true,
+    "fault_c": 85.0,
+    "pain_c": 70.0,
+    "parts": {
+     "arms": {
+      "capacity_j_per_k": 700.0,
+      "heat_fraction": 0.3,
+      "resistance_k_per_w": 1.5
+     },
+     "battery": {
+      "capacity_j_per_k": 6000.0,
+      "heat_fraction": 0.03,
+      "resistance_k_per_w": 0.8
+     },
+     "legs": {
+      "capacity_j_per_k": 1500.0,
+      "heat_fraction": 0.25,
+      "resistance_k_per_w": 0.6
+     }
+    },
+    "recover_c": 60.0,
+    "warm_c": 50.0
+   },
+   "touch": {
+    "body_mass_kg": 45.0,
+    "detect_n": 0.5,
+    "enabled": true,
+    "friction": 0.5,
+    "grip_max_n": 60.0,
+    "grip_safety": 2.0,
+    "moving_mass_kg": 15.0,
+    "pain_n": {
+     "arm": 150.0,
+     "back": 210.0,
+     "face": 65.0,
+     "head": 130.0,
+     "left_hand": 140.0,
+     "legs": 220.0,
+     "right_hand": 140.0,
+     "seat": 1500.0,
+     "torso": 140.0
+    },
+    "stiffness_n_per_mm": {
+     "arm": 30.0,
+     "back": 35.0,
+     "face": 75.0,
+     "head": 150.0,
+     "left_hand": 75.0,
+     "legs": 50.0,
+     "right_hand": 75.0,
+     "seat": 10.0,
+     "torso": 25.0
+    },
+    "transient_factor": 2.0
+   }
+  },
+  "ideal": {
+   "battery": {
+    "act_w": 0.0,
+    "capacity_wh": 0.0,
+    "carry_w_per_kg": 0.0,
+    "charge_w": 0.0,
+    "dock_m": 0.8,
+    "idle_w": 0.0,
+    "low": 0.2,
+    "shutdown": 0.02,
+    "sleep_w": 0.0,
+    "taper_from": 0.8,
+    "voltage": 0.0,
+    "walk_w": 0.0
+   },
+   "camera": {
+    "ae_target": 0.45,
+    "ae_time_constant_s": 0.0,
+    "awb_drift": 0.0,
+    "awb_time_constant_s": 0.0,
+    "exposure_max_s": 0.03333333333333333,
+    "exposure_min_s": 0.0001,
+    "exposure_ref_s": 0.01,
+    "fps": 5.0,
+    "full_well_e": 0.0,
+    "height": 224,
+    "height_m": 1.6,
+    "hfov_deg": 90.0,
+    "k1": 0.0,
+    "k2": 0.0,
+    "max_gain": 1.0,
+    "motion_blur": false,
+    "read_noise_e": 0.0,
+    "stereo_baseline_m": 0.0,
+    "vignetting": 0.0,
+    "width": 224
+   },
+   "depth": {
+    "dark_holes": 0.0,
+    "dark_threshold": 0.0,
+    "disparity_sigma_px": 0.0,
+    "dropout": 0.0,
+    "edge_holes": 0.0,
+    "edge_threshold": 0.0,
+    "max_m": 25.0,
+    "min_m": 0.0,
+    "mode": "ideal",
+    "shiny_holes": 0.0,
+    "sigma_m": 0.0,
+    "sigma_quad": 0.0,
+    "sigma_rel": 0.0,
+    "texture_holes": 0.0,
+    "texture_threshold": 0.0,
+    "transparent_holes": 0.0
+   },
+   "hearing": {
+    "absorption": 0.25,
+    "acoustics": false,
+    "door_loss_db": 20.0,
+    "fan_noise_db": 0.0,
+    "microphones": 1,
+    "motor_noise_db": 0.0,
+    "noise_floor_db": 0.0,
+    "outdoor_rt60_s": 0.05,
+    "rate": 16000,
+    "room_height_m": 2.6,
+    "self_noise_db": 0.0,
+    "spacing_m": 0.0,
+    "voice_db": 60.0,
+    "wall_loss_db": 35.0,
+    "window_loss_db": 28.0
+   },
+   "name": "ideal",
+   "sources": {},
+   "speaker": {
+    "level_db": 60.0,
+    "mic_distance_m": 0.0,
+    "mouth_drop_m": 0.1
+   },
+   "thermal": {
+    "ambient_c": 22.0,
+    "ambient_per_warmth_c": 40.0,
+    "enabled": false,
+    "fault_c": 85.0,
+    "pain_c": 70.0,
+    "parts": {},
+    "recover_c": 60.0,
+    "warm_c": 50.0
+   },
+   "touch": {
+    "body_mass_kg": 60.0,
+    "detect_n": 0.5,
+    "enabled": false,
+    "friction": 0.5,
+    "grip_max_n": 100.0,
+    "grip_safety": 2.0,
+    "moving_mass_kg": 20.0,
+    "pain_n": {
+     "arm": 150.0,
+     "back": 210.0,
+     "face": 65.0,
+     "head": 130.0,
+     "left_hand": 140.0,
+     "legs": 220.0,
+     "right_hand": 140.0,
+     "seat": 1500.0,
+     "torso": 140.0
+    },
+    "stiffness_n_per_mm": {
+     "arm": 30.0,
+     "back": 35.0,
+     "face": 75.0,
+     "head": 150.0,
+     "left_hand": 75.0,
+     "legs": 50.0,
+     "right_hand": 75.0,
+     "seat": 10.0,
+     "torso": 25.0
+    },
+    "transient_factor": 2.0
+   }
+  },
+  "optimus_like": {
+   "battery": {
+    "act_w": 120.0,
+    "capacity_wh": 2300.0,
+    "carry_w_per_kg": 10.0,
+    "charge_w": 1000.0,
+    "dock_m": 0.8,
+    "idle_w": 100.0,
+    "low": 0.2,
+    "shutdown": 0.02,
+    "sleep_w": 40.0,
+    "taper_from": 0.8,
+    "voltage": 52.0,
+    "walk_w": 400.0
+   },
+   "camera": {
+    "ae_target": 0.42,
+    "ae_time_constant_s": 0.6,
+    "awb_drift": 0.015,
+    "awb_time_constant_s": 2.0,
+    "exposure_max_s": 0.027777777777777776,
+    "exposure_min_s": 5e-05,
+    "exposure_ref_s": 0.008,
+    "fps": 36.0,
+    "full_well_e": 9000.0,
+    "height": 960,
+    "height_m": 1.62,
+    "hfov_deg": 100.0,
+    "k1": -0.22,
+    "k2": 0.05,
+    "max_gain": 16.0,
+    "motion_blur": true,
+    "read_noise_e": 3.0,
+    "stereo_baseline_m": 0.065,
+    "vignetting": 0.3,
+    "width": 1280
+   },
+   "depth": {
+    "dark_holes": 0.8,
+    "dark_threshold": 0.05,
+    "disparity_sigma_px": 0.15,
+    "dropout": 0.01,
+    "edge_holes": 0.7,
+    "edge_threshold": 0.04,
+    "max_m": 12.0,
+    "min_m": 0.25,
+    "mode": "stereo",
+    "shiny_holes": 0.7,
+    "sigma_m": 0.002,
+    "sigma_quad": 0.0,
+    "sigma_rel": 0.0,
+    "texture_holes": 0.4,
+    "texture_threshold": 0.012,
+    "transparent_holes": 0.3
+   },
+   "hearing": {
+    "absorption": 0.25,
+    "acoustics": true,
+    "door_loss_db": 20.0,
+    "fan_noise_db": 40.0,
+    "microphones": 4,
+    "motor_noise_db": 58.0,
+    "noise_floor_db": 35.0,
+    "outdoor_rt60_s": 0.05,
+    "rate": 16000,
+    "room_height_m": 2.6,
+    "self_noise_db": 29.0,
+    "spacing_m": 0.12,
+    "voice_db": 60.0,
+    "wall_loss_db": 35.0,
+    "window_loss_db": 28.0
+   },
+   "name": "optimus_like",
+   "sources": {
+    "battery.capacity_wh,voltage,idle_w,walk": "said (AI Day 2022: 2.3 kWh, 52 V, ~100 W idle, ~500 W brisk walk)",
+    "battery.charge_w": "estimate",
+    "camera.hfov_deg,k1,k2,vignetting,noise": "estimate",
+    "camera.stereo_baseline_m": "estimate (two head cameras reported, unconfirmed)",
+    "camera.width,height": "said (Tesla vehicle HW3 cameras, 1280x960; Optimus uses the cars' camera-first vision)",
+    "depth.mode": "estimate: no depth sensor shown; stereo from the head cameras",
+    "hearing": "estimate (microphones and speaker exist; no specifications published)",
+    "thermal": "estimate",
+    "touch.body_mass_kg": "said (Gen 1 73 kg, Gen 2 10 kg lighter)",
+    "touch.pain_n": "ISO/TS 15066 body-region limits, as commonly reproduced"
+   },
+   "speaker": {
+    "level_db": 65.0,
+    "mic_distance_m": 0.08,
+    "mouth_drop_m": 0.12
+   },
+   "thermal": {
+    "ambient_c": 22.0,
+    "ambient_per_warmth_c": 40.0,
+    "enabled": true,
+    "fault_c": 85.0,
+    "pain_c": 70.0,
+    "parts": {
+     "arms": {
+      "capacity_j_per_k": 900.0,
+      "heat_fraction": 0.25,
+      "resistance_k_per_w": 1.2
+     },
+     "battery": {
+      "capacity_j_per_k": 9000.0,
+      "heat_fraction": 0.03,
+      "resistance_k_per_w": 0.5
+     },
+     "legs": {
+      "capacity_j_per_k": 2000.0,
+      "heat_fraction": 0.2,
+      "resistance_k_per_w": 0.5
+     }
+    },
+    "recover_c": 60.0,
+    "warm_c": 50.0
+   },
+   "touch": {
+    "body_mass_kg": 63.0,
+    "detect_n": 0.5,
+    "enabled": true,
+    "friction": 0.5,
+    "grip_max_n": 150.0,
+    "grip_safety": 2.0,
+    "moving_mass_kg": 25.0,
+    "pain_n": {
+     "arm": 150.0,
+     "back": 210.0,
+     "face": 65.0,
+     "head": 130.0,
+     "left_hand": 140.0,
+     "legs": 220.0,
+     "right_hand": 140.0,
+     "seat": 1500.0,
+     "torso": 140.0
+    },
+    "stiffness_n_per_mm": {
+     "arm": 30.0,
+     "back": 35.0,
+     "face": 75.0,
+     "head": 150.0,
+     "left_hand": 75.0,
+     "legs": 50.0,
+     "right_hand": 75.0,
+     "seat": 10.0,
+     "torso": 25.0
+    },
+    "transient_factor": 2.0
+   }
+  }
+ },
+ "version": 1
+}

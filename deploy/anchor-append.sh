@@ -7,12 +7,15 @@
 #   sudo chattr +a /home/hbp-anchor/anchors.jsonl     # append-only, even for its owner
 # and the key in ~hbp-anchor/.ssh/authorized_keys as deploy/anchor-authorized_keys.example.
 #
-#   append   one anchor line on standard input: checked, then appended under a lock
+#   append   one anchor line on standard input: checked, then appended under a lock — an
+#            anchor, or a re-baseline (a "rebase" reason: the owner restored the record from a
+#            backup to that row; brain/research/anchor.py rebase)
 #   read     the whole log
 # Anything else is refused. It never truncates, rewrites or deletes.
 set -eu
+export LC_ALL=C                 # byte ranges in the pattern below, whatever the locale
 LOG="${HBP_ANCHOR_LOG:-$HOME/anchors.jsonl}"
-ANCHOR='^\{"day":"[0-9]{4}-[0-9]{2}-[0-9]{2}","hash":"[0-9a-f]{64}","seq":[0-9]{1,15},"t":[0-9]{1,12}(\.[0-9]{1,6})?\}$'
+ANCHOR='^\{"day":"[0-9]{4}-[0-9]{2}-[0-9]{2}","hash":"[0-9a-f]{64}",("rebase":"[] !#-[^-~]{1,200}",)?"seq":[0-9]{1,15},"t":[0-9]{1,12}(\.[0-9]{1,6})?\}$'
 
 case "${SSH_ORIGINAL_COMMAND:-}" in
     append)

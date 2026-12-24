@@ -183,19 +183,47 @@ skill state through the events and its body tokens; `busy`, `progress` and `hand
 the observation for it and for the researchers, not yet in its proprioception vector
 (`brain/embodiment/senses.py`), which would need another migration.
 
-## The battery
+## The sensors and the battery
 
-`optimus_like` has one: 2.3 kWh, drawing per activity (`battery.watts`). The worlds keep
-the figures (`BodySpec.watts(activity)`, `BodySpec.drain(activity, seconds)`, the share of
-a full charge) and say what the body is doing (`Skills.activity(agent)`: asleep, lying,
-sitting, standing, manipulating, walking); the battery the being feels is a sense
-(`Body` battery, see the senses' documentation), which reads these.
+A body file is the one place for a body's sensors and its battery:
+
+* **`sensors`** names the sensor set it starts from and what it changes
+  (`{"base": "optimus_like"}`; `human_adult` has `{"base": "ideal"}`; `docs/senses.md`).
+  `BodySpec.sensor_spec()` is what both worlds give a being in this body, and what the
+  robot bridge feels its readings by. The world's `--sensors` (or `World(sensors=...)`)
+  and a join's `"sensors"` still override it for an experiment; a body whose sensors are
+  ideal and that has no battery is given no sensors at all (the reference world as it
+  always was, and as fast).
+* **`battery`** is the battery: 2.3 kWh for `optimus_like`, drawing per activity
+  (`battery.watts`) and 10 W a kilogram carried (`battery.carry_w_per_kg`). The senses'
+  battery (`world/sensors.py` `RobotBody`, `scripts/sensors.gd`) drains it by
+  `BodySpec.watts(activity, carrying)`, the activity being what the body is doing
+  (`Skills.activity(agent)`: asleep, lying, sitting, standing, manipulating — a skill under
+  way or a gesture —, walking), the load what its hands hold (`objects.json`). Walking's
+  draw above standing heats the legs, manipulating's and the load's the arms. One battery
+  model, in both worlds; the capacity in a sensors section is refused (`validate`). A body
+  file without a battery and a sensor set with one (`World(sensors="current")`) keep the
+  senses' own figures.
+
+What the body then does differently:
+
+* **It does not eat.** A body with a battery charges at its charger; `eat` is refused at
+  once: "you don't eat: you charge".
+* **Overheated arms** (the fault "arms overheated", past 85 °C until they cool below
+  60 °C) neither grasp nor put down: `grab` and `put` (and `give`) are refused at once,
+  "your arms are overheated: let them cool down". Letting go (`drop`) still works.
+* **Overheated legs** walk at half speed, by hand and on a `go_to` walk, in both worlds.
 
 ## The robot bridge
 
 The bridge (`world/robot/bridge.py`) maps the contract's verbs to a robot's skills:
 `go_to` → `walk_to`, `stop` → `stop`, `grab` → `grasp`, `put` → `place`, `drop` →
-`release`, `lie` → `rest`, `open`, `close`, `sit`, `stand`, `touch` as they are. Its
+`release`, `lie` → `rest`, `open`, `close`, `sit`, `stand`, `touch` as they are. It
+knows the body it drives (`RobotWorld(body=...)`, a configuration's `[body] name`, else
+its driver's: the simulated robot's `body` in `sim.toml`): a full command walks at the
+body file's speeds, its readings are felt by the body file's sensors (`[body] sensors` or
+`RobotWorld(sensors=...)` chooses others), and it exposes the body as `body_spec`, so a
+life does not move it twice (`docs/body-change.md`). Its
 simulated robot (`world/robot/sim_driver.py`) lives in a body file too (`body` in
 `world/robot/sim.toml`, default `optimus_like`): it joins its `World` in that body, so the
 world's skills time its grasp, place, release, open, close, sit, stand and rest (`grab`,

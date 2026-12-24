@@ -1502,7 +1502,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     chk = sub.add_parser("check", help="check the study against its registration and run the registered analysis")
     common(chk)
     chk.add_argument("--experiments", type=Path, default=None,
-                     help="the forks' folder (default experiments/ beside the record)")
+                     help="the forks' folder (default: the forks' records in <root>/experiments/, where "
+                          "the record's writer keeps them, and in experiments/ beside the record)")
     chk.add_argument("--record", type=Path, action="append", help="another record to include (repeatable)")
     chk.add_argument("--explore", type=Path, action="append", default=[],
                      help="a file of further hypotheses, run as exploratory (repeatable)")

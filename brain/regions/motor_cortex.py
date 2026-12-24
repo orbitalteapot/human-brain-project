@@ -26,6 +26,11 @@ it imitates; that guidance fades as it grows.
 
 Every action is copied to the cerebellum (``brain/embodiment/forward.py``) — the
 efference copy its sense of agency is made from.
+
+**Which body.** Its state also reads the body descriptor (``outputs["scene_build"]``,
+``brain/embodiment/bodies.py``): one motor cortex can act in bodies that walk, turn and
+reach differently and learn what each needs. The reading starts at zero weight
+(``docs/body-change.md``).
 """
 
 from __future__ import annotations
@@ -39,6 +44,9 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from world.api import VERBS
+
+from ..embodiment.bodies import DESCRIPTOR
+from ..embodiment.scene import BodyInput, build_of
 
 LOCOMOTION = ("forward", "strafe", "turn", "look_yaw", "look_pitch")
 #: Pointer options before the things in view.
@@ -71,6 +79,8 @@ class MotorCortex(nn.Module):
         self.speak = nn.Linear(dim, 1)
         self.critic = nn.Sequential(nn.Linear(dim, dim // 2), nn.GELU(), nn.Linear(dim // 2, 1))
         nn.init.constant_(self.speak.bias, -2.0)      # a newborn is mostly quiet
+        # Which body it acts in (zero at first, drawing nothing from the random stream).
+        self.build = BodyInput(len(DESCRIPTOR), dim)
 
     @property
     def dtype(self) -> torch.dtype:
@@ -83,6 +93,8 @@ class MotorCortex(nn.Module):
         state = self.state(torch.cat([memory, outputs["workspace"].to(dtype)], dim=-1))
         things = outputs["scene_things"].to(dtype)                 # [B, N, D] workspace tokens
         batch = things.shape[0]
+        state = state + self.build(build_of({"build": outputs.get("scene_build")}, batch,
+                                            things.device, dtype))
         options = torch.cat([self.nothing.expand(batch, 1, -1).to(dtype),
                              outputs["scene_body"].to(dtype).unsqueeze(1), things], dim=1)
         valid = torch.cat([torch.ones(batch, 2, dtype=torch.bool, device=things.device),

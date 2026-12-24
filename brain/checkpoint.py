@@ -240,7 +240,12 @@ def migrate_world_verbs(
 #: optimizer state is shorter than the optimizer's and cannot be loaded by position.
 #: ``layout_before`` re-lays it by name without them: they start fresh, as a new
 #: parameter should, and every other parameter keeps its own moments.
-ADDED_SINCE = ("self_system.introspection.",)
+ADDED_SINCE = ("self_system.introspection.",
+               # >>> body change: the body descriptor's readings (brain/embodiment/bodies.py)
+               "scene_cortex.build.", "motor_cortex.build.", "cerebellum.efference.build.",
+               "cerebellum.efference.gain.",
+               # <<< body change
+               "social.")          # friendship: bonds into the brain, reading feelings
 
 
 def layout_before(names: List[List[str]], saved_model: Dict[str, torch.Tensor]) -> List[List[str]]:

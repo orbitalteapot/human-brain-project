@@ -12,12 +12,16 @@
 #   hbp-life      the life, its trainer and nights, the battery, the device coordinator.
 #                 Home /srv/hbp/life: its own clone of the code (it changes it: self-change),
 #                 checkpoints/, workspace/, corpora/, research/ (the research API's token
-#                 and the page's token only), ~/.config/hbp (the world's admin token, its
-#                 being token), ~/.brain (its devices).
-#                 It cannot read the owner's home, the record, or the anchors' key.
+#                 and the page's token only), ~/.config/hbp (the world's being token: what it
+#                 joins its world with; never the admin token), ~/.brain (its devices).
+#                 It cannot read the owner's home, the record, the anchors' key, or the
+#                 world's admin token.
 #   hbp-record    the record's writer (brain/research/recorder.py) and the daily anchor
 #                 push; owns /srv/hbp/research. Home /srv/hbp/record (.ssh: the anchor key).
 #   hbp-research  a group: who may read the record (the owner, the research page).
+#   hbp-web       its computer's read-only web gateway (world/web_gateway.py,
+#                 docs/computer.md): the one door to the internet. It owns nothing but its
+#                 audit log (/var/lib/hbp-web); the life asks it over /run/hbp-web/web.sock.
 #
 #   /srv/hbp/code       the code the writer, the page and the anchors run, with its .venv:
 #                       the owner's checkout (git clone it there); the life runs its own
@@ -25,7 +29,9 @@
 #   /srv/hbp/research   the record: hbp-record:hbp-research, folders 2750, files 0640.
 #   /etc/hbp            life.env (root:hbp-life 0640: the life reads its settings and cannot
 #                       change them), record.env (the owner's account, where anchors go),
-#                       welfare.toml (the welfare rules the writer runs).
+#                       welfare.toml (the welfare rules the writer runs), web-gateway.toml
+#                       (root:hbp-web 0640), web-blocklist.txt and web-names.txt (the owner's
+#                       own blocklist and names to strip; root-owned, the gateway reads them).
 #
 # Run it as root. It never follows a link the life could have planted: what is inside the
 # life's folders is written and chmod-ed as hbp-life (runuser), ownership changed with
@@ -129,6 +135,8 @@ id -u hbp-life >/dev/null 2>&1 || run useradd --system --user-group --home-dir "
     --shell /usr/sbin/nologin --comment "Human Brain Project: the life" hbp-life
 id -u hbp-record >/dev/null 2>&1 || run useradd --system --gid hbp-research --home-dir "$RECORD_HOME" \
     --shell /usr/sbin/nologin --comment "Human Brain Project: the research record's writer" hbp-record
+id -u hbp-web >/dev/null 2>&1 || run useradd --system --user-group --home-dir /var/lib/hbp-web \
+    --shell /usr/sbin/nologin --comment "Human Brain Project: its computer's web gateway" hbp-web
 run usermod -a -G hbp-research "$OWNER"
 # The life is in no group that reads the record (it writes through the writer's socket).
 if [ "$DRY" != 1 ] && grep -qx hbp-research <<< "$(id -nG hbp-life | tr ' ' '\n')"; then
@@ -144,8 +152,10 @@ run install -d -o hbp-life -g hbp-life -m 0750 "$LIFE_HOME"
 run install -d -o root -g root -m 0755 "$ETC"
 
 # The life's own clone of the code: it may change it (self-change commits here); the
-# owner's checkout stays the owner's. Updated by the owner with:
-#   sudo -u hbp-life git -C $LIFE_REPO -c safe.directory=$CODE pull
+# owner's checkout stays the owner's. Updated by the owner with (a merge commit once the life
+# has commits of its own, so git needs a name for it):
+#   sudo -u hbp-life git -C $LIFE_REPO -c safe.directory=$CODE \
+#       -c user.name=Owner -c user.email=owner@localhost pull --no-rebase --no-edit
 if [ ! -d "$LIFE_REPO/.git" ]; then
     as hbp-life git -c safe.directory="$CODE" clone --quiet --no-local "$CODE" "$LIFE_REPO"
 fi
@@ -184,10 +194,12 @@ as hbp-life chmod 0700 "$LIFE_HOME/.config" "$LIFE_HOME/.config/hbp" "$LIFE_HOME
 as hbp-record touch "$RECORD/anchors.jsonl"
 
 # The record: the writer's account owns it, its readers' group reads it. Setgid folders
-# make the writer share each new file with the group (record.shared_with_group).
+# make the writer share each new file with the group (record.shared_with_group). The
+# visitors' join tokens (join/) stay the record account's alone: 0700, files 0600
+# (deploy/record-modes.sh, read here and run as hbp-record).
 run chown -R -h hbp-record:hbp-research "$RECORD"
-as hbp-record find -P "$RECORD" -type d -exec chmod 2750 {} +
-as hbp-record find -P "$RECORD" -type f -exec chmod 0640 {} +
+say "modes of $RECORD as hbp-record (deploy/record-modes.sh): folders 2750, files 0640; join/ 0700, its files 0600"
+as hbp-record sh -s -- "$RECORD" < "$HERE/record-modes.sh"
 
 # ------------------------------------------------------------------ tokens
 # The research token: one value, two copies. The record's (group-readable: the research
@@ -205,23 +217,27 @@ printf '%s\n' "$token" | write_as hbp-record 0640 "$RECORD/.token"
 printf '%s\n' "$token" | write_as hbp-life 0600 "$LIFE_REPO/research/.token"
 token=""
 
-# The world's admin token, for the life's own use (--admin-token-file in /etc/hbp/life.env).
-for source in "$OWNER_HOME/.config/hbp/world-admin-token" "$FROM/world/realistic/.admin-token"; do
-    if [ -s "$source" ] 2>/dev/null; then
-        write_as hbp-life 0600 "$LIFE_HOME/.config/hbp/world-admin-token" < "$source"
-        break
-    fi
-done
-
-# The world's being token (docs/security-review.md H5): what the life joins the world with,
-# instead of the admin token, if the owner gives it --being-token-file
-# (world/realistic/.being-token on the world PC; copied as the admin token is).
+# The world's being token (docs/security-review.md H5): what the life joins its world with
+# (--being-token-file in /etc/hbp/life.env; world/realistic/.being-token on the world PC,
+# which the owner copies to ~/.config/hbp/world-being-token). The life holds no other key to
+# the world: it makes no admin call of its own, so the admin token stays the owner's, and a
+# copy an earlier run of this script gave it is taken back.
+being=0
 for source in "$OWNER_HOME/.config/hbp/world-being-token" "$FROM/world/realistic/.being-token"; do
     if [ -s "$source" ] 2>/dev/null; then
         write_as hbp-life 0600 "$LIFE_HOME/.config/hbp/world-being-token" < "$source"
+        being=1
         break
     fi
 done
+if [ "$being" = 0 ] && [ "$DRY" != 1 ] && [ ! -s "$LIFE_HOME/.config/hbp/world-being-token" ]; then
+    say "NOTE: no being token for the life: copy world/realistic/.being-token from the world PC to"
+    say "  $OWNER_HOME/.config/hbp/world-being-token (chmod 600) and run this again; it cannot join its world without it"
+fi
+if [ "$DRY" = 1 ] || [ -e "$LIFE_HOME/.config/hbp/world-admin-token" ]; then
+    say "the life holds no admin token: removing its copy of the world's admin token, if any"
+    as hbp-life rm -f "$LIFE_HOME/.config/hbp/world-admin-token"
+fi
 
 # The owner's page token (brain/interface/server.py; docs/security-review.md M10): what the
 # life's page (/, /mind, the dashboard, tool approval) wants. One value, two copies, as the
@@ -253,6 +269,17 @@ if [ ! -e "$ETC/life.env" ]; then
     run install -o root -g hbp-life -m 0640 "$HERE/systemd/system/life.env.example" "$ETC/life.env"
     say "wrote $ETC/life.env from the example: edit WORLD and LIFE_ARGS (sudoedit $ETC/life.env)"
 else
+    # An earlier life.env gave the life the admin token's copy, taken back above: the being
+    # token's copy in its place.
+    old_admin="--admin-token-file $LIFE_HOME/.config/hbp/world-admin-token"
+    if grep -q -- "$old_admin" "$ETC/life.env" && { [ "$being" = 1 ] || [ -s "$LIFE_HOME/.config/hbp/world-being-token" ]; }; then
+        run sed -i "s#$old_admin#--being-token-file $LIFE_HOME/.config/hbp/world-being-token#" "$ETC/life.env"
+        say "$ETC/life.env: the life joins with its being token now (--being-token-file), not the admin token"
+    fi
+    if grep -q -- '--admin-token' "$ETC/life.env"; then
+        say "NOTE: $ETC/life.env still gives the life the world's admin token (--admin-token...): take it"
+        say "  out of LIFE_ARGS, with --being-token-file $LIFE_HOME/.config/hbp/world-being-token in its place (sudoedit $ETC/life.env)"
+    fi
     run chown root:hbp-life "$ETC/life.env"
     run chmod 0640 "$ETC/life.env"
 fi
@@ -266,6 +293,31 @@ fi
 if [ ! -e "$ETC/welfare.toml" ] && [ -e "$RECORD/welfare.toml" ]; then
     run install -o root -g root -m 0644 "$RECORD/welfare.toml" "$ETC/welfare.toml"
 fi
+# Its computer's web gateway (docs/computer.md): its settings (you may ask it too), your own
+# blocklist and your own names to strip. The life can read none of them.
+if [ ! -e "$ETC/web-gateway.toml" ]; then
+    if [ "$DRY" = 1 ]; then say "+ write $ETC/web-gateway.toml (admin_user = [\"$OWNER\"])"; else
+        sed -e "s/^admin_user = .*/admin_user = [\"$OWNER\"]                 # your account/" \
+            -e "s#/srv/hbp/code#$CODE#g" "$HERE/web-gateway.toml.example" > "$ETC/web-gateway.toml"
+        chown root:hbp-web "$ETC/web-gateway.toml"
+        chmod 0640 "$ETC/web-gateway.toml"
+    fi
+    say "wrote $ETC/web-gateway.toml: its computer's gateway (docs/computer.md)"
+fi
+for own in web-blocklist.txt web-names.txt; do
+    if [ ! -e "$ETC/$own" ]; then
+        if [ "$DRY" = 1 ]; then say "+ write $ETC/$own"; else
+            case "$own" in
+                web-blocklist.txt) printf '%s\n' "# Sites its computer never opens, besides the shipped list (world/web-blocklist.txt)." \
+                    "# One a line: example.com (and its subdomains), .suffix, keyword:word." > "$ETC/$own" ;;
+                web-names.txt) printf '%s\n' "# Names its web gateway strips from every look-up before it leaves the house, besides" \
+                    "# the participants registry's and the household's: yours, your family's. One a line." > "$ETC/$own" ;;
+            esac
+            chown root:hbp-web "$ETC/$own"
+            chmod 0640 "$ETC/$own"
+        fi
+    fi
+done
 
 # ------------------------------------------------------------------ the anchor key
 if [ ! -e "$RECORD_HOME/.ssh/hbp-anchor" ]; then
@@ -280,7 +332,7 @@ fi
 
 # ------------------------------------------------------------------ units
 if [ "$INSTALL_UNITS" = 1 ]; then
-    for unit in "$HERE"/systemd/system/*.service "$HERE"/systemd/system/*.timer; do
+    for unit in "$HERE"/systemd/system/*.service "$HERE"/systemd/system/*.timer "$HERE"/systemd/system/*.path; do
         name="$(basename "$unit")"
         if [ "$DRY" = 1 ]; then say "+ install $UNITS/$name (paths under $HBP_DIR)"; continue; fi
         sed "s#/srv/hbp#$HBP_DIR#g" "$unit" > "$UNITS/$name.new"
@@ -298,6 +350,9 @@ Done. Next (docs/setup.md, step 5: the life's own account):
   sudo systemctl enable --now hbp-coordinator.service hbp-life.service hbp-research-page.service \\
       hbp-battery.timer hbp-anchor.timer
   sudo systemctl start hbp-anchor.service                  # the first anchor, now
+  sudo deploy/searxng/install.sh                           # its computer's search (docs/computer.md)
+  sudo systemctl enable --now hbp-searxng.service hbp-web-names.path hbp-web-names.service \
+      hbp-web-gateway.service                              # its computer's read-only gateway
   cd $CODE && .venv/bin/python system_check.py --role spark ...   # the accounts, the writer, the anchor
 If your own user units ran the life before: systemctl --user disable --now hbp-life.service
 hbp-research-page.service hbp-battery.timer hbp-night.timer hbp-coordinator.service

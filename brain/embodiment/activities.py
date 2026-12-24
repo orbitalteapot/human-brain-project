@@ -13,7 +13,8 @@ vision). Each activity is also a scene token (kind ``film``/``book``/``music``, 
 as the name, read through the brain's own lexicon), so the workspace knows what it is
 doing. Dialogue is already in the text stream (``film: ...``, from ``Heard``); a
 subtitle it reads but did not hear is added as ``subtitle: ...``; a book's page arrives
-a few words a tick (``page: ...``), as reading does.
+a few words a tick (``page: ...``), as reading does — and so does a page on its computer's
+screen (``Media(source="computer")``, ``docs/computer.md``): it reads it like a book.
 
 **Memory** (``FilmDiary``, ``ReadingDiary``). What it watched is cut into scenes exactly
 as ``brain/film`` cuts a film — visual discontinuity between the frames it saw and
@@ -24,7 +25,7 @@ Each scene keeps the dialogue said in it and who watched with it, and becomes a
 ("what happened after the lantern?", "who said the river has it?") with the film-QA
 path's routing and citations. Every closed scene is also an episode handed to whatever
 subscribed (``subscribe``: the lifelog, the episodic store). Pages read are kept the
-same way, a page a scene.
+same way, a page a scene (a screenful of a page it looked up on its computer too).
 
 **Choosing** (``ActivityChooser``, called by ``life.Being.send``). Choosing to watch, read
 or listen is the motor cortex's (verbs and targets like any other); *what* to watch is
@@ -62,6 +63,10 @@ CURIOSITY = 2.0
 SOCIAL = 0.02
 #: Words of a page read per tick (five ticks a second: a fast reader).
 WORDS_PER_TICK = 4
+#: What each source of media is to it (a scene token's kind, a learning stream's), and
+#: the sources it reads a page of, a few words a tick: a book's, and its computer's screen.
+KINDS = {"screen": "film", "book": "book", "music": "music", "computer": "computer"}
+READ = ("book", "computer")
 #: Ticks without the film in front of it before a viewing is closed into scenes.
 CLOSE_TICKS = 25
 #: Side of the thumbnails kept of what it watched (for cutting scenes, not for seeing).
@@ -354,7 +359,7 @@ class ReadingDiary:
     def observe(self, obs: Observation) -> None:
         from brain.film.memory import FilmMemory, SceneRecord
 
-        page = next((m for m in obs.media if m.source == "book" and m.item), None)
+        page = next((m for m in obs.media if m.source in READ and m.item), None)
         if page is None or (page.item, int(page.position)) == self._last or not page.text:
             return
         self._last = (page.item, int(page.position))
@@ -377,7 +382,7 @@ class ReadingDiary:
             scene.index = index
             rebuilt.add(scene)
         self.books[page.item] = rebuilt
-        episode = {"kind": "book", "item": page.item, "title": page.title, "start": number, "end": number,
+        episode = {"kind": page.source, "item": page.item, "title": page.title, "start": number, "end": number,
                    "text": record.summary, "dialogue": page.text, "with": list(page.shared_with),
                    "day": obs.day, "clock": obs.clock}
         self.episodes.append(episode)
@@ -421,7 +426,7 @@ class ActivityChooser:
             expected = self._expect.get(media.item)
             parts.append(0.0 if expected is None else float((flat - expected).abs().mean()) * 4.0)
             self._expect[media.item] = flat if expected is None else 0.7 * expected + 0.3 * flat
-        words = _words(" ".join(list(heard) + ([media.text] if media.source == "book" else [])))
+        words = _words(" ".join(list(heard) + ([media.text] if media.source in READ else [])))
         if words:
             new = sum(1 for w in words if w not in self.vocabulary)
             for w in words:
@@ -440,7 +445,7 @@ class ActivityChooser:
                 if kind in self.menus and media.text:
                     self.menus[kind] = menu_items(media.text)
                 continue
-            kind = {"screen": "film", "book": "book", "music": "music"}[media.source]
+            kind = KINDS.get(media.source, media.source)
             name = self.stream(kind, media.item)
             if media.source == "screen" and not media.playing:
                 continue
@@ -535,7 +540,7 @@ class ActivityMind:
         if screen is not None and screen.text and screen.text != self._subtitle and screen.text not in heard:
             extra.append(f"subtitle: {screen.text}")
         self._subtitle = screen.text if screen is not None else ""
-        page = next((m for m in obs.media if m.source == "book" and m.item), None)
+        page = next((m for m in obs.media if m.source in READ and m.item), None)
         if page is not None:
             key = (page.item, int(page.position))
             if key != self._page:
@@ -608,7 +613,7 @@ def _tokens(moment, media: Sequence[Media], room: int) -> None:
         features[len(GEOMETRY) + STATE_FLAGS.index("lit")] = 1.0 if m.playing else 0.0
         if m.duration:
             features[GEOMETRY.index("elevation")] = float(m.position) / float(m.duration)
-        token = Token("thing", {"screen": "film", "book": "book", "music": "music"}[m.source], m.title, features)
+        token = Token("thing", KINDS.get(m.source, m.source), m.title, features)
         if len(moment.tokens) < room:
             moment.tokens.append(token)
         else:

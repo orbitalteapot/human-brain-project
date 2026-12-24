@@ -20,6 +20,12 @@ browser on the home network opens (a page from the internet can make that browse
 requests to home addresses), local accounts on the machines, and the being itself, which
 may change its unprotected code and write helper tools (`docs/self-change.md`).
 
+Since the review the system is no longer fully isolated: the being's computer may read
+the public web through one door, a read-only gateway under its own account. What that
+door must withstand, and how, is its own section below ("Its computer: the one door to
+the internet"). Everywhere else in this review, "nothing reaches the internet" now reads
+"nothing reaches the internet but through its computer's read-only gateway".
+
 ## Summary
 
 | ID | Severity | Finding | Status |
@@ -113,11 +119,17 @@ What remains: the being's code still runs uncontained *inside the life's account
 do anything `hbp-life` can (its own files, the world's admin token, the home network, its
 devices; a `night` report row it writes lifts the welfare pause early, since the writer
 cannot know the night happened). Recommendation 4 below stands, and matters more now:
-whoever loads the life's files (the owner's tools, `participants withdraw`) runs what the
-life wrote. Forgetting and enrolling span both accounts' stores; `docs/setup.md` gives the
-procedure (both stopped, an anchor pushed first, the record lent to `hbp-life` for that run,
-`anchor check` after); a forget split into two passes, one per account, would remove the
-lending. A single-user setup (the user units, no `accounts.sh`) is as before.
+whoever loads the life's files runs what the life wrote. So forgetting, which spans both
+accounts' stores, is split into two passes, one per account
+(`docs/research/governance.md`, "Two passes, one plan"). The record pass runs inside the
+writer, under its own account, as an operation only the owner's account may ask for
+(`SO_PEERCRED`). The life pass runs as `hbp-life` (`sudo -u hbp-life`), on the life's
+files only. Governance unpickles a file only when the account running it owns that file
+(`governance._loadable`), so neither the owner, nor the writer, nor root ever loads what
+the life wrote; the writer cannot even see those files. Nothing is lent, and nothing runs
+as root. Enrolling runs as `hbp-life` with the person's registry entry piped to it
+(`enrol_owner.py --registry -`). A single-user setup (the user units, no `accounts.sh`)
+is as before: one account, one process.
 
 The original recommendations, strongest first:
 
@@ -251,10 +263,17 @@ reference world, `world/realistic/scripts/net_join.gd` for the realistic one):
   first start: `world/realistic/.being-token`, `world/.being-token`; the life keeps a copy,
   `--being-token-file`) or with the admin token. Decision: a separate token, so the life
   can live without holding the admin token (the H1 recommendation of an account of its
-  own). The being token allows no admin message and no hosting, and it never takes, by
-  join or by rename, a name the visitors file lists or a guest's ("guest 3"). So the
-  being's code cannot speak in a researcher's name. The admin token still opens everything:
-  `people_host`, the protocols, `household_control` and the owner's tools work as before.
+  own). The being token allows no hosting and no admin message but the session replay's
+  `snapshots` (begin, end, status: `join_tokens.BEING_MAY`, the life's record drives them),
+  and it never takes, by join or by rename, a name the visitors file lists or a guest's
+  ("guest 3"). So the being's code cannot speak in a researcher's name. The admin token
+  still opens everything: `people_host`, the protocols, `household_control` and the
+  owner's tools work as before. **The life now holds the being token only**: it made no
+  admin call of its own (the admin token served it only as a fallback key to join), so
+  `life.env` and `accounts.sh` give it `--being-token-file` alone, `accounts.sh` takes back
+  an earlier copy of the admin token, `live_in_world` never takes the admin token from the
+  environment or the world PC's file and warns if it is given one, and `system_check`
+  warns if the life can read one ("life's world key").
 * **A named visitor** joins only with their own **join token**.
   `python -m brain.research.participants add` issues one (`research/join/<pseudonym>.token`,
   0600). The registry keeps its SHA-256, and so does the **visitors file**
@@ -465,8 +484,8 @@ mean something:
   and where the local copy and the other machine disagree.
 
 What remains: rows written since the last anchor can be rewritten by whoever can write the
-folder (now only `hbp-record`, root, and a run of `withdraw` while the record is lent)
-until the next anchor; an anchor more often (the timer's `OnCalendar`) narrows that.
+folder (now only `hbp-record`, whose own process also runs a forgetting's record pass,
+and root) until the next anchor; an anchor more often (the timer's `OnCalendar`) narrows that.
 Researchers may still copy the head hash (the page shows it) into their notes.
 
 ### M9. The record was readable by other accounts (fixed)
@@ -622,6 +641,53 @@ can keep a CPU busy; cache by time as well as by size if the record grows large.
 
 ---
 
+## Its computer: the one door to the internet (added after the review)
+
+The owner decided that the being may look things up on the live internet, read-only,
+whenever it sits at its computer (`docs/computer.md`). The door is `world/web_gateway.py`,
+run as `hbp-web` (`deploy/systemd/system/hbp-web-gateway.service`); the life asks it over
+`/run/hbp-web/web.sock`. What it must withstand, given this review's threat model:
+
+* **The being's own code.** Kept self-changes run as `hbp-life` with full access to its
+  own account (H1). That code can talk to the gateway (the gateway lets `hbp-life` ask)
+  and can rewrite the life's look-up tool (`brain/agency/computer.py` is its to change),
+  but not the gateway, the sanitiser, the blocklist or their units (protected: "it keeps
+  it safe online"). Every rule is enforced in the gateway's process, under another account:
+  whatever the life sends, it gets `GET`s of public pages as text, searches with safe search
+  and names stripped, refusals otherwise. It cannot reach the internet itself
+  (`hbp-life.service`: `IPAddressDeny=any` but the home ranges), and the house's SearXNG
+  listens on a Unix socket only `hbp-web`'s group may open, so it cannot search around the
+  sanitiser either. Accepted: the life can make the gateway fetch any public page (that is
+  the purpose), and so could carry information out in the addresses it asks for; the
+  sanitiser strips names, emails and phone numbers, not everything. The audit log and the
+  `web` rows show every address asked for.
+* **Server-side request forgery into the house.** A page, a search result or the being
+  could point the gateway at the router, the world PC, the Spark's own services or the
+  cloud metadata address. The gateway refuses loopback, private, link-local, carrier-NAT and
+  overlay (`100.64.0.0/10`), multicast, reserved, documentation and benchmarking ranges,
+  Teredo and 6to4, and IPv4-mapped and NAT64 forms of all of those, the home network and
+  the owner's own list (`refuse`: the house's public address); every redirect is checked
+  again (5 at most); ports are limited to the web's; addresses with credentials are refused.
+  A second wall: the gateway's unit denies those ranges at the kernel (`IPAddressDeny`),
+  allowing only the resolver's stub.
+* **DNS rebinding.** A name is resolved once, every address it resolves to must be public
+  (one private address refuses the name), and the connection goes to a checked address,
+  never to the name again (as `home_network.home_connection` does for the inverse).
+* **What a page can do.** Nothing runs: no JavaScript, no cookies kept or sent, no forms,
+  HTML parsed as text by the standard library, PDFs and every other type refused, bodies
+  bounded (2 MB, decompression bounded too), a look-up bounded in time (20 s).
+* **Who may ask.** `SO_PEERCRED`, as the record's writer: the life's account and the
+  owner's; a third account is refused before a byte of its request is read.
+* **Privacy.** Names (the participants registry, the household, the owner's list), emails
+  and phone numbers are replaced before a query or an address leaves the house. The
+  registry's names reach the gateway through a names-only file written by
+  `hbp-web-names.service` (as `hbp-record`), so the gateway never reads the record.
+
+Tested in `tests/test_computer.py` with fakes on loopback only (a resolver and an
+allow-list given to the gateway for the test; every other private address still refused).
+
+---
+
 ## For the research API merge (`service.py`, `client.py`, `brain/interface/server.py`)
 
 Check, once merged. The status of each item, as checked after the merge, is in brackets.
@@ -666,8 +732,10 @@ Check, once merged. The status of each item, as checked after the merge, is in b
     tokens through `owner_token`; a client's copy (research, join, being tokens) through
     `owner_token(create=False)`, the same checks without ever writing.]
 11. **Rate limits / concurrency** on exports and reports (each loads the record into
-    memory). [Open: the research page (`page.py`) still has no limit of its own; a token
-    holder can keep a CPU busy (L10).]
+    memory). [Done: the research page (`page.py`, `Limiter`) makes at most two reports or
+    exports at once (another waits up to 20 s, then 503 with `Retry-After`) and takes at
+    most 30 a minute from one address (then 429 with `Retry-After`); reading the head,
+    the sessions and the chain's verdict is not counted.]
 12. **The client** (`client.py`): talks only to home addresses through
     `world.home_network.opener()` (no proxies, no redirects, pinned addresses), and stores
     the token in a 0600 file, never in a URL or a log. [Done: `opener()`, the token read

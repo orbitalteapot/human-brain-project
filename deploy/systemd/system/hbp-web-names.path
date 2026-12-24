@@ -1,0 +1,13 @@
+# Write the web gateway's names again whenever the participants registry (or the household
+# file) changes: hbp-web-names.service (docs/computer.md).
+# Installed by: sudo deploy/accounts.sh --owner $USER --install-units
+[Unit]
+Description=Human Brain Project: the gateway's names follow the participants registry
+
+[Path]
+PathChanged=/srv/hbp/research/participants.json
+PathChanged=/srv/hbp/code/world/household.json
+Unit=hbp-web-names.service
+
+[Install]
+WantedBy=multi-user.target

@@ -86,11 +86,28 @@ anything, can establish. What is established is that these states mean something
 specific, change what it does, and are measured.
 
 **It can inherit language, and it can think.** A new run with `--preset spark-donor`
-(or `--language-init donor:Qwen/Qwen3.5-2B`) begins its reading, speech and workspace as
-a pretrained reasoning model's layers, while the self, memory, choosing, drives and
-feelings stay grown. `think` is one of its actions: its own speech writes an inner
+(or `--language-init donor:Qwen/Qwen3.5-2B-Base`) begins its reading, speech and workspace
+as the layers of a plain pretrained model, while the self, memory, choosing, drives and
+feelings stay grown. The model is the base model, not the assistant-tuned one
+(`spark-donor-chat`), so the being does not inherit a habit of agreeing. `think` is one of its actions: its own speech writes an inner
 monologue that it reads back before it answers, and the policy learns from outcomes
 when thinking pays ([docs/language.md](docs/language.md)).
+
+**Friendship above obedience.** It does things for people because it likes them and
+cares how they feel, never because it was told to
+([docs/friendship.md](docs/friendship.md)).
+
+- Every request is a choice. It weighs the request against its own needs, wants and
+  plans, then helps, says "later — I'm tired", or declines with its reason. Declining is
+  never punished, and nothing rewards agreeing.
+- Its bonds (warmth, trust, familiarity, hurt) are learned from its own experience of
+  each person, starting warm with its owner.
+- Bonds enter its workspace with each person it sees or hears.
+- It learns in the simulation to read how someone feels. A friend feeling better is good
+  for it, and a friend's distress is bad for it, in proportion to how close they are.
+- `python -m brain.eval.autonomy` measures whether it agrees regardless of what it
+  wants. These are functional bonds; whether it *feels* liking is not something the
+  measures can establish.
 
 **It sleeps.** What it is told in conversation goes to episodic memory, marked as told
 rather than seen, and to a journal. `/sleep` (or `sleep.py`) trains on that journal
@@ -104,7 +121,9 @@ whether it forgot anything else. It undoes the sleep if it forgot more than 2%.
 **[docs/setup.md](docs/setup.md)** sets it all up, machine by machine, with the first-day
 checklist: the brain on the DGX Spark, the realistic house on the world PC, its senses'
 frozen encoders and its teacher on a GPU PC, the people's small models on phones — all on
-the home network, nothing on the internet.
+the home network. Nothing reaches the internet but the being's own computer on the study
+desk, and only through its read-only web gateway: it may search and read pages there,
+names stripped, every look-up in the research record (**[docs/computer.md](docs/computer.md)**).
 
 ```bash
 python system_check.py --role spark --world ws://worldpc:8800 --preset spark-donor \
@@ -121,11 +140,22 @@ improved where it measures weakest). It has no name until you give it
 one there ("your name is ..."). `tests/test_life_in_godot.py` runs that life end to end in
 the Godot world.
 
+**Another body.** It can be moved from the simulated human body to a simulated humanoid
+robot (and, at the end, a real one) keeping its name, memories, people, language and
+self byte for byte: `python -m brain.embodiment.change_body --checkpoint ... --from
+human_adult --to optimus_like --adapt 200 --measure`. The body is a small descriptor its
+motor cortex, forward model and self read; the body's own mapping is re-learned by
+babbling and self-observation, and agency and body ownership — which drop with the move
+— are measured coming back ([docs/body-change.md](docs/body-change.md)).
+
 ![The owner's view in the realistic world (placeholder geometry)](docs/life-owner-view.png)
 
 **Research.** Researchers visit it in the house and analyse a tamper-evident record of
 everything it lived (`docs/research/`: the record, capture, protocols, analysis,
-governance and consent, visiting). **A robot body, later:** the house, body and senses are
+governance and consent, visiting; [docs/research/README.md](docs/research/README.md) lists
+them in reading order). Researchers start with the
+[handbook](docs/research/handbook.md); the owner's daily running is
+[docs/operations.md](docs/operations.md). **A robot body, later:** the house, body and senses are
 being made to match a humanoid robot, and `docs/robot.md` describes the bridge into one
 and the hard safety layer between them.
 

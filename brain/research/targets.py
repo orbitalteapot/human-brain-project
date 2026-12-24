@@ -49,7 +49,7 @@ from collections import deque
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
-from .fork import Experiment, Run, Source
+from .fork import KEEP_FORKS, Experiment, Run, Source
 from .record import RecordLocked, ResearchPaused, ResearchRecord, session_info, verify
 
 TICK_SECONDS = 0.2
@@ -148,8 +148,13 @@ class ForkLife:
     def __init__(self, run: Run, *, seed: int = 0, start: str = "10:00", world: str = "reference",
                  device: str = "cpu", library: Optional[Path] = None, admin_token: str = "",
                  record: Optional[ResearchRecord] = None, on_row: Optional[Callable[..., None]] = None,
-                 owner: str = "Owner", log: Callable[[str], None] = print):
-        """``record``: the experiment's record (``experiments/<id>/research``), open; the
+                 owner: str = "Owner", log: Callable[[str], None] = print,
+                 being_token_file: Optional[Path] = None):
+        """``being_token_file``: the served world's being token, which the forked life
+        joins with, as the life does (the admin token stays with the runner, ``admin``);
+        without one it joins with ``admin_token``.
+
+        ``record``: the experiment's record (``experiments/<id>/research``), open; the
         forked life captures itself into it, with its welfare rules. Without one it records
         nothing itself (``on_row`` gets what it heard and said). It never opens a record of
         its own choosing, so never the life's."""
@@ -170,7 +175,10 @@ class ForkLife:
         args.fast, args.seed, args.device = True, int(seed), device
         args.voice, args.consult, args.port, args.no_mind = "", [], 0, False
         args.self_change, args.self_approve_tools = "off", "off"
-        args.admin_token = admin_token
+        if being_token_file is not None:             # its key, as the life's: the being token
+            args.being_token_file, args.admin_token = Path(being_token_file), ""
+        else:
+            args.admin_token = admin_token
         args.owner = owner or "Owner"                # its owner, as the life knows them
         # The record: never one the life would open from its options (by default the
         # life's own, research/ beside the checkpoints): only the experiment's, given.
@@ -279,7 +287,10 @@ class ForkLife:
 
     # -------------------------------------------------------------- people
     def bring(self, who: str) -> None:
-        """``who`` comes up to it: 0.8 m in front of it, facing it (a visitor joins first)."""
+        """``who`` comes up to it: 0.8 m in front of it, facing it (a visitor joins first).
+        In the reference world, never through a wall: if it faces a wall (or lies against
+        one), the nearest spot around it with nothing between them is taken, so what they
+        say reaches it as words."""
         import math
 
         obs = self.living.being.observation
@@ -294,7 +305,17 @@ class ForkLife:
             agent.present = True
             if agent.asleep:
                 agent.asleep = False
-            world.place_agent(who, tx, ty, heading + math.pi)
+            for distance in (0.8, 1.0, 0.6, 1.2):
+                for turn in (0.0, 0.785, -0.785, 1.571, -1.571, 2.356, -2.356, math.pi):
+                    angle = heading + turn
+                    world.place_agent(who, x + distance * math.cos(angle), y + distance * math.sin(angle))
+                    clear = not world.blockers.crossings((x, y), (agent.x, agent.y))
+                    if clear and math.hypot(agent.x - x, agent.y - y) <= 1.5:
+                        break
+                else:
+                    continue
+                break
+            agent.heading = math.atan2(y - agent.y, x - agent.x)       # facing it
         else:
             if not self.admin.place(who, tx, ty, heading + math.pi):
                 raise StepFailed(f"{who} is not in the fork's world (a visitor must have joined it)")
@@ -436,11 +457,12 @@ class GodotFork:
             self.port = probe.getsockname()[1]
         folder.mkdir(parents=True, exist_ok=True)
         self.token_file = folder / ".admin-token"
+        self.being_token_file = folder / ".being-token"
         self.log_file = open(folder / "godot.log", "w+")
         command = [binary, "--headless", "--path", str(project), "--", "--server", "--bind", "127.0.0.1",
                    "--port", str(self.port), "--clock", "sim", "--start", start, "--pace", "lockstep",
                    "--seed", str(seed), "--admin-token-file", str(self.token_file), "--quit-after", "86400",
-                   "--being-token-file", str(folder / ".being-token")]      # the fork joins with the admin token
+                   "--being-token-file", str(self.being_token_file)]       # the forked life joins with this
         self.process = subprocess.Popen(command, stdout=self.log_file, stderr=subprocess.STDOUT,
                                         start_new_session=True)
         deadline = time.monotonic() + 120
@@ -449,7 +471,7 @@ class GodotFork:
                 raise StepFailed(f"the Godot world exited: see {folder / 'godot.log'}")
             try:
                 with socket.create_connection(("127.0.0.1", self.port), timeout=0.5):
-                    if self.token_file.exists():
+                    if self.token_file.exists() and self.being_token_file.exists():
                         self.token = self.token_file.read_text().strip()
                         log(f"[fork] a Godot world for the fork at {self.url}")
                         return
@@ -481,7 +503,13 @@ class GodotFork:
 # ------------------------------------------------------------------ on a fork
 class ForkTarget:
     """A protocol on a fork: each run on a fresh working copy, its rows in the experiment's
-    record, its world its own."""
+    record, its world its own.
+
+    When the run ends (``close``): its working copy goes and ``summary.json`` says what it
+    was (``Experiment.finish_run``); its finished record is deposited through the record's
+    writer (``deposit_to``: a socket; None: ``$HBP_RECORD_SOCKET`` if set; "": never), so it
+    reaches the research side; and only the newest ``keep_forks`` experiments keep their
+    copy of the life (``fork.prune``; None: none freed here)."""
 
     mode = "fork"
 
@@ -489,8 +517,13 @@ class ForkTarget:
                  library: Optional[Path] = None, corpora: Optional[Path] = None,
                  admin_token: str = "", deliver: Optional[Callable[[str, Dict[str, Any]], None]] = None,
                  until: Optional[dt.datetime] = None, owner: str = "Owner",
-                 log: Callable[[str], None] = print):
+                 log: Callable[[str], None] = print, keep_forks: Optional[int] = KEEP_FORKS,
+                 deposit_to: Optional[str] = None):
         self.experiment = experiment
+        self.keep_forks, self.deposit_to = keep_forks, deposit_to
+        self.deposited: Dict[str, Any] = {}
+        self._verdict = None
+        self._finished = False
         self.owner = owner
         self.until = until                    # no measure begins after this (local time)
         self.world_kind, self.device, self.library = world, device, library
@@ -555,7 +588,8 @@ class ForkTarget:
             self.world_url = world
             self.life = ForkLife(self.run, seed=protocol.seed, start=protocol.start, world=world,
                                  device=self.device, library=self.library, admin_token=self.admin_token,
-                                 record=self.record, on_row=self._row, owner=self.owner, log=self.log)
+                                 record=self.record, on_row=self._row, owner=self.owner, log=self.log,
+                                 being_token_file=self.godot.being_token_file if self.godot else None)
         except BaseException:
             self.close()
             raise
@@ -729,7 +763,45 @@ class ForkTarget:
         if self.record is not None and not self.record.closed:
             self.record.close()
         if self.record is not None:
-            self.verified = verify(self.experiment.research).describe()
+            self._verdict = verify(self.experiment.research)
+            self.verified = self._verdict.describe()
+        self._finish()
+
+    def _finish(self) -> None:
+        """The run is over: its working copy goes, its record goes to the research side,
+        old copies of the life are freed. Never raises: the run's outcome stands."""
+        if self._finished or self.run is None:
+            return
+        self._finished = True
+        protocol = self.protocol
+        entry = {"protocol": getattr(protocol, "ident", ""), "world": self.world_kind,
+                 "seed": getattr(protocol, "seed", None), "verified": self.verified}
+        if self._verdict is not None:
+            entry.update(rows=self._verdict.rows, head=self._verdict.head)
+        try:
+            self.experiment.finish_run(self.run, entry)
+        except OSError as error:
+            self.log(f"[fork] the run's working copy {self.run.root} was not removed: {error}")
+        from .recorder import RECORDER_ERRORS, writer_socket
+
+        where = writer_socket(self.deposit_to) if self.deposit_to != "" else None
+        if where and self._verdict is not None:
+            from .fork import deposit
+
+            try:
+                self.deposited = deposit(self.experiment, where, log=self.log)
+            except (ValueError, OSError, *RECORDER_ERRORS) as error:
+                self.deposited = {"error": str(error)}
+                self.log(f"[fork] its record did not reach the research side ({error}); send it again as "
+                         f"the life's account: python -m brain.research.fork --experiments "
+                         f"{self.experiment.root.parent} deposit {self.experiment.id}")
+        if self.keep_forks is not None:
+            from .fork import prune
+
+            try:
+                prune(self.experiment.root.parent, self.keep_forks, log=self.log)
+            except OSError as error:
+                self.log(f"[fork] old copies of the life were not freed: {error}")
 
 
 # ------------------------------------------------------------------ on the live life
@@ -740,7 +812,7 @@ class LiveTarget:
     mode = "live"
 
     def __init__(self, client, world=None, source: Optional[Source] = None,
-                 experiments: Path = Path("experiments"), device: str = "cpu",
+                 experiments: Optional[Path] = None, device: str = "cpu",
                  corpora: Optional[Path] = None, log: Callable[[str], None] = print,
                  poll: float = POLL_SECONDS):
         self.client, self.world, self.source = client, world, source
@@ -920,7 +992,9 @@ def fork_target(args, protocol) -> ForkTarget:
         check_url(args.fork_world, "fork's world")
         token = admin_token_from(args.fork_admin_token_file)
     return ForkTarget(experiment, world=args.fork_world, device=args.device, library=args.library,
-                      corpora=args.corpora, admin_token=token, owner=args.owner)
+                      corpora=args.corpora, admin_token=token, owner=args.owner,
+                      keep_forks=getattr(args, "keep_forks", KEEP_FORKS),
+                      deposit_to=getattr(args, "record_socket", None))
 
 
 def live_target(args) -> LiveTarget:
@@ -1031,7 +1105,7 @@ def battery_command(args) -> int:
         torch.set_num_threads(int(args.threads))
     experiment = Experiment.create(_source(args), args.experiments, label="battery")
     target = ForkTarget(experiment, device=args.device, corpora=args.corpora, deliver=deliver, until=until,
-                        owner=args.owner)
+                        owner=args.owner, keep_forks=None, deposit_to="")   # its measures are in the life's record
     from .client import ResearchAPIError
 
     try:

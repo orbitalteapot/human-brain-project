@@ -65,6 +65,9 @@ RECOMMENDED: Dict[str, Optional[TeacherChoice]] = {
     "spark-donor": TeacherChoice("remote:auto:Qwen/Qwen3.5-9B", "4bit", 0.0,
                                  "on an enrolled machine with a GPU (~5.5 GB in 4-bit); "
                                  "the Spark holds none of it"),
+    "spark-donor-chat": TeacherChoice("remote:auto:Qwen/Qwen3.5-9B", "4bit", 0.0,
+                                      "on an enrolled machine with a GPU (~5.5 GB in 4-bit); "
+                                      "the Spark holds none of it"),
     # <<< donor
     "32gb": TeacherChoice("Qwen/Qwen3.5-4B", "4bit", 3.5, "NF4 beside a full card"),
     "24gb": TeacherChoice("Qwen/Qwen3.5-4B", "4bit", 3.5, "NF4 beside a full card"),

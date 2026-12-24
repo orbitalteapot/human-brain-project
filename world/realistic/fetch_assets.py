@@ -73,6 +73,21 @@ MATERIALS: Dict[str, dict] = {
     "stone":         {"try": [("ambientcg", "Rock035"), ("ambientcg", "PavingStones070")], "search": "rock", "tile_m": 1.2},
     "bark":          {"try": [("ambientcg", "Bark007"), ("ambientcg", "Bark012")], "search": "bark", "tile_m": 1.0},
     "leaves":        {"try": [("polyhaven", "forest_leaves_02"), ("ambientcg", "Moss002")], "search": "leaves", "tile_m": 1.0},
+    # Alternatives the house's variation swaps in, day by day (variation.json, docs/houses.md).
+    "floor_wood_dark":  {"try": [("ambientcg", "WoodFloor043"), ("ambientcg", "WoodFloor064")], "search": "dark wood floor", "tile_m": 2.0},
+    "floor_oak":        {"try": [("ambientcg", "WoodFloor007"), ("ambientcg", "WoodFloor040")], "search": "oak floor", "tile_m": 2.0},
+    "floor_carpet":     {"try": [("ambientcg", "Carpet012"), ("ambientcg", "Carpet016")], "search": "carpet", "tile_m": 1.0},
+    "floor_tiles_dark": {"try": [("ambientcg", "Tiles107"), ("ambientcg", "Tiles087")], "search": "tiles", "tile_m": 1.2},
+    "wall_paint":       {"try": [("ambientcg", "PaintedPlaster013"), ("ambientcg", "Plaster002")], "search": "painted plaster", "tile_m": 2.5},
+    "wall_paint_warm":  {"try": [("ambientcg", "PaintedPlaster010"), ("ambientcg", "Plaster006")], "search": "painted plaster", "tile_m": 2.5},
+    "wall_wallpaper":   {"try": [("ambientcg", "Fabric045"), ("ambientcg", "Fabric037")], "search": "wallpaper", "tile_m": 1.0},
+    "wall_exterior_brick": {"try": [("ambientcg", "Bricks059"), ("ambientcg", "Bricks076")], "search": "bricks", "tile_m": 2.0},
+    "wall_exterior_wood":  {"try": [("ambientcg", "WoodSiding009"), ("ambientcg", "WoodSiding011")], "search": "wood siding", "tile_m": 2.0},
+    "fabric_wool":      {"try": [("ambientcg", "Fabric060"), ("ambientcg", "Fabric051")], "search": "fabric", "tile_m": 0.6},
+    "fabric_velvet":    {"try": [("ambientcg", "Fabric063"), ("ambientcg", "Fabric039")], "search": "velvet", "tile_m": 0.6},
+    "fabric_linen":     {"try": [("ambientcg", "Fabric031"), ("ambientcg", "Fabric027")], "search": "linen", "tile_m": 0.6},
+    "wood_oak":         {"try": [("ambientcg", "Wood067"), ("ambientcg", "Wood048")], "search": "oak", "tile_m": 1.0},
+    "wood_walnut":      {"try": [("ambientcg", "Wood062"), ("ambientcg", "Wood060")], "search": "walnut", "tile_m": 1.0},
 }
 
 # Model roles (house.json "model" fields) -> Poly Haven model ids to try, then a search.

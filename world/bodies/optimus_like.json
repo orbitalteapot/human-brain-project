@@ -37,8 +37,11 @@
     "capacity_wh": 2300.0,
     "voltage": 52.0,
     "watts": {"asleep": 30.0, "lying": 60.0, "sitting": 100.0, "standing": 150.0,
-              "manipulating": 250.0, "walking": 500.0}
+              "manipulating": 250.0, "walking": 500.0},
+    "carry_w_per_kg": 10.0
   },
+
+  "sensors": {"base": "optimus_like"},
 
   "skills": {
     "go_to": 0.0, "stop": 0.0,
@@ -102,6 +105,8 @@
     "battery.watts.lying": "Between resting and sitting",
     "battery.watts.standing": "Balancing costs more than sitting, less than walking",
     "battery.watts.manipulating": "Arms and hands working while it stands",
+    "battery.carry_w_per_kg": "Holding a load costs the arms about 10 W a kilogram (as the senses' optimus_like set)",
+    "sensors": "world/sensors.py's optimus_like set: camera-first vision as Tesla's cars, stereo depth, microphones, a speaker, tactile hands, motor temperatures; docs/senses.md gives each figure's source or says it is estimated",
     "skills": "No published timings: deliberate humanoid manipulation as Tesla's videos show it (one to a few seconds per step)",
     "floor_extra": "A squat down and up again",
     "grasp": "No published success rates: what current robot hands manage with household things (best with handles and cylinders, worst with tiny or fragile things)",

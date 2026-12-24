@@ -65,12 +65,28 @@ fields they do not know, and the writer may add more):
   "policy": {action: probability}, "regions": {region: activity}, "asleep": bool,
   "night": str, "place", "posture", "holding"}``.
 * ``world`` — something that happened in the world: ``{"text"*, "kind"}``.
+* ``request`` — friendship (``docs/friendship.md``): a request made of it and what it
+  chose, ``{"direction": "asked", "text" (their words), "kind", "action", "thing",
+  "effort", "choice": "help"|"later"|"decline", "reason", "because", "values",
+  "probabilities", "terms", "care", "reply"}`` (``who``: the asker); a request it put
+  off and then did (``"kept_later"``), one it proposed itself (``"proposed"``: ``"to"``,
+  ``"what"``, ``"reply"``), or an errand it finished (``"done"``: ``"completed"``,
+  ``"their_change"``). ``state`` rows also carry ``"bonds"`` (``{name: {"warmth",
+  "trust", "familiarity", "hurt", "care"}}``, sealed: ``MAY_NAME``) and
+  ``"felt_for_others"``.
 * ``scenario`` — a scenario a protocol ran: ``{"name"*, "args", "live": bool}``.
 * ``measure`` — a measurement: ``{"name"*, "version", "result": {...}, "fork"}``.
 * ``night`` — a night or one of its phases: ``{"phase", "summary", "kept",
   "provenance"}``.
 * ``selfchange`` — a change to its own code: ``{"id", "status", "files", "reason"}``.
 * ``tool`` — a tool it used or wrote: ``{"name", "ok", "approved_by"}``.
+* ``web`` — a look-up on its computer (``brain/agency/computer.py``, ``docs/computer.md``):
+  ``{"op": "search"|"open", "query"`` (as it asked it; sealed: ``MAY_NAME``), ``"url"``
+  (sealed), ``"title"``, ``"chars"``, ``"sha256"`` (of the text it read), ``"results"``,
+  ``"refused": bool``, ``"reason"``, ``"sanitised": bool`` (the gateway took names, emails
+  or phone numbers out before it left the house), ``"removed"`` (how many of each, never
+  what), ``"truncated"``, ``"at_computer"}``. The text itself is in its life memory, not
+  here.
 * ``welfare`` — a welfare rule fired: ``{"channel", "value", "rule", "action"}``; and
   (governance, ``brain/research/welfare.py``) ``"threshold"``, ``"seconds"`` (how long
   it held), ``"sessions"`` (the research sessions open then; ended when ``action`` is
@@ -84,8 +100,11 @@ fields they do not know, and the writer may add more):
 * ``forget`` — a person was forgotten on request: ``{"pseudonym", "rows": n}``; and
   (governance, ``brain/research/governance.py``) ``"fields"`` (personal fields of
   other rows that named them or quoted them), ``"sessions"``, ``"redacted"``
-  (``{seq: sha256}`` of each redacted copy, below), ``"stores"`` (what was removed
-  from each of the life's other stores, as numbers) and ``"date"``.
+  (``{seq: sha256}`` of each redacted copy no earlier ``forget`` row committed to,
+  below), ``"stores"`` (what was removed from each of the life's other stores, as
+  numbers, summed over the life pass's runs), ``"passes"`` (``{"life", "record"}``: how
+  each pass ended) and ``"date"``; in a fork experiment's own record, ``"fork": true``.
+  Between two accounts the record's writer writes it, in its record pass.
 * ``prereg`` — a study's plan registered before its first session
   (``brain/research/prereg.py``, ``docs/research/rigour.md``): ``{"action"*:
   "register"|"amend", "study"*, "sha256"* (of the plan file), "plan"* (its full text),
@@ -100,6 +119,13 @@ fields they do not know, and the writer may add more):
   "note", "seconds"}`` is one coder's judgement (``who``: the coder's pseudonym; their
   latest judgement of a segment counts); ``{"action"*: "resolve", "scheme"*, "segment"*,
   "codes"*, "note"}`` settles a disagreement.
+* ``replay`` — a world snapshot file sealed into the chain (session replay,
+  ``brain/research/replay.py``, ``docs/research/replay.md``): ``{"path", "file"*,
+  "hash"* (SHA-256 of the file's bytes), "bytes", "frames", "keyframes", "first_tick",
+  "last_tick", "t0", "t1", "sessions", "world", "format", "version"}``; a file rewritten
+  to forget someone gets a new row with ``"supersedes"`` (the old hash) and ``"reason":
+  "forget"``. The latest row for a file counts. The file holds names and movement (it is
+  forgotten in place, ``replay.forget``); the row holds neither.
 
 Written through the life's research API by a life that does not take these kinds yet,
 a ``prereg`` or ``coding`` row is a ``note`` whose text is ``[prereg] {"kind", "data"}``
@@ -178,7 +204,9 @@ PERSONAL = ("text", "speaker", "to", "note", "label", "title", "notes", "partici
 #: ``erased`` digest) for it. New fields that may hold a name go here, not into
 #: ``PERSONAL``: adding one here leaves every older row verifying.
 MAY_NAME = ("reason", "summary", "approved_by", "args", "result", "with", "present",
-            "people", "by", "about", "meta")
+            "people", "by", "about", "meta",
+            "bonds",                       # friendship: its bonds, by the names it knows
+            "query", "url")                # computer: what it looked up, and where (``web``)
 WHO = "@who"
 #: What a forgotten field reads as.
 FORGOTTEN = "[forgotten]"

@@ -27,18 +27,25 @@ withdrawn, or did not agree to their voice being recorded.
 
 **Withdrawing** forgets the person across the record and every store the life keeps
 (``brain/research/governance.py``), then re-keys their entry ``[forgotten] R01``: their
-name is kept nowhere, their pseudonym stays taken. It needs the life to be stopped.
+name is kept nowhere, their pseudonym stays taken. It needs the life to be stopped. With
+a record's writer (``--socket``, or ``$HBP_RECORD_SOCKET``: the life under its own account,
+``deploy/accounts.sh``) it runs in two passes, each by the account that owns what it
+changes: the life's stores as ``--life-account`` (through ``sudo -u hbp-life``; relative
+store paths are in ``--life-dir``), then the record inside its writer, which lets only the
+owner's account ask. Without one, both run here, as before.
 
 **Join tokens** (``world/join_tokens.py``, ``docs/research/visiting.md``): adding someone who
 visits (the owner, a researcher, a guest) issues them a *join token*, so nobody can speak in
 the world under their name but them. The token is written for them, owner-only, to
 ``research/join/<pseudonym>.token`` (give them that file: the visit client's
 ``--join-token-file``); the registry keeps only its SHA-256 (``"join"``). The world learns
-who may join from the *visitors file* (``--visitors-file``, default ``world/visitors.json``:
-names and digests, no tokens), written again whenever someone is added, given a new token
-or withdraws — copy it to the world PC (``world/visitors.json`` there) as you copy the admin
-token. A withdrawn person's name leaves the visitors file; copy it again so it leaves the
-world PC too.
+who may join from the *visitors file* (``--visitors-file``, default ``visitors.json`` in the
+record's folder, beside the registry: names and digests, no tokens), written again whenever
+someone is added, given a new token or withdraws, by the account that writes the registry —
+copy it to the world PC (``world/visitors.json`` there) as you copy the admin token. A
+withdrawn person's name leaves the visitors file; copy it again so it leaves the world PC
+too. The registry and the visitors file are written together: if either cannot be written,
+neither changes (nor the person's join token file), and the command says so.
 
 The file holds names, so it is written owner-only (0600), like the API token. Nothing
 here touches the network.
@@ -50,6 +57,7 @@ import argparse
 import datetime as dt
 import json
 import os
+import stat
 import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
@@ -71,6 +79,8 @@ NEEDS_CONSENT = ("researcher", "guest")
 VISITS = ("owner", "researcher", "guest")
 #: Where a person's join token is written for them, in the record's folder.
 JOIN_FOLDER = "join"
+#: The world's visitors file, written beside the registry unless told otherwise.
+VISITORS_NAME = "visitors.json"
 
 
 class RegistryError(ValueError):
@@ -101,6 +111,17 @@ class Registry:
     @classmethod
     def at(cls, root: PathLike = DEFAULT_ROOT) -> "Registry":
         return cls(Path(root) / REGISTRY_NAME)
+
+    @classmethod
+    def from_text(cls, text: str, label: str = "<standard input>") -> "Registry":
+        """A registry read from text (``show NAME --as-registry``, piped to an account that
+        cannot read the record's folder); it is not saved anywhere."""
+        registry = cls(Path("/nonexistent") / label)
+        data = json.loads(text)
+        if not isinstance(data, dict) or not isinstance(data.get("people"), dict):
+            raise ValueError(f"{label} is not a registry")
+        registry.data = data
+        return registry
 
     @property
     def people(self) -> Dict[str, Dict[str, Any]]:
@@ -275,11 +296,77 @@ def visitors(registry: Registry) -> Dict[str, Dict[str, str]]:
             if isinstance(entry.get("join"), dict) and entry["join"].get("sha256")}
 
 
+def visitors_file(root: PathLike, given: Optional[PathLike] = None) -> Path:
+    """Where the visitors file is written: ``given``, else ``visitors.json`` in the record's
+    folder (written by the account that writes the registry; the owner copies it to the
+    world PC)."""
+    return Path(given) if given else Path(root) / VISITORS_NAME
+
+
 def write_visitors_file(registry: Registry, path: PathLike) -> Path:
-    """The world's visitors file (``world/join_tokens.py``): names and token digests."""
+    """The world's visitors file (``world/join_tokens.py``): names and token digests.
+    Owner-only — or 0640 in a record shared with its readers' group, as the registry
+    (``record.file_mode``), so the owner can copy it to the world PC."""
     from world.join_tokens import write_visitors
 
-    return write_visitors(path, visitors(registry))
+    from .record import file_mode
+
+    written = write_visitors(path, visitors(registry))
+    mode = file_mode(written.parent)
+    if mode != 0o600:
+        os.chmod(written, mode)
+    return written
+
+
+def _kept(path: PathLike) -> Optional[Tuple[bytes, int]]:
+    """A file's bytes and mode as they are now (never through a link), or None if there
+    is none: what ``save_with_visitors`` puts back."""
+    path = Path(path)
+    if path.is_symlink() or not path.is_file():
+        return None
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    with os.fdopen(fd, "rb") as handle:
+        return handle.read(), stat.S_IMODE(os.fstat(handle.fileno()).st_mode)
+
+
+def _put_back(path: Path, kept: Optional[Tuple[bytes, int]]) -> None:
+    if kept is None:
+        if path.is_symlink() or path.exists():
+            path.unlink()
+        return
+    data, mode = kept
+    temporary = path.with_name(path.name + ".back")
+    if temporary.is_symlink() or temporary.exists():
+        temporary.unlink()
+    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), mode)
+    with os.fdopen(fd, "wb") as out:
+        os.fchmod(out.fileno(), mode)
+        out.write(data)
+        out.flush()
+        os.fsync(out.fileno())
+    os.replace(temporary, path)
+
+
+def save_with_visitors(registry: Registry, path: PathLike,
+                       restore: Sequence[Tuple[PathLike, Optional[Tuple[bytes, int]]]] = ()) -> Path:
+    """Save the registry and write the world's visitors file from it, as one change: if
+    either cannot be written (a folder this account may not write), both stay as they were
+    on disk, and so does each file in ``restore`` (``(path, _kept(path))`` taken before the
+    change: a join token file written for it), and the error is raised. Returns the
+    visitors file."""
+    path = Path(path)
+    before = _kept(path)
+    try:
+        written = write_visitors_file(registry, path)
+        registry.save()                     # atomic: on failure the old registry stands
+    except BaseException:
+        for where, kept in [(path, before), *restore]:
+            try:
+                _put_back(Path(where), kept)
+            except OSError:
+                pass
+        raise
+    return written
 
 
 def forget_join_tokens(registry: Registry, root: PathLike) -> int:
@@ -294,12 +381,6 @@ def forget_join_tokens(registry: Registry, root: PathLike) -> int:
             if path.exists() or path.is_symlink():
                 path.unlink()
     return dropped
-
-
-def _default_visitors_file() -> Path:
-    from world.join_tokens import VISITORS_FILE
-
-    return VISITORS_FILE
 
 
 # ------------------------------------------------------------------ enrolment
@@ -320,6 +401,10 @@ def enrol(name: str, role: str, registry: Path, arguments: Sequence[str]) -> int
 
 
 # ------------------------------------------------------------------ the command line
+_WRITER_HINT = ("Run it as the account that writes the record (on the Spark with its own "
+                "accounts: sudo -u hbp-record ... --root /srv/hbp/research; docs/operations.md, section 6).")
+
+
 def _print_list(registry: Registry) -> None:
     if not registry.people:
         print(f"Nobody is registered in {registry.path}.")
@@ -332,28 +417,88 @@ def _print_list(registry: Registry) -> None:
               f"{entry.get('withdrawn') or '-':<11} {key}")
 
 
+#: Where the stores are in one account's checkout, unless told otherwise.
+STORE_DEFAULTS = {"checkpoint": "checkpoints/life.pt", "household_memory": "world/.people",
+                  "journal": "corpora/text/learned/journal.txt", "experiments": "experiments"}
+
+
 def _stores(args):
+    """The stores the arguments name, in this checkout (one account: a single-user setup).
+    An argument not given is its default (``STORE_DEFAULTS``); ``''`` is none."""
     from .governance import Stores
 
-    return Stores(record=args.root, checkpoint=Path(args.checkpoint) if args.checkpoint else None,
-                  household=Path(args.household_memory) if args.household_memory else None,
-                  journal=Path(args.journal) if args.journal else None,
-                  sweep=[Path(f) for f in getattr(args, "sweep", []) if f])
+    def given(name: str) -> Optional[Path]:
+        value = getattr(args, name, "")
+        value = STORE_DEFAULTS[name] if value is None else value
+        return Path(value) if value else None
+
+    return Stores(record=args.root, checkpoint=given("checkpoint"), household=given("household_memory"),
+                  journal=given("journal"), sweep=[Path(f) for f in getattr(args, "sweep", []) if f],
+                  experiments=given("experiments"))
+
+
+def _life_paths(args):
+    """Between two accounts: where the life pass finds the life's stores. What is not
+    given it takes from the life's own settings (``--life-env``) in its checkout
+    (``--life-dir``), as the life's account: the owner cannot read them."""
+    from .governance import LifePaths
+
+    return LifePaths(life_dir=str(args.life_dir), life_env=str(args.life_env), checkpoint=args.checkpoint,
+                     household=args.household_memory, journal=args.journal,
+                     experiments=getattr(args, "experiments", None), sweep=list(getattr(args, "sweep", [])))
+
+
+def _writer_socket(args) -> Optional[str]:
+    """The record's writer to forget through, if there is one (``--socket``, else
+    ``$HBP_RECORD_SOCKET``): then forgetting runs in two passes."""
+    from .recorder import writer_socket
+
+    return writer_socket(getattr(args, "socket", None))
+
+
+def _withdraw_between_accounts(args, socket: str, who: str, dry_run: bool, log=print):
+    """``governance.withdraw_split``: the life pass as ``--life-account``, the record pass
+    in the writer at ``socket``."""
+    from .governance import LifeRunner, withdraw_split
+
+    runner = LifeRunner(_life_paths(args), account=args.life_account)
+    return withdraw_split(who, socket, runner, also=getattr(args, "also", []), role=getattr(args, "role", "guest"),
+                          case_sensitive=True if getattr(args, "case_sensitive", False) else None,
+                          dry_run=dry_run, log=log)
 
 
 def _store_arguments(parser: argparse.ArgumentParser) -> None:
-    # Text, not Path: Path("") is ".", and '' must mean "none", not this folder.
-    parser.add_argument("--checkpoint", default="checkpoints/brain.pt",
-                        help="the brain checkpoint the life lives on: its folder holds the "
-                             "mind state, memory and diary (default %(default)s)")
-    parser.add_argument("--household-memory", default="world/.people",
-                        help="what the people of the house remember ('' for none; "
-                             "default %(default)s)")
-    parser.add_argument("--journal", default="corpora/text/learned/journal.txt",
-                        help="the journal its nights learn from ('' for none; default %(default)s)")
+    # Text, not Path: Path("") is ".", and '' must mean "none", not this folder. None (not
+    # given): the default here, or, between two accounts, what the life's settings say.
+    parser.add_argument("--checkpoint", default=None,
+                        help="the checkpoint the life lives on: its folder holds the mind state, "
+                             f"memory and diary (default {STORE_DEFAULTS['checkpoint']}; between two "
+                             "accounts, CHECKPOINT in the life's settings)")
+    parser.add_argument("--household-memory", default=None,
+                        help="what the people of the house remember, if it is on this machine ('' for "
+                             f"none; default {STORE_DEFAULTS['household_memory']}, when it is there; on "
+                             "the world PC: python -m brain.research.governance household)")
+    parser.add_argument("--journal", default=None,
+                        help="the journal its nights learn from ('' for none; default "
+                             f"{STORE_DEFAULTS['journal']}, in CORPORA between two accounts)")
+    parser.add_argument("--experiments", default=None,
+                        help="the life's fork experiments, each a copy of its memory with a record of its "
+                             f"own ('' for none; default {STORE_DEFAULTS['experiments']})")
     parser.add_argument("--sweep", action="append", default=[], metavar="FOLDER",
                         help="another folder to clean and scan, such as workspace/ or exports kept "
-                             "elsewhere (repeatable)")
+                             "elsewhere (repeatable; between two accounts, the life's workspace/ by default)")
+    parser.add_argument("--socket", default=None,
+                        help="the record's writer (default $HBP_RECORD_SOCKET): given, forgetting runs in "
+                             "two passes, the record's inside the writer and the life's as --life-account")
+    parser.add_argument("--life-account", default="hbp-life",
+                        help="between two accounts: the life's account, which the life pass runs as "
+                             "(through sudo -u; default %(default)s)")
+    parser.add_argument("--life-dir", type=Path, default=Path("/srv/hbp/life/human-brain-project"),
+                        help="between two accounts: the life's checkout, where relative --checkpoint, "
+                             "--household-memory, --journal and --sweep are (default %(default)s)")
+    parser.add_argument("--life-env", type=Path, default=Path("/etc/hbp/life.env"),
+                        help="between two accounts: the life's settings, read by the life pass as the "
+                             "life's account (default %(default)s)")
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
@@ -378,9 +523,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     add.add_argument("--date", default=None, help="the date they consented (default: today, UTC)")
     add.add_argument("--recorded", default=",".join(RECORDED),
                      help="what they agreed may be recorded, comma-separated (default %(default)s)")
-    parser.add_argument("--visitors-file", type=Path, default=_default_visitors_file(),
-                        help="the world's visitors file, written again on every change (names and "
-                             "join-token digests; copy it to the world PC; default %(default)s)")
+    parser.add_argument("--visitors-file", type=Path, default=None,
+                        help="the world's visitors file, written again on every change with the "
+                             "registry (names and join-token digests; copy it to the world PC's "
+                             f"world/visitors.json; default {VISITORS_NAME} in the record's folder)")
 
     sub.add_parser("list", help="everyone registered")
 
@@ -394,6 +540,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     show.add_argument("who", help="a name or a pseudonym")
     show.add_argument("--holdings", action="store_true",
                       help="also count what the record and the life's stores keep about them")
+    show.add_argument("--as-registry", action="store_true",
+                      help="print a registry holding their entry alone (no join digest), for "
+                           "scripts/enrol_owner.py --registry - run as the life's account")
     _store_arguments(show)
 
     withdraw = sub.add_parser("withdraw", help="forget a person everywhere (the life must be stopped)")
@@ -411,6 +560,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                           help="also write the report (numbers, no names) to this file as JSON")
     _store_arguments(withdraw)
     args = parser.parse_args(argv)
+    args.visitors_file = visitors_file(args.root, args.visitors_file)
 
     registry = Registry.at(args.root)
     if args.command == "add":
@@ -421,14 +571,21 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         except (RegistryError, ValueError) as error:
             print(f"Not added: {error}")
             return 2
-        if args.role in VISITS:
-            _, path = issue_join_token(registry, args.name, args.root)
-        registry.save()
+        restore = []
+        try:
+            if args.role in VISITS:
+                token_path = join_token_path(args.root, entry["pseudonym"])
+                restore.append((token_path, _kept(token_path)))
+                _, path = issue_join_token(registry, args.name, args.root)
+            written = save_with_visitors(registry, args.visitors_file, restore)
+        except OSError as error:
+            print(f"Not added, nothing changed: {error}. {_WRITER_HINT}")
+            return 1
         print(f"{args.name} is {entry['pseudonym']} ({args.role}) in {registry.path}.")
         if args.role in VISITS:
-            print(f"Their join token: {path} (readable only by you; give them the file, for the visit "
-                  f"client's --join-token-file). The world learns it from {write_visitors_file(registry, args.visitors_file)}: "
-                  f"copy that to the world PC.")
+            print(f"Their join token: {path} (readable only by the record's account; give them the file, "
+                  f"for the visit client's --join-token-file). The world learns it from {written}: "
+                  f"copy that to the world PC (world/visitors.json there).")
         if passed:
             code = enrol(args.name, args.role, registry.path, passed)
             if code:
@@ -446,16 +603,25 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return 0
     if args.command == "token":
         try:
+            token_path = join_token_path(args.root, registry.find(args.who)[1]["pseudonym"])
+            before = _kept(token_path)
             _, path = issue_join_token(registry, args.who, args.root)
+            written = save_with_visitors(registry, args.visitors_file, [(token_path, before)])
         except (KeyError, RegistryError) as error:
             print(f"No token: {error.args[0] if error.args else error}")
             return 1
-        registry.save()
-        print(f"A new join token: {path} (readable only by you; give them the file). The old one stops "
-              f"working once {write_visitors_file(registry, args.visitors_file)} is copied to the world PC.")
+        except OSError as error:
+            print(f"No new token, nothing changed: {error}. {_WRITER_HINT}")
+            return 1
+        print(f"A new join token: {path} (readable only by the record's account; give them the file). "
+              f"The old one stops working once {written} is copied to the world PC.")
         return 0
     if args.command == "visitors":
-        path = write_visitors_file(registry, args.visitors_file)
+        try:
+            path = write_visitors_file(registry, args.visitors_file)
+        except OSError as error:
+            print(f"The visitors file was not written: {error}. {_WRITER_HINT}")
+            return 1
         print(f"{path}: {len(visitors(registry))} people may join under their own name. Copy it to the world PC.")
         return 0
     if args.command == "show":
@@ -464,15 +630,27 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         except KeyError as error:
             print(error.args[0])
             return 1
+        if args.as_registry:
+            alone = {k: v for k, v in entry.items() if k != "join"}
+            print(json.dumps({"version": 1, "people": {key: alone}}, ensure_ascii=False, indent=1))
+            return 0
         print(json.dumps({"key": key, **entry}, ensure_ascii=False, indent=1))
         if args.holdings:
-            from .governance import forget_person
+            from .governance import AlreadyWithdrawn, LifeIsRunning, LifePassFailed, forget_person
+            from .recorder import RECORDER_ERRORS
 
-            report = forget_person(args.who, _stores(args), dry_run=True, log=lambda line: None)
+            socket = _writer_socket(args)
+            try:
+                report = (_withdraw_between_accounts(args, socket, args.who, True, log=lambda line: None)
+                          if socket else forget_person(args.who, _stores(args), dry_run=True, log=lambda line: None))
+            except (LifeIsRunning, AlreadyWithdrawn, LifePassFailed, *RECORDER_ERRORS) as error:
+                print(str(error))
+                return 3
             print(report.describe())
         return 0
 
-    from .governance import AlreadyWithdrawn, LifeIsRunning, forget_person
+    from .governance import DONE, AlreadyWithdrawn, LifeIsRunning, LifePassFailed, forget_person
+    from .recorder import RECORDER_ERRORS
 
     if not (args.yes or args.dry_run):
         try:
@@ -485,20 +663,29 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if answer.strip() != label:
             print("Nothing was changed.")
             return 1
+    socket = _writer_socket(args)
     try:
-        report = forget_person(args.who, _stores(args), also=args.also, dry_run=args.dry_run,
-                               role=args.role, case_sensitive=True if args.case_sensitive else None)
-    except (LifeIsRunning, AlreadyWithdrawn) as error:
-        print(str(error))
+        if socket:
+            report = _withdraw_between_accounts(args, socket, args.who, args.dry_run)
+        else:
+            report = forget_person(args.who, _stores(args), also=args.also, dry_run=args.dry_run,
+                                   role=args.role, case_sensitive=True if args.case_sensitive else None)
+    except (LifeIsRunning, AlreadyWithdrawn, LifePassFailed, *RECORDER_ERRORS) as error:
+        print(f"Nothing was changed. {error}" if not str(error).startswith("Nothing") else str(error))
         return 3
     print(report.describe())
-    if not args.dry_run:
-        registry = Registry.at(args.root)
-        forget_join_tokens(registry, args.root)
-        registry.save()
-        path = write_visitors_file(registry, args.visitors_file)
-        print(f"Their join token is gone, and so is their name from {path}: copy it to the world PC "
-              f"(world/visitors.json there) so it leaves there too.")
+    if not args.dry_run and report.passes.get("record") == DONE:
+        # The record pass took their join token (file and digest) with the registry entry;
+        # the world's visitors file is written here, from the registry as it is now.
+        root = Path(report.record_root) if report.record_root else args.root
+        try:
+            path = write_visitors_file(Registry.at(root), args.visitors_file)
+        except OSError as error:
+            print(f"The visitors file was not written ({error}): python -m brain.research.participants "
+                  f"--root {root} visitors, then copy it to the world PC.")
+        else:
+            print(f"Their join token is gone, and so is their name from {path}: copy it to the world PC "
+                  f"(world/visitors.json there) so it leaves there too.")
     if args.report is not None:
         args.report.parent.mkdir(parents=True, exist_ok=True)
         args.report.write_text(json.dumps(report.as_dict(), indent=1))

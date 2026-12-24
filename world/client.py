@@ -31,19 +31,43 @@ def attach_frames(obs: Observation, frames) -> None:
             media.frame = frames.pop(0)
 
 
+def join_extras(depth: bool, sensors) -> Dict[str, object]:
+    """API 3 additions to a join: ask for depth beside the view, and say which body's
+    sensors it has (a name from ``world/sensors.py`` or a sensors section). Nothing when
+    neither is asked for, so an old world sees the join it always saw."""
+    extra: Dict[str, object] = {}
+    if depth:
+        extra["depth"] = True
+    if sensors:
+        extra["sensors"] = sensors.to_dict() if hasattr(sensors, "to_dict") else sensors
+    return extra
+
+
+def receive_depth(message: Dict[str, object], recv) -> Optional[bytes]:
+    """The depth bytes that follow the view when the observation says so (API 3)."""
+    if not message.get("depth"):
+        return None
+    raw = recv()
+    return raw.encode("latin-1") if isinstance(raw, str) else bytes(raw)
+
+
 class RemoteWorld(WorldClient):
     """``media_size``: the size of the film frames it asks for while watching a screen
-    (API 2; default: its view size, else 224; 0 for none)."""
+    (API 2; default: its view size, else 224; 0 for none). ``depth``: ask for a depth
+    image aligned with the view (API 3); ``sensors``: the body's sensors (a name in
+    ``world/sensors.py``, or a sensors section)."""
 
     def __init__(self, url: str = "ws://127.0.0.1:8800/ws", view_size: int = 0, timeout: float = 30.0,
                  media_size: Optional[int] = None, body: Optional[str] = None, token: str = "",
-                 token_file=None):
+                 token_file=None, depth: bool = False, sensors=None):
         self.url = url
         self.token, self.token_file = token, token_file
         self.body = body                     # API 3: the body a being joins in (world/bodies/)
         self.view_size = view_size
         self.media_size = (view_size or 224) if media_size is None else int(media_size)
         self.timeout = timeout
+        self.depth = bool(depth)
+        self.sensors = sensors
         self._sockets: Dict[str, object] = {}
 
     def _receive(self, name: str) -> Observation:
@@ -58,7 +82,8 @@ class RemoteWorld(WorldClient):
                     view = socket.recv(timeout=self.timeout)
                     if isinstance(view, str):
                         view = view.encode("latin-1")
-                obs = Observation.from_dict(message["observation"], view=view)
+                depth = receive_depth(message, lambda: socket.recv(timeout=self.timeout))
+                obs = Observation.from_dict(message["observation"], view=view, depth=depth)
                 attach_frames(obs, [socket.recv(timeout=self.timeout) for _ in range(int(message.get("frames") or 0))])
                 return obs
 
@@ -71,7 +96,7 @@ class RemoteWorld(WorldClient):
         socket = connect(self.url, open_timeout=self.timeout, max_size=None).__enter__()
         self._sockets[name] = socket
         message = {"type": "join", "name": name, "kind": kind, "view": self.view_size,
-                   "media": self.media_size}
+                   "media": self.media_size, **join_extras(self.depth, self.sensors)}
         if unnamed:
             message["unnamed"] = True        # a handle, not a name: no one calls it this
         if self.body and kind == "being":

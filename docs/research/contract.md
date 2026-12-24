@@ -17,6 +17,17 @@ still verify), never into `PERSONAL`.
 The record lives in `research/` beside the checkpoints (on the Spark), is never
 committed, and is protected from self-change. One process writes it: the life.
 
+**The world's side** (`replay` rows, `docs/research/replay.md`). While a session is open
+the world records its global state (who is where, posture, what they hold, doors, lights,
+a robot body's skill and battery) as snapshot files in `research/replay/` (the reference
+world in process) or on the world PC (the realistic world, `--snapshots DIR`; the
+reference server likewise). The life wires this up itself (`replay.wire(record, world)`
+in `live_in_world.py`): a session's `session.begin` row starts a segment, its
+`session.end` row seals it, and each sealed file gets a `replay` row — its SHA-256, so
+the file verifies against the chain (`python -m brain.research.replay SID --verify`).
+A file still open when the life stops is sealed then, and gets its row before
+`life.stop`.
+
 ## 2. The participants registry: `research/participants.json`
 
 ```json
@@ -46,7 +57,9 @@ committed, and is protected from self-change. One process writes it: the life.
   pseudonym stays taken, and their rows in the record are erased (`governance.md`).
 - `issued` (top level): the highest number given per pseudonym letter, so a pseudonym is
   never given twice. `enrolled` (an entry's, optional): when and what was enrolled into
-  the people memory (`{"date", "with": ["voice", "look"]}`).
+  the people memory (`{"date", "with": ["voice", "look"]}`). `join` (an entry's, for
+  people who visit): the SHA-256 of their join token and when it was issued; the token
+  itself is in `research/join/<pseudonym>.token` (`visiting.md`, "Join tokens").
 - Governance (`brain/research/participants.py`) writes this file; analysis reads it.
 
 ## 3. The life's research API

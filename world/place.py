@@ -9,7 +9,7 @@ Plan (metres; x east, y north; walls 2.6 m high, the garden fence 1.1 m)::
     y=4  +-----------------+    hall    +--------------------+
          |  living room    |            |  study             |
          |  hearth, sofa,  arch      study door  desk, shelf, |
-         |  basket, ball   |            |  the tin on the desk|
+         |  basket, ball   |            |  tin, computer      |
     y=0  +---[window]------+-[front door]-+----[window]-------+
          |                    garden                          |
          |    tree                                bench       |
@@ -25,7 +25,10 @@ is drawn from a copy of it, so the being's view and the owner's map cannot disag
 
 from __future__ import annotations
 
+import json
+import math
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 WALL_HEIGHT = 2.6
@@ -166,6 +169,12 @@ class Place:
     gate: Tuple[float, float]
     away: Tuple[float, float]
     bounds: Tuple[float, float, float, float] = (-3.0, -8.0, 15.0, 8.0)
+    # Which house this is ("designed", or an imported home's name), the research spots it
+    # names (``spots``: where scenarios stand and put things), and what made it (``info``:
+    # where it came from, the variation it was given today) — docs/houses.md.
+    name: str = "designed"
+    spots: Dict[str, object] = field(default_factory=dict)
+    info: Dict[str, object] = field(default_factory=dict)
 
     def zone_at(self, x: float, y: float) -> str:
         for zone in self.zones:
@@ -194,6 +203,9 @@ class Place:
             "zones": [{"name": z.name, "rect": z.rect, "indoor": z.indoor, "floor": z.floor}
                       for z in self.zones],
             "bounds": self.bounds,
+            # Which house, and today's variation (docs/houses.md): what the research record stores.
+            "house": {"name": self.name, "source": self.info.get("source", {}),
+                      "variation": self.info.get("variation")},
         }
 
 
@@ -202,17 +214,32 @@ def _split(id_prefix: str, a: Tuple[float, float], b: Tuple[float, float],
            kind: str = "wall") -> Tuple[List[Wall], List[Tuple[str, str, Tuple[float, float], Tuple[float, float]]]]:
     """A straight wall from a to b with gaps (start, end along the wall, gap kind, id).
 
-    Returns the solid walls and the gaps (kind, id, gap start point, gap end point).
+    A horizontal wall's gaps are given in x, a vertical wall's in y (the plan's own
+    coordinates); a wall at any other angle (an imported home's) has them as distances
+    from ``a`` along the wall. Returns the solid walls and the gaps (kind, id, gap start
+    point, gap end point).
     """
     (ax, ay), (bx, by) = a, b
     horizontal = ay == by
-    lo = ax if horizontal else ay
+    vertical = ax == bx and not horizontal
+    length = math.hypot(bx - ax, by - ay)
+    if horizontal:
+        lo, hi = ax, bx
+    elif vertical:
+        lo, hi = ay, by
+    else:
+        lo, hi = 0.0, length
     walls, holes = [], []
     cursor = lo
     piece = 0
 
     def point(v: float) -> Tuple[float, float]:
-        return (v, ay) if horizontal else (ax, v)
+        if horizontal:
+            return (v, ay)
+        if vertical:
+            return (ax, v)
+        t = v / length
+        return (round(ax + (bx - ax) * t, 4), round(ay + (by - ay) * t, 4))
 
     for start, end, gap_kind, gap_id in sorted(gaps):
         if start > cursor:
@@ -220,7 +247,6 @@ def _split(id_prefix: str, a: Tuple[float, float], b: Tuple[float, float],
             piece += 1
         holes.append((gap_kind, gap_id, point(start), point(end)))
         cursor = end
-    hi = bx if horizontal else by
     if hi > cursor:
         walls.append(Wall(f"{id_prefix}{piece}", point(cursor), point(hi), kind, color))
     return walls, holes
@@ -297,8 +323,10 @@ def default_place() -> Place:
                   surface=0.9, approach=(10.9, 6.7), drink=True),
         Furniture("table", "table", [(8.6, 5.0, 10.2, 6.0, 0.75)], color=wood, surface=0.75,
                   approach=(9.4, 6.5)),
+        # The study desk, with its chair (sit at it) and the being's computer on it
+        # (docs/computer.md).
         Furniture("desk", "desk", [(9.0, 2.9, 10.6, 3.6, 0.75)], color=wood, surface=0.75,
-                  approach=(9.8, 2.3)),
+                  approach=(9.8, 2.3), seat=(9.8, 2.55, 0.45, 1.5708)),
         Furniture("shelf", "shelf", [(11.5, 0.6, 11.9, 3.4, 1.4)], color=wood, surface=1.4,
                   approach=(10.9, 2.0)),
         Furniture("tree", "tree", [(1.6, -4.5, 2.2, -3.9, 4.0)], color=(0.3, 0.5, 0.25)),
@@ -332,6 +360,10 @@ def default_place() -> Place:
         # API 2: a radio for the owner's music, a board game, ingredients for the stove.
         ThingSpec("radio", "radio", "counter", (10.15, 7.55), 0.2, (0.55, 0.32, 0.2), home="counter"),
         ThingSpec("board", "board", "desk", (10.25, 3.25), 0.3, (0.78, 0.62, 0.36), home="desk"),
+        # Its computer: used sitting at the desk (open it; standing up closes it). Its
+        # look-ups go through the house's read-only web gateway, never through the world.
+        ThingSpec("computer", "computer", "desk", (9.85, 3.4), 0.35, (0.16, 0.17, 0.19), movable=False,
+                  home="desk"),
         ThingSpec("eggs", "eggs", "counter", (8.15, 7.45), 0.12, (0.95, 0.92, 0.82), home="counter",
                   ingredient=0.25),
         ThingSpec("potatoes", "potatoes", "counter", (8.2, 7.72), 0.15, (0.7, 0.55, 0.35), home="counter",
@@ -365,3 +397,141 @@ def default_place() -> Place:
     spawn = {"being": (3.0, 6.6, 0.0), "visitor": (6.0, -2.0, 1.5708), "person": (6.0, -7.5, 1.5708)}
     return Place(walls, doors, mirrors, furniture, zones, things, waypoints, edges,
                  zone_waypoints, spawn, gate=(6.0, -8.0), away=(6.0, -9.0))
+
+
+# ------------------------------------------------------------ a house as data --
+# The realistic world draws its house from a JSON description (world/realistic/data/
+# house.json for the designed house; world/realistic/homes/<name>/house.json for a scanned
+# home, made by ``python -m world.realistic.import_home``). The reference world reads the
+# same description here, so the fast world and the realistic world are one house.
+DESIGNED_HOUSE = Path(__file__).resolve().parent / "realistic" / "data" / "house.json"
+HOMES = Path(__file__).resolve().parent / "realistic" / "homes"
+WALL_COLORS = {"exterior": (0.86, 0.82, 0.74), "interior": (0.9, 0.87, 0.8), "fence": (0.55, 0.45, 0.32)}
+HIDDEN_WAYPOINTS = ("gate", "away", "front_door")
+
+
+def _pair(value) -> Tuple[float, float]:
+    return (float(value[0]), float(value[1]))
+
+
+def _color(value, default: Color = (0.5, 0.4, 0.3)) -> Color:
+    if value is None:
+        return default
+    return (float(value[0]), float(value[1]), float(value[2]))
+
+
+def _tuple(value):
+    return tuple(float(v) for v in value) if value is not None else None
+
+
+def house_file(home: Optional[str] = None) -> Path:
+    """The description of the designed house, or of the home called ``home`` (a name under
+    world/realistic/homes/, or a path to a home's folder or its house.json)."""
+    if not home or home == "designed":
+        return DESIGNED_HOUSE
+    path = Path(home)
+    if path.suffix == ".json" and path.exists():
+        return path
+    if path.is_dir() and (path / "house.json").exists():
+        return path / "house.json"
+    found = HOMES / str(home) / "house.json"
+    if not found.exists():
+        known = sorted(p.parent.name for p in HOMES.glob("*/house.json")) if HOMES.exists() else []
+        raise FileNotFoundError(f"no home called {home!r} (world/realistic/homes/<name>/house.json; "
+                                f"imported with python -m world.realistic.import_home); known: {known}")
+    return found
+
+
+def read_house(home: Optional[str] = None) -> Dict[str, object]:
+    """The house description (a dict, as in the JSON file)."""
+    return json.loads(house_file(home).read_text())
+
+
+def load_place(home: Optional[str] = None) -> "Place":
+    """The reference world's Place for the designed house or an imported home."""
+    data = read_house(home)
+    place = place_from_house(data)
+    if home and home != "designed":
+        place.name = str(data.get("name") or Path(str(home)).name)
+    return place
+
+
+def place_from_house(data: Dict[str, object]) -> "Place":
+    """A Place from a house description (the realistic world's house.json format)."""
+    walls: List[Wall] = []
+    doors: List[Door] = []
+    door_info: Dict[str, dict] = dict(data.get("doors", {}))
+    for line in data.get("lines", []):
+        style = str(line.get("style", "exterior"))
+        kind = str(line.get("kind", "wall"))
+        color = _color(line.get("color"), WALL_COLORS.get(style, WALL_COLORS["exterior"]))
+        gaps = [(float(g[0]), float(g[1]), str(g[2]), str(g[3])) for g in line.get("gaps", [])]
+        made, holes = _split(str(line["prefix"]), _pair(line["a"]), _pair(line["b"]), gaps, color,
+                             "fence" if kind == "fence" else "wall")
+        walls.extend(made)
+        for gap_kind, gap_id, p, q in holes:
+            if gap_kind == "window":
+                walls.append(Wall(gap_id, p, q, "window", color))
+            elif gap_kind == "door":
+                info = door_info.get(gap_id, {})
+                rooms = info.get("rooms", ["", ""])
+                doors.append(Door(gap_id, p, q, open=bool(info.get("open", False)),
+                                  locked=bool(info.get("locked", False)),
+                                  color=_color(info.get("color"), (0.55, 0.36, 0.2)),
+                                  rooms=(str(rooms[0]), str(rooms[1]))))
+            # "arch", "opening" and "gate": an open gap
+    mirrors = [Mirror(str(m["id"]), _pair(m["a"]), _pair(m["b"]), float(m.get("z0", 0.2)), float(m.get("z1", 2.0)),
+                      bool(m.get("covered", False)), _pair(m.get("front", [0.0, -1.0])))
+               for m in data.get("mirrors", [])]
+    furniture = []
+    for f in data.get("furniture", []):
+        furniture.append(Furniture(
+            str(f["id"]), str(f["kind"]), [tuple(float(v) for v in b) for b in f["boxes"]],
+            color=_color(f.get("color")), surface=float(f["surface"]) if f.get("surface") is not None else None,
+            seat=_tuple(f.get("seat")), bed=_tuple(f.get("bed")), approach=_tuple(f.get("approach")),
+            drink=bool(f.get("drink", False)), fire=bool(f.get("fire", False)), lit=bool(f.get("lit", False)),
+            seats=[tuple(float(v) for v in s) for s in f.get("seats", [])],
+            screen=_tuple(f.get("screen")), stove=bool(f.get("stove", False))))
+    zones = [Zone(str(z["name"]), tuple(float(v) for v in z["rect"]), indoor=bool(z.get("indoor", True)),
+                  daylight=float(z.get("daylight", 0.7)), floor=_color(z.get("floor_color"), (0.62, 0.48, 0.32)))
+             for z in data.get("zones", [])]
+    things = []
+    for t in data.get("things", []):
+        things.append(ThingSpec(
+            str(t["id"]), str(t["kind"]), str(t.get("on", "floor")), _pair(t["at"]), float(t.get("size", 0.1)),
+            _color(t.get("color")), movable=bool(t.get("movable", True)), food=float(t.get("food", 0.0)),
+            container=bool(t.get("container", False)), lid=bool(t.get("lid", False)),
+            open=bool(t.get("open", True)), label=str(t.get("label", "")), light=float(t.get("light", 0.0)),
+            lit=bool(t.get("lit", False)), title=str(t.get("title", "")), home=str(t.get("home", "")),
+            ingredient=float(t.get("ingredient", 0.0))))
+    waypoints = {str(k): _pair(v) for k, v in data.get("waypoints", {}).items()}
+    edges = [(str(a), str(b)) for a, b in data.get("edges", [])]
+    zone_waypoints: Dict[str, List[str]] = {}
+    explicit = data.get("zone_waypoints")
+    for zone in zones:
+        if zone.name in zone_waypoints:
+            continue                          # a room drawn as several rectangles
+        if isinstance(explicit, dict) and zone.name in explicit:
+            zone_waypoints[zone.name] = [str(n) for n in explicit[zone.name]]
+            continue
+        # A waypoint belongs to the room it is inside (one on a boundary — a doorway — to
+        # neither), as the designed house's lists have it.
+        names = []
+        for name, (x, y) in waypoints.items():
+            if name in HIDDEN_WAYPOINTS:
+                continue
+            if any(z.name == zone.name and z.rect[0] + 1e-6 < x < z.rect[2] - 1e-6
+                   and z.rect[1] + 1e-6 < y < z.rect[3] - 1e-6 for z in zones):
+                names.append(name)
+        zone_waypoints[zone.name] = names
+    # Rooms a household's routines name that this house calls something else.
+    for alias, target in dict(data.get("room_aliases", {})).items():
+        if alias not in zone_waypoints and target in zone_waypoints:
+            zone_waypoints[str(alias)] = list(zone_waypoints[target])
+    spawn = {str(k): (float(v[0]), float(v[1]), float(v[2])) for k, v in data.get("spawn", {}).items()}
+    bounds = tuple(float(v) for v in data.get("bounds", (-3.0, -8.0, 15.0, 8.0)))
+    info = {"name": str(data.get("name", "designed")), "source": data.get("source", {})}
+    return Place(walls, doors, mirrors, furniture, zones, things, waypoints, edges, zone_waypoints, spawn,
+                 gate=_pair(data.get("gate", (6.0, -8.0))), away=_pair(data.get("away", (6.0, -9.0))),
+                 bounds=bounds, name=str(data.get("name", "designed")), spots=dict(data.get("spots", {})),
+                 info=info)

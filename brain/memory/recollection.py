@@ -494,9 +494,15 @@ class LifeMemory:
             if self._media.get(key) != line:
                 first = key not in self._media
                 self._media[key] = line
-                verb = {"screen": "watching", "book": "reading", "music": "listening to"}.get(media.source, "with")
+                verb = {"screen": "watching", "book": "reading", "music": "listening to",
+                        "computer": "reading"}.get(media.source, "with")
+                title = media.title or ("my computer" if media.source == "computer" else "")
                 self.write({"t": now, "k": "media", "title": media.title, "source": media.source,
-                            "text": (f"I was {verb} {media.title}" if first or not line else line)})
+                            "text": (f"I was {verb} {title}" if first or not line else line)})
+                if first and line and media.source == "computer" and media.item:
+                    # a page it looked up on its computer: its words, kept as it read them
+                    self.write({"t": now, "k": "media", "title": media.title, "source": media.source,
+                                "url": media.item, "text": line})
 
         body = getattr(obs, "body", None)
         if body is not None:
