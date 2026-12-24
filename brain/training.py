@@ -1889,6 +1889,12 @@ class LifespanTrainer:
             # The connections it formed (which, in what order, how much each matters,
             # the history); their weights are in "model".
             "connectome": connectomics.state(self.model),
+            # >>> body change: the body it is in and every change of body it has lived
+            # (brain/embodiment/change_body.py); absent for a brain that never changed.
+            **({"body": self.body_record} if getattr(self, "body_record", None) else {}),
+            **({"body_history": self.body_history} if getattr(self, "body_history", None)
+               else {}),
+            # <<< body change
         }
         result = safe_save(payload, path, keep=keep, milestone=milestone)
         if not result["saved"]:
@@ -2078,6 +2084,10 @@ class LifespanTrainer:
         self._last_surprise = float(checkpoint.get("last_surprise", 0.0))
         self._learning_progress = float(checkpoint.get("learning_progress", 0.0))
         self.narrative_horizon = int(checkpoint.get("narrative_horizon", 0))   # continuity
+        # >>> body change: carried through every later save
+        self.body_record = checkpoint.get("body")
+        self.body_history = list(checkpoint.get("body_history") or [])
+        # <<< body change
 
         # The JSON copy is authoritative when it is newer or the checkpoint predates
         # the self-system: it is the one file written to survive an architecture change.

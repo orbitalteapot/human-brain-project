@@ -17,6 +17,11 @@ Two more tokens are its body: **proprioception** (posture, speed, holding, gaze,
 it stands) and the **efference copy** of the action it last sent. The workspace attends
 over them on the same footing as everything it sees, so "what am I doing" and "what is
 over there" are answered by one attention.
+
+The proprioceptive token also carries **which body it is in** (``world["build"]``, the
+body descriptor of ``brain/embodiment/bodies.py``): its self's own token says what body
+it has, beside how that body is now. Its weight starts at zero, so a brain made before
+the descriptor perceives exactly as it did (``docs/body-change.md``).
 """
 
 from __future__ import annotations
@@ -26,7 +31,32 @@ from typing import Dict
 import torch
 import torch.nn as nn
 
+from .bodies import DESCRIPTOR, descriptor_tensor
 from .senses import EFFERENCE, FEATURES, PROPRIOCEPTION, TYPES
+
+
+class BodyInput(nn.Module):
+    """``x @ weight.T`` with a weight that starts at zero (and draws nothing from the
+    random stream): a reading of the body descriptor added where a brain made before it
+    had nothing, so it changes nothing until it is learned. It is never dead: the
+    descriptor is never all zeros (``bodies.DESCRIPTOR``), so whatever reaches the sum
+    it joins reaches the weight."""
+
+    def __init__(self, inputs: int, outputs: int):
+        super().__init__()
+        self.weight = nn.Parameter(torch.zeros(outputs, inputs))
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return torch.nn.functional.linear(x.to(self.weight.dtype), self.weight)
+
+
+def build_of(world: Dict[str, torch.Tensor], batch: int, device, dtype) -> torch.Tensor:
+    """This moment's body descriptor, ``[B, len(DESCRIPTOR)]``: the world's own
+    (``senses.stack``), or the human body's for a stretch recorded before it existed."""
+    found = world.get("build") if isinstance(world, dict) else None
+    if found is not None:
+        return found.to(device, dtype)
+    return descriptor_tensor(None, batch, device, dtype)
 
 
 def pool_words(lexicon: nn.Embedding, ids: torch.Tensor, pad: int) -> torch.Tensor:
@@ -60,6 +90,8 @@ class SceneCortex(nn.Module):
                                        nn.Linear(dim, dim))
         self.own_embedding = nn.Parameter(torch.randn(len(self.OWN), dim) * 0.02)
         self.norm = nn.LayerNorm(dim)
+        # Which body it is in, read into its body's token (zero at first: nothing changes).
+        self.build = BodyInput(len(DESCRIPTOR), dim)
 
     @property
     def dtype(self) -> torch.dtype:
@@ -74,7 +106,9 @@ class SceneCortex(nn.Module):
                   + self.features(world["features"].to(dtype))
                   + self.type_embedding[world["types"]])
         tokens = self.norm(tokens)
-        body = self.norm(self.proprioception(world["body"].to(dtype)) + self.own_embedding[0])
+        build = build_of(world, tokens.shape[0], tokens.device, dtype)
+        body = self.norm(self.proprioception(world["body"].to(dtype)) + self.own_embedding[0]
+                         + self.build(build))
         copy = self.norm(self.efference(world["efference"].to(dtype)) + self.own_embedding[1])
         mask = world["mask"].bool()
         batch = tokens.shape[0]
@@ -91,4 +125,5 @@ class SceneCortex(nn.Module):
             "workspace": everything,             # [B, N + 2, D] what the workspace adds
             "padding": ~real,                    # [B, N + 2] True where nothing is
             "latent": latent,                    # [B, D] the scene, summarised
+            "build": build,                      # [B, len(DESCRIPTOR)] which body it is in
         }

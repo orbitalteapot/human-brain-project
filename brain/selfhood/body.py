@@ -500,21 +500,25 @@ class Body:
             return {name: usable for name, (usable, _) in self._senses.items()}
 
     # >>> embodiment ------------------------------------------------ a world body
-    def inhabit(self, world: str, name: str) -> BodyEvent:
-        """Its body in ``world`` (called ``name`` there) becomes one of its parts."""
+    def inhabit(self, world: str, name: str, form: str = "") -> BodyEvent:
+        """Its body in ``world`` (called ``name`` there) becomes one of its parts.
+        ``form``: which body it is (``brain/embodiment/bodies.py``'s title, e.g. "a
+        humanoid robot body like Tesla's Optimus"), said when given."""
         with self._lock:
             self._world = Part(name=f"{name} in {world}", kind=WORLD_BODY)
-            self._feeling = {}
+            self._feeling = {"form": form} if form else {}
             self.version += 1
             return self._event(self._world.name, "joined",
-                               f"I have a body in {world}; there I am {name}")
+                               f"I have a body in {world}; there I am {name}"
+                               + (f", in {form}" if form else ""))
 
     def feel(self, reading: Dict[str, object]) -> None:
         """How its world body is now (posture, holding, energy, rest, warmth, pain,
         health, asleep) — from its own proprioception and interoception."""
         with self._lock:
             if self._world is not None:
-                self._feeling = dict(reading)
+                form = self._feeling.get("form")
+                self._feeling = {**({"form": form} if form else {}), **dict(reading)}
 
     def leave_world(self, why: str = "") -> Optional[BodyEvent]:
         with self._lock:
@@ -696,7 +700,8 @@ def _world_sentence(felt: Dict[str, object]) -> str:
     for name in ("energy", "rest", "warmth", "pain", "health"):
         if isinstance(felt.get(name), (int, float)):
             bits.append(f"{name} {float(felt[name]):.2f}")
-    return f"I have a body: {felt['part']}" + (f" — {', '.join(bits)}." if bits else ".")
+    form = f" ({felt['form']})" if felt.get("form") else ""
+    return f"I have a body: {felt['part']}{form}" + (f" — {', '.join(bits)}." if bits else ".")
 # <<< embodiment
 
 

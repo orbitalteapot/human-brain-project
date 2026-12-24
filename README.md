@@ -121,6 +121,14 @@ improved where it measures weakest). It has no name until you give it
 one there ("your name is ..."). `tests/test_life_in_godot.py` runs that life end to end in
 the Godot world.
 
+**Another body.** It can be moved from the simulated human body to a simulated humanoid
+robot (and, at the end, a real one) keeping its name, memories, people, language and
+self byte for byte: `python -m brain.embodiment.change_body --checkpoint ... --from
+human_adult --to optimus_like --adapt 200 --measure`. The body is a small descriptor its
+motor cortex, forward model and self read; the body's own mapping is re-learned by
+babbling and self-observation, and agency and body ownership — which drop with the move
+— are measured coming back ([docs/body-change.md](docs/body-change.md)).
+
 ![The owner's view in the realistic world (placeholder geometry)](docs/life-owner-view.png)
 
 ## Start here

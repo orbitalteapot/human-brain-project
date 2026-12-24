@@ -20,7 +20,9 @@ the brain, so it cannot recognise itself in a mirror by reading a string.
 * ``interoception``  ``[5]``  energy, rest, warmth, pain, health
   (``brain/selfhood/interoception.py``'s world-body channels);
 * ``needs``  ``[6]``  what the hypothalamus is driven by: hunger, fatigue, cold, heat,
-  pain, injury — each 0 (satisfied) .. 1.
+  pain, injury — each 0 (satisfied) .. 1;
+* ``build``  ``[len(bodies.DESCRIPTOR)]``  which body it is in: the body descriptor
+  (``brain/embodiment/bodies.py``) — the human body unless its world says otherwise.
 
 Heard speech goes into the text stream (``heard_text``) — "Ada: hello", its own voice
 as "me: ..." — and each voice is also a token, so where a voice came from is perceived.
@@ -182,6 +184,7 @@ class Moment:
     drive: float
     heard_text: str
     observation: Observation
+    build: Optional[List[float]] = None   # the body descriptor (None: the human body)
 
     @property
     def ids(self) -> List[Optional[str]]:
@@ -213,9 +216,12 @@ class Perceiver:
     """Featurizes one being's observations, remembering the last one so a thing's
     motion since the previous tick is perceived (and a new thing is marked new)."""
 
-    def __init__(self, max_tokens: int = 16):
+    def __init__(self, max_tokens: int = 16, build: Optional[List[float]] = None):
         self.max_tokens = max_tokens
         self._last: Dict[str, Seen] = {}
+        #: Which body it perceives from (``bodies.DESCRIPTOR``; None: the human body).
+        #: ``Being.perceive`` keeps it to the being's body.
+        self.build = build
 
     def reset(self) -> None:
         self._last = {}
@@ -237,7 +243,8 @@ class Perceiver:
         return Moment(tokens=tokens[: self.max_tokens], body=proprioception(obs.body),
                       efference=efference(last_action, last_target_kind, agency),
                       interoception=interoception(obs.body), needs=needs(obs.body),
-                      drive=drive(obs.body), heard_text=heard, observation=obs)
+                      drive=drive(obs.body), heard_text=heard, observation=obs,
+                      build=self.build)
 
     # ------------------------------------------------------------------ tokens
     def _thing(self, seen: Seen, me: str) -> Token:
@@ -327,6 +334,8 @@ def _words(tokenizer, text: str, width: int) -> torch.Tensor:
 
 def stack(moments: Sequence[Moment], tokenizer, cfg) -> Dict[str, torch.Tensor]:
     """The brain's ``world`` input for one moment of ``B`` beings: ``[B, ...]``."""
+    from .bodies import human_vector
+
     count, width = int(cfg.scene_objects), int(cfg.scene_word_tokens)
     batch = len(moments)
     pad = tokenizer.pad_id if hasattr(tokenizer, "pad_id") else 0
@@ -350,6 +359,8 @@ def stack(moments: Sequence[Moment], tokenizer, cfg) -> Dict[str, torch.Tensor]:
         "interoception": torch.tensor([m.interoception for m in moments], dtype=torch.float32),
         "needs": torch.tensor([[m.needs[k] for k in NEEDS] for m in moments],
                               dtype=torch.float32),
+        "build": torch.tensor([list(getattr(m, "build", None) or human_vector())
+                               for m in moments], dtype=torch.float32),
     }
 
 
