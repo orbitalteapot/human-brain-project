@@ -1,0 +1,293 @@
+# Houses: the designed house, varied, and the owner's real home
+
+The being lives in a house before it lives in a robot body, and the house is getting it
+ready for that body. It happens in stages:
+
+1. **It grows up in the designed house, varied constantly.** The house of
+   `world/realistic/data/house.json` (the reference world's house, the same rooms, ids
+   and spots), with the light, the materials, the furniture's places, the clutter on the
+   surfaces, which doors stand open and how far the curtains are drawn changed every day
+   by a seeded variation. What it learns is rooms, beds and doors, not one picture of
+   them.
+2. **It moves into a scan of its owner's real home** before the robot arrives: a phone
+   scan, imported once (`python -m world.realistic.import_home`), loaded by both worlds
+   instead of the designed house. It learns the rooms it will really live in.
+3. **The robot arrives** in a home whose rooms, doors and furniture it already knows, in
+   the same metres and the same places.
+
+Both worlds read one house description (the JSON format of `house.json`): the realistic
+world draws it (`scripts/layout.gd`, `builder.gd`), the reference world builds its
+`Place` from it (`world.place.place_from_house`, `load_place`). For the designed house the
+two are identical to the reference world's own `default_place()` (`tests/test_houses.py`).
+
+## Varying the designed house
+
+Off unless asked for — tests and scenarios that need a fixed house get the house as drawn.
+
+```bash
+# the realistic world: a new variation each world day (the default), or only at start
+godot --path world/realistic -- --server --vary --vary-seed 7 --vary-level 0.6 [--vary-every day|start]
+
+# the reference world served (the same flags; the house is varied at start)
+python -m world.server --vary --vary-seed 7 --vary-level 0.6        # or --home flat
+# the life in the reference world in process (each copy of the house its own seed)
+python live_in_world.py --world inprocess --vary --vary-level 0.6 ...
+python run_life.py ... --vary            # growing up: the copies varied anew each accelerated day
+```
+
+`--vary-seed` defaults to `--seed`. `--vary-level` (0..1, default 0.5) scales every range
+towards the house as drawn: level 0 is no variation at all, level 1 the full ranges below.
+
+**One record, both worlds.** The variation is pure arithmetic on a hash of (seed, day,
+name) — `world/variation.py` and `scripts/variation.gd` compute exactly the same record,
+so the reference world and the realistic world, given one seed and day, are one varied
+house (`tests/test_houses.py` checks the Godot record against the Python one). The
+reference world takes it at construction (`world.variation.varied_place(house, seed, day,
+level)`) and can be varied anew in place (`vary_world(world, seed, day, level)`, which
+`run_life.py --vary` calls at each accelerated day); the realistic world varies itself at
+each new day.
+
+**The ranges** (`world/realistic/variation.json`, what level 1 reaches):
+
+| what | range | the house as drawn | notes |
+|---|---|---|---|
+| sun azimuth | −70 .. +70° | 0 | the house turned against the sun: light comes in through other windows |
+| sun elevation | ×0.65 .. ×1.3 | ×1 | a low winter sun or a high summer one |
+| day shift | −1 .. +1 h | 0 | sunrise and sunset earlier or later |
+| sky turbidity | 2 .. 9 | 4 | clear to hazy |
+| cloud | 0 .. 0.65 | 0 | the share of direct sun lost |
+| sun colour | 4300 .. 6800 K | 5800 K | also the daylight bounced indoors |
+| lamp colour | 2300 .. 4300 K | 2900 K | |
+| indoor intensity | ×0.7 .. ×1.3 | ×1 | the daylight fill and the lamps |
+| a lamp lit at the day's start | 50 % | off | each lamp |
+| an inner door open | 60 % | shut | the front door never (`doors.never`) |
+| curtains | 25 .. 100 % open | no curtains | never fully shut |
+| materials swapped | 85 % per surface | as drawn | floors per room, walls, exterior, fabric, wood |
+| colour shade | ±20 % per channel | none | each floor, the walls, each piece of furniture |
+| furniture moved | up to 0.35 m | in place | sliding along the wall it stands against; built-ins fixed |
+| clutter | 0 .. 10 small things | none | mugs, plates, bottles, vases, plants, magazines, toys, keys, remotes, candles |
+
+What the light changes is **what is seen**, never the logic: the reference world's sun
+level, waking and needs are those of the house as drawn. The curtains are drawn in the
+realistic world only (visual: sight and light in the logic pass the window as before).
+
+**Materials** are swapped among the fetched CC0 sets: `fetch_assets.py` fetches, beside
+each role the house uses, alternatives for the variation (`floor_wood_dark`,
+`floor_oak`, `floor_carpet`, `floor_tiles_dark`, `wall_paint`, `wall_paint_warm`,
+`wall_wallpaper`, `wall_exterior_brick`, `wall_exterior_wood`, `fabric_wool`,
+`fabric_velvet`, `fabric_linen`, `wood_oak`, `wood_walnut`). An alternative that was not
+fetched is drawn with the fetched texture of its role, coloured like the alternative;
+with nothing fetched, the placeholders' colours vary.
+
+**Furniture moves within its room and never blocks.** Each movable piece tries up to 8
+seeded displacements and takes the first that keeps it inside its room, clear of the
+other furniture (5 cm), out of every doorway and the 0.9 m before it, at least 0.45 m
+from every research scenario spot (`designed_spots`: where scenarios stand bodies and put
+things; a spot "on" a piece — the tin on the desk, the box on the sofa — stays on it),
+from where bodies appear, and 0.3 m from the waypoint paths people walk; its approach
+stays reachable, and what stands on it moves with it. A piece in a corner, a built-in
+(`fixed`: the counter, sink, stove, hearth, shelf, and an imported home's fridge, toilet,
+bath...) or one someone is sitting or lying on when the day changes stays where it is.
+The scenarios play the same in a varied house (`tests/test_houses.py`).
+
+**The variation is reported** so the research record can store it: the realistic world's
+`hello` (and admin `house`, with the last 30 days) has `house: {name, source, vary,
+variation}`; each new variation is a `house` entry in its log (admin `log`) and a printed
+line; its snapshot carries `house` (`designed/<seed>/<day>/<level>`). In process,
+`world.variation.house_info(world)` / `world.homes.house_of(world)` give the same, and
+`vary_world` logs a `house` entry. The visit client draws whatever house the world says
+it is, and follows it when the day's variation changes.
+
+## Scanning your home
+
+Any iPhone or iPad with LiDAR: an app built on Apple's **RoomPlan** that exports the room
+as **USDZ** (RoomPlan's own export: parametric walls, doors, windows, openings and
+categorised furniture), or as RoomPlan's **JSON** (the CapturedRoom/CapturedStructure
+data many RoomPlan-based apps can export). Without LiDAR or RoomPlan, a mesh-scanning app
+(Polycam and others) that exports **glTF/GLB**, with a labels file (below).
+
+What to scan:
+
+* every room the being will live in, in one session where the app can (RoomPlan joins
+  rooms into one structure), including the hall and the front door;
+* doors and windows (shut or open: RoomPlan sees both; the house's doors start shut);
+* the furniture as it really stands: beds, sofa, tables, chairs, cabinets, fridge, stove,
+  sink, TV. Small things are not scanned: the household's things (the cup, the book, the
+  tea tin, the ball...) are put on the right surfaces by the importer;
+* walk slowly, keep the phone level, finish each wall's ends so the corners close.
+
+RoomPlan does not see mirrors: say where yours hangs in the labels file, or the importer
+assigns one (and says so).
+
+**Privacy.** The scan is the plan of the owner's home. It stays on the owner's machines:
+the importer reads a local file and writes a local folder; nothing is uploaded, and the
+running system never reaches the internet. `world/realistic/homes/` is git-ignored, so a
+home is never committed. Copy the home's folder to the world PC yourself. The research
+record stores the house's *name* and the day's variation, not the plan.
+
+## Importing it
+
+```bash
+pip install usd-core          # once, to read RoomPlan's USDZ (JSON and glTF need nothing)
+python -m world.realistic.import_home ~/Downloads/Room.usdz --out world/realistic/homes/flat/
+python -m world.realistic.import_home ~/Downloads/room.json --out world/realistic/homes/flat/
+python -m world.realistic.import_home ~/Downloads/scan.glb --out world/realistic/homes/flat/ --labels labels.json
+```
+
+It writes `homes/flat/house.json` (and, for a mesh scan, `scan.glb`) and prints what it
+did:
+
+* **found** — every piece of furniture with its kind and room, the front door;
+* **assigned (not in the scan)** — what it had to place itself (a mirror on the longest
+  free stretch of wall in a hall, bedroom or bathroom);
+* **missing** — the research spots it could not find (a desk, a shelf, a hearth, a
+  window to the outside, a door to the outside...) and what happens instead (the tea
+  tin goes on the table);
+* **notes** — the rooms and their areas, where each of the household's things went, the
+  rooms the household's routines name that this home calls something else.
+
+The same report is kept in `house.json` (`import`). What it does:
+
+1. **Straightens the scan**: turns it so the walls run along x and y (the length-weighted
+   mean direction of the walls), moves it so the house starts at (0, 0) — `source.rotate_deg`
+   and `source.offset` in `house.json` are that transform, so the robot's map can be
+   registered to the scan's own frame later. Walls within 6° of the axes are made exact;
+   other angles are kept.
+2. **Walls**: the two faces of a partition scanned from both rooms become one wall
+   between them; a wall broken at a junction becomes one; ends near another wall meet it.
+3. **Rooms**: the floor inside the walls (doors counted shut) split into its enclosed
+   spaces, each a room drawn as rectangles; named from the labels, then RoomPlan's own
+   room labels (living room, bedroom, bathroom, kitchen, dining room), then what is in
+   it (a bed: a bedroom; a fridge, stove or oven: a kitchen; a toilet or bath: a
+   bathroom; a sofa, TV or fireplace: a living room), else a hall (long and narrow) or a
+   room. Spaces under 0.6 m² are scan gaps.
+4. **Doors, windows, openings** go on the wall they are in; a door opens into the house,
+   into a room off a hall, else into the smaller room. A door with outside on one side
+   is the **front door**; outside it the importer puts the porch, a garden band, the
+   gate and "away" (where people come and go).
+5. **Furniture** becomes the world's kinds, the first of each with the designed house's
+   id: bed `bed`, sofa `sofa` (a seat and a back, three seats), the first table in a
+   kitchen or dining room `table` (a second table elsewhere is the `desk`), a low kitchen
+   cabinet `counter`, a cabinet 0.5–1.7 m high outside a kitchen `shelf`, refrigerator
+   `fridge`, stove `stove`, oven `oven`, sink `sink` (`drink`), television `tv` (its
+   screen facing the room: films play on it), fireplace `hearth` (a fire to light),
+   chairs, toilet and bench with a seat, the bath to lie in, storage, washer, dishwasher,
+   stairs. Each faces away from the wall it stands against; each gets a place to stand at
+   it.
+6. **The household's things** (from the designed house: the cup, apple, bread, ball,
+   book, lamp, the tea tin with the buttons in it, basket, radio, board, eggs, potatoes)
+   go on the surfaces they belong on, or the nearest equivalent.
+7. **Waypoints** in every room and at both sides of every doorway, with turns where
+   furniture is in the way; the rooms the household's routines name (living room,
+   kitchen, bedroom, study, hall, garden) are mapped to this home's (`room_aliases`).
+8. **Research spots** (`spots`): the mirror and where to stand before it, the bed, sofa,
+   kitchen table, counter, shelf, desk, TV, sink, stove, fridge, hearth, the front door,
+   a window to the outside, the living room, kitchen and bedroom.
+
+**The household.** Its routines were written for the designed house (they need a front
+door, a hearth, a study...), so an imported home is lived in *without* the household
+(`"household": false` in `house.json`; real people visit). Set it to `true` to bring them
+anyway; the report's missing list says what their routines will not find.
+
+### The labels file
+
+For a plain mesh scan it draws the rooms and says where the doors and things are; for a
+RoomPlan scan it can name rooms, add or correct things, and say where the mirror and the
+front door are. Coordinates are the **scan's own plan coordinates**: metres, x = the
+scan's X, y = −Z (a Y-up scan seen from above — what Blender's top view shows after
+importing the glTF). Optional `"up": "z"` and `"scale"` (metres per unit) for meshes
+exported otherwise.
+
+```json
+{
+  "rooms": [
+    {"name": "living room", "polygon": [[3.0, -2.0], [7.7, -0.3], [6.3, 3.5], [1.6, 1.8]]},
+    {"name": "bedroom", "rect": [7.7, -0.3, 10.5, 0.7]},
+    {"name": "study", "mesh": "Floor_study"},
+    {"name": "kitchen", "at": [5.0, 1.0]}
+  ],
+  "doors": [{"at": [7.2, 1.1], "width": 0.9}],
+  "windows": [{"at": [5.3, -1.1], "width": 1.2}],
+  "openings": [{"at": [6.0, 2.0], "width": 1.4}],
+  "things": [
+    {"mesh": "Mesh_017", "kind": "sofa"},
+    {"kind": "table", "at": [5.1, 0.9], "size": [1.2, 0.8, 0.75], "facing": -70},
+    {"kind": "fridge", "box": [3.2, -1.2, 3.9, -0.5, 1.8]},
+    {"kind": "desk", "at": [9.0, 0.2], "size": [1.4, 0.7, 0.75], "id": "desk"}
+  ],
+  "mirror": {"at": [8.4, 0.6], "width": 1.0, "bottom": 0.2, "top": 2.0},
+  "front_door": [6.0, -1.0],
+  "show_scan": true
+}
+```
+
+* `rooms`: a `polygon`, a `rect` [x0, y0, x1, y1] or a mesh node's footprint (`mesh`) —
+  for a mesh scan the walls are these outlines' edges (a shared edge is one wall); `at`
+  only names the room around that point.
+* `things`: a mesh node by its name (`mesh`), a box [x0, y0, x1, y1, height], or `at`
+  with `size` [width across its front, depth, height] and `facing` (degrees, the
+  direction its front faces in scan coordinates). `kind` is the world's kind (sofa, bed,
+  table, desk, chair, fridge, stove, oven, sink, counter, shelf, storage, television,
+  fireplace, toilet, bathtub, ...); `id` overrides the id.
+* `front_door`: a point near the door that leads outside, when there are several;
+  `rotate_deg`: the turn that straightens the scan, if the walls' own direction is not
+  the one wanted; `wall_height` (mesh scans, default 2.5 m).
+* `show_scan` (mesh scans; default true): the realistic world shows the scanned mesh —
+  walls, floor and furniture as photographed — with collisions, doors and things from the
+  description (its own walls and furniture are not drawn; `--hide-scan` draws the
+  description instead).
+
+## Living in it
+
+```bash
+# the realistic world, on the world PC (the home's folder copied to world/realistic/homes/flat/)
+godot --path world/realistic -- --server --home flat [--vary --vary-level 0.3]
+# the reference world in process, and the life
+python live_in_world.py --world inprocess --home flat ...
+python run_life.py ... --home flat
+```
+
+`--home` also takes a path to a home's folder. The visit client needs no flag: it draws
+the house the world says it is (an imported home's description comes with the join; to
+see a mesh scan's own mesh on the visiting PC, copy the home's folder there too —
+without it the house is drawn from its description).
+`--vary` works in a home too: the real rooms, in other light and with things moved a
+little, so it does not learn one picture of its real home either.
+
+In Python: `world.place.load_place("flat")` (or `world.homes.place_for("flat", vary=...)`)
+and `World(place=..., people=False)`.
+
+## Moving in
+
+The procedure for the move from the designed house to the real home:
+
+1. **Scan** the home (above) and **import** it on the owner's machine.
+2. **Read the report**; fix what it got wrong in a labels file (a room's name, a desk the
+   scan called a table, where the mirror and the front door are) and import again.
+3. **Look at it**: start the realistic world with `--home NAME` and visit it
+   (`--visit` / `--local`); walk the rooms, open the doors, sit on the sofa.
+4. **Stop the life** at a night's end (it is saved), restart the world PC's world with
+   `--home NAME` (the same `--vary` settings at a lower level if wanted), and **start
+   the life with `--home NAME`**. A world served elsewhere is asked what house it is
+   (`hello`): the life warns if it is not the one `--home` names.
+5. **The move is noted**: the life keeps its house history beside the checkpoint
+   (`<checkpoint>.houses.json`: each house, from when, in which world) and says the move
+   when it starts. The research record gets the house in the life's `life.start` row
+   (`house`: its name, where it came from, the day's variation) and the move as a `world`
+   row of kind `house.move` (`world.homes.move_record`: from, to). Nothing is erased: its memories of
+   the designed house are kept — it remembers where it grew up, and rooms with the same
+   names and things with the same ids carry what it learned over.
+6. **Before the robot**: live in the home long enough to know it, by day and by night.
+   The home's plan is the real home's, in metres, aligned to its walls; `source.rotate_deg`
+   and `source.offset` give the way back to the scan's frame for the robot's map.
+
+## Limits
+
+* One storey; walls are straight (oblique walls are kept, curved ones become their
+  chords); rooms are unions of rectangles in the aligned frame (a room at an odd angle
+  is its bounding rectangles).
+* A scanned object turned off the walls' axes is its axis-aligned bounding box.
+* The fridge is a `fridge` (seen, bumped into, approached); opening it needs the body's
+  skills to know furniture doors.
+* RoomPlan does not see mirrors, small things, lamps or curtains: the importer assigns or
+  places them, and says so.

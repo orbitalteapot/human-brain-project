@@ -118,12 +118,18 @@ class Eyes:
         return np.clip(0.03 + 1.05 * level, 0.0, 1.15)
 
     # --------------------------------------------------------------- render --
-    def render(self, agent, size: int = 224) -> np.ndarray:
+    def render(self, agent, size: int = 224, fov: Optional[float] = None, extras: bool = False):
+        """The view (``[size, size, 3]`` uint8). ``fov``: the square field of view
+        (radians; the world's ``FIELD_OF_VIEW`` by default). ``extras`` (API 3, for a
+        depth sensor): also the z-depth along the optical axis (metres, ``inf`` where
+        only sky is), and masks of the pixels whose ray crossed window glass or met a
+        mirror — ``(image, depth, glass, mirror)``."""
         from .world import FIELD_OF_VIEW
 
         world = self.world
         self._lights = self._sources()
-        f = (size / 2.0) / math.tan(FIELD_OF_VIEW / 2.0)
+        fov = FIELD_OF_VIEW if fov is None else float(fov)
+        f = (size / 2.0) / math.tan(fov / 2.0)
         offsets = (size / 2.0 - (np.arange(size) + 0.5)) / f
         theta = np.arctan(offsets)                       # left positive
         yaw = agent.heading + agent.gaze_yaw
@@ -152,7 +158,43 @@ class Eyes:
                        skip=None, mirror_skip=mirror.id)
             tint = np.array([0.92, 0.95, 1.0])
             image[mask] = sub_image[mask] * tint
-        return (np.clip(image, 0.0, 1.0) * 255.0 + 0.5).astype(np.uint8)
+        pixels = (np.clip(image, 0.0, 1.0) * 255.0 + 0.5).astype(np.uint8)
+        if not extras:
+            return pixels
+        mirror = np.zeros((size, size), dtype=bool)
+        for found, mask, _ in mirror_hit:
+            if not found.covered:
+                mirror |= mask
+        glass = self._glass(depth, (ex, ey, ez), yaw, theta, f, horizon)
+        return pixels, np.where(depth >= 1e5, np.inf, depth), glass, mirror
+
+    def _glass(self, depth, eye, yaw, theta, f, horizon) -> np.ndarray:
+        """Pixels whose ray passes through a window's glass before what it shows."""
+        from .place import WINDOW_SILL, WINDOW_TOP
+
+        size = depth.shape[0]
+        out = np.zeros((size, size), dtype=bool)
+        windows = [w for w in self.world.place.walls if w.kind == "window"]
+        if not windows:
+            return out
+        ex, ey, ez = eye
+        angles = yaw + theta
+        rx, ry = np.cos(angles)[:, None], np.sin(angles)[:, None]
+        seg = np.array([(w.a[0], w.a[1], w.b[0], w.b[1]) for w in windows], dtype=np.float64)
+        sx, sy = (seg[:, 2] - seg[:, 0])[None, :], (seg[:, 3] - seg[:, 1])[None, :]
+        denom = rx * sy - ry * sx
+        safe = np.where(np.abs(denom) < 1e-12, np.inf, denom)
+        qx, qy = seg[:, 0][None, :] - ex, seg[:, 1][None, :] - ey
+        t = (qx * sy - qy * sx) / safe
+        u = (qx * ry - qy * rx) / safe
+        t = np.where((t > 0.02) & (u >= 0.0) & (u <= 1.0), t, np.inf).min(axis=1)
+        perp = t * np.cos(theta)
+        rows = np.arange(size) + 0.5
+        ok = np.isfinite(perp)
+        top = horizon - f * (WINDOW_TOP - ez) / np.where(ok, perp, 1.0)
+        bottom = horizon - f * (WINDOW_SILL - ez) / np.where(ok, perp, 1.0)
+        band = (rows[:, None] >= top[None, :]) & (rows[:, None] < bottom[None, :]) & ok[None, :]
+        return band & (depth > perp[None, :] + 1e-6)
 
     def _pass(self, image, depth, eye, yaw, flip, theta, f, horizon, near, columns, skip=None,
               mirror_skip=None):

@@ -21,6 +21,10 @@ battery = 1.0                  # its charge at first
 # charge_hours = 1.5                        # the dock: hours for a full charge
 # at = [8.5, 6.9, 1.5708]                   # where it stands at first: x, y, heading
 
+[body]                         # the bridge's view of the body (docs/body.md, docs/senses.md):
+# name = "optimus_like"        # the body file, when the driver does not say (a real robot's)
+# sensors = "current"          # what its readings are felt by (default: the body file's own)
+
 [perception]
 detector = "standin"           # standin | none | package.module:Class
 # eye_height = 1.6             # the camera above the floor; default: the body file's

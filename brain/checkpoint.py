@@ -241,6 +241,10 @@ def migrate_world_verbs(
 #: ``layout_before`` re-lays it by name without them: they start fresh, as a new
 #: parameter should, and every other parameter keeps its own moments.
 ADDED_SINCE = ("self_system.introspection.",
+               # >>> body change: the body descriptor's readings (brain/embodiment/bodies.py)
+               "scene_cortex.build.", "motor_cortex.build.", "cerebellum.efference.build.",
+               "cerebellum.efference.gain.",
+               # <<< body change
                "social.")          # friendship: bonds into the brain, reading feelings
 
 

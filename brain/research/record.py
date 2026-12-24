@@ -112,6 +112,13 @@ fields they do not know, and the writer may add more):
   "note", "seconds"}`` is one coder's judgement (``who``: the coder's pseudonym; their
   latest judgement of a segment counts); ``{"action"*: "resolve", "scheme"*, "segment"*,
   "codes"*, "note"}`` settles a disagreement.
+* ``replay`` — a world snapshot file sealed into the chain (session replay,
+  ``brain/research/replay.py``, ``docs/research/replay.md``): ``{"path", "file"*,
+  "hash"* (SHA-256 of the file's bytes), "bytes", "frames", "keyframes", "first_tick",
+  "last_tick", "t0", "t1", "sessions", "world", "format", "version"}``; a file rewritten
+  to forget someone gets a new row with ``"supersedes"`` (the old hash) and ``"reason":
+  "forget"``. The latest row for a file counts. The file holds names and movement (it is
+  forgotten in place, ``replay.forget``); the row holds neither.
 
 Written through the life's research API by a life that does not take these kinds yet,
 a ``prereg`` or ``coding`` row is a ``note`` whose text is ``[prereg] {"kind", "data"}``

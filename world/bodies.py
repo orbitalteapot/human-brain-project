@@ -11,10 +11,19 @@ over to such a robot. Another robot is another file (``docs/body.md``: adding a 
 Every figure in a file is either sourced (``sources``: where it was published) or a
 reasoned default (``estimated``: why that value); ``BodySpec.validate`` checks both, and
 that the numbers make sense together.
+
+A body file is also the one place for its **sensors** (``world/sensors.py``,
+``docs/senses.md``): its ``sensors`` section names the set it starts from (``base``:
+``ideal``, ``current``, ``optimus_like``) and what it changes, and ``sensor_spec()`` is what
+both worlds and the robot bridge give a being in this body. Its **battery** is the body's
+own (``battery``: capacity, voltage, the draw per activity, ``BodySpec.watts``): the senses'
+battery model drains it by what the body is doing (``Skills.activity``), so there is one
+battery, not two.
 """
 
 from __future__ import annotations
 
+import copy
 import json
 import math
 from dataclasses import dataclass, field
@@ -44,6 +53,8 @@ FIGURES: Tuple[str, ...] = (
     "back_speed", "strafe_speed", "turn_rate", "gaze_yaw_limit", "gaze_pitch_limit",
     "step_over", "fall_speed", "fall_chance",
 )
+#: What a body's ``sensors`` section starts from when it names nothing (``world/sensors.py``).
+DEFAULT_SENSORS = "ideal"
 
 
 @dataclass
@@ -82,6 +93,7 @@ class BodySpec:
     fall_speed: float = 1.2
     fall_chance: float = 0.25
     battery: Optional[Dict[str, object]] = None
+    sensors: Dict[str, object] = field(default_factory=dict)   # world/sensors.py's section
     skills: Dict[str, float] = field(default_factory=dict)
     floor_extra: float = 0.0
     grasp: Dict[str, object] = field(default_factory=dict)
@@ -177,13 +189,35 @@ class BodySpec:
         """The chance a door (``"door"``) or a lid (``"lid"``) sticks on one try."""
         return float(self.stick.get(what, 0.0))
 
-    def watts(self, activity: str) -> float:
-        """The battery's draw while doing ``activity`` (one of ``ACTIVITIES``); 0 without
-        a battery."""
+    def watts(self, activity: str, carrying: float = 0.0) -> float:
+        """The battery's draw while doing ``activity`` (one of ``ACTIVITIES``) holding
+        ``carrying`` kg (``battery.carry_w_per_kg`` a kilogram); 0 without a battery."""
         if not self.battery:
             return 0.0
         draw = dict(self.battery.get("watts", {}))
-        return float(draw.get(activity, draw.get("standing", 0.0)))
+        watts = float(draw.get(activity, draw.get("standing", 0.0)))
+        return watts + float(self.battery.get("carry_w_per_kg", 0.0)) * max(float(carrying), 0.0)
+
+    # ------------------------------------------------------------- the sensors
+    def sensors_section(self) -> Dict[str, object]:
+        """The body's sensors section (``world/sensors.py``), its battery the body's own:
+        the capacity and voltage in ``battery`` (none when the body has no battery and its
+        sensors' set has none either)."""
+        section = copy.deepcopy(dict(self.sensors or {}))
+        section.setdefault("base", DEFAULT_SENSORS)
+        if self.battery:
+            battery = dict(section.get("battery") or {})
+            battery["capacity_wh"] = self.battery_wh
+            if self.battery.get("voltage") is not None:
+                battery["voltage"] = float(self.battery["voltage"])
+            section["battery"] = battery
+        return section
+
+    def sensor_spec(self):
+        """The sensors a being in this body has (``world.sensors.SensorSpec``)."""
+        from .sensors import sensor_spec
+
+        return sensor_spec(self.sensors_section())
 
     @property
     def battery_wh(self) -> float:
@@ -252,9 +286,21 @@ class BodySpec:
         for key, value in list(self.slip_per_metre.items()) + list(self.stick.items()):
             if not 0.0 <= float(value) <= 1.0:
                 problems.append(f"{key}: a chance must be in [0, 1]")
+        if self.sensors:
+            from .sensors import SPECS
+
+            base = str(self.sensors.get("base", DEFAULT_SENSORS))
+            if base not in SPECS:
+                problems.append(f"sensors: base must be one of {', '.join(sorted(SPECS))} (is {base!r})")
+            own = dict(self.sensors.get("battery") or {})
+            if self.battery and ({"capacity_wh", "voltage"} & set(own)):
+                problems.append("sensors: the battery's capacity and voltage belong in battery, "
+                                "the body's own (one battery)")
         if self.battery:
             if float(self.battery.get("capacity_wh", 0)) <= 0:
                 problems.append("battery: capacity_wh must be positive")
+            if float(self.battery.get("carry_w_per_kg", 0.0)) < 0:
+                problems.append("battery: carry_w_per_kg cannot be negative")
             draw = dict(self.battery.get("watts", {}))
             for activity in ACTIVITIES:
                 if float(draw.get(activity, -1)) < 0:
@@ -268,11 +314,15 @@ class BodySpec:
             for key in ("capacity_wh", "voltage"):
                 if f"battery.{key}" not in covered and "battery" not in covered:
                     problems.append(f"battery.{key}: give its source or mark it estimated")
+            if "carry_w_per_kg" in self.battery and "battery.carry_w_per_kg" not in covered \
+                    and "battery" not in covered:
+                problems.append("battery.carry_w_per_kg: give its source or mark it estimated")
             for activity in dict(self.battery.get("watts", {})):
                 if f"battery.watts.{activity}" not in covered and "battery" not in covered \
                         and "battery.watts" not in covered:
                     problems.append(f"battery.watts.{activity}: give its source or mark it estimated")
-        for group in ("skills", "grasp", "slip_per_metre", "stick", "floor_extra"):
+        for group in ("skills", "grasp", "slip_per_metre", "stick", "floor_extra") + \
+                (("sensors",) if self.sensors else ()):
             if group not in covered:
                 problems.append(f"{group}: give its source or mark it estimated")
         both = set(self.sources) & set(self.estimated)

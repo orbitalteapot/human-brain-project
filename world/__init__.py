@@ -5,7 +5,8 @@
 world served by ``python -m world.server`` over a socket. See ``docs/world.md``.
 """
 
-from .api import API_VERSION, TICK_SECONDS, VERBS, Action, Body, Heard, Observation, Seen, Sound, WorldClient
+from .api import (API_VERSION, TICK_SECONDS, VERBS, Action, Body, Contact, Heard, Observation, Seen, Sound,
+                  WorldClient)
 
 
 def __getattr__(name):
@@ -19,5 +20,5 @@ def __getattr__(name):
     raise AttributeError(name)
 
 
-__all__ = ["API_VERSION", "TICK_SECONDS", "VERBS", "Action", "Body", "Heard", "Observation", "Seen", "Sound",
-           "WorldClient", "World", "RemoteWorld"]
+__all__ = ["API_VERSION", "TICK_SECONDS", "VERBS", "Action", "Body", "Contact", "Heard", "Observation", "Seen",
+           "Sound", "WorldClient", "World", "RemoteWorld"]

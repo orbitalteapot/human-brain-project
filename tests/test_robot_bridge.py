@@ -52,7 +52,9 @@ def bodies():
     def make(at=COUNTER, people=False, record=None, masses=None, body="optimus_like", **limits):
         from world import World
 
-        world = World(seed=1, people=people, start="10:00")
+        # The old 90-degree pinhole eye: these places were chosen for it (a body file's own
+        # camera, optimus_like's 83.6-degree square view, is tested in test_body_senses_replay).
+        world = World(seed=1, people=people, start="10:00", sensors="ideal")
         for kind, mass in (masses or {}).items():                    # what the world says it weighs
             world.things[kind].mass = mass
         driver = SimDriver(world=world, at=at, body=body)

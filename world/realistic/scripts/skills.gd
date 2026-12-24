@@ -14,6 +14,7 @@
 extends RefCounted
 
 const C = preload("res://scripts/consts.gd")
+const Sensors = preload("res://scripts/sensors.gd")
 
 const GRID := 0.1
 const WALL_MARGIN := 0.1
@@ -41,6 +42,11 @@ var _plans: Dictionary = {}        # "radius:step_over" -> FloorPlan
 
 func setup(w) -> void:
 	world = w
+
+
+func forget_plans() -> void:
+	# The house changed (furniture moved: a new day's variation): plan anew.
+	_plans.clear()
 
 
 # -------------------------------------------------------------------- body files --
@@ -100,6 +106,31 @@ static func object_info(kind: String, size: float) -> Array:
 	if entry != null:
 		return [float(entry.get("mass", 0.1)), str(entry.get("shape", "other"))]
 	return [maxf(DENSITY * size * size * size, 0.05), "other"]
+
+
+static func sensors_section(spec: Dictionary) -> Dictionary:
+	# The body's sensors section (world/sensors.py, scripts/sensors.gd), its battery the
+	# body's own: as BodySpec.sensors_section (world/bodies.py).
+	var section: Dictionary = Dictionary(spec.get("sensors", {})).duplicate(true) if spec.get("sensors") is Dictionary else {}
+	if not section.has("base"):
+		section["base"] = "ideal"
+	var b = spec.get("battery", null)
+	if b is Dictionary and not b.is_empty():
+		var own: Dictionary = Dictionary(section.get("battery", {})).duplicate(true) if section.get("battery") is Dictionary else {}
+		own["capacity_wh"] = float(b.get("capacity_wh", 0.0))
+		if b.get("voltage", null) != null:
+			own["voltage"] = float(b["voltage"])
+		section["battery"] = own
+	return section
+
+
+static func watts(spec: Dictionary, activity_: String, carrying_kg: float = 0.0) -> float:
+	# As BodySpec.watts: the battery's draw doing this, holding carrying_kg; 0 without one.
+	var b = spec.get("battery", null)
+	if not (b is Dictionary) or b.is_empty():
+		return 0.0
+	var draw: Dictionary = b.get("watts", {})
+	return float(draw.get(activity_, draw.get("standing", 0.0))) + float(b.get("carry_w_per_kg", 0.0)) * maxf(carrying_kg, 0.0)
 
 
 static func seconds_of(spec: Dictionary, skill: String) -> float:
@@ -259,9 +290,21 @@ func run_verb(a, verb: String, target, item) -> void:
 	settle_hands(a)
 
 
+static func body_refusal(a, verb: String) -> String:
+	# What a robot body's state refuses (API 3, sensors.gd): a body with a battery charges
+	# and does not eat; overheated arms neither grasp nor put down.
+	if verb == "eat" and Sensors.charges(a):
+		return "you don't eat: you charge"
+	if (verb == "grab" or verb == "put") and Sensors.overheated(a, "arms"):
+		return "your arms are overheated: let them cool down"
+	return ""
+
+
 func precheck(a, verb: String, target, _item) -> bool:
-	var refusal = ""
-	if (verb == "put" or verb == "drop") and a.holding == null:
+	var refusal = body_refusal(a, verb)
+	if refusal != "":
+		pass
+	elif (verb == "put" or verb == "drop") and a.holding == null:
 		refusal = "you are not holding anything"
 	elif verb == "grab" and not free_hand(a):
 		refusal = hands_full(a)
@@ -570,6 +613,7 @@ func _walk(a, skill: Dictionary) -> bool:
 			scale *= 0.5
 		if a.needs.pain > 0.6:
 			scale *= 0.6
+	scale *= Sensors.speed_scale(a)                  # API 3: overheated legs walk at half speed
 	var budget = float(spec["walk_speed"]) * scale * C.TICK_SECONDS
 	var turn = float(spec["turn_rate"]) * C.TICK_SECONDS
 	var moved = 0.0

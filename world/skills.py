@@ -33,6 +33,7 @@ from typing import Dict, List, Optional, Sequence, Set, Tuple
 
 import numpy as np
 
+from . import sensing
 from .api import TICK_SECONDS
 from .bodies import object_info
 from .geometry import wrap
@@ -316,6 +317,10 @@ class Skills:
         self.world = world
         self._plans: Dict[Tuple[float, float], FloorPlan] = {}
 
+    def forget_plans(self) -> None:
+        """The house changed (furniture moved: a new day's variation): plan anew."""
+        self._plans.clear()
+
     # --------------------------------------------------------------- requests
     def request(self, agent, verb: str, target: Optional[str], item: Optional[str]) -> None:
         world = self.world
@@ -546,6 +551,7 @@ class Skills:
                 scale *= 0.5
             if agent.needs.pain > 0.6:
                 scale *= 0.6
+        scale *= sensing.speed_scale(agent)          # API 3: overheated legs walk at half speed
         budget = spec.walk_speed * scale * TICK_SECONDS
         turn = spec.turn_rate * TICK_SECONDS
         moved = 0.0

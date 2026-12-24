@@ -384,7 +384,7 @@ class FakeWorld(WorldClient):
                  hunger_rate: float = 0.0005, fatigue_rate: float = 0.0002,
                  person: bool = True, person_moves: float = 0.02, chatter: float = 0.01,
                  mirror: str = "live", delay: int = 15, ambient: float = 0.38,
-                 regrow: int = 50, things: Optional[Tuple[str, ...]] = None,
+                 regrow: int = 50, things: Optional[Tuple[str, ...]] = None, depth: bool = False,
                  social: bool = False, asks: float = 0.004):
         self.rng = random.Random(seed)
         self.seed = seed
@@ -392,6 +392,7 @@ class FakeWorld(WorldClient):
         self.asks = asks                 # her chance per tick of asking the being for something
         self.size = size
         self.render = render
+        self.depth = depth          # API 3: a crude depth image aligned with the view
         self.view_size = view_size
         self.clock = clock
         self.day = 0
@@ -811,11 +812,40 @@ class FakeWorld(WorldClient):
                     rest=agent.rest, health=agent.health, warmth=agent.warmth, pain=agent.pain,
                     asleep=agent.asleep, marks=list(agent.marks))
         view = self._render(agent, seen) if self.render else None
+        depth = self._depth(agent, seen) if self.depth and not agent.asleep else None
         return Observation(agent=agent.name, tick=self.tick, clock=self.clock, day=self.day,
                            seen=[] if agent.asleep else seen,
                            heard=list(agent.heard), sounds=list(agent.sounds), body=body,
                            events=list(agent.events), view=None if agent.asleep else view,
-                           view_size=self.view_size if self.render else 0)
+                           view_size=self.view_size if self.render else 0, depth=depth,
+                           depth_size=self.view_size if depth is not None else 0,
+                           camera={"fov": 2 * FOV} if depth is not None else {})
+
+    def _depth(self, agent: Agent, seen: List[Seen]) -> bytes:
+        """A crude depth image (API 3): the floor below the horizon, the room's far wall
+        above it, and each thing a block at its depth where its direction lands through a
+        pinhole of the field of view (``world.sensors.Lens``)."""
+        import numpy as np
+
+        from world.sensors import encode_depth, lens_of
+
+        n = self.view_size
+        lens = lens_of({"fov": 2 * FOV}, n)
+        rows = (np.arange(n) + 0.5 - n / 2.0) / lens.focal            # down positive
+        floor = np.where(rows > 1e-3, 1.5 / np.maximum(rows, 1e-3), 0.0)
+        wall = max(self.size - agent.z, 0.5)
+        image = np.where(floor > 0, np.minimum(floor, wall), wall)[:, None].repeat(n, axis=1)
+        for thing in sorted(seen, key=lambda s: -s.distance):
+            if thing.reflection:
+                continue
+            col, row = lens.project(thing.bearing, thing.elevation)
+            if not (np.isfinite(col) and np.isfinite(row)):
+                continue
+            half = max(1, int(n * min(thing.size / max(thing.distance, 0.3), 1.0) / 2))
+            c, r = int(round(float(col))), int(round(float(row)))
+            z = thing.distance * math.cos(thing.bearing) * math.cos(thing.elevation)
+            image[max(r - half, 0): r + half + 1, max(c - half, 0): c + half + 1] = z
+        return encode_depth(image)
 
     def _render(self, agent: Agent, seen: List[Seen]) -> bytes:
         """A crude first-person picture: floor and wall, and each thing a coloured bar

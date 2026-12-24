@@ -1,5 +1,6 @@
-# The place as data: reads data/house.json and derives the pieces everything else uses
-# (wall pieces, doors, windows, fences, zones, furniture, things, the waypoint graph).
+# The place as data: reads data/house.json (or an imported home's house.json, or a varied
+# description: scripts/house.gd) and derives the pieces everything else uses (wall pieces,
+# doors, windows, fences, zones, furniture, things, the waypoint graph).
 extends RefCounted
 
 const C = preload("res://scripts/consts.gd")
@@ -28,6 +29,11 @@ var spawn: Dictionary = {}
 var gate = Vector2(6, -8)
 var away = Vector2(6, -9)
 var bounds = [-3.0, -8.0, 15.0, 8.0]
+var name = "designed"             # the designed house, or an imported home's name
+var dir = "res://data"            # where its files are (an imported home's meshes)
+var spots: Dictionary = {}        # the research spots it names (docs/houses.md)
+var curtains: Dictionary = {}     # window id -> share left open (the day's variation)
+var lighting: Dictionary = {}     # the day's light (the day's variation; empty: as drawn)
 
 
 func load_file(path: String = "res://data/house.json") -> bool:
@@ -39,7 +45,16 @@ func load_file(path: String = "res://data/house.json") -> bool:
 	if typeof(parsed) != TYPE_DICTIONARY:
 		push_error("house.json is not a JSON object")
 		return false
+	return load_data(parsed, path.get_base_dir())
+
+
+func load_data(parsed: Dictionary, base_dir: String = "res://data") -> bool:
 	data = parsed
+	dir = base_dir
+	name = str(data.get("name", "designed"))
+	spots = data.get("spots", {})
+	curtains = data.get("curtains", {})
+	lighting = data.get("lighting", {})
 	wall_height = float(data.get("wall_height", 2.6))
 	wall_thickness = float(data.get("wall_thickness", 0.15))
 	fence_height = float(data.get("fence_height", 1.1))
@@ -80,15 +95,35 @@ func load_file(path: String = "res://data/house.json") -> bool:
 	spawn = data.get("spawn", {})
 	gate = C.v2(data.get("gate", [6.0, -8.0]))
 	away = C.v2(data.get("away", [6.0, -9.0]))
+	var explicit = data.get("zone_waypoints", null)
 	for zone in zones:
-		var names: Array = []
-		for name in waypoints:
-			if name in ["gate", "away", "front_door"]:
+		if typeof(explicit) == TYPE_DICTIONARY and explicit.has(zone["name"]):
+			zone_waypoints[zone["name"]] = explicit[zone["name"]]
+			continue
+		var names: Array = zone_waypoints.get(zone["name"], [])
+		for wp in waypoints:
+			if wp in ["gate", "away", "front_door"] or names.has(wp):
 				continue
-			if _rect_has(zone["rect"], waypoints[name]):
-				names.append(name)
+			if _rect_has(zone["rect"], waypoints[wp]):
+				names.append(wp)
 		zone_waypoints[zone["name"]] = names
+	# Rooms the household's routines name that this house calls something else.
+	var aliases: Dictionary = data.get("room_aliases", {})
+	for alias in aliases:
+		if not zone_waypoints.has(alias) and zone_waypoints.has(aliases[alias]):
+			zone_waypoints[alias] = zone_waypoints[aliases[alias]]
 	return true
+
+
+func centre() -> Vector2:
+	# The middle of the indoor rooms (what "outside" a wall is measured from).
+	var lo = Vector2(INF, INF)
+	var hi = Vector2(-INF, -INF)
+	for zone in zones:
+		if bool(zone.get("indoor", false)):
+			lo = Vector2(minf(lo.x, float(zone["rect"][0])), minf(lo.y, float(zone["rect"][1])))
+			hi = Vector2(maxf(hi.x, float(zone["rect"][2])), maxf(hi.y, float(zone["rect"][3])))
+	return (lo + hi) * 0.5 if lo.x < INF else Vector2(6, 4)
 
 
 func _rect_has(rect, p: Vector2) -> bool:
@@ -101,8 +136,9 @@ func _build_lines() -> void:
 		var a = C.v2(line["a"])
 		var b = C.v2(line["b"])
 		var horizontal = is_equal_approx(a.y, b.y)
-		var lo = a.x if horizontal else a.y
-		var hi = b.x if horizontal else b.y
+		var vertical = is_equal_approx(a.x, b.x) and not horizontal
+		var lo = a.x if horizontal else (a.y if vertical else 0.0)
+		var hi = b.x if horizontal else (b.y if vertical else a.distance_to(b))
 		var gaps: Array = line.get("gaps", []).duplicate()
 		gaps.sort_custom(func(g1, g2): return float(g1[0]) < float(g2[0]))
 		var cursor = lo
@@ -114,12 +150,12 @@ func _build_lines() -> void:
 			var end = float(g[1])
 			if start > cursor:
 				pieces.append({"id": "%s%d" % [line["prefix"], piece], "kind": kind, "style": style,
-					"a": _point(a, horizontal, cursor), "b": _point(a, horizontal, start)})
+					"a": _point(a, horizontal, cursor, b), "b": _point(a, horizontal, start, b)})
 				piece += 1
 			var gap_kind: String = g[2]
 			var gap_id: String = g[3]
-			var gp = {"id": gap_id, "kind": gap_kind, "style": style, "a": _point(a, horizontal, start),
-				"b": _point(a, horizontal, end), "host": kind}
+			var gp = {"id": gap_id, "kind": gap_kind, "style": style, "a": _point(a, horizontal, start, b),
+				"b": _point(a, horizontal, end, b), "host": kind}
 			pieces.append(gp)
 			if gap_kind == "door":
 				var info: Dictionary = door_info.get(gap_id, {})
@@ -132,10 +168,14 @@ func _build_lines() -> void:
 			cursor = end
 		if hi > cursor:
 			pieces.append({"id": "%s%d" % [line["prefix"], piece], "kind": kind, "style": style,
-				"a": _point(a, horizontal, cursor), "b": _point(a, horizontal, hi)})
+				"a": _point(a, horizontal, cursor, b), "b": _point(a, horizontal, hi, b)})
 
 
-func _point(a: Vector2, horizontal: bool, v: float) -> Vector2:
+func _point(a: Vector2, horizontal: bool, v: float, b = null) -> Vector2:
+	# Along a horizontal line v is x, a vertical one y; along any other (an imported
+	# home's), the distance from a.
+	if b != null and not horizontal and not is_equal_approx(a.x, b.x):
+		return a + (b - a).normalized() * v
 	return Vector2(v, a.y) if horizontal else Vector2(a.x, v)
 
 

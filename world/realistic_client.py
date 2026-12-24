@@ -42,6 +42,12 @@ API 2: a being asks for film frames with ``media_size`` (default: its view size,
 224); they arrive as ``Media.frame`` (one binary frame per ``Media`` with a
 ``frame_size``, after the view; the message says how many in ``"frames"``).
 
+API 3: ``depth=True`` asks for a depth image aligned with the view (``Observation.depth``:
+uint16 millimetres, 0 = no reading; one binary frame right after the view, the message
+saying ``"depth": true``); ``sensors`` names the body's sensors (``world/sensors.py``:
+``ideal``, ``current``, ``optimus_like``, or a sensors section), sent with the join. A
+world that knows neither ignores both; a client that asks for neither gets nothing new.
+
 Protocol (JSON text frames; one binary frame with the view after an observation that has one)::
 
     -> {"type": "join", "name": "Ada", "kind": "being", "view": 224}
@@ -64,8 +70,8 @@ from dataclasses import fields
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from .api import VERBS, Action, Body, Heard, Media, Observation, Seen, Sound, WorldClient
-from .client import attach_frames
+from .api import VERBS, Action, Body, Contact, Heard, Media, Observation, Seen, Sound, WorldClient
+from .client import attach_frames, join_extras, receive_depth
 
 DEFAULT_PORT = 8800
 TOKEN_FILE = Path(__file__).resolve().parent / "realistic" / ".admin-token"
@@ -112,15 +118,17 @@ def _keep(cls, data: Dict[str, Any]) -> Dict[str, Any]:
     return {k: v for k, v in data.items() if k in names}
 
 
-def observation_from(data: Dict[str, Any], view: Optional[bytes] = None) -> Observation:
+def observation_from(data: Dict[str, Any], view: Optional[bytes] = None,
+                     depth: Optional[bytes] = None) -> Observation:
     """An Observation from the wire, tolerating fields a newer world may add."""
     data = _keep(Observation, data)
     data["seen"] = [_keep(Seen, s) for s in data.get("seen", [])]
     data["heard"] = [_keep(Heard, h) for h in data.get("heard", [])]
     data["sounds"] = [_keep(Sound, s) for s in data.get("sounds", [])]
     data["body"] = _keep(Body, data.get("body", {}))
+    data["body"]["contacts"] = [_keep(Contact, c) for c in data["body"].get("contacts", [])]
     data["media"] = [_keep(Media, m) for m in data.get("media", [])]
-    return Observation.from_dict(data, view=view)
+    return Observation.from_dict(data, view=view, depth=depth)
 
 
 class WorldError(RuntimeError):
@@ -136,7 +144,8 @@ class RealisticWorld(WorldClient):
                  reconnect: bool = True, retries: int = 5, backoff: float = 0.5, audio: bool = False,
                  admin_token: Optional[str] = None, media_size: Optional[int] = None,
                  admin_token_file: Optional[os.PathLike] = None, body: Optional[str] = None,
-                 being_token: Optional[str] = None, being_token_file: Optional[os.PathLike] = None):
+                 being_token: Optional[str] = None, being_token_file: Optional[os.PathLike] = None,
+                 depth: bool = False, sensors=None):
         self.url = normalize_url(url)
         self.being_token = being_token or ""
         self.being_token_file = being_token_file
@@ -148,6 +157,8 @@ class RealisticWorld(WorldClient):
         self.retries = int(retries)
         self.backoff = float(backoff)
         self.want_audio = audio
+        self.depth = bool(depth)              # API 3: a depth image beside the view
+        self.sensors = sensors                # API 3: the body's sensors (world/sensors.py)
         self.media_size = (self.view_size or 224) if media_size is None else int(media_size)
         self.admin_token = admin_token_from(admin_token_file) if admin_token is None else admin_token
         self._sockets: Dict[str, Any] = {}
@@ -198,7 +209,8 @@ class RealisticWorld(WorldClient):
                     if isinstance(view, str):
                         view = view.encode("latin-1")
                     view = bytes(view)
-                obs = observation_from(message["observation"], view=view)
+                depth = receive_depth(message, lambda: socket.recv(timeout=self.timeout))
+                obs = observation_from(message["observation"], view=view, depth=depth)
                 frames = []
                 for _ in range(int(message.get("frames") or 0)):
                     raw = socket.recv(timeout=self.timeout)
@@ -207,7 +219,8 @@ class RealisticWorld(WorldClient):
                 return obs
 
     def _join_message(self, name: str, kind: str, token: str = "") -> str:
-        message = {"type": "join", "name": name, "kind": kind, "view": self.view_size, "media": self.media_size}
+        message = {"type": "join", "name": name, "kind": kind, "view": self.view_size, "media": self.media_size,
+                   **join_extras(self.depth, self.sensors)}
         if self.want_audio:
             message["audio"] = True
         if name in self._unnamed:

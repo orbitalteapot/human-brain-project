@@ -38,7 +38,7 @@ from . import wiring
 
 #: The ``world`` keys the brain perceives (the rest are for learning).
 INPUTS = ("words", "names", "features", "types", "mask", "body", "efference",
-          "interoception", "needs",
+          "interoception", "needs", "build", "depth",   # depth: API 3, a depth sense only
           "bonds", "said", "cues")      # friendship: brain/selfhood/empathy.INPUTS
 #: How much learning progress on an action's consequences adds to the reward.
 CURIOSITY = 1.0
@@ -129,9 +129,11 @@ def objective(trainer, states, batch, metrics: Dict[str, float]):
             imitations.append((log_prob_parts(led, shown), guided))
 
         predicted = model.cerebellum.efference(state["scene_tokens"], state["scene_body_token"],
-                                               state["memory"], world["action"][:, t])
+                                               state["memory"], world["action"][:, t],
+                                               build=state.get("scene_build"))
         change, mask = world["change"][:, t], world["change_mask"][:, t]
-        efferences.append(efference_loss(predicted, change, mask, world["body_change"][:, t]))
+        valid = world["efference_ok"][:, t] if "efference_ok" in world else None   # robot: not clipped
+        efferences.append(efference_loss(predicted, change, mask, world["body_change"][:, t], valid))
         with torch.no_grad():
             errors = _error(predicted, change, mask, world["body_change"][:, t])
             row_progress = [curiosity.observe(f"world:{VERBS[int(v)]}", float(e))

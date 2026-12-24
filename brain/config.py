@@ -25,7 +25,11 @@ MODALITIES = ("text", "hearing", "vision")
 #: ``Seen``/``Heard``/``Sound``/``Body``) — the default for world life. A brain made
 #: with it also has a body: a motor cortex that acts. Never in ``MODALITIES``, so the
 #: default brain, and every checkpoint, is made exactly as before.
-EMBODIED = ("scene",)
+#: ``depth`` (API 3, ``world/sensors.py``): a depth image aligned with its view, as a
+#: robot's depth camera or stereo pair gives it — a small depth encoder whose tokens join
+#: the scene, and things' distances read from the depth instead of the world's. Needs
+#: ``scene``.
+EMBODIED = ("scene", "depth")
 KNOWN_MODALITIES = MODALITIES + EMBODIED
 # <<< embodiment
 
@@ -303,6 +307,10 @@ class Config:
     # brain made with the ``scene`` modality.
     scene_objects: int = 16          # things, voices, sounds and events per moment
     scene_word_tokens: int = 8       # lexicon tokens per kind/name word
+    depth_size: int = 32             # API 3: the depth image's side as the depth encoder reads it
+    # API 3: the sensors of the body it lives in, in the worlds this process makes or joins
+    # (``world/sensors.py``: ideal, current, optimus_like); "" for the ideal senses.
+    body_sensors: str = ""
     motor_weight: float = 0.10       # the actor-critic objective over its own actions
     efference_weight: float = 0.10   # the cerebellum's prediction from its efference copy
     imitation_weight: float = 0.50   # copying the caregiver, while one guides it
@@ -632,7 +640,10 @@ def parse_modalities(value) -> Tuple[str, ...]:
     if "text" not in items:
         raise ValueError("modalities must include text: reading and writing are the "
                          "core's, and every brain has them (e.g. text,hearing)")
-    return tuple(m for m in KNOWN_MODALITIES if m in items)       # embodiment: + scene
+    if "depth" in items and "scene" not in items:
+        raise ValueError("depth is a body's sense: it needs the scene modality too "
+                         "(e.g. text,scene,depth)")
+    return tuple(m for m in KNOWN_MODALITIES if m in items)       # embodiment: + scene, depth
 
 
 def apply_preset(cfg: "Config", name: str) -> "Config":

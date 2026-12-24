@@ -63,6 +63,21 @@ class Being:
     chunk: int = 0
     life: int = 0
     activity: Optional[object] = None     # API 2: activities.ActivityMind (films, books, choices)
+    #: Which body it lives in (``bodies.load``'s argument). None: the body its world says
+    #: it moves (a ``BodiedWorld``, ``body_change.py``), else the human body.
+    body: Optional[object] = None
+
+    @property
+    def build(self) -> List[float]:
+        """Its body descriptor (``brain/embodiment/bodies.py``), as it perceives it."""
+        from . import bodies
+
+        cached = getattr(self, "_build", None)
+        if cached is None or cached[0] is not self.body:
+            descriptor = bodies.load(self.body) if self.body is not None else bodies.of(self.world)
+            cached = (self.body, descriptor.vector())
+            object.__setattr__(self, "_build", cached)
+        return cached[1]
 
     @property
     def stream(self) -> str:
@@ -73,6 +88,7 @@ class Being:
         return self.observation
 
     def perceive(self, cfg) -> Moment:
+        self.perceiver.build = self.build
         moment = self.perceiver.moment(self.observation, self.last_action, self.last_kind,
                                        self.last_agency)
         frame = frame_of(self.observation, cfg) if "vision" in cfg.modalities else None
@@ -303,6 +319,9 @@ class TickRecord:
     change_mask: List[float]
     body_change: List[float]
     said: str = ""
+    #: 0 when the body did not do what was sent (a robot's safety layer refused or clipped
+    #: it, ``Observation.limited``): the efference loss leaves the tick out.
+    efference_ok: float = 1.0
     world: Optional[Dict[str, torch.Tensor]] = None
     text: Optional[torch.Tensor] = None
     video: Optional[torch.Tensor] = None
@@ -335,7 +354,8 @@ def live_tick(being: Being, moment: Moment, sent: Action, chosen: Dict[str, torc
         guide_verb=VERBS.index(shown.verb) if shown.verb in VERBS else 0,
         guide_target=moment.option_of(shown.target), guide_speak=1.0 if shown.say else 0.0,
         action=efference(sent, target_kind(option)), reward=reward, change=things,
-        change_mask=mask, body_change=body_change(moment, after), said=sent.say or "")
+        change_mask=mask, body_change=body_change(moment, after), said=sent.say or "",
+        efference_ok=0.0 if getattr(after, "limited", False) else 1.0)
 
 
 def collate(ticks: Sequence[Sequence[TickRecord]], bootstrap: torch.Tensor, cfg, pad_id: int, *,
@@ -353,7 +373,7 @@ def collate(ticks: Sequence[Sequence[TickRecord]], bootstrap: torch.Tensor, cfg,
     grid = lambda name, kind=torch.float32: torch.tensor(      # noqa: E731
         [[getattr(t, name) for t in row] for row in ticks], dtype=kind)
     for name in ("raw", "speak", "own", "guided", "guide_raw", "guide_speak", "action",
-                 "reward", "body_change"):
+                 "reward", "body_change", "efference_ok"):
         world[name] = grid(name)
     for name in ("verb", "target", "guide_verb", "guide_target"):
         world[name] = grid(name, torch.long)
@@ -509,13 +529,23 @@ class Life:
 
     def __init__(self, trainer, worlds: Sequence[WorldClient], names: Optional[Sequence[str]] = None,
                  guidance: Guidance = fading(), seed: int = 0, say_max: int = 24,
-                 night: Callable[[Observation], bool] = lambda obs: False):
+                 night: Callable[[Observation], bool] = lambda obs: False, body=None):
+        """``body``: the body it lives in (``bodies.load``'s argument). A world that does
+        not move that body itself is lived in through ``bodied.BodiedWorld``; None: the
+        body each world gives (the human body, unless a world says otherwise)."""
         if getattr(trainer.model, "motor_cortex", None) is None:
             raise ValueError("this brain has no body: make it with the scene modality "
                              "(--modalities text,scene)")
         self.trainer = trainer
         self.cfg = trainer.cfg
         self.device = trainer.device
+        if body is not None:
+            from .bodied import BodiedWorld, native_body
+            from . import bodies
+
+            wanted = bodies.load(body)
+            worlds = [w if bodies.of(w).name == wanted.name or native_body(w).name == wanted.name
+                      else BodiedWorld(w, wanted) for w in worlds]
         names = list(names or [f"being-{i}" for i in range(len(worlds))])
         self.beings = [Being(name, world, perceiver=Perceiver(self.cfg.scene_objects))
                        for name, world in zip(names, worlds)]

@@ -139,6 +139,8 @@ Server options (after `--`):
 | `--admin-token-file PATH` | where a token the world makes is kept (default `world/realistic/.admin-token`, mode 0600) |
 | `--library URL` | the owner's library service (`python -m world.library serve`, see "Activities") |
 | `--body NAME` | the body a being lives in unless it joins with another (`"body"` in its join): `world/bodies/NAME.json`, `human_adult` by default, `optimus_like` for a humanoid robot's — its figure, eye height, reach, speeds and skills that take time and can fail (`docs/body.md`) |
+| `--home NAME` | an imported scan of the owner's home (`homes/NAME/house.json`, made by `python -m world.realistic.import_home`) instead of the designed house (`docs/houses.md`) |
+| `--vary [--vary-seed N] [--vary-level 0..1] [--vary-every day\|start]` | the house varied each world day: light, materials, furniture places, clutter, doors, curtains (`variation.json`; the same record the reference world computes; reported in `hello` as `house`) |
 
 **The being's eyes need a GPU display.** `--headless` runs the whole world, including
 people, physics, sight, hearing and scenarios, but renders nothing, so observations come
@@ -318,6 +320,15 @@ Extensions (this world only; a client that does not use them never sees them):
   visitor has the remote — `{"type": "screen"|"radio", "op", "item", "seconds"}` →
   `{"type": "control", ...}` — and `{"type": "catalogue"}`; the `joined` reply says
   where the library is (`"library"`), and each `tick` carries the visitor's own media.
+* API 3: a being's `join` with `"depth": true` gets a depth image aligned with its view
+  (uint16 millimetres, one binary frame right after the view; the message says
+  `"depth": true`), and `"sensors": "optimus_like"` (or a sensors section) gives it a
+  robot's senses with real sensors' errors: a camera model, depth holes and noise,
+  contacts with forces, a battery and a charger, motor temperatures, its room's
+  acoustics on the owner's voice. Without either, a being has its body file's sensors
+  (`--body optimus_like`, or a join's `"body"`: the file's `sensors` section and its
+  battery, `docs/body.md`). `--sensors` sets every being's; the admin `press` pushes or
+  squeezes a being. See `docs/senses.md`.
 
 **The admin token.** Admin calls move bodies and things, set the time, make people
 speak and read the god view, so they are never open. Without `--admin-token` the world

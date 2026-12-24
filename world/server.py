@@ -14,6 +14,10 @@ A being (``world.client.RemoteWorld``)::
     <- {"type": "observation", ...}        after the tick that applied the action
     -> {"type": "leave"}
 
+API 3 (a robot's senses): a being that joins with ``"depth": true`` is given a depth
+image aligned with its view, one binary frame right after the view (the observation says
+``"depth": true``); ``"sensors"`` names its body's sensors (``world/sensors.py``).
+
 API 2 (activities): a being that joins with ``"media": <size>`` is given the film frames
 of a screen it watches at that size; each follows the observation (after the view) as
 one binary frame per ``Media`` with a ``frame_size``, in order, and the message says
@@ -55,7 +59,8 @@ A host is never waited for: lockstep counts beings only.
 
 Admin messages (the realistic world's, ``docs/realistic-world.md``; any connection, each
 with the admin token in ``"token"`` and an ``"id"`` the reply echoes; only ``hello`` is
-open)::
+open, and ``snapshots`` (op begin, end, status) takes the being token too:
+``join_tokens.BEING_MAY``)::
 
     -> {"type": "scenario", "id": 1, "token": T, "name": "false_belief", "options": {...}}
     <- {"type": "scenario", "id": 1, "result": {...}}    the scenario staged; it plays live
@@ -143,7 +148,8 @@ def refusal(client: Optional[str], headers) -> Optional[str]:
 _STATIC = Path(__file__).with_name("static")
 #: The realistic world's admin messages (``docs/realistic-world.md``), spoken here too.
 ADMIN = ("hello", "scenario", "scenario_result", "ask", "advance", "snapshot", "set_time", "log",
-         "say_as", "mark", "cover_mirror", "place", "needs", "control", "catalogue", "household")
+         "say_as", "mark", "cover_mirror", "place", "needs", "control", "catalogue", "household",
+         "snapshots")
 
 
 class Hub:
@@ -172,10 +178,18 @@ class Hub:
             frames = []
             for m in obs.media:                     # a client that did not ask gets no bytes
                 m.frame, m.frame_size = None, 0
-        await socket.send_text(json.dumps({"type": "observation", "observation": obs.to_dict(),
-                                           "view": obs.view is not None, "frames": len(frames)}))
+        depth = obs.depth if self.beings.get(name, {}).get("depth") else None   # API 3
+        message = {"type": "observation", "observation": obs.to_dict(), "view": obs.view is not None,
+                   "frames": len(frames)}
+        if depth is not None:
+            message["depth"] = True
+        else:
+            message["observation"]["depth_size"] = 0
+        await socket.send_text(json.dumps(message))
         if obs.view is not None:
             await socket.send_bytes(obs.view)
+        if depth is not None:
+            await socket.send_bytes(depth)
         for frame in frames:
             await socket.send_bytes(frame)
 
@@ -301,9 +315,12 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
                 if kind_of == "hello":
                     from .household_control import status as household_status
 
+                    from .homes import house_of
+
                     reply.update(world="reference", tick_seconds=TICK_SECONDS, pace=hub.pace,
                                  rendering=bool(world.eyes), scenarios=live_scenarios.names(),
-                                 household_modes=household_status(world))
+                                 household_modes=household_status(world), house=house_of(world),
+                                 body=world.body.name)
                 elif kind_of == "scenario":
                     options = message.get("options") or {}
                     started = live_scenarios.start(world, str(message.get("name", "")),
@@ -382,6 +399,19 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
                     items = world.activities.catalogue() if getattr(world, "activities", None) is not None else []
                     wanted = message.get("of_kind")
                     reply["items"] = [i for i in items if wanted is None or i.get("kind") == wanted]
+                elif kind_of == "snapshots":
+                    # Session replay (docs/research/replay.md): the life's record begins and
+                    # ends the world's snapshot segments, as the realistic world's admin does.
+                    writer = getattr(world, "snapshots", None)
+                    if writer is None:
+                        raise RuntimeError("this world runs without --snapshots")
+                    op = str(message.get("op") or "status")
+                    if op == "begin":
+                        reply.update(writer.begin_session(str(message.get("session") or "")) or {})
+                    elif op == "end":
+                        reply["sealed"] = writer.end_session(str(message.get("session") or ""))
+                    else:
+                        reply.update(writer.status())
                 elif kind_of == "household":
                     reply["household"] = getattr(world, "household", {})
                     reply["people"] = [{"name": p.agent.name, "id": p.agent.id, "present": p.agent.present,
@@ -480,8 +510,16 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
                             media = int(message.get("media") or 0)
                             if hasattr(world, "set_media"):
                                 world.set_media(name, media)
+                            # API 3: the body's sensors, and depth beside the view.
+                            if message.get("sensors") and hasattr(world, "set_sensors"):
+                                try:
+                                    world.set_sensors(name, message["sensors"])
+                                except (ValueError, TypeError) as error:
+                                    await ws.send_text(json.dumps({"type": "error", "error": str(error)}))
+                            if message.get("depth") and hasattr(world, "set_depth"):
+                                world.set_depth(name, True)
                             hub.beings[name] = {"socket": ws, "action": None, "waiting": False,
-                                                "media": media > 0}
+                                                "media": media > 0, "depth": bool(message.get("depth"))}
                             await hub.observation(name, ws)
                         else:
                             hub.visitors[name] = {"socket": ws, "forward": 0.0, "strafe": 0.0, "turn": 0.0,
@@ -634,9 +672,20 @@ def main() -> None:
     parser.add_argument("--household", default=None, help="the household file (default world/household.json)")
     parser.add_argument("--body", default=None, help="the body a being lives in unless it joins with another "
                         "(world/bodies/NAME.json: human_adult by default, optimus_like; docs/body.md)")
+    parser.add_argument("--home", default=None, help="an imported home (homes/NAME or a path) instead of the "
+                        "designed house (docs/houses.md)")
+    parser.add_argument("--vary", action="store_true", help="the house varied (variation.json; docs/houses.md)")
+    parser.add_argument("--vary-seed", type=int, default=None, help="the variation's seed (default --seed)")
+    parser.add_argument("--vary-level", type=float, default=0.5, help="0..1: how far the house is varied")
     parser.add_argument("--admin-token", default=None, help="what a person-runner must show to host people")
     parser.add_argument("--admin-token-file", default=str(Path(__file__).with_name(".admin-token")),
                         help="where the token is kept when none is given (made, readable only by you)")
+    parser.add_argument("--snapshots", default=None,
+                        help="record the world's global state into this folder, always (world/snapshots.py; "
+                             "brain/research/replay.py plays it back)")
+    parser.add_argument("--snapshots-rate", type=float, default=5.0, help="snapshot frames per second of world time")
+    parser.add_argument("--snapshots-when", choices=("always", "session"), default="always",
+                        help="always, or only between the admin messages snapshots begin/end (a life's sessions)")
     parser.add_argument("--being-token-file", default=str(Path(__file__).with_name(".being-token")),
                         help="the being's token: what the life joins with (made, readable only by you, "
                              "if there is none; give the life a copy: --being-token-file)")
@@ -657,9 +706,20 @@ def main() -> None:
         from .library import Library
         library = Library(args.library)
         print(f"The library: {len(library.items)} items from {library.root}")
-    world = World(seed=args.seed, clock=args.clock, start=args.start, people=not args.no_people,
+    from .homes import household_for, place_for
+
+    place = place_for(args.home, args.vary, args.seed if args.vary_seed is None else args.vary_seed,
+                      args.vary_level) if (args.home or args.vary) else None   # docs/houses.md
+    world = World(seed=args.seed, clock=args.clock, start=args.start,
+                  people=not args.no_people and household_for(args.home),
                   weather=args.weather, reveal_reflections=not args.hide_reflections, mind=mind,
-                  library=library, household=args.household, body=args.body)
+                  library=library, household=args.household, body=args.body, place=place)
+    snapshots = None
+    if args.snapshots:
+        from .snapshots import SnapshotWriter
+        snapshots = SnapshotWriter(args.snapshots, rate=args.snapshots_rate,
+                                   mode=args.snapshots_when).attach(world)
+        print(f"Snapshots: {args.snapshots}, {args.snapshots_rate:g} frames a second of world time")
     import uvicorn
 
     from .hosting import owner_token
@@ -676,6 +736,8 @@ def main() -> None:
                            visitors_file=Path(args.visitors_file), allow_guests=args.allow_guests,
                            max_sessions=args.max_sessions),
                 host=args.host, port=args.port, log_level="warning", ws_max_size=MAX_MESSAGE)
+    if snapshots is not None:
+        snapshots.close()
 
 
 if __name__ == "__main__":

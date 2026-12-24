@@ -71,18 +71,20 @@ import torch
 
 
 # ------------------------------------------------------------------ worlds
-def world_factory(spec: str, cfg, seed: int = 0, realtime: bool = False, body: Optional[str] = None
-                  ) -> Callable[[int], object]:
+def world_factory(spec: str, cfg, seed: int = 0, realtime: bool = False, body: Optional[str] = None,
+                  house=None) -> Callable[[int], object]:
     """``fake`` (``brain/embodiment/fake_world.py``), ``inprocess`` (the reference world,
     ``world.World``: its time of day the machine's clock when living in real time), or a
     world served elsewhere (``ws://host:8800/ws``, through ``world.client.RemoteWorld``).
     Returns a function of an index (each being of an accelerated life gets its own
     world). ``body``: the body it lives in (``--body``; ``world/bodies``)."""
-    renders = "vision" in cfg.modalities
+    depth = "depth" in cfg.modalities              # API 3: a depth image beside the view
+    renders = "vision" in cfg.modalities or depth
+    sensors = getattr(cfg, "body_sensors", "") or None
     if spec == "fake":
         from brain.embodiment.fake_world import FakeWorld
 
-        return lambda i: FakeWorld(seed=seed + i, render=renders)
+        return lambda i: FakeWorld(seed=seed + i, render=renders, depth=depth)
     if spec.startswith("robot:"):
         # A robot body (world/robot/, docs/robot.md): the bridge, its hard safety layer
         # and a driver, from the driver configuration named after "robot:".
@@ -91,15 +93,26 @@ def world_factory(spec: str, cfg, seed: int = 0, realtime: bool = False, body: O
         config = spec[len("robot:"):]
         return lambda i: RobotWorld.from_config(config, view_size=max(cfg.image_size, 64) if renders else 0,
                                                 audio="hearing" in cfg.modalities, index=i, seed=seed,
-                                                realtime=realtime)
+                                                realtime=realtime, depth=depth, sensors=sensors,
+                                                body=body)       # API 3: its depth and sensors
     if spec == "inprocess":
         try:
             from world import World          # the reference world
         except ImportError as error:
             raise SystemExit(f"--world inprocess needs world.World ({error}); "
                              f"use --world fake") from error
+        if house is not None and (house.home or house.vary):  # docs/houses.md: a home, or varied
+            from world.homes import household_for, place_for
+
+            return lambda i: _construct(World, seed=seed + i, clock="real" if realtime else "sim",
+                                        eyes=renders, view_size=max(cfg.image_size, 64),
+                                        place=place_for(house.home, house.vary, house.vary_seed + i,
+                                                        house.vary_level),
+                                        people=household_for(house.home), body=body,
+                                        sensors=sensors, depth=depth)
         return lambda i: _construct(World, seed=seed + i, clock="real" if realtime else "sim",
-                                    eyes=renders, view_size=max(cfg.image_size, 64), body=body)
+                                    eyes=renders, view_size=max(cfg.image_size, 64), body=body,
+                                    sensors=sensors, depth=depth)
     try:
         # A world served elsewhere — the realistic world (Godot) or the reference server,
         # which speak one protocol. Its client reconnects and takes the body back.
@@ -109,7 +122,8 @@ def world_factory(spec: str, cfg, seed: int = 0, realtime: bool = False, body: O
                          f"use --world fake or --world inprocess") from error
     return lambda i: _construct(RealisticWorld, url=spec,
                                 view_size=max(cfg.image_size, 64) if renders else 0,
-                                audio="hearing" in cfg.modalities, timeout=120.0, body=body)
+                                audio="hearing" in cfg.modalities, timeout=120.0, body=body,
+                                depth=depth, sensors=sensors)
 
 
 def held_admin_token(args) -> str:
@@ -317,13 +331,14 @@ def accelerated(args, cfg, device) -> int:
         trainer.load(args.checkpoint)
     else:
         trainer.begin_life()
-    make = world_factory(args.world, cfg, args.seed, **body_option(args))
+    make = world_factory(args.world, cfg, args.seed, **body_option(args), **house_choice(args))
     guidance = fading(args.guidance, args.guidance_years) if args.guidance > 0 else 0.0
     from brain.embodiment.identity import Identity
 
     called = Identity.load(args.checkpoint, getattr(args, "name", None)).world_name
     life = Life(trainer, [make(i) for i in range(args.beings)],
-                names=[f"{called}-{i}" for i in range(args.beings)], guidance=guidance)
+                names=[f"{called}-{i}" for i in range(args.beings)], guidance=guidance,
+                body=getattr(args, "body", None))          # --body: a world that cannot move it is wrapped
     began = time.monotonic()
     for step in range(1, args.accelerated + 1):
         metrics = life.step()
@@ -424,7 +439,8 @@ class Living:
             self.research.watch_model(model)
             if self.mind is not None:
                 self.research.watch_toolbox(self.mind.toolbox)
-        self.world = world_factory(args.world, cfg, args.seed, realtime=not args.fast, **body_option(args))(0)
+        self.world = world_factory(args.world, cfg, args.seed, realtime=not args.fast,
+                                   **body_option(args), **house_choice(args))(0)
         if hasattr(self.world, "attach_record"):        # robot: its safety rows, in the record
             self.world.attach_record(getattr(self, "research", None))
         if hasattr(self.world, "admin_token"):                         # life: its key is the being token
@@ -436,11 +452,26 @@ class Living:
                 self.world.token_file = args.being_token_file
         # A world served elsewhere paces the ticks itself (act waits for its step).
         self.paced = args.world not in ("fake", "inprocess")
+        # The body it lives in (--body; docs/body-change.md): a world that cannot move that
+        # body itself (the fake room) is lived in through BodiedWorld; its self is told which.
+        from brain.embodiment import bodies as body_kinds
+
+        if getattr(args, "body", None):
+            from brain.embodiment.bodied import BodiedWorld, native_body
+
+            wanted = body_kinds.load(args.body)
+            if body_kinds.of(self.world).name != wanted.name and native_body(self.world).name != wanted.name:
+                self.world = BodiedWorld(self.world, wanted)
+        self.form = body_kinds.of(self.world).title
+        # Session replay (docs/research/replay.md): the world's snapshots while a research
+        # session is open, sealed into the record when it ends.
+        self.snapshots = self._replay() if self.research is not None else None
         # >>> life: it joins as its name, or by a handle no one calls it by while it has none
         called = self.identity.world_name
         self.being = Being(called, self.world, perceiver=Perceiver(cfg.scene_objects))
         self.being.observation = self._join(args.kind)
-        self.body.inhabit(args.world, self.identity.name or "someone with no name yet")
+        self.body.inhabit(args.world, self.identity.name or "someone with no name yet", form=self.form)
+        self.house, self.house_move = note_move(args, self.world)   # the designed house, or its home
         print(self.identity.describe())
         self.recorder = Recorder(cfg, self.session.tokenizer.pad_id, called)
         self.night = self._night()
@@ -461,9 +492,29 @@ class Living:
             self.research.life_start(
                 checkpoint=args.checkpoint, name=self.identity.name or called, world=args.world,
                 preset=getattr(args, "preset", None), modalities=cfg.modalities,
-                stage="realtime")
+                stage="realtime", house=self.house)
+            if self.house_move is not None:                                  # docs/houses.md: moving in
+                self.research.write("world", self.house_move)
             with self.lock:                       # a session left open asked not to learn
                 self._learning_changed(self.research.learning())
+
+    def _replay(self):                                                # research: replay
+        """Wire the world's snapshots to the record (``replay.wire``): the reference world
+        in process gets a writer in the record's ``replay/`` folder, recording while a
+        session is open; a world over a socket (the realistic world, or the reference
+        server, started with ``--snapshots DIR``) is asked over its admin socket when a
+        session begins and ends. A world that keeps none (the fake room, a robot) gets
+        nothing. Returns the writer (closed when the life ends) or None."""
+        from brain.embodiment.bodied import BodiedWorld
+        from brain.research import replay
+
+        world = self.world.world if isinstance(self.world, BodiedWorld) else self.world
+        try:
+            return replay.wire(self.research.record, world)
+        except Exception as error:  # noqa: BLE001 — replay is extra; the record goes on
+            self.research.note(f"replay: the world's snapshots are not recorded "
+                               f"({type(error).__name__}: {error})")
+            return None
 
     # >>> friendship ------------------------------------------------ docs/friendship.md
     def _befriend(self) -> None:
@@ -627,7 +678,7 @@ class Living:
         else:
             self.being.name = name
         self.recorder.name = name
-        self.body.inhabit(self.args.world, name)
+        self.body.inhabit(self.args.world, name, form=getattr(self, "form", ""))
         print(f"[name] {given_by} named it {name}." + (f" (It was {previous}.)" if previous else ""))
     # <<< life
 
@@ -1249,6 +1300,19 @@ class Living:
             server = getattr(self.args, "_feature_server", None)
             if server is not None:
                 server.stop()
+            snapshots, self.snapshots = getattr(self, "snapshots", None), None
+            if snapshots is not None and hasattr(snapshots, "close"):  # research: replay
+                try:
+                    # A session still open: its last segment is sealed now, and given its
+                    # row (segments a session's end already gave a row are not again).
+                    sealed = [{k: v for k, v in info.items() if k != "_returned"}
+                              for info in snapshots.close() if not info.get("_returned")]
+                    if sealed and self.research is not None and not self._stopped:
+                        from brain.research import replay
+
+                        replay.seal(self.research.record, sealed)
+                except Exception as error:  # noqa: BLE001 — the record goes on
+                    print(f"[replay] the last snapshots were not sealed: {type(error).__name__}: {error}")
             if self.research is not None and not self._stopped:        # research
                 self._stopped = True
                 self.research.life_stop(reason=reason, ticks=self.timing["ticks"],
@@ -1256,6 +1320,42 @@ class Living:
                                         nights=len(self.nights))
                 if self._owns_research:
                     self.research.close()
+
+
+def house_options(args):
+    """--home / --vary as one value (world_factory's ``house``)."""
+    seed = getattr(args, "vary_seed", None)
+    return argparse.Namespace(home=getattr(args, "home", None), vary=bool(getattr(args, "vary", False)),
+                              vary_seed=int(getattr(args, "seed", 0) if seed is None else seed),
+                              vary_level=float(getattr(args, "vary_level", 0.5)))
+
+
+def house_choice(args) -> dict:
+    """world_factory's ``house`` keyword, only when --home or --vary asks for one."""
+    options = house_options(args)
+    return {"house": options} if options.home or options.vary else {}
+
+
+def note_move(args, world):
+    """The house it lives in, in its house history beside the checkpoint; a move (the
+    designed house -> its home) is said, and goes in the research record (a ``world`` row,
+    kind ``house.move``; the house itself in ``life.start``). A world served elsewhere is
+    asked (hello) — its house is the world PC's --home, which --home here only checks.
+    Returns (the house, the move or None)."""
+    from world.homes import house_of, note_house
+
+    house = house_of(world)
+    wanted = getattr(args, "home", None)
+    if not house:
+        return {}, None
+    name = str(house.get("name") or "designed")
+    if wanted and wanted != name and Path(str(wanted)).name != name:
+        print(f"[house] --home {wanted}, but the world is {name!r}: start the world with --home {wanted}")
+    move = note_house(args.checkpoint, house, str(args.world))
+    if move is not None:
+        print(f"[house] it {move['text']} (its memories of the old house are kept; "
+              f"{args.checkpoint.name}.houses.json)")
+    return house, move
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1324,6 +1424,14 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--log-every", type=int, default=20)
     parser.add_argument("--total-steps", type=int, default=200_000)
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--home", default=None,
+                        help="live in an imported home (world/realistic/homes/NAME, made by python -m "
+                             "world.realistic.import_home) instead of the designed house; a world served "
+                             "elsewhere is started with --home there (docs/houses.md)")
+    parser.add_argument("--vary", action="store_true",
+                        help="the in-process house varied (light, materials, furniture, clutter, doors)")
+    parser.add_argument("--vary-seed", type=int, default=None, help="its seed (default --seed)")
+    parser.add_argument("--vary-level", type=float, default=0.5, help="0 (as drawn) .. 1 (the full ranges)")
     parser.add_argument("--device", default="auto")
     parser.add_argument("--preset", default=None)
     parser.add_argument("--set", action="append", metavar="field=value")

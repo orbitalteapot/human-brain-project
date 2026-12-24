@@ -5,6 +5,13 @@ extends RefCounted
 
 const C = preload("res://scripts/consts.gd")
 
+# The plan heading each oriented placeholder is drawn facing. A piece facing elsewhere (an
+# imported home's, or one turned by the importer) is drawn the same way and turned.
+const BUILT_FACING := {"sofa": -PI / 2.0, "counter": -PI / 2.0, "sink": -PI / 2.0, "television": PI / 2.0,
+	"fire": 0.0, "fridge": -PI / 2.0, "oven": -PI / 2.0, "dishwasher": -PI / 2.0, "washer": -PI / 2.0,
+	"toilet": -PI / 2.0, "chair": -PI / 2.0, "storage": -PI / 2.0, "dresser": -PI / 2.0, "stairs": -PI / 2.0,
+	"bathtub": -PI / 2.0}
+
 
 static func mesh(m: Mesh, mat: Material, pos: Vector3, parent: Node3D, rot: Vector3 = Vector3.ZERO) -> MeshInstance3D:
 	var mi = MeshInstance3D.new()
@@ -71,6 +78,25 @@ static func furniture(furn: Dictionary, assets) -> Node3D:
 	var kind = str(furn["kind"])
 	var wood = assets.material("wood")
 	var dark = assets.material("wood_dark")
+	var turn = 0.0
+	if BUILT_FACING.has(kind):
+		var facing = furn.get("facing", null)
+		if kind == "television" and furn.get("screen", null) != null:
+			facing = atan2(float(furn["screen"][1]), float(furn["screen"][0]))
+		if facing != null:
+			turn = wrapf(float(facing) - float(BUILT_FACING[kind]), -PI, PI)
+			if absf(turn) < 0.05:
+				turn = 0.0
+	var outer = root
+	if turn != 0.0:
+		root = Node3D.new()
+		root.name = "turned"
+		root.rotation.y = turn
+		outer.add_child(root)
+		if absf(absf(turn) - PI / 2.0) < PI / 4.0:
+			var swap = w
+			w = d
+			d = swap
 	match kind:
 		"bed":
 			_bed(root, furn, w, d, top, assets)
@@ -79,7 +105,7 @@ static func furniture(furn: Dictionary, assets) -> Node3D:
 			box(Vector3(w + 0.02, 0.04, d + 0.02), dark, Vector3(0, top - 0.02, 0), root)
 			box(Vector3(w * 0.8, 0.12, 0.01), dark, Vector3(0, top - 0.16, d * 0.5 + 0.005), root)
 		"sofa":
-			_sofa(root, furn, assets)
+			_sofa(root, furn, assets, turn, w, d)
 		"fire":
 			_hearth(root, w, d, top, assets)
 		"counter", "sink":
@@ -141,9 +167,60 @@ static func furniture(furn: Dictionary, assets) -> Node3D:
 				box(Vector3(w, 0.03, d / 4.0 - 0.015), wood, Vector3(0, top - 0.015, -d * 0.5 + (i + 0.5) * d / 4.0), root)
 			for sx in [-1.0, 1.0]:
 				box(Vector3(0.06, top - 0.03, d * 0.9), dark, Vector3(sx * (w * 0.5 - 0.1), (top - 0.03) * 0.5, 0), root)
+		"fridge":
+			var white = assets.plain(C.color_of(furn.get("color", [0.9, 0.9, 0.88])), 0.3, 0.1)
+			box(Vector3(w, top, d - 0.04), white, Vector3(0, top * 0.5, -0.02), root)
+			var split = top * 0.62
+			box(Vector3(w - 0.02, split - 0.02, 0.04), white, Vector3(0, split * 0.5, d * 0.5 - 0.02), root)
+			box(Vector3(w - 0.02, top - split - 0.02, 0.04), white, Vector3(0, split + (top - split) * 0.5, d * 0.5 - 0.02), root)
+			var steel = assets.material("metal")
+			box(Vector3(0.02, 0.35, 0.03), steel, Vector3(w * 0.5 - 0.08, split - 0.25, d * 0.5 + 0.015), root)
+			box(Vector3(0.02, 0.25, 0.03), steel, Vector3(w * 0.5 - 0.08, split + 0.2, d * 0.5 + 0.015), root)
+		"oven", "dishwasher", "washer":
+			var white2 = assets.plain(C.color_of(furn.get("color", [0.88, 0.88, 0.86])), 0.35, 0.1)
+			box(Vector3(w, top, d), white2, Vector3(0, top * 0.5, 0), root)
+			if kind == "washer":
+				var door = cyl(minf(w, top) * 0.3, 0.03, assets.plain(Color(0.25, 0.3, 0.35), 0.1, 0.5),
+					Vector3(0, top * 0.45, d * 0.5 + 0.01), root, -1.0, Vector3(PI / 2.0, 0, 0))
+				door.name = "door"
+			else:
+				box(Vector3(w * 0.8, top * 0.5, 0.01), assets.plain(Color(0.08, 0.08, 0.09), 0.15, 0.3),
+					Vector3(0, top * 0.45, d * 0.5 + 0.005), root)
+				box(Vector3(w * 0.6, 0.02, 0.03), assets.material("metal"), Vector3(0, top * 0.78, d * 0.5 + 0.02), root)
+		"toilet":
+			var porcelain = assets.plain(Color(0.95, 0.95, 0.94), 0.15, 0.05)
+			cyl(minf(w, d) * 0.22, 0.38, porcelain, Vector3(0, 0.19, d * 0.08), root, minf(w, d) * 0.28)
+			box(Vector3(w * 0.9, maxf(top - 0.38, 0.3), d * 0.25), porcelain, Vector3(0, 0.38 + maxf(top - 0.38, 0.3) * 0.5, -d * 0.36), root)
+			cyl(minf(w, d) * 0.3, 0.03, porcelain, Vector3(0, 0.4, d * 0.1), root)
+		"bathtub":
+			var enamel = assets.plain(Color(0.95, 0.95, 0.94), 0.15, 0.05)
+			box(Vector3(w, top - 0.05, d), enamel, Vector3(0, (top - 0.05) * 0.5, 0), root)
+			box(Vector3(w - 0.12, 0.02, d - 0.12), assets.plain(Color(0.82, 0.86, 0.88), 0.05, 0.1), Vector3(0, top - 0.04, 0), root)
+		"chair":
+			var wood_c = assets.material("wood")
+			var seat_h = minf(0.46, top)
+			box(Vector3(w, 0.04, d), wood_c, Vector3(0, seat_h - 0.02, 0), root)
+			for sx in [-1.0, 1.0]:
+				for sz in [-1.0, 1.0]:
+					box(Vector3(0.04, seat_h - 0.04, 0.04), wood_c, Vector3(sx * (w * 0.5 - 0.04), (seat_h - 0.04) * 0.5, sz * (d * 0.5 - 0.04)), root)
+			if top > seat_h + 0.1:
+				box(Vector3(w, top - seat_h, 0.04), wood_c, Vector3(0, seat_h + (top - seat_h) * 0.5, -d * 0.5 + 0.02), root)
+		"storage", "dresser":
+			box(Vector3(w, top, d - 0.02), wood, Vector3(0, top * 0.5, -0.01), root)
+			var doors2 = maxi(1, int(round(w / 0.5)))
+			for i in doors2:
+				var x2 = -w * 0.5 + (i + 0.5) * w / doors2
+				box(Vector3(w / doors2 - 0.02, top - 0.06, 0.02), dark, Vector3(x2, top * 0.5, d * 0.5 - 0.01), root)
+				box(Vector3(0.015, 0.1, 0.02), assets.material("metal"), Vector3(x2 + w / doors2 * 0.35, top * 0.55, d * 0.5 + 0.01), root)
+		"stairs":
+			var steps = maxi(2, int(top / 0.18))
+			for i in steps:
+				var h = top * (i + 1) / steps
+				var depth = d / steps
+				box(Vector3(w, h, depth), wood, Vector3(0, h * 0.5, d * 0.5 - (i + 0.5) * depth), root)
 		_:
 			box(Vector3(w, top, d), assets.plain(C.color_of(furn.get("color", [0.5, 0.4, 0.3]))), Vector3(0, top * 0.5, 0), root)
-	return root
+	return outer
 
 
 static func _bed(root: Node3D, furn: Dictionary, w: float, d: float, top: float, assets) -> void:
@@ -168,16 +245,26 @@ static func _bed(root: Node3D, furn: Dictionary, w: float, d: float, top: float,
 	box(blanket, assets.material("fabric", Color(0.36, 0.45, 0.62)), -head_g * (length * 0.5 - blanket_len * 0.5) + Vector3(0, top + 0.02, 0), root)
 
 
-static func _sofa(root: Node3D, furn: Dictionary, assets) -> void:
+static func _sofa(root: Node3D, furn: Dictionary, assets, turn: float = 0.0, w: float = -1.0, d: float = -1.0) -> void:
+	# Drawn facing plan -y; ``turn`` is how far the parent turns it (its boxes are brought
+	# into that frame).
 	var fabric = assets.material("fabric", C.color_of(furn.get("color", [0.62, 0.25, 0.22])))
 	var centre: Vector2 = furn["center"]
+	var quarter = absf(absf(turn) - PI / 2.0) < PI / 4.0 and turn != 0.0
 	for b in furn["boxes"]:
-		var bc = Vector2((float(b[0]) + float(b[2])) * 0.5, (float(b[1]) + float(b[3])) * 0.5) - centre
-		var size = Vector3(float(b[2]) - float(b[0]), float(b[4]) - 0.08, float(b[3]) - float(b[1]))
+		var bc = (Vector2((float(b[0]) + float(b[2])) * 0.5, (float(b[1]) + float(b[3])) * 0.5) - centre).rotated(-turn)
+		var sx = float(b[2]) - float(b[0])
+		var sz = float(b[3]) - float(b[1])
+		if quarter:
+			var swap = sx
+			sx = sz
+			sz = swap
+		var size = Vector3(sx, float(b[4]) - 0.08, sz)
 		box(size, fabric, Vector3(bc.x, 0.08 + size.y * 0.5, -bc.y), root)
 	var ext: Array = furn["extent"]
-	var w = float(ext[2]) - float(ext[0])
-	var d = float(ext[3]) - float(ext[1])
+	if w < 0.0:
+		w = float(ext[2]) - float(ext[0])
+		d = float(ext[3]) - float(ext[1])
 	for sx in [-1.0, 1.0]:
 		box(Vector3(0.16, 0.62 - 0.08, d), fabric, Vector3(sx * (w * 0.5 - 0.08), 0.08 + 0.27, 0), root)
 	var dark = assets.material("wood_dark")
@@ -365,6 +452,49 @@ static func thing(t, assets) -> Node3D:
 				rim.inner_radius = 0.205
 				rim.outer_radius = 0.235
 				mesh(rim, wicker, Vector3(0, 0.25, 0), root)
+		"mug":
+			if model == null:
+				var glaze = assets.plain(col, 0.3)
+				cyl(0.04, 0.095, glaze, Vector3(0, 0.0475, 0), root, 0.042, Vector3.ZERO, true)
+				var ring = TorusMesh.new()
+				ring.inner_radius = 0.02
+				ring.outer_radius = 0.028
+				mesh(ring, glaze, Vector3(0.045, 0.05, 0), root, Vector3(PI / 2.0, 0, 0))
+		"plate":
+			if model == null:
+				cyl(0.11, 0.015, assets.plain(col, 0.2), Vector3(0, 0.0075, 0), root, 0.12)
+		"bottle":
+			if model == null:
+				var glass = assets.plain(Color(col.r, col.g, col.b, 0.85), 0.1, 0.2)
+				cyl(0.035, 0.18, glass, Vector3(0, 0.09, 0), root)
+				cyl(0.013, 0.07, glass, Vector3(0, 0.215, 0), root, 0.012)
+		"vase":
+			if model == null:
+				cyl(0.05, 0.22, assets.plain(col, 0.25), Vector3(0, 0.11, 0), root, 0.035)
+		"plant":
+			if model == null:
+				cyl(0.07, 0.12, assets.plain(Color(0.6, 0.35, 0.22), 0.9), Vector3(0, 0.06, 0), root, 0.085)
+				sphere(0.11, assets.plain(col, 0.8), Vector3(0, 0.2, 0), root, Vector3(1.0, 0.9, 1.0))
+		"magazine":
+			if model == null:
+				box(Vector3(0.21, 0.008, 0.28), assets.plain(col, 0.5), Vector3(0, 0.004, 0), root)
+		"toy":
+			if model == null:
+				box(Vector3(0.08, 0.08, 0.08), assets.plain(col, 0.5), Vector3(0, 0.04, 0), root)
+				sphere(0.035, assets.plain(col.lightened(0.3), 0.5), Vector3(0, 0.11, 0), root)
+		"keys":
+			if model == null:
+				var ring2 = TorusMesh.new()
+				ring2.inner_radius = 0.012
+				ring2.outer_radius = 0.016
+				mesh(ring2, assets.plain(col, 0.3, 0.9), Vector3(0, 0.003, 0), root)
+				box(Vector3(0.05, 0.004, 0.015), assets.plain(col, 0.3, 0.9), Vector3(0.035, 0.003, 0), root)
+		"remote":
+			if model == null:
+				box(Vector3(0.05, 0.02, 0.16), assets.plain(col, 0.4), Vector3(0, 0.01, 0), root)
+		"candle":
+			if model == null:
+				cyl(0.025, 0.12, assets.plain(col, 0.6), Vector3(0, 0.06, 0), root)
 		_:
 			if model == null:
 				box(Vector3(t.size, t.size, t.size), assets.plain(col), Vector3(0, t.size * 0.5, 0), root)

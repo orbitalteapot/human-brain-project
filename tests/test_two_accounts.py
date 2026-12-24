@@ -619,15 +619,18 @@ def test_the_life_lives_in_the_reference_world_with_its_being_token_alone(tmp_pa
     from world import World
     from world.realistic_client import RealisticWorld, WorldError
 
+    from world.snapshots import SnapshotWriter
+
     monkeypatch.setenv("WORLD_ADMIN_TOKEN", ADMIN)          # in the environment: never taken by the life
     monkeypatch.delenv("WORLD_BEING_TOKEN", raising=False)
-    monkeypatch.setattr(server, "ADMIN", server.ADMIN + ("snapshots",))   # the replay's message (merged later)
+    assert "snapshots" in server.ADMIN
     import test_world_server
 
     monkeypatch.setattr(test_world_server, "ADMIN", ADMIN)
     monkeypatch.setattr(test_world_server, "BEING", BEING)
     being_file = _token_file(tmp_path / "world-being-token", BEING)
     world = World(seed=0, start="12:00", people=False)
+    SnapshotWriter(tmp_path / "snapshots", mode="session").attach(world)    # --snapshots-when session
     with serving(world, pace="lockstep") as port:
         url = f"ws://127.0.0.1:{port}/ws"
         living = _tiny_life(tmp_path, url, being_file)
@@ -643,7 +646,12 @@ def test_the_life_lives_in_the_reference_world_with_its_being_token_alone(tmp_pa
                             lambda: client.snapshot(), lambda: client._call("snapshots", op="erase")):
                 with pytest.raises(WorldError, match="admin token"):
                     refused()
-            assert client._call("snapshots", op="status")["type"] == "snapshots"   # BEING_MAY
+            # The replay's snapshots, as its record drives them (replay.RemoteSnapshots): BEING_MAY.
+            assert client._call("snapshots", op="begin", session="s-1")["type"] == "snapshots"
+            living.run(2)
+            sealed = client._call("snapshots", op="end", session="s-1")["sealed"]
+            assert sealed and all(info["file"] for info in sealed)
+            assert client._call("snapshots", op="status")["sessions"] == []
             # The owner's tools keep the admin token.
             owner = RealisticWorld(url, admin_token=ADMIN)
             try:
@@ -692,7 +700,8 @@ def test_the_life_lives_in_the_godot_world_with_its_being_token_alone(tmp_path, 
         pytest.skip("no Godot 4.3+ binary (GODOT_BIN)")
     monkeypatch.delenv("WORLD_ADMIN_TOKEN", raising=False)
     monkeypatch.delenv("WORLD_BEING_TOKEN", raising=False)
-    server = GodotWorld(extra=["--no-people"])
+    server = GodotWorld(extra=["--no-people", "--snapshots", str(tmp_path / "snapshots"),
+                               "--snapshots-when", "session"])
     try:
         being = server.being_token_file.read_text().strip()
         living = _tiny_life(tmp_path, server.url, server.being_token_file)
@@ -708,10 +717,11 @@ def test_the_life_lives_in_the_godot_world_with_its_being_token_alone(tmp_path, 
                             lambda: client._call("snapshots", op="erase")):
                 with pytest.raises(WorldError, match="admin token"):
                     refused()
-            # Past the token check (this world has no snapshots yet: an unknown message, not a refusal).
-            with pytest.raises(WorldError) as passed:
-                client._call("snapshots", op="status")
-            assert "admin token" not in str(passed.value)
+            # The replay's snapshots, as its record drives them (replay.RemoteSnapshots): BEING_MAY.
+            begun = client._call("snapshots", op="begin", session="s-1")
+            assert begun.get("session") == "s-1" and "error" not in begun, begun
+            living.run(2)
+            assert "error" not in client._call("snapshots", op="end", session="s-1")
             assert server.client().snapshot()                            # the owner's token: everything
         finally:
             living.close()

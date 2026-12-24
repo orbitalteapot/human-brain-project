@@ -22,6 +22,14 @@ copy predicts its own next posture and motion, and nobody else's.
 
 The copy and the no-action row start at zero, so at birth both predictions are the same
 and it claims no agency at all; anything it claims later was learned by being right.
+
+**Which body.** The same command moves a human body and a robot's differently: forward
+at 1.0 is 1.4 m/s in one, 0.6 m/s in the other. The forward model reads the body
+descriptor (``brain/embodiment/bodies.py``) twice: into its context (what this body is
+like), and as a **gain on the efference copy**, per component (how much of each
+command this body does). Both start at zero — a gain of exactly one — so a brain made
+before them predicts exactly as it did; what they come to hold is learned by being right
+in more than one body (``docs/body-change.md``).
 """
 
 from __future__ import annotations
@@ -32,6 +40,8 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+from .bodies import DESCRIPTOR
+from .scene import BodyInput, build_of
 from .senses import CHANGE, EFFERENCE, PROPRIOCEPTION
 
 
@@ -50,6 +60,9 @@ class EfferenceModel(nn.Module):
                                    nn.Linear(hidden, len(CHANGE)))
         self.body = nn.Sequential(nn.Linear(width, hidden), nn.GELU(),
                                   nn.Linear(hidden, len(PROPRIOCEPTION)))
+        # Which body (zero at first: a gain of one, no context; no random draws).
+        self.build = BodyInput(len(DESCRIPTOR), hidden)
+        self.gain = BodyInput(len(DESCRIPTOR), len(EFFERENCE))
 
     @property
     def dtype(self) -> torch.dtype:
@@ -62,13 +75,18 @@ class EfferenceModel(nn.Module):
         return self.thing(per_thing), self.body(torch.cat([body, context, intent], dim=-1))
 
     def forward(self, things: torch.Tensor, body: torch.Tensor, memory: torch.Tensor,
-                action: torch.Tensor) -> Dict[str, torch.Tensor]:
+                action: torch.Tensor, build: Optional[torch.Tensor] = None
+                ) -> Dict[str, torch.Tensor]:
         """``things`` [B, N, D] and ``body`` [B, D] (the scene cortex's tokens),
-        ``memory`` [B, M], ``action`` [B, len(EFFERENCE)] the efference copy."""
+        ``memory`` [B, M], ``action`` [B, len(EFFERENCE)] the efference copy, ``build``
+        [B, len(DESCRIPTOR)] which body (the human body's when None)."""
         dtype = self.dtype
         things, body = things.to(dtype), body.to(dtype)
-        context = self.context(memory.to(dtype))
-        intent = self.copy(action.to(dtype))
+        build = build_of({} if build is None else {"build": build}, things.shape[0],
+                         things.device, dtype)
+        context = self.context(memory.to(dtype)) + self.build(build)
+        action = action.to(dtype)
+        intent = self.copy(action * (1.0 + self.gain(build)))
         null = self.null.to(dtype).expand_as(intent)
         things_with, body_with = self._predict(things, body, context, intent)
         things_without, body_without = self._predict(things, body, context, null)
@@ -100,7 +118,8 @@ def felt_agency(model, outputs: Dict[str, torch.Tensor], copies: torch.Tensor):
     **felt agency**: how much knowing its action improved the prediction of what changed
     (things that changed, and its own body), in [0, 1]."""
     predicted = model.cerebellum.efference(outputs["scene_tokens"], outputs["scene_body_token"],
-                                           outputs["memory"], copies.to(outputs["memory"].device))
+                                           outputs["memory"], copies.to(outputs["memory"].device),
+                                           build=outputs.get("scene_build"))
 
     def feel(changes, masks, body_changes) -> torch.Tensor:
         device = predicted["things"].device
@@ -115,13 +134,22 @@ def felt_agency(model, outputs: Dict[str, torch.Tensor], copies: torch.Tensor):
 
 
 def efference_loss(out: Dict[str, torch.Tensor], change: torch.Tensor, mask: torch.Tensor,
-                   body_change: torch.Tensor) -> torch.Tensor:
-    """Both predictions, scored against what happened (things in view at both ticks)."""
+                   body_change: torch.Tensor, valid: Optional[torch.Tensor] = None) -> torch.Tensor:
+    """Both predictions, scored against what happened (things in view at both ticks).
+    ``valid`` ``[B]``: 0 for a being whose body did not do what was sent this tick (a
+    robot's safety layer refused or clipped it): its tick is left out."""
+    if valid is not None:
+        mask = mask.float() * valid.float().unsqueeze(-1)
     weights = mask.float().unsqueeze(-1)
     count = weights.sum().clamp_min(1.0) * change.shape[-1]
     target = change.float().detach()
     things = sum((F.smooth_l1_loss(out[k].float(), target, reduction="none") * weights).sum()
                  / count for k in ("things", "things_null"))
     target = body_change.float().detach()
-    body = sum(F.smooth_l1_loss(out[k].float(), target) for k in ("body", "body_null"))
+    if valid is None:
+        body = sum(F.smooth_l1_loss(out[k].float(), target) for k in ("body", "body_null"))
+    else:
+        rows = valid.float().to(target.device)
+        body = sum((F.smooth_l1_loss(out[k].float(), target, reduction="none").mean(-1) * rows).sum()
+                   / rows.sum().clamp_min(1.0) for k in ("body", "body_null"))
     return 0.5 * (things + body)
