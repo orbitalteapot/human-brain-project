@@ -451,6 +451,12 @@ class Person:
 		var truth := _truth(t)
 		beliefs[thing_id] = truth
 		others.get_or_add(actor.id, {})[thing_id] = truth.duplicate()
+		# And the one who did it, seeing me watch, knows I saw it (A believes B believes what B
+		# could see while A saw B). The reference world leaves this to the doer's next look,
+		# which a box closed straight after can come too late for.
+		var doer = actor.controller
+		if doer != null and doer.has_method("sees") and doer.sees(agent):
+			doer.others.get_or_add(agent.id, {})[thing_id] = truth.duplicate()
 		if world.things.has(str(t.on)) and world.things[str(t.on)].lid:
 			var kinds: Array = inside.get_or_add(str(t.on), [])
 			if not kinds.has(t.kind):

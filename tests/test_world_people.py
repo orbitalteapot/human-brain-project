@@ -426,9 +426,11 @@ def test_godot_a_person_turns_to_what_they_put_a_thing_in():
 @needs_godot
 def test_godot_a_person_seeing_it_done_knows_and_one_who_does_not_does_not():
     """The reference world's witness, in Godot: who sees someone put a thing somewhere knows
-    where it went at once, and that they know it (second order); who does not, does not."""
+    where it went at once, and that they know it (second order); who does not, does not. The
+    one who did it, seeing them watch, knows they saw it (Godot does not wait for a look)."""
     out = godot_people_checks("witness")
     assert out["on"] == "basket" and out["mara_before"] != "basket"
     assert out["mara"] == "basket" and out["mara_of_teo"] == "basket"
     assert out["ilse"] != "basket"
+    assert out["teo_of_mara"] == "basket" and out["teo_of_ilse"] != "basket"
     assert "Teo thinks the ball is in the basket" in out["asked"]

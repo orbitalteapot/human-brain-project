@@ -268,10 +268,14 @@ func _witness() -> Dictionary:
 	var before = mara.where_is("ball")
 	world._verb(teo, "put", "basket")
 	var of_teo = mara.others.get(teo.id, {}).get("ball", null)
+	var of_mara = teo.controller.others.get(world.agent("Mara").id, {}).get("ball", null)
+	var of_ilse = teo.controller.others.get(world.agent("Ilse").id, {}).get("ball", null)
 	var ilse_now = ilse.where_is("ball")
 	return {"on": world.things["ball"].on, "mara_before": before["where"] if before != null else null,
 		"mara": mara.where_is("ball")["where"], "mara_of_teo": of_teo["where"] if of_teo != null else null,
 		"ilse": ilse_now["where"] if ilse_now != null else null,
+		"teo_of_mara": of_mara["where"] if of_mara != null else null,
+		"teo_of_ilse": of_ilse["where"] if of_ilse != null else null,
 		"asked": world.ask("Mara", "Where does Teo think the ball is?")}
 
 
