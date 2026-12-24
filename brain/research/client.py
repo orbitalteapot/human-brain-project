@@ -1,4 +1,6 @@
-"""A researcher's commands against the living entity's research API.
+"""The life's research API, from a researcher's PC or a protocol (``docs/research/contract.md`` §3).
+
+From the command line, beside ``verify|sessions|head``::
 
     python -m brain.research begin --life http://spark:8080 --token-file ~/.hbp/research-token \\
         --title "first visit" --protocol greeting-v1 --participant Anna:researcher --no-learn
@@ -7,11 +9,29 @@
     python -m brain.research end   --life http://spark:8080 --token-file ... s-20270105-140200-a1b2
     python -m brain.research state --life http://spark:8080 --token-file ...
 
+From code (a protocol's live mode, the daily battery)::
+
+    client = ResearchClient("http://spark:8080", token_from())
+    sid = client.begin("Mirror mark", protocol="mirror-mark@1", participants=[...], learn=False)
+    client.mark("mark placed", who="Anna")
+    client.row("measure", {"name": "awareness", "result": {...}, "fork": True})
+    client.end(sid, "done")
+
 The life owns the record's writer lock, so while it lives every write goes through its
-API (``docs/research/contract.md`` section 3). The address must be on the home network
-(``world/home_network.py``) and is reached with no proxy and no redirect: nothing leaves
-the house. Without ``--life`` the same commands write the record at ``--root`` directly,
-for when no life is running (a conversation in ``talk.py``, a session prepared ahead).
+API. Every call carries ``Authorization: Bearer <token>``. The address must be on the home
+network (``world/home_network.py``): anything else is refused before a byte is sent, the
+environment's proxy settings are ignored and no redirect is followed — nothing leaves the
+house. The token is ``research/.token`` on the life's machine (a copy goes to each
+researcher), or ``--token-file``/``--token``/``$RESEARCH_TOKEN``.
+
+Without ``--life`` the commands write the record at ``--root`` directly, for when no life
+is running (a conversation in ``talk.py``, a session prepared ahead); while a life holds
+the record they refuse and say to use ``--life``.
+
+``row`` writes a protocol's own kinds (``brain/research/rows.py``) through
+``POST /api/research/rows``. A life whose API does not have that call yet answers 404;
+the row then goes in as a ``note`` holding its JSON (``fallback="note"``, the default),
+so nothing a protocol measured is lost, and the client says so once.
 """
 
 from __future__ import annotations
@@ -21,48 +41,136 @@ import os
 import urllib.error
 import urllib.request
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional, Sequence
 
-from .capture import TOKEN_FILE
 from .record import DEFAULT_ROOT, RecordLocked, ResearchRecord
+
+#: The token's file in the record's folder (``research/.token`` on the life's machine).
+TOKEN_NAME = ".token"
+#: Where the token is when nothing else says (contract §3); a researcher keeps a copy.
+TOKEN_FILE = DEFAULT_ROOT / TOKEN_NAME
+TOKEN_ENV = "RESEARCH_TOKEN"
 
 COMMANDS = ("begin", "end", "mark", "note", "state")
 
 
-class APIError(RuntimeError):
-    def __init__(self, status: int, message: str):
-        super().__init__(f"{status}: {message}")
+class ResearchAPIError(RuntimeError):
+    """The life refused or could not answer a call. ``status`` is the HTTP status (0: it
+    did not answer); ``message`` the life's own words."""
+
+    def __init__(self, message: str, status: int = 0, detail: str = ""):
+        super().__init__(message)
         self.status = status
+        self.message = detail or message
 
 
-def read_token(path) -> str:
-    token = Path(path).expanduser().read_text(encoding="utf-8").strip()
-    if not token:
-        raise ValueError(f"{path} holds no token")
-    return token
-
-
-def call(life: str, path: str, token: str, payload: Optional[Dict[str, Any]] = None,
-         timeout: float = 30.0) -> Any:
-    """One call to the life's research API; its JSON answer, or ``APIError``."""
-    from world.home_network import check_url, opener
-
-    url = check_url(life.rstrip("/") + path, "life")
-    data = None if payload is None else json.dumps(payload).encode("utf-8")
-    request = urllib.request.Request(url, data=data, method="GET" if data is None else "POST",
-                                     headers={"Authorization": f"Bearer {token}",
-                                              "Content-Type": "application/json"})
+def token_from(path: Optional[os.PathLike] = None, token: str = "",
+               root: Optional[os.PathLike] = None) -> str:
+    """``token`` if given; else the file at ``path`` (an error if it cannot be read or is
+    empty); else ``$RESEARCH_TOKEN``; else ``<root>/.token`` (``research/.token``); ""
+    if none has one."""
+    if token:
+        return token.strip()
+    if path:
+        found = Path(path).expanduser().read_text(encoding="utf-8").strip()
+        if not found:
+            raise ValueError(f"{path} holds no token")
+        return found
+    if os.environ.get(TOKEN_ENV, "").strip():
+        return os.environ[TOKEN_ENV].strip()
     try:
-        with opener().open(request, timeout=timeout) as answer:
-            return json.loads(answer.read().decode("utf-8") or "{}")
-    except urllib.error.HTTPError as error:
+        return (Path(root) / TOKEN_NAME if root else TOKEN_FILE).read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+class ResearchClient:
+    """One life's research API. ``base``: its page, ``http://spark:8080``."""
+
+    def __init__(self, base: str, token: str, timeout: float = 30.0, fallback: str = "note",
+                 log=print):
+        from world.home_network import check_url, opener
+
+        self.base = check_url(str(base).rstrip("/"), "life's research API")
+        self.token = token
+        self.timeout = float(timeout)
+        self.fallback = fallback
+        self.log = log
+        self._open = opener()
+        self._rows_missing = False
+
+    # ---------------------------------------------------------------- the wire
+    def _call(self, method: str, path: str, body: Optional[Dict[str, Any]] = None) -> Any:
+        data = None if body is None else json.dumps(body).encode("utf-8")
+        request = urllib.request.Request(self.base + path, data=data, method=method,
+                                         headers={"Authorization": f"Bearer {self.token}",
+                                                  "Content-Type": "application/json",
+                                                  "Accept": "application/json"})
         try:
-            message = json.loads(error.read().decode("utf-8")).get("error", "")
-        except (ValueError, AttributeError):
-            message = error.reason
-        raise APIError(error.code, str(message)) from None
+            with self._open.open(request, timeout=self.timeout) as response:
+                text = response.read().decode("utf-8")
+        except urllib.error.HTTPError as error:
+            raw = error.read().decode("utf-8", "replace")
+            try:
+                said = str(json.loads(raw).get("error", "") or raw)
+            except (ValueError, AttributeError):
+                said = raw or str(error.reason)
+            raise ResearchAPIError(f"{method} {path}: {error.code} {said[:300]}", error.code,
+                                   said[:300]) from None
+        except urllib.error.URLError as error:
+            raise ResearchAPIError(f"{method} {path}: the life did not answer ({error.reason})") from None
+        return json.loads(text) if text.strip() else None
+
+    # ---------------------------------------------------------------- contract §3
+    def head(self) -> Dict[str, Any]:
+        return self._call("GET", "/api/research/head")
+
+    def sessions(self) -> List[Dict[str, Any]]:
+        return self._call("GET", "/api/research/sessions")
+
+    def session(self, sid: str) -> Optional[Dict[str, Any]]:
+        """One session's info (``sessions/<id>.json``), or None if the life has none."""
+        return next((info for info in self.sessions() or [] if info.get("id") == sid), None)
+
+    def state(self) -> Dict[str, Any]:
+        return self._call("GET", "/api/research/state") or {}
+
+    def begin(self, title: str, protocol: str = "", participants: Sequence[Dict[str, str]] = (),
+              learn: bool = True, notes: str = "", live: bool = True, who: str = "",
+              meta: Optional[Dict[str, Any]] = None) -> str:
+        body: Dict[str, Any] = {"title": title, "protocol": protocol,
+                                "participants": [dict(p) for p in participants], "learn": bool(learn),
+                                "notes": notes, "live": bool(live), "who": who}
+        if meta is not None:
+            body["meta"] = meta
+        return str(self._call("POST", "/api/research/sessions", body)["id"])
+
+    def end(self, sid: str, reason: str = "", who: str = "") -> Dict[str, Any]:
+        return self._call("POST", f"/api/research/sessions/{sid}/end", {"reason": reason, "who": who})
+
+    def mark(self, label: str, note: str = "", who: str = "") -> Dict[str, Any]:
+        return self._call("POST", "/api/research/markers", {"label": label, "note": note, "who": who})
+
+    def note(self, text: str, who: str = "") -> Dict[str, Any]:
+        return self._call("POST", "/api/research/notes", {"text": text, "who": who})
+
+    def row(self, kind: str, data: Dict[str, Any], who: str = "", tick: Optional[int] = None) -> Dict[str, Any]:
+        """A protocol's row (``brain/research/rows.py``): ``POST /api/research/rows``."""
+        body = {"kind": kind, "data": data, "who": who, "tick": tick}
+        if not self._rows_missing:
+            try:
+                return self._call("POST", "/api/research/rows", body)
+            except ResearchAPIError as error:
+                if error.status not in (404, 405) or self.fallback != "note":
+                    raise
+                self._rows_missing = True
+                self.log("[research] this life's API has no POST /api/research/rows yet: protocol rows "
+                         "go in as notes holding their JSON (docs/research/protocols.md)")
+        text = json.dumps({"kind": kind, "data": data}, sort_keys=True, default=str)
+        return self.note(f"[{kind}] {text}", who=who)
 
 
+# ------------------------------------------------------------------ the command line
 def add_commands(sub) -> None:
     """The researcher's subcommands, beside ``verify|sessions|head``."""
     def common(parser) -> None:
@@ -70,8 +178,8 @@ def add_commands(sub) -> None:
                             help="the life's page, e.g. http://spark:8080 (default "
                                  "$RESEARCH_LIFE; without one, the record at --root directly)")
         parser.add_argument("--token-file", type=Path, default=None,
-                            help=f"a copy of the life's research token (default "
-                                 f"<root>/{TOKEN_FILE})")
+                            help=f"a copy of the life's research token (default ${TOKEN_ENV}, "
+                                 f"else <root>/{TOKEN_NAME})")
         parser.add_argument("--who", default="", help="who is doing this (a name)")
 
     begin = sub.add_parser("begin", help="open a research session; prints its id")
@@ -82,7 +190,8 @@ def add_commands(sub) -> None:
                        help="someone taking part (repeatable); ROLE: owner, researcher, "
                             "guest or household")
     begin.add_argument("--no-learn", action="store_true",
-                       help="the night does not learn from what happens while it is open")
+                       help="the night does not learn from what happens while it is open "
+                            "(by default it does)")
     begin.add_argument("--notes", default="")
     begin.add_argument("--not-live", action="store_true",
                        help="the session is not lived by the running entity (a replay, a fork)")
@@ -131,19 +240,33 @@ def run_command(args) -> int:
 
 
 def _remote(args, payload) -> int:
-    token = read_token(args.token_file or Path(args.root) / TOKEN_FILE)
-    paths = {"begin": "/api/research/sessions", "end": f"/api/research/sessions/{getattr(args, 'id', '')}/end",
-             "mark": "/api/research/markers", "note": "/api/research/notes",
-             "state": "/api/research/state"}
     try:
-        answer = call(args.life, paths[args.command], token, payload)
-    except APIError as error:
-        print(f"refused: {error}")
+        token = token_from(args.token_file, root=args.root)
+        if not token:
+            print(f"no research token: give --token-file (a copy of the life's research/{TOKEN_NAME})")
+            return 1
+        client = ResearchClient(args.life, token)
+        command = args.command
+        if command == "begin":
+            answer: Any = client.begin(**payload)
+        elif command == "end":
+            answer = client.end(args.id, **payload)
+        elif command == "mark":
+            answer = client.mark(**payload)
+        elif command == "note":
+            answer = client.note(**payload)
+        else:
+            answer = client.state()
+    except ResearchAPIError as error:
+        if error.status:
+            print(f"refused: {error.status}: {error.message}")
+        else:
+            print(f"could not reach {args.life}: {error}")
         return 1
     except (OSError, ValueError) as error:
         print(f"could not reach {args.life}: {error}")
         return 1
-    print(answer["id"] if args.command == "begin" else json.dumps(answer, indent=1))
+    print(answer if args.command == "begin" else json.dumps(answer, indent=1))
     return 0
 
 

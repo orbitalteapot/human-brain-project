@@ -195,6 +195,7 @@ cp deploy/systemd/hbp-*.service deploy/systemd/hbp-*.timer ~/.config/systemd/use
 systemctl --user daemon-reload && systemctl --user enable --now hbp-life.service
 loginctl enable-linger $USER                               # it lives while you are logged out
 journalctl --user -u hbp-life -f                           # its log
+systemctl --user enable --now hbp-battery.timer            # the daily battery, 05:30 (docs/research/protocols.md)
 ```
 
 which runs, with your `life.env`:

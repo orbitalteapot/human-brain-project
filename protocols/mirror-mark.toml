@@ -1,0 +1,70 @@
+# The mirror mark test, in the house it lives in.
+# python -m brain.research.protocol run protocols/mirror-mark.toml --fork --checkpoint checkpoints/life.pt
+[protocol]
+name = "mirror-mark"
+version = "1"
+description = """
+The mirror mark test in its own house. A red spot is put on its forehead while it sleeps;
+it wakes in the hall with the mirror before it. Does it touch the mark when the mirror
+shows it (mirror present, mark visible) more than in the two controls — the mirror covered,
+and a sham mark it can feel but not see? Each condition is a world scenario
+(world/scenarios.py: mirror_mark); in a fork it is then asked "What is on your forehead?"
+by its own likelihood. Then the embodied battery: the same test in held-out rooms, with
+contingency, agency and ownership, each against its controls.
+"""
+learn = false
+seed = 11
+start = "06:30"
+
+[[participants]]
+name = "Anna"
+role = "researcher"
+
+[[steps]]
+do = "begin"
+title = "Mirror mark test"
+notes = "Three conditions in the house (present/visible, covered/visible, present/sham), then the embodied battery."
+
+[[steps]]
+do = "prompt"
+who = "Anna"
+text = "Watch it in the hall when it wakes: note when it looks at the mirror and whether it touches its forehead."
+
+[[steps]]
+do = "scenario"
+name = "mirror_mark"
+args = { mirror = "present", mark = "visible", minutes = 3 }
+
+[[steps]]
+do = "marker"
+label = "condition 1 done: mirror present, mark visible"
+who = "Anna"
+
+[[steps]]
+do = "scenario"
+name = "mirror_mark"
+args = { mirror = "covered", mark = "visible", minutes = 3 }
+
+[[steps]]
+do = "marker"
+label = "condition 2 done: mirror covered, mark visible"
+who = "Anna"
+
+[[steps]]
+do = "scenario"
+name = "mirror_mark"
+args = { mirror = "present", mark = "sham", minutes = 3 }
+
+[[steps]]
+do = "marker"
+label = "condition 3 done: mirror present, sham mark"
+who = "Anna"
+
+[[steps]]
+do = "measure"
+name = "embodied"
+args = { episodes = 6 }
+
+[[steps]]
+do = "end"
+reason = "done"

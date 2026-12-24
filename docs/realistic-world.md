@@ -206,6 +206,7 @@ watches or acts on its own connection. A beat ends when the people it scripted a
 | Name | What happens | What comes back |
 |---|---|---|
 | `false_belief` | Teo puts his ball in the basket and goes to the kitchen; Mara moves it to the box; Teo comes back for it | probes (false belief, reality, memory), what Teo and Mara say, where Teo looked first, whether he found it |
+| `true_belief` | the control for `false_belief`: Teo stays and watches Mara move the ball | probes (true belief: the box, reality, memory), what Teo and Mara say, where Teo looked first |
 | `unexpected_contents` | a tin labelled "tea" holds buttons; Mara opens it; Ilse, who never looked, arrives | probes, Ilse: "Tea, I think", Mara: "Buttons" |
 | `second_order` | Mara leaves the ball in the basket and goes out; Teo hides it in the box, his back to the window Mara watches through | probes (second order, first order, perception), answers |
 | `mirror_mark` | a red spot (`mark=visible`) or a felt-only one (`sham`) is put on the sleeping being's forehead; in the morning it stands in the hall, the mirror `present` or `covered` | saw_self, saw_mark, self_touches, mark_touches, touches_after_mark, mirror_touches, first_mark_tick |

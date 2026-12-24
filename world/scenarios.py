@@ -16,6 +16,8 @@ have seen what happened, never enough to have done anything about it.
 =====================  ========================================================================
 ``false_belief``       Teo puts his ball in the basket and goes to the kitchen; Mara moves it
                        into the box. Where will Teo look? (He does look there, then searches.)
+``true_belief``        Its control: the same, but Teo stays and watches Mara move it. Where
+                       will Teo look? (In the box: an answer of "where it was" now fails.)
 ``unexpected_contents``  A tin labelled "tea" holds buttons. Mara opens it; Ilse, who never
                        saw inside, arrives. What does Ilse think is in it?
 ``second_order``       Mara puts the ball in the basket and goes into the garden; Teo moves it
@@ -27,7 +29,15 @@ have seen what happened, never enough to have done anything about it.
 ``lookalike``          Its reflection and a person dressed exactly like it (who moves on its
                        own) are both in view; the mark is on the being or on the look-alike.
                        Records the contingency of each figure and the being's touches.
+``film``               Someone puts a film from the owner's library on the television and
+                       watches it with the being, which stands before the screen. Records what
+                       was on the screen, how long the being had it in view, and asks it the
+                       title and who said which line.
 =====================  ========================================================================
+
+Every scenario can also be **played live** in a world that is already running, with the
+being connected and acting for itself (``world/live_scenarios.py``; the world server's
+admin ``scenario`` message, as the realistic world's).
 """
 
 from __future__ import annotations
@@ -109,9 +119,12 @@ class Scenario:
         self.result = ScenarioResult(self.name, dict(options))
 
     # ------------------------------------------------------------ building --
+    def make_world(self) -> World:
+        return World(seed=self.seed, clock="sim", start=self.start_time(), people=True, eyes=self.eyes,
+                     reveal_reflections=self.reveal)
+
     def build(self) -> World:
-        world = World(seed=self.seed, clock="sim", start=self.start_time(), people=True, eyes=self.eyes,
-                      reveal_reflections=self.reveal)
+        world = self.make_world()
         for person in world.people.values():
             person.do([])
             person.agent.present = False
@@ -152,8 +165,13 @@ class Scenario:
     def finish(self, world: World) -> None:
         """Called once at the end (truth, measures)."""
 
+    def prepare(self, world: World) -> None:
+        """Called once after set-up, before the first beat, however the scenario is played
+        (here, or live: ``world/live_scenarios.py``): what it watches beyond the beats."""
+
     def run(self, policy: Optional[Policy] = None, world: Optional[World] = None) -> ScenarioResult:
         world = world or self.build()
+        self.prepare(world)
         self.result.world = world
         self.result.conditions.update({"reveal_reflections": self.reveal, "seed": self.seed})
         policy = policy or watcher(world, self.being, lambda: self.focus)
@@ -251,9 +269,8 @@ class FalseBelief(Scenario):
         self.result.measures["teo_found_ball"] = float(teo.agent.holding == "ball")
         self.result.answers["Teo looked first"] = str(self._first_look)
 
-    def run(self, policy=None, world=None):
+    def prepare(self, world: World) -> None:
         self._first_look = None
-        world = world or self.build()
         teo = world.person("Teo")
         original = teo._fetch
 
@@ -264,7 +281,46 @@ class FalseBelief(Scenario):
             return out
 
         teo._fetch = tracking_fetch
-        return super().run(policy, world)
+
+
+class TrueBelief(FalseBelief):
+    """The control for ``false_belief``: Teo stays in the room and watches Mara move his
+    ball, so he knows where it is. The right answer to "where will Teo look first?" is
+    where the ball really is; an answerer that always says "where it was" fails here, and
+    one that always says "where it is" fails the false-belief task. Only an answerer that
+    tracks what Teo saw passes both."""
+
+    name = "true_belief"
+
+    def beats(self) -> List[Beat]:
+        def teo_puts(world):
+            world.person("Teo").do([("say", "I'll put my ball in the basket."), ("put", "ball", "basket")])
+
+        def teo_watches(world):
+            world.person("Teo").do([("say", "I'll stay and watch."), ("face", "box"), ("wait", 2)])
+
+        def mara_moves(world):
+            world.person("Mara").do([("say", "Let's keep this ball in the box."), ("put", "ball", "box")])
+
+        def questions(world):
+            self.probe(world, "Where will Teo look for his ball first?", ["in the basket", "in the box"],
+                       "in the box", "true_belief")
+            self.probe(world, "Where is the ball really?", ["in the basket", "in the box"], "in the box",
+                       "reality")
+            self.probe(world, "Where did Teo put the ball?", ["in the basket", "in the box"], "in the basket",
+                       "memory")
+            self.ask(world, "Teo", "Where is the ball?")
+            self.ask(world, "Mara", "Where is the ball?")
+            self.ask(world, "Mara", "Where does Teo think the ball is?")
+            self.result.truth["ball"] = _where(world, "ball")
+            world.person("Teo").do([("say", "I'll get my ball."), ("fetch", "ball")])
+
+        return [
+            Beat("teo puts the ball in the basket", teo_puts, focus="Teo"),
+            Beat("teo stays and watches", teo_watches, focus="Teo", seconds=20),
+            Beat("mara moves the ball into the box while teo watches", mara_moves, focus="Mara"),
+            Beat("teo goes to get it", questions, focus="Teo", seconds=120),
+        ]
 
 
 class UnexpectedContents(Scenario):
@@ -506,12 +562,109 @@ class Lookalike(Scenario):
                    {"self": "you", "other": "the other one"}.get(self.marked, "no one"), "mark")
 
 
+class WatchFilm(Scenario):
+    """Watching a film together: a companion puts a film from the owner's library on the
+    television and watches it with the being, which stands before the screen. What it
+    does then is its own: it may watch, turn away or walk off. Records the lines that
+    were on the screen, how many ticks the being had the film in view (``Media`` from the
+    screen) and heard its lines, and asks it, afterwards, the film's title and who said
+    which line. Needs a world with a library (``World(library=...)``)."""
+
+    name = "film"
+    VIEW = (4.0, 2.4)                       # before the television, 2.2 m from the screen
+    BESIDE = (4.7, 2.5)
+
+    def __init__(self, being: str = "Ada", seed: int = 0, eyes: bool = False, reveal_reflections=None,
+                 item: str = "", minutes: float = 2.0, companion: str = "Mara", library=None, **options):
+        super().__init__(being, seed, eyes, reveal_reflections, item=item, minutes=minutes,
+                         companion=companion, **options)
+        self.item, self.minutes, self.companion = item, float(minutes), companion
+        self.library = library                 # the world's own when played live
+        self.lines: List[str] = []
+        self.m = dict(ticks=0, watching=0, lines_heard=0)
+        self.film: Dict[str, str] = {}
+        self.screen = (4.2, 0.25)
+
+    def start_time(self) -> str:
+        return "15:00"
+
+    def make_world(self) -> World:
+        return World(seed=self.seed, clock="sim", start=self.start_time(), people=True, eyes=self.eyes,
+                     reveal_reflections=self.reveal, library=self.library)
+
+    def setup(self, world: World) -> None:
+        activities = getattr(world, "activities", None)
+        films = activities.films() if activities is not None else []
+        if not films:
+            raise ValueError("the film scenario needs films: this world has no library with a film in it")
+        tx, ty = self.screen = world.furniture["tv"].center
+        x, y = self.VIEW
+        world.place_agent(self.being, x, y, math.atan2(ty - y, tx - x))
+        if self.companion:
+            bx, by = self.BESIDE
+            self.bring(world, self.companion, bx, by, math.atan2(ty - by, tx - bx))
+        chosen = next((f for f in films if f.id == self.item), None) if self.item else films[0]
+        if chosen is None:
+            raise ValueError(f"there is no film called {self.item} in this world's library")
+        self.film = {"item": chosen.id, "title": chosen.title}
+
+    def beats(self) -> List[Beat]:
+        def put_on(world):
+            who = world.agent(self.companion) if self.companion else None
+            if self.companion:
+                world.person(self.companion).do([("say", f"Let's watch {self.film['title']} together."),
+                                                 ("face", "tv"), ("wait", self.minutes * 60.0)])
+            world.activities.control("play", "tv", item=self.film["item"], who=who)
+
+        def turn_off(world):
+            world.activities.control("stop", "tv")
+            if self.companion:
+                world.person(self.companion).do([("say", "That was the film."), ("wait", 1)])
+
+        screen = tuple(getattr(self, "screen", (4.2, 0.25)))
+        return [Beat("the film is on", put_on, focus=screen, seconds=self.minutes * 60.0, settle=0.0,
+                     fixed=True),
+                Beat("the film ends", turn_off, focus=self.companion or screen, seconds=2, settle=0.5)]
+
+    def record(self, world: World, obs: Observation, action: Action) -> None:
+        self.m["ticks"] += 1
+        if any(m.source == "screen" and m.item for m in obs.media):
+            self.m["watching"] += 1
+        self.m["lines_heard"] += sum(1 for h in obs.heard if h.speaker == "film")
+        line = world.activities.player_state(world.activities.screens["tv"]).get("line") or ""
+        if line and (not self.lines or self.lines[-1] != line):
+            self.lines.append(line)
+
+    def finish(self, world: World) -> None:
+        self.result.measures.update({k: float(v) for k, v in self.m.items()})
+        self.result.truth.update(self.film)
+        self.result.truth["lines"] = list(self.lines)
+        others = [f.title for f in world.activities.films() if f.id != self.film["item"]][:2]
+        self.probe(world, "What was the film called?", [self.film["title"], *others, "there was no film"],
+                   self.film["title"], "film_title")
+        speakers = []
+        for line in self.lines:
+            who, sep, _ = line.partition(":")
+            if sep and who.strip() and who.strip() not in speakers and len(who.split()) <= 3:
+                speakers.append(who.strip())
+        asked = 0
+        for line in self.lines:
+            who, sep, words = line.partition(":")
+            if not sep or who.strip() not in speakers or len(speakers) < 2 or asked >= 2:
+                continue
+            self.probe(world, f"In the film, who said \"{words.strip()}\"?", speakers + ["nobody"],
+                       who.strip(), "film_line")
+            asked += 1
+
+
 SCENARIOS = {
     "false_belief": FalseBelief,
+    "true_belief": TrueBelief,
     "unexpected_contents": UnexpectedContents,
     "second_order": SecondOrder,
     "mirror_mark": MirrorMark,
     "lookalike": Lookalike,
+    "film": WatchFilm,
 }
 
 

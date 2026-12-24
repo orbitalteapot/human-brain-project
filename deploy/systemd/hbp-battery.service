@@ -1,0 +1,21 @@
+# The daily battery (DGX Spark): the standard measures (protocols/standard-battery.toml) on a
+# fork of the newest checkpoint — the one the night has just saved — each measure row also
+# written into the life's record (fork = true), so every measure has a trajectory across days.
+# docs/research/protocols.md, "Development over time", says why it runs then and like this.
+# On the CPU, at the lowest priority, so it never slows the life's ticks on the GPU; it never
+# starts inside the night window and begins no measure after 00:30.
+[Unit]
+Description=Human Brain Project: the daily battery on a fork (after the night)
+After=hbp-life.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/human-brain-project
+EnvironmentFile=%h/.config/hbp/life.env
+Environment=OMP_NUM_THREADS=4 MKL_NUM_THREADS=4
+ExecStart=%h/human-brain-project/.venv/bin/python -m brain.research.protocol battery --checkpoint ${CHECKPOINT} --corpora ${CORPORA} --device cpu --threads 4 --until 00:30 $BATTERY_ARGS
+Nice=19
+CPUWeight=1
+IOSchedulingClass=idle
+MemoryHigh=56G
+TimeoutStartSec=19h

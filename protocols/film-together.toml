@@ -1,0 +1,61 @@
+# Watching a film together, then talking about it.
+[protocol]
+name = "film-together"
+version = "1"
+description = """
+Mara puts a film from the owner's library on the television and watches it with it, standing
+before the screen (world scenario film: what it does then is its own). Afterwards Anna asks it
+about the film, and in a fork it is asked the film's title and who said which line, by its own
+likelihood. The record holds every line of the film it heard, how long it had the screen in
+view, and what it answered. A fork needs films: --library DIR (the reference world's library);
+the realistic world does not have the film scenario yet (use a prompt there: put a film on
+and sit with it).
+"""
+learn = false
+seed = 41
+start = "15:00"
+
+[[participants]]
+name = "Anna"
+role = "researcher"
+
+[[participants]]
+name = "Mara"
+role = "household"
+
+[[steps]]
+do = "begin"
+title = "Watching a film together"
+
+[[steps]]
+do = "scenario"
+name = "film"
+args = { minutes = 3, companion = "Mara" }
+
+[[steps]]
+do = "say"
+who = "Anna"
+text = "Did you like the film? What was it called?"
+
+[[steps]]
+do = "say"
+who = "Anna"
+text = "Who was in it, and what happened?"
+
+[[steps]]
+do = "say"
+who = "Mara"
+text = "Which part did you like best?"
+
+[[steps]]
+do = "marker"
+label = "questions about the film asked"
+who = "Anna"
+
+[[steps]]
+do = "measure"
+name = "selfother"
+args = { per_structure = 8 }
+
+[[steps]]
+do = "end"
