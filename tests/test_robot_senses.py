@@ -477,9 +477,11 @@ def _serving(world):
     pytest.importorskip("websockets")
     from world.server import create_app
 
+    from test_world_server import ADMIN, BEING
+
     port = _free_port()
-    server = uvicorn.Server(uvicorn.Config(create_app(world, "realtime", 4.0), host="127.0.0.1", port=port,
-                                           log_level="warning"))
+    server = uvicorn.Server(uvicorn.Config(create_app(world, "realtime", 4.0, admin_token=ADMIN, being_token=BEING),
+                                           host="127.0.0.1", port=port, log_level="warning"))
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
     deadline = time.time() + 15
@@ -497,13 +499,15 @@ def _serving(world):
 def test_old_clients_without_depth_still_work():
     from websockets.sync.client import connect
 
+    from test_world_server import BEING
     from world.client import RemoteWorld
 
     world = World(seed=0, start="12:00", people=False, eyes=True, view_size=32)
     with _serving(world) as port:
         url = f"ws://127.0.0.1:{port}/ws"
         with connect(url, max_size=None) as ws:                  # an API 1 client, byte for byte
-            ws.send(json.dumps({"type": "join", "name": "Old", "kind": "being", "view": 32}))
+            # (with the being's token, which every client now sends: world/join_tokens.py)
+            ws.send(json.dumps({"type": "join", "name": "Old", "kind": "being", "view": 32, "token": BEING}))
             message = json.loads(ws.recv(timeout=10))
             assert message["type"] == "observation" and message["view"] is True and "depth" not in message
             assert len(ws.recv(timeout=10)) == 32 * 32 * 3       # the view, and nothing after it
@@ -511,7 +515,7 @@ def test_old_clients_without_depth_still_work():
             message = json.loads(ws.recv(timeout=10))
             assert message["type"] == "observation" and message["observation"]["depth_size"] == 0
             assert isinstance(ws.recv(timeout=10), bytes)
-        new = RemoteWorld(url, view_size=32, depth=True, sensors="current")
+        new = RemoteWorld(url, view_size=32, depth=True, sensors="current", token=BEING)
         obs = new.join("New")
         obs = new.act("New", Action())
         assert obs.depth is not None and obs.depth_size == 32 and obs.camera["fov"] > 1.5
@@ -622,7 +626,7 @@ def test_godot_robot_body_bumps_charges_and_hears_the_owner_in_its_room():
         # The owner speaks half a metre away, in the bedroom: its ears hear the room too.
         world.place("Bot", 3.0, 6.0, 0.0)
         with connect(server.url, max_size=None) as owner:
-            owner.send(json.dumps({"type": "join", "name": "Owner", "kind": "visitor"}))
+            owner.send(json.dumps({"type": "join", "name": "Owner", "kind": "visitor", "token": server.token}))
             assert json.loads(owner.recv(timeout=30))["type"] == "joined"
             world.place("Owner", 3.6, 6.0, 0.0)
             where = {a["name"]: (a["x"], a["y"]) for a in world.snapshot()["agents"]}

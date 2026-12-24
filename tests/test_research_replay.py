@@ -389,7 +389,10 @@ def test_godot_writes_snapshots_and_replays_them(tmp_path):
     port = free_port()
     server = Godot(["--server", "--clock", "sim", "--start", "09:00", "--port", str(port), "--placeholders",
                     "--quality", "low", "--no-view", "--speed", "4", "--snapshots", str(folder),
-                    "--admin-token", "t0k3n", "--quit-after", "40"], tmp_path / "server.log")
+                    "--admin-token", "t0k3n", "--quit-after", "40",
+                    # this world's own join files, not the checkout's (world/join_tokens.py)
+                    "--being-token-file", str(tmp_path / "being-token"),
+                    "--visitors-file", str(tmp_path / "visitors.json")], tmp_path / "server.log")
     try:
         from world.realistic_client import RealisticWorld
 
