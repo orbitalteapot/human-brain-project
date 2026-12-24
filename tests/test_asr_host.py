@@ -541,7 +541,7 @@ def test_godot_a_visitors_voice_becomes_words_the_being_hears(fixed):
         being.join("Ada")
         being.place("Ada", 8.5, 6.8, 0.0)
         with connect(world.url, max_size=None, max_queue=None) as visitor:
-            visitor.send(json.dumps({"type": "join", "name": "Researcher", "kind": "visitor"}))
+            visitor.send(json.dumps({"type": "join", "name": "Researcher", "kind": "visitor", "token": world.token}))
             deadline = time.monotonic() + 60
             while time.monotonic() < deadline:
                 message = json.loads(visitor.recv(timeout=60))

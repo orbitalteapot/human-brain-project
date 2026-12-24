@@ -320,14 +320,18 @@ class LocalLink:
 
 
 # ------------------------------------------------------------ the owner's token --
-def owner_token(path: os.PathLike) -> str:
+def owner_token(path: os.PathLike, create: bool = True) -> str:
     """The admin token kept in the owner's token file (made, 0600, if there is none).
 
     The file must be a regular file of its own, not a link: a link would let whoever
     planted it choose the token (pointing it at a file they wrote) or have the token
     written over a file of theirs. A token file anyone else could read is made
-    owner-only again before it is used."""
-    path = Path(path)
+    owner-only again before it is used.
+
+    ``create=False`` reads a *copy* of a token (a researcher's research or join token, the
+    life's copy of the world's being token) with the same checks, and never writes one:
+    FileNotFoundError if there is no file, ValueError if it holds no token."""
+    path = Path(path).expanduser()
     nofollow = getattr(os, "O_NOFOLLOW", 0)
     if path.is_symlink():
         raise PermissionError(f"{path} is a symbolic link: the token file must be a file of its own")
@@ -341,9 +345,13 @@ def owner_token(path: os.PathLike) -> str:
                 raise PermissionError(f"{path} belongs to another user: not trusted as the token")
             if info.st_mode & 0o077:
                 os.fchmod(handle.fileno(), 0o600)        # readable by others: owner-only again
-            token = handle.read().strip()
-        if len(token) >= 32:
-            return token
+            token = handle.read(4096).strip()
+        if len(token) >= 32 or (token and not create):
+            return token                                 # a copy is taken as it is: the server judges it
+        if not create:
+            raise ValueError(f"{path} holds no token")
+    elif not create:
+        raise FileNotFoundError(f"no token file at {path}")
     token = secrets.token_hex(24)
     path.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | nofollow, 0o600)

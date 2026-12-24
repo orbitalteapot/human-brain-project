@@ -26,13 +26,32 @@ browser's preflight, and the endpoint refuses any other content type.
 For the same reason, once a Mind is attached a conversation is refused from a page on
 another origin. Without a Mind that was harmless; with one, a turn can consult a model,
 write to the journal the next training run reads, and run tools a person approved.
+
+**Who may use the page** (``docs/security-review.md`` M10). Every request must come from
+the home network (``world/home_network.py``, the socket's own address) and name this machine
+by a home-network name (``trusted_host``: not an internet name made to resolve here, DNS
+rebinding). The two pages (``/``, ``/mind``) are static HTML with no data: they ask for the
+owner's *page token* and keep it in the tab (``sessionStorage``). Every other route needs
+``Authorization: Bearer <page token>`` — the owner's, ``research/.page-token`` beside the
+research token, made owner-only at the first start (``page_token_file``); never in a URL.
+The research API (``/api/research/...``) keeps its own token (``brain/research/service.py``):
+a researcher's token does not open the owner's page, nor the page token the research API.
+Anything that changes state (every ``POST``) must be ``application/json`` (a cross-site page
+cannot send that without a preflight) from this page's own origin (``Origin``), at most
+``MAX_BODY`` bytes. The socket (``/live``) checks ``Origin`` before it is accepted and wants
+the page token in its first message (``{"type": "auth", "token": ...}``; browsers cannot set
+headers on a WebSocket; a program may send ``Authorization`` instead); its frames are bounded
+(``MAX_FRAME`` bytes, camera frames ``MAX_PIXELS``, sound 8-48 kHz). ``/api/pipeline`` reads
+the one pipeline state file it was given, never a path from the request.
 """
 
 from __future__ import annotations
 
 import asyncio
 import base64
+import binascii
 import json
+import secrets
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -40,11 +59,64 @@ import numpy as np
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 
+from world.home_network import private_address, same_origin, trusted_host
+
 # Imported at module scope, not inside create_app: this file uses postponed annotation
 # evaluation, and FastAPI resolves route signatures through the *module* namespace. A
 # function-local `WebSocket` would leave it unable to see the type and it would treat
 # the socket as a missing query parameter.
 _STATIC = Path(__file__).with_name("static")
+#: The owner's page token's file name, in the record's folder beside the research token.
+PAGE_TOKEN_NAME = ".page-token"
+#: The pipeline's state file, the one file ``/api/pipeline`` reads.
+PIPELINE_STATE = Path("checkpoints/pipeline.state.json")
+#: The largest request body (JSON) and socket message the page takes.
+MAX_BODY = 1 << 20
+MAX_FRAME = 8 << 20
+#: The largest camera frame (pixels) and sound chunk (seconds) the socket takes.
+MAX_PIXELS = 1920 * 1080
+MAX_SOUND_SECONDS = 10.0
+#: Pages that hold no data (only the form that asks for the token).
+OPEN_PAGES = ("/", "/mind")
+_HEADERS = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
+            "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY"}
+
+
+def page_token(root: Optional[Path] = None) -> str:
+    """The owner's page token: ``<root>/.page-token`` (``research/.page-token``), made
+    owner-only at the first start (``world.hosting.owner_token``)."""
+    from world.hosting import owner_token
+
+    from ..research.record import DEFAULT_ROOT
+
+    return owner_token(Path(root or DEFAULT_ROOT) / PAGE_TOKEN_NAME)
+
+
+def bearer(app) -> Dict[str, str]:
+    """The header a program on this machine uses with the page (``app.state.page_token``)."""
+    return {"Authorization": f"Bearer {app.state.page_token}"}
+
+
+def _token_matches(given: str, token: str) -> bool:
+    return bool(token) and secrets.compare_digest(given.encode("utf-8"), token.encode("utf-8"))
+
+
+def _bearer_of(headers) -> str:
+    scheme, _, given = headers.get("authorization", "").partition(" ")
+    return given.strip() if scheme.lower() == "bearer" else ""
+
+
+def _client_refusal(client: Optional[str], headers) -> Optional[str]:
+    """Why a request or socket is refused before its token is looked at: a client off the
+    home network, an internet name in ``Host``, or a browser page from another origin.
+    Starlette's in-process test client calls itself ``testclient``."""
+    if client != "testclient" and not private_address(client):
+        return "the life's page answers the home network only"
+    if not trusted_host(headers.get("host")):
+        return "the life's page answers home-network names only (an address, a local name, or one in HBP_HOME_NAMES)"
+    if not same_origin(headers.get("origin"), headers.get("host")):
+        return "the life's page takes requests from its own page only"
+    return None
 
 
 def _json_safe(obj: Any) -> Any:
@@ -124,8 +196,15 @@ def create_app(
     learn_every: int = 4,
     devices_status: Optional[Path] = None,
     research=None,
+    page_token: Optional[str] = None,
+    pipeline_state: Optional[Path] = None,
 ):
     """Build the FastAPI app. ``session`` is an InteractionSession in live mode.
+
+    ``page_token``: what every route but the two static pages and the research API wants
+    (``Authorization: Bearer``); a random one, in ``app.state.page_token``, if not given
+    (``page_token()`` reads the owner's file). ``pipeline_state``: the one file
+    ``/api/pipeline`` reads (default ``checkpoints/pipeline.state.json``).
 
     ``mind`` is a ``brain.agency.Mind`` built on that session (``build_mind``); with it,
     turns are the self's to decide and the policy is trained every ``learn_every``
@@ -143,6 +222,38 @@ def create_app(
         elif mind.session is not session:
             raise ValueError("the mind must be built on the session it is served with")
     app = FastAPI(title="Human Brain Project")
+    app.state.page_token = page_token or secrets.token_hex(24)
+    pipeline_file = Path(pipeline_state) if pipeline_state is not None else PIPELINE_STATE
+
+    @app.middleware("http")
+    async def guard(request: Request, call_next):
+        """The home network, a home-network name, this page's own origin; the page token
+        for everything but the two static pages and the research API (its own token); JSON
+        of a bounded size for anything that changes state."""
+        why = _client_refusal(request.client.host if request.client else None, request.headers)
+        if why is not None:
+            return JSONResponse({"error": why}, status_code=403, headers=_HEADERS)
+        path = request.url.path
+        research_api = path == "/api/research" or path.startswith("/api/research/")
+        if request.method not in ("GET", "HEAD"):
+            size = request.headers.get("content-length")
+            if size is None or not size.isdigit():
+                return JSONResponse({"error": "send a body with a length"}, status_code=411, headers=_HEADERS)
+            if int(size) > MAX_BODY:
+                return JSONResponse({"error": "the body is too large"}, status_code=413, headers=_HEADERS)
+            kind = request.headers.get("content-type", "").split(";")[0].strip().lower()
+            if kind != "application/json":
+                return JSONResponse({"error": "send application/json"}, status_code=415, headers=_HEADERS)
+        open_page = request.method in ("GET", "HEAD") and path in OPEN_PAGES
+        if not open_page and not research_api and not _token_matches(_bearer_of(request.headers),
+                                                                     app.state.page_token):
+            return JSONResponse({"error": "the owner's page token is needed (Authorization: Bearer ...)"},
+                                status_code=401, headers={**_HEADERS, "WWW-Authenticate": "Bearer"})
+        response = await call_next(request)
+        for key, value in _HEADERS.items():
+            response.headers.setdefault(key, value)
+        return response
+
     app.state.session = session
     app.state.dashboard = dashboard or Broadcast()
     app.state.mode = mode
@@ -260,9 +371,10 @@ def create_app(
         return JSONResponse(app.state.dashboard.command(str(payload.get("action", ""))))
 
     @app.get("/api/pipeline")
-    async def pipeline(path: str = "checkpoints/pipeline.state.json") -> JSONResponse:
-        """Which stage the unattended pipeline is on, and what it has finished."""
-        state = Path(path)
+    async def pipeline() -> JSONResponse:
+        """Which stage the unattended pipeline is on, and what it has finished: the one
+        state file it was given (never a path from the request)."""
+        state = pipeline_file
         if not state.exists():
             return JSONResponse({"running": False})
         try:
@@ -359,11 +471,27 @@ def create_app(
 
     @app.websocket("/live")
     async def live(socket: WebSocket) -> None:
-        """Camera frames and microphone audio up; text and activity down."""
-        if mind is not None and not _same_origin(socket.headers):
-            await socket.close(code=1008)                # policy violation
+        """Camera frames and microphone audio up; text and activity down. The page token
+        first: in the first message (a browser), or in ``Authorization`` (a program)."""
+        if _client_refusal(socket.client.host if socket.client else None, socket.headers) is not None:
+            await socket.close(code=1008)                # policy violation, before accepting
             return
         await socket.accept()
+        if not _token_matches(_bearer_of(socket.headers), app.state.page_token):
+            try:
+                first = await asyncio.wait_for(socket.receive_text(), timeout=10.0)
+                hello = json.loads(first) if len(first) <= 4096 else {}
+            except (asyncio.TimeoutError, ValueError, WebSocketDisconnect):
+                hello = {}
+            if not (isinstance(hello, dict) and hello.get("type") == "auth"
+                    and _token_matches(str(hello.get("token") or ""), app.state.page_token)):
+                try:
+                    await socket.send_json({"type": "error", "error": "the owner's page token is needed first"})
+                    await socket.close(code=1008)
+                except Exception:
+                    pass
+                return
+            await socket.send_json({"type": "auth", "ok": True})
         if session is None:
             await socket.send_json({"error": "no live session"})
             await socket.close()
@@ -371,16 +499,34 @@ def create_app(
 
         try:
             while True:
-                message = await socket.receive_json()
+                raw = await socket.receive_text()
+                if len(raw) > MAX_FRAME:
+                    await socket.close(code=1009)        # too big
+                    save()
+                    return
+                try:
+                    message = json.loads(raw)
+                except ValueError:
+                    await socket.send_json({"type": "error", "error": "not JSON"})
+                    continue
+                if not isinstance(message, dict):
+                    continue
                 kind = message.get("type")
 
                 if kind == "frame":
-                    session.see(_decode_frame(message))
+                    try:
+                        frame = _decode_frame(message)
+                    except (KeyError, TypeError, ValueError, binascii.Error) as error:
+                        await socket.send_json({"type": "error", "error": f"bad frame: {error}"})
+                        continue
+                    session.see(frame)
                 elif kind == "audio":
-                    chunk = np.frombuffer(
-                        base64.b64decode(message["data"]), dtype=np.float32
-                    )
-                    session.listen(chunk, int(message.get("sample_rate", 16_000)))
+                    try:
+                        chunk, rate = _decode_sound(message)
+                    except (KeyError, TypeError, ValueError, binascii.Error) as error:
+                        await socket.send_json({"type": "error", "error": f"bad sound: {error}"})
+                        continue
+                    session.listen(chunk, rate)
                 elif kind == "say":
                     await socket.send_json(take_turn(str(message.get("text", ""))))
                 elif kind == "listen":
@@ -439,14 +585,36 @@ async def _refuse_unless_json(request: Request, mind) -> Optional[JSONResponse]:
 
 
 def _decode_frame(message: Dict[str, Any]) -> np.ndarray:
-    """Decode a browser camera frame (raw RGBA bytes) to ``[H, W, 3]``."""
+    """Decode a browser camera frame (raw RGBA bytes) to ``[H, W, 3]``. The size is
+    checked before anything is decoded: at most ``MAX_PIXELS``, and the data must be exactly
+    that many RGBA pixels."""
     width, height = int(message["width"]), int(message["height"])
-    raw = np.frombuffer(base64.b64decode(message["data"]), dtype=np.uint8)
+    if width <= 0 or height <= 0 or width * height > MAX_PIXELS:
+        raise ValueError(f"{width}x{height} is not a camera frame this page takes")
+    data = str(message["data"])
+    if len(data) > (width * height * 4 + 2) // 3 * 4 + 4:
+        raise ValueError("more data than the frame's size")
+    raw = np.frombuffer(base64.b64decode(data, validate=True), dtype=np.uint8)
+    if raw.size != width * height * 4:
+        raise ValueError("the data is not the frame's size")
     return raw.reshape(height, width, 4)[..., :3]
+
+
+def _decode_sound(message: Dict[str, Any]):
+    """A microphone chunk (float32 samples) and its rate: 8-48 kHz, at most
+    ``MAX_SOUND_SECONDS`` long, checked before it is decoded."""
+    rate = int(message.get("sample_rate", 16_000))
+    if not 8_000 <= rate <= 48_000:
+        raise ValueError(f"a sample rate of {rate} Hz (8 to 48 kHz only)")
+    data = str(message["data"])
+    if len(data) > int(rate * MAX_SOUND_SECONDS) * 4 * 4 // 3 + 4:
+        raise ValueError("a chunk longer than this page takes")
+    chunk = np.frombuffer(base64.b64decode(data, validate=True), dtype=np.float32)
+    return chunk, rate
 
 
 def serve(app, host: str = "127.0.0.1", port: int = 8080) -> None:
     import uvicorn
 
-    print(f"Interface: http://{host}:{port}")
-    uvicorn.run(app, host=host, port=port, log_level="warning")
+    print(f"Interface: http://{host}:{port}  (it asks for the owner's page token)")
+    uvicorn.run(app, host=host, port=port, log_level="warning", ws_max_size=MAX_FRAME)

@@ -6,6 +6,10 @@
 #   E use what you look at (pick up / put / open / close / sit), F touch, G point, H wave,
 #   Z sit, X lie down, C stand up, V hold to speak (with --mic), F1 help, Esc free the mouse.
 # Options: --name Owner  --mic  --tts  --vr (start Godot with --xr-mode on)  --say "text"
+#   --join-token-file PATH: your join token (python -m brain.research.participants made it when
+#   you were added; docs/research/visiting.md). Without one, the owner on the world PC joins with
+#   the world's admin token file (--admin-token-file, default world/realistic/.admin-token), and
+#   anyone else only as a guest ("guest N"), if the world lets guests in.
 # A researcher's visit: --research http://spark:8080 --research-token-file PATH, then F2 the
 # observer panel, F3 begin a session, F4 end it, F5 a marker, F6 a note (visit_research.gd;
 # docs/research/visiting.md).
@@ -56,6 +60,7 @@ var _talking := false
 var _tts_voices: Dictionary = {}
 var _said_test := false
 var xr := false
+var join_token := ""                # sent with the join only (world/join_tokens.py)
 var media_view                       # API 2: the film, the radio, a book's page, the remote (visit_media.gd)
 var research                         # sessions, markers, notes and the observer panel (visit_research.gd)
 
@@ -63,6 +68,7 @@ var research                         # sessions, markers, notes and the observer
 func start(address: String, options: Dictionary) -> void:
 	args = options
 	my_name = str(options.get("name", "Owner"))
+	join_token = _join_token(options)
 	url = address if address.begins_with("ws") else "ws://" + address
 	if url.count(":") < 2:
 		url += ":%d" % C.DEFAULT_PORT
@@ -105,6 +111,27 @@ func _connect() -> void:
 	var err := ws.connect_to_url(url)
 	joined = false
 	_log("[i]connecting to %s ...[/i]" % url if err == OK else "[color=red]cannot connect to %s[/color]" % url)
+
+
+static func _token_in(path: String) -> String:
+	# A token file of its own (FileAccess follows links: a link is not read).
+	var dir := DirAccess.open(path.get_base_dir())
+	if path == "" or not FileAccess.file_exists(path) or (dir != null and dir.is_link(path.get_file())):
+		return ""
+	return FileAccess.get_file_as_string(path).strip_edges()
+
+
+func _join_token(options: Dictionary) -> String:
+	# --join-token-file; else the world's admin token on this PC (the owner, --local: the
+	# --admin-token it was started with, or its admin token file).
+	if options.has("join_token_file"):
+		var given := _token_in(str(options["join_token_file"]))
+		if given == "":
+			_log("[color=red]cannot read the join token in %s: joining without it[/color]" % options["join_token_file"])
+		return given
+	if options.get("admin_token", null) is String and str(options["admin_token"]) != "":
+		return str(options["admin_token"])
+	return _token_in(str(options.get("admin_token_file", ProjectSettings.globalize_path("res://.admin-token"))))
 
 
 func _send(message: Dictionary) -> void:
@@ -261,7 +288,10 @@ func _poll() -> void:
 	var st := ws.get_ready_state()
 	if st == WebSocketPeer.STATE_OPEN:
 		if not joined:
-			_send({"type": "join", "name": my_name, "kind": "visitor"})
+			var hello := {"type": "join", "name": my_name, "kind": "visitor"}
+			if join_token != "":
+				hello["token"] = join_token
+			_send(hello)
 			joined = true
 		while ws.get_available_packet_count() > 0:
 			var packet := ws.get_packet()
@@ -284,6 +314,7 @@ func _handle(m: Dictionary) -> void:
 	match str(m.get("type", "")):
 		"joined":
 			my_id = str(m.get("id", ""))
+			my_name = str(m.get("name", my_name))     # a guest is told the name it was given
 			_log("[i]you are in the world as %s[/i]" % my_name)
 			media_view.joined(m)
 			if args.has("say") and not _said_test:

@@ -52,6 +52,15 @@
 </style>
 </head>
 <body>
+<!-- The owner's page token (brain/interface/server.py): asked for here, kept in this tab only. -->
+<div id="token-gate" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.75);align-items:center;justify-content:center;z-index:99">
+  <form id="token-form" style="background:#161b22;color:#e6edf3;border:1px solid #30363d;border-radius:8px;padding:18px;max-width:420px;font:14px system-ui,sans-serif">
+    <p id="token-why" style="margin:0 0 8px">This page needs the owner's page token.</p>
+    <p style="margin:0 0 10px;color:#8b949e;font-size:12px">It is in research/.page-token on the life's machine, readable only by its owner. It is kept in this tab only, never in the address.</p>
+    <input id="token-input" type="password" autocomplete="off" aria-label="The owner's page token" style="width:100%;padding:6px">
+    <button style="margin-top:8px">Open</button>
+  </form>
+</div>
 <header>
   <h1>🧠 Training</h1>
   <span class="pill" id="stage">—</span>
@@ -131,6 +140,37 @@
 </div>
 
 <script>
+// The owner's page token: sent as a header on every request, in the socket's first message.
+const PAGE_TOKEN = 'hbp-page-token';
+const pageToken = () => sessionStorage.getItem(PAGE_TOKEN) || '';
+function askToken(why) {
+  const gate = document.getElementById('token-gate');
+  if (why) document.getElementById('token-why').textContent = why;
+  gate.style.display = 'flex';
+  document.getElementById('token-input').focus();
+  return new Promise(resolve => {
+    document.getElementById('token-form').onsubmit = e => {
+      e.preventDefault();
+      const input = document.getElementById('token-input');
+      sessionStorage.setItem(PAGE_TOKEN, input.value.trim());
+      input.value = '';
+      gate.style.display = 'none';
+      resolve();
+    };
+  });
+}
+let asking = null;
+async function api(path, options = {}) {
+  const headers = Object.assign({}, options.headers || {}, { Authorization: 'Bearer ' + pageToken() });
+  const res = await fetch(path, Object.assign({}, options, { headers, cache: 'no-store' }));
+  if (res.status === 401 && !asking) {
+    sessionStorage.removeItem(PAGE_TOKEN);
+    asking = askToken("The token was refused: give the owner's page token.").then(() => location.reload());
+  }
+  return res;
+}
+const tokenReady = pageToken() ? Promise.resolve() : askToken();
+
 const $ = id => document.getElementById(id);
 const SERIES = {};
 const COLOURS = ['#58a6ff','#3fb950','#d29922','#f85149','#bc8cff','#39c5cf','#db6d28'];
@@ -186,7 +226,7 @@ function wav(el, b64) { if (b64) el.src = 'data:audio/wav;base64,' + b64; }
 // ---------------------------------------------------------------- controls
 let paused = false;
 async function control(action) {
-  const r = await (await fetch('/api/control', {
+  const r = await (await api('/api/control', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ action })
   })).json();
@@ -204,7 +244,7 @@ $('stop').onclick = () => confirm('Stop training? It saves first.') && control('
 // Which stage the unattended pipeline is on.
 async function pipelineStatus() {
   try {
-    const p = await (await fetch('/api/pipeline')).json();
+    const p = await (await api('/api/pipeline')).json();
     if (!p.running) return;
     const done = Object.entries(p.stages || {}).filter(([, s]) => s.status === 'done');
     const live = Object.entries(p.stages || {}).find(([, s]) => s.status === 'running');
@@ -213,13 +253,38 @@ async function pipelineStatus() {
       `pipeline: ${live ? live[0] : '—'} · ${done.length} stages done · ${hours.toFixed(1)}h`;
   } catch (e) { /* the pipeline may not be running; the dashboard still works */ }
 }
-setInterval(pipelineStatus, 10000); pipelineStatus();
+tokenReady.then(() => { setInterval(pipelineStatus, 10000); pipelineStatus(); stream(); });
 
-const source = new EventSource('/events');
-source.onopen = () => $('status').textContent = 'streaming';
-source.onerror = () => $('status').textContent = 'reconnecting…';
-source.onmessage = e => {
-  const f = JSON.parse(e.data);
+// The frames: server-sent events, read with fetch (an EventSource cannot send the token).
+async function stream() {
+  for (;;) {
+    try {
+      const res = await api('/events');
+      if (!res.ok || !res.body) throw new Error(String(res.status));
+      $('status').textContent = 'streaming';
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let at;
+        while ((at = buffer.indexOf('\n\n')) >= 0) {
+          const chunk = buffer.slice(0, at);
+          buffer = buffer.slice(at + 2);
+          const data = chunk.split('\n').filter(l => l.startsWith('data: ')).map(l => l.slice(6)).join('\n');
+          if (data) onFrame(data);
+        }
+      }
+    } catch (e) { /* reconnect below */ }
+    $('status').textContent = 'reconnecting…';
+    await new Promise(resolve => setTimeout(resolve, 2000));
+  }
+}
+
+function onFrame(text) {
+  const f = JSON.parse(text);
   if (!f || !Object.keys(f).length) return;
 
   const m = f.metrics || {};
@@ -284,7 +349,7 @@ source.onmessage = e => {
       `</div>` : '';
 
   if (f.samples) $('samples').textContent = f.samples;
-};
+}
 </script>
 </body>
 </html>

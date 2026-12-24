@@ -30,7 +30,13 @@ one when it starts without ``--admin-token`` and writes it, readable only by the
 to ``world/realistic/.admin-token`` on the world PC (``--admin-token-file`` elsewhere).
 ``admin_token=None`` (the default) takes ``admin_token_file`` if given, else
 ``$WORLD_ADMIN_TOKEN``, else that file when this runs on the world PC; give it
-explicitly from anywhere else (``admin_token_from``). A being never needs it.
+explicitly from anywhere else (``admin_token_from``). A being does not need it.
+
+Joining as the being needs the life's token (``world/join_tokens.py``): the world's being
+token (``world/realistic/.being-token`` on the world PC; the life keeps a copy:
+``being_token_file`` or ``$WORLD_BEING_TOKEN``) or the admin token. The tokens are tried
+in that order, then this PC's own worlds' being tokens; the one the world takes is used
+again when the body reconnects.
 
 API 2: a being asks for film frames with ``media_size`` (default: its view size, else
 224); they arrive as ``Media.frame`` (one binary frame per ``Media`` with a
@@ -121,12 +127,20 @@ class WorldError(RuntimeError):
     """The world refused a request (unknown verb, join first, ...)."""
 
 
+class WorldTokenRefused(WorldError):
+    """The world refused a join for its token (``world/join_tokens.py``)."""
+
+
 class RealisticWorld(WorldClient):
     def __init__(self, url: str = "ws://127.0.0.1:8800/ws", view_size: int = 0, timeout: float = 30.0,
                  reconnect: bool = True, retries: int = 5, backoff: float = 0.5, audio: bool = False,
                  admin_token: Optional[str] = None, media_size: Optional[int] = None,
-                 admin_token_file: Optional[os.PathLike] = None, body: Optional[str] = None):
+                 admin_token_file: Optional[os.PathLike] = None, body: Optional[str] = None,
+                 being_token: Optional[str] = None, being_token_file: Optional[os.PathLike] = None):
         self.url = normalize_url(url)
+        self.being_token = being_token or ""
+        self.being_token_file = being_token_file
+        self._joined_with: Optional[str] = None   # the token the world took for a being
         self.body = body                      # API 3: the body a being joins in (world/bodies/)
         self.view_size = int(view_size)
         self.timeout = float(timeout)
@@ -169,7 +183,8 @@ class RealisticWorld(WorldClient):
             message = json.loads(raw, strict=False)
             kind = message.get("type")
             if kind == "error":
-                raise WorldError(message.get("error", "error"))
+                raise (WorldTokenRefused if message.get("refused") == "token" else WorldError)(
+                    message.get("error", "error"))
             if kind == "audio":
                 pcm = socket.recv(timeout=self.timeout)
                 if isinstance(pcm, str):
@@ -191,7 +206,7 @@ class RealisticWorld(WorldClient):
                 attach_frames(obs, frames)
                 return obs
 
-    def _join_message(self, name: str, kind: str) -> str:
+    def _join_message(self, name: str, kind: str, token: str = "") -> str:
         message = {"type": "join", "name": name, "kind": kind, "view": self.view_size, "media": self.media_size}
         if self.want_audio:
             message["audio"] = True
@@ -199,7 +214,36 @@ class RealisticWorld(WorldClient):
             message["unnamed"] = True
         if self.body and kind == "being":
             message["body"] = self.body
+        if token:
+            message["token"] = token
         return json.dumps(message)
+
+    def _tokens(self, kind: str) -> List[str]:
+        from .join_tokens import being_tokens, visitor_tokens
+
+        if kind == "being":
+            found = being_tokens(self.being_token, self.being_token_file, self.admin_token or "")
+        else:
+            found = visitor_tokens(admin_token=self.admin_token or "")
+        if self._joined_with in found:
+            found.remove(self._joined_with)
+            found.insert(0, self._joined_with)
+        return found or [""]
+
+    def _join_on(self, socket, name: str, kind: str) -> Observation:
+        """Join on ``socket``, trying each token the world might take (in order)."""
+        tokens = self._tokens(kind)
+        for i, token in enumerate(tokens):
+            socket.send(self._join_message(name, kind, token))
+            try:
+                obs = self._receive(name)
+            except WorldTokenRefused:
+                if i == len(tokens) - 1:
+                    raise
+                continue
+            self._joined_with = token or None
+            return obs
+        raise WorldTokenRefused("no token was taken")
 
     def _rejoin(self, name: str, again: bool = True) -> Observation:
         """Connect (again) and take the body back: the world keeps a being's body while away."""
@@ -211,8 +255,7 @@ class RealisticWorld(WorldClient):
             try:
                 socket = self._connect()
                 self._sockets[name] = socket
-                socket.send(self._join_message(name, self._kinds.get(name, "being")))
-                obs = self._receive(name)
+                obs = self._join_on(socket, name, self._kinds.get(name, "being"))
                 self.reconnects += int(again)
                 return obs
             except WorldError:
@@ -249,8 +292,7 @@ class RealisticWorld(WorldClient):
         if not self.reconnect:
             socket = self._connect()
             self._sockets[name] = socket
-            socket.send(self._join_message(name, kind))
-            return self._receive(name)
+            return self._join_on(socket, name, kind)
         return self._rejoin(name, again=False)
 
     def act(self, name: str, action: Action) -> Observation:

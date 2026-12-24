@@ -19,6 +19,15 @@ from brain.memory import EpisodicStore, MindState
 from brain.training import LifespanTrainer
 
 
+def _owner(app, **options):
+    """The life's page as its owner uses it: with the page token (brain/interface/server.py)."""
+    from fastapi.testclient import TestClient
+
+    from brain.interface.server import bearer
+
+    return TestClient(app, headers=bearer(app), **options)
+
+
 @pytest.fixture(scope="module")
 def tiny() -> Config:
     return dataclasses.replace(
@@ -274,12 +283,12 @@ def test_app_serves_both_modes(session):
 
     from brain.interface import Broadcast, create_app
 
-    client = TestClient(create_app(session=session, mode="live"))
+    client = _owner(create_app(session=session, mode="live"))
     assert client.get("/").status_code == 200
     assert client.get("/api/state").json()["mode"] == "live"
     assert "episodes" in client.get("/api/memory").json()
 
-    dashboard = TestClient(create_app(session=None, dashboard=Broadcast(), mode="training"))
+    dashboard = _owner(create_app(session=None, dashboard=Broadcast(), mode="training"))
     assert dashboard.get("/").status_code == 200
 
 
@@ -289,7 +298,7 @@ def test_websocket_carries_a_conversation(session):
 
     from brain.interface import create_app
 
-    with TestClient(create_app(session=session, mode="live")).websocket_connect("/live") as socket:
+    with _owner(create_app(session=session, mode="live")).websocket_connect("/live") as socket:
         socket.send_json({"type": "say", "text": "hello"})
         reply = socket.receive_json()
         assert reply["type"] == "reply" and reply["heard"] == "hello"

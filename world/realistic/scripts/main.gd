@@ -13,6 +13,10 @@
 #   reads too: the people, and each person's model, "mind" — the one place it is configured)
 #   --body NAME (the body a being lives in unless it joins with another: world/bodies/NAME.json,
 #   human_adult by default; optimus_like for a humanoid robot's; docs/body.md)
+#   --being-token-file PATH (what the life joins with; default world/realistic/.being-token)
+#   --visitors-file PATH (who joins under their own name; default world/visitors.json)
+#   --allow-guests (visitors without a join token join as "guest N") --max-sessions N (32)
+# Visit options: --name NAME --join-token-file PATH (the visitor's join token)
 extends Node3D
 
 const C = preload("res://scripts/consts.gd")
@@ -91,7 +95,10 @@ func _ready() -> void:
 	var ok: bool = net.start(world, {"port": int(args.get("port", C.DEFAULT_PORT)), "bind": str(args.get("bind", "*")),
 		"pace": "lockstep" if opts["lockstep"] else "realtime", "speed": opts["speed"],
 		"admin_token": str(args.get("admin_token", "")), "admin_token_file": str(args.get("admin_token_file", "")),
-		"asr": str(args.get("asr", ""))})
+		"asr": str(args.get("asr", "")),
+		# who may join as whom (net_join.gd, docs/research/visiting.md)
+		"being_token_file": str(args.get("being_token_file", "")), "visitors_file": str(args.get("visitors_file", "")),
+		"allow_guests": args.has("allow_guests"), "max_sessions": int(args.get("max_sessions", 32))})
 	if not ok:
 		get_tree().quit(2)
 		return

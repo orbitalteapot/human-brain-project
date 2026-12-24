@@ -26,6 +26,15 @@ from brain.checkpoint import (
 ROOT = Path(__file__).resolve().parent.parent
 
 
+def _owner(app, **options):
+    """The life's page as its owner uses it: with the page token (brain/interface/server.py)."""
+    from fastapi.testclient import TestClient
+
+    from brain.interface.server import bearer
+
+    return TestClient(app, headers=bearer(app), **options)
+
+
 def _module(name: str, relative: str):
     """Load a script that is not importable as a package: scripts/, or the root runner."""
     import importlib.util
@@ -172,7 +181,7 @@ def test_control_endpoint_reaches_the_broadcast():
     from brain.interface import Broadcast, create_app
 
     broadcast = Broadcast()
-    client = TestClient(create_app(session=None, dashboard=broadcast, mode="training"))
+    client = _owner(create_app(session=None, dashboard=broadcast, mode="training"))
 
     assert client.post("/api/control", json={"action": "pause"}).json()["paused"] is True
     assert broadcast.paused
@@ -192,11 +201,15 @@ def test_pipeline_status_is_readable_from_the_browser(tmp_path):
         "stages": {"reading": {"status": "done", "hours": 101.5, "note": ""}},
     }))
 
-    client = TestClient(create_app(session=None, dashboard=Broadcast(), mode="training"))
-    body = client.get("/api/pipeline", params={"path": str(state)}).json()
+    client = _owner(create_app(session=None, dashboard=Broadcast(), mode="training", pipeline_state=state))
+    body = client.get("/api/pipeline").json()
     assert body["running"] and body["stages"]["reading"]["status"] == "done"
+    # The one state file it was given: a path from the request is not read (M10).
+    other = client.get("/api/pipeline", params={"path": str(tmp_path / "none.json")}).json()
+    assert other["running"] and other["stages"]["reading"]["status"] == "done"
 
-    absent = client.get("/api/pipeline", params={"path": str(tmp_path / "none.json")}).json()
+    absent = _owner(create_app(session=None, dashboard=Broadcast(), mode="training",
+                               pipeline_state=tmp_path / "none.json")).get("/api/pipeline").json()
     assert absent["running"] is False
 
 

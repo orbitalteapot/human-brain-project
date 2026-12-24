@@ -26,6 +26,15 @@ from brain.interface.server import create_app  # noqa: E402
 STATIC = Path(__file__).resolve().parent.parent / "brain" / "interface" / "static" / "mind.html"
 
 
+def _owner(app, **options):
+    """The life's page as its owner uses it: with the page token (brain/interface/server.py)."""
+    from fastapi.testclient import TestClient
+
+    from brain.interface.server import bearer
+
+    return TestClient(app, headers=bearer(app), **options)
+
+
 class Aux:
     def complete(self, prompt, max_new_tokens=128, temperature=0.4, top_p=0.9):
         return "an answer"
@@ -74,7 +83,7 @@ def test_the_snapshot_carries_the_self_and_its_choices(mind):
 
 
 def test_the_page_and_its_data_are_served(mind):
-    client = TestClient(create_app(mind=mind, mode="live"))
+    client = _owner(create_app(mind=mind, mode="live"))
     page = client.get("/mind")
     assert page.status_code == 200 and "The mind, live" in page.text
     mind.turn("hello")
@@ -84,7 +93,7 @@ def test_the_page_and_its_data_are_served(mind):
 
 def test_without_a_session_the_data_says_so():
     from brain.interface.server import Broadcast
-    client = TestClient(create_app(dashboard=Broadcast(), mode="training"))
+    client = _owner(create_app(dashboard=Broadcast(), mode="training"))
     assert client.get("/api/mind").status_code == 404
 
 

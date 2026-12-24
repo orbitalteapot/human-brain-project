@@ -72,6 +72,11 @@ PROTECTED: Tuple[str, ...] = (
     "protocols/",                 # what researchers do with it, and the daily battery
     "experiments/",               # forks of it and their records
     "scripts/enrol_owner.py",     # enrols researchers' voices and faces, under their consent
+    # Who may reach its page and approve its tools: the owner's page token, the home-network
+    # and origin checks (docs/security-review.md M10). A self that could edit these could
+    # open the page that approves its own tools.
+    "brain/interface/server.py",
+    "brain/interface/static/",
     "selfcheck.py",
     "tests/",
     "conftest.py",
@@ -248,6 +253,8 @@ def protection_reason(path: str) -> str:
         return "it is the gate and the sandbox"
     if path.startswith("scripts/enrol_owner"):
         return "it enrols people's voices and faces, under their consent"
+    if path.startswith(("brain/interface/server", "brain/interface/static/")):
+        return "it decides who may reach its page and approve its tools"
     if path.startswith(("brain/hub", "scripts/fetch_models")):
         return "it keeps it isolated from the internet"
     if path.startswith(("brain/distributed", "brain/regionparallel", "brain/remote",

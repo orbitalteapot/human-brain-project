@@ -33,7 +33,15 @@ What it checks (each only where the role needs it):
   keys; the record is owned by ``hbp-record``; the record's writer runs as ``hbp-record``,
   lets only the life's account write and refuses every other (``SO_PEERCRED``); and the
   newest daily anchor on another machine's log (``brain/research/anchor.py``) is under 26
-  hours old.
+  hours old;
+* **who may join** (``world/join_tokens.py``) — the world refuses a being without the life's
+  token, a visitor under a registered researcher's name without their join token (the
+  first name in ``--visitors-file``; with no file, an unknown visitor must be refused unless
+  the world lets guests in), and a browser page from another origin; the life's being token
+  opens it (``--being-token-file``, owner-only);
+* **the life's page** (``--life http://spark:8080``) — refuses a request without the owner's
+  page token, and with it (``--page-token-file``) answers, and ``/api/pipeline`` reads no
+  file named in the request.
 
 Exit status 1 when anything is red. Nothing here changes anything.
 """
@@ -99,23 +107,26 @@ def _guard(checklist: Checklist, name: str, run: Callable[[], None]) -> None:
 
 
 # ------------------------------------------------------------------ the world
-def check_token_file(checklist: Checklist, path: Optional[Path]) -> None:
-    """The world's admin token is kept in a file only its owner can read."""
+def check_token_file(checklist: Checklist, path: Optional[Path], name: str = "admin token file") -> None:
+    """The world's admin token (or the being's) is kept in a file only its owner can read."""
     if path is None:
         return
     path = Path(path).expanduser()
+    if path.is_symlink():
+        checklist.add(name, FAIL, f"{path}: a symbolic link", "Keep the token in a file of its own (chmod 600).")
+        return
     if not path.exists() or not path.read_text(encoding="utf-8").strip():
-        checklist.add("admin token file", FAIL, f"{path}: missing or empty",
+        checklist.add(name, FAIL, f"{path}: missing or empty",
                       "Start the world server once (it writes the token there), or write one: "
                       "python -c \"import secrets; print(secrets.token_urlsafe(24))\" > FILE; "
                       "chmod 600 FILE.")
         return
     mode = path.stat().st_mode & 0o777
     if os.name == "posix" and mode & 0o077:
-        checklist.add("admin token file", FAIL, f"{path}: mode {mode:o} — others can read it",
+        checklist.add(name, FAIL, f"{path}: mode {mode:o} — others can read it",
                       f"chmod 600 {path}")
     else:
-        checklist.add("admin token file", OK, f"{path}: owner-only")
+        checklist.add(name, OK, f"{path}: owner-only")
 
 
 def check_admin(checklist: Checklist, url: str, token: str, timeout: float = 10.0) -> None:
@@ -161,7 +172,107 @@ def check_admin(checklist: Checklist, url: str, token: str, timeout: float = 10.
         keyed.close()
 
 
-def check_world(checklist: Checklist, url: str, sees: bool = False, timeout: float = 10.0) -> None:
+def check_joins(checklist: Checklist, url: str, visitors_file: Optional[Path] = None,
+                timeout: float = 5.0) -> None:
+    """Nobody joins as the being, or as a researcher, without their token; no page from
+    another origin opens the socket (docs/security-review.md H5)."""
+    from websockets.sync.client import connect
+
+    from world.join_tokens import VISITORS_FILE, read_visitors
+    from world.realistic_client import normalize_url
+
+    url = normalize_url(url)
+
+    def answer(message: dict, **options) -> dict:
+        with connect(url, open_timeout=timeout, close_timeout=1.0, max_size=None, **options) as ws:
+            ws.send(json.dumps(message))
+            deadline = time.monotonic() + timeout
+            while True:
+                raw = ws.recv(timeout=max(0.05, deadline - time.monotonic()))
+                if isinstance(raw, str):
+                    reply = json.loads(raw)
+                    if reply.get("type") in ("error", "observation", "joined"):
+                        if reply.get("type") != "error":
+                            ws.send(json.dumps({"type": "leave"}))
+                        return reply
+
+    refused = []
+    being = answer({"type": "join", "name": "system-check", "kind": "being", "unnamed": True})
+    if being.get("type") != "error":
+        checklist.add("world joins", FAIL, "a being joined without the life's token",
+                      "Update the world (net_server.gd / world/server.py join rules) and restart it.")
+        return
+    refused.append("a being without the life's token")
+    try:
+        names = [name for name, _ in read_visitors(visitors_file or VISITORS_FILE).values()]
+    except (OSError, ValueError):
+        names = []
+    if names:
+        joined = answer({"type": "join", "name": names[0], "kind": "visitor"})
+        if joined.get("type") != "error":
+            checklist.add("world joins", FAIL, f"a visitor joined as {names[0]} without their join token",
+                          "Copy the visitors file to the world PC (world/visitors.json) and restart it.")
+            return
+        refused.append(f"{names[0]} without their join token")
+    stranger = answer({"type": "join", "name": "system-check visitor", "kind": "visitor"})
+    guests = stranger.get("type") == "joined"
+    try:
+        answer({"type": "hello", "id": 1}, origin="http://example.com")
+        checklist.add("world joins", FAIL, "a browser page from another origin opened the world's socket",
+                      "Update the world (net_gate.gd / world/server.py) and restart it.")
+        return
+    except Exception:  # noqa: BLE001 — refused at the handshake, as it should be
+        refused.append("a page from another origin")
+    checklist.add("world joins", WARN if guests else OK,
+                  "refused " + ", ".join(refused) + ("; guests are let in (--allow-guests)" if guests else ""),
+                  "Guests join as 'guest N' and speak into the record unnamed: start the world "
+                  "without --allow-guests unless the owner wants that." if guests else
+                  ("" if names else "No visitors file here to check a researcher's name with "
+                   "(--visitors-file)."))
+
+
+def check_page(checklist: Checklist, life: str, token: str = "", timeout: float = 5.0) -> None:
+    """The life's page refuses anyone without the owner's page token (M10)."""
+    import urllib.error
+    import urllib.request
+
+    from world.home_network import check_url, opener
+
+    base = check_url(life.rstrip("/"), "life's page")
+    open_ = opener()
+
+    def status(path: str, key: str = "") -> tuple:
+        headers = {"Authorization": f"Bearer {key}"} if key else {}
+        try:
+            with open_.open(urllib.request.Request(base + path, headers=headers), timeout=timeout) as response:
+                return response.status, response.read(200_000).decode("utf-8", "replace")
+        except urllib.error.HTTPError as error:
+            return error.code, ""
+
+    bare, _ = status("/api/state")
+    if bare == 200:
+        checklist.add("life's page", FAIL, f"{base}/api/state answered without the owner's page token",
+                      "Update brain/interface/server.py and restart the life.")
+        return
+    if not token:
+        checklist.add("life's page", OK, f"refuses a request without the page token ({bare}); "
+                      "give --page-token-file to check the token opens it")
+        return
+    keyed, _ = status("/api/state", token)
+    named, text = status("/api/pipeline?path=research/participants.json", token)
+    if keyed != 200:
+        checklist.add("life's page", FAIL, f"the owner's page token was refused ({keyed})",
+                      "Use the life's research/.page-token (copied owner-only).")
+    elif named == 200 and '"people"' in text:
+        checklist.add("life's page", FAIL, "/api/pipeline read a file named in the request",
+                      "Update brain/interface/server.py and restart the life.")
+    else:
+        checklist.add("life's page", OK, f"refuses a request without the page token ({bare}), opens "
+                      "with it, and reads no file a request names")
+
+
+def check_world(checklist: Checklist, url: str, sees: bool = False, timeout: float = 10.0,
+                admin_token: str = "", being_token_file: Optional[Path] = None) -> None:
     from world.api import Action
     from world.home_network import home_network
     from world.realistic_client import RealisticWorld, normalize_url
@@ -172,13 +283,18 @@ def check_world(checklist: Checklist, url: str, sees: bool = False, timeout: flo
         checklist.add("world network", FAIL, f"{url}: {why}",
                       "Use the world PC's address on the home network (e.g. ws://192.168.1.20:8800); "
                       "the being's world never reaches the internet.")
-    world = RealisticWorld(url, view_size=64 if sees else 0, timeout=timeout, reconnect=False)
+    world = RealisticWorld(url, view_size=64 if sees else 0, timeout=timeout, reconnect=False,
+                           admin_token=admin_token or None, being_token_file=being_token_file)
     began = time.monotonic()
     try:
         obs = world.join("system-check", unnamed=True)
         after = world.act("system-check", Action())
     except Exception as error:  # noqa: BLE001
+        refused = "token" in str(error) or "being" in str(error)
         checklist.add("world server", FAIL, f"{url}: {type(error).__name__}: {error}"[:300],
+                      "Give the life a copy of the world's being token (world/realistic/.being-token on "
+                      "the world PC; --being-token-file, owner-only), or its admin token."
+                      if refused else
                       "Start it on the world PC: godot --path world/realistic -- --server "
                       "(or python -m world.server --port 8800), open TCP 8800 in its firewall, "
                       "and check the address.")
@@ -861,12 +977,22 @@ def run_checks(args, cfg=None) -> Checklist:
         from world.realistic_client import admin_token_from, normalize_url
 
         sees = cfg is not None and "vision" in getattr(cfg, "modalities", ())
-        _guard(checklist, "world server", lambda: check_world(checklist, args.world, sees=sees))
+        owner = admin_token_from(args.admin_token_file, token=args.admin_token)
+        _guard(checklist, "world server", lambda: check_world(checklist, args.world, sees=sees, admin_token=owner,
+                                                              being_token_file=args.being_token_file))
+        _guard(checklist, "world joins", lambda: check_joins(checklist, args.world, args.visitors_file))
         _guard(checklist, "admin token", lambda: check_admin(
             checklist, normalize_url(args.world),
             admin_token_from(args.admin_token_file, token=args.admin_token)))
     if spark or world_pc:
         _guard(checklist, "admin token file", lambda: check_token_file(checklist, args.admin_token_file))
+        _guard(checklist, "being token file", lambda: check_token_file(checklist, args.being_token_file,
+                                                                       "being token file"))
+    if args.life and (spark or role == "all"):
+        from world.hosting import owner_token
+
+        key = owner_token(args.page_token_file, create=False) if args.page_token_file else ""
+        _guard(checklist, "life's page", lambda: check_page(checklist, args.life, key))
     if spark:
         _guard(checklist, "feature hosts", lambda: check_feature_hosts(
             checklist, cfg, args.feature_wait, args.encode_on_coordinator))
@@ -914,6 +1040,17 @@ def main(argv=None) -> int:
     parser.add_argument("--admin-token", default="", help="the realistic world's admin token")
     parser.add_argument("--admin-token-file", type=Path, default=None,
                         help="the owner-only file holding it (checked: present, owner-only)")
+    parser.add_argument("--being-token-file", type=Path, default=None,
+                        help="the life's copy of the world's being token (checked: present, "
+                             "owner-only, and the world takes it)")
+    parser.add_argument("--visitors-file", type=Path, default=None,
+                        help="the visitors file (default world/visitors.json): a researcher's name "
+                             "from it must be refused without their join token")
+    parser.add_argument("--life", default=None,
+                        help="the life's page (http://spark:8080): it must refuse requests without "
+                             "the owner's page token")
+    parser.add_argument("--page-token-file", type=Path, default=None,
+                        help="the owner's page token (research/.page-token), to check it opens the page")
     parser.add_argument("--llama", default="http://127.0.0.1:8080",
                         help="phone role: the local llama-server")
     parser.add_argument("--asr", default=None,

@@ -30,6 +30,9 @@ from world.client import RemoteWorld  # noqa: E402
 from world.server import create_app  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
+#: The test worlds' tokens (world/join_tokens.py): the owner's, and what the being joins with.
+ADMIN = "test-world-admin-" + "0" * 24
+BEING = "test-world-being-" + "1" * 24
 
 
 def _free_port() -> int:
@@ -41,8 +44,8 @@ def _free_port() -> int:
 @contextlib.contextmanager
 def serving(world: World, pace: str = "realtime", speed: float = 4.0):
     port = _free_port()
-    server = uvicorn.Server(uvicorn.Config(create_app(world, pace, speed), host="127.0.0.1", port=port,
-                                           log_level="warning"))
+    server = uvicorn.Server(uvicorn.Config(create_app(world, pace, speed, admin_token=ADMIN, being_token=BEING),
+                                           host="127.0.0.1", port=port, log_level="warning"))
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
     deadline = time.time() + 15
@@ -60,7 +63,7 @@ def serving(world: World, pace: str = "realtime", speed: float = 4.0):
 def test_a_being_lives_over_the_socket():
     world = World(seed=0, start="12:00", people=False)
     with serving(world) as port:
-        remote = RemoteWorld(f"ws://127.0.0.1:{port}/ws", view_size=48)
+        remote = RemoteWorld(f"ws://127.0.0.1:{port}/ws", view_size=48, token=BEING)
         obs = remote.join("Ada")
         assert obs.agent == "Ada" and obs.view_size == 48 and len(obs.view) == 48 * 48 * 3
         start = obs.body.position
@@ -84,8 +87,8 @@ def test_a_being_lives_over_the_socket():
 def test_lockstep_steps_when_every_being_has_acted():
     world = World(seed=0, start="12:00", people=True)
     with serving(world, pace="lockstep") as port:
-        a = RemoteWorld(f"ws://127.0.0.1:{port}/ws")
-        b = RemoteWorld(f"ws://127.0.0.1:{port}/ws")
+        a = RemoteWorld(f"ws://127.0.0.1:{port}/ws", token=BEING)
+        b = RemoteWorld(f"ws://127.0.0.1:{port}/ws", token=BEING)
         a.join("Ada")
         b.join("Bo")
         tick = world.tick
@@ -148,7 +151,7 @@ def test_the_owner_visits_walks_and_is_heard(tmp_path):
     world.place_agent("Ada", 6.6, -1.0, -math.pi / 2)          # in the garden by the front door
     shot = os.environ.get("WORLD_SCREENSHOT")                  # docs/world.png is taken this way
     with serving(world, speed=2.0) as port:
-        remote = RemoteWorld(f"ws://127.0.0.1:{port}/ws")
+        remote = RemoteWorld(f"ws://127.0.0.1:{port}/ws", token=BEING)
         remote.join("Ada")
         heard, stop = [], threading.Event()
 
@@ -162,7 +165,7 @@ def test_the_owner_visits_walks_and_is_heard(tmp_path):
         args = ["node", str(ROOT / "tests" / "world_visit.js"), f"http://127.0.0.1:{port}", "Owner",
                 "hello little one"] + ([shot] if shot else [])
         out = subprocess.run(args, capture_output=True, text=True, timeout=120,
-                             env=dict(os.environ, NODE_PATH=node_path))
+                             env=dict(os.environ, NODE_PATH=node_path, WORLD_JOIN_TOKEN=ADMIN))
         time.sleep(1.0)
         stop.set()
         thread.join(10)
