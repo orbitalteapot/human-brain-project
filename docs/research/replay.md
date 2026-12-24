@@ -47,7 +47,9 @@ withdraws is in the life's folder until its session ends.
   the record's `replay/` folder (`research/replay/`) while a research session is open.
 - **The realistic world** (and the reference world served, `python -m world.server`).
   `wire` drives the world's own writer over its admin socket (the admin message
-  `snapshots`, with the life's admin token). Start the world with the writer:
+  `snapshots`, with the life's being token: the one admin message it may send, ops
+  `begin`, `end` and `status`; `world/join_tokens.py`, `BEING_MAY`). Start the world with
+  the writer:
 
   ```bash
   godot --path world/realistic -- --server --snapshots /data/snapshots --snapshots-when session
