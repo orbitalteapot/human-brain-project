@@ -377,6 +377,11 @@ class Redactor:
                 text = _JSON_ESCAPE.sub(lambda m: chr(int(m.group(1), 16)), text)
             if any(self._covered(tokens(text))):
                 return "words"
+        # A pickle (torch's data.pkl, a pickled file) holds a string as its bytes followed by
+        # an opcode, often a letter ("Anna" then "r", a memo): read its strings apart, one a line.
+        strings = _pickle_strings(data)
+        if strings is not None:
+            return self.found_in(strings)
         return None
 
     def _members(self, path: Path) -> Optional[List[bytes]]:
@@ -422,6 +427,26 @@ class Redactor:
                 if found:
                     return found
                 tail = (tail + block)[-self.widest:]
+
+
+def _pickle_strings(data: bytes) -> Optional[bytes]:
+    """The strings and byte strings a pickle holds, one a line, read from its opcodes alone
+    (``pickletools``: nothing is unpickled, no code runs); None when ``data`` does not begin
+    as a pickle (protocol 2 or later). A pickle cut short gives the strings before the cut."""
+    if not data.startswith(b"\x80"):
+        return None
+    import pickletools
+
+    out: List[bytes] = []
+    try:
+        for _, arg, _ in pickletools.genops(data):
+            if isinstance(arg, str):
+                out.append(arg.encode("utf-8", "surrogatepass"))
+            elif isinstance(arg, (bytes, bytearray)):
+                out.append(bytes(arg))
+    except Exception:  # noqa: BLE001 — a cut or damaged pickle: what was read so far
+        pass
+    return b"\n".join(out) if out else None
 
 
 def scan(paths: Iterable[PathLike], redactor: Redactor) -> List[Tuple[Path, str]]:
@@ -819,7 +844,12 @@ def _load_people(stores: Stores):
 
 
 def _mind_states(stores: Stores) -> List[Path]:
-    return sorted(stores.folder.glob("*.state")) if stores.folder and stores.folder.is_dir() else []
+    """Its mind states: ``*.state``, and the copy a night makes without the turns of sessions
+    that asked not to be learned from (``*.state.learnable``, ``live_in_world._night_begins``),
+    which holds everyone else's turns as the state does."""
+    if not (stores.folder and stores.folder.is_dir()):
+        return []
+    return sorted(set(stores.folder.glob("*.state")) | set(stores.folder.glob("*.state.learnable")))
 
 
 def resolve(who: str, root: PathLike, *, also: Sequence[str] = (), role: str = "guest",
@@ -1452,7 +1482,8 @@ def _life_handled(stores: Stores) -> Tuple[List[Path], List[Path]]:
         folders.append(stores.experiments)
     if stores.folder is not None and stores.folder.is_dir():
         folders.append(stores.folder / RECEIPTS)
-        for pattern in ("*.diary.jsonl", "*.diary.md", "*.state", "*.episodes", "*.entities"):
+        for pattern in ("*.diary.jsonl", "*.diary.md", "*.state", "*.state.learnable", "*.episodes",
+                        "*.entities"):
             files += list(stores.folder.glob(pattern))
     return folders, files
 

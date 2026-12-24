@@ -973,7 +973,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             path = write_visitors_file(Registry.at(root), args.visitors_file)
         except OSError as error:
             print(f"The visitors file was not written ({error}): python -m brain.research.participants "
-                  f"--root {root} visitors, then copy it to the world PC.")
+                  f"--root {root} visitors, then copy it to the world PC. {_WRITER_HINT}")
         else:
             print(f"Their join token is gone, and so is their name from {path}: copy it to the world PC "
                   f"(world/visitors.json there) so it leaves there too.")

@@ -207,3 +207,59 @@ def test_a_withdrawal_without_the_writers_socket_is_refused_where_another_accoun
     said = capsys.readouterr().out
     assert said.startswith("Nothing was changed") and "--socket /run/hbp-record/record.sock" in said
     assert main(["--root", str(root), "show", "R01", "--holdings"]) in (1, 3)
+
+
+def test_a_name_in_a_pickle_is_found_though_an_opcode_follows_it(tmp_path):
+    # world.state.learnable (a torch-saved mind state) kept a withdrawn researcher's name and
+    # turn after forgetting, and the scan said nothing held it: in the pickle "Anna" is followed
+    # by a memo opcode ("r"), so the name was not at a word's end in the bytes.
+    import torch
+
+    from brain.research.governance import Redactor, scan
+
+    path = tmp_path / "world.state.learnable"
+    torch.save({"transcript": [{"speaker": "Anna", "text": "hello, how are you?"}] * 300,
+                "other": list(range(400))}, path)
+    assert b"Annar" in path.read_bytes() or b"Annaq" in path.read_bytes() or b"Anna" in path.read_bytes()
+    redactor = Redactor(["Anna"])
+    assert redactor.file_holds(path) == "name"
+    assert scan([tmp_path], redactor) == [(path, "name")]
+    assert Redactor(["Ben"]).file_holds(path) is None
+
+
+def test_forgetting_reaches_the_nights_learnable_copy_of_the_mind_state(tmp_path):
+    from brain.memory import MindState
+    from brain.memory.state import Turn
+    from brain.research.governance import Stores, _life_handled, _mind_states, _Person, _transcripts, Redactor
+
+    folder = tmp_path / "checkpoints"
+    folder.mkdir()
+    state = MindState()
+    state.transcript = [Turn(speaker="Anna", text="the mirror on the left is mine", timestamp=1.0),
+                        Turn(speaker="Mara", text="good morning", timestamp=2.0)]
+    state.save(folder / "world.state.learnable")
+    stores = Stores(record=None, checkpoint=folder / "life.pt")
+    assert folder / "world.state.learnable" in _mind_states(stores)
+    assert folder / "world.state.learnable" in _life_handled(stores)[1]
+    person = _Person(key="Anna", pseudonym="R01", role="researcher", names={"Anna"}, pids=set(),
+                     redactor=Redactor(["Anna"], ["the mirror on the left is mine"]))
+    assert _transcripts(stores, person, dry_run=False)["turns_removed"] == 1
+    assert [t.speaker for t in MindState.load(folder / "world.state.learnable").transcript] == ["Mara"]
+
+
+def test_a_night_with_nothing_to_hold_back_removes_an_earlier_nights_copy(tmp_path):
+    from types import SimpleNamespace
+
+    import live_in_world
+
+    state = tmp_path / "world.state"
+    state.write_bytes(b"")
+    copy = tmp_path / "world.state.learnable"
+    copy.write_bytes(b"an earlier night's copy, with someone's turns")
+    nights = []
+    living = SimpleNamespace(
+        args=SimpleNamespace(state=state, workspace=tmp_path / "workspace", journal=tmp_path / "journal.txt"),
+        research=SimpleNamespace(unlearned_spans=lambda: [], night=lambda *a, **k: nights.append((a, k))),
+        _unlearned_ticks=0)
+    assert live_in_world.Living._night_begins(living) == state
+    assert not copy.exists() and nights
