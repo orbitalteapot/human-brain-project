@@ -21,6 +21,10 @@ you, or you cannot take part in that way.
 - **Your words.** Everything you say to it or near it, typed or spoken, is kept word for
   word in its memory and in the research record. It is not summarised: if you say a phone
   number, the number is kept. Please do not tell it anything you do not want kept.
+(The owner has decided that anyone who consents, researcher or guest, may have their
+voice and face enrolled so that it recognises them. Without that consent you take part
+with your words and movement only.)
+
 - **Your voice.** This applies only if you speak through a microphone. Your voice is used
   to recognise you. It is turned into a *voice signature*, a few dozen numbers about pitch
   and timbre, and a *voice print*, 512 numbers from a speaker-recognition model. Both are
@@ -48,10 +52,11 @@ the owner's own devices.
 ## Who sees it
 
 - The **owner** sees everything.
-- The **researchers** in this project see the record and the analyses. Exports used for
-  analysis replace names with pseudonyms. You will be **R01**, **G01** or similar, and
-  that pseudonym is never given to anyone else. Your words stay word for word in exports.
-  Only your name is replaced.
+- The **researchers** in this project see the record and the analyses, **including your
+  real name**: the owner has decided that every enrolled researcher may see the identified
+  record. Exports and reports replace names with pseudonyms by default. You will be
+  **R01**, **G01** or similar, and that pseudonym is never given to anyone else. Your
+  words stay word for word in exports; only your name is replaced.
 - The **entity** remembers you, and may talk about you.
 - Nobody outside the project sees it unless you agree separately.
 
@@ -93,18 +98,19 @@ Please read this part carefully. These limits are real.
   prints and face views from every store and record. It does not remove what learning
   has already absorbed. The only way to undo that would be to return the entity to a
   version from before it met you. That would also erase everything it has learned since,
-  from everyone. That is the owner's decision and is not promised.
+  from everyone. **The owner has decided this is never done:** its life only moves
+  forward.
 - **That a session happened stays.** The time, the entity's own reactions and inner
   state, and measurements such as how far away a voice was all stay, without your name
   or words.
 - **Some short words cannot be traced to you.** Something short you said that others
   also say ("yes", "hello there") is removed where you said it, but not where someone
   else said the same. Words the world did not attribute to you cannot be found as yours.
-- **Copies already made stay.** Analyses or exports given to researchers before you
-  withdrew, backups, and researchers' own notes are outside the stores the forgetting
-  reaches. The owner will ask researchers to delete exports and notes that carry your
-  pseudonym. **(The owner confirms this, or writes what happens instead):**
-  \_\_\_\_\_\_\_\_\_\_\_\_\_\_\_
+- **Finished analyses stay; raw exports go.** Analyses already finished or published
+  from pseudonymised data, before you withdrew, may stay as they are: they carry your
+  pseudonym, never your name. Raw exports and researchers' notes that carry your
+  pseudonym or name must be deleted. Backups are outside the stores the forgetting
+  reaches.
 - **It takes a pause.** Forgetting runs while the entity is stopped, so it happens at
   the next pause the owner makes, not mid-conversation.
 
@@ -123,9 +129,12 @@ Note in the session (a marker or a note) whenever it asks.
 
 ## Its welfare
 
-The record watches the entity's inner state. If it shows sustained pain, distress or
-falling health, an alert is raised, and the session may be ended for that reason
-(`docs/research/governance.md`). When the owner or the alert says stop, you stop.
+The record watches the entity's inner state (`docs/research/governance.md`). If it
+shows sustained pain or distress, the session **ends** (reason `welfare`), any protocol
+in progress **stops**, the researchers are alerted (the research page and the visit
+client), and **no new research session starts until after its next night**. Other
+signs, such as falling health or high disturbance, raise an alert only. When the owner or
+the alert says stop, you stop.
 
 ## Your agreement
 

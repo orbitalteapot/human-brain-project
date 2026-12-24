@@ -71,8 +71,8 @@ text changes, raise both, and new consents record the new version.
 The owner has decided two of the three blanks: data is kept **for the life of the
 project** (withdrawal possible at any time), and **researchers follow the household's
 rule**: asked sincerely what they are or what it is, they answer "That's a question for
-the owner." (`docs/people.md`). One blank remains for the owner: what happens to copies
-(exports, notes) after someone withdraws.
+the owner." (`docs/people.md`). The third is decided too:
+finished pseudonymised analyses may stay after a withdrawal; raw exports and notes go.
 
 ## Forgetting a person
 
@@ -314,18 +314,24 @@ These changes are additive and reported:
 
 1. **What researchers may say about what they are, and what the entity is.** Decided:
    the household's rule, "That's a question for the owner."
-2. **Whether to tell the entity what a researcher is** (`--relation` at enrolment). By
-   default it is told nothing, because being told would be part of the experiment.
-3. **The retention period.** Decided: the life of the project. Still open: what happens
-   to exports and notes after a withdrawal (`consent.md`).
+2. **Whether to tell the entity what a researcher is** (`--relation` at enrolment).
+   Decided: it is told nothing; it knows them by meeting them.
+3. **The retention period.** Decided: the life of the project. After a withdrawal,
+   finished pseudonymised analyses may stay; raw exports and notes are deleted.
 4. **Welfare thresholds.** Decided: sustained pain and distress end the session (reason
-   `welfare`) and alert the researchers; the other rules alert only. Decide whether a welfare alert should also pause a protocol,
+   `welfare`), stop any protocol in progress, alert the researchers, and pause new
+   research sessions until after its next night; the other rules alert only. Decide whether a welfare alert should also pause a protocol,
    wake the owner, or stop the life.
-5. **Whether a withdrawal ever justifies going back to an earlier checkpoint**, the only
-   way to undo what the weights learned. The consent text does not promise it.
-6. **Whose voices and faces are enrolled at all.** Guests can take part on `words` and
-   `movement` only.
-7. **Who holds the API token** and who sees the un-pseudonymised record (`research/` on
-   the Spark). Exports replace names with pseudonyms, but words stay verbatim.
+5. **Whether a withdrawal ever justifies going back to an earlier checkpoint.** Decided:
+   never; its life only moves forward.
+6. **Whose voices and faces are enrolled.** Decided: anyone who consents, researcher or
+   guest; without consent, words and movement only.
+7. **Who sees the un-pseudonymised record.** Decided: every enrolled researcher may get
+   identified exports (the research page runs with `--allow-identified`); exports are
+   still pseudonymised unless identified ones are asked for. The owner holds the API
+   token and gives a copy to each researcher.
+9. **Research sessions are learned from by default** (decided): the night learns from
+   them like the rest of its life, unless a session or protocol says `learn = false`.
+   Protocols that deliberately perturb it run **on a copy by default** (decided).
 8. **Stopping the household's runner before a withdrawal**, so their memories are not
    written back.
