@@ -241,7 +241,8 @@ def _timeline(data: ResearchData, t0: float, t1: float, refs, markers: pd.DataFr
     marker_rows = [[i + 1, c.clock(m.t), m.label, m.note or "", m.who or ""] for i, m in enumerate(markers.itertuples())]
     return ('<section class="card"><h2>Timeline</h2>'
             + c.timeline("What happened, when", "Heard (coloured by speaker), films (rings), its words (filled: said, "
-                         "ring: thought), actions (ticks), scenarios (diamonds) and welfare rules (triangles).",
+                         "ring: thought), actions (ticks), scenarios (diamonds) and welfare rules (triangles). A lane "
+                         "too crowded for dots is drawn as ticks.",
                          t0, t1, lanes, refs, people)
             + c.table(["#", "time (UTC)", "marker", "note", "by"], marker_rows, time_columns=[1],
                       empty="No markers in this session.")

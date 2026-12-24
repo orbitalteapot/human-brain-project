@@ -599,10 +599,14 @@ def timeline(title: str, subtitle: str, t0: float, t1: float, lanes: Sequence[La
                      f'y1="{y:.1f}" y2="{y:.1f}"/>')
         parts.append(f'<text x="{frame.plot_left - 10:.1f}" y="{y + 4:.1f}" text-anchor="end" class="ink">'
                      f'{esc(lane.name)}</text>')
+        # ringed dots closer than a dot's width paint over each other: a dense lane is drawn as ticks
+        dense = len(lane.marks) * 9 > frame.plot_right - frame.plot_left
         for mark in lane.marks:
             x = frame.x(float(mark["t"]))
             color = mark.get("color", "var(--ink2)")
             shape = mark.get("shape", "dot")
+            if dense and shape in ("dot", "ring"):
+                shape = "tick"
             if shape == "tick":
                 drawn = (f'<line class="shape" x1="{x:.1f}" x2="{x:.1f}" y1="{y - 7:.1f}" y2="{y + 7:.1f}" '
                          f'stroke="{color}" stroke-width="1.5"/>')
