@@ -264,6 +264,16 @@ class Pace:
 
 
 # ------------------------------------------------------------------ a person --
+#: What a hosted person is told while the household is not in its usual mode (the owner's
+#: experiments, ``world/household_control.py``); the world enforces it all the same.
+HOUSEHOLD_WORDS = {
+    "quiet": "The owner has asked everyone to keep quiet for now: start no conversation, put nothing "
+             "on, and answer only the young one who lives here when they speak to you.",
+    "elsewhere": "The owner has asked everyone to keep out of the {room} for now: stay in another room.",
+    "away": "The owner has asked everyone to be out of the house for now.",
+}
+
+
 def _where_words(seen: Dict[str, object]) -> str:
     bearing = math.degrees(float(seen.get("bearing", 0.0)))
     side = "ahead" if abs(bearing) < 30 else ("to your left" if bearing > 0 else "to your right")
@@ -452,6 +462,9 @@ class HostedPerson:
             + (f" Your goal: {json.dumps(person['goal'])}." if person.get("goal") else ""),
             "You see: " + ("; ".join(seen) if seen else "nothing in particular") + ".",
         ]
+        household = person.get("household") or {}
+        if household.get("mode") in HOUSEHOLD_WORDS:          # world/household_control.py
+            lines.append(HOUSEHOLD_WORDS[household["mode"]].format(room=household.get("room") or "room"))
         if media:
             lines.append("Going on: " + "; ".join(media) + ".")
         remembered = self.memory.remembered()

@@ -48,6 +48,11 @@
 #             -> {"type": "goal", "goal": {"do": ...}, "say"} | {"type": "say", "text", "reply_to"} |
 #                {"type": "release"}    (a dropped connection releases too: back to the routine)
 #   admin     "household": the household as this world loaded it, and its people now.
+#   admin     "household_mode": household modes for experiments (world/household_control.py,
+#             docs/research/household.md): {"type": "household_mode", "id", "token", "mode":
+#             normal|quiet|elsewhere|away, "people": [...]|"all", "room", "immediate", "by"}
+#             <- {"type": "household_mode", "id", "ok": true, "event", "household": status};
+#             no "mode": the status only. "hello" and "household" carry it as "household_modes".
 extends Node
 
 const C = preload("res://scripts/consts.gd")
@@ -587,6 +592,7 @@ func _admin(s, t: String, m: Dictionary) -> void:
 			reply["rendering"] = world.eyes_enabled
 			reply["scenarios"] = Scenarios.NAMES
 			reply["engine"] = Engine.get_version_info().get("string", "")
+			reply["household_modes"] = People.household_status(world)
 			reply["asr"] = asr_state
 		"scenario":
 			var options = m.get("options", {})
@@ -622,9 +628,18 @@ func _admin(s, t: String, m: Dictionary) -> void:
 					"color": [p.agent.color.r, p.agent.color.g, p.agent.color.b], "present": p.agent.present,
 					"routine": p.routine, "doing": p.doing, "hosted": p.hosted, "asleep": p.agent.asleep,
 					"posture": p.agent.posture, "seat": p.agent.seat, "scripted": p.scripted,
+					"mode": p.mode, "room": p.mode_room if p.mode_room != "" else null,
 					"zone": world.layout.zone_at(Vector2(p.agent.x, p.agent.y)) if p.agent.present else "away"})
 			reply["people"] = people
 			reply["guarded"] = People.guard_log.slice(maxi(0, People.guard_log.size() - 50))
+			reply["household_modes"] = People.household_status(world)
+		"household_mode":
+			var r: Dictionary = People.household_mode(world, m)
+			if r.has("error"):
+				reply["type"] = "error"
+				reply["error"] = r["error"]
+			else:
+				reply.merge(r, true)
 		"set_time":
 			world.set_time(float(m.get("hours", 7.0)), int(m.get("day", -1)))
 			reply["clock"] = world.clock()

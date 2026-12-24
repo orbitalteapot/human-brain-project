@@ -15,12 +15,26 @@
 # A person may be hosted by a person-runner (python -m world.people_host): a small model
 # playing their role card chooses goals and words; this world checks each goal and runs it
 # with the person's own steps, and the routine carries on whenever no goal runs.
+#
+# Household modes (world/household_control.py says the same for the reference world;
+# docs/research/household.md): for an experiment the owner or a protocol sets the household
+# normal, quiet (they stay, start no conversation, put nothing on, answer only the being),
+# elsewhere (they leave the session's room and keep out of it) or away (they walk out of the
+# house and stay out); per person or all, with the admin message "household_mode". A
+# scenario's script outranks a mode. In quiet and elsewhere nobody talks over a visitor who
+# is speaking near the being. Beings and visitors in a room someone leaves are told so.
 extends RefCounted
 
 const C = preload("res://scripts/consts.gd")
 
 const SEARCH_ORDER := ["living room", "kitchen", "study", "bedroom", "hall", "garden"]
 const HIDDEN_PLACES := ["gate", "away"]
+const MODES := ["normal", "quiet", "elsewhere", "away"]
+# Where someone keeping out of the session's room goes, in order (the first not in it).
+const REFUGES := ["kitchen", "study", "living room", "hall", "bedroom", "garden"]
+const PAUSE_TICKS := 5               # a visitor who stopped speaking this recently still is
+const ETIQUETTE_METRES := 6.0        # a speaking visitor this near the being talks to it
+const RETURN_TICKS := 1500           # someone back after a mode is noticed coming in, this long
 
 static var _data: Dictionary = {}
 static var household_path: String = ""     # --household PATH; default: world/household.json
@@ -125,6 +139,117 @@ static func guard(text: String, who: String = "") -> Array:
 	return [nature()["deflection"], why]
 
 
+# ---------------------------------------------------------- household modes --
+# The admin message {"type": "household_mode", "mode", "people", "room", "immediate", "by"}
+# (no "mode": the status only). The events live on the world (its metadata), as the
+# reference world keeps them in world.household_events.
+static func household_events(world) -> Array:
+	if not world.has_meta("household_events"):
+		world.set_meta("household_events", [])
+	return world.get_meta("household_events")
+
+
+static func note_household(world, entry: Dictionary) -> void:
+	var kept: Array = household_events(world)
+	kept.append(entry)
+	while kept.size() > 500:
+		kept.remove_at(0)
+
+
+static func resolve_room(world, room: String) -> String:
+	var text := " ".join(room.replace("_", " ").replace("-", " ").to_lower().split(" ", false))
+	for z in world.layout.zones:
+		var nm := str(z["name"])
+		if text == nm or text == nm.split(" ")[0]:
+			return nm
+	if world.layout.waypoints.has(room):
+		return world.layout.zone_at(world.layout.waypoints[room])
+	if world.furniture.has(room):
+		return world.layout.zone_at(world.furniture[room]["center"])
+	return ""
+
+
+static func session_room(world) -> String:
+	# The room the being is in (the first being present, by id): where a session is.
+	var ids = []
+	for a in world.agents.values():
+		if a.kind == "being" and a.present:
+			ids.append(a.id)
+	if ids.is_empty():
+		return ""
+	ids.sort()
+	var b = world.agents[ids[0]]
+	return world.layout.zone_at(Vector2(b.x, b.y))
+
+
+static func household_status(world) -> Dictionary:
+	var people = {}
+	var modes = {}
+	for p in world.people.values():
+		people[p.agent.name] = p.mode_state()
+		modes[p.mode] = true
+	var overall = "normal"
+	if modes.size() == 1:
+		overall = modes.keys()[0]
+	elif modes.size() > 1:
+		overall = "mixed"
+	var kept: Array = household_events(world)
+	return {"mode": overall, "people": people, "events": kept.slice(maxi(0, kept.size() - 50)), "modes": MODES}
+
+
+static func household_mode(world, m: Dictionary) -> Dictionary:
+	# {"ok": true, "event", "household"}, or {"error": why}.
+	var mode_ = m.get("mode", null)
+	if mode_ == null or str(mode_) == "":
+		return {"ok": true, "household": household_status(world)}
+	mode_ = str(mode_)
+	if not MODES.has(mode_):
+		return {"error": "no household mode '%s'; one of %s" % [mode_, ", ".join(MODES)]}
+	var everyone: Array = world.people.values()
+	var chosen = []
+	var who = m.get("people", null)
+	if who == null or (who is String and (who == "" or who == "all")):
+		chosen = everyone
+	else:
+		var names = []
+		if who is String:
+			names = Array(who.split(",", false))
+		elif who is Array:
+			names = who
+		else:
+			return {"error": "people is a list of the household's names, or \"all\""}
+		var unknown = []
+		for n in names:
+			var found = null
+			for p in everyone:
+				if p.agent.name.to_lower() == str(n).strip_edges().to_lower():
+					found = p
+			if found == null:
+				unknown.append(str(n))
+			elif not chosen.has(found):
+				chosen.append(found)
+		if not unknown.is_empty():
+			return {"error": "not of the household: %s" % ", ".join(unknown)}
+		if chosen.is_empty():
+			return {"error": "people is a list of the household's names, or \"all\""}
+	var room = ""
+	if mode_ == "elsewhere":
+		var asked: String = str(m.get("room", "")) if m.get("room", null) != null else ""
+		room = resolve_room(world, asked) if asked != "" else session_room(world)
+		if room == "":
+			return {"error": ("no room called '%s'" % asked) if asked != "" else "no being is in the house: name the room (\"room\")"}
+	var immediate := bool(m.get("immediate", false))
+	var named = []
+	for p in chosen:
+		p.set_mode(mode_, room, immediate)
+		named.append(p.agent.name)
+	var event = {"tick": world.tick, "clock": C.r4(world.clock()), "day": world.day(), "kind": "mode",
+		"mode": mode_, "people": named, "room": room if room != "" else null, "immediate": immediate,
+		"by": str(m.get("by", "")).left(40)}
+	note_household(world, event)
+	return {"ok": true, "event": event, "household": household_status(world)}
+
+
 class Person:
 	var world
 	var agent
@@ -162,6 +287,14 @@ class Person:
 	var sensed_heard: Array = []
 	var sensed_sounds: Dictionary = {}
 	var sensed_events: Array = []
+	# Household control (the admin message "household_mode"): normal | quiet | elsewhere | away.
+	var mode = "normal"
+	var mode_room = ""                 # elsewhere: the session's room
+	var mode_since = 0
+	var _was_zone = ""                 # their zone after the last tick ("away" when out)
+	var _returning_until = -1          # coming back after a mode: noticed coming in
+	var _resume_quietly = false        # a day resumed after a mode: without its lines
+	var _kept_out = false              # elsewhere moved them or skipped a step
 
 	static func _plans() -> Dictionary:
 		return load("res://scripts/people.gd").plans()
@@ -339,11 +472,15 @@ class Person:
 	func touched_by(other) -> void:
 		var nm: String = other.name if agent.known.has(other.id) else ""
 		if talks:
-			_queue("Oh! Hello%s." % ((", " + nm) if nm != "" else ""), true)
+			_queue("Oh! Hello%s." % ((", " + nm) if nm != "" else ""), true, other.kind == "being")
 		conversing[other.id] = world.tick
 
-	func _queue(text: String, soon: bool = false) -> void:
+	func _queue(text: String, soon: bool = false, reply: bool = false) -> void:
+		# reply: it answers someone; in quiet nothing else is said, and away says nothing
+		# (a scenario's script outranks both).
 		if text == "" or silent_twin:
+			return
+		if not scripted and (mode == "away" or (mode == "quiet" and not reply)):
 			return
 		var delay = 1 if soon else 2 + rng.randi_range(0, 3)
 		replies.append([world.tick + delay, text])
@@ -375,10 +512,23 @@ class Person:
 		var me = agent
 		if silent_twin:
 			return
+		var controlled: bool = mode != "normal" and not scripted
 		for pair in seen_agents:
 			var other = pair[0]
 			var item: Dictionary = pair[1]
 			if other.kind == "person" or other.asleep or float(item["distance"]) > 7.0:
+				continue
+			# quiet: no greetings, and only the being's own wave answered; elsewhere: nothing
+			# called into the session's room
+			var kept_out: bool = mode == "elsewhere" and world.layout.zone_at(Vector2(other.x, other.y)) == mode_room
+			if controlled and (mode == "quiet" or kept_out):
+				if other.gesture != "":
+					var key0 = "%s|%d" % [other.id, other.gesture_until]
+					if not reacted.has(key0):
+						reacted[key0] = true
+						if mode == "quiet" and other.kind == "being" and other.gesture == "wave":
+							_queue("Hello there!" if not me.known.has(other.id) else "Hello, %s!" % other.name, false, true)
+							conversing[other.id] = world.tick
 				continue
 			if greeted.get(other.id, -1) != world.day() and float(item["distance"]) < 6.0:
 				greeted[other.id] = world.day()
@@ -469,9 +619,23 @@ class Person:
 		if active == null or active[0] == current:
 			return
 		current = active[0]
+		if mode == "away":                 # out of the house: the day waits for them
+			routine = active[1]
+			return
 		if goal != null:                   # the day goes on: the routine's next part wins
 			_end_goal("cancelled", "time for %s" % active[1], false)
-		plan = _plans().get(active[1], {}).get("steps", []).duplicate(true)
+		var part: Dictionary = _plans().get(active[1], {})
+		var steps: Array = part.get("steps", []).duplicate(true)
+		if _resume_quietly:                # back after a household mode: no lines again
+			var kept = []
+			for st in steps:
+				if str(st[0]) != "say":
+					kept.append(st)
+			steps = kept
+			_resume_quietly = false
+		if bool(part.get("present", true)) and not agent.present and (steps.is_empty() or str(steps[0][0]) != "arrive"):
+			steps.push_front(["arrive"])   # back from away into a part spent at home
+		plan = steps
 		state = {}
 		doing = active[1]
 		routine = active[1]
@@ -496,21 +660,25 @@ class Person:
 		_schedule()
 		_check_goal()
 		for text in world.mind.poll(self):
-			_queue(text, true)
+			_queue(text, true, true)
 		for entry in inbox:
 			var speaker = entry[0]
 			var text: String = entry[1]
 			history.append([speaker.name if agent.known.has(speaker.id) else "someone", text])
-			if talks and not silent_twin and _addressed(speaker, text):
+			if talks and not silent_twin and _addressed(speaker, text) and _may_answer(speaker):
 				conversing[speaker.id] = world.tick
 				_respond(speaker, text)
 		inbox = []
 		_answer_awaiting(false)
 		if history.size() > 12:
 			history = history.slice(history.size() - 12)
+		if mode == "elsewhere" and me.present and not scripted:
+			_keep_out()
+		elif mode == "away" and me.present and not scripted and not _leaving():
+			_go_away(false)                # back in the house (a scenario set them there)
 		var arriving: bool = not plan.is_empty() and plan[0][0] == "arrive"
 		var action: Dictionary = _run() if (me.present or arriving) else {}
-		if me.present and not me.asleep and not action.has("say"):
+		if me.present and not me.asleep and not action.has("say") and not _holding_back():
 			var due = -1
 			for i in replies.size():
 				if replies[i][0] <= world.tick and (due < 0 or replies[i][0] < replies[due][0]):
@@ -555,6 +723,270 @@ class Person:
 							kinds.append(t.kind)
 		if me.present and (world.tick + stagger) % 5 == 0:
 			look()
+		var zone_now := _zone_now()
+		if _was_zone != "" and zone_now != _was_zone:
+			_moved(_was_zone, zone_now)
+		_was_zone = zone_now
+
+	# --------------------------------------------------------- household modes --
+	func set_mode(new_mode: String, room: String = "", immediate: bool = false) -> Dictionary:
+		# normal: their day as usual (back if they were away); quiet: no conversation started,
+		# only the being answered; elsewhere: out of the room and kept out; away: out of the
+		# house. immediate: there at once instead of walking. A scenario's script outranks it.
+		var me = agent
+		var old: String = mode
+		mode = new_mode
+		mode_since = world.tick
+		mode_room = room if new_mode == "elsewhere" else ""
+		_was_zone = _zone_now()
+		if (old == "elsewhere" or old == "away") and new_mode != "away" and not (old == "elsewhere" and new_mode == "elsewhere"):
+			_returning_until = world.tick + RETURN_TICKS
+		if scripted:
+			return mode_state()
+		if new_mode == "quiet" and old != "quiet":
+			replies = []                   # quiet from now: nothing already on their lips
+		if new_mode == "away":
+			_go_away(immediate)
+			return mode_state()
+		if old == "away":                  # back: the part of the day they would be in
+			if immediate:
+				settle()
+				var kept = []
+				for st in plan:
+					if str(st[0]) != "say":
+						kept.append(st)
+				plan = kept
+				state = {}
+				_was_zone = _zone_now()
+			else:
+				_resume_quietly = true
+				current = null
+		elif old == "elsewhere" and (_kept_out or plan.is_empty()):
+			_resume_quietly = true         # what was skipped: the day's part again
+			current = null
+		_kept_out = false
+		if new_mode == "elsewhere":
+			if goal != null:
+				var leads := false
+				for st in plan:
+					if _leads_in(st):
+						leads = true
+				if leads:
+					_end_goal("cancelled", "keeping out of the %s" % room)
+			if immediate and me.present and _zone_now() == room:
+				if me.holding != null:
+					world.move_thing(str(me.holding), "floor", Vector2(me.x, me.y))
+				_stand_now()
+				var wp: Vector2 = world.layout.waypoints[_refuge()]
+				var spot: Vector2 = world.free_spot(wp.x, wp.y, me.id)
+				me.x = spot.x
+				me.y = spot.y
+				world._sync_body(me, true)
+				state = {}
+				_kept_out = true
+		return mode_state()
+
+	func mode_state() -> Dictionary:
+		var me = agent
+		return {"name": me.name, "mode": mode, "room": mode_room if mode_room != "" else null, "since": mode_since,
+			"present": me.present, "zone": _zone_now(), "scripted": scripted}
+
+	func _zone_now() -> String:
+		return world.layout.zone_at(Vector2(agent.x, agent.y)) if agent.present else "away"
+
+	func _stand_now() -> void:
+		var me = agent
+		me.posture = "standing"
+		me.seat = null
+		me.seat_z = 0.0
+		me.asleep = false
+		world._sync_body(me, true)
+
+	func _go_away(immediate: bool) -> void:
+		var me = agent
+		if goal != null:
+			_end_goal("cancelled", "asked to leave the house", false)
+		awaiting = {}
+		replies = []
+		state = {}
+		if not me.present:
+			plan = []
+			return
+		if immediate:
+			if me.holding != null:
+				world.move_thing(str(me.holding), "floor", Vector2(me.x, me.y))
+			_stand_now()
+			world._set_body_present(me, false)
+			world._sync_body(me, true)
+			plan = []
+		else:
+			var steps = []
+			if me.asleep:
+				steps.append(["verb", "wake"])
+			steps.append_array([["screen", "stop"], ["stand"], ["put_away"], ["leave"]])
+			plan = steps
+		doing = "going out"
+
+	func _leaving() -> bool:
+		for st in plan:
+			if str(st[0]) == "leave":
+				return true
+		return false
+
+	func _may_answer(speaker) -> bool:
+		# quiet: only the being is answered; away: no one (a scenario's script outranks both).
+		if scripted:
+			return true
+		return mode == "normal" or mode == "elsewhere" or (mode == "quiet" and speaker.kind == "being")
+
+	func _holding_back() -> bool:
+		# Etiquette (quiet, elsewhere): not a word while a visitor near the being speaks.
+		if (mode != "quiet" and mode != "elsewhere") or scripted:
+			return false
+		for v in world.agents.values():
+			if v.kind != "visitor" or not v.present or v.speaking_until + PAUSE_TICKS < world.tick:
+				continue
+			for b in world.agents.values():
+				if b.kind != "being" or not b.present:
+					continue
+				if Vector2(v.x - b.x, v.y - b.y).length() <= ETIQUETTE_METRES or \
+						world.layout.zone_at(Vector2(v.x, v.y)) == world.layout.zone_at(Vector2(b.x, b.y)):
+					return true
+		return false
+
+	func _refuge() -> String:
+		# Where to wait out of the session's room: their day's own place if it is not in it,
+		# else the first of REFUGES that is not.
+		var candidates = []
+		var planned: Dictionary = _plans().get(routine, {})
+		if planned.has("where"):
+			candidates.append(str(planned["where"]))
+		for z in REFUGES:
+			for wp in world.layout.zone_waypoints.get(z, []):
+				candidates.append(str(wp))
+		for nm in candidates:
+			if world.layout.waypoints.has(nm) and not HIDDEN_PLACES.has(nm) and _well_inside(world.layout.waypoints[nm]):
+				return nm
+		return "gate"
+
+	func _well_inside(pt: Vector2) -> bool:
+		# A place well inside a room other than the session's (not a doorway on its edge).
+		var zone: String = world.layout.zone_at(pt)
+		if zone == mode_room or zone == "away":
+			return false
+		for off in [Vector2(0.5, 0.0), Vector2(-0.5, 0.0), Vector2(0.0, 0.5), Vector2(0.0, -0.5)]:
+			if world.layout.zone_at(pt + off) != zone:
+				return false
+		return true
+
+	func _believed_point(thing) -> Array:
+		if thing == null or str(thing) == "" or agent.holding == str(thing):
+			return []
+		var b = where_is(str(thing))
+		if b == null or world.agents.has(str(b["where"])):
+			return []
+		return [Vector2(float(b["x"]), float(b["y"]))]
+
+	func _target_point(target) -> Array:
+		if target is Vector2 or target is Array:
+			return [_point(target)]
+		var t := str(target)
+		if world.layout.waypoints.has(t) or world.furniture.has(t) or world.things.has(t) or world.agent(t) != null:
+			return [_point(t)]
+		return []
+
+	func _destinations(step: Array) -> Array:
+		# Where a step would take them (or what it reaches for), as far as can be told.
+		var me = agent
+		var out = []
+		match str(step[0]):
+			"goto", "sit", "rest":
+				if step.size() > 1:
+					out.append_array(_target_point(step[1]))
+			"give":
+				if step.size() > 2:
+					out.append_array(_target_point(step[2]))
+			"fetch":
+				if step.size() > 1:
+					out.append_array(_believed_point(step[1]))
+			"put":
+				var thing = step[1] if step.size() > 2 else me.holding
+				var target: String = str(step[2]) if step.size() > 2 else str(step[1])
+				out.append_array(_believed_point(thing))
+				if world.furniture.has(target) or world.things.has(target):
+					out.append_array(_target_point(target))
+			"fire":
+				if world.furniture.has("hearth"):
+					out.append_array(_target_point("hearth"))
+			"open", "close":
+				if step.size() > 1 and world.things.has(str(step[1])):
+					out.append_array(_target_point(step[1]))
+			"verb":
+				if step.size() > 2 and step[2] != null and str(step[2]) != me.id:
+					var t := str(step[2])
+					if world.furniture.has(t) or world.things.has(t) or world.agents.has(t):
+						out.append_array(_target_point(t))
+			"screen":
+				if step.size() > 1 and str(step[1]) == "play" and world.activities != null:
+					for sid in world.activities.screens:
+						if world.furniture.has(sid):
+							out.append(world.furniture[sid]["center"])
+		return out
+
+	func _leads_in(step: Array) -> bool:
+		# elsewhere: whether a step would take them into the session's room.
+		if mode_room == "":
+			return false
+		for pt in _destinations(step):
+			if world.layout.zone_at(pt) == mode_room:
+				return true
+		return false
+
+	func _keep_out() -> void:
+		# elsewhere: skip what would take them into the room; if in it, go out first.
+		var me = agent
+		for _i in 32:
+			if plan.is_empty() or not _leads_in(plan[0]):
+				break
+			plan.pop_front()
+			state = {}
+			_kept_out = true
+		if _zone_now() != mode_room:
+			return
+		var refuge := _refuge()
+		if not plan.is_empty():
+			var head: Array = plan[0]
+			var k := str(head[0])
+			if (k == "goto" and head.size() > 1 and str(head[1]) == refuge) or k == "leave" \
+					or (k == "verb" and head.size() > 1 and str(head[1]) == "wake"):
+				return
+		plan.push_front(["goto", refuge])
+		if me.asleep:
+			plan.push_front(["verb", "wake"])
+		state = {}
+		_kept_out = true
+
+	func _moved(before: String, after: String) -> void:
+		# Their zone changed. Leaving the session's room (elsewhere) or on their way out of the
+		# house (away), beings and visitors in the room they leave notice it; coming back after
+		# a mode ends, those in the room they come into do.
+		var me = agent
+		var moving: bool = not scripted and ((mode == "elsewhere" and before == mode_room) or mode == "away")
+		var returning: bool = world.tick <= _returning_until and after != "away"
+		if not (moving or returning):
+			return
+		for other in world.agents.values():
+			if (other.kind != "being" and other.kind != "visitor") or not other.present or other.asleep:
+				continue
+			var where: String = world.layout.zone_at(Vector2(other.x, other.y))
+			var who: String = me.name if other.known.has(me.id) else "someone"
+			if moving and where == before:
+				world._event(other, ("%s left" % who) if after == "away" else ("%s left the %s" % [who, before]))
+			elif returning and where == after:
+				world._event(other, "%s came into the %s" % [who, after])
+				_returning_until = -1
+		load("res://scripts/people.gd").note_household(world, {"tick": world.tick, "clock": C.r4(world.clock()),
+			"day": world.day(), "kind": "moved", "person": me.name, "from": before, "to": after, "mode": mode})
 
 	# ------------------------------------------------------------------ steps --
 	func _run() -> Dictionary:
@@ -584,6 +1016,10 @@ class Person:
 		var me = agent
 		match kind:
 			"say":
+				if mode == "quiet" and not scripted:
+					return [true, null]            # quiet: the routine's lines go unsaid
+				if _holding_back():
+					return [false, null]           # a visitor is speaking to the being: wait
 				history.append([me.name, str(step[1])])
 				return [true, {"say": str(step[1])}]
 			"wait":
@@ -674,6 +1110,8 @@ class Person:
 				return [true, null]
 			"screen":
 				# API 2: put a film on in the living room, or turn off one's own.
+				if str(step[1]) == "play" and mode == "quiet" and not scripted:
+					return [true, null]            # quiet: nothing put on
 				if world.activities != null:
 					world.activities.person_screen(me, str(step[1]))
 				return [true, null]
@@ -709,7 +1147,7 @@ class Person:
 			return
 		var reply: String = world.mind.reply(self, speaker, text)
 		if reply != "":
-			_queue(reply)
+			_queue(reply, false, true)
 		if hosted:
 			_note_addressed(speaker, text, "deflected" if asks else "template")
 
@@ -731,7 +1169,7 @@ class Person:
 			if all_ or world.tick >= int(e["due"]):
 				awaiting.erase(uid)
 				if str(e["fallback"]) != "":
-					_queue(str(e["fallback"]), true)
+					_queue(str(e["fallback"]), true, true)
 
 	func host(on: bool) -> void:
 		if on and not hosted:
@@ -763,12 +1201,20 @@ class Person:
 			return [true, "back to the routine"]
 		if me.asleep and do_ != "sleep":
 			return [false, "%s is asleep" % me.name]
+		if mode == "away":
+			return [false, "%s is going out of the house (household mode: away)" % me.name]
+		if mode == "quiet" and do_ == "talk" and reply_to == null:
+			return [false, "the household is quiet: speak only when the young one speaks to you"]
 		if goal != null and JSON.stringify(goal["goal"], "", true) == JSON.stringify(g, "", true):
 			return [true, "already doing that"]   # a model repeating itself: let it run
 		var r: Array = expand_goal(g)
 		if str(r[1]) != "":
 			return [false, r[1]]
 		var steps: Array = r[0]
+		if mode == "elsewhere":
+			for st in steps:
+				if _leads_in(st):
+					return [false, "keep out of the %s for now (household mode: elsewhere)" % mode_room]
 		if say != null and str(say) != "" and do_ == "talk":
 			steps.append(["say", People.guard(People._one_line(str(say)).left(300), me.name)[0]])
 			if reply_to != null:
@@ -798,6 +1244,8 @@ class Person:
 		var line: String = People._one_line(text).left(300)
 		if line == "":
 			return [false, "nothing to say", ""]
+		if mode == "quiet" and reply_to == null:
+			return [false, "the household is quiet: speak only when the young one speaks to you", ""]
 		var g: Array = People.guard(line, me.name)
 		line = g[0]
 		if reply_to != null:
@@ -805,7 +1253,7 @@ class Person:
 			if not awaiting.has(uid):
 				return [false, "too late: the template already answered", g[1]]
 			awaiting.erase(uid)
-		_queue(line, true)
+		_queue(line, true, true)
 		return [true, line, g[1]]
 
 	func _check_goal() -> void:
@@ -901,7 +1349,8 @@ class Person:
 			"room": world.layout.zone_at(Vector2(me.x, me.y)) if me.present else "away",
 			"goal": goal["goal"].duplicate(true) if goal != null else null,
 			"goal_events": goal_events.duplicate(true), "addressed": addressed.duplicate(true),
-			"awaiting": pending, "beliefs": list, "inside": inside_out}
+			"awaiting": pending, "beliefs": list, "inside": inside_out,
+			"household": {"mode": mode, "room": mode_room if mode_room != "" else null}}
 		goal_events = []
 		addressed = []
 		return {"observation": observation(), "person": out}
@@ -1361,6 +1810,8 @@ class Person:
 			return [false, null]
 		for zone in SEARCH_ORDER:
 			if searched.has(zone):
+				continue
+			if mode == "elsewhere" and zone == mode_room and not scripted:
 				continue
 			var wp: Array = world.layout.zone_waypoints.get(zone, [])
 			if wp.is_empty():

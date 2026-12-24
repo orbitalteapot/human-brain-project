@@ -66,6 +66,28 @@ house needed no new room. Woken at night, she stays awake while someone talks to
 then goes back to sleep. With her, someone is home every evening and every night; by day
 Mara is (the being is on its own in the house only while she is out in the garden).
 
+## During an experiment: household modes
+
+For a research session the owner, a researcher or a protocol step can set the household
+(everyone, or some of them) to one of four modes with the world's admin message
+`household_mode` (the admin token required; `docs/research/household.md`):
+
+- `normal`: their day as usual; anyone who was away comes back into it;
+- `quiet`: they stay and go on with their day but start no conversation (no greetings,
+  no routine lines, no film put on) and answer only the being when it speaks to them;
+- `elsewhere`: they leave the session's room (by default the room the being is in) and
+  keep out of it;
+- `away`: they walk out of the house and stay out until the mode ends.
+
+In `quiet` and `elsewhere` they never talk over a visitor who is speaking to the being. A
+scenario's script outranks a mode; a model hosting a person is held to it by the world and
+told about it by the runner. The being is never told the mode: it notices people leave
+the room it is in (`"Mara left the kitchen"`). Every change and every such move is a
+household event the world reports (`household_modes` in the realistic world's `hello` and
+`household` replies, and in the reference world's `/api/state`). Both worlds implement it
+in the people's own code (`world/people.py`, `people.gd`); `world/household_control.py`
+has the reference world's side and the client a protocol uses.
+
 ## How a person is played
 
 `python -m world.people_host` (the person-runner, `world/people_host.py`) drives each
