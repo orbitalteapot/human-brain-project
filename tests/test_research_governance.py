@@ -24,7 +24,7 @@ import pytest
 import torch
 
 from brain.eval import voices
-from brain.memory.diary import read_diary, write_diary
+from brain.memory.diary import write_diary
 from brain.memory.entities import EntityStore
 from brain.memory.episodic import EpisodicStore
 from brain.memory.lifelog import LifeLog
@@ -403,6 +403,48 @@ def test_rewriting_rows_keeps_the_chain_and_refuses_what_would_break_it(tmp_path
     assert [r["data"]["text"] for r in rec.rows(tmp_path, kinds=["heard"])] == [rec.FORGOTTEN] * 2
     assert not list(tmp_path.glob("days/*.rewrite"))
     assert b"secret" not in b"".join(p.read_bytes() for p in rec.day_files(tmp_path))
+
+
+def test_what_cannot_be_removed_is_reported_without_their_name(life):
+    stores, _ = life
+    (stores.record / "exports" / f"{NAME}-notes.bin").write_bytes(b"\x00\x01")   # named after her
+    (stores.folder / "opaque.bin").write_bytes(b"\x00" + PHRASE.encode() + b"\x00")    # not text, not torch
+    report = gov.forget_person(NAME, stores, log=lambda line: None)
+    assert not report.complete and report.stores["other_files"]["files_left"] == 1
+    assert sorted(item.rsplit(" (", 1)[1] for item in report.residue) == [
+        "their name, in the file's name)", "their words)"]
+    assert NAME not in report.describe() and "[forgotten]-notes.bin" in report.describe()
+
+
+def test_someone_never_registered_is_forgotten_under_a_new_pseudonym(life):
+    stores, clock = life
+    with rec.ResearchRecord(stores.record, clock=clock, provenance_of={}) as record:
+        clock.tick()
+        record.event("heard", {"text": "I just walked in from the street outside", "speaker": "Quintus"},
+                     who="Quintus")
+    report = gov.forget_person("Quintus", stores, log=lambda line: None)
+    assert report.pseudonym == "G01" and report.role == "guest" and report.complete
+    assert report.stores["record"]["rows_erased"] == 1
+    registry = parts.Registry.at(stores.record)
+    assert registry.people["[forgotten] G01"]["consent"] is None and NAME in registry.people
+    assert registry.add("Gus", "guest", text_version="1")["pseudonym"] == "G02"
+
+
+def test_what_counts_as_their_name_and_their_words():
+    said = ["Hello, my grandmother's blue umbrella was stolen in Oslo.", "yes", "Oslo umbrella theft!"]
+    r = gov.Redactor(["Zephyrine", "Zeph"], said)
+    assert r.text("Zeph said my GRANDMOTHER'S blue  umbrella, was stolen.") == \
+        "[forgotten] said [forgotten]."                         # a clause, any case or spacing
+    assert r.text('She told me "blue umbrella was stolen" once') == 'She told me "[forgotten]" once'
+    assert r.text("Is this the Oslo umbrella theft?") == "Is this the [forgotten]?"
+    assert r.text("yes, I think so") == "yes, I think so", "too short to be theirs anywhere else"
+    assert r.text("zephyrines and Zephyrine's") == "zephyrines and [forgotten]'s"
+    assert r.deep({"Zephyrine": ["hi Zeph"]}) == {"[forgotten]": ["hi [forgotten]"]}
+    assert r.found_in(b'{"q": "Zo\\u00eb and zephyrine"}') == "name"
+    assert r.found_in(b"my grandmother's blue umbrella was stolen") == "words"
+    assert r.found_in(b"nothing of hers") is None
+    common = gov.Redactor(["Will"])                             # a name that is also a word
+    assert common.text("I will ask Will.") == "I will ask [forgotten]."
 
 
 def test_a_changed_redacted_copy_is_found(life):

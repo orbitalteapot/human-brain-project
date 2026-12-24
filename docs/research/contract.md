@@ -10,7 +10,9 @@ each part documents itself beside it (`capture.md`, `protocols.md`, `analysis.md
 `brain/research/record.py` is the record: rows, kinds, fields, sessions, the hash chain,
 forgetting (`erase`), listeners. Its module docstring is the reference. Parts add new
 row kinds or fields when they need them, and document them in their own page. They never
-change what an existing kind or field means.
+change what an existing kind or field means. A new data field that may hold a person's
+name goes into `record.MAY_NAME` (sealed in new rows, so it can be forgotten; older rows
+still verify), never into `PERSONAL`.
 
 The record lives in `research/` beside the checkpoints (on the Spark), is never
 committed, and is protected from self-change. One process writes it: the life.
@@ -39,7 +41,12 @@ committed, and is protected from self-change. One process writes it: the life.
 - `role` is one of `owner`, `researcher`, `guest` or `household` (the household are the
   house's small models, not people).
 - `pseudonym` is stable and never reused. Exports replace names with pseudonyms.
-- `withdrawn` is null, or the date the person withdrew and was forgotten.
+- `withdrawn` is null, or the date the person withdrew and was forgotten. A withdrawn
+  person's entry is re-keyed `"[forgotten] R01"`: their name is kept nowhere, their
+  pseudonym stays taken, and their rows in the record are erased (`governance.md`).
+- `issued` (top level): the highest number given per pseudonym letter, so a pseudonym is
+  never given twice. `enrolled` (an entry's, optional): when and what was enrolled into
+  the people memory (`{"date", "with": ["voice", "look"]}`).
 - Governance (`brain/research/participants.py`) writes this file; analysis reads it.
 
 ## 3. The life's research API

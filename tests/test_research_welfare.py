@@ -4,9 +4,6 @@ when configured to. Synthetic state streams, one row a second unless said otherw
 
 from __future__ import annotations
 
-import json
-import math
-from pathlib import Path
 
 import numpy as np
 import pytest

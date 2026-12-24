@@ -43,7 +43,6 @@ No external services: the standard library, numpy and torch, and files.
 
 from __future__ import annotations
 
-import datetime as dt
 import fcntl
 import hashlib
 import json
@@ -54,7 +53,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple, Union
 
-from .participants import Registry, forgotten_key, today_utc
+from .participants import Registry, today_utc
 from .record import (DEFAULT_ROOT, FORGOTTEN, WHO, RecordLocked, ResearchRecord, erase,
                      personal_keys, rows, verify)
 
@@ -353,6 +352,9 @@ def scan(paths: Iterable[PathLike], redactor: Redactor) -> List[Tuple[Path, str]
         files = [root] if root.is_file() else (sorted(p for p in root.rglob("*") if p.is_file()
                                                        and not p.is_symlink()) if root.is_dir() else [])
         for path in files:
+            if redactor.text(path.name) != path.name:
+                found.append((path, "name, in the file's name"))
+                continue
             try:
                 kind = redactor.file_holds(path)
             except OSError:
@@ -1249,7 +1251,7 @@ def forget_person(who: str, stores: Optional[Stores] = None, *, also: Sequence[s
         report.checks["people_memory"] = ("ok: no record of them" if not left
                                           else f"BROKEN: {len(left)} records still name them")
     for path, kind in scan(stores.scanned(), person.redactor):
-        report.residue.append(f"{path} (their {kind})")
+        report.residue.append(f"{person.redactor.text(str(path))} (their {kind})")
     _plain_fields(report)
     log(f"Done: {pseudonym}.")
     return report

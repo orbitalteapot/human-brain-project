@@ -56,6 +56,7 @@ import copy
 import json
 import math
 import sys
+import threading
 import time
 import tomllib
 from collections import deque
@@ -500,6 +501,7 @@ class WelfareMonitor:
         self.record = record
         self.alerts_path = Path(alerts_path) if alerts_path is not None else None
         self.alerts: Deque[Dict[str, Any]] = deque(maxlen=int(self.config["alerts_kept"]))
+        self._alerts_lock = threading.Lock()            # the page reads while the life writes
         self.on_alert: List[Callable[[Dict[str, Any]], None]] = []
         self.log = log
         self.errors: Dict[str, str] = {}
@@ -547,7 +549,8 @@ class WelfareMonitor:
             written = self.record.event("welfare", data, tick=row.get("tick"))
         alert = {"t": written["t"] if written else row.get("t"), "seq": written["seq"] if written else None,
                  "state_seq": row.get("seq"), **data}
-        self.alerts.append(alert)
+        with self._alerts_lock:
+            self.alerts.append(alert)
         if self.alerts_path is not None:
             try:
                 self.alerts_path.parent.mkdir(parents=True, exist_ok=True)
@@ -569,8 +572,9 @@ class WelfareMonitor:
                 self.log(f"[welfare] an alert hook failed: {type(error).__name__}: {error}")
 
     def newest(self, count: int = 20) -> List[Dict[str, Any]]:
-        """The newest alerts, newest last (for the page's API)."""
-        return list(self.alerts)[-int(count):]
+        """The newest alerts, newest last (for the page's API; safe from any thread)."""
+        with self._alerts_lock:
+            return list(self.alerts)[-int(count):] if count > 0 else []
 
 
 _CURRENT: Optional[WelfareMonitor] = None
