@@ -221,3 +221,64 @@ def test_a_measure_restores_the_mind_without_deep_copying_its_whole_conversation
     copied = copy_state(session.state)
     assert [t.text for t in copied.transcript] == [t.text for t in session.state.transcript]
     assert copied.experience_seconds == session.state.experience_seconds
+
+
+# ------------------------------------------------------------------ the policy's queue by day
+def test_the_policy_inputs_queued_by_turns_in_the_world_are_bounded(tmp_path, monkeypatch):
+    """Turns in the world queue the Mind's policy inputs; only a turn on the page trains on
+    them (and empties the queue), so a life nobody visits on the page kept one state per
+    turn for ever (the soak: 42 -> 477 in a simulated day; 10 KB a state at the Spark's
+    width, a turn every few seconds)."""
+    import live_in_world
+
+    monkeypatch.setattr(live_in_world, "world_factory",
+                        lambda spec, cfg, seed=0, realtime=False, **_: (lambda i: FakeWorld(seed=4, chatter=0.9)))
+    args = SimpleNamespace(
+        world="fake", checkpoint=tmp_path / "brain.pt", state=tmp_path / "world.state", name="Kit",
+        kind="being", window="01:00-05:00", corpora=tmp_path / "corpora", journal=tmp_path / "journal.txt",
+        workspace=tmp_path / "workspace", voice="", consult=[], no_mind=False, fast=True, total_steps=100,
+        seed=0, owner="Owner")
+    torch.manual_seed(0)
+    living = live_in_world.Living(args, tiny("text,scene"), torch.device("cpu"))
+    living.PENDING_TURNS = 3
+    living.run(ticks=40)
+    mind = living.mind
+    assert len(living.replies) > 3, "it was spoken to and answered"
+    assert len(mind._pending_states) == len(mind._pending_actions) == len(mind._pending_rewards) <= 3
+    living.close()
+
+
+# ------------------------------------------------------------------ a fork lets go of its films
+def test_a_fork_lets_go_of_its_films_and_of_the_welfare_global(tmp_path):
+    """A fork that watched a film kept the film's decoder (five threads and the file) for
+    as long as the process lived: nothing closed its world's library, and the welfare
+    module's newest monitor (``_CURRENT``) held the fork's whole life through its clock."""
+    import threading
+
+    from brain.research import protocol as P
+    from brain.research import welfare
+    from brain.research.fork import Experiment
+    from brain.research.targets import ForkTarget
+    from synthetic_library import write_library
+    from test_research_protocols import TINY_BRAIN_WELFARE, _make_life
+
+    life = _make_life(tmp_path / "life")
+    library = write_library(tmp_path / "library")
+    before = welfare.current()
+    experiment = Experiment.create(life, tmp_path / "experiments", label="film", log=lambda *_: None)
+    (experiment.research / "welfare.toml").write_text(TINY_BRAIN_WELFARE)
+    target = ForkTarget(experiment, library=library, log=lambda *_: None)
+    outcome = P.run(P.smoke(P.load(ROOT / "protocols" / "film-together.toml", mode="fork")), target,
+                    confirm=P.auto_confirm, log=lambda *_: None)
+    assert outcome.verified.startswith("intact")
+    assert welfare.current() is before                     # a fork's monitor is not the process's
+    gc.collect()
+    films = []
+    for fd in os.listdir("/proc/self/fd") if Path("/proc/self/fd").exists() else []:
+        try:
+            films += [fd] if os.readlink(f"/proc/self/fd/{fd}").endswith(".mp4") else []
+        except OSError:
+            pass
+    assert not films, "a film is still open"
+    decoders = [t for t in threading.enumerate() if t.name.startswith("av:")]
+    assert not decoders

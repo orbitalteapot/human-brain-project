@@ -609,7 +609,10 @@ def attach(record, config_path: Optional[PathLike] = None, alerts_path: Optional
                              log=log, time_of=time_of)
     if monitor.enabled:
         record.listeners.append(monitor.observe)
-    _CURRENT = monitor
+    if time_of is None:
+        # The life's monitor, not a fork's: a fork's ``time_of`` holds the fork's whole
+        # life (brain, world, films), which this global kept alive after it closed.
+        _CURRENT = monitor
     return monitor
 
 

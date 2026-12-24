@@ -202,6 +202,7 @@ class ForkLife:
                 from world.library import Library
 
                 library_ = Library(library)
+            self.library = library_                  # its films' decoders, closed with it
             house = World(seed=int(seed), clock="sim", start=start, eyes="vision" in cfg.modalities,
                           view_size=max(int(cfg.image_size), 64), library=library_)
             self.world = Staged(house)
@@ -388,6 +389,9 @@ class ForkLife:
             self.living.research.close()
         if self.admin is not None:
             self.admin.close()
+        library = getattr(self, "library", None)
+        if library is not None:                    # a film's decoder: threads and a file
+            library.close()
 
 
 def _room_problem(room: str) -> str:

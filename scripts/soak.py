@@ -620,6 +620,22 @@ class Soak:
                 self.research.close()
                 self.research = None
             self.living = None
+            forget_served_apps()
+
+
+def forget_served_apps() -> None:
+    """FastAPI keeps every endpoint it has classified in module-level caches (4,096 each,
+    ``fastapi.dependencies.models``), and the page's endpoints close over the session, the
+    Mind and the record: a life stopped and started again in one process stays alive
+    through them. A real restart is a new process; the soak's is not, so it lets go."""
+    try:
+        from fastapi.dependencies import models
+    except ImportError:
+        return
+    for name in dir(models):
+        cached = getattr(models, name)
+        if callable(getattr(cached, "cache_clear", None)) and name.endswith("_cached"):
+            cached.cache_clear()
 
     # -------------------------------------------------------------- self-change at night
     def _with_selfchange(self, phases: Dict[str, Callable]) -> Dict[str, Callable]:
@@ -752,8 +768,9 @@ class Soak:
         people = [STAYS] + ([] if self.withdrawn else [LEAVES])
         if self.withdrawn:                         # one who withdrew is refused
             try:
-                self.client.begin("a visit", participants=[{"name": LEAVES, "role": "researcher"}])
+                admitted = self.client.begin("a visit", participants=[{"name": LEAVES, "role": "researcher"}])
                 self.day.setdefault("sessions", {})["withdrawn_admitted"] = 1
+                self.client.end(admitted, reason="one who withdrew was admitted (the soak ends it)")
             except ResearchAPIError as error:
                 self.day.setdefault("sessions", {})["withdrawn_refused"] = int(error.status == 403)
         learn = self.day_number % 2 == 1
@@ -1128,7 +1145,16 @@ def main(argv=None) -> int:
     import torch
 
     torch.set_num_threads(1)
-    return Soak(opts).run()
+
+    def stopped(signum, _frame):               # a soak started in the background ignores SIGINT
+        raise KeyboardInterrupt(f"signal {signum}")
+    main_thread = threading.current_thread() is threading.main_thread()
+    previous = signal.signal(signal.SIGTERM, stopped) if main_thread else None
+    try:
+        return Soak(opts).run()
+    finally:
+        if main_thread:
+            signal.signal(signal.SIGTERM, previous)
 
 
 if __name__ == "__main__":

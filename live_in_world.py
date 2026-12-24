@@ -326,6 +326,12 @@ class Living:
     ``research``: a ``brain.research.capture.Capture`` already open (``run_life.py``'s,
     kept open across its stages); otherwise the life opens its own from ``args``."""
 
+    #: The Mind's policy inputs queued by turns in the world, at most: they are trained on
+    #: only when a turn on the page calls ``Mind.improve`` (``brain/interface/server.py``),
+    #: so a life nobody visits on the page kept one state per turn for as long as it lived
+    #: (``docs/soak.md``). The newest are kept.
+    PENDING_TURNS = 4096
+
     def __init__(self, args, cfg, device, research=None):
         from brain import Brain
         from brain.checkpoint import load_compatible
@@ -748,6 +754,7 @@ class Living:
                         result = self.mind.turn(said.text, said.speaker or "someone")
                     finally:
                         self._world_turn = False
+                    self._bound_pending()
                 else:
                     result = session.respond(said.text, said.speaker or "someone")
                 reply = result["reply"]
@@ -896,6 +903,14 @@ class Living:
                 if hasattr(pending, "clear"):
                     pending.clear()
         self.recorder.gap()
+
+    def _bound_pending(self) -> None:
+        """The policy inputs the Mind queued, at most ``PENDING_TURNS`` of the newest (the
+        three queues grow together, one entry a turn, so they stay aligned)."""
+        for queued in ("_pending_states", "_pending_actions", "_pending_rewards"):
+            pending = getattr(self.mind, queued, None)
+            if isinstance(pending, list) and len(pending) > self.PENDING_TURNS:
+                del pending[:-self.PENDING_TURNS]
 
     def _journal_now(self, journal):
         """The journal what it is told goes to now: aside while learning is off."""
