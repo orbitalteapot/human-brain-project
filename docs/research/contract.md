@@ -63,22 +63,49 @@ life owns the record's writer lock, so every write while it lives goes through t
 |---|---|---|
 | `GET /api/research/head` | | `{"seq", "hash", "day", "t"}` |
 | `GET /api/research/sessions` | | `[session info, ...]` (as in `sessions/<id>.json`) |
-| `POST /api/research/sessions` | `{"title", "protocol", "participants": [{"name","role"}], "learn", "notes", "live"}` | `{"id"}` |
-| `POST /api/research/sessions/<id>/end` | `{"reason"}` | session info |
+| `POST /api/research/sessions` | `{"title", "protocol", "participants": [{"name","role"}], "learn", "notes", "live", "who", "meta"}` | `{"id"}` |
+| `POST /api/research/sessions/<id>/end` | `{"reason", "who"}` | session info |
 | `POST /api/research/markers` | `{"label", "note", "who"}` | the row |
 | `POST /api/research/notes` | `{"text", "who"}` | the row |
 | `GET /api/research/state` | | the newest `state` row, or `{}` |
 | `POST /api/research/rows` | `{"kind", "data", "who", "tick"}` | the row |
+| `GET /api/research/alerts?n=20` | | `{"alerts": [alert, ...], "paused": pause or null}` |
+| `POST /api/research/resume` | `{"reason", "who"}` | the `welfare.resume` row |
 
-`POST /api/research/rows` (added by protocols, `docs/research/protocols.md`) takes only the
-rows a protocol or the daily battery writes from outside the life: `scenario`, `measure`,
-`protocol.step`, `perturbation` and `experiment`. The server hands the body to
-`brain.research.rows.accept(record, body)`, which checks it and writes it (a refusal is
-`RowRefused`: answer 400 with its text). A life without this call answers 404, and the
-protocol client then writes the row as a `note` holding its JSON.
+- `title` (sessions), `label` (markers), `text` (notes) and `reason` (resume) are
+  required. `learn` and `live` are a literal `true` or `false`, and both default to
+  `true`: a session is learned from unless it asks not to be (section 4). `who` is who
+  did it (a name), on any call that takes it. `meta` is an object kept in the session's
+  file as it is given (for example `{"blind": true}`). Fields the API does not know are
+  ignored.
+- `POST /api/research/rows` (added by protocols, `docs/research/protocols.md`) takes only
+  the rows a protocol or the daily battery writes from outside the life: `scenario`,
+  `measure`, `protocol.step`, `perturbation` and `experiment`. The server hands the body to
+  `brain.research.rows.accept(record, body)`, which checks it and writes it; a refusal is
+  400 with its reason. Every other row is the life's own, or has its own call.
+- `GET /api/research/alerts`: the newest welfare alerts, newest last (`governance.md`,
+  "Welfare"; each is the `welfare` row's data with its `t`, `seq` and the `state` row it
+  fired on), and the welfare pause in force, if any.
+- **The welfare pause.** When a welfare rule ends sessions (reason `welfare`: sustained
+  pain or distress), no research session may begin until after the entity's next night
+  (the owner's decision, `governance.md`). `POST /api/research/sessions` then answers
+  **423** with the reason in words (`{"error", "paused": {"seq", "t", "rule", "sessions",
+  "message"}}`). The pause is read from the record (`brain/research/record.py`): a
+  `welfare` row with `"action": "end_sessions"` later than the newest night `report` row
+  and the newest `welfare.resume` row. It survives restarts. The owner can lift it sooner
+  with `POST /api/research/resume`, which is answered only on the life's own machine
+  (loopback) and writes a `welfare.resume` row with the reason (409 when nothing is
+  paused).
+- **Participants** are checked against the registry (section 2) when it exists: a
+  participant who withdrew is refused (403, by pseudonym); a name the registry does not
+  have may take part, and a `note` row in the session says so.
+- 400 for a malformed field, 404 for a session that is not open, 401 without the token,
+  403 off the home network.
 
-`python -m brain.research begin|end|mark|note --life http://spark:8080` calls this API
-from any researcher's PC.
+`python -m brain.research begin|end|mark|note|state|alerts|resume --life http://spark:8080`
+calls this API from any researcher's PC (`resume` from the life's own machine only).
+Without `--life` the same commands write the record at `--root` directly, when no life
+holds it, under the same rules (the pause, the registry).
 
 ## 4. Learning from a session
 

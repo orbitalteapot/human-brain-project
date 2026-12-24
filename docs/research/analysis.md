@@ -294,6 +294,11 @@ reads out the values.
 python -m brain.research.page --root research --port 8090
 ```
 
+On the Spark it runs as `deploy/systemd/hbp-research-page.service` (or the
+`deploy/cron/hbp.cron` lines), with `--allow-identified`: the owner decided that every
+enrolled researcher may ask for names (`governance.md`, decision 7). Everything is still
+pseudonymised unless a request asks with `identified=1`.
+
 Open `http://<spark>:8090/` from a PC on the home network and paste the research token
 (`research/.token`). The token file is the life's (contract section 3). If it is
 missing, the page makes it, owner-only (0600). The token is kept in the browser tab

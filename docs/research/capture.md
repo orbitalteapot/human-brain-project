@@ -17,6 +17,7 @@ from `live_in_world.py` (`Living`), `run_life.py` and `talk.py`.
 | `live_in_world.py` (real time) | everything below, from its first tick to `life.stop` |
 | `run_life.py` | one record for the whole run: its infancy (`life.start`/`life.stop` with `stage: "growing"`, a `night` row for each accelerated night, the self-change gate's decisions), then real time exactly as `live_in_world.py` |
 | `talk.py` | its own conversation: `heard`/`said`, its inside after each turn, the measures it runs, its tools and the gate |
+| a fork (`brain/research/targets.py`, `ForkLife`) | the forked life, exactly as `live_in_world.py`, into its experiment's record (`experiments/<id>/research/`), never the life's (`protocols.md`) |
 
 One process writes a record. A life that cannot open its record (another process holds
 it) **refuses to start** and says why: a research life that silently records nothing is
@@ -27,6 +28,18 @@ the record, the conversation goes on unrecorded and says so (give it its own
 
 Recording never stops the life: a row that cannot be written (a full disk) is reported
 once a minute in the log, counted (`life.stop`'s `failures`), and skipped.
+
+**Welfare.** The life attaches the welfare rules (`brain/research/welfare.py`,
+`governance.md`) to its record as soon as it is open (`open_research`, and so
+`run_life.py`'s record too; one monitor per record): every `state` row passes through
+them. A mistake in `research/welfare.toml` stops the start, said plainly. The rules'
+actions (a `welfare` row, an alert, ending the open sessions with reason `welfare`) go
+through the record alone and never take the life's lock: a record listener runs inside
+the record's lock while the tick holds the life's lock. So a session a welfare rule ends
+is noticed by the life at its next tick or turn (`Living._learning_now`), which then
+switches back what may be learned from, as when a session ends through the API.
+`talk.py` attaches no rules (it is the owner at the terminal, not a life researchers
+visit); its record's sessions still keep the welfare pause.
 
 ## Flags
 
@@ -151,7 +164,9 @@ are the entity's and the gate's own words.
 On the life's page server (`--port`), exactly as [contract.md](contract.md) section 3:
 `GET /api/research/head`, `GET|POST /api/research/sessions`,
 `POST /api/research/sessions/<id>/end`, `POST /api/research/markers`,
-`POST /api/research/notes`, `GET /api/research/state`.
+`POST /api/research/notes`, `GET /api/research/state`, `POST /api/research/rows` (a
+protocol's rows, through `brain.research.rows.accept`), `GET /api/research/alerts` and
+`POST /api/research/resume`.
 
 * **The token** is `research/.token`: made at the life's first start, owner-only (0600;
   made owner-only again if someone loosened it), and reused after
@@ -170,6 +185,19 @@ On the life's page server (`--port`), exactly as [contract.md](contract.md) sect
   as `{"blind": true}`) is passed to `ResearchRecord.begin(meta=...)` and kept in the
   session's file. Fields the API does not know are ignored. 400 for a malformed field,
   404 for a session that is not open.
+* **The welfare pause.** After a welfare rule ended sessions (sustained pain or distress),
+  beginning a session answers 423 with the reason in words until the entity's next night
+  has written its `report` row, or the owner lifts it: `POST /api/research/resume` with a
+  `reason`, answered only on the life's own machine (loopback; 403 elsewhere, 409 when
+  nothing is paused), writes a `welfare.resume` row. The pause is read from the record, so
+  a restart keeps it (`record.py`).
+* **Participants** are checked against `research/participants.json` when it exists: one
+  who withdrew is refused (403, by pseudonym); a name the registry does not have may take
+  part, with a `note` row in the session saying so.
+* `GET /api/research/alerts?n=20`: `{"alerts": the welfare monitor's newest alerts,
+  "paused": the pause or null}`.
+* `POST /api/research/rows` takes only `scenario`, `measure`, `protocol.step`,
+  `perturbation` and `experiment` (`rows.py`); any other kind is 400.
 * Rows come back without their salts (the salts never leave the record: they are what
   makes forgotten words unrecoverable). `state` is the newest `state` row, or `{}`.
 * Beginning or ending a session takes the life's lock, so what may be learned from
@@ -184,14 +212,20 @@ python -m brain.research begin $LIFE --title "first visit" --protocol greeting-v
 python -m brain.research mark  $LIFE "it turned to look" --note "after the door"
 python -m brain.research note  $LIFE "the television was on"
 python -m brain.research state $LIFE                  # its newest sampled inside
+python -m brain.research alerts $LIFE                 # the newest welfare alerts; paused or not
 python -m brain.research end   $LIFE s-20270105-140200-a1b2 --reason "done"
+# the owner, on the Spark itself: lift the welfare pause before its next night
+python -m brain.research resume --life http://127.0.0.1:8080 --reason "I sat with it; it is calm"
 ```
 
-The address must be on the home network and is reached with no proxy and no redirect.
-`$RESEARCH_LIFE` can stand for `--life`. Without `--life`, `begin|end|mark|note` write the
-record at `--root` directly — for when no life is running (a session prepared before a
-`talk.py` conversation); while a life holds the record they refuse and say to use
-`--life`.
+The address must be on the home network and is reached with no proxy and no redirect
+(`brain/research/client.py`: one client for these commands and for protocols' live mode
+and the daily battery). The token is `--token-file`, else `$RESEARCH_TOKEN`, else
+`<root>/.token`. `$RESEARCH_LIFE` can stand for `--life`. Without `--life`,
+`begin|end|mark|note|resume|alerts` work on the record at `--root` directly — for when no
+life is running (a session prepared before a `talk.py` conversation); while a life holds
+the record they refuse and say to use `--life`. Directly, `begin` keeps the same rules as
+the API: refused while the welfare pause holds, and for a participant who withdrew.
 
 ## `learn: false`
 
@@ -275,3 +309,9 @@ are recorded; a measure keeps numbers and seals its words; a row that cannot be 
 does not stop the life; `run_life.py` keeps one record from infancy into real time;
 `talk.py` writes `heard`/`said`/`state`, and goes on unrecorded while a life holds the
 record.
+
+`tests/test_research_join.py` (where capture meets protocols and governance): the API
+takes a protocol's rows and only those; sustained pain ends the session with reason
+`welfare` and a live protocol waiting in it stops at once; sessions then answer 423 until
+the next night's report or the owner's `resume`, through a restart and from the command
+line; a withdrawn participant is refused and an unknown one noted.

@@ -5,7 +5,9 @@ takes part, what is said to the entity, which world scenarios it lives through, 
 planted in its mind, what is measured, and where a researcher marks a moment or is asked to
 do something. `brain/research/protocol.py` checks a protocol before anything runs, and runs
 it either on a **fork** of the life (a copy, in a world of its own) or **live** (on the
-running life, through its research API). Every step writes its rows into the record
+running life, through its research API). A fork is the default: run with neither `--fork`
+nor `--live`, a protocol runs on a copy (the owner decided that protocols which perturb it
+run on a copy unless asked otherwise, `governance.md`). Every step writes its rows into the record
 (`docs/research/contract.md`), so a session can be analysed afterwards whichever way it ran.
 
 ```bash
@@ -14,7 +16,8 @@ python -m brain.research.protocol validate protocols/*.toml     # nothing runs
 python -m brain.research.protocol validate --mode live protocols/stranger.toml
 python -m brain.research.protocol measures                      # what a measure step can name
 
-# on a fork of the life (the reference world in this process):
+# on a fork of the life (the reference world in this process); a fork is the default:
+python -m brain.research.protocol run protocols/mirror-mark.toml --checkpoint checkpoints/life.pt
 python -m brain.research.protocol run protocols/mirror-mark.toml --fork --checkpoint checkpoints/life.pt
 python -m brain.research.protocol run protocols/film-together.toml --fork --library /mnt/nas/library
 python -m brain.research.protocol run protocols/false-belief.toml --fork --world godot      # a Godot world
@@ -37,7 +40,7 @@ python -m brain.research.protocol battery --checkpoint checkpoints/life.pt --cor
 name = "mirror-mark"          # lowercase letters, digits, - _ .
 version = "1"                 # a changed protocol gets a new version; rows say which ran
 description = "What it is for, what it compares with what."
-learn = false                 # may the night learn from this session? (contract §4)
+learn = false                 # may the night learn from this session? (contract §4; default true)
 seed = 11                     # every draw in a fork comes from it (default 0)
 start = "06:30"               # a fork's world clock when it starts (default 10:00)
 
@@ -54,7 +57,8 @@ do = "end"
 ```
 
 The first step is `begin` and the last is `end`, once each: a protocol is one research
-session. The steps:
+session. `learn` may be left out: a protocol, like any session, is learned from unless it
+says `learn = false` (the owner's decision, `governance.md`). The steps:
 
 | step | fields (`*` required) | on a fork | live |
 |---|---|---|---|
@@ -116,13 +120,39 @@ they do not know):
 * `experiment` — at the start of each run on a fork: `{"id", "run", "world", "library",
   "device", "seed", "protocol", "digest" (sha256 of the protocol file), "source",
   "provenance", "being"}`.
-* `heard` / `said` in a fork — everything it heard (`{"text", "speaker", "media",
-  "distance", "loudness"}`, `who` the speaker) and every reply (`{"text", "to", "kind":
-  "reply", "heard"}`, `who` `entity`). The live life's capture writes its own; a forked
-  life that captures itself writes into the experiment's record instead and these are
-  not written twice.
+* `heard`, `said`, `action`, `state`, `world`, `life.start`/`life.stop` in a fork — the
+  forked life captures itself into the experiment's record exactly as the life does
+  (`capture.md`), with its welfare rules watching its `state` rows (`welfare.toml` in the
+  experiment's `research/` folder, or the defaults). A fork lives as fast as it can (or
+  slower than real time, on a CPU), so its time is its own: its inside is sampled once a
+  second of its lived time (5 ticks), and its welfare rules count lived seconds, so "pain
+  for 30 s" means 30 seconds of its life wherever it runs. Rows keep the wall clock's `t`.
+* `protocol.step` with `"do": "stopped"` — `{"protocol", "index", "reason", "session"}`:
+  the session was ended from outside while the step at `index` ran (below).
 
 Live, these go through the life's research API (`POST /api/research/rows`, contract §3).
+A life that does not take a row answers with an error and the step fails: a protocol's
+rows are never written as something else.
+
+## When its session is ended from outside
+
+When a welfare rule ends the session (sustained pain or distress: reason `welfare`,
+`governance.md`), or someone ends it by hand, the protocol **stops at once**. The runner
+looks between steps; a fork looks at every tick it lives (a `wait`, a reply waited for, a
+scenario playing), and a live protocol asks the life every second while it waits. The
+step in progress is cut short, a perturbation in progress is removed, a `protocol.step`
+row `{"do": "stopped", "reason"}` is written, and nothing more is asked of the being.
+`run` returns with `Outcome.stopped` set to the reason (the command line exits 1 and says
+`STOPPED`). Live, a scenario the world already staged plays on around the life (the world
+has no way to stop one); nothing is asked of the life after it.
+
+After a welfare stop **no research session may begin until after the entity's next
+night** (`record.py`, contract §3): a live protocol is refused (423) and the command line
+says why; the owner can lift the pause earlier (`python -m brain.research resume --reason
+TEXT`, on the life's machine). A fork's experiment keeps its own pause in its own record:
+a fork has no night, so a new run on that experiment is refused until the owner resumes
+it there (`python -m brain.research --root experiments/<id>/research resume --reason
+TEXT`); a new experiment starts clear.
 
 ## Forks
 
@@ -150,6 +180,11 @@ experiments/<id>/              never committed (/experiments/ in .gitignore)
   learned in a fork), no borrowed models (`--voice`, `--consult`), no feature hosts (its
   borrowed senses are dark: the hosts serve the life), no self-change and no self-approved
   tools, on `--device cpu` by default. Its life memory keeps the fork's own time.
+* **Its record is the experiment's.** The runner opens `experiments/<id>/research/` (its
+  `record.open` provenance names the source checkpoint's fingerprint) and hands it to the
+  forked life, which captures itself into it (`capture.md`) and never opens a record from
+  its options: by default that would be the life's own `research/`. A record outside the
+  experiment is refused.
 * **Its world** is the reference world in this process by default (seeded; `--library` gives
   it the owner's films), or `--world godot`: a Godot world started for it on a free port of
   this machine (127.0.0.1, lockstep, simulated clock, its own admin token in the run), or a
@@ -261,5 +296,5 @@ Each runs end to end on a fork of a tiny life in the reference world in
   `world/realistic/scripts/scenarios.gd`) but not yet `film`: it answers "unknown scenario"
   and the step fails with that. Live in Godot, watch a film with a `prompt` instead (put a
   film on and sit with it), and ask about it with `say`.
-* `POST /api/research/rows` is the life's to serve (contract §3); until it does, a live
-  protocol's rows go in as notes holding their JSON.
+* Neither world can stop a scenario it has staged: after a welfare stop in a live protocol
+  the world plays it out around the life.

@@ -196,6 +196,7 @@ systemctl --user daemon-reload && systemctl --user enable --now hbp-life.service
 loginctl enable-linger $USER                               # it lives while you are logged out
 journalctl --user -u hbp-life -f                           # its log
 systemctl --user enable --now hbp-battery.timer            # the daily battery, 05:30 (docs/research/protocols.md)
+systemctl --user enable --now hbp-research-page.service   # the research page, http://spark:8090 (docs/research/analysis.md)
 ```
 
 which runs, with your `life.env`:

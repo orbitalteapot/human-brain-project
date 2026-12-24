@@ -9,3 +9,7 @@ HBP=/home/owner/human-brain-project
 # The daily battery at 05:30, after the night: the standard measures on a fork of the newest
 # checkpoint, on the CPU at the lowest priority (docs/research/protocols.md).
 30 5 * * *   cd $HBP && set -a && . ~/.config/hbp/life.env && set +a && OMP_NUM_THREADS=4 nice -n 19 ionice -c 3 .venv/bin/python -m brain.research.protocol battery --checkpoint $CHECKPOINT --corpora $CORPORA --device cpu --threads 4 --until 00:30 $BATTERY_ARGS >> checkpoints/battery.log 2>&1
+# The research page (read-only, home network; names only when a request asks: the owner's
+# decision, docs/research/governance.md). Restarted if it stops, as the life is.
+@reboot      cd $HBP && sleep 120 && nohup .venv/bin/python -m brain.research.page --root research --port 8090 --allow-identified >> checkpoints/research-page.log 2>&1 &
+*/10 * * * * cd $HBP && pgrep -f brain.research.page >/dev/null || (nohup .venv/bin/python -m brain.research.page --root research --port 8090 --allow-identified >> checkpoints/research-page.log 2>&1 &)
