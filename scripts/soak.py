@@ -284,6 +284,9 @@ def checkpoint_files(folder: Path, name: str) -> Dict[str, int]:
     out: collections.Counter = collections.Counter()
     for path in folder.iterdir() if folder.exists() else []:
         if path.is_dir():
+            if path.name == name + ".logs":          # the logs' earlier days (brain/agency/logs.py)
+                out["logs_jsonl"] += size_of(path)
+                out["logs_kept_days"] += size_of(path)
             continue
         n, size = path.name, path.stat().st_size
         if n == name or re.fullmatch(re.escape(name) + r"\.\d+", n) or n.endswith(".pt.tmp"):
@@ -292,12 +295,16 @@ def checkpoint_files(folder: Path, name: str) -> Dict[str, int]:
             out["episodes"] += size
         elif ".state" in n:
             out["mind_state"] += size
+        elif n.endswith(".mind.pt") or n.endswith(".mind.decisions.jsonl"):
+            out["mind"] += size
         elif n.endswith(".jsonl"):
             out["logs_jsonl"] += size
-        elif n.endswith(".mind.pt"):
-            out["mind"] += size
         else:
             out["other"] += size
+    turns = folder / "memory" / "episodes" / "transcripts"       # the transcript, appended
+    if turns.is_dir():
+        out["mind_state"] += size_of(turns)
+        out["transcript"] = size_of(turns)
     return dict(out)
 
 
@@ -360,8 +367,12 @@ def watched(living) -> Dict[str, Any]:
            "transcript": len(session.state.transcript), "episodic": len(session.episodic),
            "world_log": len(getattr(world, "log", ())), "world_agents": len(getattr(world, "agents", {})),
            "world_transcript": len(getattr(world, "transcript", ()))}
+    out["replies_in_memory"] = len(living.replies.kept()) if hasattr(living.replies, "kept") else len(living.replies)
     if mind is not None:
-        out["decisions"] = len(mind.decisions)
+        out["decisions"] = len(mind.decisions)          # every one it made
+        out["decisions_in_memory"] = getattr(mind.decisions, "in_memory", len(mind.decisions))
+        out["policy_queue"] = len(getattr(mind, "_pending_states", ()))
+        out["policy_updates_by_day"] = getattr(living, "policy_updates", None)
         out["thoughts"] = len(getattr(mind, "thoughts", ()))
         out["autobiography"] = len(mind.self_model.autobiography)
     if life is not None:
@@ -1002,7 +1013,7 @@ class Soak:
             if living is not None:
                 row["latency"] = {k: round(v, 2) for k, v in living.latency().items()}
                 row["capture_failures"] = living.research.failures if living.research is not None else None
-                row["replies_kept"] = len(living.replies)
+                row["replies_kept"] = len(living.replies)        # answered since it started
                 row["nights_kept"] = len(living.nights)
                 report = living.nights[-1] if living.nights else None
                 if report is not None:

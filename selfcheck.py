@@ -25,8 +25,9 @@ rises more where it is trying than where it is not; and no language model runs u
 the policy chose ``consult`` or ``use_tool``. Affect is read from the states its
 autobiography logged. The other three need logs a live conversation would write beside
 the checkpoint (``<checkpoint>.decisions.jsonl``, ``.competence.jsonl``,
-``.instruments.jsonl``, or the paths given); when one is absent this says so and what
-it would take, rather than estimate it from something else.
+``.instruments.jsonl``, with their earlier days in ``<checkpoint>.logs/``, or the paths
+given); when one is absent this says so and what it would take, rather than estimate it
+from something else.
 
 What this does *not* do is score self-reports. That needs the being generating
 statements about itself while its state is measured alongside — ``report_validity`` in

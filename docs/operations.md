@@ -138,7 +138,7 @@ sudo du -sh /srv/hbp/research $L/checkpoints $L/experiments $L/workspace $L/corp
 | What | Grows by |
 |---|---|
 | the record (`/srv/hbp/research/days`) | 0.43-0.58 GB a day at one state sample a second ([research/capture.md](research/capture.md), "Cost"): about 160-210 GB a year. Never delete or compress day files: the chain is read from `.jsonl` |
-| the checkpoints | rewritten each night (the brain with its optimizer state, about 40 GB for `spark-donor`), plus its logs and memory |
+| the checkpoints | rewritten each night (the brain with its optimizer state, about 40 GB for `spark-donor`), plus its logs and memory. Nothing it remembers is rewritten whole: the logs beside the checkpoint hold a day each, their earlier days kept in `<checkpoint>.logs/`; its conversation is appended to `memory/episodes/transcripts/`; its decisions to `<checkpoint>.mind.decisions.jsonl` (the newest 20,000) |
 | battery experiments (`$L/experiments/battery-*`) | records only; the last 7 are kept |
 | research forks (`$L/experiments/<id>`) | **a full copy of the life each, about 40 GB, kept until you remove it** (section 7) |
 
