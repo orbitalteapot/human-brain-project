@@ -37,14 +37,16 @@ fields they do not know, and the writer may add more):
 * ``day.begin`` — the first row of a day file: ``{"previous_day"}``.
 * ``life.start`` / ``life.stop`` — the life began or ended: ``{"name", "world",
   "preset", "modalities", "provenance"}``.
-* ``session.begin`` — ``{"title"*, "protocol", "participants": [{"name", "role"}],
-  "learn": bool, "notes", "live": bool}``; ``session.end`` — ``{"reason"}``.
+* ``session.begin`` — ``{"id"*, "title"*, "protocol", "participants": [{"name", "role"}],
+  "learn": bool, "notes", "live": bool}``; ``session.end`` — ``{"id"*, "reason"}``
+  (``id``: the session this row opens or closes, also when sessions overlap).
 * ``marker`` — a researcher's mark: ``{"label"*, "note"}``.
 * ``note`` — free text from a researcher or the system: ``{"text"*}``.
 * ``heard`` — words it heard: ``{"text"*, "speaker", "media": bool, "distance",
   "loudness"}`` (``media``: a film's line, not someone in the room).
 * ``said`` — words it said: ``{"text"*, "to", "kind": "reply"|"speech"|"thought"}``.
-* ``action`` — what it did: ``{"verb", "target", "move", "turn", "guided": bool}``.
+* ``action`` — what it did: ``{"verb", "target", "move", "turn", "guided": bool}``
+  (``target`` is personal: it can be a person's name).
 * ``state`` — its inside, sampled: ``{"needs": {name: value}, "interoception":
   {channel: value}, "valence", "arousal", "confidence", "disturbance",
   "policy": {action: probability}, "regions": {region: activity}, "asleep": bool,
@@ -73,8 +75,8 @@ keeps its own random salts (``salt``). Forgetting a field (``erase``) replaces i
 with ``FORGOTTEN``, deletes its salt and keeps its digest (``erased``): the hash and the
 chain are unchanged, and without the salt the words cannot be recovered by guessing.
 A ``forget`` row says who and how many rows. Fields that may name a person in passing
-(``MAY_NAME``: an action's target, a reason, a summary...) are sealed the same way in
-rows written since they were listed.
+(``MAY_NAME``: a reason, a summary, who approved...) are sealed the same way in rows
+written since they were listed.
 
 When a field is forgotten only because it *named* or *quoted* the person (the entity's
 "hello Anna"), governance keeps a **redacted copy** beside the row:
@@ -116,16 +118,16 @@ _FIELDS = ("seq", "t", "day", "kind", "tick", "session", "prev")
 #: so they can be forgotten without breaking the chain. ``@who`` stands for the row's
 #: ``who``.
 PERSONAL = ("text", "speaker", "to", "note", "label", "title", "notes", "participants",
-            "heard", "name", "reply")
-#: Data fields that may name a person in passing (an action's target, a session's end
-#: reason, a night's summary, who approved a tool, a scenario's arguments, a result):
-#: sealed like ``PERSONAL`` in every row written since they were listed here, so that
-#: governance can forget a name in them too. A row written before keeps them plain, and
-#: its hash covers them as they are: a field is sealed in a row exactly when the row has
-#: a salt (or an ``erased`` digest) for it. New fields that may hold a name go here,
-#: never into ``PERSONAL``: adding one here leaves every older row verifying.
-MAY_NAME = ("target", "reason", "summary", "approved_by", "args", "result", "with",
-            "present", "people", "by", "about")
+            "heard", "name", "reply", "target")
+#: Data fields that may name a person in passing (a session's end reason, a night's
+#: summary, who approved a tool, a scenario's arguments, a result): sealed like
+#: ``PERSONAL`` in every row written since they were listed here, so that governance can
+#: forget a name in them too. A row written before keeps them plain, and its hash covers
+#: them as they are: a field is sealed in a row exactly when the row has a salt (or an
+#: ``erased`` digest) for it. New fields that may hold a name go here, not into
+#: ``PERSONAL``: adding one here leaves every older row verifying.
+MAY_NAME = ("reason", "summary", "approved_by", "args", "result", "with", "present",
+            "people", "by", "about")
 WHO = "@who"
 #: What a forgotten field reads as.
 FORGOTTEN = "[forgotten]"
@@ -420,8 +422,8 @@ class ResearchRecord:
                     "meta": _clean(meta or {})}
             self.open_sessions[sid] = info
             row = self.event("session.begin", {k: info[k] for k in
-                                               ("title", "protocol", "participants", "learn", "notes",
-                                                "live")}, who=who)
+                                               ("id", "title", "protocol", "participants", "learn",
+                                                "notes", "live")}, who=who)
             info["first_seq"] = row["seq"]
             _write_json(self.root / "sessions" / f"{sid}.json", info)
             return sid
@@ -431,7 +433,7 @@ class ResearchRecord:
             info = self.open_sessions.get(sid)
             if info is None:
                 raise KeyError(f"no open session {sid}")
-            row = self.event("session.end", {"reason": reason}, who=who)
+            row = self.event("session.end", {"id": sid, "reason": reason}, who=who)
             del self.open_sessions[sid]
             info.update(ended=row["t"], last_seq=row["seq"], end_reason=reason)
             _write_json(self.root / "sessions" / f"{sid}.json", info)
@@ -612,16 +614,22 @@ class Verdict:
         return f"BROKEN after {self.rows} good rows: {self.problem}"
 
 
-def verify(root: PathLike = DEFAULT_ROOT, anchor: Optional[str] = None) -> Verdict:
+def verify(root: PathLike = DEFAULT_ROOT, anchor: Optional[str] = None,
+           live: bool = False) -> Verdict:
     """Walk the whole chain: every row's hash, every link, every seq in order, days in
     order. ``anchor``: a head hash copied earlier (``head.json``); the chain must still
-    pass through it."""
+    pass through it. ``live``: the record is being written now, so an unfinished last
+    line of the newest day (a row being written) is not yet part of it; anywhere else,
+    an unfinished line is a break."""
     prev, seq, count, seen_anchor = GENESIS, 0, 0, anchor is None
-    for path in day_files(root):
+    files = day_files(root)
+    for path in files:
         with path.open("r", encoding="utf-8") as handle:
             for number, line in enumerate(handle, 1):
                 where = f"{path.name} line {number}"
                 if not line.endswith("\n"):
+                    if live and path == files[-1] and not handle.read():
+                        break                                     # being written
                     return Verdict(False, count, prev, f"{where} is unfinished")
                 try:
                     row = json.loads(line)

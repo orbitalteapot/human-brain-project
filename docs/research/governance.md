@@ -287,10 +287,10 @@ tune thresholds against a real record before changing them.
 These changes are additive and reported:
 
 - **`brain/research/record.py`**:
-  - `MAY_NAME`: fields that may name a person in passing (an action's `target`, a
-    `reason`, a `summary`, `approved_by`, `args`, `result`, `with`, `present`, `people`,
-    `by`, `about`). From now on they are sealed in new rows like `PERSONAL`, so they can
-    be forgotten. Older rows keep them plain and still verify: a field is sealed in a row
+  - `MAY_NAME`: fields that may name a person in passing (a `reason`, a `summary`,
+    `approved_by`, `args`, `result`, `with`, `present`, `people`, `by`, `about`; an
+    action's `target` is in `PERSONAL` itself since the record's own change). From now on
+    they are sealed in new rows like `PERSONAL`, so they can be forgotten. Older rows keep them plain and still verify: a field is sealed in a row
     exactly when the row has a salt or an `erased` digest for it. A part that adds a field
     which may hold a name adds it to `MAY_NAME`, never to `PERSONAL`, because adding to
     `PERSONAL` breaks every older row.

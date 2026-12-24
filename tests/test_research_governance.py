@@ -374,21 +374,22 @@ def test_fields_that_may_name_someone_are_sealed_in_new_rows_and_old_rows_still_
     clock = Clock()
     monkeypatch.setattr(rec, "MAY_NAME", ())                     # a record written before
     with rec.ResearchRecord(tmp_path, clock=clock, provenance_of={}) as record:
-        old = record.event("action", {"verb": "give", "target": "Anna"}, who="entity")
+        old = record.event("night", {"phase": "diary", "summary": "Anna visited"})
     monkeypatch.undo()
-    assert "target" not in old.get("salt", {})
+    assert "summary" not in old.get("salt", {})
     with rec.ResearchRecord(tmp_path, clock=clock, provenance_of={}) as record:
-        new = record.event("action", {"verb": "give", "target": "Anna"}, who="entity")
-    assert "target" in new["salt"]
+        new = record.event("night", {"phase": "diary", "summary": "Anna visited"})
+        action = record.event("action", {"verb": "give", "target": "Anna"}, who="entity")
+    assert "summary" in new["salt"] and "target" in action["salt"]          # target: PERSONAL
     assert rec.verify(tmp_path).ok, "older rows keep verifying"
 
     path = rec.day_files(tmp_path)[0]
     lines = path.read_text().splitlines()
-    row = json.loads(lines[-1])
-    rec.erase(row, ["target"])
-    assert row["data"]["target"] == rec.FORGOTTEN and rec.row_hash(row) == row["hash"]
-    tampered = json.loads(lines[-1])
-    del tampered["salt"]["target"]                              # unsealing it is found
+    row = json.loads(lines[-2])
+    rec.erase(row, ["summary"])
+    assert row["data"]["summary"] == rec.FORGOTTEN and rec.row_hash(row) == row["hash"]
+    tampered = json.loads(lines[-2])
+    del tampered["salt"]["summary"]                             # unsealing it is found
     assert rec.row_hash(tampered) != tampered["hash"]
 
 
