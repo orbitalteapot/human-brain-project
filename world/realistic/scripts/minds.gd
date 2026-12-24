@@ -18,9 +18,36 @@
 # deflection to the owner and no model is asked; a model's line that claims to be human or
 # reveals a model is replaced by the deflection (people.gd: asks_nature, guard).
 # The fuller way to give each person a model is the person-runner (python -m world.people_host).
+# A name someone gives is read only from the clear forms (introduced_name), as world/minds.py
+# reads it. Whether a person answers at all is not a mind's decision: conversation.gd paces
+# every mind here the same way (people.gd), as world/conversation.py does the reference world's.
 extends Node
 
 const C = preload("res://scripts/consts.gd")
+
+# Words that follow "I'm", "call me" or "my name is" without being a name: "I'm not sure",
+# "I'm fine", "I'm back", "call me later". The soak heard "Nice to meet you, Not." 1,490 times
+# in a day before names were read only from the clear forms (docs/soak.md, A). The same list
+# as world/minds.py's NOT_NAMES (tests/test_conversation.py checks they are one list).
+const NOT_NAMES := [
+	"not", "no", "yes", "fine", "good", "great", "ok", "okay", "alright", "right", "well", "sure",
+	"unsure", "sorry", "here", "there", "back", "home", "tired", "sleepy", "hungry", "thirsty",
+	"cold", "hot", "warm", "cool", "sad", "happy", "glad", "bored", "lost", "scared", "afraid",
+	"worried", "busy", "ready", "done", "late", "early", "new", "old", "just", "so", "very",
+	"really", "still", "also", "only", "too", "quite", "almost", "going", "coming", "trying",
+	"looking", "playing", "doing", "getting", "having", "being", "thinking", "waiting", "leaving",
+	"staying", "eating", "sleeping", "talking", "walking", "working", "reading", "watching",
+	"listening", "sitting", "standing", "a", "an", "the", "in", "on", "at", "to", "of", "for",
+	"from", "with", "by", "up", "down", "out", "off", "over", "about", "into", "my", "your", "his",
+	"her", "its", "our", "their", "me", "you", "him", "them", "us", "this", "that", "it", "what",
+	"who", "where", "when", "why", "how", "which", "always", "never", "sometimes", "maybe",
+	"perhaps", "probably", "later", "soon", "now", "today", "tomorrow", "yesterday", "called",
+	"named", "sick", "ill", "hurt", "cross", "angry", "excited", "curious", "confused", "small",
+	"big", "little"]
+# The clear forms: "my name is X", "my name's X", "call me X", "I'm X", "I am X".
+const INTRODUCTION := "(?i)\\b(?:(my name is|my name's)|(call me|i'm|i am))\\s+([A-Za-z][A-Za-z'\\-]*)"
+static var _introduction_re: RegEx = null
+static var _not_names: Dictionary = {}
 
 var mode = "template"
 var url = ""
@@ -44,6 +71,27 @@ static func make(opts: Dictionary) -> Node:
 	m.model = str(opts.get("mind_model", "local"))
 	m.key_env = str(opts.get("mind_key_env", ""))
 	return m
+
+
+static func introduced_name(text) -> String:
+	# The name a speaker gives for themselves, read conservatively, or "". Only the clear forms
+	# count: "my name is X" (or "my name's X"), "call me X", "I'm X" and "I am X". After "call
+	# me" and "I'm" the name must be written with a capital ("I'm Kit", never "i'm kit" or "I'm
+	# not"), and it is never one of the common words in NOT_NAMES ("I'm Fine", "call me Later",
+	# "my name is not important").
+	if _introduction_re == null:
+		_introduction_re = RegEx.create_from_string(INTRODUCTION)
+		for word in NOT_NAMES:
+			_not_names[word] = true
+	for m in _introduction_re.search_all(str(text if text != null else "")):
+		var found: String = m.get_string(3).lstrip("'-").rstrip("'-")
+		if found == "" or _not_names.has(found.to_lower()) or (found == found.to_lower() and found.ends_with("ing")):
+			continue                                  # "my name is ... going": not a name
+		var first := found.left(1)
+		if m.get_start(2) >= 0 and (first == first.to_lower()):
+			continue                                  # "i'm kit", "call me maybe": not a name
+		return first.to_upper() + found.substr(1)
+	return ""
 
 
 static func base_of(endpoint_url: String) -> String:
@@ -230,6 +278,15 @@ func _find_place(world, words: PackedStringArray, after: int) -> String:
 
 
 func answer(person, asker, question: String) -> String:
+	# A reply to anything, always (the admin "ask" uses it for measures).
+	var line := grounded(person, asker, question)
+	return line if line != "" else chat(person, asker, question)
+
+
+func grounded(person, _asker, question: String) -> String:
+	# Answers that must come from beliefs: where, what is inside, who, when; and what they
+	# are, which is the owner's to answer. "" when the line asks none of these (a closing
+	# turn answers a question this way before it ends the conversation: people.gd).
 	var world = person.world
 	var me = person.agent
 	var q = question.to_lower()
@@ -238,13 +295,6 @@ func answer(person, asker, question: String) -> String:
 	if People.asks_nature(question):
 		return People.nature()["deflection"]
 	var thing = _find_thing(world, w)
-	# Someone tells them where a thing is: "the ball is in the box".
-	for i in w.size():
-		if (w[i] == "in" or w[i] == "on") and i > 0 and (w.has("is") or w.has("are")) and not w.has("where") and thing != "":
-			var place = _find_place(world, w, i + 1)
-			if place != "" and place != thing:
-				person.tell(thing, place)
-				return "Oh, thank you for telling me."
 	if w.has("where") and thing != "":
 		var kind: String = world.things[thing].kind if world.things.has(thing) else thing
 		# Second order: "where does Teo think the ball is?"
@@ -287,6 +337,23 @@ func answer(person, asker, question: String) -> String:
 		return "It's about %s." % C.clock_words(world.clock())
 	if q.find("where are you") >= 0:
 		return "I'm in the %s." % world.layout.zone_at(Vector2(me.x, me.y))
+	return ""
+
+
+func chat(person, asker, question: String) -> String:
+	# Everything else: being told where a thing is, greetings, thanks, a name given, small talk.
+	var world = person.world
+	var me = person.agent
+	var q = question.to_lower()
+	var w = C.words(question)
+	var thing = _find_thing(world, w)
+	# Someone tells them where a thing is: "the ball is in the box".
+	for i in w.size():
+		if (w[i] == "in" or w[i] == "on") and i > 0 and (w.has("is") or w.has("are")) and not w.has("where") and thing != "":
+			var place = _find_place(world, w, i + 1)
+			if place != "" and place != thing:
+				person.tell(thing, place)
+				return "Oh, thank you for telling me."
 	if q.find("how are you") >= 0:
 		return "I'm well, thank you."
 	if q.find("thank") >= 0:
@@ -297,6 +364,14 @@ func answer(person, asker, question: String) -> String:
 			return "Hello%s!" % ((", " + nm2) if nm2 != "" else "")
 	if q.find("what is that") >= 0 or q.find("what's that") >= 0:
 		return "What do you mean? Point at it."
+	var given := introduced_name(question)
+	if given != "" and asker != null:
+		var echo := false                            # someone else's name in the house: an echo
+		for a in world.agents.values():
+			if a.id != asker.id and a.name.to_lower() == given.to_lower():
+				echo = true
+		if not echo:
+			return "Nice to meet you, %s." % given
 	var talk: Array = person.character.get("small_talk", [])
 	if not talk.is_empty() and person.rng.randf() < 0.5:
 		return talk[person.rng.randi_range(0, talk.size() - 1)]

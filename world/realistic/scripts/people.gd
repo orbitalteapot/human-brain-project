@@ -23,9 +23,16 @@
 # house and stay out); per person or all, with the admin message "household_mode". A
 # scenario's script outranks a mode. In quiet and elsewhere nobody talks over a visitor who
 # is speaking near the being. Beings and visitors in a room someone leaves are told so.
+#
+# Talk is paced like people's (conversation.gd, the reference world's world/conversation.py):
+# one answer a turn, not every remark answered, a conversation closed after a few answers and
+# a rest from it after, and at most a few answers a minute. The pacing decides whether they
+# answer at all; the template, the person's own model, or the model hosting them decides what
+# they say.
 extends RefCounted
 
 const C = preload("res://scripts/consts.gd")
+const Conversation = preload("res://scripts/conversation.gd")
 
 const SEARCH_ORDER := ["living room", "kitchen", "study", "bedroom", "hall", "garden"]
 const HIDDEN_PLACES := ["gate", "away"]
@@ -264,11 +271,15 @@ class Person:
 	var state: Dictionary = {}
 	var scripted = false
 	var current = null
-	var replies: Array = []            # [tick, text]
+	var replies: Array = []            # [due tick, text, whom it answers or ""]
 	var inbox: Array = []              # [speaker, text, level]
 	var greeted: Dictionary = {}
 	var introduced: Dictionary = {}
 	var conversing: Dictionary = {}
+	# Turns, conversations that end, and a bound a minute (conversation.gd), on a random stream
+	# of their own (the routines' stream is untouched).
+	var conversations
+	var _thinking: Array = []          # whom their own model is still answering
 	var reacted: Dictionary = {}
 	var doing = "idle"
 	var talks = true
@@ -306,6 +317,7 @@ class Person:
 		seed_value = s
 		rng.seed = s
 		stagger = s % 5
+		conversations = Conversation.new(20000 + s)
 		_init_beliefs()
 
 	# --------------------------------------------------------------- beliefs --
@@ -470,20 +482,29 @@ class Person:
 			inbox.append([speaker, text, level])
 
 	func touched_by(other) -> void:
+		if not talks or silent_twin:
+			return
+		var turn = conversations.turn(world.tick, other.id, "", false, "touch")
+		if turn == null:
+			return                         # felt; their answer to it is still to come
 		var nm: String = other.name if agent.known.has(other.id) else ""
-		if talks:
-			_queue("Oh! Hello%s." % ((", " + nm) if nm != "" else ""), true, other.kind == "being")
-		conversing[other.id] = world.tick
+		var line := "Oh! Hello%s." % ((", " + nm) if nm != "" else "")
+		if turn == "close":
+			line += " " + conversations.closing()
+			conversing.erase(other.id)
+		elif conversations.open.has(other.id):
+			conversing[other.id] = world.tick
+		_queue(line, true, other.kind == "being", other.id)
 
-	func _queue(text: String, soon: bool = false, reply: bool = false) -> void:
+	func _queue(text: String, soon: bool = false, reply: bool = false, to: String = "") -> void:
 		# reply: it answers someone; in quiet nothing else is said, and away says nothing
-		# (a scenario's script outranks both).
+		# (a scenario's script outranks both). to: the body whose turn it answers.
 		if text == "" or silent_twin:
 			return
 		if not scripted and (mode == "away" or (mode == "quiet" and not reply)):
 			return
 		var delay = 1 if soon else 2 + rng.randi_range(0, 3)
-		replies.append([world.tick + delay, text])
+		replies.append([world.tick + delay, text, to])
 
 	func _addressed(speaker, text: String) -> bool:
 		var me = agent
@@ -527,8 +548,7 @@ class Person:
 					if not reacted.has(key0):
 						reacted[key0] = true
 						if mode == "quiet" and other.kind == "being" and other.gesture == "wave":
-							_queue("Hello there!" if not me.known.has(other.id) else "Hello, %s!" % other.name, false, true)
-							conversing[other.id] = world.tick
+							_gesture_turn(other, "Hello there!" if not me.known.has(other.id) else "Hello, %s!" % other.name, true)
 				continue
 			if greeted.get(other.id, -1) != world.day() and float(item["distance"]) < 6.0:
 				greeted[other.id] = world.day()
@@ -539,16 +559,28 @@ class Person:
 					introduced[other.id] = true
 					line += " I'm %s." % me.name
 				_queue(line)
+				conversations.opened(world.tick, other.id)     # they began it: it counts
 				conversing[other.id] = world.tick
 			if other.gesture != "":
 				var key = "%s|%d" % [other.id, other.gesture_until]
 				if not reacted.has(key):
 					reacted[key] = true
 					if other.gesture == "wave":
-						_queue("Hello there!" if not me.known.has(other.id) else "Hello, %s!" % other.name)
+						_gesture_turn(other, "Hello there!" if not me.known.has(other.id) else "Hello, %s!" % other.name)
 					elif other.gesture == "point" and other.gesture_target != null:
-						_queue(world.mind.name_of(self, other, str(other.gesture_target)))
-					conversing[other.id] = world.tick
+						_gesture_turn(other, world.mind.name_of(self, other, str(other.gesture_target)))
+
+	func _gesture_turn(other, line: String, reply: bool = false) -> void:
+		# A wave or a point answered, when it is their turn (conversation.gd).
+		var turn = conversations.turn(world.tick, other.id, "", false, "gesture")
+		if turn == null:
+			return
+		if turn == "close":
+			line = "%s %s" % [line, conversations.closing()]
+			conversing.erase(other.id)
+		elif conversations.open.has(other.id):
+			conversing[other.id] = world.tick
+		_queue(line, false, reply, other.id)
 
 	# --------------------------------------------------------------- schedule --
 	func _jitter(d: int, index: int) -> float:
@@ -660,14 +692,13 @@ class Person:
 		_schedule()
 		_check_goal()
 		for text in world.mind.poll(self):
-			_queue(text, true, true)
+			_queue(text, true, true, str(_thinking.pop_front()) if not _thinking.is_empty() else "")
 		for entry in inbox:
 			var speaker = entry[0]
 			var text: String = entry[1]
 			history.append([speaker.name if agent.known.has(speaker.id) else "someone", text])
 			if talks and not silent_twin and _addressed(speaker, text) and _may_answer(speaker):
-				conversing[speaker.id] = world.tick
-				_respond(speaker, text)
+				_take_turn(speaker, text)
 		inbox = []
 		_answer_awaiting(false)
 		if history.size() > 12:
@@ -686,8 +717,39 @@ class Person:
 			if due >= 0:
 				action["say"] = replies[due][1]
 				history.append([me.name, replies[due][1]])
+				if str(replies[due][2]) != "":
+					conversations.said(str(replies[due][2]))     # the turn is over
 				replies.remove_at(due)
 		return action
+
+	func _take_turn(speaker, text: String) -> void:
+		# A line said to them: answered if it is their turn (conversation.gd), by whatever speaks
+		# for them (_respond), or the conversation closed.
+		var named: bool = C.words(text).has(agent.name.to_lower())
+		var grace: float = Conversation.TURN_SECONDS
+		if hosted and not scripted:            # their model's grace, and a little more
+			var People = load("res://scripts/people.gd")
+			grace = maxf(grace, float(People.host_settings().get("reply_grace_seconds", 12.0)) + 3.0)
+		var turn = conversations.turn(world.tick, speaker.id, text, named, "line", grace)
+		if turn == null:
+			return
+		if turn == "close":
+			_close_conversation(speaker, text)
+			return
+		if conversations.open.has(speaker.id):     # a question by name while resting: no new one
+			conversing[speaker.id] = world.tick
+		_respond(speaker, text)
+
+	func _close_conversation(speaker, text: String) -> void:
+		# Their last turn: a question is still answered (from their beliefs), then they close the
+		# conversation and go back to what they were doing. The closing turn is the pacing's
+		# own: no model is asked for it.
+		var answered: String = world.mind.grounded(self, speaker, text) if text != "" else ""
+		var line: String = conversations.closing()
+		conversing.erase(speaker.id)
+		_queue("%s %s" % [answered, line] if answered != "" else line, false, true, speaker.id)
+		if hosted:
+			_note_addressed(speaker, text, "closed")
 
 	func after_tick() -> void:
 		var me = agent
@@ -1134,20 +1196,23 @@ class Person:
 
 	# ---------------------------------------------------------------- hosting --
 	func _respond(speaker, text: String) -> void:
-		# Someone spoke to this person. Hosted (and no scenario running), their model gets
-		# reply_grace_seconds to answer, and the template answers if it has not; a question
-		# about what they are is always the owner's.
+		# Someone spoke to this person and it is their turn. Hosted (and no scenario running),
+		# their model gets reply_grace_seconds to answer, and the template answers if it has
+		# not; a question about what they are is always the owner's.
 		var People = load("res://scripts/people.gd")
 		var asks: bool = People.asks_nature(text)
 		if hosted and not scripted and not asks:
 			var fallback: String = world.mind.answer(self, speaker, text)
 			var uid = _note_addressed(speaker, text, null)
 			var grace = float(People.host_settings().get("reply_grace_seconds", 12.0))
-			awaiting[uid] = {"fallback": fallback, "due": world.tick + maxi(1, int(grace / C.TICK_SECONDS))}
+			awaiting[uid] = {"fallback": fallback, "due": world.tick + maxi(1, int(grace / C.TICK_SECONDS)),
+				"to": speaker.id}
 			return
 		var reply: String = world.mind.reply(self, speaker, text)
 		if reply != "":
-			_queue(reply, false, true)
+			_queue(reply, false, true, speaker.id)
+		else:
+			_thinking.append(speaker.id)       # their model is answering: the turn waits
 		if hosted:
 			_note_addressed(speaker, text, "deflected" if asks else "template")
 
@@ -1169,7 +1234,9 @@ class Person:
 			if all_ or world.tick >= int(e["due"]):
 				awaiting.erase(uid)
 				if str(e["fallback"]) != "":
-					_queue(str(e["fallback"]), true, true)
+					_queue(str(e["fallback"]), true, true, str(e.get("to", "")))
+				else:
+					conversations.said(str(e.get("to", "")))
 
 	func host(on: bool) -> void:
 		if on and not hosted:
@@ -1216,9 +1283,16 @@ class Person:
 				if _leads_in(st):
 					return [false, "keep out of the %s for now (household mode: elsewhere)" % mode_room]
 		if say != null and str(say) != "" and do_ == "talk":
+			var answered = null
+			var uid0 := _uid(reply_to)
+			if uid0 >= 0:
+				answered = awaiting.get(uid0, null)
+				awaiting.erase(uid0)
+			if answered == null:               # words of their own: the minute's bound
+				if not conversations.may_say(world.tick):
+					return [false, _enough()]
+				conversations.spoke(world.tick)
 			steps.append(["say", People.guard(People._one_line(str(say)).left(300), me.name)[0]])
-			if reply_to != null:
-				awaiting.erase(int(reply_to))
 		var saved = goal["saved"] if goal != null else [plan, routine]
 		if goal != null:
 			_end_goal("cancelled", "a new goal", false)
@@ -1248,13 +1322,33 @@ class Person:
 			return [false, "the household is quiet: speak only when the young one speaks to you", ""]
 		var g: Array = People.guard(line, me.name)
 		line = g[0]
+		var to := ""
 		if reply_to != null:
-			var uid := int(reply_to)
+			var uid := _uid(reply_to)
+			if uid < 0:
+				return [false, "reply_to is the id of what was said to them", ""]
 			if not awaiting.has(uid):
 				return [false, "too late: the template already answered", g[1]]
+			to = str(awaiting[uid].get("to", ""))
 			awaiting.erase(uid)
-		_queue(line, true, true)
+		elif not conversations.may_say(world.tick):
+			return [false, _enough(), g[1]]    # unasked: the minute's bound
+		else:
+			conversations.spoke(world.tick)
+		_queue(line, true, true, to)
 		return [true, line, g[1]]
+
+	static func _uid(reply_to) -> int:
+		# What was said to them, by its id (a JSON number arrives as a float); -1 if none.
+		if reply_to is int or reply_to is float:
+			return int(reply_to)
+		if reply_to is String and reply_to.is_valid_int():
+			return int(reply_to)
+		return -1
+
+	func _enough() -> String:
+		return "%s has said enough for now (%d lines a minute at most): speak when someone speaks to you" % [
+			agent.name, Conversation.PER_MINUTE]
 
 	func _check_goal() -> void:
 		if goal != null and world.tick >= int(goal["deadline"]):

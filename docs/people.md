@@ -100,13 +100,20 @@ model, or the model hosting them):
 The numbers are the constants at the top of `world/conversation.py` (`ANSWERS`,
 `REST_SECONDS`, `LAPSE_SECONDS`, `TURN_SECONDS`, `PER_MINUTE`, `REMARK_CHANCE`). They
 draw on each person's own random stream, so a seeded world plays the same conversations.
-The questions the measures and scenarios ask (`World.ask`) are not conversations and are
-never paced.
+The questions the measures and scenarios ask (`World.ask`, the realistic world's admin
+`ask`) are not conversations and are never paced.
+
+Both worlds pace the same way: the realistic world's people (`people.gd`) take their turns
+through `conversation.gd`, the same rules and numbers. One set of test vectors,
+`tests/people_talk.json`, holds the numbers, which lines are questions, the names read from
+lines, what Mara says to a name given, and conversations step by step with their random
+draws given. `tests/test_conversation.py` runs it through both worlds (the realistic world's
+by `tests/godot_people_checks.gd`), so the two cannot drift apart.
 
 **Names they are told.** "Nice to meet you, Not." was said 1,490 times on the soak's first
 day, because "i'm not sure" read as an introduction. A name is now read only from the
-clear forms (`world/minds.py`, `introduced_name`): "my name is X", "call me X", "I'm X"
-and "I am X". After "call me" and "I'm" the name must be written with a capital, and it is
+clear forms (`world/minds.py` and `minds.gd`, `introduced_name`): "my name is X", "call me X",
+"I'm X" and "I am X". After "call me" and "I'm" the name must be written with a capital, and it is
 never a common word ("not", "fine", "here", "sorry", "tired", "back", "going"...). A name
 that is someone else's in the house ("I'm Mara", said to Mara) is an echo, not an
 introduction.
@@ -115,8 +122,9 @@ introduction.
 (`world/people_minds.py`, `LLMMind`) is asked only for the turns they take, and what it
 answers is what they say. A hosted person's runner is told only of the lines that are
 their turn (`addressed`), and its answer within the grace is spoken as it is. The closing
-turn is the pacing's own (no model is asked for it). The Godot world's people
-(`people.gd`) are not paced yet.
+turn is the pacing's own (no model is asked for it). The same holds in the realistic world:
+a person's own model (`minds.gd`) is asked only for their turns, and a hosted person's
+runner is told only of their turns.
 
 ## How it comes to like them, and how they feel
 
