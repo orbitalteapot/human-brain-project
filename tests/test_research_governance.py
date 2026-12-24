@@ -609,6 +609,43 @@ def test_the_command_line_registers_and_enrols_a_researcher(tmp_path, capsys, mo
     assert parts.main(["--root", root, "add", "Dora", "--role", "researcher"]) == 2
 
 
+def test_enrolment_between_accounts_reads_one_entry_on_standard_input(tmp_path, capsys, monkeypatch):
+    """The life's account enrols (its people memory) without reading the record's folder:
+    the owner pipes the one entry (``show NAME --as-registry``)."""
+    import io
+    import sys
+
+    monkeypatch.setenv("BRAIN_DEVICES", str(tmp_path / "devices.json"))
+    root = str(tmp_path / "research")
+    common = ["--root", root, "--visitors-file", str(tmp_path / "visitors.json")]
+    assert parts.main(common + ["add", "Anna", "--role", "researcher", "--consent-version", "1"]) == 0
+    assert parts.main(common + ["add", "Ben", "--role", "guest", "--consent-version", "1",
+                                "--recorded", "words"]) == 0
+    capsys.readouterr()
+    assert parts.main(common + ["show", "Anna", "--as-registry"]) == 0
+    entry = capsys.readouterr().out
+    assert list(json.loads(entry)["people"]) == ["Anna"] and "join" not in entry and "Ben" not in entry
+    rng, speaker = _speaker(3)
+    path = tmp_path / "anna.wav"
+    with wave.open(str(path), "wb") as handle:
+        handle.setnchannels(1)
+        handle.setsampwidth(2)
+        handle.setframerate(16_000)
+        audio = np.concatenate([voices.utterance(speaker, rng) for _ in range(5)])
+        handle.writeframes((np.clip(audio, -1, 1) * 32767).astype(np.int16).tobytes())
+    state = tmp_path / "life" / "checkpoints" / "world.state"
+    enrol = _enrol_script()
+    monkeypatch.setattr(sys, "stdin", io.StringIO(entry))
+    assert enrol(["--name", "Anna", "--role", "researcher", "--registry", "-", "--voice", str(path),
+                  "--state", str(state), "--voice-model", "stand-in", "--encode-on-coordinator"]) == 0
+    assert PeopleMemory.load(state.parent / "memory" / "people").by_name("Anna") is not None
+    capsys.readouterr()
+    assert parts.main(common + ["show", "Ben", "--as-registry"]) == 0
+    monkeypatch.setattr(sys, "stdin", io.StringIO(capsys.readouterr().out))
+    assert enrol(["--name", "Ben", "--role", "guest", "--registry", "-", "--voice", str(path),
+                  "--state", str(state), "--voice-model", "stand-in"]) == 2       # no voice consent
+
+
 def _enrol_script():
     import importlib.util
 

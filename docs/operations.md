@@ -25,7 +25,7 @@ the life's folders yourself (they are its own), so give its files by absolute pa
 | the life's files | `/srv/hbp/life/human-brain-project/` | `~/human-brain-project/` |
 | units | `sudo systemctl ...`, `journalctl -u hbp-life` | `systemctl --user ...`, `journalctl --user -u hbp-life` |
 | lift the welfare pause | `python -m brain.research.recorder resume --reason TEXT` | `python -m brain.research resume --life http://127.0.0.1:8080 --reason TEXT` |
-| forgetting someone | the record lent to the life's account (section 6) | `python -m brain.research.participants withdraw R01 --checkpoint checkpoints/life.pt` with the life stopped |
+| forgetting someone | `participants withdraw R01` as you, with the life stopped and the writer running: two passes (section 6) | `python -m brain.research.participants withdraw R01` with the life stopped |
 
 ## 1. What runs, and when
 
@@ -212,9 +212,12 @@ journalctl -u hbp-record -n 50
 - **A mistake in `/etc/hbp/welfare.toml`**: the writer refuses to start and names the
   file and the key. Fix it (`sudoedit /etc/hbp/welfare.toml`), or move it aside to use
   the defaults.
-- **The record still lent to the life's account** after a forgetting (section 6): the
-  writer cannot write its own files. `sudo deploy/accounts.sh --owner $USER` takes it
-  back.
+- **Files of the record not owned by `hbp-record`** (an older procedure lent it to the
+  life's account; a restore as another user): the writer cannot write them. `sudo
+  deploy/accounts.sh --owner $USER` gives them back.
+- **A forgetting stopped while the writer was down**: start the writer, then run the
+  same `withdraw` again (section 6). Until then the writer refused rows naming the
+  person for at most six hours, and a restart lifts that.
 - **A full disk**: free space (section 3).
 
 Then `sudo systemctl restart hbp-record`. A running life connects again at its next row;
@@ -267,8 +270,9 @@ HBP_RECORD_SOCKET=/run/hbp-record/record.sock .venv/bin/python -m brain.research
 `push` refuses when the chain no longer passes through an anchor it already holds: rows
 before that anchor changed, or were removed. Do not delete the anchors to make it pass.
 Run `anchor check` (section 3) to see where, keep the life running, and find out who
-could have written the record: only `hbp-record`, root, and a forgetting run while the
-record is lent. A forgetting keeps every hash, so it never breaks an anchor. A record
+could have written the record: only `hbp-record` (the writer, and the record pass of a
+forgetting it runs itself) and root. A forgetting keeps every hash, so it never breaks an
+anchor. A record
 restored from a backup does ("rows were removed"); see section 9.
 
 ### The life's page answers 403
@@ -374,124 +378,115 @@ it changes; no restart. Check on the world PC: `python system_check.py --role wo
   about who researchers are.
 - Keep the world's `--allow-guests` off: an unregistered visitor has given no consent.
 
-### Enrolling a voice and look (a maintenance window)
+### Enrolling a voice and look (with the life stopped)
 
 If they agreed that their voice may be recorded and want it to know them by voice from
-the first visit, register and enrol them together in a maintenance window: enrolment
-writes the life's people memory and the registry, which belong to the two accounts. Do
-steps 2 and 3 of the forget procedure below, then this, then its steps 5 and 6, and copy
-the visitors file to the world PC as at registration.
+the first visit, register them first (above, while everything runs). Then enrol them into
+the life's people memory as the life's account, with the life stopped. The life's account
+cannot read the registry, so you pipe it the person's entry alone:
 
 ```bash
+sudo systemctl stop hbp-life
 sudo install -o hbp-life -m 0600 anna.wav /srv/hbp/life/anna.wav     # 10-30 s of them speaking
-$AS_LIFE -m brain.research.participants --root /srv/hbp/research \
-    --visitors-file /srv/hbp/research/visitors.json \
-    add Anna --role researcher --consent-version 1 --date 2027-01-05 \
-    -- --voice /srv/hbp/life/anna.wav --state $L/checkpoints/world.state
+.venv/bin/python -m brain.research.participants --root /srv/hbp/research show Anna --as-registry \
+  | sudo -u hbp-life sh -c 'cd /srv/hbp/life/human-brain-project && exec env HOME=/srv/hbp/life \
+      /srv/hbp/code/.venv/bin/python /srv/hbp/code/scripts/enrol_owner.py --role researcher --name Anna \
+      --registry - --voice /srv/hbp/life/anna.wav --state checkpoints/world.state'
 sudo rm /srv/hbp/life/anna.wav
+sudo systemctl start hbp-life
 ```
 
 The voice print needs the GPU PC's feature host, as at your own enrolment
 ([setup.md](setup.md), first-day checklist, item 7). Without it the voice is enrolled by
 its signature alone, and the script says so. The script refuses a voice sample from
-someone who did not agree that their voice may be recorded.
+someone who did not agree that their voice may be recorded. The registry's `enrolled`
+mark is not set this way (the life's account cannot write the registry). It is only a
+note: the people memory is what counts.
 
 ### Withdrawing someone: the forget procedure
 
-**Pending.** Another piece of work is splitting the forgetting into one pass per account,
-which will remove the need to lend the record to the life's account. Until it lands, this
-is the procedure, following [setup.md](setup.md), step 5. Use a quiet time away from
-01:00-06:30.
+Forgetting runs in two passes, each by the account that owns what it changes
+([research/governance.md](research/governance.md), "Two passes, one plan"). The record pass
+runs inside the record's writer, which lets only your account ask. The life pass runs as
+`hbp-life` through `sudo -u hbp-life`, which may ask for your password. Nothing runs as
+root, and the record is never lent. Use a quiet time away from 01:00-06:30.
 
 What forgetting removes and what it cannot reach is in
 [research/governance.md](research/governance.md); tell the person before you start.
 
-1. **Stop the household's runner** on the world PC (`Ctrl-C` in its terminal, or
-   `pkill -f world.people_host`), wait two minutes, and bring its memories to the Spark,
-   where the forgetting can reach them:
+1. **The household's memories, on the world PC.** Stop the household's runner
+   (`Ctrl-C` in its terminal), then, in its checkout there, count and forget. Use the
+   person's name as the household knew them; you still have it:
 
    ```bash
-   mkdir -p ~/hbp-forget && scp -r worldpc:human-brain-project/world/.people ~/hbp-forget/people
-   sudo install -d -o hbp-life -m 0700 /srv/hbp/life/household-people
-   sudo cp -a ~/hbp-forget/people/. /srv/hbp/life/household-people/
-   sudo chown -R hbp-life:hbp-life /srv/hbp/life/household-people
+   python -m brain.research.governance household Anna --pseudonym R01 --household-memory world/.people --dry-run
+   python -m brain.research.governance household Anna --pseudonym R01 --household-memory world/.people
    ```
 
-2. **Stop the life and the writer; anchor first.**
+   It refuses while the household's memories were saved less than 90 s ago. It ends with
+   "No file of the household's memories holds their name or their words". Leave the
+   runner stopped until step 4.
+2. **Stop the life on the Spark** (the writer keeps running; it does the record's part):
 
    ```bash
-   sudo systemctl stop hbp-life hbp-record
+   sudo systemctl stop hbp-life hbp-battery.service hbp-battery.timer hbp-night.timer
    sudo systemctl start hbp-anchor.service           # an anchor just before
    ```
 
-3. **Lend the record to the life's account for this one run.**
-
-   ```bash
-   sudo chown -R hbp-life /srv/hbp/research
-   ```
-
-4. **Count, then forget.**
+3. **Count, then forget**, as yourself:
 
    ```bash
    F="--root /srv/hbp/research --visitors-file /srv/hbp/research/visitors.json"
-   S="--checkpoint $L/checkpoints/life.pt --journal $L/corpora/text/learned/journal.txt \
-      --household-memory /srv/hbp/life/household-people --sweep $L/workspace"
-   $AS_LIFE -m brain.research.participants $F withdraw R01 $S --dry-run   # what would go, store by store
-   $AS_LIFE -m brain.research.participants $F withdraw R01 $S             # type R01 to go on
+   .venv/bin/python -m brain.research.participants $F withdraw R01 --dry-run   # store by store, both passes
+   .venv/bin/python -m brain.research.participants $F withdraw R01             # type R01 to go on
    ```
 
-   Add `--also NAME` for any other name they went by. The report gives numbers per store
-   and never their name; keep it. If it stops part-way, run the same command again.
+   It prints where the life pass found the life's stores (read from `/etc/hbp/life.env` in
+   `$L`: the checkpoint's folder, the journal, `workspace/`, `experiments/`); give
+   `--checkpoint`, `--journal`, `--experiments` or `--sweep` to change one. Add `--also
+   NAME` for any other name they went by. The report gives numbers per store, the
+   `forks` among them, and never their name; keep it. "Not reached from here" names the
+   household's memories, done in step 1.
 
-5. **Take the record back, and check.**
+   **If it stops part-way** (the report says "PARTLY forgotten", and which pass), run the
+   same command again: each pass finds done what is done and does the rest, and the
+   registry, which alone still knows their name, changes last. `python system_check.py
+   --role spark --record-root /srv/hbp/research` shows a withdrawal left unfinished (red
+   "withdrawals"). If it refuses with "Nothing was changed", it says what still runs: the
+   life or a battery connected to the writer, a night, a protocol on a fork.
+4. **Start again, and check.**
 
    ```bash
-   sudo deploy/accounts.sh --owner $USER
+   sudo systemctl start hbp-life hbp-battery.timer hbp-night.timer
    .venv/bin/python -m brain.research --root /srv/hbp/research verify
    sudo -u hbp-record env HOME=/srv/hbp/record /srv/hbp/code/.venv/bin/python -m brain.research.anchor check \
        --root /srv/hbp/research --key /srv/hbp/record/.ssh/hbp-anchor --ssh hbp-anchor@<anchor machine>
    ```
 
-   Forgetting keeps every hash, so every anchor still holds.
-6. **Start again.**
+   Forgetting keeps every hash, so every anchor still holds. Then copy the visitors file
+   to the world PC, which no longer lists them, and start the household's runner there:
 
    ```bash
-   sudo systemctl start hbp-record hbp-life
+   sudo install -o $USER -m 0600 /srv/hbp/research/visitors.json ~/visitors.json
+   scp ~/visitors.json worldpc:human-brain-project/world/visitors.json && rm ~/visitors.json
    ```
 
-7. **Put the household's memories back, and the visitors file.**
-
-   ```bash
-   rm -rf ~/hbp-forget/people && sudo cp -a /srv/hbp/life/household-people ~/hbp-forget/people
-   sudo chown -R $USER: ~/hbp-forget/people
-   ssh worldpc 'mv human-brain-project/world/.people human-brain-project/world/.people.before-forget'
-   scp -r ~/hbp-forget/people worldpc:human-brain-project/world/.people
-   ssh worldpc 'rm -rf human-brain-project/world/.people.before-forget'
-   sudo install -o $USER -m 0600 /srv/hbp/research/visitors.json ~/hbp-forget/visitors.json
-   scp ~/hbp-forget/visitors.json worldpc:human-brain-project/world/visitors.json
-   sudo rm -rf /srv/hbp/life/household-people && rm -rf ~/hbp-forget
-   ```
-
-   Start the person-runner again on the world PC.
-8. **Outside the stores.**
+5. **Outside the stores.**
    - **Researchers** delete raw exports and notes that carry the person's name or
      pseudonym. Finished pseudonymised analyses may stay (your decision).
-   - **Research forks are not reached by the forgetting.** Each experiment under
-     `$L/experiments/` holds a full copy of the life's memory (its people memory, the
-     person's voice prints among them) and a record of its own. For every experiment
-     made after the person's first visit: delete its `fork/` and `runs/` folders, and
-     decide whether to delete its record too (it holds their words) or keep it out of use
-     until a tool can forget in it. Note what you did in the main record.
+   - **Fork records copied out** to `/srv/hbp/experiments/` (section 7) are outside the
+     life's folder, and the passes do not reach them. Copy each experiment's `research/`
+     out again (section 7) after the withdrawal: the life pass forgot them in its own copy.
    - **Backups** made before the withdrawal still hold them (section 9).
    - **Never** go back to a checkpoint from before they came: your decision is that its
      life only moves forward. What its weights learned from them stays.
 
-On a single-user Spark: stop the life (`systemctl --user stop hbp-life`) and bring the
-household's memories over as in step 1 (to `~/hbp-forget/people`), then from the checkout
-`python -m brain.research.participants withdraw R01 --checkpoint checkpoints/life.pt
---household-memory ~/hbp-forget/people --dry-run`, the same without `--dry-run`, start
-the life again, put the household's memories back and copy `world/visitors.json` to the
-world PC (step 7).
+On a single-user Spark: forget the household's memories on the world PC as in step 1.
+Stop the life (`systemctl --user stop hbp-life`), and from the checkout run `python -m
+brain.research.participants withdraw R01 --dry-run`, then the same without `--dry-run`:
+both passes run in that one process. The defaults are the checkout's
+`checkpoints/life.pt`, journal, `experiments/` and `world/.people`. Then start the life
+again and copy `world/visitors.json` to the world PC.
 
 ## 7. Protocols for researchers: forks and live runs on the Spark
 
@@ -525,7 +520,9 @@ sudo find /srv/hbp/experiments/$E -type f -exec chmod 0640 {} +
 ```
 
 Copy only `research/` and `experiment.json`, never `fork/` or `runs/`: those are copies of
-its memory and must stay the life's. When a study no longer needs to run on a fork again,
+its memory and must stay the life's. A withdrawal forgets the person in `$L/experiments/`
+(every copy and every experiment's record), not in these copies: copy `research/` out
+again after one (section 6, step 5). When a study no longer needs to run on a fork again,
 free the copy (about 40 GB) and keep the record, as the battery does:
 
 ```bash

@@ -34,6 +34,10 @@ What it checks (each only where the role needs it):
   lets only the life's account write and refuses every other (``SO_PEERCRED``); and the
   newest daily anchor on another machine's log (``brain/research/anchor.py``) is under 26
   hours old;
+* **withdrawals** (on the Spark, either setup) — every withdrawal finished: none stopped
+  part-way (and, for one that did, how many files this account can read still hold their
+  name), a ``forget`` row for everyone marked withdrawn, no join token or visitors-file
+  entry left for them, every redacted copy as its ``forget`` row committed;
 * **who may join** (``world/join_tokens.py``) — the world refuses a being without the life's
   token, a visitor under a registered researcher's name without their join token (the
   first name in ``--visitors-file``; with no file, an unknown visitor must be refused unless

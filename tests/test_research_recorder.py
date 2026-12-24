@@ -364,7 +364,6 @@ def test_forgetting_is_the_owners_and_runs_in_the_writer(tmp_path):
 
 
 def test_the_owners_hold_lapses_and_can_be_released(tmp_path):
-    from brain.research import governance as gov
     from brain.research.participants import Registry
 
     registry = Registry.at(tmp_path / "record")

@@ -107,6 +107,17 @@ class Registry:
     def at(cls, root: PathLike = DEFAULT_ROOT) -> "Registry":
         return cls(Path(root) / REGISTRY_NAME)
 
+    @classmethod
+    def from_text(cls, text: str, label: str = "<standard input>") -> "Registry":
+        """A registry read from text (``show NAME --as-registry``, piped to an account that
+        cannot read the record's folder); it is not saved anywhere."""
+        registry = cls(Path("/nonexistent") / label)
+        data = json.loads(text)
+        if not isinstance(data, dict) or not isinstance(data.get("people"), dict):
+            raise ValueError(f"{label} is not a registry")
+        registry.data = data
+        return registry
+
     @property
     def people(self) -> Dict[str, Dict[str, Any]]:
         return self.data["people"]
@@ -459,6 +470,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     show.add_argument("who", help="a name or a pseudonym")
     show.add_argument("--holdings", action="store_true",
                       help="also count what the record and the life's stores keep about them")
+    show.add_argument("--as-registry", action="store_true",
+                      help="print a registry holding their entry alone (no join digest), for "
+                           "scripts/enrol_owner.py --registry - run as the life's account")
     _store_arguments(show)
 
     withdraw = sub.add_parser("withdraw", help="forget a person everywhere (the life must be stopped)")
@@ -529,6 +543,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         except KeyError as error:
             print(error.args[0])
             return 1
+        if args.as_registry:
+            alone = {k: v for k, v in entry.items() if k != "join"}
+            print(json.dumps({"version": 1, "people": {key: alone}}, ensure_ascii=False, indent=1))
+            return 0
         print(json.dumps({"key": key, **entry}, ensure_ascii=False, indent=1))
         if args.holdings:
             from .governance import AlreadyWithdrawn, LifeIsRunning, LifePassFailed, forget_person

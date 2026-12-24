@@ -642,7 +642,8 @@ class Recorder:
                 raise gov.LifeIsRunning(
                     f"Nothing was changed: the life's account has {self.life_connections()} connection(s) "
                     f"open to the record's writer (the life, talk.py, a battery). Stop them (sudo systemctl "
-                    f"stop hbp-life hbp-battery.timer hbp-night.timer), then withdraw again.")
+                    f"stop hbp-life hbp-battery.service hbp-battery.timer hbp-night.timer), then "
+                    f"withdraw again.")
             self.record._sync(force=True)
             if step == "plan":
                 role = _text(request, "role", limit=32) or "guest"
