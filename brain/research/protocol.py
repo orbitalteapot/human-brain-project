@@ -25,12 +25,19 @@ A protocol is a TOML file (``protocols/*.toml``, ``docs/research/protocols.md``)
     [[steps]]
     do = "end"                     # closes it (last step, once)
 
-Steps: ``begin`` ``wait`` ``say`` ``scenario`` ``perturb`` ``measure`` ``marker``
-``prompt`` ``end`` (``STEPS`` says what each takes). Every step writes its rows into the
-record: a ``protocol.step`` row as it begins, then what it did — ``session.begin`` /
-``session.end``, ``scenario``, ``measure``, ``perturbation``, ``marker``, and in a fork the
-words it heard and said. Nothing runs until the whole file has been checked: ``load``
-raises ``ProtocolError`` with every problem found, each saying which step and what to do.
+Steps: ``begin`` ``wait`` ``say`` ``scenario`` ``household`` ``perturb`` ``measure``
+``marker`` ``prompt`` ``end`` (``STEPS`` says what each takes). Every step writes its rows
+into the record: a ``protocol.step`` row as it begins, then what it did —
+``session.begin`` / ``session.end``, ``scenario``, ``household``, ``measure``,
+``perturbation``, ``marker``, and in a fork the words it heard and said. Nothing runs until
+the whole file has been checked: ``load`` raises ``ProtocolError`` with every problem
+found, each saying which step and what to do.
+
+``household`` sets the household's mode for the experiment (``world/household_control.py``,
+``docs/research/household.md``): ``mode`` (normal | quiet | elsewhere | away), and
+optionally ``people``, ``room`` and ``immediate``, checked by ``household_control.check_step``.
+A protocol that sets a mode sets ``normal`` again before its end (checked); a run that
+stops early (a welfare stop, an error) puts the household back to normal itself.
 
 Two ways to run one (``brain/research/targets.py``):
 
@@ -73,6 +80,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
+from world import household_control
+
 #: Where the committed example protocols are.
 PROTOCOLS = Path(__file__).resolve().parents[2] / "protocols"
 ROLES = ("owner", "researcher", "guest", "household")
@@ -103,6 +112,8 @@ STEPS: Dict[str, Dict[str, Field]] = {
             "timeout": Field(Number, False, "seconds to wait for it (default 30)"),
             "leave": Field((bool,), False, "the speaker leaves the house afterwards (a fork; live, "
                                            "they leave themselves)")},
+    "household": {key: Field(kinds, required, what)                 # checked by household_control
+                  for key, (kinds, required, what) in household_control.STEP_FIELDS.items()},
     "scenario": {"name": Field((str,), True, "a world scenario (world/scenarios.py)"),
                  "args": Field((dict,), False, "the scenario's options"),
                  "ask": Field((bool,), False, "fork: ask the being the scenario's questions afterwards "
@@ -298,6 +309,9 @@ def _build(data: Dict[str, Any], problems: List[str]) -> Protocol:
         args = {k: v for k, v in entry.items() if k != "do"}
         fields = STEPS[do]
         step = Step(index, do, args)
+        if do in DELEGATED:                     # its fields are checked by its own module (check)
+            steps.append(step)
+            continue
         for key in sorted(set(args) - set(fields)):
             problems.append(f"{step.where}: {key!r} is not one of its fields ({', '.join(fields) or 'none'})")
         for key, spec in fields.items():
@@ -318,8 +332,13 @@ def _build(data: Dict[str, Any], problems: List[str]) -> Protocol:
                     start=start if isinstance(start, str) else "10:00")
 
 
+#: Steps whose fields their own module checks (``check``): the household's.
+DELEGATED = ("household",)
+
+
 def _kinds(kinds: tuple) -> str:
-    names = {str: "text", int: "a whole number", float: "a number", bool: "true or false", dict: "a table"}
+    names = {str: "text", int: "a whole number", float: "a number", bool: "true or false", dict: "a table",
+             list: "a list"}
     return " or ".join(dict.fromkeys(names.get(k, k.__name__) for k in kinds))
 
 
@@ -410,6 +429,10 @@ def check(protocol: Protocol, mode: Optional[str] = None) -> List[str]:
                 unknown = sorted(set(a.get("args") or {}) - set(BATTERIES[name].args))
                 if unknown:
                     problems.append(f"{step.where}: {name} takes {sorted(BATTERIES[name].args)}, not {unknown}")
+        elif step.do == "household":
+            # The household's own check (world/household_control.py), each problem named by its step.
+            for problem in household_control.check_step(a, household):
+                problems.append(f"{step.where}: {problem.removeprefix('household: ')}")
         elif step.do in ("marker", "prompt"):
             who = a.get("who")
             if isinstance(who, str) and who and who not in people:
@@ -417,9 +440,23 @@ def check(protocol: Protocol, mode: Optional[str] = None) -> List[str]:
             text = a.get("label" if step.do == "marker" else "text")
             if isinstance(text, str) and not text.strip():
                 problems.append(f"{step.where}: {'label' if step.do == 'marker' else 'text'} is empty")
+    left = _household_left(steps)
+    if left is not None:
+        problems.append(f"{left.where}: the household is left {left.get('mode')!r} when the protocol ends: "
+                        f"set it back with do = \"household\", mode = \"normal\" (everyone) before the end step")
     if mode is not None and mode not in MODES:
         problems.append(f"mode must be one of {MODES}")
     return problems
+
+
+def _household_left(steps: Sequence[Step]) -> Optional[Step]:
+    """The household step whose mode would outlast the protocol, or None: the last one
+    must set ``normal`` for everyone."""
+    last = next((s for s in reversed(steps) if s.do == "household"), None)
+    if last is None:
+        return None
+    everyone = last.get("people") in (None, "all", ["all"])
+    return None if last.get("mode") == "normal" and everyone else last
 
 
 def _positive(value: Any) -> bool:
@@ -550,6 +587,7 @@ def run(protocol: Protocol, target, confirm: Optional[Confirm] = None,
     outcome.experiment, outcome.run = target.experiment_id, target.run_number
     checked = getattr(target, "check", None) or (lambda sid: None)
     step = None
+    household: Dict[str, Any] = {"set": False}     # a mode is in force that the protocol set
     try:
         for step in protocol.steps:
             if sid:
@@ -567,7 +605,11 @@ def run(protocol: Protocol, target, confirm: Optional[Confirm] = None,
                 sid = ""
             else:
                 target.step_row(protocol, step)
+                if step.do == "household":
+                    household["set"] = True
                 entry.update(_do(protocol, step, target, confirm, outcome) or {})
+                if step.do == "household":
+                    household["set"] = _household_left([step]) is not None
                 checked(sid)
             outcome.steps.append(entry)
     except SessionEnded as ended:
@@ -580,7 +622,11 @@ def run(protocol: Protocol, target, confirm: Optional[Confirm] = None,
                                            "do": "stopped", "reason": ended.reason, "session": ended.sid})
         except Exception as again:  # noqa: BLE001 — the stop stands; the row is a courtesy
             log(f"[protocol] could not write the stop: {again}")
+        if household["set"]:
+            _household_back(protocol, target, f"the session was ended ({ended.reason})", log)
     except BaseException as error:
+        if household["set"]:
+            _household_back(protocol, target, f"{type(error).__name__}: {error}", log)
         if sid:
             try:
                 target.write("protocol.step", {"protocol": protocol.ident, "index": -1, "do": "error",
@@ -596,8 +642,22 @@ def run(protocol: Protocol, target, confirm: Optional[Confirm] = None,
     return outcome
 
 
+def _household_back(protocol: Protocol, target, why: str, log: Callable[[str], None]) -> None:
+    """A run that stopped early puts back the household it set (``normal``, at once), so
+    no one is kept out of the room or the house after the protocol; best effort, said."""
+    step = Step(-1, "household", {"mode": "normal"})                 # they walk back, as on any day
+    try:
+        target.household(protocol, step, why=f"the protocol stopped early: {why}"[:300])
+        log("[protocol] the household is back to normal")
+    except Exception as error:  # noqa: BLE001 — the stop or the first error is what counts
+        log(f"[protocol] could not put the household back to normal: {error}")
+
+
 def _brief(step: Step) -> str:
     a = step.args
+    if step.do == "household":
+        return f"{a.get('mode')}" + (f" ({a.get('people')})" if a.get("people") not in (None, "all") else "") \
+            + (f" out of the {a.get('room')}" if a.get("room") else "") + (", at once" if a.get("immediate") else "")
     if step.do == "say":
         return f"{a.get('who')}: {a.get('text')!r}"
     if step.do in ("scenario", "measure"):
@@ -623,6 +683,9 @@ def _do(protocol: Protocol, step: Step, target, confirm: Optional[Confirm],
         reply = target.say(a["who"], a["text"], reply=bool(a.get("reply", True)),
                            timeout=float(a.get("timeout", 30.0)), leave=bool(a.get("leave", False)))
         return {"said": f"{a['who']}: {a['text']!r} -> {reply!r}" if reply is not None else ""}
+    if step.do == "household":
+        data = target.household(protocol, step)
+        return {"said": _household_said(data)}
     if step.do == "scenario":
         data = target.scenario(a["name"], dict(a.get("args") or {}), ask=bool(a.get("ask", True)),
                                timeout=float(a.get("timeout", 900.0)), seed=step_seed(protocol.seed, step.index))
@@ -651,6 +714,14 @@ def _do(protocol: Protocol, step: Step, target, confirm: Optional[Confirm],
             raise KeyboardInterrupt(f"the prompt at step {step.index} was answered abort")
         return {"said": answer}
     raise AssertionError(step.do)                           # pragma: no cover — checked above
+
+
+def _household_said(data: Dict[str, Any]) -> str:
+    """A household step's result at a glance: the mode now, and who is where."""
+    people = (data.get("household") or {}).get("people") or {}
+    where = ", ".join(f"{name} {'in the ' + str(p.get('zone')) if p.get('present') else 'away'}"
+                      for name, p in sorted(people.items()))
+    return f"household {(data.get('household') or {}).get('mode', data.get('mode'))}" + (f": {where}" if where else "")
 
 
 def _key(taken: Dict[str, Any], name: str) -> str:

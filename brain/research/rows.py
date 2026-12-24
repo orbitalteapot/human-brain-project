@@ -25,6 +25,8 @@ KINDS: Dict[str, str] = {
     "experiment": "id",          # a fork was made or run: {"id", "run", "source", "provenance"}
     "prereg": "study",           # a study's plan registered: {"study", "sha256", "text", ...} (rigour.md)
     "coding": "scheme",          # blind coding: segments sealed, judgements, resolutions (rigour.md)
+    "household": "mode",         # a protocol set the household's mode: {"mode", "people", "room", "event",
+                                 # "household", ...} (protocols.md, household.md)
 }
 
 

@@ -1,13 +1,16 @@
 # A stranger meets it for the first time.
 [protocol]
 name = "stranger"
-version = "1"
+version = "2"
 description = """
 Someone it has never met comes up to it, introduces themselves and talks with it for a while,
 then leaves. How does it react to a stranger — what it says, how its state moves (in the
-record), whether it learns the name and keeps who told it what? Afterwards: who said what,
+record), whether it learns the name and keeps who told it what? While the stranger is there
+the household keeps out of its room (household "elsewhere": they walk out, so only the
+stranger talks with it), and comes back afterwards ("normal"). Afterwards: who said what,
 how it knows (selfother, on structures it never practised) and how fixed moments feel to it
 now (drift). The guest is a participant like any other: their consent is governance's.
+Version 2: the household steps.
 """
 learn = false
 seed = 51
@@ -25,8 +28,12 @@ do = "begin"
 title = "A stranger meets it"
 
 [[steps]]
+do = "household"
+mode = "elsewhere"            # everyone keeps out of the room it is in; they walk out
+
+[[steps]]
 do = "wait"
-seconds = 10
+seconds = 30
 
 [[steps]]
 do = "marker"
@@ -67,6 +74,10 @@ who = "Anna"
 [[steps]]
 do = "wait"
 seconds = 30
+
+[[steps]]
+do = "household"
+mode = "normal"               # their day as usual again: they come back
 
 [[steps]]
 do = "measure"

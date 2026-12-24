@@ -1,9 +1,9 @@
 # Protocols: what researchers do with the entity, written down and run the same way
 
 A protocol is a TOML file that says what happens in a research session, step by step: who
-takes part, what is said to the entity, which world scenarios it lives through, what is
-planted in its mind, what is measured, and where a researcher marks a moment or is asked to
-do something. `brain/research/protocol.py` checks a protocol before anything runs, and runs
+takes part, what is said to the entity, which world scenarios it lives through, what the
+household does meanwhile, what is planted in its mind, what is measured, and where a
+researcher marks a moment or is asked to do something. `brain/research/protocol.py` checks a protocol before anything runs, and runs
 it either on a **fork** of the life (a copy, in a world of its own) or **live** (on the
 running life, through its research API). A fork is the default: run with neither `--fork`
 nor `--live`, a protocol runs on a copy (the owner decided that protocols which perturb it
@@ -66,6 +66,7 @@ says `learn = false` (the owner's decision, `governance.md`). The steps:
 | `wait` | `seconds` or `ticks` | lives that long (simulated time, as fast as it goes) | sleeps that long |
 | `say` | `who`*, `text`* (≤300), `reply` (true), `timeout` (30 s), `leave` | the speaker comes up to it (0.8 m in front, facing it) and speaks; its reply is waited for; `leave`: they go out afterwards | the world's `say_as` (admin token); the speaker must be in the world |
 | `scenario` | `name`*, `args`, `ask` (true), `timeout` (900 s) | played live around it in its world (`world/live_scenarios.py`); then, with `ask`, the scenario's questions are asked of it by its own likelihood | the world's `scenario`, played around the life; polled until done |
+| `household` | `mode`* (`normal`, `quiet`, `elsewhere`, `away`), `people` (everyone), `room` (`elsewhere` only; default: the room it is in), `immediate` (false) | the forked world's people (`world/household_control.py`): in this process, or the admin message of a world served for it | the world's `household_mode` (admin token): the life's household |
 | `perturb` | `kind`*, `stream`*, `strength` (1.0), `ticks` or `seconds` | planted into one stream entering its workspace (`brain/eval/perturbation.py`) for that long, while the next steps run | **refused** |
 | `measure` | `name`*, `args` | the battery on the fork (`brain/research/batteries.py`) | on a fork of its newest checkpoint; the row into the life's record |
 | `marker` | `label`*, `note`, `who` | a `marker` row | `POST /api/research/markers` |
@@ -73,7 +74,13 @@ says `learn = false` (the owner's decision, `governance.md`). The steps:
 | `end` | `reason` (done) | closes the session | `POST /api/research/sessions/<id>/end` |
 
 `who` in a `say` is a participant or one of the household (Mara, Teo, Ilse, Nell); in a
-`marker` or `prompt`, a participant. Scenarios: `false_belief`, `true_belief` (its control:
+`marker` or `prompt`, a participant. A `household` step's `people` are of the household
+(a list, or `"all"`); what each mode does, and what the entity perceives of it (people
+walking out, never the mode), is in `household.md`. Its fields are checked by the
+household's own rules (`household_control.check_step`), each problem named by its step,
+and a protocol that sets a mode must set `normal` for everyone again before its `end`:
+`validate` says so otherwise. In a fork of the reference world a `room` it does not have is
+refused before anything runs. Scenarios: `false_belief`, `true_belief` (its control:
 Teo stays and watches the ball being moved), `unexpected_contents`, `second_order`,
 `mirror_mark` (`mirror`: present|covered, `mark`: visible|sham, `minutes`), `lookalike`
 (`marked`: self|other|none), `film` (`item`, `minutes`, `companion`: a film from the
@@ -102,6 +109,14 @@ they do not know):
   (`who` is the row's `who`). A prompt also writes one with `"phase": "confirmed"`, the
   `answer` (`done`, `skip`, `abort`, `auto`) and how many seconds it `waited`; an error
   ends the session after one with `"do": "error"`.
+* `household` — `{"protocol", "index", "mode", "people", "room", "immediate", "fork",
+  "event", "household"}` (the step's own fields as it gave them): `event` is the world's
+  household event for the change (`tick`, `clock`, `day`, `mode`, `people`, `room`,
+  `immediate`, `by`: the protocol), `household` the status right after it (each person's
+  `mode`, `room`, `since`, `present`, `zone`; the household's `mode`, or `mixed`; the last
+  50 household events, so the `moved` events of when each person actually left or came
+  back are in the next change's row). One written by the runner to put the household back
+  after an early stop has `"index": -1` and `why` (below).
 * `scenario` — `{"name", "args", "live", "fork", "asked", "result", "summary"}`. `result` is
   the world's: `conditions`, `probes` (`question`, `options`, `answer`, `kind`, `tick`,
   `note`), the people's own `answers`, the `truth`, the `measures`, the `transcript`,
@@ -141,7 +156,11 @@ When a welfare rule ends the session (sustained pain or distress: reason `welfar
 looks between steps; a fork looks at every tick it lives (a `wait`, a reply waited for, a
 scenario playing), and a live protocol asks the life every second while it waits. The
 step in progress is cut short, a perturbation in progress is removed, a `protocol.step`
-row `{"do": "stopped", "reason"}` is written, and nothing more is asked of the being.
+row `{"do": "stopped", "reason"}` is written, and nothing more is asked of the being. A
+household mode the protocol set is put back to `normal` (they walk back, as on any day):
+a `household` row with `"index": -1` and `why` ("the protocol stopped early: the session
+was ended (welfare)"). A run that fails with an error does the same before it ends its
+session.
 `run` returns with `Outcome.stopped` set to the reason (the command line exits 1 and says
 `STOPPED`). Live, a scenario the world already staged plays on around the life (the world
 has no way to stop one); nothing is asked of the life after it.
@@ -256,9 +275,9 @@ An owner who prefers ten minutes of shared GPU at 05:30, when nobody visits, set
 ## Live protocols
 
 A live protocol needs the life's page server (`--life`, `http://spark:8080`), the research
-token (`--token-file`, else `$RESEARCH_TOKEN`, else `research/.token`), and for `say` and
-`scenario` steps the life's world (`--live-world ws://worldpc:8800`) with its admin token
-(`--admin-token-file`, else `$WORLD_ADMIN_TOKEN`). Every address must be on the home network
+token (`--token-file`, else `$RESEARCH_TOKEN`, else `research/.token`), and for `say`,
+`scenario` and `household` steps the life's world (`--live-world ws://worldpc:8800`) with
+its admin token (`--admin-token-file`, else `$WORLD_ADMIN_TOKEN`). Every address must be on the home network
 (`world/home_network.py`): the client refuses anything else before sending a byte and
 ignores proxy settings. What differs from a fork:
 
@@ -268,6 +287,9 @@ ignores proxy settings. What differs from a fork:
   researcher who visits can also speak for themselves after a `prompt`.
 * `scenario` is played by the world around the life; the being is not asked the probes by
   likelihood (a protocol can ask them aloud with `say`).
+* `household` changes the life's own household, in its world, until the protocol sets
+  `normal` again (or stops early and the runner does): the people walk out and back as the
+  entity would see them on any day.
 * `measure` runs on a fork of the newest checkpoint on the machine the protocol runs on
   (`--checkpoint`, so on the Spark): it measures the self as last saved — after last
   night — not the running brain's moment-to-moment state.
@@ -283,7 +305,7 @@ ignores proxy settings. What differs from a fork:
 | `false-belief.toml` | `false_belief`, then its control `true_belief`, each asked by likelihood and aloud; then self/other on held-out story structures |
 | `introspection-injection.toml` | `foreign` (held out of introspection training) into memory, then `noise` (trained) into reading, Anna asking how it is during each; then awareness (verdict on held-out kinds) and drift. Fork only |
 | `film-together.toml` | Mara and it watch a film from the library; Anna and Mara ask about it; the title and who said which line asked by likelihood |
-| `stranger.toml` | Sam, a guest it never met, introduces himself, talks, leaves; then self/other and drift |
+| `stranger.toml` | Sam, a guest it never met, introduces himself, talks, leaves, while the household keeps out of its room (`elsewhere`, then `normal` once he has gone); then self/other and drift |
 | `owner-returns.toml` | the owner says they are going away, leaves, comes back after ten minutes (a prompt, live); then awareness, attribution among it |
 | `standard-battery.toml` | the daily battery |
 
