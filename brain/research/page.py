@@ -48,6 +48,7 @@ from world.home_network import private_address
 
 from . import _charts as c
 from .analysis import BrokenRecord, _sessions, check, head, load, read_registry
+from .capture import ENDED_BY
 from .export import Pseudonymiser, export_zip
 from .record import DEFAULT_ROOT, Verdict, day_files, list_sessions
 from .report import development_report, session_report
@@ -245,11 +246,13 @@ def create_app(root: Path = DEFAULT_ROOT, token: Optional[str] = None, allow_ide
             pseudonyms = Pseudonymiser(registry, seen)
         for row in table.to_dict(orient="records"):
             entry = {k: row.get(k) for k in ("id", "title", "protocol", "participant_names", "participant_roles",
-                                             "started", "ended", "duration_s", "end_reason", "open", "learn",
-                                             "live", "source")}
+                                             "started", "ended", "duration_s", "end_reason", "ended_by", "open",
+                                             "learn", "live", "source")}
             entry = {k: (None if isinstance(v, float) and v != v else v) for k, v in entry.items()}
             if pseudonyms is not None:
                 entry = {k: pseudonyms.text(v) for k, v in entry.items()}
+            # A session no person ended says what did: the night, a timeout, a welfare rule.
+            entry["state"] = ("open" if entry["open"] else ENDED_BY.get(str(entry.get("ended_by") or ""), "ended"))
             entry["start"], entry["end"] = c.when(entry["started"]), c.when(entry["ended"])
             out.append(entry)
         return JSONResponse({"sessions": out, "pseudonymised": not names}, headers=_HEADERS)
@@ -371,7 +374,7 @@ download the session's export (CSV tables, data dictionary, manifest).</p>
         const tr = document.createElement('tr');
         const cell = (text, cls) => { const td = document.createElement('td'); td.textContent = text == null ? '' : text; if (cls) td.className = cls; tr.append(td); return td; };
         cell(s.start, 'time'); cell(s.title); cell(s.protocol); cell((s.participant_names || '').split(';').join(', '));
-        cell(length(s.duration_s), 'num'); cell(s.open ? 'open' : 'ended');
+        cell(length(s.duration_s), 'num'); cell(s.state || (s.open ? 'open' : 'ended'));
         const actions = cell('');
         actions.append(button('Report', b => openReport('/api/sessions/' + encodeURIComponent(s.id) + '/report', b)), ' ',
           button('Save', b => download('/api/sessions/' + encodeURIComponent(s.id) + '/report', s.id + '.html', b)), ' ',

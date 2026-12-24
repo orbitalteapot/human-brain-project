@@ -25,7 +25,8 @@ fields as ``data.<key>`` columns, others as JSON), ``utterances`` (heard and sai
 ``regions.*``, ``valence``, ``arousal`` ...), ``markers``, ``measures`` (``result.*``
 flattened, with the code commit and checkpoint fingerprint in effect), ``sessions``
 (one row per session, from the chain's ``session.begin``/``session.end`` rows, and
-the session files only where the chain says nothing), ``nights``, ``welfare``,
+the session files only where the chain says nothing; ``ended_by`` says ``night``,
+``timeout`` or ``welfare`` for a session no person ended), ``nights``, ``welfare``,
 ``scenarios`` and ``provenance``. Every field the record's contract lists is optional
 and unknown fields are kept, so a column may be missing or empty: the measures below
 check before they use one.
@@ -49,6 +50,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple, Union
 import numpy as np
 import pandas as pd
 
+from .capture import ENDED_BY
 from .record import (DEFAULT_ROOT, FORGOTTEN, Verdict, day_files, list_sessions, utc_day,
                      verify)
 
@@ -732,6 +734,8 @@ def _sessions(root: Path, ids: Sequence[str], infos: Dict[str, Dict[str, Any]],
         started = begin["t"] if begin is not None else info.get("started")
         ended = end["t"] if end is not None else info.get("ended")
         reason = ((end or {}).get("data") or {}).get("reason") if end is not None else info.get("end_reason")
+        # Nobody ended it: the life's night, a timeout or a welfare rule did (no ``who``).
+        nobody = ended is not None and str(reason or "") in ENDED_BY and not (end or {}).get("who")
         rows_in = int(counts.get(sid, 0))
         records.append({
             "id": sid, "title": pick("title", ""), "protocol": pick("protocol", ""),
@@ -739,7 +743,7 @@ def _sessions(root: Path, ids: Sequence[str], infos: Dict[str, Dict[str, Any]],
             "learn": pick("learn", True), "live": pick("live", True), "notes": pick("notes", ""),
             "started": started, "ended": ended,
             "duration_s": (float(ended) - float(started)) if ended is not None and started is not None else None,
-            "end_reason": reason, "open": ended is None,
+            "end_reason": reason, "ended_by": str(reason) if nobody else "", "open": ended is None,
             "first_seq": begin["seq"] if begin is not None else info.get("first_seq"),
             "last_seq": end["seq"] if end is not None else info.get("last_seq"),
             "rows": rows_in, "source": source,
@@ -747,8 +751,8 @@ def _sessions(root: Path, ids: Sequence[str], infos: Dict[str, Dict[str, Any]],
             "meta": json.dumps(info.get("meta") or {}, sort_keys=True)})
     frame = pd.DataFrame.from_records(records) if records else pd.DataFrame(columns=[
         "id", "title", "protocol", "participant_names", "participant_roles", "participants", "learn", "live",
-        "notes", "started", "ended", "duration_s", "end_reason", "open", "first_seq", "last_seq", "rows",
-        "source", "verified", "meta"])
+        "notes", "started", "ended", "duration_s", "end_reason", "ended_by", "open", "first_seq", "last_seq",
+        "rows", "source", "verified", "meta"])
     frame["start"] = utc(frame["started"])
     frame["end"] = utc(frame["ended"])
     return frame.sort_values("started", kind="stable").reset_index(drop=True) if len(frame) else frame

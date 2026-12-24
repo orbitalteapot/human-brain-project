@@ -42,8 +42,10 @@ A file still open when the life stops is sealed then, and gets its row before
       "withdrawn": null
     },
     "Owner": {"pseudonym": "O01", "role": "owner", "consent": {...}, "withdrawn": null},
-    "Mara":  {"pseudonym": "H01", "role": "household", "consent": null, "withdrawn": null}
-  }
+    "Mara":  {"pseudonym": "H01", "role": "household", "consent": null, "withdrawn": null},
+    "[forgotten] R02": {"pseudonym": "R02", "role": "researcher", "consent": {...}, "withdrawn": "2027-02-01"}
+  },
+  "withdrawn_names": {"salt": "9f1c...", "names": ["4be0..."]}
 }
 ```
 
@@ -53,8 +55,14 @@ A file still open when the life stops is sealed then, and gets its row before
   house's small models, not people).
 - `pseudonym` is stable and never reused. Exports replace names with pseudonyms.
 - `withdrawn` is null, or the date the person withdrew and was forgotten. A withdrawn
-  person's entry is re-keyed `"[forgotten] R01"`: their name is kept nowhere, their
-  pseudonym stays taken, and their rows in the record are erased (`governance.md`).
+  person's entry is re-keyed `"[forgotten] R01"`: their name is kept nowhere in clear,
+  their pseudonym stays taken, and their rows in the record are erased (`governance.md`).
+- `withdrawn_names` (top level, once someone has withdrawn): `{"salt", "names"}`, the
+  SHA-256 of `salt:name` (the name stripped and lower-cased; `world.join_tokens.
+  name_digest`) of each person who withdrew, sorted, with neither their pseudonym nor a
+  date beside it. A session or a join that names them is refused by it (section 3). They
+  come back only by consenting again (`participants add`): a new entry and a new
+  pseudonym, never the old one, and their digest leaves the list.
 - `issued` (top level): the highest number given per pseudonym letter, so a pseudonym is
   never given twice. `enrolled` (an entry's, optional): when and what was enrolled into
   the people memory (`{"date", "with": ["voice", "look"]}`). `join` (an entry's, for
@@ -111,8 +119,18 @@ life owns the record's writer lock, so every write while it lives goes through t
   (loopback) and writes a `welfare.resume` row with the reason (409 when nothing is
   paused).
 - **Participants** are checked against the registry (section 2) when it exists: a
-  participant who withdrew is refused (403, by pseudonym); a name the registry does not
-  have may take part, and a `note` row in the session says so.
+  participant who withdrew is refused (403), by pseudonym or by the digest of their name
+  (`withdrawn_names`), with a message that says they withdrew and come back only by
+  consenting again. So is one given the role `household` under the name the registry has
+  for a person (owner, researcher, guest), and a person's role under the name of one of
+  the household: the record knows people by name and would take one for the other. A
+  name the registry does not have may take part, and a `note` row in the session says so.
+- **Sessions nobody ends.** The life ends every open session as its night begins
+  (bedtime), and one begun while it slept as it wakes (`session.end` with reason `night`,
+  `who` empty); and one open longer than `--research-max-session-hours` (default 12; reason
+  `timeout`), looked for once a minute and when the life starts, as is a session a night
+  came for while no life ran (reason `night`). `night`, `timeout` and `welfare` say that no
+  person ended the session: `end` refuses them as a person's reason (400).
 - 400 for a malformed field, 404 for a session that is not open, 401 without the token,
   403 off the home network.
 
@@ -128,3 +146,7 @@ was open. That covers its relived stretches, the journal lines written during it
 practice drawn from it. The session is still recorded and remembered. The rows carry the
 session's id, and `ResearchRecord.learning()` says whether anything open asked not to
 be learned from.
+
+No session outlives its night (section 3): the night ends it before it learns, so a
+`learn: false` session covers at most the rest of the day it began in (or, begun while it
+slept, the rest of that night).

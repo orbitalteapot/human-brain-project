@@ -267,7 +267,9 @@ HBP_RECORD_SOCKET=/run/hbp-record/record.sock .venv/bin/python -m brain.research
   it can read one.
 - **A researcher is refused**: the visitors file on the world PC is older than their
   token, or they use another name than the one registered. Copy the visitors file again
-  (section 6). If their token is lost or seen by others, issue a new one (section 6).
+  (section 6). If their token is lost or seen by others, issue a new one (section 6). A
+  refusal that says they withdrew is meant: they come back only by consenting again
+  (section 6, "Coming back").
 
 ### The anchor push refused
 
@@ -500,6 +502,23 @@ brain.research.participants withdraw R01 --dry-run`, then the same without `--dr
 both passes run in that one process. The defaults are the checkout's
 `checkpoints/life.pt`, journal, `experiments/` and `world/.people`. Then start the life
 again and copy `research/visitors.json` to the world PC's `world/visitors.json`.
+
+### Coming back
+
+Someone who withdrew is refused by name from then on, for sessions and for visits: the
+registry and the visitors file keep a salted digest of the name, never the name
+(`research/governance.md`, "Someone who withdrew"). If they want to take part again,
+they read and sign the consent text again, and you register them as anyone new
+(`participants add NAME --role researcher --consent-version N`). They get a new pseudonym
+and a new join token; the old pseudonym stays with what was forgotten and is never given
+back. Copy the visitors file to the world PC again.
+
+A withdrawal made before names were kept this way left no digest: their name would be
+taken for a stranger's. Add it, as the record's account, and copy the visitors file:
+
+```bash
+sudo -u hbp-record /srv/hbp/code/.venv/bin/python -m brain.research.participants --root /srv/hbp/research refuse NAME
+```
 
 ## 7. Protocols for researchers: forks and live runs on the Spark
 

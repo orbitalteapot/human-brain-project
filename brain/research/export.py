@@ -197,6 +197,9 @@ _KNOWN: Dict[str, str] = {
     "end": "When it ended (UTC).",
     "duration_s": "How long the session lasted, in seconds.",
     "end_reason": "Why it ended.",
+    "ended_by": "Set when no person ended it: night (its night began, or it woke, with the session open), "
+                "timeout (open longer than the life's longest session) or welfare (a welfare rule); empty "
+                "when a person or a protocol ended it, and while it is open.",
     "open": "The session has not ended.",
     "first_seq": "The seq of its session.begin row.",
     "last_seq": "The seq of its session.end row.",

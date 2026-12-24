@@ -27,8 +27,8 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).parent))
 
-from world.join_tokens import (JoinRules, being_tokens, digest, read_visitors,  # noqa: E402
-                               visitor_tokens, write_visitors)
+from world.join_tokens import (JoinRules, being_tokens, digest, name_digest,  # noqa: E402
+                               read_visitors, read_withdrawn, visitor_tokens, write_visitors)
 
 ADMIN = "admin-" + "a" * 40
 BEING = "being-" + "b" * 40
@@ -218,6 +218,25 @@ def test_the_godot_door_and_rules_as_functions(tmp_path):
     assert out["taken"] == [True, True, False] and out["admin"] == [True, False, False]
 
 
+@needs_godot
+def test_the_godot_rules_refuse_one_who_withdrew_as_the_reference_world_does(tmp_path):
+    """``net_join.gd`` digests a name as ``world/join_tokens.py`` does, and refuses a
+    visitor's join under a withdrawn name, saying so, with any token."""
+    salt = "0123456789abcdef"
+    gone = write_visitors(tmp_path / "gone.json", {"Anna": {"sha256": digest(ANNA), "pseudonym": "R01"}},
+                          withdrawn={"salt": salt, "names": [name_digest("Quinlan", salt)]})
+    done = subprocess.run([GODOT, "--headless", "--path", str(PROJECT), "--script",
+                           str(ROOT / "tests" / "godot_join_checks.gd"), "--", str(_visitors(tmp_path)), str(gone)],
+                          capture_output=True, text=True, timeout=120)
+    line = next((l for l in done.stdout.splitlines() if l.startswith("CHECKS ")), None)
+    assert line, done.stdout[-2000:] + done.stderr[-2000:]
+    out = json.loads(line[len("CHECKS "):])["withdrawn"]
+    assert out["digest"] == name_digest(" Quinlan ", salt)
+    first, owner, anna, someone = out["joins"]
+    assert "withdrew" in first["error"] and first["token"] is False and "withdrew" in owner["error"]
+    assert anna["name"] == "Anna" and someone["name"] == "guest 1"
+
+
 @pytest.fixture(scope="module")
 def godot_join(tmp_path_factory):
     if GODOT is None:
@@ -405,3 +424,31 @@ def test_withdrawing_takes_the_name_out_of_the_visitors_file(tmp_path):
     assert code in (0, 4)
     assert read_visitors(visitors) == {} and not (root / "join" / "R01.token").exists()
     assert all("join" not in entry for entry in Registry.at(root).people.values())
+
+
+def test_a_join_under_the_name_of_one_who_withdrew_is_refused_saying_so(tmp_path):
+    """The world learns who withdrew from the visitors file: a salted digest of each name,
+    never the name. A visitor's join under it is refused, with a guest's door open and with
+    the owner's token alike, and the refusal says they withdrew; once they consent again
+    their new token lets them in under their name."""
+    from brain.research.participants import main
+
+    root, visitors = tmp_path / "research", tmp_path / "visitors.json"
+    common = ["--root", str(root), "--visitors-file", str(visitors)]
+    assert main(common + ["add", "Quinlan", "--role", "researcher", "--consent-version", "1"]) == 0
+    assert main(common + ["withdraw", "Quinlan", "--yes", "--checkpoint", "", "--household-memory", "",
+                          "--journal", "", "--experiments", ""]) in (0, 4)
+    assert "quinlan" not in visitors.read_text().lower() and read_visitors(visitors) == {}
+    salt, names = read_withdrawn(visitors)
+    assert len(names) == 1 and name_digest("Quinlan", salt) in names
+    rules = JoinRules(ADMIN, BEING, visitors, allow_guests=True)
+    for name, token in (("Quinlan", ""), (" quinlan", "made-up-token"), ("QUINLAN", ADMIN)):
+        refused = rules.admit("visitor", name, token)
+        assert not refused.ok and not refused.about_token and "withdrew" in refused.error, (name, token)
+    assert rules.admit("visitor", "Someone", "").name == "guest 1"     # the door is open to others
+    time.sleep(0.01)
+    assert main(common + ["add", "Quinlan", "--role", "researcher", "--consent-version", "1"]) == 0
+    token = (root / "join" / "R02.token").read_text().strip()        # a new pseudonym, a new token
+    assert read_withdrawn(visitors) == ("", frozenset())
+    assert rules.admit("visitor", "Quinlan", token).name == "Quinlan"
+

@@ -153,7 +153,9 @@ rows are never written as something else.
 ## When its session is ended from outside
 
 When a welfare rule ends the session (sustained pain or distress: reason `welfare`,
-`governance.md`), or someone ends it by hand, the protocol **stops at once**. The runner
+`governance.md`), the life ends it (its night began with the session open, or it was open
+longer than `--research-max-session-hours`: reason `night` or `timeout`, `capture.md`), or
+someone ends it by hand, the protocol **stops at once**. The runner
 looks between steps; a fork looks at every tick it lives (a `wait`, a reply waited for, a
 scenario playing), and a live protocol asks the life every second while it waits. The
 step in progress is cut short, a perturbation in progress is removed, a `protocol.step`

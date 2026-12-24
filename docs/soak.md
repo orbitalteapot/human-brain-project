@@ -333,7 +333,7 @@ tick does not, so what it learns about when to think, ask or consult in conversa
 from the page (and the night's practice). Bounded now (6); whether to call it is the Mind's
 owner's decision.
 
-**J. One who withdrew is admitted again, as a stranger** (`brain/research/participants.py`,
+**J (fixed). One who withdrew is admitted again, as a stranger** (`brain/research/participants.py`,
 `record.check_participants`). Withdrawing re-keys their entry `[forgotten] R02`, so the
 registry no longer knows the name, and `begin` with them as a participant is accepted with a
 note ("Quinlan is not in the participants registry ... taking part without a pseudonym or a
@@ -342,14 +342,39 @@ researcher --consent-version 1`, `participants withdraw Quinlan --yes ...`, then
 `POST /api/research/sessions {"title": "x", "participants": [{"name": "Quinlan"}]}` answers 200.
 Suggested: keep a keyed digest of each withdrawn name (an HMAC with a secret kept beside the
 registry, not the name) and refuse a `begin` that matches one.
+*Fixed:* withdrawing keeps a salted digest of the name in the registry (`withdrawn_names`,
+apart from the `[forgotten]` entry: no pseudonym, no date beside it) and in the visitors file.
+A session naming them is refused (403, saying they withdrew; `Registry.check`, through
+`record.check_participants`), and so is a visitor's join under the name, in both worlds
+(`world/join_tokens.py`, `net_join.gd`). They come back only by consenting again
+(`participants add`): a new pseudonym, never the old one, and the digest goes. The salt is in
+the files, not in a secret apart: the world PC must test names too, and the visitors file is
+read where the registry is. One of the household under a registered person's name, or the
+other way round, is refused too. `participants refuse NAME` adds the digest for a withdrawal
+made before. Docs: `docs/research/governance.md`, "Someone who withdrew". Tests:
+`tests/test_research_join.py` (`test_one_who_withdrew_is_refused_by_name_until_they_consent_again`,
+`test_one_of_the_house_is_not_taken_for_a_registered_person`), `tests/test_security_join.py`
+(`test_a_join_under_the_name_of_one_who_withdrew_is_refused_saying_so`).
 
-**K. A session nobody ends stays open for ever** (`brain/research/record.py`, `service.py`). The
+**K (fixed). A session nobody ends stays open for ever** (`brain/research/record.py`, `service.py`). The
 soak's first version left the session that admitted the withdrawn researcher open: from then on
 every row carries it (`session` becomes a list, one id more each day), `/api/research/sessions`
 lists it as open, and had it asked not to be learned from, nothing would have been learned from
 again: the night does not end sessions and nothing expires them. A researcher whose browser
 closes does the same. Suggested: the night (or a maximum length) ends open sessions with reason
 `"expired"`, said in the record.
+*Fixed:* the night ends every open session at bedtime, before it learns, and one begun while
+it slept as it wakes (`session.end`, reason `night`, `who` empty: `Living._night_moved`,
+`Capture.end_open`); a session open longer than `--research-max-session-hours` (12 by
+default) ends with reason `timeout`, looked for once a minute and when the life starts, which
+also ends one a night came for while no life ran (`Capture.close_stale`; `talk.py` too, for
+the longest). So `learn: false` never carries past its night. The analysis's `sessions` table
+has `ended_by`, and the research page and the report say "ended by the night"; a person's
+`end` may not give `night`, `timeout` or `welfare` as its reason. Docs:
+`docs/research/capture.md`, "No session outlives its night"; the handbook, section 2. Tests:
+`tests/test_research_capture.py` (`test_the_night_ends_every_open_session_before_it_learns`,
+`test_a_session_open_too_long_or_over_a_night_the_life_missed_is_ended`),
+`tests/test_research_join.py` (`test_a_person_cannot_end_a_session_with_the_lifes_own_reasons`).
 
 ## Projections to the Spark
 

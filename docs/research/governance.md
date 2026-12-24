@@ -10,7 +10,7 @@ Researchers visit the entity in its house and analyse the record afterwards
 
 | File | What it is |
 |---|---|
-| `brain/research/participants.py` | the registry `research/participants.json`, and the command line `python -m brain.research.participants add\|list\|show\|withdraw` |
+| `brain/research/participants.py` | the registry `research/participants.json`, and the command line `python -m brain.research.participants add\|list\|show\|withdraw\|refuse` |
 | `docs/research/consent.md` | the consent text participants read (version 1) |
 | `brain/research/governance.py` | forgetting a person across every store, and checking it |
 | `brain/research/welfare.py` | the welfare rules, attached to the record as a listener; `python -m brain.research.welfare defaults\|alerts\|replay` |
@@ -53,9 +53,52 @@ python -m brain.research.participants show R01 --holdings   # what is kept about
   {"date", "with": ["voice", "look"]}`.
 - The file holds names, so it is written owner-only (mode 0600).
 - **Sessions are checked against it** when it exists (`record.check_participants`, for
-  the API and the command line alike): a participant who withdrew is refused. Their name
-  is kept nowhere, so this finds them by pseudonym (`R02`). A name the registry does not
-  have may take part, and a `note` row in the session says so.
+  the API and the command line alike; `Registry.check`):
+  - a participant who withdrew is refused, found by pseudonym (`R02`) or by name through
+    the salted digest the registry keeps of it (below, "Someone who withdrew"). The
+    refusal says they withdrew and come back only by consenting again;
+  - one given the role `household` under a name the registry has for a person (owner,
+    researcher, guest) is refused, and so is a person's role under the name of one of the
+    household. The record knows people by name: an in-world person of the house who
+    shares a researcher's name would be taken for the researcher, in the record, in its
+    exports (their pseudonym) and when the researcher is forgotten. Rename one of them.
+    A researcher, a guest and the owner are not told apart this way: the visit client
+    gives every visitor the role `researcher`;
+  - a name the registry does not have may take part, and a `note` row in the session
+    says so.
+
+### Someone who withdrew
+
+Withdrawing re-keys their entry `[forgotten] R02`: the name is kept nowhere in clear. On
+its own that made them a stranger: a session naming them was admitted with a note
+(`docs/soak.md`, J). So the registry also keeps `withdrawn_names` (`contract.md` §2): the
+SHA-256 of a random salt and their name (stripped, lower-cased), one per person who
+withdrew, sorted, with neither their pseudonym nor the date beside it. It is written by
+the record pass with the re-keying (and, for someone never registered, with their new
+pseudonym), and copied into the visitors file, so the world refuses a join under their
+name too (`visiting.md`, "Join tokens"). The scan after forgetting finds no name: a digest
+is not one.
+
+- **What it is not.** The digest is not the name: neither the registry nor the visitors
+  file can be read for who withdrew. But whoever can read either file and guesses a name
+  can test it, since that is exactly how a session or a join that names them is
+  recognised. Names are few and guessable. That is why nothing else sits beside it: a
+  guess tells only that someone of that name withdrew, not which pseudonym they had
+  (with a single withdrawal, the one `[forgotten]` entry says it anyway).
+- **Coming back.** Only by consenting again, which is an ordinary registration:
+  `participants add NAME --role researcher --consent-version N`. They get a new
+  pseudonym, never the old one, and the digest of their name leaves the list. The old
+  pseudonym stays with what was forgotten: finished pseudonymised analyses that carry it
+  may stay (`consent.md`), and if the new registration took it, or kept anything that
+  ties the two, those analyses would be theirs by name again. The command says when the
+  name was one of someone who withdrew. Registering one of the household under that name
+  takes the digest away the same way: the registry then has the name as theirs, and a
+  session that names it as a researcher is refused for the role.
+- **Withdrawals from before.** A withdrawal made before digests were kept left none. The
+  owner, who knows the name, adds it: `participants refuse NAME` (refused for anyone in
+  the registry). Then copy the visitors file to the world PC.
+- `participants list` says how many names are kept this way; `participants show NAME`
+  says when a name is one of them. Enrolment (`scripts/enrol_owner.py`) refuses them too.
 
 ## Consent
 
@@ -227,7 +270,7 @@ not where someone else said the same thing.
 | The journal (`corpora/text/learned/journal.txt`) | Redacted. The consolidation marker's offset is moved to match. |
 | **Forks of the life** (`experiments/<id>/`, `brain/research/fork.py`) | Each copy of the life (`fork/` and every `runs/<n>/`) as the life's own stores above: lifelog, people memory and voice prints, transcripts, episodic and entity stores, bond, journal, other files. Each experiment's own record as the record: rows erased, redacted copies, sessions, and a `forget` row of its own (`"fork": true`). The report counts `forks` (experiments and copies that held them, and the main numbers). A fork's copies no longer match the sizes in its `experiment.json`. |
 | Every other file in `research/`, beside the checkpoint, or in a `--sweep FOLDER` (such as `workspace/`) | Text and JSON files are redacted. Small torch files (up to 2 GB, such as the Mind's `.mind.pt`) are redacted through `torch.load`. Anything else that holds them (code, binary files) is reported, for the owner to edit: a name replaced inside code could break it. |
-| **The registry** | `withdrawn` is set to the date and the entry is re-keyed `[forgotten] R01`. Their name is kept nowhere, and their pseudonym stays taken. Their join token file and its digest are deleted, and the visitors file is written again without them: copy it to the world PC (`visiting.md`, "Join tokens"). |
+| **The registry** | `withdrawn` is set to the date and the entry is re-keyed `[forgotten] R01`. Their name is kept nowhere in clear, and their pseudonym stays taken. A salted digest of their name goes into `withdrawn_names`, apart from the entry ("Someone who withdrew", above). Their join token file and its digest are deleted, and the visitors file is written again without them, with the digest: copy it to the world PC (`visiting.md`, "Join tokens"). |
 
 **Then it checks**:
 
@@ -461,3 +504,9 @@ These changes are additive and reported:
    protocol run with neither `--fork` nor `--live` runs on a fork.
 8. **Stopping the household's runner before a withdrawal**, so their memories are not
    written back. The household pass on the world PC refuses while it runs (above).
+10. **Open: whether the consent text says that a digest of a withdrawn person's name is
+    kept.** Since `docs/soak.md` J, withdrawing keeps a salted digest of their name
+    ("Someone who withdrew", above), so they are not taken in again as a stranger.
+    `consent.md` version 1 says their name is removed. Saying it there changes the text,
+    so its version is raised with `CONSENT_VERSION` (above, "Consent"). The owner
+    decides.

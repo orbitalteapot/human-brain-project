@@ -32,7 +32,9 @@ themselves), and then, store by store:
   text, JSON or small torch file beside the checkpoint or in the record's folder.
 * **its bond with them** (``memory/people/bonds.json``, ``brain/selfhood/bonds.py``):
   how warm it felt toward them, how far it trusted them, all of it, removed.
-* **the registry**: ``withdrawn`` set, the entry re-keyed ``[forgotten] R01``.
+* **the registry**: ``withdrawn`` set, the entry re-keyed ``[forgotten] R01``, and a
+  salted digest of their name kept apart from it (``withdrawn_names``), so a session or a
+  join that names them later is refused (``participants.py``).
 
 Then it checks: the chain and every redacted copy verify, the lifelog's indexes find
 nothing of them, and no file under the record, the checkpoint folder (memory included),
@@ -2022,7 +2024,7 @@ def record_pass(writer: Optional[ResearchRecord], plan: Plan, *, root: Optional[
         if plan.registered:
             registry.withdraw(plan.key, plan.date)
         else:
-            registry.record_withdrawn(plan.role, plan.date, plan.pseudonym)
+            registry.record_withdrawn(plan.role, plan.date, plan.pseudonym, name=plan.key)
         tokens = forget_join_tokens(registry, root)
         registry.save()
         result.stores["registry"] = {"withdrawn": 1, **({"join_tokens": tokens} if tokens else {})}

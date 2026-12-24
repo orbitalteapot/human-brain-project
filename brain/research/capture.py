@@ -47,6 +47,28 @@ STATE_HZ = 1.0
 #: What a journal kept aside while learning is off is called: beside the journal, and
 #: not a text file, so neither the night nor a full training run ever reads it.
 HELD_SUFFIX = ".unlearned"
+#: The longest a research session may stay open, by default (``--research-max-session-
+#: hours``; 0: no longest): a session nobody ended (a closed browser, a forgotten
+#: ``end``) is ended then by the life, with reason ``timeout``.
+MAX_SESSION_HOURS = 12.0
+#: Why the life ended a session nobody ended (``session.end``'s ``reason``, ``who`` empty):
+#: its night began (or ended, for one begun while it slept), or it was open too long.
+NIGHT, TIMEOUT = "night", "timeout"
+#: The reasons a session ends with when no person ended it (``who`` empty), as the
+#: analysis, the research page and the reports say it: its night, too long open, or a
+#: welfare rule (``brain/research/welfare.py``). A researcher's end may not give these.
+ENDED_BY = {NIGHT: "ended by the night", TIMEOUT: "ended: open too long, nobody ended it",
+            "welfare": "ended by a welfare rule"}
+
+
+def reason_refused(reason: str) -> Optional[str]:
+    """Why a person may not end a session with ``reason``, or None: ``night``,
+    ``timeout`` and ``welfare`` are what is written when no person ended it, so that a
+    session a person ended never reads as one of those."""
+    if str(reason or "").strip().lower() in ENDED_BY:
+        return (f'"{str(reason).strip()}" is the reason written when no person ended a session '
+                f'({", ".join(ENDED_BY)}): say why you ended it in other words')
+    return None
 
 
 # ------------------------------------------------------------------ options
@@ -66,6 +88,10 @@ def add_arguments(parser) -> None:
     group.add_argument("--research-state-hz", type=float, default=STATE_HZ,
                        help="its inside sampled into the record this many times a second "
                             f"(default {STATE_HZ:g}; 0: never)")
+    group.add_argument("--research-max-session-hours", type=float, default=MAX_SESSION_HOURS,
+                       help="a research session open this long is ended (reason timeout), whoever "
+                            f"began it (default {MAX_SESSION_HOURS:g}; 0: no longest). Its night ends "
+                            "every open session anyway (reason night)")
     group.add_argument("--no-research", action="store_true",
                        help="write no research record")
 
@@ -479,6 +505,66 @@ class Capture:
             info = self.record.end(sid, reason=reason, who=who)
             self._changed()
         return info
+
+    def end_open(self, reason: str) -> List[Dict[str, Any]]:
+        """End every open research session, with ``reason`` and no one's name (``who``
+        empty): what the night does (``NIGHT``) as it begins, so no session, and no
+        ``learn: false``, is carried past it. Returns the sessions ended. Never raises: a
+        session that cannot be ended now is said in the log, and tried again later."""
+        ended: List[Dict[str, Any]] = []
+        with self._locked():
+            for sid in sorted(getattr(self.record, "open_sessions", {}) or {}):
+                info = self._end_quietly(sid, reason)
+                if info is not None:
+                    ended.append(info)
+        return ended
+
+    def close_stale(self, longest: Optional[float] = None, window=None,
+                    now: Optional[float] = None) -> List[Dict[str, Any]]:
+        """End the open research sessions nobody ended: one a night has come since it
+        began (``window``: the night's ``brain.agency.night.Window``, in this machine's
+        local time; a night that came while no life was running: reason ``NIGHT``), and one
+        open more than ``longest`` seconds (reason ``TIMEOUT``). ``now``: Unix time (the
+        record's clock by default). Returns the sessions ended; never raises."""
+        import datetime as dt
+
+        record = self.record
+        now = float(now if now is not None else getattr(record, "clock", time.time)())
+        stale = []
+        for sid, info in sorted((getattr(record, "open_sessions", {}) or {}).items()):
+            started = info.get("started")
+            if started is None:
+                continue
+            reason = None
+            if window is not None:
+                began = dt.datetime.fromtimestamp(float(started))
+                # The night it is in ends when that window closes; else the next one opens.
+                boundary = window.closes(began) if window.contains(began) else window.opens(began)
+                if boundary <= dt.datetime.fromtimestamp(now):
+                    reason = NIGHT
+            if reason is None and longest is not None and longest > 0 and now - float(started) > longest:
+                reason = TIMEOUT
+            if reason is not None:
+                stale.append((sid, reason))
+        ended: List[Dict[str, Any]] = []
+        if stale:
+            with self._locked():
+                for sid, reason in stale:
+                    info = self._end_quietly(sid, reason)
+                    if info is not None:
+                        ended.append(info)
+        return ended
+
+    def _end_quietly(self, sid: str, reason: str) -> Optional[Dict[str, Any]]:
+        """``end`` for the life's own reasons: None when it was ended meanwhile (a welfare
+        rule, a researcher) or cannot be ended now (said in the log)."""
+        try:
+            return self.end(sid, reason=reason)
+        except KeyError:
+            return None
+        except Exception as error:  # noqa: BLE001 — the life goes on; it is tried again
+            self.log(f"[research] session {sid} was not ended ({reason}): {type(error).__name__}: {error}")
+            return None
 
     def resume(self, reason: str, who: str = "") -> Optional[Dict[str, Any]]:
         """The owner lifts the welfare pause before the entity's next night
