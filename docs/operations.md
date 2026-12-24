@@ -140,7 +140,7 @@ sudo du -sh /srv/hbp/research $L/checkpoints $L/experiments $L/workspace $L/corp
 | the record (`/srv/hbp/research/days`) | 0.43-0.58 GB a day at one state sample a second ([research/capture.md](research/capture.md), "Cost"): about 160-210 GB a year. Never delete or compress day files: the chain is read from `.jsonl` |
 | the checkpoints | rewritten each night (the brain with its optimizer state, about 40 GB for `spark-donor`), plus its logs and memory |
 | battery experiments (`$L/experiments/battery-*`) | records only; the last 7 are kept |
-| research forks (`$L/experiments/<id>`) | **a full copy of the life each, about 40 GB, kept until you remove it** (section 7) |
+| research forks (`$L/experiments/<id>`) | the record of each run; a fork's copy of the life (the weights without optimizer state, its memory) only while it runs, or for a kept fork (`--keep`: the newest two), section 7 |
 
 **The anchors against the other machine.** The morning check reads the local copy. Once
 a week walk the chain through the other machine's log too (the key is the record
@@ -267,7 +267,9 @@ HBP_RECORD_SOCKET=/run/hbp-record/record.sock .venv/bin/python -m brain.research
   it can read one.
 - **A researcher is refused**: the visitors file on the world PC is older than their
   token, or they use another name than the one registered. Copy the visitors file again
-  (section 6). If their token is lost or seen by others, issue a new one (section 6).
+  (section 6). If their token is lost or seen by others, issue a new one (section 6). A
+  refusal that says they withdrew is meant: they come back only by consenting again
+  (section 6, "Coming back").
 
 ### The anchor push refused
 
@@ -444,7 +446,8 @@ What forgetting removes and what it cannot reach is in
    ```
 
    It prints where the life pass found the life's stores (read from `/etc/hbp/life.env` in
-   `$L`: the checkpoint's folder, the journal, `workspace/`, `experiments/`); give
+   `$L`: the checkpoint's folder, the journal, `workspace/`, and its forks in
+   `HBP_EXPERIMENTS`, else `experiments/`; the `forks` check names the folder); give
    `--checkpoint`, `--journal`, `--experiments` or `--sweep` to change one. Add `--also
    NAME` for any other name they went by. The report gives numbers per store, the
    `forks` among them, and never their name; keep it. "Not reached from here" names the
@@ -479,8 +482,10 @@ What forgetting removes and what it cannot reach is in
      pseudonym. Finished pseudonymised analyses may stay (your decision).
    - **Forks' records on the research side** (`/srv/hbp/research/experiments/<id>/`,
      section 7) are copies the record's writer keeps of the life's experiments' records.
-     The life pass forgot the person in the life's own (every copy and every record,
-     keeping every hash); send them again, and the writer replaces its copies with them:
+     The record pass forgot the person in them in place, by erasure (no row added, every
+     hash kept: `deposited_forks` in the report); the life pass forgot them in the life's
+     own (every copy and every record, with a `forget` row and redacted copies). Send those
+     again, and the writer replaces its copies with them, redacted copies included:
 
      ```bash
      sudo -u hbp-life sh -c 'cd /srv/hbp/life/human-brain-project && exec env HOME=/srv/hbp/life \
@@ -498,8 +503,26 @@ On a single-user Spark: forget the household's memories on the world PC as in st
 Stop the life (`systemctl --user stop hbp-life`), and from the checkout run `python -m
 brain.research.participants withdraw R01 --dry-run`, then the same without `--dry-run`:
 both passes run in that one process. The defaults are the checkout's
-`checkpoints/life.pt`, journal, `experiments/` and `world/.people`. Then start the life
+`checkpoints/life.pt`, journal, `$HBP_EXPERIMENTS` (else `experiments/`) and
+`world/.people`. Then start the life
 again and copy `research/visitors.json` to the world PC's `world/visitors.json`.
+
+### Coming back
+
+Someone who withdrew is refused by name from then on, for sessions and for visits: the
+registry and the visitors file keep a salted digest of the name, never the name
+(`research/governance.md`, "Someone who withdrew"). If they want to take part again,
+they read and sign the consent text again, and you register them as anyone new
+(`participants add NAME --role researcher --consent-version N`). They get a new pseudonym
+and a new join token; the old pseudonym stays with what was forgotten and is never given
+back. Copy the visitors file to the world PC again.
+
+A withdrawal made before names were kept this way left no digest: their name would be
+taken for a stranger's. Add it, as the record's account, and copy the visitors file:
+
+```bash
+sudo -u hbp-record /srv/hbp/code/.venv/bin/python -m brain.research.participants --root /srv/hbp/research refuse NAME
+```
 
 ## 7. Protocols for researchers: forks and live runs on the Spark
 
@@ -521,8 +544,13 @@ sudo -u hbp-life sh -c 'cd /srv/hbp/life/human-brain-project && exec env HOME=/s
 It prints the experiment's id; the fork is made under `$L/experiments/<id>/`
 (`--experiments DIR`, or `HBP_EXPERIMENTS`, elsewhere). When the run ends, by itself:
 
-- **Its working copy goes.** `runs/<n>/`, the copy the run lived in, is deleted;
-  `summary.json` in the experiment says what ran (protocol, seed, rows, head hash).
+- **The life saves first.** The run asks the running life to save itself through its
+  research API (`--life`, default `http://127.0.0.1:8080`, with the research token; on the
+  life's own machine only), so the fork knows its day so far; it waits `--save-timeout`
+  seconds (60), else copies its last save, and the experiment's rows say which.
+- **Only what a fork needs is copied, once.** The checkpoint without its optimizer state
+  and EMA target (unless the protocol says `trains = true`), not its logs nor the night's
+  episodic ring; the run lives in that one copy.
 - **Its record reaches the research side.** The record alone (never the copy of its
   memory) is sent through the record's writer (`HBP_RECORD_SOCKET`), which checks its
   chain and keeps it in `/srv/hbp/research/experiments/<id>/`, readable by your group:
@@ -530,10 +558,15 @@ It prints the experiment's id; the fork is made under `$L/experiments/<id>/`
   record gets an `experiment.deposit` row with its head hash, so the daily anchors vouch
   for it too. A second run on the same fork (`--experiment <id>`) is deposited again; the
   writer keeps it only if it continues what it kept.
-- **Old copies of the life are freed.** Only the two newest experiments keep `fork/`
-  (about 40 GB each), to run on again; older ones lose `fork/` and keep their record and
-  summary (`--keep-forks N` to keep more or fewer). An experiment with a run still going
-  is never freed.
+- **Then its copy goes.** Once the writer has kept its record with the head the run
+  verified, the copy of the life the run lived in is deleted; `summary.json` in the
+  experiment says what ran (protocol, seed, rows, head hash) and how many bytes were freed.
+  If the record did not get there, the copy stays until it does (below).
+- **Kept only when asked.** `--keep` (or `keep = true` in the protocol) keeps `fork/` to run
+  on again with `--experiment <id>`; only the two newest kept forks keep it (about 10-30 GB
+  each without the optimizer state), older ones lose `fork/` and keep their record and
+  summary (`--keep-forks N` to keep more or fewer). An experiment with a run still going is
+  never freed.
 
 If the writer was down when a run ended (the run says `did not reach the research side`),
 send what is missing later, as the life's account:
@@ -542,15 +575,20 @@ send what is missing later, as the life's account:
 sudo -u hbp-life sh -c 'cd /srv/hbp/life/human-brain-project && exec env HOME=/srv/hbp/life \
     HBP_RECORD_SOCKET=/run/hbp-record/record.sock /srv/hbp/code/.venv/bin/python -m brain.research.fork deposit'
 $AS_LIFE -m brain.research.fork --experiments $L/experiments list         # what is kept, what went where
-$AS_LIFE -m brain.research.fork --experiments $L/experiments prune --keep 0   # free every copy now
+$AS_LIFE -m brain.research.fork --experiments $L/experiments prune --keep 0   # free every kept copy now
+$AS_LIFE -m brain.research.fork --experiments $L/experiments prune --unsent   # and those not sent yet
 ```
 
 The daily battery is different: its measures go into the life's record as they are made,
 and its fork is deleted at once, as before (the newest seven battery records stay in the
 life's folder).
 
-After a withdrawal (section 6) the life's experiments are forgotten in place; `fork deposit`
-sends their records again, so the copies on the research side are forgotten too.
+`deposit` deletes a copy that was kept only because its record had not been sent.
+
+After a withdrawal (section 6) the life's experiments are forgotten in place by the life
+pass, and their records on the research side by the record pass (by erasure: their heads
+stay); `fork deposit` sends the life's forgotten copies again, which the writer takes in
+their place, so the research side gets the redacted copies ("hello [forgotten]") back.
 
 ### A live protocol
 

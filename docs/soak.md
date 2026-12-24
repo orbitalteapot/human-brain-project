@@ -277,7 +277,7 @@ her closing one; a being saying something every tick hears at most six a minute.
 `mind.pt`), `Living.replies`, `MindState.transcript` (in memory, and the whole of it in
 `world.state`, rewritten at every save and filtered whole at the start of every night), the
 moment index `EpisodeVectors.slot` (one dict entry per moment of the whole life), and the
-logs beside the checkpoint, appended for ever and copied into every fork:
+logs beside the checkpoint, appended for ever (and copied into every fork, until D):
 `life.pt.decisions.jsonl` (1.5 KB a decision), `.competence.jsonl`, `.instruments.jsonl`,
 `.thoughts.jsonl`. None is a leak in a week at a calm house's pace; with A they are, and all of
 them are linear in the life's length. Not changed here: `replies` and `decisions` are read by
@@ -307,6 +307,27 @@ deletes as much every morning. Suggested: hard-link (or reflink) what the life o
 replaces by renaming (the checkpoint, the rings, the mind), leave the logs out, and remove a
 protocol experiment's `fork/` and `runs/` once its record is verified, as the battery does.
 
+*Fixed* (`brain/research/fork.py`, `targets.py` `ForkTarget._finish`; `protocols.md`,
+"Forks"). The copy is made once and holds what a fork needs: the checkpoint without its
+optimizer state and EMA target (`TRAINING_STATE`; kept for a protocol that says `trains =
+true`), no logs (`<name>.*.jsonl`, rotated days too), no night trainer's ring; reflinks
+where the disk can. A fork is made for one run, which lives in that copy (`fork/` renamed to
+`runs/1/`). When the run ends and its rows are safe (its record verifies and, with a
+record's writer, was kept with that head) the copy is deleted; its record, summary and
+results stay. Otherwise it stays, said in `summary.json`, until `fork deposit` sends the
+record (then it goes) or `fork prune --unsent`. A fork is kept only when asked (`keep =
+true`, `run --keep`), the newest two by default (`--keep-forks`, `fork prune`); its runs
+share by hard link only the weights and the stores replaced by renaming, made read-only in
+`fork/`, and copy the lifelog and moment vectors. On the soak's kind of tiny life (a 22 MB
+checkpoint with optimizer state and EMA target, 25 MB of logs, both rings): **49 MB copied,
+76 MB while the run lived, 49 MB left after, before; 7.3 MB copied, 7.3 MB while it lived,
+0.05 MB left (the record), after** — three protocol runs left 99 MB before and 0.15 MB
+after. On the Spark that is the weights in bf16 (~8 GB of `spark-donor`'s ~40 GB
+checkpoint) and the memory, while a run lives, and nothing after. Tests:
+`tests/test_research_fork.py` (`test_a_fork_copies_once_only_what_it_needs_and_goes_when_its_rows_are_safe`,
+`test_a_forks_copy_stays_until_its_rows_reach_the_research_side`,
+`test_a_kept_forks_runs_share_only_what_they_cannot_write_through`).
+
 **E. Forgetting does not reach the experiments** (`brain/research/governance.py`). After the
 withdrawal on day 3 the scan found their name or their words in 20 files, all in the one
 protocol experiment made after their first visit had been saved (`experiments/false-belief-*/`,
@@ -319,6 +340,26 @@ night, `python -m brain.research.protocol run protocols/stranger.toml --fork --s
 Suggested: the withdraw command sweeps `experiments/` too (a fork's copies removed or redacted,
 each experiment's own record forgotten like the life's), and its report names the experiments
 made since their first visit.
+
+*Fixed* (`brain/research/governance.py`, `participants.py`, `system_check.py`; `governance.md`,
+"Forks of the life"). The life pass already forgot every fork in the folder it was given
+(copies, and each experiment's own record with a `forget` row of its own); the soak's
+withdrawal gave none, and the default, `experiments/` where the command ran, was not where
+its forks were. Now withdraw looks where forks are made: `$HBP_EXPERIMENTS`, else
+`experiments/` (between two accounts, `HBP_EXPERIMENTS` in the life's own settings, as its
+protocol and battery units read it), and its `forks` check names the folder ("no fork
+experiments at ..." when there is none); the soak passes `--experiments`. A copy's stores kept
+beside its checkpoint (the diary, an older fork's night ring) are forgotten as stores, not
+only as text. The forks' records kept on the research side (`research/experiments/<id>/`)
+are forgotten in place by the record pass, by erasure alone (no row added, every hash kept),
+so a withdrawal no longer reports them as residue until they are sent again, and the
+life's forgotten copy still continues them when it is (`fork deposit`: the redacted copies
+come back). `system_check.py` counts files that still name someone whose withdrawal did not
+finish in the forks too. And since D, most forks hold no copy of the life by the time
+anyone withdraws. Tests: `tests/test_research_governance.py`
+(`test_withdraw_reaches_the_forks_where_the_life_makes_them`,
+`test_a_forks_record_on_the_research_side_is_forgotten_and_can_still_be_sent_again`,
+`test_forks_of_the_life_are_forgotten_too`).
 
 **F. Every episodic store allocates its whole capacity when it is made** (`brain/memory/episodic.py`
 and its callers). The live session's, the night trainer's, and a new one in each night's
@@ -341,13 +382,27 @@ oldest are dropped and counted (`Agent.dropped`). Test:
 the people memory and the mind state only at the night's save: a protocol at 14:00 on a fork
 does not know the visit at 10:00. Worth saying to researchers (`docs/research/protocols.md`).
 
+*Fixed* (`brain/research/service.py` `POST /api/research/save`, `targets.py` `life_snapshot`,
+a one-line hook in `live_in_world.py` `Living`; `protocols.md`, "Of the life as it is now").
+Before a fork is copied (`protocol run`, a live protocol's measures, the battery, the soak's
+protocols) the runner asks the running life, through its research API with the research
+token and on its own machine only, to save itself: it saves between two ticks (its mind
+state, people and life memory, its Mind) and answers. The runner waits `--save-timeout`
+seconds (60); past that, or when the life does not answer (not running: its last save is
+its present) or refuses, the copy is of its last save. `experiment.json`, the `experiment`
+row and the provenance of every row measured on it say which (`snapshot`: `saved on request`
+or `last save`, and why). The life holds its being token alone, as before: it is asked, and
+given nothing. Tests: `tests/test_research_fork.py`
+(`test_a_fork_knows_the_lifes_day_when_the_running_life_saves_for_it`,
+`test_a_save_is_asked_for_with_the_token_on_the_lifes_own_machine_only`).
+
 **I. Turns in the world never train the Mind's policy by day** (`live_in_world.py`,
 `brain/agency/mind.py`). `talk.py` and the page call `Mind.improve()` after a turn; the life's
 tick does not, so what it learns about when to think, ask or consult in conversation comes only
 from the page (and the night's practice). Bounded now (6); whether to call it is the Mind's
 owner's decision.
 
-**J. One who withdrew is admitted again, as a stranger** (`brain/research/participants.py`,
+**J (fixed). One who withdrew is admitted again, as a stranger** (`brain/research/participants.py`,
 `record.check_participants`). Withdrawing re-keys their entry `[forgotten] R02`, so the
 registry no longer knows the name, and `begin` with them as a participant is accepted with a
 note ("Quinlan is not in the participants registry ... taking part without a pseudonym or a
@@ -356,14 +411,39 @@ researcher --consent-version 1`, `participants withdraw Quinlan --yes ...`, then
 `POST /api/research/sessions {"title": "x", "participants": [{"name": "Quinlan"}]}` answers 200.
 Suggested: keep a keyed digest of each withdrawn name (an HMAC with a secret kept beside the
 registry, not the name) and refuse a `begin` that matches one.
+*Fixed:* withdrawing keeps a salted digest of the name in the registry (`withdrawn_names`,
+apart from the `[forgotten]` entry: no pseudonym, no date beside it) and in the visitors file.
+A session naming them is refused (403, saying they withdrew; `Registry.check`, through
+`record.check_participants`), and so is a visitor's join under the name, in both worlds
+(`world/join_tokens.py`, `net_join.gd`). They come back only by consenting again
+(`participants add`): a new pseudonym, never the old one, and the digest goes. The salt is in
+the files, not in a secret apart: the world PC must test names too, and the visitors file is
+read where the registry is. One of the household under a registered person's name, or the
+other way round, is refused too. `participants refuse NAME` adds the digest for a withdrawal
+made before. Docs: `docs/research/governance.md`, "Someone who withdrew". Tests:
+`tests/test_research_join.py` (`test_one_who_withdrew_is_refused_by_name_until_they_consent_again`,
+`test_one_of_the_house_is_not_taken_for_a_registered_person`), `tests/test_security_join.py`
+(`test_a_join_under_the_name_of_one_who_withdrew_is_refused_saying_so`).
 
-**K. A session nobody ends stays open for ever** (`brain/research/record.py`, `service.py`). The
+**K (fixed). A session nobody ends stays open for ever** (`brain/research/record.py`, `service.py`). The
 soak's first version left the session that admitted the withdrawn researcher open: from then on
 every row carries it (`session` becomes a list, one id more each day), `/api/research/sessions`
 lists it as open, and had it asked not to be learned from, nothing would have been learned from
 again: the night does not end sessions and nothing expires them. A researcher whose browser
 closes does the same. Suggested: the night (or a maximum length) ends open sessions with reason
 `"expired"`, said in the record.
+*Fixed:* the night ends every open session at bedtime, before it learns, and one begun while
+it slept as it wakes (`session.end`, reason `night`, `who` empty: `Living._night_moved`,
+`Capture.end_open`); a session open longer than `--research-max-session-hours` (12 by
+default) ends with reason `timeout`, looked for once a minute and when the life starts, which
+also ends one a night came for while no life ran (`Capture.close_stale`; `talk.py` too, for
+the longest). So `learn: false` never carries past its night. The analysis's `sessions` table
+has `ended_by`, and the research page and the report say "ended by the night"; a person's
+`end` may not give `night`, `timeout` or `welfare` as its reason. Docs:
+`docs/research/capture.md`, "No session outlives its night"; the handbook, section 2. Tests:
+`tests/test_research_capture.py` (`test_the_night_ends_every_open_session_before_it_learns`,
+`test_a_session_open_too_long_or_over_a_night_the_life_missed_is_ended`),
+`tests/test_research_join.py` (`test_a_person_cannot_end_a_session_with_the_lifes_own_reasons`).
 
 ## Projections to the Spark
 
@@ -387,12 +467,12 @@ moment vectors and the episodic rings do (scaled below).
 | `verify` (and each anchor push and check) | 21-26 us a row, linear | +19-25 s of verify per day lived | ~2 h per verify after a year, twice a day for the anchor | finding C |
 | lifelog | 10-160 B a tick | 4-60 MB | 1.5-21 GB | its embedder is 128 wide on any brain |
 | moment vectors (`memory/episodes/d2560`) | 0.02-0.37 moments a tick | 7k-132k moments: 35 MB-0.7 GB | 13-245 GB | 5 KB each at width 2,560; the index (`slot`) ~100 B each in memory for ever |
-| logs beside the checkpoint (`*.jsonl`) | 47-436 B a tick | 17-157 MB | 6-57 GB | never rotated; copied into every fork (D) |
+| logs beside the checkpoint (`*.jsonl`) | 47-436 B a tick | 17-157 MB | 6-57 GB | never rotated; no longer copied into forks (D, fixed) |
 | `Mind.decisions` in memory | 0.01-0.21 a tick, ~1.5 KB | 4k-76k: 6-110 MB | until a restart | finding B |
 | transcript (memory, `world.state`) | 0.02-0.29 turns a tick | 6k-106k turns | until it is forgotten | rewritten whole at every save (B) |
 | episodic ring (`world.episodes`) | 0.008-0.07 episodes a tick | 3k-25k | full (1M) in 40 days to a year | then 5.4 GB a file at every save; two files (fix 1, F) |
 | checkpoint generations | 3 kept | | | 3 x (31-73 GB) with optimizer state |
-| a protocol experiment | 10-100 MB here | checkpoint + 4 ring files + the logs + the lifelog | ~40-100 GB each | kept for ever; the battery writes and deletes as much daily (D) |
+| a protocol experiment | 10-100 MB here (before D); its record after | the weights without optimizer state + the memory, while it runs | its record | was kept for ever (D, fixed: deleted once its rows are safe) |
 | episodic rings in RAM | | 5.4 GB each | | the session's, the night trainer's, practice's and improve's at night, each fork's (F) |
 
 **RAM.** With the fixes, run C's process (the life, its page, and two forks a day in the same

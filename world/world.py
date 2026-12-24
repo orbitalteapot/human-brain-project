@@ -212,6 +212,13 @@ class Speech:
     y: float
     z: float
     loudness: float
+    source: str = "world"          # world.api.HEARD_SOURCES: where the words came from
+
+
+#: Where words come from, by who says them (``Heard.source``): a visitor types (speech
+#: recognised from a voice comes through the realistic world), the household's people
+#: are the household; a being, and a line ``say`` scripts, are the world's.
+SOURCE_OF_KIND = {"visitor": "typed", "person": "household"}
 
 
 @dataclass
@@ -1467,20 +1474,21 @@ class World(WorldClient):
         self._event(agent, f"you touched the {getattr(obj, 'kind', kind)}")
 
     # ------------------------------------------------------------------ speech --
-    def _say(self, agent: Agent, text: str) -> None:
+    def _say(self, agent: Agent, text: str, source: str = "") -> None:
         text = " ".join(text.split())[:500]
         if not text:
             return
         loudness = 2.0 if text.endswith("!") else 1.0
         x, y = agent.x, agent.y
         z, loudness = sensing.speech_source(agent, loudness)    # API 3: from its head
-        self._speech.append(Speech(agent.id, text, x, y, z, loudness))
+        self._speech.append(Speech(agent.id, text, x, y, z, loudness,
+                                   source or SOURCE_OF_KIND.get(agent.kind, "world")))
         agent.speaking_until = self.tick + max(2, int(len(text.split()) / 2.5 / TICK_SECONDS))
         self.transcript.append((self.tick, agent.name, text))
 
     def say(self, name: str, text: str) -> None:
-        """Make someone speak this tick (scenarios, the owner's page)."""
-        self._say(self.agent(name), text)
+        """Make someone speak this tick (scenarios, the owner's page): the world's line."""
+        self._say(self.agent(name), text, "world")
 
     def loudness(self, x0: float, y0: float, x1: float, y1: float, source: float) -> float:
         """How loud a sound made at (x0, y0) is at (x1, y1): distance, then every wall."""
@@ -1552,7 +1560,8 @@ class World(WorldClient):
                         listener.known.add(speaker.id)
                     who = speaker.name if speaker is not None and speaker.id in listener.known else ""
                     listener.heard.append(Heard(who, speech.text, _r(bearing), _r(distance), _r(level),
-                                                delay=sensing.delay(self, listener, speech.x, speech.y)))
+                                                delay=sensing.delay(self, listener, speech.x, speech.y),
+                                                source=speech.source))
                     if listener.controller is not None and speaker is not None:
                         listener.controller.hear(speaker, speech.text, level)
                 else:

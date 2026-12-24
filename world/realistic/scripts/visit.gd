@@ -397,9 +397,9 @@ func _on_heard(h: Dictionary) -> void:
 		who = "someone"
 	var text := str(h.get("text", ""))
 	if bool(h.get("own", false)):
-		_log("[b]you[/b]: " + text)
+		_log("[b]you[/b]%s: %s" % [_voice_note(h), text])
 		return
-	_log("[b]%s[/b]: %s" % [who, text])
+	_log("[b]%s[/b]%s: %s" % [who, _voice_note(h), text])
 	if args.has("tts") and DisplayServer.tts_is_speaking() == false:
 		var voices := DisplayServer.tts_get_voices_for_language(OS.get_locale_language())
 		if voices.is_empty():
@@ -408,6 +408,18 @@ func _on_heard(h: Dictionary) -> void:
 			if not _tts_voices.has(who):
 				_tts_voices[who] = voices[_tts_voices.size() % voices.size()]
 			DisplayServer.tts_speak(text, _tts_voices[who], int(clampf(float(h.get("loudness", 1.0)), 0.2, 1.0) * 100))
+
+
+static func _voice_note(h: Dictionary) -> String:
+	# A line recognised from a voice (source "speech") says so, with how sure the ASR host
+	# was (world/asr_host.py, 0..1). Below 0.5 the entity hears it marked unclear
+	# (brain/embodiment/senses.py), and so it says "unsure" here.
+	if str(h.get("source", "")) != "speech":
+		return ""
+	var sure = h.get("confidence", null)
+	if not (typeof(sure) in [TYPE_INT, TYPE_FLOAT]):
+		return " [color=#9ab](voice)[/color]"
+	return " [color=#9ab](voice, confidence %.2f%s)[/color]" % [float(sure), ": unsure" if float(sure) < 0.5 else ""]
 
 
 func _apply_state() -> void:
