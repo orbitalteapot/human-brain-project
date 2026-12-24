@@ -1051,14 +1051,25 @@ class Living:
                 save_mind(self.mind, self.args.checkpoint)
 
     def close(self, reason: str = "closed") -> None:                     # life
-        """Leave the world (the body goes) and stop the feature port it opened; the
-        research record gets ``life.stop`` and, if this life opened it, is closed."""
+        """Leave the world (the body goes) and stop the feature port it opened; its life
+        memory is closed (saved, the lifelog's writer lock let go); the research record
+        gets ``life.stop`` and, if this life opened it, is closed."""
         try:
             self.world.leave(self.being.name)
         finally:
             server = getattr(self.args, "_feature_server", None)
             if server is not None:
                 server.stop()
+            # The life memory is kept open per folder for the whole process
+            # (``recollection._OPEN``) and holds the brain through its voice listener: a
+            # process that lives several lives (forks: the battery, protocols, studies)
+            # kept every one of them, brain, stores and files, until it closed it here.
+            life = getattr(getattr(self, "session", None), "life", None)
+            if life is not None:
+                try:
+                    life.close()
+                except Exception as error:  # noqa: BLE001 — closing never stops the stop
+                    print(f"[life] its memory did not close cleanly: {type(error).__name__}: {error}")
             if self.research is not None and not self._stopped:        # research
                 self._stopped = True
                 self.research.life_stop(reason=reason, ticks=self.timing["ticks"],

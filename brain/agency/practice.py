@@ -75,6 +75,7 @@ from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple, Un
 import torch
 
 from ..data.tokenizer import ByteTokenizer, tokenizer_for
+from ..memory.state import copy_state
 from ..selfhood.metacognition import confidence_auroc, confidence_loss, prediction_evidence
 
 # ------------------------------------------------------------------ families
@@ -732,7 +733,7 @@ class SessionSnapshot:
         brain = session.model
         self.buffers = {n: b.detach().clone() for n, b in brain.named_buffers()}
         self.items = {
-            "state": copy.deepcopy(session.state),
+            "state": copy_state(session.state),
             "predicted": None if session._predicted_next is None else session._predicted_next.clone(),
             "curiosity": copy.deepcopy(session.curiosity),
             "segmenter": copy.deepcopy(session.segmenter),
@@ -750,7 +751,7 @@ class SessionSnapshot:
             for name, b in brain.named_buffers():
                 if name in self.buffers and b.shape == self.buffers[name].shape:
                     b.copy_(self.buffers[name])
-        s.state = copy.deepcopy(it["state"])
+        s.state = copy_state(it["state"])
         s._predicted_next = None if it["predicted"] is None else it["predicted"].clone()
         s.curiosity = copy.deepcopy(it["curiosity"])
         s.segmenter = copy.deepcopy(it["segmenter"])

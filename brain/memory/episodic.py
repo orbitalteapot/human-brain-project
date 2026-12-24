@@ -222,15 +222,19 @@ class EpisodicStore:
         """Write atomically — a crash mid-save must not destroy a lifetime of memory."""
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
+        # A slice of a tensor on the CPU is a view of the whole ring, and torch.save writes
+        # a view's whole storage: without the copy, ten episodes cost the file the full
+        # capacity (250k x (dim + identity_dim) x 2 bytes).
         payload = {
             "dim": self.dim,
             "identity_dim": self.identity_dim,
             "capacity": self.capacity,
             "pointer": self.pointer,
             "count": self.count,
-            "vectors": self.active().cpu(),
-            "visual": (self.visual[: self.count] if self.count < self.capacity else self.visual).cpu(),
-            "has_visual": (self.has_visual[: self.count] if self.count < self.capacity else self.has_visual).cpu(),
+            "vectors": self.active().cpu().clone(),
+            "visual": (self.visual[: self.count] if self.count < self.capacity else self.visual).cpu().clone(),
+            "has_visual": (self.has_visual[: self.count] if self.count < self.capacity
+                           else self.has_visual).cpu().clone(),
             "episodes": [asdict(e) for e in self.episodes if e is not None],
         }
         temporary = path.with_suffix(path.suffix + ".tmp")

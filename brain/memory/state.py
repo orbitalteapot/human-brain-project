@@ -28,6 +28,21 @@ class Turn:
     age_years: float = 0.0
 
 
+def copy_state(state: "MindState") -> "MindState":
+    """A copy of ``state`` to measure from and restore to (``SessionSnapshot``): all of it
+    deep-copied but the transcript, whose list is copied and whose turns are shared — a
+    turn is only ever appended, never changed in place while it lives. Deep-copying a
+    whole life's conversation for every item a measure asked made the daily battery and
+    every measure on a fork slower by the day (in the soak, ``docs/soak.md``: 143 of 172
+    seconds of the self/other battery on its third morning, ~34 us per turn per item)."""
+    import copy
+
+    transcript = state.transcript
+    copied = copy.deepcopy(state, {id(transcript): []})
+    copied.transcript = list(transcript)
+    return copied
+
+
 @dataclass
 class MindState:
     """Everything needed to wake up mid-thought."""

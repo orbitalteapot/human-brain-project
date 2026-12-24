@@ -185,7 +185,11 @@ def when_text(t: float, now: Optional[float] = None) -> str:
 class EpisodeVectors:
     """Model-space vectors (the hippocampal summary of the moment) for the rows that
     have one — turns of conversation — so a recalled moment can enter the workspace
-    the way a recalled episode does. Appended on disk, one file per vector width."""
+    the way a recalled episode does. Appended on disk, one file per vector width; the
+    newest ``CACHE`` read or written are kept in memory too (a vector is
+    ``model_dim`` floats: 10 KB on the Spark, and a life adds hundreds of thousands)."""
+
+    CACHE = 4096
 
     def __init__(self, root: Path, dim: int):
         self.root = Path(root) / f"d{dim}"
@@ -211,7 +215,14 @@ class EpisodeVectors:
             handle.write(np.int64(row).tobytes())
         self.slot[row] = self.count
         self.count += 1
-        self._cache[row] = vector.astype(np.float32)
+        self._remember(row, vector.astype(np.float32))
+
+    def _remember(self, row: int, vector: np.ndarray) -> None:
+        """Into the cache, the oldest entry out when it is full."""
+        self._cache.pop(row, None)
+        while len(self._cache) >= self.CACHE:
+            self._cache.pop(next(iter(self._cache)))
+        self._cache[row] = vector
 
     def forget(self, rows: Sequence[int]) -> int:
         """Remove the vectors of these lifelog rows (forgetting a person on their
@@ -232,7 +243,8 @@ class EpisodeVectors:
             ids.flush()
             os.fsync(vectors.fileno())
             os.fsync(ids.fileno())
-        for row in [r for r, s in self.slot.items() if s in set(slots)]:
+        gone = set(slots)
+        for row in [r for r, s in self.slot.items() if s in gone]:
             del self.slot[row]
             self._cache.pop(row, None)
         return len(slots)
@@ -246,8 +258,7 @@ class EpisodeVectors:
         with open(self._vectors, "rb") as handle:
             handle.seek(2 * self.dim * slot)
             vector = np.frombuffer(handle.read(2 * self.dim), dtype=np.float16).astype(np.float32)
-        if len(self._cache) < 4096:
-            self._cache[row] = vector
+        self._remember(row, vector)
         return vector
 
 

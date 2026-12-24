@@ -52,6 +52,7 @@ from typing import Callable, Dict, List, Optional, Sequence, Tuple
 import torch
 import torch.nn.functional as F
 
+from ..memory.state import copy_state
 from ..selfhood.interoception import CHANNELS
 from ..selfhood.metacognition import confidence_auroc
 from .perturbation import KINDS, STREAM_ARGUMENT, STREAMS, inject
@@ -134,7 +135,7 @@ class _Snapshot:
         brain = session.model
         self.buffers = {name: b.detach().clone() for name, b in brain.named_buffers()}
         self.items = {
-            "state": copy.deepcopy(session.state),
+            "state": copy_state(session.state),
             "predicted": None if session._predicted_next is None else session._predicted_next.clone(),
             "curiosity": copy.deepcopy(session.curiosity),
             "segmenter": copy.deepcopy(session.segmenter),
@@ -151,7 +152,7 @@ class _Snapshot:
             for name, b in brain.named_buffers():
                 if name in self.buffers and b.shape == self.buffers[name].shape:
                     b.copy_(self.buffers[name])
-        s.state = copy.deepcopy(it["state"])
+        s.state = copy_state(it["state"])
         s._predicted_next = None if it["predicted"] is None else it["predicted"].clone()
         s.curiosity = copy.deepcopy(it["curiosity"])
         s.segmenter = copy.deepcopy(it["segmenter"])
@@ -476,7 +477,8 @@ def privileged_self_knowledge(decisions: Sequence[dict], folds: int = 4, seed: i
         losses = []
         for f in range(folds):
             test = order[f::folds]
-            train = [i for i in order if i not in set(test)]
+            held = set(test)                 # once per fold (it was rebuilt per item: n^2)
+            train = [i for i in order if i not in held]
             a, b = _standardise(features[train], features[test])
             reader = fit_reader(a, y[train], len(ACTIONS))
             p = reader(b).clamp_min(1e-9)

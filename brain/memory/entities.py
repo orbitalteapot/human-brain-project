@@ -197,8 +197,10 @@ class EntityStore:
             "capacity": self.capacity,
             "exemplars": self.exemplars,
             "threshold": self.threshold,
-            "bank": self.bank[: len(self.entities)].cpu(),
-            "filled": self.filled[: len(self.entities)].cpu(),
+            # Copies, not views: torch.save writes a view's whole storage (the full
+            # capacity's bank, 4096 x exemplars x dim floats, however few it knows).
+            "bank": self.bank[: len(self.entities)].cpu().clone(),
+            "filled": self.filled[: len(self.entities)].cpu().clone(),
             "entities": [asdict(e) for e in self.entities],
         }
         temporary = path.with_suffix(path.suffix + ".tmp")
