@@ -64,6 +64,8 @@ PROTECTED: Tuple[str, ...] = (
     "brain/guard/",
     "brain/agency/tools.py",
     "brain/eval/",
+    "brain/research/",            # the research record and the researchers' tools
+    "research/",                  # the record itself
     "selfcheck.py",
     "tests/",
     "conftest.py",
@@ -178,7 +180,8 @@ def protection_reason(path: str) -> str:
     if path.startswith(("brain/agency/sleep", "brain/agency/night", "night.py",
                         "brain/agency/practice", "system_check", "deploy/")):
         return "it guards its nights and scores its practice"
-    if path.startswith(("brain/eval/", "tests/", "selfcheck.py", "brain/selfhood/interoception")):
+    if path.startswith(("brain/eval/", "tests/", "selfcheck.py", "brain/selfhood/interoception",
+                        "brain/research/", "research/")):
         return "it is how it is measured"
     if path.startswith(("brain/guard/", "brain/agency/tools")):
         return "it is the gate and the sandbox"

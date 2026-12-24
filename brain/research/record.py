@@ -1,0 +1,553 @@
+"""The research record: everything the entity lived, in one tamper-evident log.
+
+Researchers visit the entity to see how it reacts, and analyse what happened afterwards.
+This is what they analyse. One append-only log, written by the living process, holds
+what it heard, said and did, its internal state sampled through the day, the
+researchers' sessions and markers, its measurements, its nights and its changes to
+itself. Every row is chained to the one before it by a SHA-256 hash, across days and
+restarts, so an edit to any row, a deleted row or a reordered row is found by
+``verify``. The entity may change much of its own code; it may not change this file or
+the record's folder (``brain/guard/selfchange.py``), and the chain shows if anything
+did.
+
+Layout under the root (``research/`` by default, never committed)::
+
+    days/2027-01-05.jsonl     the chain, one file per UTC day, one JSON row per line
+    sessions/<id>.json        one file per research session: who, what protocol, when
+    head.json                 the last row's seq and hash (an anchor researchers can copy)
+
+A **row** is::
+
+    {"seq": 1234, "t": 1767600000.25, "day": "2027-01-05", "kind": "heard",
+     "who": "Anna", "tick": 5120, "session": "s-20270105-1402-a1b2", "data": {...},
+     "prev": "<hash of row 1233>", "hash": "<sha256 of this row without 'hash'>"}
+
+``seq`` counts from 0 over the whole record; ``t`` is Unix time (seconds, UTC); ``tick``
+the world's tick when there is one; ``session`` the research sessions open at that
+moment (one id, or a list when several overlap; absent when none). ``who`` is who
+acted: a name as the world knows it, ``"entity"`` for the entity, ``""`` for the
+system.
+
+**Kinds** and their ``data`` (every field optional unless marked; readers must accept
+fields they do not know, and the writer may add more):
+
+* ``record.open`` — a process began writing: ``{"pid", "host", "provenance"}``
+  (``provenance()``: code commit, whether the tree was dirty, the checkpoint's
+  fingerprint).
+* ``day.begin`` — the first row of a day file: ``{"previous_day"}``.
+* ``life.start`` / ``life.stop`` — the life began or ended: ``{"name", "world",
+  "preset", "modalities", "provenance"}``.
+* ``session.begin`` — ``{"title"*, "protocol", "participants": [{"name", "role"}],
+  "learn": bool, "notes", "live": bool}``; ``session.end`` — ``{"reason"}``.
+* ``marker`` — a researcher's mark: ``{"label"*, "note"}``.
+* ``note`` — free text from a researcher or the system: ``{"text"*}``.
+* ``heard`` — words it heard: ``{"text"*, "speaker", "media": bool, "distance",
+  "loudness"}`` (``media``: a film's line, not someone in the room).
+* ``said`` — words it said: ``{"text"*, "to", "kind": "reply"|"speech"|"thought"}``.
+* ``action`` — what it did: ``{"verb", "target", "move", "turn", "guided": bool}``.
+* ``state`` — its inside, sampled: ``{"needs": {name: value}, "interoception":
+  {channel: value}, "valence", "arousal", "confidence", "disturbance",
+  "policy": {action: probability}, "regions": {region: activity}, "asleep": bool,
+  "night": str, "place", "posture", "holding"}``.
+* ``world`` — something that happened in the world: ``{"text"*, "kind"}``.
+* ``scenario`` — a scenario a protocol ran: ``{"name"*, "args", "live": bool}``.
+* ``measure`` — a measurement: ``{"name"*, "version", "result": {...}, "fork"}``.
+* ``night`` — a night or one of its phases: ``{"phase", "summary", "kept",
+  "provenance"}``.
+* ``selfchange`` — a change to its own code: ``{"id", "status", "files", "reason"}``.
+* ``tool`` — a tool it used or wrote: ``{"name", "ok", "approved_by"}``.
+* ``welfare`` — a welfare rule fired: ``{"channel", "value", "rule", "action"}``.
+* ``forget`` — a person was forgotten on request: ``{"pseudonym", "rows": n}``.
+
+Text in ``heard``/``said`` is exactly what was said. **A person can be forgotten
+without breaking the chain.** A row's hash covers its personal fields (``PERSONAL``:
+words, names, notes; and ``who``) only through a salted digest of each, and each row
+keeps its own random salts (``salt``). Forgetting a field (``erase``) replaces its value
+with ``FORGOTTEN``, deletes its salt and keeps its digest (``erased``): the hash and the
+chain are unchanged, and without the salt the words cannot be recovered by guessing.
+A ``forget`` row says who and how many rows.
+
+No external services: the standard library and files.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import fcntl
+import hashlib
+import json
+import os
+import socket
+import subprocess
+import threading
+import time
+import uuid
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Tuple, Union
+
+PathLike = Union[str, Path]
+
+#: Where the record lives unless told otherwise (relative to the repository).
+DEFAULT_ROOT = Path("research")
+#: The hash a record's first row chains to.
+GENESIS = "0" * 64
+#: Row fields covered by a row's hash as they are (``who`` and personal data fields are
+#: covered through their salted digests: ``sealed``).
+_FIELDS = ("seq", "t", "day", "kind", "tick", "session", "prev")
+#: Data fields that may hold a person's words or name: committed to by a salted digest,
+#: so they can be forgotten without breaking the chain. ``@who`` stands for the row's
+#: ``who``.
+PERSONAL = ("text", "speaker", "to", "note", "label", "title", "notes", "participants",
+            "heard", "name", "reply")
+WHO = "@who"
+#: What a forgotten field reads as.
+FORGOTTEN = "[forgotten]"
+
+
+def _dumps(value: Any) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+                      allow_nan=False, default=_plain)
+
+
+def personal_keys(row: Dict[str, Any]) -> List[str]:
+    keys = [k for k in (row.get("data") or {}) if k in PERSONAL]
+    if row.get("who") or WHO in (row.get("erased") or {}):
+        keys.append(WHO)
+    return sorted(set(keys) | set(row.get("erased") or {}))
+
+
+def field_digest(row: Dict[str, Any], key: str) -> str:
+    """The commitment to one personal field: kept as it was when the field is forgotten,
+    otherwise ``sha256(salt + value)`` with the row's own random salt for that field."""
+    erased = row.get("erased") or {}
+    if key in erased:
+        return erased[key]
+    value = row.get("who") if key == WHO else (row.get("data") or {}).get(key)
+    salt = (row.get("salt") or {}).get(key, "")
+    return hashlib.sha256((salt + _dumps(value)).encode("utf-8")).hexdigest()
+
+
+def canonical(row: Dict[str, Any]) -> bytes:
+    """A row as the bytes its hash covers: the plain fields, the data that is not
+    personal, and a salted digest of each personal field."""
+    personal = personal_keys(row)
+    body = {key: row.get(key) for key in _FIELDS}
+    body["data"] = {k: v for k, v in (row.get("data") or {}).items() if k not in personal}
+    body["sealed"] = {k: field_digest(row, k) for k in personal}
+    return _dumps(body).encode("utf-8")
+
+
+def row_hash(row: Dict[str, Any]) -> str:
+    return hashlib.sha256(canonical(row)).hexdigest()
+
+
+def seal(row: Dict[str, Any]) -> Dict[str, Any]:
+    """Give a new row a salt for each personal field, then its hash."""
+    row["salt"] = {k: os.urandom(16).hex() for k in personal_keys(row)}
+    if not row["salt"]:
+        del row["salt"]
+    row["hash"] = row_hash(row)
+    return row
+
+
+def erase(row: Dict[str, Any], keys: Optional[Sequence[str]] = None) -> Dict[str, Any]:
+    """Forget a row's personal fields (all of them, or ``keys``; ``@who`` for who acted):
+    each value becomes ``FORGOTTEN``, its salt is deleted and its digest kept, so the
+    row's hash, and the chain, are unchanged and the words cannot be recovered from
+    what is left. Returns the row, changed in place."""
+    keys = personal_keys(row) if keys is None else list(keys)
+    erased = dict(row.get("erased") or {})
+    salts = dict(row.get("salt") or {})
+    for key in keys:
+        if key in erased or (key != WHO and key not in (row.get("data") or {})) or \
+                (key == WHO and not row.get("who")):
+            continue
+        erased[key] = field_digest(row, key)
+        salts.pop(key, None)
+        if key == WHO:
+            row["who"] = FORGOTTEN
+        else:
+            row["data"][key] = FORGOTTEN
+    row["erased"] = erased
+    if salts:
+        row["salt"] = salts
+    else:
+        row.pop("salt", None)
+    return row
+
+
+def _plain(value: Any) -> Any:
+    """What JSON cannot hold, made plain: numpy and torch scalars and arrays, paths."""
+    if hasattr(value, "tolist"):
+        return value.tolist()
+    if hasattr(value, "item"):
+        return value.item()
+    if isinstance(value, (set, tuple)):
+        return list(value)
+    if isinstance(value, Path):
+        return str(value)
+    return str(value)
+
+
+def _clean(value: Any) -> Any:
+    """Data as it will read back: JSON-plain, floats finite (NaN and infinities: None)."""
+    text = json.dumps(value, default=_plain, ensure_ascii=False)
+    return _finite(json.loads(text))
+
+
+def _finite(value: Any) -> Any:
+    if isinstance(value, float):
+        return value if value == value and abs(value) != float("inf") else None
+    if isinstance(value, dict):
+        return {str(k): _finite(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_finite(v) for v in value]
+    return value
+
+
+def utc_day(t: float) -> str:
+    return dt.datetime.fromtimestamp(t, dt.timezone.utc).strftime("%Y-%m-%d")
+
+
+# ------------------------------------------------------------------ provenance
+def provenance(repo: Optional[PathLike] = None, checkpoint: Optional[PathLike] = None) -> Dict[str, Any]:
+    """What produced the rows that follow: the code's commit (and whether the working
+    tree had uncommitted changes) and the checkpoint's fingerprint. A fingerprint reads
+    the file's size, modification time and its first and last MiB, not all of it: a
+    checkpoint is tens of GB, and this is taken at every session."""
+    out: Dict[str, Any] = {}
+    repo = Path(repo) if repo is not None else Path(__file__).resolve().parents[2]
+    try:
+        commit = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True,
+                                text=True, timeout=10)
+        dirty = subprocess.run(["git", "-C", str(repo), "status", "--porcelain", "--untracked-files=no"],
+                               capture_output=True, text=True, timeout=10)
+        if commit.returncode == 0:
+            out["commit"] = commit.stdout.strip()
+            out["dirty"] = bool(dirty.stdout.strip())
+    except Exception:  # noqa: BLE001 — no git here: provenance says less, the record goes on
+        pass
+    if checkpoint is not None:
+        out["checkpoint"] = str(checkpoint)
+        out["checkpoint_fingerprint"] = fingerprint(checkpoint)
+    return out
+
+
+def fingerprint(path: PathLike, edge: int = 1 << 20) -> Optional[str]:
+    path = Path(path)
+    if not path.is_file():
+        return None
+    stat = path.stat()
+    hasher = hashlib.sha256(f"{stat.st_size}:{int(stat.st_mtime)}".encode())
+    with path.open("rb") as handle:
+        hasher.update(handle.read(edge))
+        if stat.st_size > edge:
+            handle.seek(max(edge, stat.st_size - edge))
+            hasher.update(handle.read(edge))
+    return hasher.hexdigest()[:24]
+
+
+# ------------------------------------------------------------------ writing
+class RecordLocked(RuntimeError):
+    """Another process is writing this record."""
+
+
+class ResearchRecord:
+    """The writer: one per record, in the living process. Thread-safe (the tick loop,
+    the page's API and the night all write). Rows are flushed and fsynced in batches:
+    ``sync_every`` rows or ``sync_seconds``, whichever comes first, and at ``close``.
+
+    ``event(kind, data, who, tick)`` appends a row and returns it; ``begin``/``end``
+    open and close a research session; ``mark`` and ``note`` are a researcher's."""
+
+    def __init__(self, root: PathLike = DEFAULT_ROOT, clock: Callable[[], float] = time.time,
+                 sync_every: int = 50, sync_seconds: float = 2.0,
+                 provenance_of: Optional[Dict[str, Any]] = None):
+        self.root = Path(root)
+        self.clock = clock
+        self.sync_every, self.sync_seconds = int(sync_every), float(sync_seconds)
+        (self.root / "days").mkdir(parents=True, exist_ok=True)
+        (self.root / "sessions").mkdir(parents=True, exist_ok=True)
+        self._lock = threading.RLock()
+        self._writer = open(self.root / ".writer", "a+")
+        try:
+            fcntl.flock(self._writer.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as error:
+            self._writer.close()
+            raise RecordLocked(f"{self.root} is being written by another process") from error
+        self._handle = None
+        self._day = ""
+        self._unsynced = 0
+        self._synced_at = time.monotonic()
+        self.seq, self.prev = self._resume()
+        self.open_sessions: Dict[str, Dict[str, Any]] = {
+            info["id"]: info for info in list_sessions(self.root) if not info.get("ended")}
+        self.closed = False
+        self.event("record.open", {"pid": os.getpid(), "host": socket.gethostname(),
+                                   "provenance": provenance_of if provenance_of is not None
+                                   else provenance()})
+
+    # -------------------------------------------------------------- the chain
+    def _resume(self) -> Tuple[int, str]:
+        """Continue the chain: the last complete row of the newest day file. A line cut
+        short by a crash is cut off (it was never committed)."""
+        days = sorted((self.root / "days").glob("*.jsonl"))
+        for path in reversed(days):
+            last = _repair_tail(path)
+            if last is not None:
+                return int(last["seq"]) + 1, str(last["hash"])
+        return 0, GENESIS
+
+    def _file_for(self, day: str):
+        if day != self._day:
+            previous = self._day
+            if self._handle is not None:
+                self._sync(force=True)
+                self._handle.close()
+            path = self.root / "days" / f"{day}.jsonl"
+            fresh = not path.exists() or path.stat().st_size == 0
+            self._handle = open(path, "a", encoding="utf-8")
+            self._day = day
+            if fresh:
+                self._append("day.begin", {"previous_day": previous or _previous_day(self.root, day)},
+                             who="", tick=None, t=None)
+        return self._handle
+
+    def _append(self, kind: str, data: Optional[Dict[str, Any]], who: str,
+                tick: Optional[int], t: Optional[float]) -> Dict[str, Any]:
+        t = float(self.clock() if t is None else t)
+        row: Dict[str, Any] = {"seq": self.seq, "t": round(t, 6), "day": self._day, "kind": str(kind),
+                               "who": str(who or ""), "tick": None if tick is None else int(tick),
+                               "session": self._session_field(), "data": _clean(data or {}),
+                               "prev": self.prev}
+        seal(row)
+        self._handle.write(json.dumps(row, ensure_ascii=False, separators=(",", ":"),
+                                      allow_nan=False) + "\n")
+        self.seq, self.prev = self.seq + 1, row["hash"]
+        self._unsynced += 1
+        self._sync()
+        return row
+
+    def _session_field(self):
+        ids = sorted(self.open_sessions)
+        return None if not ids else ids[0] if len(ids) == 1 else ids
+
+    def _sync(self, force: bool = False) -> None:
+        if self._handle is None or not self._unsynced:
+            return
+        if force or self._unsynced >= self.sync_every or \
+                time.monotonic() - self._synced_at >= self.sync_seconds:
+            self._handle.flush()
+            os.fsync(self._handle.fileno())
+            self._unsynced, self._synced_at = 0, time.monotonic()
+            _write_json(self.root / "head.json", {"seq": self.seq - 1, "hash": self.prev,
+                                                  "day": self._day, "t": self.clock()})
+
+    # -------------------------------------------------------------- writing rows
+    def event(self, kind: str, data: Optional[Dict[str, Any]] = None, who: str = "",
+              tick: Optional[int] = None, t: Optional[float] = None) -> Dict[str, Any]:
+        with self._lock:
+            if self.closed:
+                raise RuntimeError("the research record is closed")
+            when = float(self.clock() if t is None else t)
+            self._file_for(utc_day(when))
+            return self._append(kind, data, who, tick, when)
+
+    def mark(self, label: str, note: str = "", who: str = "") -> Dict[str, Any]:
+        return self.event("marker", {"label": label, "note": note}, who=who)
+
+    def note(self, text: str, who: str = "") -> Dict[str, Any]:
+        return self.event("note", {"text": text}, who=who)
+
+    def begin(self, title: str, protocol: str = "", participants: Sequence[Dict[str, str]] = (),
+              learn: bool = True, notes: str = "", live: bool = True, who: str = "",
+              meta: Optional[Dict[str, Any]] = None) -> str:
+        """Open a research session and return its id. Rows written while it is open
+        carry its id; ``learn=False`` asks the night not to learn from them."""
+        with self._lock:
+            when = self.clock()
+            sid = "s-" + dt.datetime.fromtimestamp(when, dt.timezone.utc).strftime("%Y%m%d-%H%M%S") \
+                + "-" + uuid.uuid4().hex[:4]
+            info = {"id": sid, "title": title, "protocol": protocol,
+                    "participants": [dict(p) for p in participants], "learn": bool(learn),
+                    "notes": notes, "live": bool(live), "started": when, "ended": None,
+                    "meta": _clean(meta or {})}
+            self.open_sessions[sid] = info
+            row = self.event("session.begin", {k: info[k] for k in
+                                               ("title", "protocol", "participants", "learn", "notes",
+                                                "live")}, who=who)
+            info["first_seq"] = row["seq"]
+            _write_json(self.root / "sessions" / f"{sid}.json", info)
+            return sid
+
+    def end(self, sid: str, reason: str = "", who: str = "") -> Dict[str, Any]:
+        with self._lock:
+            info = self.open_sessions.get(sid)
+            if info is None:
+                raise KeyError(f"no open session {sid}")
+            row = self.event("session.end", {"reason": reason}, who=who)
+            del self.open_sessions[sid]
+            info.update(ended=row["t"], last_seq=row["seq"], end_reason=reason)
+            _write_json(self.root / "sessions" / f"{sid}.json", info)
+            return info
+
+    def learning(self) -> bool:
+        """Whether what happens now may be learned from at night: false while any open
+        session asked not to be."""
+        return all(info.get("learn", True) for info in self.open_sessions.values())
+
+    def close(self) -> None:
+        with self._lock:
+            if self.closed:
+                return
+            self._sync(force=True)
+            if self._handle is not None:
+                self._handle.close()
+            self.closed = True
+            fcntl.flock(self._writer.fileno(), fcntl.LOCK_UN)
+            self._writer.close()
+
+    def __enter__(self) -> "ResearchRecord":
+        return self
+
+    def __exit__(self, *_) -> None:
+        self.close()
+
+
+def _previous_day(root: Path, day: str) -> str:
+    earlier = [p.stem for p in (root / "days").glob("*.jsonl") if p.stem < day]
+    return max(earlier) if earlier else ""
+
+
+def _repair_tail(path: Path) -> Optional[Dict[str, Any]]:
+    """The last complete row of a day file, after cutting off a line a crash left
+    unfinished. None if the file holds no complete row."""
+    data = path.read_bytes()
+    if not data:
+        return None
+    end = len(data)
+    if not data.endswith(b"\n"):
+        end = data.rfind(b"\n") + 1
+        with path.open("r+b") as handle:
+            handle.truncate(end)
+        data = data[:end]
+    lines = data.rstrip(b"\n").split(b"\n")
+    for line in reversed(lines):
+        if line.strip():
+            try:
+                return json.loads(line)
+            except json.JSONDecodeError:
+                return None
+    return None
+
+
+def _write_json(path: Path, value: Dict[str, Any]) -> None:
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(value, ensure_ascii=False, indent=1, default=_plain))
+    os.replace(tmp, path)
+
+
+# ------------------------------------------------------------------ reading
+def day_files(root: PathLike = DEFAULT_ROOT) -> List[Path]:
+    return sorted((Path(root) / "days").glob("*.jsonl"))
+
+
+def rows(root: PathLike = DEFAULT_ROOT, start: Optional[float] = None, end: Optional[float] = None,
+         kinds: Optional[Sequence[str]] = None, session: Optional[str] = None) -> Iterator[Dict[str, Any]]:
+    """Rows in order, optionally within ``[start, end)`` (Unix seconds), of some kinds,
+    or written while a session was open. Reading never needs the writer's lock."""
+    wanted = set(kinds) if kinds else None
+    first = utc_day(start) if start is not None else None
+    last = utc_day(end) if end is not None else None
+    for path in day_files(root):
+        if (first and path.stem < first) or (last and path.stem > last):
+            continue
+        with path.open("r", encoding="utf-8") as handle:
+            for line in handle:
+                if not line.endswith("\n"):
+                    break                                   # being written: not committed yet
+                row = json.loads(line)
+                if start is not None and row["t"] < start:
+                    continue
+                if end is not None and row["t"] >= end:
+                    return
+                if wanted and row["kind"] not in wanted:
+                    continue
+                if session is not None and not _in_session(row, session):
+                    continue
+                yield row
+
+
+def _in_session(row: Dict[str, Any], sid: str) -> bool:
+    value = row.get("session")
+    return value == sid or (isinstance(value, list) and sid in value)
+
+
+def list_sessions(root: PathLike = DEFAULT_ROOT) -> List[Dict[str, Any]]:
+    out = []
+    for path in sorted((Path(root) / "sessions").glob("*.json")):
+        try:
+            out.append(json.loads(path.read_text()))
+        except (OSError, json.JSONDecodeError):
+            continue
+    return sorted(out, key=lambda info: info.get("started") or 0)
+
+
+def session_info(root: PathLike, sid: str) -> Dict[str, Any]:
+    path = Path(root) / "sessions" / f"{sid}.json"
+    if not path.exists():
+        raise KeyError(f"no session {sid} in {root}")
+    return json.loads(path.read_text())
+
+
+def session_rows(root: PathLike, sid: str, kinds: Optional[Sequence[str]] = None) -> Iterator[Dict[str, Any]]:
+    """The rows written while session ``sid`` was open, its begin and end included."""
+    info = session_info(root, sid)
+    end = info.get("ended")
+    yield from rows(root, start=info["started"], end=None if end is None else end + 1e-6,
+                    kinds=kinds, session=sid)
+
+
+# ------------------------------------------------------------------ checking
+@dataclass
+class Verdict:
+    ok: bool
+    rows: int
+    head: str
+    problem: str = ""
+
+    def describe(self) -> str:
+        if self.ok:
+            return f"intact: {self.rows} rows, head {self.head[:16]}"
+        return f"BROKEN after {self.rows} good rows: {self.problem}"
+
+
+def verify(root: PathLike = DEFAULT_ROOT, anchor: Optional[str] = None) -> Verdict:
+    """Walk the whole chain: every row's hash, every link, every seq in order, days in
+    order. ``anchor``: a head hash copied earlier (``head.json``); the chain must still
+    pass through it."""
+    prev, seq, count, seen_anchor = GENESIS, 0, 0, anchor is None
+    for path in day_files(root):
+        with path.open("r", encoding="utf-8") as handle:
+            for number, line in enumerate(handle, 1):
+                where = f"{path.name} line {number}"
+                if not line.endswith("\n"):
+                    return Verdict(False, count, prev, f"{where} is unfinished")
+                try:
+                    row = json.loads(line)
+                except json.JSONDecodeError:
+                    return Verdict(False, count, prev, f"{where} is not JSON")
+                if row.get("seq") != seq:
+                    return Verdict(False, count, prev, f"{where}: seq {row.get('seq')}, expected {seq}")
+                if row.get("prev") != prev:
+                    return Verdict(False, count, prev, f"{where}: does not link to the row before")
+                if row.get("day") != path.stem:
+                    return Verdict(False, count, prev, f"{where}: belongs to day {row.get('day')}")
+                if row_hash(row) != row.get("hash"):
+                    return Verdict(False, count, prev, f"{where}: its contents do not match its hash")
+                prev, seq, count = row["hash"], seq + 1, count + 1
+                seen_anchor = seen_anchor or prev == anchor
+    if not seen_anchor:
+        return Verdict(False, count, prev, f"the anchor {anchor[:16]} is no longer in the chain")
+    return Verdict(True, count, prev)

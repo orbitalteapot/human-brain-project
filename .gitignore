@@ -79,3 +79,6 @@ workspace/
 # remember (world/people_host.py --memory): the owner's, never committed
 world/.admin-token
 world/.people/
+
+# The research record: data about the entity and the people who visit it, never committed
+/research/

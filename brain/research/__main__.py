@@ -1,0 +1,39 @@
+"""``python -m brain.research verify|sessions|head [--root research]``."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from .record import DEFAULT_ROOT, list_sessions, verify
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(prog="python -m brain.research")
+    parser.add_argument("--root", type=Path, default=DEFAULT_ROOT, help="the record's folder")
+    sub = parser.add_subparsers(dest="command", required=True)
+    check = sub.add_parser("verify", help="walk the whole chain")
+    check.add_argument("--anchor", default=None, help="a head hash copied earlier")
+    sub.add_parser("sessions", help="list research sessions")
+    sub.add_parser("head", help="the last row's seq and hash, to copy as an anchor")
+    args = parser.parse_args(argv)
+
+    if args.command == "verify":
+        verdict = verify(args.root, anchor=args.anchor)
+        print(verdict.describe())
+        return 0 if verdict.ok else 1
+    if args.command == "sessions":
+        for info in list_sessions(args.root):
+            state = "open" if not info.get("ended") else f"ended {info.get('end_reason') or ''}".strip()
+            people = ", ".join(p.get("name", "?") for p in info.get("participants", []))
+            print(f"{info['id']}  {info.get('title', '')}  [{state}]  {people}")
+        return 0
+    head = args.root / "head.json"
+    print(head.read_text() if head.exists() else json.dumps({"seq": -1}))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
