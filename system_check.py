@@ -773,7 +773,10 @@ def _check_writer(checklist: Checklist, socket_path: str, life, record_account) 
             return
         from brain.research.recorder import MAX_REPLY, receive_message, send_message
 
-        send_message(conn, {"op": "hello", "provenance": {}})
+        try:
+            send_message(conn, {"op": "hello", "provenance": {}})
+        except OSError:
+            pass               # a writer that refuses this account says why and closes at once
         reply = receive_message(conn, MAX_REPLY) or {}
     except (OSError, ValueError, RuntimeError) as error:
         checklist.add("record's writer", FAIL, f"{socket_path}: {type(error).__name__}: {error}")

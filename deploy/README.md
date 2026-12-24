@@ -23,7 +23,8 @@ and M8): system units instead of the user units above, everything under `/srv/hb
 
 | File | Machine | What it does |
 |---|---|---|
-| `accounts.sh` | DGX Spark (`sudo`, once; idempotent; `--dry-run`) | makes `hbp-life` (the life), `hbp-record` (the record's writer) and the group `hbp-research` (the record's readers: you, the page); the folders and who owns them; the life's own clone of the code; one research token, two copies; the life's copy of the world's admin token; the anchor key; `/etc/hbp/life.env` and `record.env`; `--install-units` |
+| `accounts.sh` | DGX Spark (`sudo`, once; idempotent; `--dry-run`) | makes `hbp-life` (the life), `hbp-record` (the record's writer) and the group `hbp-research` (the record's readers: you, the page); the folders and who owns them; the life's own clone of the code; one research token, two copies; the life's copy of the world's being token (never the admin token: an earlier copy is taken back); the record's modes (`record-modes.sh`); the anchor key; `/etc/hbp/life.env` and `record.env`; `--install-units` |
+| `record-modes.sh` | DGX Spark (`accounts.sh` runs it as `hbp-record`) | the record's folders 2750 and files 0640, but `join/` 0700 and the visitors' join tokens 0600 |
 | `systemd/system/hbp-record.service` | DGX Spark | `python -m brain.research.recorder`: the only writer of `/srv/hbp/research`, as `hbp-record`, no network; lets `hbp-life` write and you `resume`; the welfare rules |
 | `systemd/system/hbp-life.service` | DGX Spark | the life as `hbp-life`: its own clone, writes the record through the writer's socket, cannot see `/home`, the record or the anchor key; home addresses only |
 | `systemd/system/hbp-night.service` + `.timer`, `hbp-battery.service` + `.timer`, `hbp-coordinator.service` | DGX Spark | as the user units, as `hbp-life` (the coordinator with the life's own device registry) |
