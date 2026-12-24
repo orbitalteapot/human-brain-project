@@ -360,6 +360,10 @@ class Person:
                 continue
             if distance > 0.3 and abs(_wrap(math.atan2(dy, dx) - yaw)) > fov / 2.0:
                 continue
+            # Out of the eyes' vertical field (a thing at their feet, looked over): not looked at,
+            # so not missed — as ``look`` would not have seen it there either.
+            if abs(math.atan2(belief.z + 0.05 - ez, distance) - me.gaze_pitch) > PERSON_VERTICAL_VIEW / 2.0:
+                continue
             if world.light_at(belief.x, belief.y, belief.z) < MIN_LIGHT:
                 continue
             checks.append((thing_id, (belief.x, belief.y, belief.z + 0.05)))
@@ -1663,6 +1667,14 @@ class Person:
             out.append(zone)
         return out
 
+    def _turn_to_reach(self, kind: str, obj, centre: Tuple[float, float]) -> Tuple[bool, Optional[Action]]:
+        """Near enough but turned away from it: turn to face it first (a hand reaches only
+        so far round). Already within reach, nothing to do."""
+        if self.world._within_reach(self.agent, kind, obj) or self.state.get("turned", 0) > 40:
+            return True, None
+        self.state["turned"] = self.state.get("turned", 0) + 1
+        return self._face(centre)
+
     def _put(self, thing_id: str, target: Optional[str]) -> Tuple[bool, Optional[Action]]:
         world, me = self.world, self.agent
         if target is None:
@@ -1680,23 +1692,30 @@ class Person:
             if "spot" not in self.state:
                 self.state["spot"] = self.stand_near(*world.thing_position(box)[:2])
             tx, ty = self.state["spot"]
+            reach = ("thing", box, world.thing_position(box)[:2])
             if box.lid and not box.open:
                 done, action = self._goto((tx, ty))
                 if not done:
                     return False, action
-                return False, Action(verb="open", target=target)
+                turned, action = self._turn_to_reach(*reach)
+                return False, action if not turned else Action(verb="open", target=target)
         elif target in world.furniture:
             furn = world.furniture[target]
             tx, ty = furn.approach or furn.center
+            reach = ("furniture", furn, furn.center)
             if furn.opens and not furn.open:            # the fridge: open it first, close it after
                 done, action = self._goto((tx, ty))
                 if not done:
                     return False, action
-                return False, Action(verb="open", target=target)
+                turned, action = self._turn_to_reach(*reach)
+                return False, action if not turned else Action(verb="open", target=target)
         else:
             return True, Action(verb="drop")
         done, action = self._goto((tx, ty))
         if not done:
+            return False, action
+        turned, action = self._turn_to_reach(*reach)
+        if not turned:
             return False, action
         if self.state.get("tries", 0) >= 2:
             return True, Action(verb="drop")

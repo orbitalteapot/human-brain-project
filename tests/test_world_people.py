@@ -183,6 +183,41 @@ def test_a_person_seeing_it_done_knows_and_one_who_does_not_does_not():
     assert "Teo thinks the ball is in the basket" in world.ask("Mara", "Where does Teo think the ball is?")
 
 
+def _teo_alone_by_the_basket(heading):
+    world = World(start="16:00", seed=1)
+    world.join("Ada")
+    for p in world.people.values():
+        p.do([])
+        p.agent.present = False
+    teo = world.person("Teo")
+    teo.agent.present = True
+    world.move_thing("basket", "floor", at=(2.5, 0.9))
+    world.place_agent("Teo", 2.88, 0.92, heading)
+    return world, teo
+
+
+def test_a_thing_at_their_feet_is_not_missed():
+    """Below the eyes' field (a ball in the basket at their feet) a thing is not looked at,
+    so not missed: the belief stays (it was lost, and the false-belief scenario failed in
+    a home where Teo stood that close)."""
+    world, teo = _teo_alone_by_the_basket(math.pi)
+    world.move_thing("ball", "basket")
+    teo.beliefs["ball"] = teo._truth(world.things["ball"])
+    for _ in range(3):
+        teo.look()
+    assert teo.where_is("ball") is not None and teo.where_is("ball").where == "basket"
+
+
+def test_a_person_turns_to_what_they_put_a_thing_in():
+    """Near enough but turned away, they turn to it first (they dropped it on the floor)."""
+    world, teo = _teo_alone_by_the_basket(0.0)                     # his back to the basket
+    ball = world.things["ball"]
+    ball.held_by, ball.on, teo.agent.holding = teo.agent.id, None, "ball"
+    teo.do([("put", "ball", "basket")])
+    world.run(10)
+    assert ball.on == "basket", ball.on
+
+
 def test_greetings_introductions_pointing_and_the_time():
     world = World(start="10:00", seed=0)
     world.join("Ada")
