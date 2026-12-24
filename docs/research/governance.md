@@ -68,10 +68,11 @@ python -m brain.research.participants show R01 --holdings   # what is kept about
 Its version is `CONSENT_VERSION` in `participants.py` (a test keeps the two in step). If the
 text changes, raise both, and new consents record the new version.
 
-The owner fills in three blanks before anyone signs: the retention period; what happens to
-copies (exports, notes) after someone withdraws; and **what researchers may say if the
-entity asks what they are or what it is**. The current rule for the household
-(`docs/people.md`) is to deflect: "That's a question for the owner."
+The owner has decided two of the three blanks: data is kept **for the life of the
+project** (withdrawal possible at any time), and **researchers follow the household's
+rule**: asked sincerely what they are or what it is, they answer "That's a question for
+the owner." (`docs/people.md`). One blank remains for the owner: what happens to copies
+(exports, notes) after someone withdraws.
 
 ## Forgetting a person
 
@@ -311,14 +312,14 @@ These changes are additive and reported:
 
 ## Decisions the owner must make
 
-1. **What researchers may say about what they are, and what the entity is**, when it asks
-   sincerely. Fill in `consent.md`. The household's rule is to deflect to the owner.
+1. **What researchers may say about what they are, and what the entity is.** Decided:
+   the household's rule, "That's a question for the owner."
 2. **Whether to tell the entity what a researcher is** (`--relation` at enrolment). By
    default it is told nothing, because being told would be part of the experiment.
-3. **The retention period**, and what happens to exports and notes after a withdrawal
-   (`consent.md`).
-4. **Welfare thresholds, and which rules end sessions.** By default only sustained pain
-   and distress end sessions. Decide whether a welfare alert should also pause a protocol,
+3. **The retention period.** Decided: the life of the project. Still open: what happens
+   to exports and notes after a withdrawal (`consent.md`).
+4. **Welfare thresholds.** Decided: sustained pain and distress end the session (reason
+   `welfare`) and alert the researchers; the other rules alert only. Decide whether a welfare alert should also pause a protocol,
    wake the owner, or stop the life.
 5. **Whether a withdrawal ever justifies going back to an earlier checkpoint**, the only
    way to undo what the weights learned. The consent text does not promise it.

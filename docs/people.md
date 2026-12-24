@@ -19,6 +19,10 @@ The world walks them where they decide to go and handles the physics.
   models. They deflect to the owner ("that's a question for the owner"). The owner
   chooses when and how the being learns the nature of its world. Outside such questions
   they stay in character.
+- **Researchers and guests follow the same rule.** A real person visiting for the
+  research answers a sincere question about what they are, or what it is, with "that's a
+  question for the owner" (`docs/research/consent.md`), so every session runs under one
+  rule.
 - **A housemate.** Besides Mara, Teo and Ilse, a fourth person lives in the house: at
   home in the evenings and asleep there at night, so the being is rarely alone for
   long. The owner can edit the role card.

@@ -58,7 +58,10 @@ the owner's own devices.
 ## How long
 
 For as long as the project runs and the owner keeps the entity living, unless you
-withdraw. **Retention (the owner fills this in before anyone signs):** \_\_\_\_\_\_\_\_\_\_\_\_\_\_\_
+withdraw. **Retention, as the owner decided:** your words, voice prints and face views are
+kept for the life of the project, so that how the entity develops can be studied across
+years. You can withdraw and be forgotten at any time (below); nothing is kept past the
+end of the project.
 
 ## Your rights
 
@@ -112,14 +115,11 @@ learns the nature of its world. The current rule for the household is this: if t
 entity sincerely asks what they are, they do not claim to be human and do not reveal that
 they are models. They say **"That's a question for the owner."** (`docs/people.md`).
 
-**For researchers and guests, the owner's rule is (tick one and fill in):**
-
-- [ ] The same as the household: do not claim to be human or say what you are. Answer
-  "That's a question for the owner."
-- [ ] You may say: \_\_\_\_\_\_\_\_\_\_\_\_\_\_\_
-
-**If it asks what it is, you may say:** \_\_\_\_\_\_\_\_\_\_\_\_\_\_\_
-(If this is left blank: "That's a question for the owner.")
+**For researchers and guests, the owner's rule is the same as the household's:** if it
+sincerely asks what you are, or what it is, do not claim to be human, do not say what you
+are or what it is, and answer **"That's a question for the owner."** Every session runs
+under this one rule, so no protocol differs from another in what the entity is told.
+Note in the session (a marker or a note) whenever it asks.
 
 ## Its welfare
 
