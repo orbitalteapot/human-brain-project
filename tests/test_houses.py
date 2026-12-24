@@ -10,7 +10,10 @@ worlds (docs/houses.md).
 * the scenarios still run in the designed house; a life notes its move into the home;
 * the household lives in each imported home, its routines' spots mapped to the home's own
   (world/household_spots.py): in by the way in or by the front door, no fire lit and no
-  dinner cooked where there is no hearth or stove, and nothing said about them.
+  dinner cooked where there is no hearth or stove, and nothing said about them;
+* the realistic world (Godot) does the same: the same spot report for every house, the
+  household's day in the homes, the fridge opened and shut by the being and by Mara, and the
+  research scenarios staged and played there (tests/godot_people_checks.gd and the socket).
 
 The Godot tests need a Godot 4.3+ binary (GODOT_BIN); the camera test also xvfb-run.
 """

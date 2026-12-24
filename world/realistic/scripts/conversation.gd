@@ -4,10 +4,10 @@
 # cannot drift apart).
 #
 # The soak (docs/soak.md, finding A) found the household answering every line the being said,
-# all day. A person here talks like a person instead. Each person has one Conversations, and
-# it decides, for each line said to them, whether they take a turn. Whatever then speaks the
-# turn (the template, the person's own model through minds.gd, or a model hosting them through
-# the person-runner) speaks only the turns given here:
+# all day. A person here talks like a person instead. Each person has one of these
+# (Conversation.new(seed), people.gd), and it decides, for each line said to them, whether
+# they take a turn. Whatever then speaks the turn (the template, the person's own model through
+# minds.gd, or a model hosting them through the person-runner) speaks only the turns given here:
 #
 # * One answer a turn. Lines said to them while their answer is still to come (on their lips,
 #   or their model still thinking) are part of the same turn: heard, not answered again. A
