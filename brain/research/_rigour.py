@@ -30,7 +30,7 @@ from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Sequ
 
 import numpy as np
 
-from .record import DEFAULT_ROOT, FORGOTTEN, RecordLocked, ResearchRecord, day_files, list_sessions
+from .record import DEFAULT_ROOT, FORGOTTEN, RecordLocked, day_files, list_sessions
 
 PathLike = Union[str, Path]
 #: Where the life's research API is when the caller does not say (the Spark runs both).
@@ -65,11 +65,16 @@ class RowWriter:
         self.log = log
 
     def write(self, kind: str, data: Dict[str, Any], who: str = "") -> Dict[str, Any]:
+        from .recorder import RecorderUnavailable, open_writer
+
         try:
             options = {"clock": self.clock} if self.clock is not None else {}
-            with ResearchRecord(self.root, **options) as record:
+            # the record's writer process when $HBP_RECORD_SOCKET names it (the owner may
+            # write there); an account that may not write the record (the research page)
+            # goes through the life's API
+            with open_writer(self.root, **options) as record:
                 return record.event(kind, data, who=who)
-        except RecordLocked:
+        except (RecordLocked, PermissionError, RecorderUnavailable):
             pass
         return self._through_life(kind, data, who)
 

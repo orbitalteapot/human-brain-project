@@ -962,12 +962,17 @@ class Deliverer:
                 if error.status:                 # the life answered, and refused: do not go round it
                     raise
                 self.log(f"[battery] the life did not answer ({error}); writing its record directly")
+        from .recorder import RECORDER_ERRORS, open_writer
+
         try:
-            with ResearchRecord(self.record) as record:
+            with open_writer(self.record) as record:     # the writer process's, when there is one
                 record.event(kind, data)
         except RecordLocked:
             raise StepFailed(f"the life holds {self.record} but its API did not answer: the measure "
                              f"stays in the experiment's record only") from None
+        except RECORDER_ERRORS as error:
+            raise StepFailed(f"the record's writer did not take the measure ({error}): it stays in "
+                             f"the experiment's record only") from None
         self.delivered.append(f"{data.get('name')} into {self.record}")
 
 

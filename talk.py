@@ -104,19 +104,26 @@ def open_research(args):
     open_research``); a conversation whose welfare rules cannot be read does not start."""
     from brain.research.capture import open_capture, research_root
     from brain.research.record import RecordLocked
+    from brain.research.recorder import RECORDER_ERRORS
 
     root = research_root(args)
     if root is None:
         return None
+    socket = getattr(args, "research_socket", None)          # the record's writer process
     try:
-        capture = open_capture(root, state_hz=args.research_state_hz, token=False, welfare=True)
+        capture = open_capture(root, state_hz=args.research_state_hz, token=False, welfare=True,
+                               socket=socket)
     except RecordLocked:
         print(f"[research] {root} is being written by another process (the life?); this "
               f"conversation is not recorded there. --research-root records it elsewhere.")
         return None
+    except RECORDER_ERRORS as error:
+        print(f"[research] {error}; this conversation is not recorded.")
+        return None
     except ValueError as error:                 # research/welfare.toml: said where, never guessed
         raise SystemExit(f"Not talking: the welfare rules cannot be read: {error}") from error
-    print(f"[research] recording this conversation into {root}")
+    print(f"[research] recording this conversation into "
+          f"{capture.record.record_root if capture.remote else root}")
     return capture
 
 
