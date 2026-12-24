@@ -52,6 +52,10 @@ python -m brain.research.participants show R01 --holdings   # what is kept about
   about what they are, unless the owner passes `--relation`. The entry gets `"enrolled":
   {"date", "with": ["voice", "look"]}`.
 - The file holds names, so it is written owner-only (mode 0600).
+- **Sessions are checked against it** when it exists (`record.check_participants`, for
+  the API and the command line alike): a participant who withdrew is refused. Their name
+  is kept nowhere, so this finds them by pseudonym (`R02`). A name the registry does not
+  have may take part, and a `note` row in the session says so.
 
 ## Consent
 
@@ -201,13 +205,15 @@ This text is in every report and in the consent text:
 ## Welfare
 
 `brain/research/welfare.py` runs rules over the `state` rows the life writes. The life
-attaches it once its record is open. This is **the one line for `live_in_world.py`**,
-right after the `ResearchRecord` is made:
+attaches it as soon as its record is open (`live_in_world.open_research`, through
+`Capture.watch_welfare`: one monitor per record, `Living.welfare`), which comes to:
 
 ```python
 from brain.research.welfare import attach
 self.welfare = attach(self.record)       # research/welfare.toml, or the defaults
 ```
+
+A forked life (`protocols.md`) attaches the same rules to its experiment's record.
 
 `attach(record, config_path=None)` appends `monitor.observe` to `record.listeners`. A
 mistake in `research/welfare.toml` raises an error that names the file and the key, and
@@ -255,9 +261,19 @@ line, so worse-then-better is not "steadily worse".
      other process;
    - `monitor.on_alert` hooks, called with each alert.
 
-   A natural API call is `GET /api/research/alerts` → `current().newest(20)`.
+   The life's research API serves them: `GET /api/research/alerts` (the newest alerts of
+   the monitor on its record, and the pause below); `python -m brain.research alerts`.
 3. If the rule says `end_sessions = true`, ends the open research sessions with reason
-   `"welfare"` (only the worsening session, for `worsening`).
+   `"welfare"` (only the worsening session, for `worsening`). Then, as the owner decided:
+   - **a protocol in progress stops at once** (`protocols.md`): the runner sees its
+     session ended, writes `{"do": "stopped", "reason": "welfare"}` and asks nothing more;
+   - **no new research session may begin until after the entity's next night**: the API
+     answers 423 with the reason in words, and `ResearchRecord.begin` refuses the same
+     way (`ResearchPaused`). The pause is read from the record: a `welfare` row that ended
+     sessions, later than the newest night `report` row. It survives restarts. The next
+     night's report lifts it; the owner can lift it sooner with
+     `python -m brain.research resume --reason TEXT` (on the life's machine), which writes
+     a `welfare.resume` row with the reason.
 
 A rule that raises an error is noted in the record once and stops. The other rules keep
 watching, and the listener is never dropped.
@@ -320,18 +336,22 @@ These changes are additive and reported:
    finished pseudonymised analyses may stay; raw exports and notes are deleted.
 4. **Welfare thresholds.** Decided: sustained pain and distress end the session (reason
    `welfare`), stop any protocol in progress, alert the researchers, and pause new
-   research sessions until after its next night; the other rules alert only. Decide whether a welfare alert should also pause a protocol,
-   wake the owner, or stop the life.
+   research sessions until after its next night; the other rules alert only. All of
+   this is in place (above, "What a firing does"). Still open: whether an alert should
+   also wake the owner, or stop the life.
 5. **Whether a withdrawal ever justifies going back to an earlier checkpoint.** Decided:
    never; its life only moves forward.
 6. **Whose voices and faces are enrolled.** Decided: anyone who consents, researcher or
    guest; without consent, words and movement only.
 7. **Who sees the un-pseudonymised record.** Decided: every enrolled researcher may get
-   identified exports (the research page runs with `--allow-identified`); exports are
-   still pseudonymised unless identified ones are asked for. The owner holds the API
-   token and gives a copy to each researcher.
+   identified exports (the research page runs with `--allow-identified`:
+   `deploy/systemd/hbp-research-page.service`); exports are still pseudonymised unless
+   identified ones are asked for. The owner holds the API token and gives a copy to each
+   researcher.
 9. **Research sessions are learned from by default** (decided): the night learns from
-   them like the rest of its life, unless a session or protocol says `learn = false`.
-   Protocols that deliberately perturb it run **on a copy by default** (decided).
+   them like the rest of its life, unless a session or protocol says `learn = false`
+   (`learn` defaults to true in the API, the command line and a protocol file).
+   Protocols that deliberately perturb it run **on a copy by default** (decided): a
+   protocol run with neither `--fork` nor `--live` runs on a fork.
 8. **Stopping the household's runner before a withdrawal**, so their memories are not
    written back.

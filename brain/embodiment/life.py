@@ -146,9 +146,16 @@ def decide(model, outputs: Dict[str, torch.Tensor], moments: Sequence[Moment], t
         option = int(choice.target[row])
         actions.append(action_of(choice.raw[row], int(choice.verb[row]),
                                  moment.target_of(option), say))
+    # The policy it chose from (what the research record samples as ``policy``): the
+    # verb distribution and the chance of speaking, at the temperature it sampled with.
     record = {"raw": choice.raw.float().cpu(), "verb": choice.verb.cpu(),
               "target": choice.target.cpu(), "speak": choice.speak.float().cpu(),
               "value": chosen["value"].float().cpu()}
+    distribution = chosen.get("distribution") or {}
+    if "verb_logits" in distribution and "speak_logit" in distribution:
+        t = max(float(temperature), 1e-3)
+        record["verb_probs"] = torch.softmax(distribution["verb_logits"].float() / t, dim=-1).cpu()
+        record["speak_p"] = torch.sigmoid(distribution["speak_logit"].float()).cpu()
     return actions, record
 
 
@@ -440,6 +447,17 @@ class Recorder:
             for k, image in enumerate(window):
                 out[count - len(window) + k] = image.float() / 255.0
             tick.video = out
+
+    def gap(self) -> None:
+        """What is lived from here is not to be learned from (a research session asked
+        so, ``docs/research/capture.md``), or that has just ended: the stretch in progress
+        is dropped (shorter than a stretch, it cannot be trained or closed), and the next
+        stretch starts fresh — memory is not carried across the gap, and no frame from
+        before it leads the next stretch's window."""
+        self._leads.pop(self.lived, None)
+        self.open = []
+        self._before = []
+        self.lived += 1
 
     def __len__(self) -> int:
         return len(self.stretches) * self.length + len(self.open)

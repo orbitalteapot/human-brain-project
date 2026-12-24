@@ -123,6 +123,12 @@ the Godot world.
 
 ![The owner's view in the realistic world (placeholder geometry)](docs/life-owner-view.png)
 
+**Research.** Researchers visit it in the house and analyse a tamper-evident record of
+everything it lived (`docs/research/`: the record, capture, protocols, analysis,
+governance and consent, visiting). **A robot body, later:** the house, body and senses are
+being made to match a humanoid robot, and `docs/robot.md` describes the bridge into one
+and the hard safety layer between them.
+
 ## Start here
 
 ```bash

@@ -68,6 +68,12 @@ Commands, typed at the prompt:
   /sleep [minutes]  consolidate what it was told into its weights (default 20), then
                     carry on; kept and saved only if it did not forget
   /quit
+
+The research record (docs/research/capture.md): what is said here, its thoughts and
+replies, its inside after each turn, and the measures above (/aware, /embodied,
+/practice, /selfother, /memory) go into research/ beside the checkpoints
+(--research-root; --no-research). While a life is writing that record, this conversation
+is not recorded there (one process writes it) and says so.
 """
 
 from __future__ import annotations
@@ -89,7 +95,26 @@ from brain.memory import EpisodicStore, MindState
 from brain.runlock import choose_device, explain
 
 
-def main() -> None:
+def open_research(args):
+    """The research record this conversation writes, or None: ``--no-research``, or a
+    life is writing it (one process writes the record; the conversation goes on)."""
+    from brain.research.capture import open_capture, research_root
+    from brain.research.record import RecordLocked
+
+    root = research_root(args)
+    if root is None:
+        return None
+    try:
+        capture = open_capture(root, state_hz=args.research_state_hz, token=False)
+    except RecordLocked:
+        print(f"[research] {root} is being written by another process (the life?); this "
+              f"conversation is not recorded there. --research-root records it elsewhere.")
+        return None
+    print(f"[research] recording this conversation into {root}")
+    return capture
+
+
+def main(argv=None, read=input) -> None:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
@@ -128,7 +153,13 @@ def main() -> None:
                         help="turns between policy updates")
     parser.add_argument("--preset", default=None)
     parser.add_argument("--set", action="append", metavar="field=value")
-    args = parser.parse_args()
+    parser.add_argument("--who", default="you",
+                        help="who is talking, as the research record knows them (default: you)")
+    from brain.research.capture import add_arguments as research_arguments
+
+    research_arguments(parser)                      # research
+    args = parser.parse_args(argv)
+    research = open_research(args)                  # research
 
     cfg = load_config(args.checkpoint, args.set, args.preset)
     choice, lock = choose_device(args.device, args.checkpoint.parent)
@@ -189,6 +220,7 @@ def main() -> None:
                       body=nerves.body)
     toolbox, self_model = mind.toolbox, mind.self_model
     felt = mind.body.recent_events(1)[-1].seq if mind.body.recent_events(1) else 0
+    journal = mind.journal                          # research: aside while learning is off
 
     # What it may change about itself — the owner's settings, never its own.
     from brain.guard import containment
@@ -205,6 +237,19 @@ def main() -> None:
     if args.self_change == "auto" or toolbox.self_approval:
         print(f"Containment {'holds' if held else 'does NOT hold'}: {why}"
               + ("" if held else " — its changes and helpers will wait for you."))
+    if research is not None:                        # research
+        research.watch_model(brain)
+        research.watch_toolbox(toolbox)
+        research.watch_gate(mind.selfchange)
+        research.life_start(checkpoint=args.checkpoint, world="terminal", via="talk.py",
+                            preset=args.preset, modalities=cfg.modalities)
+
+    def learning() -> bool:
+        return research is None or research.learning()
+
+    def measured(name: str, lines, result=None, **extra) -> None:
+        if research is not None:
+            research.measure(name, result, lines=list(lines), **extra)
 
     show_trace = True
     turns = 0
@@ -212,7 +257,7 @@ def main() -> None:
     try:
         while True:
             try:
-                message = input("you> ").strip()
+                message = read("you> ").strip()
             except (EOFError, KeyboardInterrupt):
                 break
             if not message:
@@ -292,26 +337,39 @@ def main() -> None:
                     from brain.eval.awareness import awareness_lines, run_battery
 
                     print("Planting perturbations in moments of this conversation and measuring...")
-                    for line in awareness_lines(run_battery(mind)):
+                    results = run_battery(mind)
+                    lines = awareness_lines(results)
+                    for line in lines:
                         print(line)
+                    measured("aware", lines, result=results)          # research
                 elif command == "embodied":                        # embodiment
                     from brain.eval.embodied import embodied_command
 
-                    for line in embodied_command(mind.session.model, mind.session.cfg,
-                                                 age_years=mind.session.state.age_years):
+                    lines = list(embodied_command(mind.session.model, mind.session.cfg,
+                                                  age_years=mind.session.state.age_years))
+                    for line in lines:
                         print(line)
+                    measured("embodied", lines)                     # research
                 elif command == "practice":
                     from brain.agency.practice import practice_command
 
-                    for line in practice_command(mind, int(argument) if argument.isdigit() else 20,
-                                                 corpus=args.corpora, logs=args.checkpoint):
+                    # research: practised inside a session that asked not to be learned
+                    # from, it is measured and recorded, not logged for the night
+                    lines = list(practice_command(mind, int(argument) if argument.isdigit() else 20,
+                                                  corpus=args.corpora,
+                                                  logs=args.checkpoint if learning() else None))
+                    for line in lines:
                         print(line)
+                    measured("practice", lines, items=int(argument) if argument.isdigit() else 20)
                 elif command == "selfother":
                     from brain.eval.selfother import selfother_command
 
                     print("Asking it questions it never practised, from where it is now...")
-                    for line in selfother_command(mind, corpus=args.corpora, logs=args.checkpoint):
+                    lines = list(selfother_command(mind, corpus=args.corpora,
+                                                   logs=args.checkpoint if learning() else None))
+                    for line in lines:
                         print(line)
+                    measured("selfother", lines)                    # research
                 elif command in {"tools", "pending", "show", "approve", "reject"}:
                     print(tool_command(toolbox, command, argument))
                 elif command == "trace":
@@ -322,9 +380,12 @@ def main() -> None:
                     life = session.life
                     voice = (None if mind.instruments.voice is None else
                              lambda prompt: mind.instruments.word(prompt, purpose="reply"))
-                    print("\n".join(memory_command(life, argument) if command == "memory" else
-                                    people_command(life) if command == "people" else
-                                    diary_command(life, args.checkpoint, argument, voice)))
+                    lines = (memory_command(life, argument) if command == "memory" else
+                             people_command(life) if command == "people" else
+                             diary_command(life, args.checkpoint, argument, voice))
+                    print("\n".join(lines))
+                    if command == "memory":                         # research
+                        measured("memory", lines, argument=argument)
                 elif command == "sleep":
                     try:
                         report = sleep_live(
@@ -342,11 +403,30 @@ def main() -> None:
                     print(f"Unknown command /{command}. /help lists them.")
                 continue
 
+            # >>> research: what was said, as heard; inside a session that asked not to be
+            # learned from, what it is told goes aside (journal.txt.unlearned)
+            heard_row, sample = None, False
+            if research is not None:
+                from brain.research.capture import held_journal
+
+                mind.journal = journal if learning() or journal is None else held_journal(journal)
+                heard_row = research.words(message, speaker=args.who, via="terminal")
+                sample = research.state_due()
+            # <<< research
             try:
-                result = mind.turn(message)
+                result = mind.turn(message, args.who)
             except Exception as error:              # report it; keep the conversation
                 print(f"  [that turn failed: {type(error).__name__}: {error}]\n")
                 continue
+            if research is not None:                                       # research
+                from brain.research.capture import inner_state, mind_policy
+
+                policy = mind_policy(mind)
+                research.turn(result, to=args.who, via="terminal", policy=policy,
+                              answers=heard_row["seq"] if heard_row is not None else None)
+                if sample:
+                    research.state({**inner_state(session), "policy": policy,
+                                    "learning": learning()})
             if show_trace and result["deliberation"]:
                 steps = " → ".join(
                     f"{t['action']}({t['p']:.2f})" for t in result["deliberation"]
@@ -362,11 +442,14 @@ def main() -> None:
             print(f"being> {result['reply'] or '…'}\n")
 
             turns += 1
-            if turns % max(args.learn_every, 1) == 0:
+            if turns % max(args.learn_every, 1) == 0 and learning():       # research
                 update = mind.improve()
                 if update and show_trace:
                     print(f"  [learned from its last choices: policy {update['policy']:+.4f}]")
     finally:
+        if research is not None:                    # research
+            research.life_stop(reason="the conversation ended", turns=turns)
+            research.close()
         nerves.stop()
         if getattr(getattr(brain, "feature_source", None), "pool", None) is not None:
             brain.feature_source.pool.stop()

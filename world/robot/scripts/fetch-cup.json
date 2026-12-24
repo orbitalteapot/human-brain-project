@@ -1,0 +1,15 @@
+{
+  "name": "fetch-cup",
+  "about": "Look at the cup on the kitchen counter, walk to it, take hold of it, turn round, put it down.",
+  "start": [8.5, 6.2, 1.5708],
+  "people": false,
+  "steps": [
+    {"skill": "look_at", "target": "cup"},
+    {"skill": "walk_to", "target": "cup"},
+    {"skill": "grasp", "target": "cup"},
+    {"skill": "turn", "angle": 3.1416},
+    {"wait": 1.0},
+    {"skill": "release"},
+    {"wait": 1.0}
+  ]
+}

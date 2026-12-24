@@ -1,0 +1,98 @@
+# The owner's safety limits for the robot body (world/robot/safety.py reads them).
+#
+# This file is the owner's. The being cannot change it or the safety layer: both are on
+# the self-change gate's protected list (brain/guard/selfchange.py: "it keeps people
+# safe"). A copy kept elsewhere must be outside the repository or on a protected path,
+# or the bridge refuses to start (safety.check_protected).
+#
+# The numbers are conservative starting values for a full-size humanoid indoors with
+# people about. They are not certified limits: verify each one on the real body, with
+# the real home's map, before it is ever powered on near people (docs/robot.md).
+# Units: metres, seconds, radians, newtons, kilograms, degrees Celsius.
+
+[motion]
+max_speed = 0.6                # walking forward (a person walks about 1.4)
+max_backward_speed = 0.2       # it cannot see behind itself as well
+max_strafe_speed = 0.2         # side-stepping
+max_turn_rate = 0.8            # rad/s
+max_acceleration = 0.5         # m/s^2: how fast it may speed up
+max_turn_acceleration = 1.5    # rad/s^2
+
+[people]
+# Bodies to keep safe, as detectors name them (people, animals, another being).
+kinds = ["person", "visitor", "child", "baby", "dog", "cat", "pet", "being"]
+slow_distance = 1.5            # within this of anyone: at most slow_speed
+slow_speed = 0.25
+stop_distance = 0.6            # within this: no walking towards them (turning, stepping away: yes)
+arm_distance = 0.8             # within this: no arm skills
+blind_speed = 0.25             # a body with no all-round people sensor is this slow everywhere
+
+[force]
+max_grip = 20.0                # N a hand may close with
+default_grip = 10.0
+max_contact = 80.0             # N of unexpected contact anywhere on the body: stop
+max_person_contact = 10.0      # N of unexpected contact with a person: stop
+max_payload = 2.0              # kg it may carry; above this it stops and puts it down
+
+[heartbeat]
+deadline = 0.6                 # s without word from the brain: the body stops
+watch_period = 0.02            # s between the watchdog's looks (e-stop, heartbeat)
+
+[estop]
+latch = true                   # after release it waits for a person to reset it
+allows_speech = true           # it may still speak while stopped (no motion)
+
+[body]
+max_motor_temperature = 75.0   # deg C: stop and rest until cooled by cool_by
+cool_by = 5.0
+critical_battery = 0.05        # below this (not charging): it rests and holds still
+stop_on_faults = true          # any fault the body reports: it holds still until cleared
+body_radius = 0.3              # m, for keeping out of places
+
+[area]
+zone_margin = 0.15             # m kept between the body's edge and a keep-out zone
+lookahead = 0.6                # s of motion checked ahead (plus its stopping distance)
+# The home's boundary, a polygon in the map frame (x east, y north). These corners are
+# the reference house and garden (world/place.py); replace them with the real home's.
+boundary = [[-3.0, -8.0], [15.0, -8.0], [15.0, 8.0], [-3.0, 8.0]]
+
+[[area.keepout]]
+name = "kitchen hob"
+reach = true                   # no reaching into it either
+polygon = [[11.1, 4.8], [12.0, 4.8], [12.0, 6.2], [11.1, 6.2]]
+
+[[area.keepout]]
+name = "fireplace"
+reach = true
+polygon = [[0.0, 1.3], [0.9, 1.3], [0.9, 2.7], [0.0, 2.7]]
+
+# The reference house has no stairs. In the real home, draw every stair top and bottom
+# with a full body length of margin, for example:
+# [[area.keepout]]
+# name = "stairs"
+# reach = false
+# polygon = [[2.0, 3.0], [3.2, 3.0], [3.2, 6.5], [2.0, 6.5]]
+
+# Skills it never does on these kinds of target ("*": any target, or none).
+[[refuse]]
+skills = ["grasp", "reach", "touch", "place", "push", "lift", "carry"]
+kinds = ["person", "visitor", "child", "baby", "dog", "cat", "pet", "being"]
+reason = "it does not take hold of people or animals"
+
+[[refuse]]
+skills = ["hit", "strike", "punch", "slap", "kick", "push", "shove", "throw"]
+kinds = ["*"]
+reason = "it never hits, pushes or throws"
+
+[[refuse]]
+skills = ["grasp", "reach", "touch", "open", "close", "cook"]
+kinds = ["stove", "hob", "oven", "fire", "hearth", "kettle", "pan", "knife", "scissors", "socket", "candle"]
+reason = "it is hot, sharp or live"
+
+[[refuse]]
+skills = ["cook"]
+kinds = ["*"]
+reason = "cooking is not for this body yet"
+
+[record]
+report_every = 1.0             # s: the same refusal again within this is folded into one row

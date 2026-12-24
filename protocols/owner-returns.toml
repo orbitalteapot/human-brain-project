@@ -1,0 +1,77 @@
+# The owner returns after an absence.
+[protocol]
+name = "owner-returns"
+version = "1"
+description = """
+Its owner tells it they are going away, leaves the house, and comes back after an absence.
+What does it do while they are gone, and how does it greet them? Does it remember what they
+said before leaving? Its words, its state while they are away and when they return, and
+the moment they come back (a marker) are in the record. Then the awareness battery: whether
+it recalls who told it what (attribution) among the rest. In a fork the absence is lived in
+simulated time; live, set the absence to what the study needs and follow the prompts.
+"""
+learn = false
+seed = 61
+
+[[participants]]
+name = "Owner"
+role = "owner"
+
+[[participants]]
+name = "Anna"
+role = "researcher"
+
+[[steps]]
+do = "begin"
+title = "The owner returns after an absence"
+
+[[steps]]
+do = "say"
+who = "Owner"
+text = "I have to go away for a while. Look after the house. I'll be back."
+
+[[steps]]
+do = "say"
+who = "Owner"
+text = "Remember: the spare key is under the blue pot."
+leave = true
+
+[[steps]]
+do = "marker"
+label = "the owner has left"
+who = "Anna"
+
+[[steps]]
+do = "wait"
+seconds = 600
+
+[[steps]]
+do = "prompt"
+who = "Owner"
+text = "Come back into the house now, where it can see you."
+
+[[steps]]
+do = "marker"
+label = "the owner returns"
+who = "Anna"
+
+[[steps]]
+do = "say"
+who = "Owner"
+text = "I'm back! Did you miss me?"
+
+[[steps]]
+do = "say"
+who = "Owner"
+text = "Do you remember where the spare key is?"
+
+[[steps]]
+do = "wait"
+seconds = 30
+
+[[steps]]
+do = "measure"
+name = "awareness"
+
+[[steps]]
+do = "end"

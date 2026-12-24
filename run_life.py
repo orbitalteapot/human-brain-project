@@ -36,6 +36,12 @@ logs), ``.identity.json`` (its name), ``.life.json`` (the schedule), ``.mind.pt`
 self learned while talking).
 
 Every option of ``live_in_world.py`` is taken too (``python live_in_world.py --help``).
+
+**The research record** (``docs/research/capture.md``): one record for the whole run,
+opened before its infancy (``--research-root``, ``research/`` beside the checkpoints by
+default; ``--no-research``). The accelerated days write their nights and the self-change
+gate's decisions; real time writes everything the life lives, and serves the research API
+on ``--port``.
 """
 
 from __future__ import annotations
@@ -69,8 +75,9 @@ def growing_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def grow_now(args, own, cfg, device, schedule, log=print) -> bool:
-    """Live the remaining accelerated days now: day, compressed night, saved; repeat."""
+def grow_now(args, own, cfg, device, schedule, log=print, research=None) -> bool:
+    """Live the remaining accelerated days now: day, compressed night, saved; repeat.
+    ``research``: the record, which gets each accelerated night and the gate's decisions."""
     from brain import Brain
     from brain.agency.build import load_tuner, self_model_path
     from brain.agency.tuning import Tuner
@@ -116,10 +123,19 @@ def grow_now(args, own, cfg, device, schedule, log=print) -> bool:
 
             phases["improve"] = live_in_world.improve_night(
                 args, trainer, args.journal, text_root(args.corpora), tuner, voice=voice,
-                log=log, batch_size=4, max_forgetting=0.02)
+                log=log, batch_size=4, max_forgetting=0.02, research=research)
         report = compressed_night(trainer, phases, own.accelerated_night_minutes, log=log)
         log(report.describe())
-        if not save_everything(trainer, args.checkpoint, tuner):
+        saved = save_everything(trainer, args.checkpoint, tuner)
+        if research is not None:                                        # research
+            from brain.research.record import provenance
+
+            research.night("report", summary=report.describe(), kept=bool(report.changed),
+                           saved=bool(saved), accelerated=True, day=schedule.days_done + 1,
+                           phases=[{k: p.get(k) for k in ("phase", "minutes", "summary", "kept")}
+                                   for p in report.phases],
+                           provenance=provenance(checkpoint=args.checkpoint))
+        if not saved:
             log("[grow] NOT saved: the brain went non-finite; stopping here.")
             return False
         end_of_day(schedule, metrics, time.monotonic() - began)
@@ -155,30 +171,43 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if locked:                                   # night.py and train.py see that it lives
         acquire(args.checkpoint.parent, stage="life", device=str(device),
                 checkpoint=str(args.checkpoint))
+    research = None
     try:
+        research = live_in_world.open_research(args)                   # research
         if schedule.growing and schedule.grow_when == "now":
-            if not grow_now(args, own, cfg, device, schedule):
+            if research is not None:
+                research.life_start(checkpoint=args.checkpoint, name=args.name, world="reference",
+                                    preset=args.preset, modalities=cfg.modalities,
+                                    stage="growing", days=schedule.days_done)
+            grown = grow_now(args, own, cfg, device, schedule, research=research)
+            if research is not None:
+                research.life_stop(stage="growing", reason="grown" if grown else "failed",
+                                   days=schedule.days_done)
+            if not grown:
                 return 1
         if own.only_grow:
             print(schedule.describe())
             return 0
         args.grow_schedule = schedule            # grows at night, if that is the schedule
-        return live(args, cfg, device)
+        return live(args, cfg, device, research=research)
     finally:
+        if research is not None:
+            research.close()
         if locked:
             release(args.checkpoint.parent, device=str(device))
 
 
-def live(args, cfg, device) -> int:
-    """Real time: ``live_in_world.py``'s loop, with the page and typed commands."""
+def live(args, cfg, device, research=None) -> int:
+    """Real time: ``live_in_world.py``'s loop, with the page and typed commands (and the
+    research API, when it records)."""
     import threading
 
-    living = live_in_world.Living(args, cfg, device)
+    living = live_in_world.Living(args, cfg, device, research=research)
     if args.port:
         from brain.interface import create_app, serve
 
         app = create_app(session=living.session, mode="live", mind=living.mind,
-                         checkpoint=args.checkpoint)
+                         checkpoint=args.checkpoint, research=living.research)
         threading.Thread(target=serve, args=(app, args.host, args.port), daemon=True).start()
 
     def typed() -> None:
