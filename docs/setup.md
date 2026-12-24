@@ -372,21 +372,51 @@ chain through every anchor and says plainly if anything was rewritten since one 
 HBP_RECORD_SOCKET=/run/hbp-record/record.sock`: the researcher commands without `--life`
 (`python -m brain.research begin|end|mark|note|resume`), preregistration and blind coding
 write through the writer as you; reading (`verify`, reports, exports, the page) reads the
-files. **Forgetting someone** (`participants withdraw`) and enrolling with `--` rewrite the
-record and the life's stores, which belong to two accounts: stop both
-(`sudo systemctl stop hbp-life hbp-record`), push an anchor
-(`sudo systemctl start hbp-anchor`), lend the record to the life's account for that one run
-(`sudo chown -R hbp-life /srv/hbp/research`), run it as the life's account (`sudo -u
-hbp-life env HOME=/srv/hbp/life /srv/hbp/code/.venv/bin/python -m brain.research.participants
---root /srv/hbp/research withdraw R01 ...`, from `/srv/hbp/life/human-brain-project`), then
-`sudo deploy/accounts.sh --owner $USER` (takes the record back), `anchor check` (forgetting
-keeps every hash, so every anchor still holds) and start both again. Adding a participant
-to the registry alone (no enrolment): `sudo -u hbp-record /srv/hbp/code/.venv/bin/python -m
-brain.research.participants --root /srv/hbp/research add ...`, from `/srv/hbp/code`, while
+files. Adding a participant to the registry: `sudo -u hbp-record /srv/hbp/code/.venv/bin/python
+-m brain.research.participants --root /srv/hbp/research add ...`, from `/srv/hbp/code`, while
 everything runs (the writer reads the registry at each session's start). It writes the
 registry, the person's join token (`/srv/hbp/research/join/`, the record account's alone:
-0700, the token 0600) and the visitors file (`/srv/hbp/research/visitors.json`, readable by
-your group) together; copy the visitors file to the world PC.
+0700, the token 0600) and the visitors file (`/srv/hbp/research/visitors.json`, beside the
+registry, readable by your group) together; copy the visitors file to the world PC.
+
+**Forgetting someone** spans both accounts' files, and each account does its own part
+(`docs/research/governance.md`, "Two passes, one plan"). Stop the life, keep the writer
+running, and run the one command as yourself:
+
+```bash
+sudo systemctl stop hbp-life hbp-battery.service hbp-battery.timer hbp-night.timer
+.venv/bin/python -m brain.research.participants --root /srv/hbp/research \
+    --visitors-file /srv/hbp/research/visitors.json withdraw R01 --dry-run
+.venv/bin/python -m brain.research.participants --root /srv/hbp/research \
+    --visitors-file /srv/hbp/research/visitors.json withdraw R01      # type R01 to go on
+sudo systemctl start hbp-life hbp-battery.timer hbp-night.timer
+```
+
+The record pass runs inside the writer, which lets only your account ask. The life pass
+runs as `hbp-life` through `sudo -u hbp-life` (sudo may ask for your password). It finds
+the life's stores from the life's own settings (`/etc/hbp/life.env`) in its clone, its
+forks under `experiments/` included. Nothing runs as root, and nothing is lent. If it stops
+part-way, the report says which pass, and the same command finishes it. Forgetting keeps
+every hash, so every anchor still holds (`anchor check`). The household's memories are on
+the world PC: forget them there first, with `world.people_host` stopped (`python -m
+brain.research.governance household NAME --pseudonym R01 --household-memory world/.people`).
+Then copy the visitors file there (it is the record account's to write: if the command
+says it was not written, `sudo -u hbp-record /srv/hbp/code/.venv/bin/python -m
+brain.research.participants --root /srv/hbp/research visitors` writes it). `docs/operations.md`,
+section 6, has the whole procedure.
+
+**Enrolling** a voice into the life's people memory runs as the life's account, with the
+life stopped. The life's account cannot read the registry, so you give it the person's
+entry on its standard input:
+
+```bash
+sudo install -o hbp-life -m 0600 anna.wav /srv/hbp/life/anna.wav
+.venv/bin/python -m brain.research.participants --root /srv/hbp/research show Anna --as-registry \
+  | sudo -u hbp-life sh -c 'cd /srv/hbp/life/human-brain-project && exec env HOME=/srv/hbp/life \
+      /srv/hbp/code/.venv/bin/python /srv/hbp/code/scripts/enrol_owner.py --role researcher --name Anna \
+      --registry - --voice /srv/hbp/life/anna.wav --state checkpoints/world.state'
+sudo rm /srv/hbp/life/anna.wav
+```
 
 A single-user setup (step 4's user units, no `accounts.sh`) still works exactly as before:
 the life writes `research/` itself.

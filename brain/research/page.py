@@ -269,6 +269,14 @@ def create_app(root: Path = DEFAULT_ROOT, token: Optional[str] = None, allow_ide
             html = development_report(loaded(request), identified=names)
         return HTMLResponse(html, headers={**_HEADERS, "Content-Security-Policy": _REPORT_CSP})
 
+    @app.get("/api/milestones/report", dependencies=[Depends(bearer)])
+    def get_milestones(request: Request):
+        from .milestones_report import milestones_report
+
+        names = identified(request)
+        html = milestones_report(loaded(request), identified=names)
+        return HTMLResponse(html, headers={**_HEADERS, "Content-Security-Policy": _REPORT_CSP})
+
     @app.get("/api/export.zip", dependencies=[Depends(bearer)])
     def get_export(request: Request, session: Optional[str] = None, start: Optional[float] = None,
                    end: Optional[float] = None):
@@ -305,6 +313,7 @@ this tab only.</p>
 <tr><td class="muted">Last walked</td><td id="checked"></td></tr></tbody></table>
 <p><button id="verify" type="button">Walk the chain again</button>
 <button id="development" type="button">Development report</button>
+<button id="milestones" type="button">Milestones</button>
 <button id="export-all" type="button">Export the whole record</button>
 <a href="/coding">Blind coding</a></p></section>
 <section class="card" id="sessions" hidden><h2>Sessions</h2><p class="sub">Open a report in a new tab, save it, or
@@ -375,6 +384,7 @@ download the session's export (CSV tables, data dictionary, manifest).</p>
   $('token-form').addEventListener('submit', e => { e.preventDefault(); sessionStorage.setItem(key, $('token').value.trim()); $('token').value = ''; load(); });
   $('verify').addEventListener('click', async () => { try { chain(await (await api('/api/verify')).json()); } catch (e) { say(e.message); } });
   $('development').addEventListener('click', e => openReport('/api/development/report', e.currentTarget));
+  $('milestones').addEventListener('click', e => openReport('/api/milestones/report', e.currentTarget));
   $('export-all').addEventListener('click', e => download('/api/export.zip', 'record-pseudonymised.zip', e.currentTarget));
   if (token()) load();
 })();

@@ -31,3 +31,13 @@ and M8): system units instead of the user units above, everything under `/srv/hb
 | `systemd/system/hbp-anchor.service` + `.timer` | DGX Spark | each day at 06:10, as `hbp-record`: `python -m brain.research.anchor push` (`ANCHOR_TARGETS` in `/etc/hbp/record.env`) |
 | `systemd/system/life.env.example`, `record.env.example` | DGX Spark | `/etc/hbp/life.env` (root:hbp-life 0640) and `/etc/hbp/record.env` |
 | `anchor-append.sh`, `anchor-authorized_keys.example` | the anchors' other machine | the one command the Spark's anchor key may run: append one anchor line (or a re-baseline, after the owner restored the record: `python -m brain.research.anchor rebase`), or read the log |
+
+**Forgetting someone between the two accounts** (`docs/research/governance.md`, "Two
+passes, one plan"; `docs/operations.md`, section 6) needs no change here. You run `python -m
+brain.research.participants withdraw R01` as yourself, with `hbp-life` stopped and
+`hbp-record.service` running. The record's part runs inside the writer (its `forget`
+operation, which only `HBP_OWNER` may ask for). The life's part runs as `hbp-life` through
+`sudo -u hbp-life`, so your account needs sudo for that one command. The life pass reads
+`/etc/hbp/life.env` (it is `root:hbp-life 0640`, so only the life's account and root can)
+to find the checkpoint and the corpora, in `/srv/hbp/life/human-brain-project`. Nothing is
+lent, and `accounts.sh` need not run afterwards.
