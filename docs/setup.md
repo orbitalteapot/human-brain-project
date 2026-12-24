@@ -133,16 +133,21 @@ spark:47475` prints a join code. On the GPU PC:
 
 ```bash
 pip install bitsandbytes accelerate                       # 4-bit teacher
+python scripts/fetch_models.py --role gpu-pc              # once: DINOv2-B, Whisper turbo, speaker, Qwen3.5-9B
 python -m brain.regionparallel host --join <CODE> --media <its copy of corpora/video> --device cuda
 python -m brain.distributed worker --join <CODE> --gpu --models Qwen/Qwen3.5-9B --cpu 0.5
 ```
 
 (`deploy/systemd/hbp-features.service` and `hbp-teacher.service` run both at login, with
-the code in `~/.config/hbp/host.env` / `teacher.env`.) The first start downloads DINOv2-B,
-Whisper large-v3-turbo and Qwen3.5-9B. The speaker model its people memory knows voices
-by (WavLM Base+ x-vector, ~0.4 GB) is never downloaded by a host: fetch it once on the
-GPU PC with `python scripts/measure_voices.py --fetch` (without it, voices are known by
-their signature, and the life's log says so once; `docs/region-parallel.md`, "Voices").
+the code in `~/.config/hbp/host.env` / `teacher.env`.) **No host downloads a model.**
+`fetch_models.py` is the one download: DINOv2-B, Whisper large-v3-turbo, the speaker
+model its people memory knows voices by (WavLM Base+ x-vector, ~0.4 GB) and Qwen3.5-9B
+(~19 GB) come into the GPU PC's Hugging Face cache, each is loaded back with the network
+off, and it prints each card's licence line. From then on every load reads the cache with
+the hub offline (`brain/hub.py`): a model that is not there stops with the command to
+fetch it, and nothing asks the internet for a newer version. Without the speaker model,
+voices are known by their signature, and the life's log says so once
+(`docs/region-parallel.md`, "Voices").
 Frames from the world reach the feature host **as raw frames** from the Spark and come
 back as features; the Spark never runs a frozen encoder unless you start it with
 `--encode-on-coordinator`.
@@ -173,6 +178,7 @@ server on `127.0.0.1` plus the device worker: `python -m brain.distributed worke
 ### 4. The DGX Spark: the brain, its training, its nights
 
 ```bash
+python scripts/fetch_models.py --role spark --preset spark-donor   # once: the teacher's tokenizer, the donor (Qwen3.5-2B)
 python scripts/preflight.py --preset spark-donor --modalities text,hearing,scene    # the machine, the teacher, the senses
 python scripts/fetch_corpora.py --root corpora --all      # books and speech (video is yours: corpora/video)
 python -m brain.distributed coordinator &                 # or deploy/systemd/hbp-coordinator.service
@@ -222,9 +228,10 @@ In this order:
 3. Phones / small PCs: `llama-server --host 0.0.0.0` (or Ollama); fill each person's
    `mind` in `world/household.json` on the world PC; restart the world server and read who
    talks through which model; start `python -m world.people_host` beside it.
-4. Spark: `preflight.py`, `fetch_corpora.py`, the coordinator; `pair --name gpu-pc` (and
-   any aux-brain phone).
-5. GPU PC: start the feature host and the teacher host with their join codes.
+4. Spark: `fetch_models.py --role spark --preset spark-donor`, `preflight.py`,
+   `fetch_corpora.py`, the coordinator; `pair --name gpu-pc` (and any aux-brain phone).
+5. GPU PC: `fetch_models.py --role gpu-pc`, then start the feature host and the teacher
+   host with their join codes.
 6. Spark: `system_check.py --role spark ...` until it is all green (the night schedule
    goes green with step 8).
 7. **Enrol the owner** on the Spark, before its first day: `python scripts/enrol_owner.py

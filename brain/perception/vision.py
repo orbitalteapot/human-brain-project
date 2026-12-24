@@ -64,9 +64,11 @@ class OpenVision(nn.Module):
     def load(cls, spec: VisionSpec) -> "OpenVision":
         from transformers import AutoConfig, AutoImageProcessor, AutoModel
 
-        processor = AutoImageProcessor.from_pretrained(spec.name)
-        config = AutoConfig.from_pretrained(spec.name)
-        model = AutoModel.from_pretrained(spec.name)
+        from ..hub import cached
+
+        processor = cached(AutoImageProcessor.from_pretrained, spec.name)   # the cache only
+        config = cached(AutoConfig.from_pretrained, spec.name)
+        model = cached(AutoModel.from_pretrained, spec.name)
         # SigLIP and CLIP both wrap the image tower; take it alone so no text encoder
         # is carried into VRAM for nothing.
         tower = getattr(model, "vision_model", model)

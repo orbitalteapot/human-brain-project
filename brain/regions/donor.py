@@ -49,9 +49,10 @@ block types are in ``brain/nn.py`` (``HybridStack``); a donor of another archite
 refused with the reason. ``cfg.donor_shape`` records the donor's architecture when a
 run starts, so a checkpoint rebuilds without the donor's files.
 
-The weights are read tensor by tensor from the donor's safetensors — a local folder,
-the local Hugging Face cache, or a download on the machine that starts the run — and
-nothing of the donor is kept outside the brain.
+The weights are read tensor by tensor from the donor's safetensors — a local folder, or
+the local Hugging Face cache, read with the hub offline (the owner fetches the donor once
+with ``scripts/fetch_models.py``; ``run_pipeline.py`` does it at its start) — and nothing
+of the donor is kept outside the brain.
 """
 
 from __future__ import annotations
@@ -87,11 +88,12 @@ def enabled(cfg) -> bool:
     return bool(donor_name(cfg))
 
 
-def locate(name: str, download: bool = True) -> Path:
+def locate(name: str, download: bool = False) -> Path:
     """The folder holding the donor's config, tokenizer and safetensors.
 
-    A local folder as given; otherwise the local Hugging Face cache, and — only when it
-    is not there — a download (the weights, configs and tokenizer; nothing else)."""
+    A local folder as given; otherwise the local Hugging Face cache, read with the hub
+    offline. A download happens only when asked for (``download``: what
+    ``scripts/fetch_models.py`` does, once): a living brain never reaches the network."""
     folder = Path(name).expanduser()
     if folder.is_dir():
         return folder
@@ -100,11 +102,15 @@ def locate(name: str, download: bool = True) -> Path:
     except Exception as error:      # pragma: no cover - huggingface_hub ships with transformers
         raise DonorError(f"{name} is not a folder and huggingface_hub does not import ({error})")
     patterns = ["*.json", "*.safetensors", "tokenizer*", "*.txt", "*.model"]
+    from ..hub import fetch_command, offline
+
     try:
-        return Path(snapshot_download(name, allow_patterns=patterns, local_files_only=True))
+        with offline():
+            return Path(snapshot_download(name, allow_patterns=patterns, local_files_only=True))
     except Exception:
         if not download:
-            raise DonorError(f"{name} is not in the local Hugging Face cache")
+            raise DonorError(f"{name} is not in the local Hugging Face cache; fetch it once "
+                             f"with `{fetch_command(name)}`")
     try:
         return Path(snapshot_download(name, allow_patterns=patterns))
     except Exception as error:

@@ -481,7 +481,33 @@ class Pipeline:
                 )
                 return code
             print(f"  {job.corpus} could not be fetched (exit {code}) — continuing without it")
+
+        command = self.model_command()
+        if command is not None:
+            code = run(command, self.logs / "models.log")
+            if code != 0:
+                print(f"\n  Could not fetch the models (exit {code}); see {self.logs / 'models.log'}.\n"
+                      f"  Every model is read from this machine's cache with the hub offline, so\n"
+                      f"  nothing can load until they are here. Re-running this command retries.")
+                return code
         return 0
+
+    def model_command(self) -> Optional[List[object]]:
+        """The one-time fetch of the models this machine reads, or None: the teacher (whole
+        when it runs here, its tokenizer when it runs on another machine) and the preset's
+        donor. Every later load reads them from the cache with the hub offline
+        (``brain/hub.py``), so this stage is the only one that downloads a model."""
+        from brain.teachers import model_id
+
+        if self.teacher is None or self.teacher.name.startswith("scratch:"):
+            return None
+        command = [PYTHON, "scripts/fetch_models.py", "--role", "spark",
+                   "--teacher", self.teacher.name]
+        if self.args.preset:
+            command += ["--preset", self.args.preset]
+        if not self.teacher.name.startswith("remote:"):
+            command.append(model_id(self.teacher.name))       # it runs here: all of it
+        return command
 
     def vocabulary_command(self) -> Optional[List[object]]:
         """The command that cuts the teacher's vocabulary, or None if nothing to cut."""

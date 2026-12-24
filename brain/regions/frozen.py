@@ -36,11 +36,14 @@ coordinator asks of its hosts (``features.FeaturePool.encode``).
 
 Each encoder is built from a *spec* — a small JSON dict the coordinator sends — so every
 host builds the same function: ``{"kind": "dinov2", "name": "facebook/dinov2-base"}``
-loads pretrained weights from the host's own Hugging Face cache; ``{"kind": "dinov2",
-"stand_in": {...}, "seed": 0}`` builds a small randomly initialised model from a config
-(what the tests use: nothing is downloaded). ``digest()`` fingerprints the weights, and
-the coordinator refuses a host whose fingerprint differs from the others' — features
-from two different functions would be one sense seeing two worlds.
+loads pretrained weights from the host's own Hugging Face cache, and only from there (with
+the hub offline for the load: ``brain.hub``; the owner fetches them once with
+``scripts/fetch_models.py``); ``{"kind": "dinov2", "stand_in": {...}, "seed": 0}`` builds
+a small randomly initialised model from a config (what the tests use: nothing is
+downloaded). ``digest()`` fingerprints the weights in fp32, before they are cast for the
+device, and the coordinator refuses a host whose fingerprint differs from the others' —
+features from two different functions would be one sense seeing two worlds, while a GPU
+host in fp16 and a CPU host in fp32 serve the same function and may work side by side.
 
 Whisper's encoder is built for 30 s of audio (1,500 positions). A window is 2 s, so its
 positional table is cut to the window's length — the encoder then runs on 100 positions
@@ -92,6 +95,10 @@ class _Frozen:
         self.spec = dict(spec)
         self.device = torch.device(device)
         self.dtype = dtype
+        # Fingerprinted in fp32, before the cast: a GPU host's fp16 copy and a CPU host's
+        # fp32 copy are one function, so the coordinator accepts both side by side (and
+        # the people memory keys every voice print by the speaker model's fingerprint).
+        self._fingerprint = _digest(model.float())
         self.model = model.to(self.device, dtype).eval()
         for param in self.model.parameters():
             param.requires_grad_(False)
@@ -106,7 +113,7 @@ class _Frozen:
         return sum(p.numel() for p in self.model.parameters())
 
     def digest(self) -> str:
-        return _digest(self.model)
+        return self._fingerprint
 
     def features(self, windows: torch.Tensor) -> Dict[str, torch.Tensor]:
         """The features in fp16, left on the encoder's device."""
@@ -160,7 +167,9 @@ class VisionEncoder(_Frozen):
 
         dtype = torch.float16 if torch.device(device).type == "cuda" else torch.float32
         if spec.get("name"):
-            model = Dinov2Model.from_pretrained(spec["name"])
+            from brain.hub import cached
+
+            model = cached(Dinov2Model.from_pretrained, spec["name"])    # the cache only
         else:
             with torch.random.fork_rng(devices=[]):
                 torch.manual_seed(int(spec.get("seed", 0)))
@@ -236,7 +245,9 @@ class HearingEncoder(_Frozen):
         if spec.get("name"):
             from transformers import WhisperModel
 
-            model = WhisperModel.from_pretrained(spec["name"]).encoder
+            from brain.hub import cached
+
+            model = cached(WhisperModel.from_pretrained, spec["name"]).encoder   # the cache only
             table = model.embed_positions.weight.data[:positions].clone()
             model.config.max_source_positions = positions
             model.embed_positions = torch.nn.Embedding(positions, table.shape[1])
@@ -264,22 +275,11 @@ class SpeakerNotFetched(RuntimeError):
     """The speaker model is not in this machine's Hugging Face cache."""
 
 
-class _Offline:
-    """The Hugging Face libraries in offline mode for a while: ``local_files_only``
-    alone still lets ``huggingface_hub`` ask the Hub for a registry while building its
-    request headers; ``HF_HUB_OFFLINE`` is what keeps a load on this machine."""
+def _Offline():
+    """The hub libraries in offline mode for a load (``brain.hub.offline``)."""
+    from brain.hub import offline
 
-    def __enter__(self):
-        from huggingface_hub import constants
-
-        self.before = constants.HF_HUB_OFFLINE
-        constants.HF_HUB_OFFLINE = True
-        return self
-
-    def __exit__(self, *_):
-        from huggingface_hub import constants
-
-        constants.HF_HUB_OFFLINE = self.before
+    return offline()
 
 
 class SpeakerEncoder(_Frozen):
@@ -293,15 +293,9 @@ class SpeakerEncoder(_Frozen):
 
     def __init__(self, model, spec: dict, device="cpu", dtype=torch.float32,
                  normalize: bool = False):
-        # Fingerprinted in fp32, before the cast: a GPU host's fp16 copy and a CPU's are
-        # one function, and the people memory keys every print by this fingerprint.
-        self._fingerprint = _digest(model.float())
-        super().__init__(model, spec, device, dtype)
+        super().__init__(model, spec, device, dtype)     # fingerprinted in fp32 there
         self.normalize = bool(normalize)
         self.max_samples = int(float(spec.get("max_seconds", 20.0)) * 16_000)
-
-    def digest(self) -> str:
-        return self._fingerprint
 
     @torch.inference_mode()
     def features(self, audio: torch.Tensor) -> Dict[str, torch.Tensor]:

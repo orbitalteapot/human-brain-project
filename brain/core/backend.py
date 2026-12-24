@@ -438,7 +438,9 @@ class OpenCore(Core):
         elif spec.device != "cpu":
             kwargs["device_map"] = "auto"
 
-        model = AutoModelForCausalLM.from_pretrained(spec.name, **kwargs)
+        from ..hub import cached
+
+        model = cached(AutoModelForCausalLM.from_pretrained, spec.name, **kwargs)  # cache only
         try:
             # The <|vision|> placeholder is new to the vocabulary, so the embedding
             # table has to grow to match or the id indexes out of bounds on the first
@@ -593,7 +595,9 @@ def estimate_footprint(name: str) -> Footprint:
     """
     from transformers import AutoConfig, AutoModelForCausalLM
 
-    config = AutoConfig.from_pretrained(name)
+    from ..hub import cached
+
+    config = cached(AutoConfig.from_pretrained, name)
     with torch.device("meta"):
         skeleton = AutoModelForCausalLM.from_config(config)
     head = skeleton.get_output_embeddings()

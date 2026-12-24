@@ -34,6 +34,10 @@ VERBS: Tuple[str, ...] = (
     "watch", "read", "play", "listen", "cook",
 )
 
+# Voices from a screen or a speaker, not from someone in the room: a being hears them and
+# may follow them, but nobody is speaking to it, so they are never answered.
+MEDIA_SPEAKERS = frozenset({"film"})
+
 
 @dataclass
 class Seen:

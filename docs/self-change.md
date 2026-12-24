@@ -94,6 +94,8 @@ These are protected, and any change touching them is refused with the reason:
 - **Its reality and its rewards:** the whole `world/` (the house, the people, the contract), the relay of its senses and actions (`live_in_world.py`, `run_life.py`, `brain/embodiment/`), and the guards of its nights (`sleep.py`, `night.py`, practice scoring). If it could edit these, it could make food appear, forge what it perceives, or reward itself for nothing.
 - **The keys to your other machines:** `brain/distributed/`, `brain/regionparallel/`,
   `brain/remote.py`.
+- **Its isolation:** `brain/hub.py`, which reads every borrowed model from the machine's
+  cache with the hub offline, and `scripts/fetch_models.py`, the one download.
 - **Checkpoint saving, `.git`, CI, data, checkpoints and the workspace.**
 
 Everything else is open to it, including its own agency code, its regions and its

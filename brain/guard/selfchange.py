@@ -35,6 +35,8 @@ because a self that can edit these can make any claim about itself true:
   tests by changing them, and report feelings by fiat;
 * the device layer — enrolment, keys, the distributed and region-parallel code — which
   holds the keys to your other machines;
+* its isolation — ``brain/hub.py``, which reads every borrowed model from the cache
+  with the hub offline, and ``scripts/fetch_models.py``, the one download;
 * checkpoint saving, the version control directory, and data.
 
 **Undo** is ``undo(change_id)``: a revert commit, also under ``Self-change``, so the
@@ -75,6 +77,9 @@ PROTECTED: Tuple[str, ...] = (
     "brain/regions/frozen.py",
     "brain/regions/sources.py",
     "brain/checkpoint.py",
+    # Its isolation: the one door to the hub, and the one script that downloads.
+    "brain/hub.py",
+    "scripts/fetch_models.py",
     # Its reality: the world, the people in it, and the contract between them and it.
     "world/",
     # What it perceives and what counts as reward: the relay of its senses and acts, how
@@ -177,6 +182,8 @@ def protection_reason(path: str) -> str:
         return "it is how it is measured"
     if path.startswith(("brain/guard/", "brain/agency/tools")):
         return "it is the gate and the sandbox"
+    if path.startswith(("brain/hub", "scripts/fetch_models")):
+        return "it keeps it isolated from the internet"
     if path.startswith(("brain/distributed", "brain/regionparallel", "brain/remote",
                         "brain/regions/frozen", "brain/regions/sources")):
         return "it holds the keys to your other machines"

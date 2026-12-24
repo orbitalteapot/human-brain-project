@@ -236,6 +236,8 @@ who reads what, the board, the hide-and-find score.
   screen at loudness 1 (2 if it ends with "!") and heard like any voice (distance,
   walls, doors; sleepers wake at 0.5): `Heard(speaker="film")`, or `Sound("voice")`
   too quietly. While it plays, `Sound("film")` (0.3). Seeking skips the lines between.
+  A life hears these lines and follows them, but never answers one: `"film"` is in
+  `world.api.MEDIA_SPEAKERS`, voices from a screen that nobody is saying to it.
 * **`shared_with`** (screen): the names (as the observer knows them, else "someone") of
   others awake within **3 m** of it who are watching the same screen themselves (head
   within 45° of it, in range, in front).

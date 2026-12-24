@@ -165,7 +165,8 @@ def test_how_it_is_measured_and_the_gate_are_out_of_reach(repo):
                  "brain/embodiment/life.py",
                  "brain/agency/sleep.py", "brain/agency/practice.py", "night.py",
                  "run_life.py", "brain/embodiment/growing.py", "brain/embodiment/identity.py",
-                 "world/people_minds.py", "world/visitor.py", "deploy/systemd/hbp-night.timer"):
+                 "world/people_minds.py", "world/visitor.py", "deploy/systemd/hbp-night.timer",
+                 "brain/hub.py", "scripts/fetch_models.py"):
         assert is_protected(path), path
     for path in ("brain/helpers.py", "brain/agency/mind.py", "tests/self/test_mine.py", "talk.py",
                  "brain/agency/thinking.py", "brain/regions/motor_cortex.py"):
@@ -174,6 +175,7 @@ def test_how_it_is_measured_and_the_gate_are_out_of_reach(repo):
 
     assert "world" in protection_reason("world/people.py")
     assert "reward" in protection_reason("brain/embodiment/objective.py")
+    assert "isolated" in protection_reason("brain/hub.py")
 
 
 @needs_containment

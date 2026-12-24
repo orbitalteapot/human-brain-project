@@ -188,7 +188,9 @@ class HFTokenizer:
     def load(name: str) -> "HFTokenizer":
         from transformers import AutoTokenizer
 
-        return HFTokenizer(AutoTokenizer.from_pretrained(name))
+        from ..hub import cached
+
+        return HFTokenizer(cached(AutoTokenizer.from_pretrained, name))   # the cache only
 
     def encode(self, text: str, add_eos: bool = False) -> List[int]:
         ids = self._backend.encode(text, add_special_tokens=False)

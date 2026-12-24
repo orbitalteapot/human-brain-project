@@ -437,6 +437,90 @@ def test_it_lives_in_real_time_and_the_mind_page_shows_its_body(tmp_path, monkey
     view.close()
 
 
+def test_a_life_hears_a_films_lines_but_never_answers_them(tmp_path, monkeypatch):
+    """A film's dialogue (``Heard(speaker="film")``) is perceived like any sound of the
+    house, but nobody on a screen is speaking to it: no turn is taken, nothing is said
+    back to the television. Its owner's words, heard over the film, still are answered."""
+    import live_in_world
+    from world.api import MEDIA_SPEAKERS, Heard
+
+    assert "film" in MEDIA_SPEAKERS
+
+    class Screening(FakeWorld):
+        line = 0
+
+        def _with_film(self, obs: Observation) -> Observation:
+            Screening.line += 1
+            obs.heard = list(obs.heard) + [Heard("film", f"the river has it now, line {self.line}")]
+            return obs
+
+        def act(self, name, action):
+            return self._with_film(super().act(name, action))
+
+        def observe(self, name):
+            return self._with_film(super().observe(name))
+
+    monkeypatch.setattr(live_in_world, "world_factory",
+                        lambda spec, cfg, seed=0, realtime=False:
+                        (lambda i: Screening(seed=4, chatter=0.0)))
+    args = SimpleNamespace(
+        world="fake", checkpoint=tmp_path / "brain.pt", state=tmp_path / "world.state",
+        name="Kit", kind="being", window="01:00-05:00", corpora=tmp_path / "corpora",
+        journal=tmp_path / "journal.txt", workspace=tmp_path / "workspace", voice="",
+        consult=[], no_mind=False, fast=True, total_steps=100, seed=0, owner="Owner")
+    living = live_in_world.Living(args, tiny("text,scene"), torch.device("cpu"))
+    living.run(ticks=8)
+    assert Screening.line >= 8, "the film played throughout"
+    # (The fake room's Ada answers what it says, so it may talk with her; never the film.)
+    assert "film" not in {speaker for _, _, speaker, _ in living.replies}, "it answered the film"
+    assert not [t for t in living.session.state.transcript if t.speaker == "film"]
+
+    original = Screening._with_film
+
+    def and_the_owner(self, obs):                   # its owner speaks over the film
+        obs = original(self, obs)
+        obs.heard.append(Heard("Owner", "what are you watching?"))
+        return obs
+
+    monkeypatch.setattr(Screening, "_with_film", and_the_owner)
+    before = len(living.replies)
+    living.run(ticks=3)
+    answered = [speaker for _, _, speaker, _ in living.replies[before:]]
+    assert "Owner" in answered and "film" not in answered
+
+
+def test_the_mind_and_its_night_take_turns_with_one_voice_model():
+    """The night's diary and improve phases write with the live Mind's voice while the
+    page can still reach the Mind: calls to the shared model wait for one another, and
+    it stays one model (never copied); what is not a call passes through unchanged."""
+    import copy
+    import threading
+    import time
+
+    from live_in_world import OneAtATime
+
+    class Voice:
+        tokenizer, device, running, most = "its tokenizer", "cpu", 0, 0
+
+        def generate_text(self, **_):
+            Voice.running += 1
+            Voice.most = max(Voice.most, Voice.running)
+            time.sleep(0.02)
+            Voice.running -= 1
+            return ["words"]
+
+    shared = OneAtATime(Voice())
+    callers = [threading.Thread(target=shared.generate_text) for _ in range(4)]
+    for caller in callers:
+        caller.start()
+    for caller in callers:
+        caller.join()
+    assert Voice.most == 1
+    assert shared.tokenizer == "its tokenizer" and getattr(shared, "complete", None) is None
+    assert shared.generate_text() == ["words"]
+    assert copy.deepcopy(shared) is shared
+
+
 # ------------------------------------------------------- the reference world
 # The fast reference world (``world.World``, docs/world.md) is the canonical meaning of
 # the contract; the body is tested against it as well as against the fake room.

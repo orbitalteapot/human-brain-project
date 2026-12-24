@@ -24,10 +24,13 @@ GPU or CPU); it connects out to the coordinator's TLS-PSK region port as that en
 device and measures its own throughput. The coordinator's `FeaturePool`:
 
 * tells it which encoders to serve — each built from a small spec on the host (the
-  pretrained weights from its own Hugging Face cache; in tests, small randomly
-  initialised `transformers` Dinov2/Whisper models built from configs). Every host
-  reports its weights' fingerprint, and a host whose encoder is a different function is
-  not used for it;
+  pretrained weights from its own Hugging Face cache and only from there, with the hub
+  offline for the load: fetched once by the owner with `scripts/fetch_models.py --role
+  gpu-pc`; in tests, small randomly initialised `transformers` Dinov2/Whisper models
+  built from configs). Every host reports its weights' fingerprint, taken in fp32 before
+  the weights are cast for the device, so a GPU host in fp16 and a CPU host in fp32 serve
+  one function side by side; a host whose encoder is a different function is not used
+  for it;
 * only gives an encoder to a host that can hold it (its GPU in fp16, else half its RAM
   in fp32 on the CPU — slower, still useful);
 * cuts each batch into **shards** — one batch row's consecutive windows of one file,
@@ -263,8 +266,9 @@ from a synthetic buzz (a random stand-in, wrong weights) is "not sure" of everyo
 rather than sure of everyone.
 
 **Isolated.** The weights are fetched once by the owner on each machine that serves
-them (`python scripts/measure_voices.py --fetch`); hosts load them from the local cache
-only. `local_files_only=True` alone is not enough with the installed `huggingface_hub`,
+them (`python scripts/fetch_models.py --role gpu-pc`, or `python scripts/measure_voices.py
+--fetch` for this model alone); hosts load them from the local cache only, like every
+other borrowed model (`brain/hub.py`, `tests/test_hub.py`). `local_files_only=True` alone is not enough with the installed `huggingface_hub`,
 which asks the Hub for an "agent harnesses" registry while building request headers;
 the speaker model is loaded with `HF_HUB_OFFLINE` set for the load, and a test with
 sockets forbidden holds that (`tests/test_voiceprint.py`).

@@ -47,6 +47,26 @@ def cfg() -> Config:
     return Config()
 
 
+@pytest.fixture(autouse=True)
+def _a_life_is_awake_whatever_the_hour(monkeypatch):
+    """A life's night follows the machine's clock (01:00-05:00 local by default), so a
+    test that runs a life would put it to bed when the suite runs at night. Unless a test
+    gives a life's night its own clock (``Night(clock=...)``, ``living.night.clock``), the
+    night sees midday today: the suite passes at any hour."""
+    import datetime as dt
+
+    from brain.embodiment import night as embodied_night
+
+    original = embodied_night.Night.__init__
+
+    def init(self, window, phases, clock=None, *args, **kwargs):
+        if clock is None:
+            clock = lambda: dt.datetime.combine(dt.date.today(), dt.time(12, 0))  # noqa: E731
+        original(self, window, phases, clock, *args, **kwargs)
+
+    monkeypatch.setattr(embodied_night.Night, "__init__", init)
+
+
 @pytest.fixture(scope="session")
 def video_file(tmp_path_factory, cfg) -> Path:
     """7 s of 16:9 video: a bar sliding left to right over a static stripe, plus a tone."""

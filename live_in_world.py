@@ -149,6 +149,32 @@ def helper_settings(args):
     return approval, hidden
 
 
+class OneAtATime:
+    """A borrowed model shared by the Mind and its night: each call to it (``generate_text``,
+    ``complete``) waits for the other's to end. While its body sleeps, the night's diary
+    and improve phases write with the live Mind's voice, and the page can still reach the
+    Mind, so both could otherwise run the one model at once. Its own lock, not the life's:
+    the body's ticks never wait for the voice."""
+
+    def __init__(self, model, lock: Optional[threading.Lock] = None):
+        self._model, self._lock = model, lock or threading.Lock()
+
+    def __deepcopy__(self, memo):
+        return self                    # one model, shared: a copy would be a second one
+
+    def __getattr__(self, name):
+        if name in ("_model", "_lock"):            # not set yet (a copy being made)
+            raise AttributeError(name)
+        value = getattr(self._model, name)
+        if not callable(value) or name.startswith("_"):
+            return value
+
+        def in_turn(*args, **kwargs):
+            with self._lock:
+                return value(*args, **kwargs)
+        return in_turn
+
+
 def improve_night(args, trainer, journal, corpus, tuner, voice=None, episodic=None,
                   log: Callable[[str], None] = print, **common):
     """The night's ``improve`` phase (``brain/agency/improve.py``), wired as ``night.py``
@@ -259,6 +285,8 @@ class Living:
             # improve: the helpers its nights write are used by day under the owner's
             # settings, as in talk.py (contained, the owner's paths hidden)
             self.mind.toolbox.self_approval, self.mind.toolbox.hidden = helper_settings(args)
+            if self.mind.instruments.voice is not None:          # by day and by night
+                self.mind.instruments.voice = OneAtATime(self.mind.instruments.voice)
         self.lock = threading.RLock()
         if self.mind is not None:                 # the page's /api/say waits its turn
             turn = self.mind.turn
@@ -449,6 +477,7 @@ class Living:
     def tick(self) -> None:
         from brain.embodiment.life import decide, live_tick, sent_and_felt
         from brain.embodiment.senses import INTEROCEPTION, NEEDS, stack
+        from world.api import MEDIA_SPEAKERS
 
         being, session, cfg = self.being, self.session, self.cfg
         obs = being.observation
@@ -474,7 +503,10 @@ class Living:
                 frame = (being.views[-1].permute(1, 2, 0).clamp(0, 1) * 255).byte().cpu().numpy()
                 session.see(frame)
             self._hear_sound()                                          # life: the owner's voice
-            spoken = [h for h in obs.heard if h.text and not h.own]
+            # Words someone in the house said; a film's lines are heard (perceived below)
+            # but not answered: nobody on a screen is talking to it.
+            spoken = [h for h in obs.heard
+                      if h.text and not h.own and h.speaker not in MEDIA_SPEAKERS]
             reply = None
             if spoken:
                 # Its owner's words before anyone else's (the household chatters too).
