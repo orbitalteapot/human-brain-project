@@ -67,9 +67,9 @@ house needed no new room.
 The routines name the designed house's spots. In an imported home (the owner's real
 home, `docs/houses.md`) each is mapped to the home's own: its front door, its fireplace,
 its stove, the room it calls the kitchen; where the home has nothing like a spot, the
-step is left out with the lines about it (no fire lit, no dinner cooked). The reference
-world does this (`world/household_spots.py`); the realistic world does not yet, and lives
-in an imported home without them. Woken at night, she stays awake while someone talks to her,
+step is left out with the lines about it (no fire lit, no dinner cooked). Both worlds do
+this the same way (`world/household_spots.py`, and `household_spots.gd` in the realistic
+world). Woken at night, she stays awake while someone talks to her,
 then goes back to sleep. With her, someone is home every evening and every night; by day
 Mara is (the being is on its own in the house only while she is out in the garden).
 

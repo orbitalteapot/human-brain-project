@@ -365,6 +365,20 @@ func set_door(id: String, open: bool, animate: bool = true) -> void:
 		pivot.rotation.y = target
 
 
+func set_opened(id: String, open: bool, animate: bool = true) -> void:
+	# Furniture with a door (the fridge, props.gd): its door swung open or shut.
+	if not furniture_nodes.has(id):
+		return
+	var door: Node3D = furniture_nodes[id].find_child("door", true, false)
+	if door == null:
+		return
+	var target: float = Props.OPEN_DOOR if open else 0.0
+	if animate and door.is_inside_tree():
+		door.create_tween().tween_property(door, "rotation:y", target, 0.5).set_trans(Tween.TRANS_SINE)
+	else:
+		door.rotation.y = target
+
+
 func _mirror(m: Dictionary) -> void:
 	var a: Vector2 = m["a"]
 	var b: Vector2 = m["b"]

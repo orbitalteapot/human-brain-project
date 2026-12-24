@@ -348,6 +348,20 @@ GODOT = _godot()
 needs_godot = pytest.mark.skipif(GODOT is None, reason="no Godot 4.3+ binary (set GODOT_BIN or run get_godot.py)")
 
 
+def godot_people_checks(*args, timeout=600) -> dict:
+    """``tests/godot_people_checks.gd`` with these arguments (a case and what it needs): the
+    realistic world's people and house called directly, in one headless Godot process. Its
+    CHECKS, parsed."""
+    done = subprocess.run([GODOT, "--headless", "--path", str(PROJECT), "--script",
+                           str(ROOT / "tests" / "godot_people_checks.gd"), "--", *map(str, args)],
+                          capture_output=True, text=True, timeout=timeout)
+    said = done.stdout + done.stderr
+    assert "SCRIPT ERROR" not in said, said[-4000:]
+    line = next((x for x in done.stdout.splitlines() if x.startswith("CHECKS ")), None)
+    assert line is not None, said[-4000:]
+    return json.loads(line[len("CHECKS "):])
+
+
 class GodotWorld:
     """A Godot world on a free port. Admin calls need its token: written (0600) to
     ``token_file`` at start (``.token``), or the one given with ``--admin-token`` in

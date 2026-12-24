@@ -5,6 +5,13 @@
 # process (headless, placeholders, no eyes) and steps it by hand.
 #
 #   talk VECTORS          tests/people_talk.json through conversation.gd and minds.gd
+#   unobserved            a being and a visitor that never observe keep only the newest
+#   feet                  a thing at a person's feet is not missed when they look round
+#   put_turn              a person with their back to the basket turns to put the ball in it
+#   fridge_being HOME     the being opens a home's fridge, puts the apple in, shuts it
+#   fridge_person HOME    Mara puts the eggs in the fridge and fetches them, opening and shutting it
+#   spots [HOME]          what the routines' spots became (household_spots.gd), and hosted goals
+#   household_day HOME    the household lives a day in an imported home
 extends SceneTree
 
 const Conversation = preload("res://scripts/conversation.gd")
@@ -66,6 +73,20 @@ func _main() -> void:
 	match case:
 		"talk":
 			out = await _talk(argv[1])
+		"unobserved":
+			out = await _unobserved()
+		"feet":
+			out = await _feet()
+		"put_turn":
+			out = await _put_turn()
+		"fridge_being":
+			out = await _fridge_being(argv[1])
+		"fridge_person":
+			out = await _fridge_person(argv[1])
+		"spots":
+			out = await _spots(argv[1] if argv.size() > 1 else "")
+		"household_day":
+			out = await _household_day(argv[1])
 		_:
 			out = {"error": "unknown case '%s'" % case}
 	print("CHECKS " + JSON.stringify(out))
@@ -91,6 +112,263 @@ func make_world(options: Dictionary = {}):
 	for _i in 3:                                   # the physics space takes in the house
 		await physics_frame
 	return world
+
+
+func act(world, who: String, action: Dictionary, tries: int = 20) -> Array:
+	# Act until something happens (a body's skill takes its time): the events, or [].
+	for _i in tries:
+		world.set_action(who, action.duplicate())
+		world.step()
+		var events: Array = world.observe(who)["events"]
+		if not events.is_empty():
+			return events
+	return []
+
+
+func seen(world, who: String) -> Dictionary:
+	var out := {}
+	for item in world.observe(who)["seen"]:
+		out[item["id"]] = item
+	return out
+
+
+func alone(world, person: String):
+	# Everyone set aside but this one, who is in the house and does nothing.
+	for p in world.people.values():
+		p.do([])
+		world._set_body_present(p.agent, false)
+	var me = world.agent(person)
+	world._set_body_present(me, true)
+	return me.controller
+
+
+func hold(world, who: String, thing: String) -> void:
+	var a = world.agent(who)
+	var t = world.things[thing]
+	t.held_by = a.id
+	t.on = null
+	a.holding = thing
+	world._update_thing_visual(t)
+
+
+# ---------------------------------------------------------------- the people --
+func _unobserved() -> Dictionary:
+	# docs/soak.md, G: a body that never observes (a being whose connection dropped, an
+	# in-process visitor) kept every line heard and every event.
+	var world = await make_world({"people": false, "start": "12:00"})
+	world.join("Kit", "being", 0)
+	world.join("Owner", "visitor", 0)
+	world.place_agent("Owner", 2.0, 1.5, 0.0)
+	world.place_agent("Kit", 2.8, 1.5, PI)
+	var kit = world.agent("Kit")
+	var owner = world.agent("Owner")
+	for k in 700:
+		world.say("Owner", "line %d" % k)
+		world._event(kit, "event %d" % k)
+		world.step()
+	var out := {"keep": world.C.UNOBSERVED_KEEP, "heard": kit.heard.size(), "last": kit.heard[-1]["text"],
+		"events": kit.events.size(), "last_event": kit.events[-1], "dropped": kit.dropped,
+		"owner_heard": owner.heard.size(), "owner_dropped": owner.dropped}
+	var obs: Dictionary = world.observe("Kit")
+	out["observed_first"] = obs["heard"][0]["text"]
+	out["observed"] = obs["heard"].size()
+	world.step()
+	out["after"] = kit.heard.size()
+	return out
+
+
+func _by_the_basket(heading: float):
+	var world = await make_world({"start": "16:00", "seed": 1})
+	world.join("Ada", "being", 0)
+	var teo = alone(world, "Teo")
+	world.move_thing("basket", "floor", Vector2(2.5, 0.9))
+	world.place_agent("Teo", 2.88, 0.92, heading)
+	return [world, teo]
+
+
+func _feet() -> Dictionary:
+	# Below the eyes' field (a ball in the basket at their feet) a thing is not looked at, so
+	# not missed (it was lost, and the false-belief scenario failed in a home where Teo stood
+	# that close).
+	var made: Array = await _by_the_basket(PI)
+	var world = made[0]
+	var teo = made[1]
+	world.move_thing("ball", "basket")
+	teo.beliefs["ball"] = teo._truth(world.things["ball"])
+	for _i in 3:
+		teo.look()
+	var b = teo.where_is("ball")
+	return {"where": b["where"] if b != null else null, "source": teo.beliefs["ball"]["source"]}
+
+
+func _put_turn() -> Dictionary:
+	# Near enough but turned away, a person turns to what they put a thing in (they dropped it
+	# on the floor).
+	var made: Array = await _by_the_basket(0.0)       # his back to the basket
+	var world = made[0]
+	var teo = made[1]
+	hold(world, "Teo", "ball")
+	teo.do([["put", "ball", "basket"]])
+	var ticks := 0
+	while ticks < 40 and str(world.things["ball"].on) != "basket":
+		world.step()
+		ticks += 1
+	var out := {"on": world.things["ball"].on, "ticks": ticks, "holding": teo.agent.holding}
+	# The box, shut, at his back: he turns to it, opens it, puts the ball in, and closes it.
+	world.move_thing("box", "floor", Vector2(2.5, 0.9))
+	world.things["box"].open = false
+	world.place_agent("Teo", 2.88, 0.92, 0.0)
+	hold(world, "Teo", "ball")
+	teo.do([["put", "ball", "box"]])
+	ticks = 0
+	while ticks < 60 and not (str(world.things["ball"].on) == "box" and teo.idle()):
+		world.step()
+		ticks += 1
+	var said := []
+	for e in world.log_entries:
+		if e[1] == teo.agent.id:
+			said.append([e[2], e[3], e[4]])
+	out["box"] = {"on": world.things["ball"].on, "open": world.things["box"].open, "ticks": ticks, "verbs": said}
+	return out
+
+
+# ----------------------------------------------------------------- the fridge --
+func _fridge_being(home: String) -> Dictionary:
+	var world = await make_world({"home": home, "people": false})
+	world.join("Ada", "being", 0)
+	var fridge: Dictionary = world.furniture["fridge"]
+	var ap: Array = fridge["approach"]
+	var c: Vector2 = fridge["center"]
+	world.place_agent("Ada", float(ap[0]), float(ap[1]), atan2(c.y - float(ap[1]), c.x - float(ap[0])))
+	hold(world, "Ada", "apple")
+	world.skills.settle_hands(world.agent("Ada"))
+	var out := {"opens": fridge["opens"], "open_at_start": fridge["open"]}
+	out["put_shut"] = act(world, "Ada", {"verb": "put", "target": "fridge"})
+	out["open"] = act(world, "Ada", {"verb": "open", "target": "fridge"})
+	out["put"] = act(world, "Ada", {"verb": "put", "target": "fridge"})
+	out["apple_on"] = world.things["apple"].on
+	var looked := {}
+	for _i in 6:
+		world.set_action("Ada", {"look": [0.0, -1.0]})
+		world.step()
+		looked = seen(world, "Ada")
+	out["seen_open"] = [looked.get("fridge", {}).get("state", {}), looked.get("apple", {}).get("state", {})]
+	out["close"] = act(world, "Ada", {"verb": "close", "target": "fridge"})
+	world.step()
+	out["seen_shut"] = seen(world, "Ada").has("apple")
+	out["shut_away"] = world.shut_away(world.things["apple"])
+	var snap: Dictionary = world.snapshot()
+	out["opened"] = snap["opened"]
+	for t in snap["things"]:
+		if t["id"] == "apple":
+			out["hidden"] = t["hidden"]
+	out["apple_visible"] = world.things["apple"].node.visible
+	out["grab_shut"] = act(world, "Ada", {"verb": "grab", "target": "apple"}, 3)
+	act(world, "Ada", {"verb": "open", "target": "fridge"})
+	out["apple_visible_open"] = world.things["apple"].node.visible
+	out["grab"] = act(world, "Ada", {"verb": "grab", "target": "apple"})
+	out["holding"] = world.agent("Ada").holding
+	return out
+
+
+func _fridge_person(home: String) -> Dictionary:
+	# People open it to put something in and to take it out, and close it after.
+	var world = await make_world({"home": home})
+	world.join("Ada", "being", 0)
+	var mara = alone(world, "Mara")
+	world.place_agent("Mara", 2.5, 0.9, PI)
+	mara.do([["put", "eggs", "fridge"]])
+	var ticks := 0
+	while ticks < 200 and not (str(world.things["eggs"].on) == "fridge" and mara.idle()):
+		world.step()
+		ticks += 1
+	var fridge: Dictionary = world.furniture["fridge"]
+	var out := {"put": {"on": world.things["eggs"].on, "open": fridge["open"], "idle": mara.idle(), "ticks": ticks}}
+	out["where"] = world.ask("Mara", "Where are the eggs?")
+	mara.do([["fetch", "eggs"]])
+	ticks = 0
+	while ticks < 200 and not (mara.agent.holding == "eggs" and mara.idle()):
+		world.step()
+		ticks += 1
+	out["fetch"] = {"holding": mara.agent.holding, "open": fridge["open"], "idle": mara.idle(), "ticks": ticks}
+	var verbs := []
+	for e in world.log_entries:
+		if e[1] == mara.agent.id and e[2] in ["open", "close", "put", "grab"]:
+			verbs.append([e[2], e[3], e[4]])
+	out["verbs"] = verbs
+	# A model hosting a person may open it and put things in it too.
+	out["goals"] = [mara.expand_goal({"do": "open", "what": "fridge"}),
+		mara.expand_goal({"do": "put", "thing": "eggs", "on": "fridge"})]
+	return out
+
+
+# ------------------------------------------------------------ the household --
+func _spots(home: String) -> Dictionary:
+	var world = await make_world({"home": home, "start": "18:00"})
+	var nell = world.agent("Nell").controller
+	var out := {"report": world.household_spots.report(), "plans": world.plans}
+	out["goals"] = {"cook": nell.expand_goal({"do": "cook"}), "sleep": nell.expand_goal({"do": "sleep"}),
+		"go": nell.expand_goal({"do": "go", "to": "kitchen"}), "garden": nell.expand_goal({"do": "go", "to": "garden"})}
+	return out
+
+
+func _run_saying(world, ticks: int, said: Array) -> void:
+	# Step, and keep every line the people say (the transcript keeps only the newest 200).
+	for _i in ticks:
+		world.step()
+		for e in world.transcript.slice(maxi(0, world.transcript.size() - 8)):
+			if int(e[0]) == world.tick and world.agent(str(e[1])) != null and world.agent(str(e[1])).kind == "person":
+				said.append(str(e[2]))
+
+
+func _person_at(world, name: String) -> Dictionary:
+	var a = world.agent(name)
+	return {"present": a.present, "zone": world.layout.zone_at(Vector2(a.x, a.y)) if a.present else "away",
+		"asleep": a.asleep, "seat": a.seat, "doing": a.controller.doing}
+
+
+func _household_day(home: String) -> Dictionary:
+	var out := {}
+	var started := Time.get_ticks_msec()
+	# The morning: Mara lets herself in (by the way in, with no front door in the scan).
+	var world = await make_world({"home": home, "start": "07:20"})
+	world.join("Ada", "being", 0)
+	out["morning_report"] = world.household_spots.report()
+	out["front_door_locked"] = bool(world.doors.get("front_door", {}).get("locked", false))
+	var said := []
+	_run_saying(world, 6000, said)
+	out["morning"] = {"Mara": _person_at(world, "Mara"), "said": said,
+		"front_door_locked": bool(world.doors.get("front_door", {}).get("locked", false))}
+	world.queue_free()
+	# The garden, out of the door (when there is one).
+	world = await make_world({"home": home, "start": "09:58"})
+	world.join("Ada", "being", 0)
+	said = []
+	_run_saying(world, 1800, said)
+	out["garden"] = {"Mara": _person_at(world, "Mara"), "said": said}
+	world.queue_free()
+	# The evening: no hearth to light and no stove to cook on here, and nothing said of them.
+	world = await make_world({"home": home, "start": "16:43"})
+	world.join("Ada", "being", 0)
+	said = []
+	_run_saying(world, 1500, said)
+	world.set_time(17.45)
+	_run_saying(world, 4500, said)
+	out["evening"] = {"Nell": _person_at(world, "Nell"), "said": said, "meal": world.things.has("meal"),
+		"fire": world.household_spots.spot("hearth")[0]}
+	world.queue_free()
+	# At night Mara goes home; Nell sleeps on the sofa (a sofa bed here too).
+	world = await make_world({"home": home, "start": "20:40"})
+	world.join("Ada", "being", 0)
+	said = []
+	_run_saying(world, 4500, said)
+	out["night"] = {"Mara": _person_at(world, "Mara"), "said": said,
+		"front_door_locked": bool(world.doors.get("front_door", {}).get("locked", false))}
+	world.queue_free()
+	world = await make_world({"home": home, "start": "02:00"})
+	out["late"] = {"Nell": _person_at(world, "Nell")}
+	out["seconds"] = (Time.get_ticks_msec() - started) / 1000.0
+	return out
 
 
 # ---------------------------------------------------------------------- talk --

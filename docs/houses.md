@@ -220,8 +220,11 @@ and real people visit):
 The importer's report says what each became (`the household's routines here`, also in
 `house.json`'s `import.household`). The designed house, varied or not, is unchanged:
 every spot is its own. A home imported before this says `"household": false`: set it to
-`true`, or import it again. The realistic world (Godot) lives in an imported home without
-the household for now: its people (`people.gd`) do not map the spots yet.
+`true`, or import it again. The realistic world (Godot) maps them the same way
+(`household_spots.gd`, read by `people.gd`), so both worlds live in a home with the same
+household: `tests/test_houses.py` checks that the two say the same of every sample home,
+and lives a day in them in Godot. Its admin `household` reply has the same report
+(`spots`).
 
 ### The labels file
 
@@ -324,6 +327,9 @@ The procedure for the move from the designed house to the real home:
 * The fridge opens and closes like the box's lid (`opens` in `house.json`; a fridge
   imported before is openable all the same): the being and the people open it, put
   things in and take them out, and what is in it is out of sight and reach while it is
-  shut. The realistic world (Godot) draws it shut and does not open it yet.
+  shut. The realistic world (Godot) does the same: its door swings open (drawn as a cabinet
+  with shelves behind a hinged door, `props.gd`), what is in it is drawn only while it is
+  open, the snapshot says `opened` and marks what is in it `hidden`, and the visit
+  client's E opens and shuts it (or puts in it what you hold).
 * RoomPlan does not see mirrors, small things, lamps or curtains: the importer assigns or
   places them, and says so.

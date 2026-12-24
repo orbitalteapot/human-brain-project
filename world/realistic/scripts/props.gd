@@ -13,6 +13,10 @@ const BUILT_FACING := {"sofa": -PI / 2.0, "counter": -PI / 2.0, "sink": -PI / 2.
 	"bathtub": -PI / 2.0}
 
 
+# How far a fridge's door swings open (about its hinge, out towards its front).
+const OPEN_DOOR := -deg_to_rad(100.0)
+
+
 static func mesh(m: Mesh, mat: Material, pos: Vector3, parent: Node3D, rot: Vector3 = Vector3.ZERO) -> MeshInstance3D:
 	var mi = MeshInstance3D.new()
 	mi.mesh = m
@@ -172,14 +176,7 @@ static func furniture(furn: Dictionary, assets) -> Node3D:
 			for sx in [-1.0, 1.0]:
 				box(Vector3(0.06, top - 0.03, d * 0.9), dark, Vector3(sx * (w * 0.5 - 0.1), (top - 0.03) * 0.5, 0), root)
 		"fridge":
-			var white = assets.plain(C.color_of(furn.get("color", [0.9, 0.9, 0.88])), 0.3, 0.1)
-			box(Vector3(w, top, d - 0.04), white, Vector3(0, top * 0.5, -0.02), root)
-			var split = top * 0.62
-			box(Vector3(w - 0.02, split - 0.02, 0.04), white, Vector3(0, split * 0.5, d * 0.5 - 0.02), root)
-			box(Vector3(w - 0.02, top - split - 0.02, 0.04), white, Vector3(0, split + (top - split) * 0.5, d * 0.5 - 0.02), root)
-			var steel = assets.material("metal")
-			box(Vector3(0.02, 0.35, 0.03), steel, Vector3(w * 0.5 - 0.08, split - 0.25, d * 0.5 + 0.015), root)
-			box(Vector3(0.02, 0.25, 0.03), steel, Vector3(w * 0.5 - 0.08, split + 0.2, d * 0.5 + 0.015), root)
+			_fridge(root, furn, w, d, top, assets)
 		"oven", "dishwasher", "washer":
 			var white2 = assets.plain(C.color_of(furn.get("color", [0.88, 0.88, 0.86])), 0.35, 0.1)
 			box(Vector3(w, top, d), white2, Vector3(0, top * 0.5, 0), root)
@@ -627,3 +624,31 @@ static func thing_shape(t) -> Array:
 	var s3 = maxf(float(t.size), 0.03)
 	b4.size = Vector3(s3, s3, s3)
 	return [b4, s3 * 0.5]
+
+
+static func _fridge(root: Node3D, furn: Dictionary, w: float, d: float, top: float, assets) -> void:
+	# A cabinet open at the front with two shelves, and a door on its left hinge (the "door"
+	# node, which builder.set_opened swings): what is put in it is seen only while it is open.
+	var white = assets.plain(C.color_of(furn.get("color", [0.9, 0.9, 0.88])), 0.3, 0.1)
+	var inner = assets.plain(Color(0.93, 0.95, 0.96), 0.4, 0.0)
+	var t = 0.03
+	var depth = d - 0.04                       # the body, behind the door
+	var zc = -0.02
+	box(Vector3(w, top, t), white, Vector3(0, top * 0.5, zc - depth * 0.5 + t * 0.5), root)
+	for sx in [-1.0, 1.0]:
+		box(Vector3(t, top, depth), white, Vector3(sx * (w * 0.5 - t * 0.5), top * 0.5, zc), root)
+	box(Vector3(w, t, depth), white, Vector3(0, top - t * 0.5, zc), root)
+	box(Vector3(w, t, depth), white, Vector3(0, t * 0.5, zc), root)
+	for shelf in [0.45 * top, 0.75 * top]:    # things stand on the lower (world.gd inside_height)
+		box(Vector3(w - 2.0 * t, 0.015, depth - t), inner, Vector3(0, shelf - 0.0075, zc + t * 0.5), root)
+	var door = Node3D.new()
+	door.name = "door"
+	door.position = Vector3(-w * 0.5, 0.0, d * 0.5 - 0.02)
+	root.add_child(door)
+	var split = top * 0.62
+	box(Vector3(w - 0.02, split - 0.02, 0.04), white, Vector3(w * 0.5, split * 0.5, 0), door)
+	box(Vector3(w - 0.02, top - split - 0.02, 0.04), white, Vector3(w * 0.5, split + (top - split) * 0.5, 0), door)
+	var steel = assets.material("metal")
+	box(Vector3(0.02, 0.35, 0.03), steel, Vector3(w - 0.08, split - 0.25, 0.035), door)
+	box(Vector3(0.02, 0.25, 0.03), steel, Vector3(w - 0.08, split + 0.2, 0.035), door)
+	door.rotation.y = OPEN_DOOR if bool(furn.get("open", false)) else 0.0

@@ -425,7 +425,9 @@ rain. Bearings are relative to the head. A sleeper hears nothing below 0.5 and w
 0.5. Everything heard, every sound (latest per source) and every event since a body's
 last observation arrive with its next one, up to the newest 600 of each
 (`UNOBSERVED_KEEP`: two minutes of something heard every tick): a body that never
-observes (an in-process visitor that only speaks) does not keep them for ever.
+observes (an in-process visitor that only speaks; in the realistic world, a being whose
+connection dropped, whose body stays) does not keep them for ever. The realistic world keeps
+the same bound (`consts.gd`).
 
 **Moving.** Walking 1.4 m/s at `forward` 1, backwards 0.7, sideways 0.8, turning 2
 rad/s at `turn` ±1 (inputs clamped to ±1); half speed when rest < 0.1 or energy < 0.05,

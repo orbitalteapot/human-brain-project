@@ -24,7 +24,6 @@ from __future__ import annotations
 
 import json
 import math
-import subprocess
 import time
 from pathlib import Path
 
@@ -316,25 +315,12 @@ def test_measures_are_not_conversations():
 
 
 # ------------------------------------------------------------ the realistic world --
-from test_realistic_world import GODOT, PROJECT, GodotWorld, needs_godot  # noqa: E402
-
-ROOT = Path(__file__).resolve().parents[1]
-
-
-def godot_checks(*args, timeout=300):
-    """``tests/godot_people_checks.gd`` with these arguments: its CHECKS, parsed."""
-    done = subprocess.run([GODOT, "--headless", "--path", str(PROJECT), "--script",
-                           str(ROOT / "tests" / "godot_people_checks.gd"), "--", *map(str, args)],
-                          capture_output=True, text=True, timeout=timeout)
-    assert "SCRIPT ERROR" not in done.stdout + done.stderr, (done.stdout + done.stderr)[-4000:]
-    line = next((x for x in done.stdout.splitlines() if x.startswith("CHECKS ")), None)
-    assert line is not None, (done.stdout + done.stderr)[-4000:]
-    return json.loads(line[len("CHECKS "):])
+from test_realistic_world import GodotWorld, godot_people_checks, needs_godot  # noqa: E402
 
 
 @needs_godot
 def test_the_godot_world_runs_the_same_vectors():
-    out = godot_checks("talk", VECTORS_FILE)
+    out = godot_people_checks("talk", VECTORS_FILE)
     assert out["constants"] == VECTORS["constants"]
     assert sorted(out["not_names"]) == sorted(NOT_NAMES)              # one list of words that are not names
     assert [[x["text"], x["asks"], x["wants_answer"]] for x in out["lines"]] == \

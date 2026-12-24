@@ -377,6 +377,10 @@ soak's first version, its owner) makes a list that grows every tick.
 `world/world.py`: two minutes of world time with something heard every tick) of each; the
 oldest are dropped and counted (`Agent.dropped`). Test:
 `test_a_visitor_that_never_observes_keeps_only_the_newest` (`tests/test_world_people.py`).
+The realistic world had the same accumulation (a being whose connection drops keeps its body,
+and its lines, events, sounds and the owner's voice as it heard it piled up until it came
+back) and keeps the same bound (`consts.gd`, `world.gd`;
+`test_godot_keeps_only_the_newest_for_a_body_that_never_observes`).
 
 **H. A fork knows the life as of its last save.** The lifelog is written as things happen, but
 the people memory and the mind state only at the night's save: a protocol at 14:00 on a fork

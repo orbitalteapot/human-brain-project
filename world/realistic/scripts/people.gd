@@ -307,9 +307,6 @@ class Person:
 	var _resume_quietly = false        # a day resumed after a mode: without its lines
 	var _kept_out = false              # elsewhere moved them or skipped a step
 
-	static func _plans() -> Dictionary:
-		return load("res://scripts/people.gd").plans()
-
 	func _init(w, a, ch: Dictionary, s: int) -> void:
 		world = w
 		agent = a
@@ -444,10 +441,16 @@ class Person:
 				var box = world.things[str(b["where"])]
 				if box.lid and not box.open:
 					continue
+			if world.shut_in(str(b["where"])):
+				continue                       # a shut fridge shows nothing of what is in it
 			var d = Vector2(b["x"] - eye.x, b["y"] - eye.y)
 			if d.length() > 6.0:
 				continue
 			if d.length() > 0.3 and absf(C.wrap(d.angle() - yaw)) > fov * 0.5:
+				continue
+			# Out of the eyes' vertical field (a thing at their feet, looked over): not looked at,
+			# so not missed, as look() would not have seen it there either.
+			if absf(atan2(float(b["z"]) + 0.05 - eye.z, d.length()) - me.gaze_pitch) > C.PERSON_VERTICAL_VIEW * 0.5:
 				continue
 			if world.light_at(b["x"], b["y"], b["z"]) < C.MIN_LIGHT:
 				continue
@@ -610,7 +613,7 @@ class Person:
 			world._set_body_present(me, false)
 			return
 		var name_: String = active[1]
-		var p: Dictionary = _plans().get(name_, {})
+		var p: Dictionary = world.plans.get(name_, {})
 		current = active[0]
 		if not bool(p.get("present", true)):
 			world._set_body_present(me, false)
@@ -637,11 +640,14 @@ class Person:
 				plan = [rest_step]
 		doing = name_
 		routine = name_
-		if bool(character.get("key", false)) and world.doors.has("front_door"):
-			world.set_door("front_door", false)
-			world.doors["front_door"]["locked"] = not bool(p.get("present", true))
-			if name_ == "light_fire" or name_ == "evening":
-				world.set_fire(true)
+		if bool(character.get("key", false)):
+			var spots = world.household_spots
+			if spots.door_out != null:
+				world.set_door(str(spots.door_out), false)
+				world.doors[str(spots.door_out)]["locked"] = not bool(p.get("present", true))
+			var hearth = spots.spot("hearth")[0]
+			if (name_ == "light_fire" or name_ == "evening") and hearth != null:
+				world.set_fire(true, str(hearth))
 		world._sync_body(me, true)
 
 	func _schedule() -> void:
@@ -656,7 +662,7 @@ class Person:
 			return
 		if goal != null:                   # the day goes on: the routine's next part wins
 			_end_goal("cancelled", "time for %s" % active[1], false)
-		var part: Dictionary = _plans().get(active[1], {})
+		var part: Dictionary = world.plans.get(active[1], {})
 		var steps: Array = part.get("steps", []).duplicate(true)
 		if _resume_quietly:                # back after a household mode: no lines again
 			var kept = []
@@ -920,7 +926,7 @@ class Person:
 		# Where to wait out of the session's room: their day's own place if it is not in it,
 		# else the first of REFUGES that is not.
 		var candidates = []
-		var planned: Dictionary = _plans().get(routine, {})
+		var planned: Dictionary = world.plans.get(routine, {})
 		if planned.has("where"):
 			candidates.append(str(planned["where"]))
 		for z in REFUGES:
@@ -978,8 +984,9 @@ class Person:
 				if world.furniture.has(target) or world.things.has(target):
 					out.append_array(_target_point(target))
 			"fire":
-				if world.furniture.has("hearth"):
-					out.append_array(_target_point("hearth"))
+				var hearth: String = str(step[2]) if step.size() > 2 else "hearth"
+				if world.furniture.has(hearth):
+					out.append_array(_target_point(hearth))
 			"open", "close":
 				if step.size() > 1 and world.things.has(str(step[1])):
 					out.append_array(_target_point(step[1]))
@@ -1099,9 +1106,11 @@ class Person:
 				return [true, null]
 			"arrive":
 				if not me.present:
-					var g: Vector2 = world.layout.gate
+					var g: Vector2 = world.layout.gate + Vector2(0.0, 0.4)    # by the gate, and in at the door
+					if not world.household_spots.outside():                   # no door out in this home: by its way in
+						g = world.layout.waypoints[world.household_spots.entrance]
 					world._set_body_present(me, true)
-					var spot: Vector2 = world.free_spot(g.x, g.y + 0.4, me.id)
+					var spot: Vector2 = world.free_spot(g.x, g.y, me.id)
 					me.x = spot.x
 					me.y = spot.y
 					me.heading = PI / 2.0
@@ -1129,13 +1138,7 @@ class Person:
 			"put":
 				return _put(str(step[1]), str(step[2]) if step.size() > 2 else "")
 			"open", "close":
-				var target: String = str(step[1])
-				var obj = world.resolve(me, target)
-				if obj[0] == null:
-					return [true, null]
-				if not world.within_reach(me, obj[0], obj[1]):
-					return _goto(target if world.furniture.has(target) or world.doors.has(target) else _point(target))
-				return [true, {"verb": kind, "target": target}]
+				return _open_close(str(step[1]), kind)
 			"put_away":
 				if me.holding != null and world.things.has(me.holding):
 					var home: String = world.things[me.holding].home
@@ -1146,18 +1149,24 @@ class Person:
 					return [true, {"verb": "drop"}]
 				return [true, null]
 			"fire":
+				var hearth: String = str(step[2]) if step.size() > 2 else "hearth"
+				if not world.furniture.has(hearth):
+					return [true, null]            # no hearth in this house (household_spots.gd)
 				if not state.get("there", false):
-					var r: Array = _goto("hearth")
+					var r: Array = _goto(hearth)
 					if not r[0]:
 						return r
 					state["there"] = true
-				world.set_fire(bool(step[1]))
-				world._noise("crackle" if bool(step[1]) else "hiss", world.furniture["hearth"]["center"].x,
-					world.furniture["hearth"]["center"].y, 0.3, "")
+				world.set_fire(bool(step[1]), hearth)
+				world._noise("crackle" if bool(step[1]) else "hiss", world.furniture[hearth]["center"].x,
+					world.furniture[hearth]["center"].y, 0.3, "")
 				return [true, null]
 			"unlock", "lock":
-				if world.doors.has(str(step[1])):
-					world.doors[str(step[1])]["locked"] = kind == "lock"
+				if world.doors.has(str(step[1])) and bool(character.get("key", false)):
+					var door: Dictionary = world.doors[str(step[1])]
+					door["locked"] = kind == "lock"
+					var mid: Vector2 = (door["a"] + door["b"]) * 0.5
+					world._noise("click", mid.x, mid.y, 0.2, "")
 				return [true, null]
 			"shut":
 				var did: String = str(step[1])
@@ -1409,7 +1418,8 @@ class Person:
 			return "with " + world.agents[where].name
 		if world.furniture.has(where):
 			var k = str(world.furniture[where]["kind"])
-			return ("in the sink " if k == "sink" else "on the " + k + " ") + room
+			var inside: bool = k == "sink" or bool(world.furniture[where].get("opens", false))
+			return ("in the " if inside else "on the ") + k + " " + room
 		if world.things.has(where):
 			return "in the %s %s" % [world.things[where].kind, room]
 		return ("on the floor " + room) if zone != "garden" else "on the ground in the garden"
@@ -1522,7 +1532,8 @@ class Person:
 				for fid in world.furniture:
 					var f: Dictionary = world.furniture[fid]
 					if _norm(raw) == _norm(fid) or _norm(raw) == _norm(f["kind"]):
-						if f.get("surface", null) == null and not bool(f.get("drink", false)) and not bool(f.get("stove", false)):
+						if f.get("surface", null) == null and not bool(f.get("drink", false)) and not bool(f.get("stove", false)) \
+								and not bool(f.get("opens", false)):
 							return [null, "you cannot put things on the %s" % f["kind"]]
 						return [str(fid), ""]
 				var t := _thing_named(raw)
@@ -1547,6 +1558,10 @@ class Person:
 				var t2 := _thing_named(raw)
 				if t2 != "" and world.things[t2].lid:
 					return [t2, ""]
+				for fid in world.furniture:                # the fridge
+					if bool(world.furniture[fid].get("opens", false)) and \
+							(_norm(raw) == _norm(fid) or _norm(raw) == _norm(world.furniture[fid]["kind"])):
+						return [str(fid), ""]
 				return [null, "'%s' is not a door or a box that opens" % str(raw)]
 			"seat":
 				for fid in world.furniture:
@@ -1604,7 +1619,11 @@ class Person:
 						return [[], "%s: %s has no %s in this house" % [do_, agent.name, item.substr(1)]]
 				step.append(v)
 			steps.append(step)
-		return [steps, ""]
+		var adapted: Array = world.household_spots.adapt_steps(steps)   # this house's own spots (or none)
+		for lacking in adapted[1]:
+			if not str(lacking).begins_with("$") and not str(lacking).begins_with("@"):
+				return [[], "%s: there is no %s in this house" % [do_, lacking]]
+		return [adapted[0], ""]
 
 	func _rest(furn: String) -> Array:
 		# Lie down in their own bed and sleep; woken, they stay awake while someone talks to
@@ -1688,7 +1707,7 @@ class Person:
 		var me = agent
 		if me.holding != null:
 			return [false, {"verb": "drop"}]
-		var r: Array = _goto("gate")
+		var r: Array = _goto(world.household_spots.spot("gate")[0])   # or the way in, with no door out
 		if not r[0]:
 			return r
 		world._set_body_present(me, false)
@@ -1719,11 +1738,13 @@ class Person:
 		if world.furniture.has(t):
 			var ap = world.furniture[t].get("approach", null)
 			return Vector2(float(ap[0]), float(ap[1])) if ap != null else world.furniture[t]["center"]
-		if world.doors.has(t):
+		if world.doors.has(t):                       # before it, on their own side (any house)
 			var d: Dictionary = world.doors[t]
 			var mid: Vector2 = (d["a"] + d["b"]) * 0.5
-			var hall = Vector2(6.0, mid.y if absf(d["a"].y - d["b"].y) > 0.01 else 0.6)
-			return mid + (hall - mid).normalized() * 0.6 if hall.distance_to(mid) > 0.01 else mid
+			var n: Vector2 = (d["b"] - d["a"]).orthogonal().normalized()
+			if (Vector2(agent.x, agent.y) - mid).dot(n) < 0.0:
+				n = -n
+			return mid + n * 0.6
 		if world.things.has(t):
 			var p: Vector3 = world.thing_position(world.things[t])
 			return Vector2(p.x, p.y)
@@ -1883,6 +1904,14 @@ class Person:
 			var r: Array = _goto(state["spot"])
 			if not r[0]:
 				return r
+			var turned: Array = _face(Vector2(float(belief["x"]), float(belief["y"])))
+			if not turned[0]:                  # turn to where it should be first
+				return turned
+			var holder := str(belief["where"])
+			if world.shut_in(holder) and not state.get("opened", false):
+				state["opened"] = true         # in the fridge: open it, look in, close it after
+				plan.insert(1, ["verb", "close", holder])
+				return [false, {"verb": "open", "target": holder}]
 			look()
 			belief = where_is(thing_id)
 			if t != null and belief != null and world.within_reach(me, "thing", t) and t.held_by == null \
@@ -1902,15 +1931,12 @@ class Person:
 			state.erase("route")
 			state.erase("goal")
 			return [false, null]
-		for zone in SEARCH_ORDER:
+		for zone in _search_order():
 			if searched.has(zone):
 				continue
 			if mode == "elsewhere" and zone == mode_room and not scripted:
 				continue
 			var wp: Array = world.layout.zone_waypoints.get(zone, [])
-			if wp.is_empty():
-				searched.append(zone)
-				continue
 			var r2: Array = _goto(wp[0])
 			if not r2[0]:
 				return r2
@@ -1920,6 +1946,29 @@ class Person:
 			return [false, {}]
 		_queue("I can't find the %s." % kind)
 		return [true, null]
+
+	func _search_order() -> Array:
+		# The rooms to look through, in order: the designed house's order where this house has
+		# those rooms (an imported home's aliases count, once each), then its other rooms; the
+		# garden only if a door leads there.
+		var layout = world.layout
+		var seen := {}
+		var out := []
+		var rooms: Array = SEARCH_ORDER.duplicate()
+		for z in layout.zones:
+			rooms.append(str(z["name"]))
+		for zone in rooms:
+			var names := []
+			for n in layout.zone_waypoints.get(zone, []):
+				if layout.waypoints.has(n):
+					names.append(str(n))
+			if names.is_empty() or seen.has(names[0]) or out.has(zone):
+				continue
+			if zone == "garden" and not world.household_spots.outside():
+				continue
+			seen[names[0]] = true
+			out.append(zone)
+		return out
 
 	func _put(thing_id: String, target: String) -> Array:
 		var me = agent
@@ -1939,9 +1988,7 @@ class Person:
 		var dest = world.resolve(me, target)
 		if dest[0] == null:
 			return [true, {"verb": "drop"}]
-		if dest[0] == "thing" and dest[1].lid and not dest[1].open:
-			if world.within_reach(me, "thing", dest[1]):
-				return [false, {"verb": "open", "target": target}]
+		var lidded: bool = (dest[0] == "thing" and dest[1].lid) or (dest[0] == "furniture" and bool(dest[1].get("opens", false)))
 		if not world.within_reach(me, dest[0], dest[1]):
 			var spot = state.get("put_spot", null)
 			if spot == null:
@@ -1954,13 +2001,64 @@ class Person:
 			var r3: Array = _goto(spot)
 			if not r3[0]:
 				return r3
-			state.erase("put_spot")
-			if not world.within_reach(me, dest[0], dest[1]):
-				var f = _face(target)
-				if not f[0]:
-					return f
+			var f: Array = _turn_to_reach(dest[0], dest[1])
+			if not f[0]:
+				return f
+		if lidded and not bool(dest[1].open if dest[0] == "thing" else dest[1].get("open", false)):
+			return [false, {"verb": "open", "target": target}]   # the box's lid or the fridge: open it first
+		if lidded:
+			plan.insert(1, ["verb", "close", target])            # and close it after
 		_after_put = [thing_id, target]
 		return [true, {"verb": "put", "target": target}]
+
+	func _turn_to_reach(kind: String, obj) -> Array:
+		# Near enough but turned away from it: turn to face it first (a hand reaches only so far
+		# round). Already within reach, nothing to do. (Without it, a person putting a thing in
+		# something at their back was told it is too far to reach and dropped it on the floor.)
+		if world.within_reach(agent, kind, obj) or int(state.get("turned", 0)) > 40:
+			return [true, null]
+		state["turned"] = int(state.get("turned", 0)) + 1
+		var centre: Vector2 = obj["center"] if kind == "furniture" else Vector2(world.thing_position(obj).x, world.thing_position(obj).y)
+		return _face(centre)
+
+	func _open_close(target: String, verb: String) -> Array:
+		# Go up to a door, a box or the fridge and open or close it (the reference world's).
+		var me = agent
+		var r = world.resolve(me, target)
+		var kind = r[0]
+		var obj = r[1]
+		if not (kind == "door" or (kind == "thing" and obj.lid) or (kind == "furniture" and bool(obj.get("opens", false)))):
+			return [true, null]
+		var is_open: bool = obj.open if kind == "thing" else bool(obj.get("open", false))
+		if is_open == (verb == "open"):
+			return [true, null]
+		var centre: Vector2
+		if kind == "door":
+			var mid: Vector2 = (obj["a"] + obj["b"]) * 0.5
+			var n: Vector2 = (obj["b"] - obj["a"]).orthogonal().normalized()
+			if (Vector2(me.x, me.y) - mid).dot(n) < 0.0:
+				n = -n
+			centre = mid
+			if not state.has("spot"):
+				state["spot"] = mid + n * 0.6           # before it, on their own side
+		elif kind == "furniture":                        # the fridge: stand at its front
+			centre = obj["center"]
+			if not state.has("spot"):
+				var ap = obj.get("approach", null)
+				state["spot"] = Vector2(float(ap[0]), float(ap[1])) if ap != null else stand_near(centre.x, centre.y)
+		else:
+			var tp: Vector3 = world.thing_position(obj)
+			centre = Vector2(tp.x, tp.y)
+			if not state.has("spot"):
+				state["spot"] = stand_near(centre.x, centre.y)
+		if not world.within_reach(me, kind, obj):
+			var g: Array = _goto(state["spot"])
+			if not g[0]:
+				return g
+		var f: Array = _face(centre)
+		if not f[0]:
+			return f
+		return [true, {"verb": verb, "target": target}]
 
 
 # ------------------------------------------------------------------ how people speak --
@@ -1970,7 +2068,7 @@ static func describe_where(world, person, b: Dictionary) -> String:
 		return "I have it" if where == person.agent.id else "%s has it" % world.agents[where].name
 	if world.furniture.has(where):
 		var k = str(world.furniture[where]["kind"])
-		return ("in the " if k == "sink" else "on the ") + k
+		return ("in the " if k == "sink" or bool(world.furniture[where].get("opens", false)) else "on the ") + k
 	if world.things.has(where):
 		return "in the " + str(world.things[where].kind)
 	var kinds = {}

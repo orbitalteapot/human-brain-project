@@ -93,6 +93,7 @@ class Agent:
 	var heard: Array = []
 	var sounds: Dictionary = {}    # key -> sound dict (latest of each kind and source)
 	var events: Array = []
+	var dropped = 0                # heard, events, sounds dropped unobserved (C.UNOBSERVED_KEEP)
 	var contacts: Array = []
 	var felt: Array = []
 	var known: Dictionary = {}     # agent ids whose names it knows

@@ -24,6 +24,7 @@ const Activities = preload("res://scripts/activities.gd")
 const Skills = preload("res://scripts/skills.gd")
 const Sensors = preload("res://scripts/sensors.gd")     # API 3: a robot's senses
 const House = preload("res://scripts/house.gd")
+const HouseholdSpots = preload("res://scripts/household_spots.gd")
 
 signal ticked(tick: int)
 
@@ -73,6 +74,8 @@ var activities = null            # API 2: scripts/activities.gd (the television,
 var skills = null                # API 3: scripts/skills.gd (a being's body and its skills)
 var body_spec: Dictionary = {}   # the body a being joins in unless it asks for another (--body)
 var house: Dictionary = {}        # which house this is and today's variation (scripts/house.gd)
+var household_spots = null       # the routines' spots in this house, any house (household_spots.gd)
+var plans: Dictionary = {}       # the household's plans for this house (the household file's, mapped)
 
 
 # ------------------------------------------------------------------------- set up --
@@ -132,6 +135,8 @@ func setup(options: Dictionary) -> void:
 	add_child(mind)
 	if str(opts.get("household", "")) != "":
 		People.household_path = str(opts["household"])         # else world/household.json
+	household_spots = HouseholdSpots.new(self)
+	plans = household_spots.adapt_plans(People.plans())
 	if bool(opts.get("people", true)):
 		for character in People.household():
 			var agent = _spawn(character["name"], "person", float(character["height"]), C.color_of(character["color"]))
@@ -174,6 +179,8 @@ func _settle_thing(t) -> void:
 	# Put a thing where its spec says, resting on its support.
 	if t.on in things:
 		_put_in_node(t, things[t.on])
+	elif opens(str(t.on)):
+		put_on(t, furniture[t.on], Vector2(t.x, t.y))
 	else:
 		var z = 0.0
 		if t.on in furniture:
@@ -573,6 +580,9 @@ func _step() -> void:
 	for person in people.values():
 		person.after_tick()
 	for a in agents.values():
+		if a.controller == null:
+			_keep_newest(a)                  # docs/soak.md, G
+	for a in agents.values():
 		if a.gesture != "" and tick > a.gesture_until:
 			a.gesture = ""
 			a.gesture_target = null
@@ -591,6 +601,27 @@ func _step() -> void:
 
 func _event(a, text: String) -> void:
 	a.events.append(text)
+
+
+func _keep_newest(a) -> void:
+	# What a body has heard, felt and sounded since it last observed (and a visitor's voice as
+	# it heard it), kept to the newest C.UNOBSERVED_KEEP of each: the oldest go first, and
+	# a.dropped counts them.
+	var keep: int = C.UNOBSERVED_KEEP
+	if a.heard.size() > keep:
+		a.dropped += a.heard.size() - keep
+		a.heard = a.heard.slice(a.heard.size() - keep)
+	if a.events.size() > keep:
+		a.dropped += a.events.size() - keep
+		a.events = a.events.slice(a.events.size() - keep)
+	if a.sounds.size() > keep:
+		for key in a.sounds.keys().slice(0, a.sounds.size() - keep):
+			a.sounds.erase(key)
+			a.dropped += 1
+	var voice: Array = heard_audio.get(a.id, [])
+	if voice.size() > keep:
+		a.dropped += voice.size() - keep
+		heard_audio[a.id] = voice.slice(voice.size() - keep)
 
 
 func _apply(a, action: Dictionary) -> void:
@@ -798,8 +829,8 @@ func resolve(a, target) -> Array:
 		return ["self", a]
 	if things.has(t):
 		var th = things[t]
-		if things.has(str(th.on)) and not things[str(th.on)].open:
-			return [null, null]
+		if shut_away(th):
+			return [null, null]                # shut away: not there for a hand
 		return ["thing", th]
 	if furniture.has(t):
 		return ["furniture", furniture[t]]
@@ -814,6 +845,31 @@ func resolve(a, target) -> Array:
 	if names.has(t) and agents[names[t]].present:
 		return ["agent", agents[names[t]]]
 	return [null, null]
+
+
+func opens(fid: String) -> bool:
+	# Furniture with a door (the fridge): opened and closed like a door or the box's lid; what
+	# is put in it is inside, out of sight and out of reach while it is shut.
+	return furniture.has(fid) and bool(furniture[fid].get("opens", false))
+
+
+func shut_in(where: String) -> bool:
+	# Whether where is furniture with its door shut (what is in it is out of sight).
+	return opens(where) and not bool(furniture[where].get("open", false))
+
+
+func shut_away(t) -> bool:
+	# Whether a thing is inside something shut: a box with its lid closed, or the fridge shut.
+	if t.held_by != null:
+		return false
+	if things.has(str(t.on)):
+		return not things[str(t.on)].open
+	return shut_in(str(t.on))
+
+
+static func inside_height(furn: Dictionary) -> float:
+	# The height things stand at inside furniture with a door: a shelf a little under half its height.
+	return snappedf(0.45 * float(furn["top"]), 0.001)
 
 
 func thing_position(t) -> Vector3:
@@ -1049,7 +1105,26 @@ func put_on(t, furn: Dictionary, near: Vector2) -> void:
 	var z = float(surface) if surface != null else float(best[4])
 	t.held_by = null
 	t.on = furn["id"]
+	if bool(furn.get("opens", false)):           # inside the fridge, on its shelf, held still
+		t.x = clampf(near.x, x0 + mx, x1 - mx)
+		t.y = clampf(near.y, y0 + my, y1 - my)
+		t.z = inside_height(furn)
+		_hold_inside(t)
+		return
 	_rest_at(t, clampf(near.x, x0 + mx, x1 - mx), clampf(near.y, y0 + my, y1 - my), z)
+
+
+func _hold_inside(t) -> void:
+	# A thing inside furniture with a door: no physics (the piece's own body would push it
+	# out), shown only while the door is open.
+	var body: RigidBody3D = t.node
+	if body == null:
+		return
+	body.freeze = true
+	body.collision_layer = 0
+	body.collision_mask = 0
+	body.global_transform = Transform3D(Basis.IDENTITY, C.p2g(t.x, t.y, t.z + 0.002))
+	body.visible = not shut_in(str(t.on))
 
 
 func put_in(t, container) -> void:
@@ -1116,6 +1191,15 @@ func _do_put(a, target) -> void:
 		put_in(t, obj)
 		_event(a, "you put the %s in the %s" % [t.kind, obj.kind])
 		return
+	if kind == "furniture" and bool(obj.get("opens", false)):     # in the fridge, when it is open
+		if not bool(obj.get("open", false)):
+			_event(a, "the %s is closed" % obj["kind"])
+			return
+		a.holding = null
+		put_on(t, obj, Vector2(a.x, a.y))
+		_reach_anim(a, Vector3(t.x, t.y, t.z + 0.05))
+		_event(a, "you put the %s in the %s" % [t.kind, obj["kind"]])
+		return
 	if kind == "furniture" and obj.get("surface", null) != null:
 		a.holding = null
 		put_on(t, obj, Vector2(a.x, a.y))
@@ -1142,13 +1226,28 @@ func _do_close(a, target) -> void:
 func _open_close(a, target, opening: bool) -> void:
 	var word = "open" if opening else "close"
 	if target == null:
-		target = _nearest(a, func(k, o): return k == "door" or (k == "thing" and o.lid))
+		target = _nearest(a, func(k, o): return k == "door" or (k == "thing" and o.lid) \
+			or (k == "furniture" and bool(o.get("opens", false))))
 		if target == null:
 			_event(a, "there is nothing here to " + word)
 			return
 	var r = resolve(a, target)
 	var kind = r[0]
 	var obj = r[1]
+	if kind == "furniture" and bool(obj.get("opens", false)):    # the fridge: its door, like a box's lid
+		if _refuse_reach(a, kind, obj):
+			return
+		if bool(obj.get("open", false)) == opening:
+			_event(a, "the %s is already %s" % [obj["kind"], "open" if opening else "closed"])
+			return
+		if skills.sticks(a, "door"):
+			_event(a, "the %s door is stuck" % obj["kind"])
+			return
+		_reach_anim(a, Vector3(obj["center"].x, obj["center"].y, 1.0))
+		set_opened(str(obj["id"]), opening)
+		_event(a, "you %s the %s" % ["opened" if opening else "closed", obj["kind"]])
+		_noise("door", obj["center"].x, obj["center"].y, 0.3, "")
+		return
 	if kind == "door":
 		if _refuse_reach(a, kind, obj):
 			return
@@ -1198,6 +1297,17 @@ func _open_close(a, target, opening: bool) -> void:
 		_event(a, "you reach for nothing")
 		return
 	_event(a, "you cannot %s that" % word)
+
+
+func set_opened(fid: String, open: bool) -> void:
+	# Open or shut furniture with a door (the fridge): drawn so, and what is in it shown or hidden.
+	if not opens(fid):
+		return
+	furniture[fid]["open"] = open
+	builder.set_opened(fid, open, smooth)
+	for t in things.values():
+		if t.held_by == null and str(t.on) == fid and t.node != null:
+			t.node.visible = open
 
 
 func set_door(id: String, open: bool) -> void:
@@ -1994,13 +2104,14 @@ func _rids_of(kind: String, id: String) -> Array[RID]:
 func _targets() -> Array:
 	var targets = []
 	for t in things.values():
-		if things.has(str(t.on)) and not things[str(t.on)].open:
+		if shut_away(t):
 			continue
 		var p = thing_position(t)
 		var state = {}
+		var within: bool = t.held_by == null and opens(str(t.on))      # in the open fridge
 		if t.held_by != null:
 			state["held_by"] = t.held_by
-		elif things.has(str(t.on)):
+		elif things.has(str(t.on)) or within:
 			state["in"] = t.on
 		elif t.on != null:
 			state["on"] = t.on
@@ -2013,11 +2124,14 @@ func _targets() -> Array:
 		if activities != null:
 			state.merge(activities.thing_state(t), true)
 		targets.append({"id": t.id, "kind": t.kind, "obj": t, "points": [Vector3(p.x, p.y, p.z + t.size * 0.5)],
-			"size": t.size, "color": t.color, "state": state, "rids": [] as Array[RID], "glow": t.light > 0.0 and t.lit,
+			"size": t.size, "color": t.color, "state": state,
+			"rids": _rids_of("furniture", str(t.on)) if within else [] as Array[RID], "glow": t.light > 0.0 and t.lit,
 			"agent": null, "flat": false})
 	for fid in layout.furniture_order:
 		var f: Dictionary = furniture[fid]
 		var st = {"lit": bool(f.get("lit", false))} if bool(f.get("fire", false)) else {}
+		if bool(f.get("opens", false)):
+			st["open"] = bool(f.get("open", false))
 		var glow: bool = bool(f.get("fire", false)) and bool(f.get("lit", false))
 		if activities != null:
 			st.merge(activities.furniture_state(fid), true)
@@ -2366,6 +2480,9 @@ func _update_thing_visual(t) -> void:
 		body.freeze = true
 		body.collision_layer = 0
 		body.collision_mask = 0
+		body.visible = true
+	elif opens(str(t.on)):
+		_hold_inside(t)
 	elif things.has(str(t.on)):
 		_put_in_node(t, things[str(t.on)])
 		var p = thing_position(t)
@@ -2419,7 +2536,7 @@ func snapshot() -> Dictionary:
 	var thing_list = []
 	for t in things.values():
 		var p = thing_position(t)
-		var hidden: bool = things.has(str(t.on)) and not things[str(t.on)].open
+		var hidden: bool = shut_away(t)                 # in a shut box or a shut fridge
 		var rot = [0.0, 0.0, 0.0, 1.0]
 		if t.node != null and t.held_by == null and not things.has(str(t.on)):
 			var q: Quaternion = (t.node as Node3D).global_transform.basis.get_rotation_quaternion()
@@ -2434,13 +2551,16 @@ func snapshot() -> Dictionary:
 	for m in mirrors:
 		mirror_list[m] = {"covered": bool(mirrors[m]["covered"])}
 	var fires = {}
+	var opened = {}
 	for fid in furniture:
 		if bool(furniture[fid].get("fire", false)):
 			fires[fid] = bool(furniture[fid].get("lit", false))
+		if bool(furniture[fid].get("opens", false)):
+			opened[fid] = bool(furniture[fid].get("open", false))
 	var speech = []
 	for s in transcript.slice(maxi(0, transcript.size() - 30)):
 		speech.append({"tick": s[0], "speaker": s[1], "text": s[2]})
 	return {"tick": tick, "clock": C.r4(clock()), "day": day(), "day_of_year": day_of_year(), "sun": C.r4(sun()),
 		"raining": raining(), "agents": list, "things": thing_list, "doors": door_list, "mirrors": mirror_list,
-		"fires": fires, "speech": speech, "lockstep": lockstep, "house": House.key(self),
+		"fires": fires, "opened": opened, "speech": speech, "lockstep": lockstep, "house": House.key(self),
 		"activities": activities.snapshot() if activities != null else null}

@@ -33,7 +33,7 @@ from world.place import default_place, load_place, place_from_house, read_house
 from world.variation import apply, doorways, generate, load_config, spots_of, varied_place, vary_world
 
 import home_scans
-from test_realistic_world import GODOT, GodotWorld, needs_godot
+from test_realistic_world import GODOT, GodotWorld, godot_people_checks, needs_godot
 
 HAS_USD = importlib.util.find_spec("pxr") is not None       # usd-core reads RoomPlan's USDZ
 
@@ -355,7 +355,7 @@ def test_a_being_walks_through_the_door_and_sits_on_the_sofa_in_the_reference_wo
 def test_godot_loads_the_home_and_a_being_walks_and_sits_there(homes, fmt):
     home = homes[fmt]
     place = load_place(str(home.folder))
-    server = GodotWorld(extra=["--home", str(home.folder)])
+    server = GodotWorld(extra=["--home", str(home.folder), "--no-people"])      # the being alone here
     try:
         world = server.client(timeout=120)
         hello = world.hello()
@@ -364,7 +364,7 @@ def test_godot_loads_the_home_and_a_being_walks_and_sits_there(homes, fmt):
         snap = world.snapshot()
         me = next(a for a in snap["agents"] if a["name"] == "Ada")
         assert me["zone"] == "bedroom"
-        assert not any(a["kind"] == "person" for a in snap["agents"])     # a home is lived in without the household
+        assert not any(a["kind"] == "person" for a in snap["agents"])
         state = {"obs": None}
 
         def act(action):
@@ -723,3 +723,92 @@ def test_a_fork_lives_in_the_house_the_life_lives_in(tmp_path, homes):
     said = []
     assert fork_house(checkpoint, {"home": str(tmp_path / "gone")}, log=said.append) == (None, True)
     assert "not on this machine" in said[0]
+
+
+# ------------------------------------------------- the household and the fridge in Godot --
+def _reference_report(folder=None):
+    world = World(seed=0, place=load_place(str(folder)), start="18:00") if folder else World(seed=0, start="18:00")
+    return json.loads(json.dumps(world.household_spots.report()))
+
+
+@needs_godot
+def test_godot_maps_the_households_spots_as_the_reference_world_does(homes, door_home):
+    """household_spots.gd and world/household_spots.py say the same of every house: the
+    designed one (every spot its own), the scans without a front door, and the one with it."""
+    for folder in (None, homes["json"].folder, homes["mesh"].folder, door_home):
+        out = godot_people_checks("spots", *([folder] if folder else []))
+        assert out["report"] == _reference_report(folder), folder
+    goals = godot_people_checks("spots", homes["json"].folder)["goals"]
+    assert goals["cook"] == [[], "cook: there is no stove in this house"]           # as the reference world refuses it
+    assert goals["sleep"] == [[["rest", "sofa"]], ""]
+    assert goals["go"][0][-1] == ["goto", "living"] and goals["garden"][0][-1] == ["goto", "living"]
+
+
+@needs_godot
+def test_godot_the_household_lives_in_each_imported_home(homes, door_home):
+    """The reference world's test_the_household_lives_in_each_imported_home and
+    test_a_home_with_its_front_door_is_entered_by_it_and_locked_at_night, in Godot."""
+    out = godot_people_checks("household_day", homes["json"].folder)
+    assert out["morning"]["Mara"]["present"] and out["morning"]["Mara"]["zone"] == "living room"
+    assert "Good morning! I brought fresh bread." in out["morning"]["said"]
+    assert "I'll be in the garden for a while." not in out["garden"]["said"]           # no door to the garden
+    evening = out["evening"]
+    assert evening["Nell"]["present"] and evening["Nell"]["zone"] == "living room"
+    assert not any("fire is lit" in t or "Dinner" in t for t in evening["said"]), evening["said"]
+    assert evening["meal"] is False and evening["fire"] is None                         # nothing cooked, no fire
+    assert not out["night"]["Mara"]["present"] and "Good night, everyone. Sleep well." in out["night"]["said"]
+    assert out["late"]["Nell"]["asleep"] and out["late"]["Nell"]["seat"] == "sofa"
+    # With its front door labelled: unlocked in the morning, the garden out of it, locked at night.
+    out = godot_people_checks("household_day", door_home)
+    assert out["front_door_locked"] is True and out["morning"]["front_door_locked"] is False
+    assert out["morning"]["Mara"]["zone"] == "living room"
+    assert out["garden"]["Mara"]["zone"] == "garden" and "I'll be in the garden for a while." in out["garden"]["said"]
+    assert not out["night"]["Mara"]["present"] and out["night"]["front_door_locked"] is True
+
+
+@needs_godot
+def test_godot_serves_a_home_with_its_household(homes):
+    """Over the socket: a home is lived in with the household (house.gd no longer keeps them
+    out), and the admin household reply says what the routines' spots became."""
+    server = GodotWorld(extra=["--home", str(homes["json"].folder), "--start", "07:20"])
+    try:
+        world = server.client(timeout=120)
+        world.join("Ada")
+        world.advance(20 * 60.0)
+        reply = world.household()
+        people = {p["name"]: p for p in reply["people"]}
+        assert set(people) == {"Mara", "Teo", "Ilse", "Nell"}
+        assert people["Mara"]["present"] and people["Mara"]["zone"] == "living room"
+        assert reply["spots"] == _reference_report(homes["json"].folder)
+        world.close()
+    finally:
+        out = server.output()
+        server.close()
+    assert "SCRIPT ERROR" not in out, out[-4000:]
+
+
+@needs_godot
+def test_godot_the_fridge_opens_and_keeps_what_is_put_in_it(homes):
+    """The reference world's test_the_fridge_opens_and_keeps_what_is_put_in_it, in Godot."""
+    out = godot_people_checks("fridge_being", homes["json"].folder)
+    assert out["opens"] is True and out["open_at_start"] is False
+    assert out["put_shut"] == ["the fridge is closed"]
+    assert out["open"] == ["you opened the fridge"]
+    assert out["put"] == ["you put the apple in the fridge"] and out["apple_on"] == "fridge"
+    assert out["seen_open"] == [{"open": True}, {"in": "fridge"}]                  # seen through its open door
+    assert out["close"] == ["you closed the fridge"]
+    assert out["seen_shut"] is False and out["shut_away"] is True and out["hidden"] is True
+    assert out["opened"] == {"fridge": False} and out["apple_visible"] is False      # drawn shut, unseen
+    assert out["grab_shut"] == ["you reach for nothing"]
+    assert out["apple_visible_open"] is True and out["grab"] == ["you picked up the apple"]
+    assert out["holding"] == "apple"
+    # People open it to put something in and to take it out, and close it after.
+    out = godot_people_checks("fridge_person", homes["json"].folder)
+    assert out["put"]["on"] == "fridge" and out["put"]["open"] is False and out["put"]["idle"], out
+    assert "in the fridge" in out["where"]
+    assert out["fetch"]["holding"] == "eggs" and out["fetch"]["open"] is False and out["fetch"]["idle"], out
+    verbs = [v[:2] for v in out["verbs"]]
+    assert verbs == [["grab", "eggs"], ["open", "fridge"], ["put", "fridge"], ["close", "fridge"],
+                     ["open", "fridge"], ["grab", "eggs"], ["close", "fridge"]], out["verbs"]
+    # A model hosting a person may open it and put things in it too.
+    assert out["goals"] == [[[["open", "fridge"]], ""], [[["put", "eggs", "fridge"]], ""]]

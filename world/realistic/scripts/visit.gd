@@ -433,6 +433,11 @@ func _apply_state() -> void:
 		builder.set_mirror_covered(id, bool(state["mirrors"][id]["covered"]))
 	for id in state.get("fires", {}):
 		builder.set_fire(id, bool(state["fires"][id]))
+	for id in state.get("opened", {}):                 # the fridge's door
+		var opened: bool = bool(state["opened"][id])
+		if layout.furniture.has(id) and bool(layout.furniture[id].get("open", false)) != opened:
+			layout.furniture[id]["open"] = opened
+			builder.set_opened(id, opened, true)
 	var seen_agents := {}
 	for a in state.get("agents", []):
 		var id := str(a["id"])
@@ -636,6 +641,10 @@ func _use(target: String) -> void:
 			return
 	if layout.furniture.has(target):
 		var f: Dictionary = layout.furniture[target]
+		if bool(f.get("opens", false)):                # the fridge: open it, or shut it
+			var shut_now: bool = not bool(state.get("opened", {}).get(target, false))
+			_verb("open" if shut_now else "close", target)
+			return
 		if f.get("bed", null) != null and f["kind"] == "bed":
 			_verb("lie", target)
 		elif f.get("seat", null) != null:
