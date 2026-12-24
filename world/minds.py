@@ -4,7 +4,9 @@ The **template mind** is deterministic and needs nothing. It greets, introduces 
 answers where things are **from the speaker's beliefs** (never the world's truth), says
 what it thinks is inside a box, says where *someone else* would think a thing is,
 tells the time, names what is pointed at, takes in what it is told, and keeps small talk
-going.
+going. It reads a name someone gives only from the clear forms (``introduced_name``).
+Whether a person answers at all is not a mind's decision: ``world/conversation.py`` paces
+every mind here the same way.
 
 An **LLM mind** (``LLMMind``) adds open conversation through any OpenAI-compatible
 endpoint (``url``) or a plain callable. Questions about where things are, what is in a
@@ -31,6 +33,41 @@ from typing import Callable, Dict, List, Optional
 
 SYNONYMS = {"tin": "box", "toy": "ball", "lantern": "lamp", "mug": "cup", "loaf": "bread",
             "fireplace": "hearth", "fire": "hearth", "tap": "sink"}
+
+#: Words that follow "I'm", "call me" or "my name is" without being a name: "I'm not
+#: sure", "I'm fine", "I'm back", "call me later". The soak heard "Nice to meet you, Not."
+#: 1,490 times in a day before names were read only from these clear forms (docs/soak.md, A).
+NOT_NAMES = frozenset("""
+not no yes fine good great ok okay alright right well sure unsure sorry here there back home
+tired sleepy hungry thirsty cold hot warm cool sad happy glad bored lost scared afraid worried
+busy ready done late early new old just so very really still also only too quite almost
+going coming trying looking playing doing getting having being thinking waiting leaving
+staying eating sleeping talking walking working reading watching listening sitting standing
+a an the in on at to of for from with by up down out off over about into my your his her
+its our their me you him them us this that it what who where when why how which
+always never sometimes maybe perhaps probably later soon now today tomorrow yesterday
+called named sick ill hurt cross angry excited curious confused small big little
+""".split())
+#: The clear forms: "my name is X", "my name's X", "call me X", "I'm X", "I am X".
+_INTRODUCTION = re.compile(r"\b(?:(my name is|my name's)|(call me|i'm|i am))\s+([A-Za-z][A-Za-z'\-]*)",
+                           re.IGNORECASE)
+
+
+def introduced_name(text: str) -> str:
+    """The name a speaker gives for themselves, read conservatively, or "".
+
+    Only the clear forms count: "my name is X" (or "my name's X"), "call me X", "I'm X" and
+    "I am X". After "call me" and "I'm" the name must be written with a capital ("I'm Kit",
+    never "i'm kit" or "I'm not"), and it is never one of the common words in
+    ``NOT_NAMES`` ("I'm Fine", "call me Later", "my name is not important")."""
+    for match in _INTRODUCTION.finditer(str(text or "")):
+        name = match.group(3).strip("'-")
+        if not name or name.lower() in NOT_NAMES or (name.islower() and name.endswith("ing")):
+            continue                                  # "my name is ... going": not a name
+        if match.group(2) is not None and not name[0].isupper():
+            continue                                  # "i'm kit", "call me maybe": not a name
+        return name[0].upper() + name[1:]
+    return ""
 
 
 def _words(text: str) -> List[str]:
@@ -260,9 +297,10 @@ class TemplateMind:
             if speaker is not None and speaker.gesture == "point" and speaker.gesture_target:
                 return self.name_of(person, speaker, speaker.gesture_target)
             return "What do you mean? Point at it."
-        intro = re.search(r"(?:my name is|call me|i am|i'm) (\w+)", joined)
-        if intro and speaker is not None:
-            return f"Nice to meet you, {intro.group(1).capitalize()}."
+        name = introduced_name(text)
+        others = {a.name.lower() for a in world.agents.values() if speaker is None or a.id != speaker.id}
+        if name and speaker is not None and name.lower() not in others:   # not an echo of someone's name
+            return f"Nice to meet you, {name}."
         thing = self.thing_in(person, words)
         if thing and len(words) <= 3:
             return f"Yes, the {self.kind(person, thing)}."
