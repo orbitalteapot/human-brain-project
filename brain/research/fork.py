@@ -463,6 +463,17 @@ def deposit(experiment: Experiment, socket_path: Optional[os.PathLike] = None, l
     return answer
 
 
+def _changed_since_deposit(experiment: Experiment) -> bool:
+    """Not deposited yet, or its record's head is not the one deposited (another run, or
+    a withdrawal forgot someone in it: the research side's copy is replaced)."""
+    from .record import verify
+
+    if not (experiment.research / "days").is_dir():
+        return False
+    went = experiment.summary().get("deposited") or {}
+    return not went.get("head") or went.get("head") != verify(experiment.research).head
+
+
 def _last_used(experiment: Experiment) -> float:
     """When it was made or last run on (``summary.json`` is written as each run ends)."""
     try:
@@ -498,7 +509,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     sub.add_parser("list", help="every experiment: whether it keeps its copy, its runs, where its record went")
     send = sub.add_parser("deposit", help="send experiments' finished records to the research side, "
                                           "through the record's writer")
-    send.add_argument("ids", nargs="*", help="experiment ids (default: every one not deposited yet)")
+    send.add_argument("ids", nargs="*", help="experiment ids (default: every one not deposited yet, or whose "
+                                             "record changed since: another run, a withdrawal)")
     send.add_argument("--record-socket", default=None, help="the record's writer (default $HBP_RECORD_SOCKET)")
     free = sub.add_parser("prune", help="free the copies of the life of all but the newest experiments")
     free.add_argument("--keep", type=int, default=KEEP_FORKS, help="copies kept (default %(default)s)")
@@ -523,7 +535,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     from .recorder import RECORDER_ERRORS
 
     wanted = [e for e in experiments if e.id in args.ids] if args.ids else \
-        [e for e in experiments if not e.summary().get("deposited")]
+        [e for e in experiments if _changed_since_deposit(e)]
     missing = sorted(set(args.ids) - {e.id for e in wanted})
     for ident in missing:
         print(f"no experiment {ident} in {root}")

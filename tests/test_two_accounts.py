@@ -575,3 +575,183 @@ def test_a_protocol_run_on_a_fork_reaches_the_research_side_and_leaves_no_copy_b
     assert verify(kept).ok and verify(kept).rows == verify(made / "research").rows
     assert any(r["kind"] == "session.begin" for r in rows(kept))
     assert [r["data"]["id"] for r in rows(record) if r["kind"] == "experiment.deposit"] == [made.name]
+
+
+# ------------------------------------------------------------------ the life's key to its world
+ADMIN = "owner-admin-" + "a" * 36
+BEING = "life-being-" + "b" * 36
+
+
+def _tiny_life(tmp_path: Path, url: str, being_file: Path, *extra: str):
+    """A tiny embodied life (text and a body) in the world at ``url``, as hbp-life runs it:
+    its being token's file, and nothing else."""
+    import torch
+
+    import live_in_world
+    from brain import Brain
+    from brain.curriculum import Curriculum
+    from brain.training import LifespanTrainer
+    from test_embodiment import tiny
+
+    checkpoint = tmp_path / "checkpoints" / "life.pt"
+    checkpoint.parent.mkdir(parents=True, exist_ok=True)
+    cfg = tiny("text,scene")
+    torch.manual_seed(0)
+    LifespanTrainer(Brain(cfg), cfg, torch.device("cpu"), total_steps=10, curriculum=Curriculum(cfg)).save(checkpoint)
+    args = live_in_world.build_parser().parse_args([
+        "--world", url, "--checkpoint", str(checkpoint), "--state", str(tmp_path / "checkpoints/world.state"),
+        "--journal", str(tmp_path / "journal.txt"), "--workspace", str(tmp_path / "workspace"),
+        "--corpora", str(tmp_path / "corpora"), "--fast", "--self-change", "off", "--no-mind",
+        "--being-token-file", str(being_file), *extra])
+    return live_in_world.Living(args, cfg, torch.device("cpu"))
+
+
+def _token_file(path: Path, token: str) -> Path:
+    path.write_text(token + "\n")
+    os.chmod(path, 0o600)
+    return path
+
+
+def test_the_life_lives_in_the_reference_world_with_its_being_token_alone(tmp_path, monkeypatch, capsys):
+    from test_world_server import serving
+
+    import world.server as server
+    from world import World
+    from world.realistic_client import RealisticWorld, WorldError
+
+    monkeypatch.setenv("WORLD_ADMIN_TOKEN", ADMIN)          # in the environment: never taken by the life
+    monkeypatch.delenv("WORLD_BEING_TOKEN", raising=False)
+    monkeypatch.setattr(server, "ADMIN", server.ADMIN + ("snapshots",))   # the replay's message (merged later)
+    import test_world_server
+
+    monkeypatch.setattr(test_world_server, "ADMIN", ADMIN)
+    monkeypatch.setattr(test_world_server, "BEING", BEING)
+    being_file = _token_file(tmp_path / "world-being-token", BEING)
+    world = World(seed=0, start="12:00", people=False)
+    with serving(world, pace="lockstep") as port:
+        url = f"ws://127.0.0.1:{port}/ws"
+        living = _tiny_life(tmp_path, url, being_file)
+        try:
+            assert living.world.admin_token == "" and living.world._joined_with == BEING
+            assert "admin token" not in capsys.readouterr().out
+            tick = living.being.observation.tick
+            living.run(3)
+            assert living.being.observation.tick > tick                    # it lives
+            client = living.world
+            assert client.hello()["world"] == "reference"                  # anyone may ask
+            for refused in (lambda: client.scenario("mirror_mark"), lambda: client.place(living.being.name, 1, 1),
+                            lambda: client.snapshot(), lambda: client._call("snapshots", op="erase")):
+                with pytest.raises(WorldError, match="admin token"):
+                    refused()
+            assert client._call("snapshots", op="status")["type"] == "snapshots"   # BEING_MAY
+            # The owner's tools keep the admin token.
+            owner = RealisticWorld(url, admin_token=ADMIN)
+            try:
+                assert owner.snapshot()
+            finally:
+                owner.close()
+        finally:
+            living.close()
+
+    # Given the admin token anyway (an old life.env), it says so; a copy taken back is no stop.
+    import live_in_world
+    from types import SimpleNamespace
+
+    assert live_in_world.held_admin_token(SimpleNamespace(admin_token="", admin_token_file=None)) == ""
+    assert live_in_world.held_admin_token(SimpleNamespace(admin_token=ADMIN, admin_token_file=None)) == ADMIN
+    assert "WARNING: this life holds the world's admin token" in capsys.readouterr().out
+    assert live_in_world.held_admin_token(SimpleNamespace(admin_token="",
+                                                          admin_token_file=tmp_path / "taken-back")) == ""
+    assert "joins with its being token alone" in capsys.readouterr().out
+
+
+def test_the_join_rules_let_the_being_token_send_the_replays_snapshots_only():
+    from world.join_tokens import BEING_MAY, JoinRules
+
+    rules = JoinRules(ADMIN, BEING)
+    assert BEING_MAY == {"snapshots": ("begin", "end", "status")}
+    for op in ("begin", "end", "status", None):
+        message = {"token": BEING, **({"op": op} if op else {})}
+        assert rules.being_may("snapshots", message)
+    assert not rules.being_may("snapshots", {"token": BEING, "op": "erase"})
+    assert not rules.being_may("snapshots", {"token": "x" * 40, "op": "begin"})
+    assert not rules.being_may("snapshots", {"op": "begin"})
+    for kind in ("scenario", "place", "say_as", "needs", "household", "control", "snapshot", "host"):
+        assert not rules.being_may(kind, {"token": BEING})
+    gd = (REPO / "world" / "realistic" / "scripts" / "net_join.gd").read_text()
+    assert 'const BEING_MAY := {"snapshots": ["begin", "end", "status"]}' in gd
+    assert "and not join.being_may(t, m)" in (REPO / "world" / "realistic" / "scripts" / "net_server.gd").read_text()
+
+
+def test_the_life_lives_in_the_godot_world_with_its_being_token_alone(tmp_path, monkeypatch):
+    from test_realistic_world import GODOT, GodotWorld
+
+    from world.realistic_client import WorldError
+
+    if GODOT is None:
+        pytest.skip("no Godot 4.3+ binary (GODOT_BIN)")
+    monkeypatch.delenv("WORLD_ADMIN_TOKEN", raising=False)
+    monkeypatch.delenv("WORLD_BEING_TOKEN", raising=False)
+    server = GodotWorld(extra=["--no-people"])
+    try:
+        being = server.being_token_file.read_text().strip()
+        living = _tiny_life(tmp_path, server.url, server.being_token_file)
+        try:
+            client = living.world
+            assert client.admin_token == "" and client._joined_with == being
+            tick = living.being.observation.tick
+            living.run(3)
+            assert living.being.observation.tick > tick
+            assert client.hello()["world"] == "realistic"
+            for refused in (lambda: client.scenario("mirror_mark", being=living.being.name),
+                            lambda: client.place(living.being.name, 1.0, 1.0), lambda: client.snapshot(),
+                            lambda: client._call("snapshots", op="erase")):
+                with pytest.raises(WorldError, match="admin token"):
+                    refused()
+            # Past the token check (this world has no snapshots yet: an unknown message, not a refusal).
+            with pytest.raises(WorldError) as passed:
+                client._call("snapshots", op="status")
+            assert "admin token" not in str(passed.value)
+            assert server.client().snapshot()                            # the owner's token: everything
+        finally:
+            living.close()
+    finally:
+        out = server.output()
+        server.close()
+    assert "SCRIPT ERROR" not in out, out[-3000:]
+
+
+def test_accounts_and_life_env_give_the_life_its_being_token_only(tmp_path):
+    import system_check as sc
+
+    example = (REPO / "deploy" / "systemd" / "system" / "life.env.example").read_text()
+    life_args = next(line for line in example.splitlines() if line.startswith("LIFE_ARGS="))
+    assert "--being-token-file /srv/hbp/life/.config/hbp/world-being-token" in life_args
+    assert "--admin-token" not in life_args
+    assert "--admin-token" not in next(l for l in (REPO / "deploy" / "life.env.example").read_text().splitlines()
+                                       if l.startswith("LIFE_ARGS="))
+    done = subprocess.run(["bash", str(REPO / "deploy" / "accounts.sh"), "--owner", "someone", "--dir",
+                           str(tmp_path / "hbp"), "--dry-run"], capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done.stderr
+    assert "world-admin-token, mode" not in done.stdout                    # never written for the life
+    assert f"rm -f {tmp_path / 'hbp' / 'life' / '.config' / 'hbp' / 'world-admin-token'}" in done.stdout
+    script = (REPO / "deploy" / "accounts.sh").read_text()
+    assert 'write_as hbp-life 0600 "$LIFE_HOME/.config/hbp/world-being-token"' in script
+    assert 'write_as hbp-life 0600 "$LIFE_HOME/.config/hbp/world-admin-token"' not in script
+
+    # system_check: a warning when the life could read the admin token, or is given it.
+    life = (os.getuid() + 7000, {os.getuid() + 7000})
+    copy = _token_file(tmp_path / "world-admin-token", ADMIN)
+    for args, readable, state in (
+            (["python", "run_life.py", "--being-token-file", "x"], lambda *a: False, sc.OK),
+            (["python", "run_life.py", "--admin-token-file", "/srv/hbp/life/.config/hbp/world-admin-token"],
+             lambda *a: False, sc.WARN),
+            (["python", "run_life.py", "--admin-token=abc"], lambda *a: False, sc.WARN),
+            (["python", "run_life.py"], lambda path, uid, gids: path == copy, sc.WARN)):
+        checklist = sc.Checklist()
+        sc.check_life_admin(checklist, 4242, life, [copy, tmp_path / "none"], process_args=lambda pid: args,
+                            readable=readable)
+        (check,) = checklist.checks
+        assert check.name == "life's world key" and check.state == state, (args, check)
+        if state == sc.WARN:
+            assert "being token" in check.detail and "life.env" in check.fix

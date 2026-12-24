@@ -274,7 +274,8 @@ def create_app(root: Path = DEFAULT_ROOT, token: Optional[str] = None, allow_ide
         from .milestones_report import milestones_report
 
         names = identified(request)
-        html = milestones_report(loaded(request), identified=names)
+        with heavy(request):
+            html = milestones_report(loaded(request), identified=names)
         return HTMLResponse(html, headers={**_HEADERS, "Content-Security-Policy": _REPORT_CSP})
 
     @app.get("/api/export.zip", dependencies=[Depends(bearer)])

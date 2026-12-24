@@ -257,10 +257,17 @@ reference world, `world/realistic/scripts/net_join.gd` for the realistic one):
   first start: `world/realistic/.being-token`, `world/.being-token`; the life keeps a copy,
   `--being-token-file`) or with the admin token. Decision: a separate token, so the life
   can live without holding the admin token (the H1 recommendation of an account of its
-  own). The being token allows no admin message and no hosting, and it never takes, by
-  join or by rename, a name the visitors file lists or a guest's ("guest 3"). So the
-  being's code cannot speak in a researcher's name. The admin token still opens everything:
-  `people_host`, the protocols, `household_control` and the owner's tools work as before.
+  own). The being token allows no hosting and no admin message but the session replay's
+  `snapshots` (begin, end, status: `join_tokens.BEING_MAY`, the life's record drives them),
+  and it never takes, by join or by rename, a name the visitors file lists or a guest's
+  ("guest 3"). So the being's code cannot speak in a researcher's name. The admin token
+  still opens everything: `people_host`, the protocols, `household_control` and the
+  owner's tools work as before. **The life now holds the being token only**: it made no
+  admin call of its own (the admin token served it only as a fallback key to join), so
+  `life.env` and `accounts.sh` give it `--being-token-file` alone, `accounts.sh` takes back
+  an earlier copy of the admin token, `live_in_world` never takes the admin token from the
+  environment or the world PC's file and warns if it is given one, and `system_check`
+  warns if the life can read one ("life's world key").
 * **A named visitor** joins only with their own **join token**.
   `python -m brain.research.participants add` issues one (`research/join/<pseudonym>.token`,
   0600). The registry keeps its SHA-256, and so does the **visitors file**

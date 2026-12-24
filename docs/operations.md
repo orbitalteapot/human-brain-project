@@ -53,6 +53,7 @@ After 06:30, so the night, the battery and the anchor have all run.
 # the Spark
 .venv/bin/python system_check.py --role spark --world ws://worldpc:8800 --preset spark-donor \
     --modalities text,hearing,scene --admin-token-file ~/.config/hbp/world-admin-token \
+    --being-token-file ~/.config/hbp/world-being-token \
     --life http://127.0.0.1:8080 --page-token-file ~/.config/hbp/page-token
 # the world PC
 python system_check.py --role world --world ws://127.0.0.1:8800 --admin-token-file world/realistic/.admin-token \
@@ -64,8 +65,9 @@ python system_check.py --role phone
 ```
 
 On the Spark it also checks that the life runs as `hbp-life` and cannot read your
-tokens, that the writer runs as `hbp-record` and refuses other accounts, and that the
-newest anchor is under 26 hours old.
+tokens, that it holds the world's being token only (`life's world key`: a warning if its
+command line names an admin token or it could read one), that the writer runs as
+`hbp-record` and refuses other accounts, and that the newest anchor is under 26 hours old.
 
 **2. The night.** It should have run and finished by 05:00:
 
@@ -257,10 +259,12 @@ HBP_RECORD_SOCKET=/run/hbp-record/record.sock .venv/bin/python -m brain.research
 
 ### The world refuses the life, or a researcher
 
-- **The life cannot join** ("refused"): the world's being or admin token changed (a
-  token file deleted on the world PC makes a new one). Copy the new file to
-  `~/.config/hbp/world-being-token` or `world-admin-token` (`chmod 600`), then
-  `sudo deploy/accounts.sh --owner $USER` gives the life its copy, and restart `hbp-life`.
+- **The life cannot join** ("refused"): the world's being token changed (a token file
+  deleted on the world PC makes a new one). Copy the new `world/realistic/.being-token` to
+  `~/.config/hbp/world-being-token` (`chmod 600`), then `sudo deploy/accounts.sh --owner
+  $USER` gives the life its copy, and restart `hbp-life`. The life joins with the being
+  token alone: it holds no admin token, and `system_check` warns ("life's world key") if
+  it can read one.
 - **A researcher is refused**: the visitors file on the world PC is older than their
   token, or they use another name than the one registered. Copy the visitors file again
   (section 6). If their token is lost or seen by others, issue a new one (section 6).
@@ -500,8 +504,8 @@ again and copy `research/visitors.json` to the world PC's `world/visitors.json`.
 ## 7. Protocols for researchers: forks and live runs on the Spark
 
 A fork needs the life's checkpoint and memory, which only the life's account can read,
-and so does a `measure` step in a live protocol. So on this setup you run them for
-researchers, as the life's account, in its clone. The protocol file must be in the life's
+and so does a `measure` step in a live protocol. So on this setup you run forks for
+researchers, as the life's account, in its clone (live protocols: below). The protocol file must be in the life's
 clone (`protocols/` there): bring a researcher's new protocol in as any code change
 (section 8).
 
@@ -550,18 +554,38 @@ sends their records again, so the copies on the research side are forgotten too.
 
 ### A live protocol
 
-Its prompts appear in your terminal while the researcher visits. The life's account has
-its own copies of the research token (`research/.token`, the default) and of the world's
-admin token:
+Its prompts appear in your terminal while the researcher visits. Its `say`, `scenario` and
+`household` steps are admin messages to the world, which want the world's admin token:
+yours. The life holds no admin token (it joins its world with its being token alone), so a
+live protocol runs from your own account, with the record's research token, which your
+group reads:
 
 ```bash
-sudo -u hbp-life sh -c 'cd /srv/hbp/life/human-brain-project && exec env HOME=/srv/hbp/life \
-    /srv/hbp/code/.venv/bin/python -m brain.research.protocol run protocols/stranger.toml --live \
-    --life http://127.0.0.1:8080 --live-world ws://worldpc:8800 \
-    --admin-token-file /srv/hbp/life/.config/hbp/world-admin-token --checkpoint checkpoints/life.pt'
+cd /srv/hbp/code
+.venv/bin/python -m brain.research.protocol run protocols/owner-returns.toml --live \
+    --life http://127.0.0.1:8080 --token-file /srv/hbp/research/.token \
+    --live-world ws://worldpc:8800 --admin-token-file ~/.config/hbp/world-admin-token
 ```
 
-Its rows go into the life's record through the research API, as any live session's do.
+A live protocol with `measure` steps (`stranger.toml` has two) also needs the life's
+checkpoint for the fork its measures run on, which only the life's account can read. Run
+that one as the life's account, and lend it your admin token for the run through the
+environment, never in a file of the life's:
+
+```bash
+read -r WORLD_ADMIN_TOKEN < ~/.config/hbp/world-admin-token && export WORLD_ADMIN_TOKEN
+sudo --preserve-env=WORLD_ADMIN_TOKEN -u hbp-life sh -c 'cd /srv/hbp/life/human-brain-project && exec env \
+    HOME=/srv/hbp/life HBP_RECORD_SOCKET=/run/hbp-record/record.sock \
+    /srv/hbp/code/.venv/bin/python -m brain.research.protocol run protocols/stranger.toml --live \
+    --life http://127.0.0.1:8080 --live-world ws://worldpc:8800 --checkpoint checkpoints/life.pt'
+unset WORLD_ADMIN_TOKEN
+```
+
+While it runs the token is in that process's environment, which the life's account can
+read: lend it only for a run you are watching. (`--preserve-env` needs a sudo rule that
+allows it; the usual `%sudo ALL=(ALL:ALL) ALL` does.) Its rows go into the life's record
+through the research API, as any live session's do; the measures' fork is deposited and
+freed as any fork's.
 
 ## 8. Updating the code
 

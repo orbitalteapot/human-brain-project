@@ -299,7 +299,7 @@ def check_world(checklist: Checklist, url: str, sees: bool = False, timeout: flo
         refused = "token" in str(error) or "being" in str(error)
         checklist.add("world server", FAIL, f"{url}: {type(error).__name__}: {error}"[:300],
                       "Give the life a copy of the world's being token (world/realistic/.being-token on "
-                      "the world PC; --being-token-file, owner-only), or its admin token."
+                      "the world PC; --being-token-file, owner-only): it joins with that alone."
                       if refused else
                       "Start it on the world PC: godot --path world/realistic -- --server "
                       "(or python -m world.server --port 8800), open TCP 8800 in its firewall, "
@@ -589,15 +589,62 @@ def _process_uid(pid: int) -> Optional[int]:
     return None
 
 
+def _process_args(pid: int) -> List[str]:
+    """A process's command line (``/proc/<pid>/cmdline``: readable by every account)."""
+    try:
+        return [a for a in Path(f"/proc/{pid}/cmdline").read_bytes().decode("utf-8", "replace").split("\0") if a]
+    except OSError:
+        return []
+
+
+#: Where accounts.sh once put the life's copy of the world's admin token (it holds none now).
+LIFE_ADMIN_TOKEN = Path("/srv/hbp/life/.config/hbp/world-admin-token")
+
+
+def check_life_admin(checklist: Checklist, pid: int, life, admin_files: List[Path],
+                     process_args: Callable[[int], List[str]] = _process_args,
+                     readable: Callable[..., bool] = readable_by) -> None:
+    """The life joins its world with its being token only (docs/security-review.md, H1, H5):
+    a warning if its command line names the world's admin token, or if its account could
+    read a copy (its own old one, or yours given with --admin-token-file)."""
+    args = process_args(pid) if pid else []
+    named = [a for a in args if a.split("=", 1)[0] in ("--admin-token", "--admin-token-file")]
+    readable_copies = []
+    for path in admin_files:
+        try:
+            path.lstat()
+        except PermissionError:
+            continue                                  # not ours to see: the life's own folder
+        except OSError:
+            continue
+        if readable(path, life[0], life[1]):
+            readable_copies.append(path)
+    if named or readable_copies:
+        where = f"its command line names {named[0]}" if named else f"it could read {readable_copies[0]}"
+        checklist.add("life's world key", WARN, f"the life can read the world's admin token ({where}); it "
+                      f"needs only its being token",
+                      "take --admin-token(-file) out of LIFE_ARGS in /etc/hbp/life.env (sudoedit) for "
+                      "--being-token-file /srv/hbp/life/.config/hbp/world-being-token; sudo deploy/accounts.sh "
+                      "--owner $USER (takes its copy back); sudo systemctl restart hbp-life")
+    else:
+        checklist.add("life's world key", OK, "the life holds its being token only: its command line names "
+                      "no admin token" + (", and it can read none of " + ", ".join(map(str, admin_files))
+                                          if admin_files else ""))
+
+
 def check_accounts(checklist: Checklist, record_root: Path = RECORD_ROOT,
                    socket_path: Optional[str] = None, anchors: Optional[Path] = None,
                    owner_paths: Optional[List[Path]] = None, unit_dir: Path = SYSTEM_UNITS,
                    unit: Callable[[str], dict] = _unit, lookup: Callable[[str], object] = account,
                    process_uid: Callable[[int], Optional[int]] = _process_uid,
-                   readable: Callable[..., bool] = readable_by, now: Optional[float] = None) -> None:
+                   readable: Callable[..., bool] = readable_by, now: Optional[float] = None,
+                   process_args: Callable[[int], List[str]] = _process_args,
+                   admin_files: Optional[List[Path]] = None) -> None:
     """The life under its own account and the record under another (docs/security-review.md,
-    H1 and M8): which account the life runs as, what of the owner's it could read, who owns
-    the record, whom the record's writer lets write, and how old the newest anchor is."""
+    H1 and M8): which account the life runs as, what of the owner's it could read, whether
+    it holds the world's admin token (``admin_files``: copies to look at, by default its
+    old copy), who owns the record, whom the record's writer lets write, and how old the
+    newest anchor is."""
     installed = (Path(unit_dir) / "hbp-life.service").exists()
     life = lookup(LIFE_ACCOUNT)
     record_account = lookup(RECORD_ACCOUNT)
@@ -643,6 +690,8 @@ def check_accounts(checklist: Checklist, record_root: Path = RECORD_ROOT,
                 else:
                     checklist.add("owner's tokens", OK, f"{LIFE_ACCOUNT} can read none of "
                                   f"{', '.join(str(p) for p in paths)}")
+            check_life_admin(checklist, pid, life, [LIFE_ADMIN_TOKEN] if admin_files is None else admin_files,
+                             process_args, readable)
     record_root = Path(record_root)
     if installed or record_root.exists():
         _check_record_owner(checklist, record_root, life, record_account, readable)
@@ -1105,7 +1154,9 @@ def run_checks(args, cfg=None) -> Checklist:
             getattr(args, "visitors_file", None)))
         _guard(checklist, "life's account", lambda: check_accounts(
             checklist, getattr(args, "record_root", RECORD_ROOT), getattr(args, "record_socket", None),
-            getattr(args, "anchors", None)))
+            getattr(args, "anchors", None),
+            admin_files=[LIFE_ADMIN_TOKEN] + ([Path(args.admin_token_file)] if getattr(args, "admin_token_file", None)
+                                              else [])))
     if world_pc:
         _guard(checklist, "godot", lambda: check_godot(checklist))
         _guard(checklist, "assets", lambda: check_assets(checklist))

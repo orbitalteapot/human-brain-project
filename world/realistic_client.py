@@ -362,6 +362,13 @@ class RealisticWorld(WorldClient):
         message = {"type": kind, "id": next(self._ids), **payload}
         if self.admin_token:
             message["token"] = self.admin_token
+        else:
+            from .join_tokens import BEING_MAY
+
+            if kind in BEING_MAY:              # one the being's own token may send (the replay's)
+                token = self._joined_with or next(iter(self._tokens("being")), "")
+                if token:
+                    message["token"] = token
         for attempt in range(2):
             try:
                 if self._admin is None:

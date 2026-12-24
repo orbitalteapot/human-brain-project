@@ -121,10 +121,10 @@ server makes a random token at its first start, keeps it in
 `world/realistic/.admin-token` (or `--admin-token-file PATH`), created owner-only (0600),
 and prints where it is; it reuses it on every start, and deleting the file makes a new
 one. Python on the world PC finds it by itself. Copy it to the Spark as
-`~/.config/hbp/world-admin-token` (`chmod 600`); the life reads it with
-`--admin-token-file` (or `$WORLD_ADMIN_TOKEN`). `system_check.py` checks that the world
-refuses admin messages without it, that the life's token opens it, and that the file is
-owner-only.
+`~/.config/hbp/world-admin-token` (`chmod 600`) for your own tools there (`system_check`,
+live protocols: `--admin-token-file`, or `$WORLD_ADMIN_TOKEN`). The life is never given it.
+`system_check.py` checks that the world refuses admin messages without it, that the life's
+token opens it, and that the file is owner-only.
 
 **Who may join, and as whom** (`docs/research/visiting.md`, "Join tokens";
 `docs/security-review.md` H5). The world lets in only peers on the home network, and
@@ -134,11 +134,14 @@ without that person's join token:
 
 - **The being token.** The world makes it at its first start, as it makes the admin token
   (`world/realistic/.being-token`, owner-only; `--being-token-file PATH` elsewhere). It lets
-  the life join as the being and do nothing else: no admin message, and no visitor's name.
-  Copy it to the Spark as `~/.config/hbp/world-being-token` (`chmod 600`). The life reads it
-  with `--being-token-file` (or `$WORLD_BEING_TOKEN`). The admin token opens the being's
-  join too. A life that also has `--admin-token-file` (the default `life.env`) joins with
-  that. Give it the being token alone if it should not hold the admin token (`docs/security-review.md` H1).
+  the life join as the being and do nothing else: no visitor's name, and no admin message
+  but the session replay's `snapshots` (begin, end, status: its record drives them for its
+  research sessions). Copy it to the Spark as `~/.config/hbp/world-being-token` (`chmod
+  600`). The life reads it with `--being-token-file` (or `$WORLD_BEING_TOKEN`), and joins
+  with it alone: it makes no admin call of its own, so it is never given the admin token
+  (`docs/security-review.md` H1, H5). The `life.env` examples name only
+  `--being-token-file`; a life given `--admin-token-file` anyway says so in its log, and
+  `system_check` warns.
 - **The visitors file.** `world/visitors.json` lists who may join under their own name:
   names and the SHA-256 of each person's join token. `python -m brain.research.participants`
   writes it on the Spark, beside the research registry (`research/visitors.json`;
@@ -252,7 +255,8 @@ python scripts/fetch_corpora.py --root corpora --all      # books and speech (vi
 python -m brain.distributed coordinator &                 # or deploy/systemd/hbp-coordinator.service
 mkdir -p ~/.config/hbp && cp deploy/life.env.example ~/.config/hbp/life.env    # edit WORLD, LIFE_ARGS
 python system_check.py --role spark --world ws://worldpc:8800 --preset spark-donor \
-    --modalities text,hearing,scene --admin-token-file ~/.config/hbp/world-admin-token
+    --modalities text,hearing,scene --admin-token-file ~/.config/hbp/world-admin-token \
+    --being-token-file ~/.config/hbp/world-being-token
 ```
 
 `--modalities text,hearing,scene` gives it hearing and a body; add `,vision` to see the
@@ -272,11 +276,8 @@ which runs, with your `life.env`:
 ```bash
 python run_life.py --world ws://worldpc:8800 --checkpoint checkpoints/life.pt \
     --preset spark-donor --modalities text,hearing,scene --corpora corpora --port 8080 \
-    --owner Owner --admin-token-file ~/.config/hbp/world-admin-token
+    --owner Owner --being-token-file ~/.config/hbp/world-being-token
 ```
-
-With only the being token (no `--admin-token-file`), add `--being-token-file
-~/.config/hbp/world-being-token` to `LIFE_ARGS`.
 
 **The life's page** (`--port 8080`: `/`, `/mind`, the dashboard, the research API) answers
 the home network only, and only under a home-network name. An address, a single-label or
@@ -338,9 +339,10 @@ group, the folders and their owners, the life's clone of `/srv/hbp/code`, copies
 `--from`'s checkpoints, workspace, corpora and record into the empty new places, gives the
 life one copy of the research token and the record another (the same token), does the same
 for the owner's page token (the life's copy in its `research/.page-token`, yours in
-`~/.config/hbp/page-token`), copies your `~/.config/hbp/world-admin-token` (and
-`world-being-token`, if you keep one there) for the life's own use, makes the anchor key and prints
-the line for the other machine, and installs the system units
+`~/.config/hbp/page-token`), copies your `~/.config/hbp/world-being-token` for the life's
+own use (never the admin token: a copy an earlier run gave it is taken back, and an old
+`/etc/hbp/life.env`'s `--admin-token-file` becomes `--being-token-file`), makes the anchor
+key and prints the line for the other machine, and installs the system units
 (`deploy/systemd/system/`). `--devices FILE` gives the life its own device registry (the
 GPU PC's hosts, aux phones; or pair them again as `hbp-life`). Log out and in once: you
 joined `hbp-research`. The life's code changes only in its own clone; you bring your
