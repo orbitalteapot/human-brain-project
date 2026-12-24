@@ -478,7 +478,8 @@ In this order:
    record under another, with daily anchors on another machine — step 5,
    `sudo deploy/accounts.sh --owner $USER --install-units`, then the system units instead
    of your user units; `system_check.py --role spark` checks the accounts, the writer and
-   the newest anchor.
+   the newest anchor. Its computer's read-only web gateway, if you give it one: step 6
+   (`deploy/searxng/install.sh`, then the gateway's units; `system_check.py` checks them).
 9. Open `http://spark:8080/mind` — its body, needs, regions and thoughts, live. It asks
    for the owner's page token: paste the contents of `research/.page-token` on the Spark
    (`~/.config/hbp/page-token` once the life has its own account).
