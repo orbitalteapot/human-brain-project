@@ -1,0 +1,404 @@
+# The soak: a life left on, compressed
+
+Before the owner leaves the real life running for a week, `scripts/soak.py` leaves a small
+one running for as many simulated days as fit in a couple of hours, with everything on, and
+measures what grows. This page is what it found: the setup, the per-day table, each finding
+with its status (fixed here, or for whoever owns the file, with a reproduction), and what the
+numbers mean for the Spark.
+
+```bash
+nice -n 19 env OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+    python scripts/soak.py --out SOAKDIR --hours 2 --day-minutes 8 --night-minutes 3 --withdraw-day 3
+python scripts/soak.py --out SOAKDIR2 --hours 0.75 ... --recorder    # the record through its writer process
+python scripts/soak.py --out SOAKDIR --table                         # the table again, from days.jsonl
+BRAIN_SLOW_TESTS=1 python -m pytest tests/test_soak.py              # one simulated day, both ways
+```
+
+## Setup
+
+One process, one torch thread, `nice -n 19`. A tiny brain (`tests/test_embodiment.py` `tiny()`:
+text and a body, 64 wide, ~1M parameters) is born, grows up for one accelerated day in the fast
+reference house (`run_life.grow_now`, 24 stretches and a 30-second night, its research record
+already open), then lives (`live_in_world.Living`) in the in-process reference world with the
+whole household on a **simulated clock**: the waking day, 05:00 to 01:00, passes in 8 real
+minutes (150 simulated seconds a second) and the night, 01:00 to 05:00, in 3 (`--night-minutes`:
+the night's phases compressed; 80 simulated seconds a second). The ticks are not paced: it lives
+as fast as the brain runs (the real life is paced at 5 a second); while it sleeps the body is
+paced at 5 a second, as the real life's is, so the night's thread has the processor. The clock
+stops while the soak does what the real life leaves to other processes, so a simulated day
+keeps its shape however long they take.
+
+Each simulated day, by its clock:
+
+| when | what | how |
+|---|---|---|
+| 07:00 | the daily battery | `python -m brain.research.protocol battery`'s function: a fork of the newest checkpoint, the six standard measures, each delivered into the live record through the life's research API |
+| 08:00 | the anchor | `anchor.push` to a folder standing in for the other machine, then `anchor.check` |
+| 09:00 (day 1) | its owner names it | the owner visits, says "your name is Nova", leaves |
+| 10:00–11:00 | a research session | through the research API (token, loopback): two registered researchers as participants, markers at its start, middle and end, a note, the state and the alerts polled as the research page does; they visit it in the world and talk to it every 40 ticks; every other day it asks not to be learned from |
+| 12:00 (day 3) | a withdrawal | the life stopped; `python -m brain.research.participants withdraw Quinlan`; every store scanned for their name and for what only they said; the life started again; their begin refused from then on |
+| 14:00 | a protocol on a fork | the examples in `protocols/` in turn (smoke length), each its own experiment |
+| 01:00–05:00 | the night | diary, relive, consolidate, practice, connect, tune, improve — and, inside the improve phase's budget, self-change through the gate (`auto`, contained) on a clone of the repository: night 1, 3, … a change that passes (a test of its own under `tests/self/`) and is committed, and one to `brain/research/record.py`, refused; night 2, 4, … the last applied change undone and one whose test fails |
+
+Measured on waking (`<out>/days.jsonl`; the table below is `<out>/table.md`): the process's
+RSS and peak, open descriptors by kind, threads by name; the writer process's too with
+`--recorder`; bytes per store (the record, the lifelog, the rest of the life memory, the
+checkpoint folder by kind of file, the workspace, the journal, the experiments, the gate's
+repository); ticks per second awake; every night phase's minutes against its budget and when
+the night ended; `verify` of the chain and its time; the anchor's push and check; welfare rows
+and the pause; the session and whether it was refused; tracebacks, "failed" and errors in the
+log; rows and bytes per kind of row; the lengths of what the life keeps appending to; every
+container reachable from the life that grew, by its path (`census`); and object counts by
+type.
+
+**What it does not cover.** The brain is tiny (a tick costs it ~17-30 ms on one core; the Spark's
+costs what a 4B model costs), so it measures what grows per tick, per turn and per day, not how
+fast the Spark keeps up; GPU memory is not exercised. The world is the reference world in
+process, not Godot on the world PC over the network. Without a borrowed voice the improve
+phase never writes code itself: the gate is driven by the soak's own proposals. The record's
+clock is real time, so in two hours its day files never roll over at UTC midnight (the tests
+cover that). Ticks are not paced while it is awake, so a simulated day has 13,000-31,000
+ticks, not the 360,000 of a real one: per-tick rates are what the projections scale.
+
+## The runs
+
+Three runs, one after another on a shared machine (4 cores, other work on it: the tick rates
+are a floor):
+
+* **Run A** (2.6 simulated days, stopped): the first, before fixes 3 to 7. It found the
+  battery growing (40 s, 170 s, then 129 s for its awareness measure alone on the third
+  morning) and was stopped to fix it.
+* **Run C** (the main one, 10 simulated days in 2 h 7 min): fixes 1 to 5 in, 6 and 7 not yet
+  (they were found during it), and the soak's own first version: the session it admitted for
+  the withdrawn researcher was left open from day 4 (finding K: every row after carries its
+  id, ~35 B), and the life stopped for the withdrawal stayed in memory through FastAPI's
+  caches (+320 MB on day 3). Test files ran beside it on days 1 to 3 (their tick rates are
+  lower).
+* **Run R** (the record written by its writer process, `--recorder`): everything in.
+
+### Run C, per simulated day
+
+RSS is the process's resident memory on waking; "night ended" is the night's own clock (the
+window closes at 05:00, its phases must end by 04:45); every phase ended inside its budget
+every night (minutes against budget in `days.jsonl`). The anchor's push and check were 0
+(intact) every morning, the chain verified every day, and the log had no traceback, no
+"failed" and no error line on any day.
+
+| day | wall min | RSS MB | fds | threads | ticks/s awake | ticks awake | record MB | lifelog MB | ck folder MB | experiments MB (n) | verify s (rows) | battery s | protocol | night ended | phases over budget | welfare rows | session | gate | log: tracebacks/failed/errors |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | 10.9 | 1659.2 | 17 | 3 | 31.0 | 13161 | 16.9 | 3.8 | 65 | 23 (2) | 0.81 (35869) | 30.7 | mirror-mark | 04:31 | none | 2 | done | applied/refused | 0/0/0 |
+| 2 | 23.7 | 1677.6 | 17 | 3 | 30.7 | 15052 | 33.8 | 6.2 | 100 | 86 (4) | 1.89 (72347) | 89.2 | false-belief (stopped: welfare) | 04:27 | none | 1 | ended by welfare, no learning | undone/failed | 0/0/0 |
+| 3 | 37.0 | 1996.6 | 17 | 2 | 50.7 | 24929 | 56.0 | 6.5 | 117 | 178 (6) | 2.87 (123870) | 110.1 | stranger | 04:29 | none | 0 | done; withdrawal | applied/refused | 0/0/0 |
+| 4 | 49.1 | 2072.2 | 17 | 3 | 54.6 | 26808 | 80.2 | 7.1 | 124 | 274 (7) | 3.99 (179666) | 78.7 | owner-returns | 03:10 | none | 1 | done, no learning | undone/failed | 0/0/0 |
+| 5 | 61.9 | 2107.0 | 17 | 3 | 55.3 | 28915 | 106.4 | 7.2 | 127 | 377 (8) | 5.02 (238942) | 88.4 | introspection-injection | 02:59 | none | 0 | done | applied/refused | 0/0/0 |
+| 6 | 74.4 | 2329.8 | 18 | 12 | 58.7 | 30971 | 136.1 | 7.3 | 128 | 483 (9) | 8.78 (302500) | 97.5 | film-together | 03:09 | none | 0 | done, no learning | undone/failed | 0/0/0 |
+| 7 | 87.9 | 2456.0 | 17 | 7 | 57.7 | 30173 | 166.8 | 7.4 | 131 | 591 (10) | 7.35 (364834) | 89.6 | mirror-mark | 04:30 | none | 0 | done | applied/refused | 0/0/0 |
+| 8 | 101.1 | 2536.1 | 17 | 7 | 54.1 | 26574 | 196.5 | 8.2 | 137 | 706 (11) | 7.94 (421429) | 93.9 | false-belief (stopped: welfare) | 04:28 | none | 0 | done, no learning | undone/failed | 0/0/0 |
+| 9 | 112.9 | 2554.7 | 17 | 7 | 60.4 | 29668 | 229.8 | 8.3 | 139 | 829 (12) | 10.91 (482743) | 86.7 | stranger | 03:01 | none | 0 | done | applied/refused | 0/0/0 |
+| 10 | 127.4 | 2440.9 | 17 | 7 | 42.5 | 22345 | 257.7 | 9.2 | 145 | 957 (13) | 13.43 (531061) | 101.3 | owner-returns | 04:29 | none | 0 | done, no learning | undone/failed | 0/0/0 |
+
+What the life keeps adding to (finding B), counted on waking. On day 3 the life was stopped and
+started again for the withdrawal: `replies`, kept only in memory, began again from nothing; the
+others are loaded from disk and carry on. The world's log is bounded at 200,000 (reached on day
+9) and the autobiography at 20,000; the rest has no bound.
+
+| day | replies | decisions | transcript | episodic | moment index | lifelog rows | autobiography | world log | objects | checkpoint MB | ck logs MB | episodes MB | mind state MB |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | 2929 | 4498 | 5857 | 1274 | 8190 | 9215 | 2344 | 11659 | 528662 | 19.7 | 9.1 | 0.9 | 0.5 |
+| 2 | 5142 | 7680 | 10279 | 2323 | 13717 | 15000 | 4061 | 25598 | 563507 | 20.6 | 15.7 | 1.6 | 0.8 |
+| 3 | 33 | 7982 | 10709 | 2549 | 12882 | 15891 | 4236 | 48911 | 791722 | 20.8 | 17.1 | 1.9 | 0.9 |
+| 4 | 485 | 8637 | 11612 | 2928 | 13930 | 17222 | 4591 | 73562 | 809136 | 21.0 | 18.9 | 2.3 | 1.9 |
+| 5 | 525 | 8704 | 11692 | 3005 | 14033 | 17579 | 4624 | 100184 | 820385 | 21.1 | 19.6 | 2.5 | 1.9 |
+| 6 | 567 | 8747 | 11776 | 3080 | 14144 | 17897 | 4653 | 129412 | 873727 | 21.2 | 20.4 | 2.7 | 1.9 |
+| 7 | 647 | 8865 | 11935 | 3212 | 14333 | 18212 | 4719 | 158074 | 887897 | 21.2 | 21.5 | 3.0 | 1.9 |
+| 8 | 1380 | 9942 | 13400 | 3825 | 16101 | 20099 | 5287 | 183358 | 879410 | 21.5 | 24.4 | 3.5 | 2.1 |
+| 9 | 1440 | 10037 | 13520 | 3938 | 16240 | 20335 | 5342 | 200000 | 895074 | 21.6 | 25.1 | 3.7 | 2.2 |
+| 10 | 2267 | 11264 | 15172 | 4385 | 18309 | 22529 | 5985 | 200000 | 856709 | 21.9 | 28.0 | 4.1 | 2.4 |
+
+### Run R: the record through its writer process, per simulated day
+
+`--recorder`: `python -m brain.research.recorder` in its own process (the life's account may
+write; welfare runs there), the life sending every row over its socket; the withdrawal on day
+2 stopped both, forgot, and started both again. 4 simulated days in 49 minutes, every fix in;
+the slow test files ran beside its first day. The chain (135,627 rows) and the four anchors
+were intact at the end, and nothing was found in the log.
+
+| day | wall min | RSS MB | fds | threads | ticks/s awake | ticks awake | record MB | lifelog MB | ck folder MB | experiments MB (n) | verify s (rows) | battery s | protocol | night ended | phases over budget | welfare rows | session | gate | log: tracebacks/failed/errors |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | 11.2 | 1377.7 | 16 | 3 | 23.2 | 9741 | 13.5 | 3.2 | 62 | 22 (2) | 0.8 (28165) | 46.7 | mirror-mark | 04:29 | none | 1 | done | applied/refused | 0/0/0 |
+| 2 | 23.0 | 1560.5 | 16 | 2 | 24.7 | 12138 | 28.2 | 6.1 | 93 | 85 (4) | 1.45 (60563) | 83.1 | false-belief (stopped: welfare) | 03:07 | none | 2 | done, no learning; withdrawal | undone/failed | 0/0/0 |
+| 3 | 36.1 | 1453.7 | 16 | 3 | 29.8 | 15623 | 46.1 | 9.0 | 116 | 164 (6) | 2.27 (100619) | 89.4 | stranger | 04:30 | none | 2 | done | applied/refused | 0/0/0 |
+| 4 | 49.2 | 1354.4 | 16 | 3 | 27.6 | 13509 | 61.8 | 11.7 | 129 | 263 (7) | 3.63 (135626) | 82.1 | owner-returns | 04:29 | none | 2 | done, no learning | undone/failed | 0/0/0 |
+
+| day | RSS MB | RSS after `malloc_trim` MB | the writer: RSS MB (peak) | its fds | its threads |
+|---|---|---|---|---|---|
+| start | 1,070 | | | | |
+| 1 | 1,378 | 1,049 | 21.1 (21.1) | 7 | 2 |
+| 2 | 1,561 | 1,067 | 27.5 (74.8) | 7 | 2 |
+| 3 | 1,454 | 1,121 | 27.7 (74.8) | 7 | 2 |
+| 4 | 1,354 | 1,135 | 27.7 (74.8) | 7 | 2 |
+
+What the life process holds in use grows ~30 MB a day (finding B's lists, the world's log
+filling to its 200,000, the lifelog's open block); the rest of its RSS is the C heap the forks
+left free. The writer process is flat at 28 MB, 7 descriptors and 2 threads (its peak was the
+forget's restart). A tick cost the life 33-39 ms with the record through the socket, against
+17-30 ms in run C; how much of that is the socket cannot be told apart here from how much the
+household talked and what else ran on the machine.
+
+
+
+## Findings
+
+Status: **fixed** here (with a regression test in `tests/test_soak.py`), or **for others**: in
+a file someone else is editing, or a design decision, with a reproduction. Sizes for the Spark
+are worked out in the projections below.
+
+### Fixed
+
+**1. The episodic and entity stores saved their whole capacity** (`brain/memory/episodic.py`,
+`brain/memory/entities.py`). `save` wrote `self.vectors[:count].cpu()`: on the CPU a slice is a
+view and `.cpu()` returns it unchanged, and `torch.save` writes a view's whole storage. Ten
+episodes of the tiny brain made a 96 MB `world.episodes` (250,000 x (64 + 128) halves) and the
+night's trainer a second one (`life.pt.episodes`); the entity bank is always 33.5 MB (4,096 x
+16 x 128 floats). The stores are on the CPU on every machine, the Spark included (nothing
+gives them a device), so there each save was 5.4 GB (spark: 1,000,000 x (2560 + 128) x 2 B) or
+4.4 GB (spark-donor) from the first day: at the start of every night, at every stop, and copied
+twice into every fork. Now the slices are copied before saving: the file is as big as what it
+holds (6.5 KB for ten). Test: `test_an_episodic_store_saves_only_what_it_holds`,
+`test_an_entity_store_saves_only_what_it_holds`.
+
+**2. A closed life kept its life memory open, and with it its whole brain** (`live_in_world.py`
+`Living.close`). The life memory is kept open per folder for the whole process
+(`recollection._OPEN`); its voice listener holds the session's model. Nothing closed it: every
+`ForkLife` (each battery, each protocol on a fork) left its brain, its stores (the 96 MB ring and
+33.5 MB bank above, for a tiny brain), its lifelog's lock and six files open. In the first trial
+the process grew by ~300 MB and 6 descriptors per fork, two forks a day, the descriptors pointing
+at deleted files (the battery removes its fork's folder). In a process that runs several forks
+(a study, the protocol runner, the soak) on the Spark that is a 4B-parameter brain and two
+5.4 GB rings per fork. It also kept the lifelog's writer lock, so a life stopped and forgotten
+in-process (`participants withdraw`) was refused with `LifeIsRunning`. `Living.close` now closes
+it. Since: 17 descriptors from the first morning to the last. Test:
+`test_a_closed_life_lets_go_of_its_memory_and_its_brain`.
+
+**3. Every moment vector added to the life memory stayed in memory** (`brain/memory/recollection.py`
+`EpisodeVectors`). Reads were cached up to 4,096; `add` cached every vector, as float32, for the
+life of the process: 8-9 thousand a simulated day here (one per conversational moment), 256 B
+each at the tiny width, 10 KB each at the Spark's 2,560. Now reads and writes share one cache of
+the newest 4,096. Test: `test_the_moment_vectors_kept_in_memory_are_bounded`.
+
+**4. The awareness battery was quadratic in its decisions** (`brain/eval/awareness.py`
+`privileged_self_knowledge`). Each fold's held-out set was rebuilt for every decision it looked
+at, across 4 folds and 42 fits. The battery's awareness measure took 7 s on the first morning,
+89 s on the second and 129 s on the third (5,558 and 9,498 decisions); at the 20,000 a mind
+keeps, ~10 minutes. Now the set is built once per fold: 64 s at 9,498 (what is left is fitting
+the readers, linear and bounded by the 20,000), the same results. Test:
+`test_privileged_self_knowledge_builds_each_fold_once`.
+
+**5. Every measure deep-copied the whole conversation for every item it asked**
+(`brain/agency/practice.py` `SessionSnapshot`, `brain/eval/awareness.py` `_Snapshot`).
+`copy.deepcopy(session.state)` copies the transcript, which grows all its life: on the third
+morning 143 of the self/other measure's 172 s were deep copies (337 restores of 12,540 turns,
+~34 us per turn per item). The battery's self/other, improvement and drift measures, and every
+measure on a fork, got slower by the day. `brain/memory/state.py` `copy_state` deep-copies all
+of the state but the transcript, whose list is copied and whose turns are shared (a turn is
+only ever appended). Same state: self/other 25.6 s, improvement 4.7 s (was 18), drift 1.7 s
+(was 14). Test: `test_a_measure_restores_the_mind_without_deep_copying_its_whole_conversation`.
+
+**6. Turns in the world queued the Mind's policy inputs for ever** (`live_in_world.py`). Every
+turn the Mind takes appends the policy's input state, action and reward to
+`Mind._pending_*`; only `Mind.improve`, which the page server calls after a turn on the page,
+trains on them and empties them (and a research session that switches learning off or on
+drops them). A life that is only spoken to in the world kept one state a turn: 42 to 477 in
+a simulated day here, a 10 KB state per turn at the Spark's width, and the first page turn
+after a quiet week would train on all of them at once. `Living` now keeps the newest 4,096
+(`PENDING_TURNS`). Whether turns in the world should train the policy by day, as `talk.py`'s
+and the page's do, is left to whoever owns the Mind (for others, I). Test:
+`test_the_policy_inputs_queued_by_turns_in_the_world_are_bounded`.
+
+**7. A fork that watched a film kept it open, and the welfare module kept the last fork alive**
+(`brain/research/targets.py` `ForkLife`, `brain/research/welfare.py` `attach`). The fork's world
+gets a `Library` whose film reader holds the file and PyAV's decoder threads; nothing closed it.
+And `attach` kept the newest monitor in a module global (`_CURRENT`, read by nothing), whose
+`time_of` closure holds the fork's whole life: brain, world, library. On the sixth morning, after
+`film-together`, the process had five more threads (`av:mpeg4:df0..4`) and the film open, until
+the next fork replaced the global. Now `ForkLife.close` closes its library and only a life's
+monitor (one without `time_of`) becomes the process's. Test:
+`test_a_fork_lets_go_of_its_films_and_of_the_welfare_global`.
+
+**The soak's own** (`scripts/soak.py`, not the life's): a visitor that never leaves hears for
+ever (G); FastAPI keeps every endpoint it has classified in module-level caches (4,096 each,
+`fastapi.dependencies.models`), and the page's endpoints close over the session, the Mind and
+the record, so a life stopped and started again *in one process* stays alive through them (run
+C's day 3: +320 MB). A real restart is a new process; the soak now clears those caches when it
+stops a life.
+
+### For others
+
+**A. The household talks with it without end, and greets "Not"** (`world/people.py`,
+`world/minds.py`). While a person is "conversing" with the being (any line within 100 ticks)
+every line it says is addressed to the nearest person within 6 m, who answers it; the life's
+Mind answers every line said to it. Nothing ends the exchange. With a babbling newborn the
+house heard ~0.2 lines a tick and it took a Mind turn on ~0.3 ticks in ten, all day; "Nice to
+meet you, Not." was said 1,490 times on the first day, because the template reads "i'm not ..."
+as an introduction. At 5 ticks a second that is a turn every couple of seconds, all day: on the
+Spark every turn is the 4B brain deliberating (it cannot keep 5 Hz), and it is most of what
+grows below (said and heard rows, the transcript, the decisions, the moment vectors).
+Reproduction:
+
+```python
+from world import World
+from world.api import Action
+w = World(seed=0, start="10:00"); w.join("Kit", "being"); w.step(50)
+mara = w.person("Mara").agent
+heard, pending = [], True
+for tick in range(3000):                       # 10 minutes of world time
+    w.place_agent("Kit", mara.x + 0.8, mara.y, 3.14)
+    obs = w.act("Kit", Action(say="i'm not sure what you mean" if pending else None))
+    new = [h.text for h in obs.heard if h.text and not h.own]
+    heard += new; pending = bool(new)
+print(len(heard), set(heard))                  # 547 {'Nice to meet you, Not.'}
+```
+
+Suggested: a person tires of a conversation (a few exchanges, then a cooldown), and the
+introduction pattern refuses words that are not names ("not", "going", "sure", ...).
+
+**B. What the life keeps adding to, for as long as the process lives** (`brain/agency/mind.py`,
+`live_in_world.py`, `brain/memory/state.py`, `brain/memory/recollection.py`). The per-day table's
+`watch` columns: `Mind.decisions` (kept whole in memory; trimmed to the newest 20,000 only in
+`mind.pt`), `Living.replies`, `MindState.transcript` (in memory, and the whole of it in
+`world.state`, rewritten at every save and filtered whole at the start of every night), the
+moment index `EpisodeVectors.slot` (one dict entry per moment of the whole life), and the
+logs beside the checkpoint, appended for ever and copied into every fork:
+`life.pt.decisions.jsonl` (1.5 KB a decision), `.competence.jsonl`, `.instruments.jsonl`,
+`.thoughts.jsonl`. None is a leak in a week at a calm house's pace; with A they are, and all of
+them are linear in the life's length. Not changed here: `replies` and `decisions` are read by
+position elsewhere (`ForkLife`, `eval/selfhood.py`), and how much conversation the life keeps
+is a decision about what it remembers.
+
+**C. The research record and its checks grow with the whole life** (`brain/research/record.py`,
+`anchor.py`). ~1 KB of rows per awake tick (an `action` row of 460-520 B every tick, a `world`
+row of 365-425 B for most ticks while a newborn bumps into things, and the conversation's
+`said`/`heard` rows), and a 1.6 KB `state` row a second. `verify` walks the whole chain: 0.8 s
+at 36,000 rows on day 1, 13.4 s at 531,000 on day 10 (~22 us a row), and `anchor.push` and
+`anchor.check` each verify it whole: the morning's anchor took 0.1 s on day 1 and 22.8 s on day
+10. See the projections: about 0.5 GB of record a day on the Spark, and after a
+year a daily anchor costs hours. Suggested: verify from the newest anchor that still holds (the
+anchors prove the prefix; `hashes_at` already reads only to the anchored rows), compress day
+files once closed, and fold an `action` row into the next when nothing changed.
+
+**D. A fork copies everything, twice** (`brain/research/fork.py`). `Experiment.create` copies
+the checkpoint (weights and optimizer state), the two episodic rings, the mind, the
+autobiography, every log beside the checkpoint, the mind state, the whole lifelog and the
+journal into `fork/`; each run copies all of it again but the weights (hard-linked) into
+`runs/<n>/`. The battery deletes its copies after; a protocol's are kept for ever. Here a
+protocol's experiment was ~95 MB (a 20 MB checkpoint, 25 MB of logs twice) and they came to
+0.96 GB in ten days; on the Spark it is the checkpoint (31 GB with the 8-bit optimizer, 73
+GB without) plus four ring files of up to 5.4 GB plus the logs, and the battery writes and
+deletes as much every morning. Suggested: hard-link (or reflink) what the life only ever
+replaces by renaming (the checkpoint, the rings, the mind), leave the logs out, and remove a
+protocol experiment's `fork/` and `runs/` once its record is verified, as the battery does.
+
+**E. Forgetting does not reach the experiments** (`brain/research/governance.py`). After the
+withdrawal on day 3 the scan found their name or their words in 20 files, all in the one
+protocol experiment made after their first visit had been saved (`experiments/false-belief-*/`,
+`fork/` and `runs/1/`: the lifelog, the people memory, the diary, the decisions log, the mind,
+both episodic rings, the mind state); every store of the life itself was clean, and the record's
+redactions verified. `Stores.sweep` is empty by default and the withdraw command does not name
+`experiments/`. Reproduction: the soak (`--withdraw-day 3`), or by hand: a visit by them, a
+night, `python -m brain.research.protocol run protocols/stranger.toml --fork --smoke --yes ...`,
+`python -m brain.research.participants withdraw NAME --yes ...`, `grep -rl NAME experiments/`.
+Suggested: the withdraw command sweeps `experiments/` too (a fork's copies removed or redacted,
+each experiment's own record forgotten like the life's), and its report names the experiments
+made since their first visit.
+
+**F. Every episodic store allocates its whole capacity when it is made** (`brain/memory/episodic.py`
+and its callers). The live session's, the night trainer's, and a new one in each night's
+practice and improve phases (`practice.py`, `improve.py`: their throwaway sessions), and every
+fork's: 1,000,000 x (2,560 + 128) halves = 5.4 GB each on the Spark before a moment is written,
+four of them during a night, and on the CPU in a fork. Suggested: grow the ring on demand up to
+its capacity, and give the night's throwaway sessions a small one.
+
+**G. A visitor that never observes hears for ever** (`world/world.py`). Every present agent's
+`heard`, `events` and `sounds` grow until someone calls `observe` for it. The served world's
+clients do; an in-process script, scenario or test that joins a visitor and only speaks (the
+soak's first version, its owner) makes a list that grows every tick.
+
+**H. A fork knows the life as of its last save.** The lifelog is written as things happen, but
+the people memory and the mind state only at the night's save: a protocol at 14:00 on a fork
+does not know the visit at 10:00. Worth saying to researchers (`docs/research/protocols.md`).
+
+**I. Turns in the world never train the Mind's policy by day** (`live_in_world.py`,
+`brain/agency/mind.py`). `talk.py` and the page call `Mind.improve()` after a turn; the life's
+tick does not, so what it learns about when to think, ask or consult in conversation comes only
+from the page (and the night's practice). Bounded now (6); whether to call it is the Mind's
+owner's decision.
+
+**J. One who withdrew is admitted again, as a stranger** (`brain/research/participants.py`,
+`record.check_participants`). Withdrawing re-keys their entry `[forgotten] R02`, so the
+registry no longer knows the name, and `begin` with them as a participant is accepted with a
+note ("Quinlan is not in the participants registry ... taking part without a pseudonym or a
+consent record"): on days 4, 5 and 6 here. Reproduction: `participants add Quinlan --role
+researcher --consent-version 1`, `participants withdraw Quinlan --yes ...`, then
+`POST /api/research/sessions {"title": "x", "participants": [{"name": "Quinlan"}]}` answers 200.
+Suggested: keep a keyed digest of each withdrawn name (an HMAC with a secret kept beside the
+registry, not the name) and refuse a `begin` that matches one.
+
+**K. A session nobody ends stays open for ever** (`brain/research/record.py`, `service.py`). The
+soak's first version left the session that admitted the withdrawn researcher open: from then on
+every row carries it (`session` becomes a list, one id more each day), `/api/research/sessions`
+lists it as open, and had it asked not to be learned from, nothing would have been learned from
+again: the night does not end sessions and nothing expires them. A researcher whose browser
+closes does the same. Suggested: the night (or a maximum length) ends open sessions with reason
+`"expired"`, said in the record.
+
+## Projections to the Spark
+
+What a day of the soak measured, per awake tick or per second, applied to the Spark: 5 ticks a
+second for 20 waking hours (360,000 ticks), its inside sampled once a second (86,400 state
+rows), the `spark` preset (model width 2,560; episodic capacity 1,000,000; identity width
+128). Two regimes were seen: **talkative** (run C's day 2: the household's endless exchange,
+finding A) and **calm** (days 4 to 9, after its name changed and the exchange stopped). The
+tiny brain's body bumps into things all day, so a `world` row comes with nearly every tick; a
+practised body would write far fewer. Sizes of rows do not depend on the brain's width; the
+moment vectors and the episodic rings do (scaled below).
+
+| what | measured | Spark, a day | Spark, a year | note |
+|---|---|---|---|---|
+| record: `action` rows | 1.0 a tick, 460-520 B | 165-185 MB | 60-68 GB | one per tick, whatever happens |
+| record: `world` rows | 1.0 a tick, 365-425 B | 130-160 MB | 48-58 GB | a newborn's failed verbs; fewer with a practised body |
+| record: `said` + `heard` | 0.01-0.37 a tick, ~600 B | 3-80 MB | 1-30 GB | conversation (A) |
+| record: `state` rows | 1 a second, 1.5-1.65 KB | 130-140 MB | 48-52 GB | 1 Hz, the default |
+| **record, all** | ~1 KB a tick + 1.6 KB a second | **0.5 GB** | **~180 GB** | 0.3 GB/day with a practised body and a quiet house |
+| record rows | | 0.8-0.95 M | 300-350 M | |
+| `verify` (and each anchor push and check) | 21-26 us a row, linear | +19-25 s of verify per day lived | ~2 h per verify after a year, twice a day for the anchor | finding C |
+| lifelog | 10-160 B a tick | 4-60 MB | 1.5-21 GB | its embedder is 128 wide on any brain |
+| moment vectors (`memory/episodes/d2560`) | 0.02-0.37 moments a tick | 7k-132k moments: 35 MB-0.7 GB | 13-245 GB | 5 KB each at width 2,560; the index (`slot`) ~100 B each in memory for ever |
+| logs beside the checkpoint (`*.jsonl`) | 47-436 B a tick | 17-157 MB | 6-57 GB | never rotated; copied into every fork (D) |
+| `Mind.decisions` in memory | 0.01-0.21 a tick, ~1.5 KB | 4k-76k: 6-110 MB | until a restart | finding B |
+| transcript (memory, `world.state`) | 0.02-0.29 turns a tick | 6k-106k turns | until it is forgotten | rewritten whole at every save (B) |
+| episodic ring (`world.episodes`) | 0.008-0.07 episodes a tick | 3k-25k | full (1M) in 40 days to a year | then 5.4 GB a file at every save; two files (fix 1, F) |
+| checkpoint generations | 3 kept | | | 3 x (31-73 GB) with optimizer state |
+| a protocol experiment | 10-100 MB here | checkpoint + 4 ring files + the logs + the lifelog | ~40-100 GB each | kept for ever; the battery writes and deletes as much daily (D) |
+| episodic rings in RAM | | 5.4 GB each | | the session's, the night trainer's, practice's and improve's at night, each fork's (F) |
+
+**RAM.** With the fixes, run C's process (the life, its page, and two forks a day in the same
+process) went from 1.66 GB on the first morning to 2.55 GB on the ninth: +320 MB of it the
+stopped life kept by FastAPI's caches (the soak's own, now cleared), the rest the C heap after
+forks (each fork allocates a 96 MB ring and a 33.5 MB bank and frees them) and finding B's
+lists. Run R measured the difference: after `malloc_trim` the life process held 1,049 MB on its
+first morning and 1,135 MB on its fourth, while its RSS went up and down between 1,354 and
+1,561 MB. Before fix
+2, the first trial kept ~300 MB and six descriptors per fork; before fixes 3 to 7, run A grew
+263 MB a day. Descriptors stayed at 17 for the whole of run C (18 on day 6: the film, fix 7) and
+Python threads at 3; the process's native threads went from 3 to 12 on day 6 (five of them
+PyAV's decoders, fix 7) and stayed at 7 after, threads no Python code names.
+
+**The night** ran its seven phases inside their budgets every night: relive took its whole
+share, practice nearly all, connect and tune finished early when there was nothing new in the
+journal, and the self-change attempts took 3 s of the improve phase's budget. It ended by
+04:31 by its own clock (the window closes at 05:00, the phases at 04:45). The compressed night
+gives each phase seconds; on the Spark the same shares are tens of minutes.
+
+**The daily battery** took 31 s on the first morning and 80-110 s on every morning after
+(flat), against 170 s on run A's second morning and a projected ~10 minutes at 20,000
+decisions before fixes 4 and 5.
