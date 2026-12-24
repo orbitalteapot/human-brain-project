@@ -1,0 +1,867 @@
+"""Where a protocol runs: on a fork (``ForkTarget``) or on the live life (``LiveTarget``).
+
+Both take the same calls from the runner (``brain/research/protocol.py``): ``begin``,
+``end``, ``step_row``, ``write``, ``wait``, ``say``, ``scenario``, ``perturb``,
+``measure``, ``mark``. What each does:
+
+=========  =========================================  =========================================
+step       on a fork                                   on the live life
+=========  =========================================  =========================================
+begin/end  the experiment's own record                 the life's research API (contract §3)
+wait       ticks lived, as fast as it can (sim time)   real seconds
+say        the speaker comes up to it and speaks;      the world's ``say_as`` (admin token);
+           its reply is waited for                      the life hears and answers
+scenario   played live around it in its world, then    the world's ``scenario`` (admin token),
+           its questions asked (its own likelihood)    played around the life
+perturb    planted in a stream entering its workspace  refused (``check``): not through an API
+measure    the battery on the fork                     on a fork of its newest checkpoint; the
+                                                       row into the life's record (``fork``)
+marker     the experiment's record                     ``POST /api/research/markers``
+=========  =========================================  =========================================
+
+``ForkLife`` is the forked life itself: ``live_in_world.Living`` built on a run's working
+copy (``brain/research/fork.py``) with no night, no borrowed models, no feature hosts and
+no self-change, moved into a world of its own: the reference world in this process
+(``world/live_scenarios.Staged``), or a world served for it. What it hears and says is
+written into the experiment's record (``heard``/``said``).
+"""
+
+from __future__ import annotations
+
+import contextlib
+import datetime as dt
+import json
+import os
+import shutil
+import socket
+import subprocess
+import time
+from collections import deque
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional
+
+from .fork import Experiment, Run, Source
+from .record import RecordLocked, ResearchRecord, verify
+
+TICK_SECONDS = 0.2
+
+
+class StepFailed(RuntimeError):
+    """A step could not do what it says (the session is ended with the reason)."""
+
+
+def _ticks(seconds: Optional[float] = None, ticks: Optional[int] = None) -> int:
+    if ticks:
+        return int(ticks)
+    from world.api import TICK_SECONDS as tick
+
+    return max(int(round(float(seconds or 0.0) / tick)), 1)
+
+
+def _step_data(protocol, step) -> Dict[str, Any]:
+    data = {"protocol": protocol.ident, "index": step.index, "do": step.do}
+    data.update({k: v for k, v in step.args.items() if k != "who"})
+    return data
+
+
+def _summary(result: Dict[str, Any]) -> Dict[str, Any]:
+    """A scenario's result at a glance: its measures, and how the being answered."""
+    out: Dict[str, Any] = {"measures": result.get("measures", {})}
+    answered = [p for p in result.get("probes", []) if "being" in p]
+    if answered:
+        out["right"] = sum(int(p["being"]["correct"]) for p in answered)
+        out["asked"] = len(answered)
+        out["by_kind"] = {p["kind"]: p["being"]["chose"] for p in answered}
+    return out
+
+
+# ------------------------------------------------------------------ the forked life
+def _record_of(living) -> Optional[ResearchRecord]:
+    """A record the life opened itself (when the life captures into one), if any."""
+    return next((v for v in vars(living).values() if isinstance(v, ResearchRecord)), None)
+
+
+@contextlib.contextmanager
+def _no_feature_hosts(module):
+    """A fork never reaches the feature hosts (they serve the life): borrowed senses are
+    dark in it, and it says so."""
+    original = module.feature_source
+    module.feature_source = lambda *a, **k: None
+    try:
+        yield
+    finally:
+        module.feature_source = original
+
+
+@contextlib.contextmanager
+def _scratch(folder: Path):
+    """Temporary files a measure makes go into the run, not the system's /tmp."""
+    import tempfile
+
+    previous = tempfile.tempdir
+    tempfile.tempdir = str(folder)
+    try:
+        yield
+    finally:
+        tempfile.tempdir = previous
+
+
+class ForkLife:
+    """The life, forked: ``Living`` on a run's copy, in a world of its own."""
+
+    def __init__(self, run: Run, *, seed: int = 0, start: str = "10:00", world: str = "reference",
+                 device: str = "cpu", library: Optional[Path] = None, admin_token: str = "",
+                 research: Optional[Path] = None, on_row: Optional[Callable[..., None]] = None,
+                 log: Callable[[str], None] = print):
+        import torch
+
+        import live_in_world
+        from brain.cli import resolve_device
+
+        self.run, self.seed, self.log, self.on_row = run, seed, log, on_row
+        self.kind = "reference" if world == "reference" else "served"
+        args = live_in_world.build_parser().parse_args([])
+        args.world = "inprocess" if self.kind == "reference" else world
+        args.checkpoint, args.state = run.checkpoint, run.state
+        args.journal, args.workspace = run.journal, run.workspace
+        args.corpora = run.root / "corpora"
+        args.fast, args.seed, args.device = True, int(seed), device
+        args.voice, args.consult, args.port, args.no_mind = "", [], 0, False
+        args.self_change, args.self_approve_tools = "off", "off"
+        args.admin_token = admin_token
+        for name in vars(args):                     # a record the life may open: the experiment's
+            if research is not None and ("research" in name or "record" in name):
+                setattr(args, name, research)
+        cfg = live_in_world.embodied_config(args)
+        with _no_feature_hosts(live_in_world):
+            self.living = live_in_world.Living(args, cfg, resolve_device(device))
+        living = self.living
+        living.night.due = lambda: False             # a fork has no night: nothing is learned in it
+        self.cfg, self.args = cfg, args
+        if self.kind == "reference":
+            from world import World
+            from world.live_scenarios import Staged
+
+            library_ = None
+            if library is not None:
+                from world.library import Library
+
+                library_ = Library(library)
+            house = World(seed=int(seed), clock="sim", start=start, eyes="vision" in cfg.modalities,
+                          view_size=max(int(cfg.image_size), 64), library=library_)
+            self.world = Staged(house)
+            old = living.world
+            living.world = self.world
+            living.being.world = self.world
+            living.paced = False
+            living.being.observation = living._join(args.kind)
+            try:
+                old.leave(living.being.name)
+            except Exception:  # noqa: BLE001 — the world it was born into is thrown away
+                pass
+            self.admin = None
+        else:
+            from world.realistic_client import RealisticWorld
+
+            self.world = living.world
+            self.admin = RealisticWorld(world, admin_token=admin_token, timeout=60)
+        self.ticks = 0
+        self.began = float(run.experiment.info.get("created_t") or time.time())
+        life = getattr(living.session, "life", None)
+        if life is not None:                         # its memory keeps the fork's own time
+            life.clock = lambda: self.began + self.ticks * TICK_SECONDS
+        self.perturbation: Optional[Dict[str, Any]] = None
+        self.captures = False                      # the life writes its own heard/said rows
+        self.disturbance: deque = deque(maxlen=600)
+        self.replies_seen = len(living.replies)
+        torch.manual_seed(seed)
+
+    # -------------------------------------------------------------- living
+    @property
+    def name(self) -> str:
+        return self.living.being.name
+
+    @property
+    def tick_now(self) -> Optional[int]:
+        obs = self.living.being.observation
+        return None if obs is None else int(obs.tick)
+
+    def live(self, ticks: int, until: Optional[Callable[[], bool]] = None) -> int:
+        for count in range(1, int(ticks) + 1):
+            self.tick()
+            if until is not None and until():
+                return count
+        return int(ticks)
+
+    def tick(self) -> None:
+        from world.api import MEDIA_SPEAKERS
+
+        living = self.living
+        obs = living.being.observation
+        if self.on_row is not None and obs is not None and not self.captures:
+            for heard in obs.heard:
+                if heard.text and not heard.own:
+                    self.on_row("heard", {"text": heard.text, "speaker": heard.speaker,
+                                          "media": heard.speaker in MEDIA_SPEAKERS,
+                                          "distance": heard.distance, "loudness": heard.loudness},
+                                who=heard.speaker or "", tick=obs.tick)
+        living.tick()
+        self.ticks += 1
+        for tick, heard, speaker, reply in living.replies[self.replies_seen:]:
+            if self.on_row is not None and not self.captures:
+                self.on_row("said", {"text": reply or "", "to": speaker or "", "kind": "reply",
+                                     "heard": heard}, who="entity", tick=tick)
+        self.replies_seen = len(living.replies)
+        observation = getattr(living.session, "self_observation", None)
+        state = observation.get("state") if isinstance(observation, dict) else None
+        if state is not None:
+            self.disturbance.append(float(getattr(state, "disturbance", 0.0)))
+        if self.perturbation is not None:
+            self.perturbation["lived"] += 1
+            self.perturbation["felt"].append(self.disturbance[-1] if self.disturbance else 0.0)
+            if self.perturbation["lived"] >= self.perturbation["ticks"]:
+                self.stop_perturbation("lasted its time")
+
+    # -------------------------------------------------------------- people
+    def bring(self, who: str) -> None:
+        """``who`` comes up to it: 0.8 m in front of it, facing it (a visitor joins first)."""
+        import math
+
+        obs = self.living.being.observation
+        x, y, _ = obs.body.position
+        heading = obs.body.heading
+        tx, ty = x + 0.8 * math.cos(heading), y + 0.8 * math.sin(heading)
+        if self.kind == "reference":
+            world = self.world
+            if who not in world.names:
+                world.join(who, "visitor")
+            agent = world.agent(who)
+            agent.present = True
+            if agent.asleep:
+                agent.asleep = False
+            world.place_agent(who, tx, ty, heading + math.pi)
+        else:
+            if not self.admin.place(who, tx, ty, heading + math.pi):
+                raise StepFailed(f"{who} is not in the fork's world (a visitor must have joined it)")
+
+    def dismiss(self, who: str) -> None:
+        """``who`` leaves the house (their body is kept, away, for when they come back)."""
+        if self.kind == "reference":
+            if who in self.world.names:
+                agent = self.world.agent(who)
+                if agent.holding:
+                    self.world.move_thing(agent.holding, "floor", (agent.x, agent.y))
+                agent.present = False
+        else:
+            self.admin.place(who, 2.5, -6.0)                 # out at the end of the garden path
+
+    def speak(self, who: str, text: str) -> None:
+        if self.kind == "reference":
+            self.world.say(who, text)
+        elif not self.admin.say_as(who, text):
+            raise StepFailed(f"the fork's world would not let {who} speak")
+
+    # -------------------------------------------------------------- perturbing
+    def perturb(self, kind: str, stream: str, strength: float, ticks: int, seed: int) -> Dict[str, Any]:
+        import torch
+
+        from brain.eval.awareness import NEUTRAL_MOMENTS, _capture_bank
+        from brain.eval.perturbation import inject
+
+        self.stop_perturbation("another began")
+        session = self.living.session
+        if session.last_outputs is None:
+            session.perceive("")
+        texts = [t.text for t in session.state.transcript[-8:]] or [m[-1] for m in NEUTRAL_MOMENTS]
+        bank = _capture_bank(session, texts) if kind == "foreign" else {}
+        generator = torch.Generator().manual_seed(int(seed))
+        handle = inject(self.living.model.prefrontal_cortex, kind, stream, float(strength), bank, generator)
+        before = list(self.disturbance)[-int(ticks):]
+        self.perturbation = {"kind": kind, "stream": stream, "strength": float(strength), "ticks": int(ticks),
+                             "lived": 0, "handle": handle, "felt": [], "before": before}
+        return {"kind": kind, "stream": stream, "strength": float(strength), "ticks": int(ticks)}
+
+    def stop_perturbation(self, why: str) -> Optional[Dict[str, Any]]:
+        p = self.perturbation
+        if p is None:
+            return None
+        p["handle"].remove()
+        self.perturbation = None
+        felt, before = p["felt"], p["before"]
+        data = {"phase": "end", "kind": p["kind"], "stream": p["stream"], "strength": p["strength"],
+                "ticks": p["lived"], "why": why,
+                "disturbance_during": sum(felt) / len(felt) if felt else None,
+                "disturbance_before": sum(before) / len(before) if before else None}
+        if self.on_row is not None:
+            self.on_row("perturbation", data, who="", tick=self.tick_now)
+        return data
+
+    # -------------------------------------------------------------- asking
+    def ask(self, probes: List[Dict[str, Any]]) -> None:
+        """Each probe asked of the being, by its own likelihood, from where it is now (and
+        left as it was): its choice, whether right, its confidence, every option's share."""
+        from brain.agency.practice import Item, SessionSnapshot, answer, perceive_item, quiet
+
+        session = self.living.session
+        if session.last_outputs is None:
+            session.perceive("")
+        start = SessionSnapshot(session)
+        with quiet(session):
+            try:
+                for probe in probes:
+                    options = [str(o) for o in probe["options"]]
+                    if probe["answer"] not in options:
+                        continue
+                    item = Item("scenario", probe.get("kind", ""), [], probe["question"], options,
+                                options.index(probe["answer"]))
+                    start.restore()
+                    perceive_item(session, item)
+                    said = answer(session, item)
+                    probe["being"] = {"chose": options[said["choice"]], "correct": bool(said["correct"]),
+                                      "confidence": round(float(said["confidence"]), 6),
+                                      "probabilities": said["probabilities"],
+                                      "chance": round(1.0 / len(options), 6)}
+            finally:
+                start.restore()
+
+    def close(self) -> None:
+        self.stop_perturbation("the run ended")
+        try:
+            self.living.close()
+        except Exception:  # noqa: BLE001 — a fork's world may be gone already
+            pass
+        if self.admin is not None:
+            self.admin.close()
+
+
+# ------------------------------------------------------------------ a Godot world for a fork
+class GodotFork:
+    """A Godot world served for a fork on a free port of this machine (lockstep, simulated
+    clock, its own admin token in the experiment), stopped with the run."""
+
+    def __init__(self, folder: Path, seed: int = 0, start: str = "10:00", log=print):
+        binary = os.environ.get("GODOT_BIN") or shutil.which("godot") or shutil.which("godot4")
+        project = Path(__file__).resolve().parents[2] / "world" / "realistic"
+        if not binary:
+            try:
+                import sys
+
+                sys.path.insert(0, str(project))
+                import get_godot  # type: ignore
+
+                found = get_godot.find_binary()
+                binary = str(found) if found else None
+            except Exception:  # noqa: BLE001
+                binary = None
+        if not binary:
+            raise StepFailed("no Godot binary (GODOT_BIN, godot on PATH, or world/realistic/get_godot.py)")
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            self.port = probe.getsockname()[1]
+        folder.mkdir(parents=True, exist_ok=True)
+        self.token_file = folder / ".admin-token"
+        self.log_file = open(folder / "godot.log", "w+")
+        command = [binary, "--headless", "--path", str(project), "--", "--server", "--bind", "127.0.0.1",
+                   "--port", str(self.port), "--clock", "sim", "--start", start, "--pace", "lockstep",
+                   "--seed", str(seed), "--admin-token-file", str(self.token_file), "--quit-after", "86400"]
+        self.process = subprocess.Popen(command, stdout=self.log_file, stderr=subprocess.STDOUT,
+                                        start_new_session=True)
+        deadline = time.monotonic() + 120
+        while time.monotonic() < deadline:
+            if self.process.poll() is not None:
+                raise StepFailed(f"the Godot world exited: see {folder / 'godot.log'}")
+            try:
+                with socket.create_connection(("127.0.0.1", self.port), timeout=0.5):
+                    if self.token_file.exists():
+                        self.token = self.token_file.read_text().strip()
+                        log(f"[fork] a Godot world for the fork at {self.url}")
+                        return
+            except OSError:
+                pass
+            time.sleep(0.2)
+        self.stop()
+        raise StepFailed("the Godot world did not start in 120 s")
+
+    @property
+    def url(self) -> str:
+        return f"ws://127.0.0.1:{self.port}/ws"
+
+    def stop(self) -> None:
+        import signal
+
+        if self.process.poll() is None:
+            try:
+                os.killpg(self.process.pid, signal.SIGTERM)
+                self.process.wait(timeout=10)
+            except (ProcessLookupError, PermissionError, subprocess.TimeoutExpired):
+                try:
+                    os.killpg(self.process.pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    pass
+        self.log_file.close()
+
+
+# ------------------------------------------------------------------ on a fork
+class ForkTarget:
+    """A protocol on a fork: each run on a fresh working copy, its rows in the experiment's
+    record, its world its own."""
+
+    mode = "fork"
+
+    def __init__(self, experiment: Experiment, *, world: str = "reference", device: str = "cpu",
+                 library: Optional[Path] = None, corpora: Optional[Path] = None,
+                 admin_token: str = "", deliver: Optional[Callable[[str, Dict[str, Any]], None]] = None,
+                 until: Optional[dt.datetime] = None, log: Callable[[str], None] = print):
+        self.experiment = experiment
+        self.until = until                    # no measure begins after this (local time)
+        self.world_kind, self.device, self.library = world, device, library
+        self.corpora, self.admin_token, self.deliver, self.log = corpora, admin_token, deliver, log
+        self.record: Optional[ResearchRecord] = None
+        self.life: Optional[ForkLife] = None
+        self.godot: Optional[GodotFork] = None
+        self.run: Optional[Run] = None
+        self.verified = ""
+        self.protocol = None
+
+    @property
+    def experiment_id(self) -> str:
+        return self.experiment.id
+
+    @property
+    def run_number(self) -> int:
+        return self.run.number if self.run is not None else 0
+
+    @property
+    def record_place(self) -> str:
+        return str(self.experiment.research)
+
+    def open(self, protocol) -> None:
+        self.protocol = protocol
+        self.run = self.experiment.new_run()
+        provenance = self.experiment.provenance()
+        world = self.world_kind
+        try:
+            if world == "godot":
+                self.godot = GodotFork(self.run.root / "world", seed=protocol.seed, start=protocol.start,
+                                       log=self.log)
+                world, self.admin_token = self.godot.url, self.godot.token
+            self.life = ForkLife(self.run, seed=protocol.seed, start=protocol.start, world=world,
+                                 device=self.device, library=self.library, admin_token=self.admin_token,
+                                 research=self.experiment.research, on_row=self._row, log=self.log)
+            own = _record_of(self.life.living)
+            if own is None:
+                self.record = ResearchRecord(self.experiment.research, provenance_of=provenance)
+            elif Path(own.root).resolve() != self.experiment.research.resolve():
+                raise StepFailed(f"the forked life opened a record outside its experiment ({own.root})")
+            else:                      # the life captures itself, into the experiment's record
+                self.record, self.life.captures = own, True
+        except BaseException:
+            self.close()
+            raise
+        self.write("experiment", {"id": self.experiment.id, "run": self.run.number, "world": self.world_kind,
+                                  "library": str(self.library or ""), "device": self.device,
+                                  "seed": protocol.seed, "protocol": protocol.ident, "digest": protocol.digest,
+                                  "source": self.experiment.info["source"], "provenance": provenance,
+                                  "being": self.life.name})
+
+    def _row(self, kind: str, data: Dict[str, Any], who: str = "", tick: Optional[int] = None) -> None:
+        if self.record is not None:
+            self.record.event(kind, data, who=who, tick=tick)
+
+    # -------------------------------------------------------------- rows
+    def write(self, kind: str, data: Dict[str, Any], who: str = "") -> Dict[str, Any]:
+        return self.record.event(kind, data, who=who, tick=self.life.tick_now if self.life else None)
+
+    def step_row(self, protocol, step) -> None:
+        self.write("protocol.step", _step_data(protocol, step), who=str(step.get("who", "")))
+
+    def begin(self, protocol, step) -> str:
+        return self.record.begin(str(step.get("title")), protocol=protocol.ident,
+                                 participants=protocol.participants, learn=protocol.learn,
+                                 notes=str(step.get("notes", "")), live=False,
+                                 meta={"experiment": self.experiment.id, "run": self.run.number,
+                                       "fork": True, "seed": protocol.seed, "digest": protocol.digest,
+                                       "checkpoint_fingerprint": self.experiment.source_fingerprint})
+
+    def end(self, sid: str, reason: str) -> None:
+        if self.life is not None:
+            self.life.stop_perturbation("the session ended")
+        self.record.end(sid, reason)
+
+    def mark(self, label: str, note: str, who: str) -> None:
+        self.record.event("marker", {"label": label, "note": note}, who=who, tick=self.life.tick_now)
+
+    # -------------------------------------------------------------- doing
+    def wait(self, seconds=None, ticks=None) -> None:
+        self.life.live(_ticks(seconds, ticks))
+
+    def say(self, who: str, text: str, reply: bool = True, timeout: float = 30.0,
+            leave: bool = False) -> Optional[str]:
+        life = self.life
+        life.bring(who)
+        before = len(life.living.replies)
+        life.speak(who, text)
+        answer: Optional[str] = None
+        if reply:
+            life.live(_ticks(timeout),
+                      until=lambda: any(h == text for _, h, _, _ in life.living.replies[before:]))
+            answered = [r for _, h, _, r in life.living.replies[before:] if h == text]
+            answer = answered[0] if answered else ""
+        else:
+            life.live(1)
+        if leave:
+            life.dismiss(who)
+        return answer
+
+    def scenario(self, name: str, args: Dict[str, Any], ask: bool = True, timeout: float = 900.0,
+                 seed: int = 0) -> Dict[str, Any]:
+        life = self.life
+        limit = _ticks(timeout)
+        options = {**args, "being": life.name}
+        if life.kind == "reference":
+            started = life.world.play(name, options)
+            if isinstance(started, dict):
+                raise StepFailed(f"scenario {name}: {started.get('error')}")
+            life.live(limit, until=lambda: started.done)
+            result, done = started.result, started.done
+        else:
+            started = life.admin.scenario(name, **options)
+            if started.get("ok") is False:
+                raise StepFailed(f"scenario {name}: {started.get('error')}")
+            state = {"done": False}
+
+            def finished() -> bool:
+                if life.ticks % 10 == 0:
+                    state.update(life.admin.scenario_result())
+                return bool(state["done"])
+
+            life.live(limit, until=finished)
+            state = life.admin.scenario_result()
+            result, done = {k: v for k, v in state.items() if k not in ("done", "so_far")}, state["done"]
+        if not done:
+            raise StepFailed(f"scenario {name} did not finish within {timeout:.0f} world seconds")
+        result = json.loads(json.dumps(result, default=str))
+        if ask and result.get("probes"):
+            life.ask(result["probes"])
+        data = {"name": name, "args": args, "live": False, "fork": True, "asked": bool(ask),
+                "result": result, "summary": _summary(result)}
+        self.write("scenario", data)
+        return data
+
+    def perturb(self, kind: str, stream: str, strength: float, ticks=None, seconds=None, seed: int = 0) -> None:
+        data = self.life.perturb(kind, stream, strength, _ticks(seconds, ticks), seed)
+        from brain.eval.awareness import trained_kinds
+
+        data.update(phase="begin", trained=kind in trained_kinds(self.life.cfg),
+                    streams_present=list(self._streams()))
+        self.write("perturbation", data)
+
+    def _streams(self):
+        from brain.eval.perturbation import streams_of
+
+        return streams_of(self.life.cfg)
+
+    def measure(self, name: str, args: Dict[str, Any], seed: int = 0) -> Dict[str, Any]:
+        from .batteries import Context, measure
+
+        if self.until is not None and dt.datetime.now() >= self.until:
+            raise StepFailed(f"not measuring {name}: it is past {self.until:%H:%M}, and the night "
+                             f"must not be competed with")
+        life = self.life
+        life.stop_perturbation(f"measure {name}")
+        corpora = Path(self.corpora) if self.corpora else None
+        with _scratch(self.run.scratch):
+            data = measure(name, Context(life.living.mind, seed=seed, corpora=corpora), args)
+        data.update(fork=True, provenance=self.experiment.provenance(),
+                    protocol=self.protocol.ident if self.protocol else "")
+        self.write("measure", data)
+        if self.deliver is not None:
+            self.deliver("measure", data)
+        return data
+
+    def close(self) -> None:
+        if self.life is not None:
+            self.life.close()
+            self.life = None
+        if self.godot is not None:
+            self.godot.stop()
+            self.godot = None
+        if self.record is not None and not self.record.closed:
+            self.record.close()
+        if self.record is not None:
+            self.verified = verify(self.experiment.research).describe()
+
+
+# ------------------------------------------------------------------ on the live life
+class LiveTarget:
+    """A protocol on the running life: its research API, its world's admin messages, and
+    measures on a fork of its newest checkpoint."""
+
+    mode = "live"
+
+    def __init__(self, client, world=None, source: Optional[Source] = None,
+                 experiments: Path = Path("experiments"), device: str = "cpu",
+                 corpora: Optional[Path] = None, log: Callable[[str], None] = print):
+        self.client, self.world, self.source = client, world, source
+        self.experiments, self.device, self.corpora, self.log = experiments, device, corpora, log
+        self.measurer: Optional[ForkTarget] = None
+        self.verified = ""
+        self.protocol = None
+
+    experiment_id = property(lambda self: self.measurer.experiment.id if self.measurer else "")
+    run_number = property(lambda self: self.measurer.run_number if self.measurer else 0)
+    record_place = property(lambda self: f"{self.client.base} (the life's record)")
+
+    def open(self, protocol) -> None:
+        self.protocol = protocol
+        head = self.client.head()                       # the life answers, the token is right
+        self.log(f"[live] the life's record is at seq {head.get('seq')}")
+        if self.world is not None and (protocol.uses("scenario") or protocol.uses("say")):
+            self.world.hello()
+
+    def write(self, kind: str, data: Dict[str, Any], who: str = "") -> Dict[str, Any]:
+        return self.client.row(kind, data, who=who)
+
+    def step_row(self, protocol, step) -> None:
+        self.write("protocol.step", _step_data(protocol, step), who=str(step.get("who", "")))
+
+    def begin(self, protocol, step) -> str:
+        return self.client.begin(str(step.get("title")), protocol=protocol.ident,
+                                 participants=protocol.participants, learn=protocol.learn,
+                                 notes=str(step.get("notes", "")), live=True)
+
+    def end(self, sid: str, reason: str) -> None:
+        self.client.end(sid, reason)
+
+    def mark(self, label: str, note: str, who: str) -> None:
+        self.client.mark(label, note, who)
+
+    def wait(self, seconds=None, ticks=None) -> None:
+        time.sleep(float(seconds) if seconds else int(ticks) * TICK_SECONDS)
+
+    def _world(self):
+        if self.world is None:
+            raise StepFailed("this step needs the life's world: --live-world ws://worldpc:8800 and its "
+                             "admin token (--admin-token-file or $WORLD_ADMIN_TOKEN)")
+        return self.world
+
+    def say(self, who: str, text: str, reply: bool = True, timeout: float = 30.0,
+            leave: bool = False) -> Optional[str]:
+        if not self._world().say_as(who, text):
+            raise StepFailed(f"{who} is not in the life's world: a researcher who visits says it "
+                             f"themselves (a prompt step), or joins first")
+        if reply:
+            time.sleep(min(float(timeout), 30.0))         # its answer is in the life's record
+        return None
+
+    def scenario(self, name: str, args: Dict[str, Any], ask: bool = True, timeout: float = 900.0,
+                 seed: int = 0) -> Dict[str, Any]:
+        world = self._world()
+        started = world.scenario(name, **args)
+        if started.get("ok") is False:
+            raise StepFailed(f"scenario {name}: {started.get('error')}")
+        deadline = time.monotonic() + float(timeout)
+        state = world.scenario_result()
+        while not state.get("done") and time.monotonic() < deadline:
+            time.sleep(1.0)
+            state = world.scenario_result()
+        if not state.get("done"):
+            raise StepFailed(f"scenario {name} did not finish within {timeout:.0f} s")
+        result = {k: v for k, v in state.items() if k not in ("done", "so_far")}
+        data = {"name": name, "args": args, "live": True, "fork": False, "asked": False,
+                "result": result, "summary": _summary(result)}
+        self.write("scenario", data)
+        return data
+
+    def perturb(self, *_, **__) -> None:
+        raise StepFailed("a live protocol cannot perturb (run it with --fork)")
+
+    def measure(self, name: str, args: Dict[str, Any], seed: int = 0) -> Dict[str, Any]:
+        if self.measurer is None:
+            if self.source is None:
+                raise StepFailed("a measure in a live protocol runs on a fork of the life's newest "
+                                 "checkpoint: give --checkpoint (on the life's machine)")
+            from .protocol import parse
+
+            experiment = Experiment.create(self.source, self.experiments,
+                                           label=f"{self.protocol.name}-measures", log=self.log)
+            self.measurer = ForkTarget(experiment, device=self.device, corpora=self.corpora, log=self.log,
+                                       deliver=lambda kind, data: self.write(kind, data))
+            self.measurer.open(parse(_MEASURE_HOST, "measures"))
+        return self.measurer.measure(name, args, seed)
+
+    def close(self) -> None:
+        if self.measurer is not None:
+            self.measurer.close()
+        try:
+            head = self.client.head()
+            self.verified = f"head seq {head.get('seq')}"
+        except Exception as error:  # noqa: BLE001
+            self.verified = f"head not read: {error}"
+        if self.world is not None:
+            self.world.close()
+
+
+#: The fork a live protocol's measures run on is lived by this (its rows stay in the fork).
+_MEASURE_HOST = """
+[protocol]
+name = "measures"
+version = "1"
+description = "Hosts the measures of a live protocol on a fork of the newest checkpoint."
+learn = false
+[[steps]]
+do = "begin"
+title = "measures"
+[[steps]]
+do = "end"
+"""
+
+
+# ------------------------------------------------------------------ from the command line
+def _source(args) -> Source:
+    return Source.of(args.checkpoint, args.state, args.journal, args.workspace)
+
+
+def fork_target(args, protocol) -> ForkTarget:
+    if args.experiment:
+        experiment = Experiment.open(args.experiment, args.experiments)
+    else:
+        experiment = Experiment.create(_source(args), args.experiments, label=protocol.name)
+    token = ""
+    if str(args.fork_world).startswith("ws"):
+        from world.home_network import check_url
+        from world.realistic_client import admin_token_from
+
+        check_url(args.fork_world, "fork's world")
+        token = admin_token_from(args.fork_admin_token_file)
+    return ForkTarget(experiment, world=args.fork_world, device=args.device, library=args.library,
+                      corpora=args.corpora, admin_token=token)
+
+
+def live_target(args) -> LiveTarget:
+    from .client import ResearchClient, token_from
+
+    client = ResearchClient(args.life, token_from(args.token_file, args.token))
+    world = None
+    if args.live_world:
+        from world.home_network import check_url
+        from world.realistic_client import RealisticWorld, admin_token_from
+
+        check_url(args.live_world if "://" in args.live_world else f"ws://{args.live_world}", "life's world")
+        world = RealisticWorld(args.live_world, admin_token=admin_token_from(args.admin_token_file), timeout=60)
+    source = _source(args) if Path(args.checkpoint).exists() else None
+    return LiveTarget(client, world, source, args.experiments, args.device, args.corpora)
+
+
+# ------------------------------------------------------------------ development over time
+class Deliverer:
+    """Measure rows into the LIVE record: through the life's research API when it answers,
+    else directly into its record when no one holds it (the life is not running)."""
+
+    def __init__(self, life: str, token: str, record: Path, log=print):
+        self.life, self.token, self.record, self.log = life, token, Path(record), log
+        self.client = None
+        self.delivered: List[str] = []
+        if life:
+            from .client import ResearchClient
+
+            try:
+                self.client = ResearchClient(life, token, timeout=30, fallback="note")
+            except ValueError as error:          # not on the home network: never
+                raise SystemExit(str(error)) from None
+
+    def __call__(self, kind: str, data: Dict[str, Any]) -> None:
+        from .client import ResearchAPIError
+
+        if self.client is not None:
+            try:
+                self.client.row(kind, data)
+                self.delivered.append(f"{data.get('name')} via the life's API")
+                return
+            except ResearchAPIError as error:
+                if error.status:                 # the life answered, and refused: do not go round it
+                    raise
+                self.log(f"[battery] the life did not answer ({error}); writing its record directly")
+        try:
+            with ResearchRecord(self.record) as record:
+                record.event(kind, data)
+        except RecordLocked:
+            raise StepFailed(f"the life holds {self.record} but its API did not answer: the measure "
+                             f"stays in the experiment's record only") from None
+        self.delivered.append(f"{data.get('name')} into {self.record}")
+
+
+def battery_protocol(names) -> str:
+    steps = "\n".join(f'[[steps]]\ndo = "measure"\nname = "{name}"\n' for name in names)
+    return ("[protocol]\nname = \"standard-battery\"\nversion = \"1\"\n"
+            "description = \"The standard battery on a fork of the newest checkpoint.\"\nlearn = false\n"
+            "[[steps]]\ndo = \"begin\"\ntitle = \"The standard battery\"\n"
+            f"{steps}[[steps]]\ndo = \"end\"\n")
+
+
+def battery_command(args) -> int:
+    """``python -m brain.research.protocol battery``: the standard battery on a fork of the
+    newest checkpoint, each measure row also written into the life's record. Never inside
+    the night window, never while a training run writes the checkpoint."""
+    from brain.agency.night import Window
+
+    from .batteries import STANDARD
+    from .client import token_from
+    from .protocol import PROTOCOLS, load, parse, run
+
+    window = Window.parse(args.window)
+    if window.contains(dt.datetime.now()):
+        print(f"[battery] not now: inside the night window {window}")
+        return 0
+    try:
+        from brain.agency.sleep import training_on
+
+        busy = training_on(args.checkpoint)
+    except Exception:  # noqa: BLE001
+        busy = None
+    if busy is not None:
+        print(f"[battery] not now: pid {busy.pid} is training {args.checkpoint}")
+        return 0
+    names = args.only or list(STANDARD)
+    standard = PROTOCOLS / "standard-battery.toml"
+    protocol = (load(standard, mode="fork") if not args.only and standard.exists()
+                else parse(battery_protocol(names), "battery", mode="fork"))
+    protocol.seed = int(args.seed)
+    token = token_from(args.token_file, args.token) if args.life else ""
+    deliver = Deliverer(args.life, token, args.record)
+    now = dt.datetime.now()
+    hours, minutes = (int(v) for v in args.until.split(":"))
+    until = now.replace(hour=hours, minute=minutes, second=0, microsecond=0)
+    if until <= now:
+        until += dt.timedelta(days=1)
+    import torch
+
+    threads = torch.get_num_threads()
+    if args.threads:
+        torch.set_num_threads(int(args.threads))
+    experiment = Experiment.create(_source(args), args.experiments, label="battery")
+    target = ForkTarget(experiment, device=args.device, corpora=args.corpora, deliver=deliver, until=until)
+    try:
+        outcome = run(protocol, target, confirm=None)
+    finally:
+        torch.set_num_threads(threads)
+        for folder in ("fork", "runs"):                      # the copy goes; its record stays
+            shutil.rmtree(experiment.root / folder, ignore_errors=True)
+        _prune(args.experiments, "battery-", int(args.keep))
+    print("\n".join(outcome.lines()))
+    print("[battery] delivered: " + (", ".join(deliver.delivered) or "nothing"))
+    return 0
+
+
+def _prune(root: Path, prefix: str, keep: int) -> None:
+    """Only the newest ``keep`` of these experiments stay (each is a record by now)."""
+    def created(path: Path) -> float:
+        try:
+            return float(json.loads((path / "experiment.json").read_text()).get("created_t") or 0.0)
+        except (OSError, ValueError):
+            return 0.0
+
+    found = sorted((p for p in Path(root).glob(prefix + "*") if (p / "experiment.json").exists()),
+                   key=lambda p: (created(p), p.stat().st_mtime))
+    for old in found[:-keep] if keep > 0 else found:
+        shutil.rmtree(old, ignore_errors=True)

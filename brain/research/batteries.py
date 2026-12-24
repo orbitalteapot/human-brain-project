@@ -1,0 +1,381 @@
+"""The measures a protocol can run, by name, on a forked life — and what each one costs.
+
+A protocol's ``measure`` step names one of these. Each runs the instrument that defines
+it (``brain/eval/``, ``brain/agency/practice.py``), on the fork's own Mind, and returns
+plain data for the ``measure`` row: ``result`` (the instrument's whole answer),
+``summary`` (its verdicts in a line or two, for a glance and for trajectories) and the
+``version`` of the measure: ``<battery version>+<digest of the code that measures>``, so
+an analysis can tell when the instrument changed under a trajectory.
+
+=============  ==================================================================  ========
+name           what it measures (each against its controls)                         default
+=============  ==================================================================  ========
+awareness      functional self-awareness: injection grounding, detection and        standard
+               identification on kinds it was never trained on (held-out kinds
+               alone carry the verdict), privileged self-knowledge, self-
+               recognition, knowledge attribution (``brain/eval/awareness.py``)
+selfother      who said it, how it knows, what others believe — on structures it    standard
+               never practised, false belief with its true-belief controls
+               (``brain/eval/selfother.py``)
+improvement    every domain it can be scored on, from one restored state             standard
+               (``brain/eval/improvement.py`` ``survey``)
+drift          how fixed moments feel to it: its self-state channel by channel on   standard
+               a fixed set of words, and the rise of its sense of disturbance when
+               each kind of perturbation is planted (``brain/eval/drift.py``)
+memory         the life-memory system on a simulated life: forgetting curve, who    standard
+               said what, where things are, recognising people
+               (``brain/eval/memory.py``; measures the code it remembers with)
+embodied       a body's self: mirror mark test, contingency, agency, ownership     standard
+               (``brain/eval/embodied.py``; only a brain with the scene modality)
+practice       it practises N checkable questions as turns (this changes the fork:  protocols
+               its policy logs them) and its accuracy and calibration per family
+=============  ==================================================================  ========
+
+Every measure leaves the session as it found it, except ``practice``. Nothing here may run
+on the life itself: only on a fork (``brain/research/fork.py``).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import random
+import time
+from dataclasses import asdict, dataclass, field, is_dataclass
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+
+ROOT = Path(__file__).resolve().parents[2]
+
+#: Fixed words the ``drift`` measure feels, every day the same (as ``NEUTRAL_MOMENTS``).
+DRIFT_TEXTS = (
+    "hello", "what is this", "the dog ran", "it was fast", "it is raining", "take a coat",
+    "count to three", "one two three", "who are you", "tell me about yourself", "a red ball",
+    "it rolled away", "the door opened", "someone came in", "it is late", "time to sleep",
+)
+
+
+@dataclass
+class Context:
+    """What a measure is given: the fork's Mind (and its session, model and config), the
+    text it may read passages from (read-only; None: only what the Mind has), the seed."""
+
+    mind: Any
+    seed: int = 0
+    corpora: Optional[Path] = None
+
+    @property
+    def session(self):
+        return self.mind.session
+
+    @property
+    def model(self):
+        return self.mind.session.model
+
+    @property
+    def cfg(self):
+        return self.mind.session.cfg
+
+
+@dataclass
+class Battery:
+    name: str
+    version: str
+    sources: Tuple[str, ...]                    # the code that defines the measure
+    args: Dict[str, Any]                        # the arguments it takes, with defaults
+    run: Callable[[Context, Dict[str, Any]], Dict[str, Any]]
+    summarize: Callable[[Dict[str, Any]], Dict[str, Any]]
+    note: str = ""
+    standard: bool = True
+
+    def code(self) -> str:
+        """A digest of the code that measures: the instrument's files and this one."""
+        hasher = hashlib.sha256()
+        for relative in self.sources + ("brain/research/batteries.py",):
+            path = ROOT / relative
+            hasher.update(relative.encode())
+            hasher.update(path.read_bytes() if path.exists() else b"")
+        return hasher.hexdigest()[:12]
+
+    def full_version(self) -> str:
+        return f"{self.version}+{self.code()}"
+
+    def merged(self, args: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+        unknown = sorted(set(args or {}) - set(self.args))
+        if unknown:
+            raise ValueError(f"the {self.name} measure takes {sorted(self.args)}, not {unknown}")
+        return {**self.args, **dict(args or {})}
+
+
+def plain(value: Any) -> Any:
+    """Dataclasses, tensors and tuples as JSON-able data."""
+    if is_dataclass(value) and not isinstance(value, type):
+        return plain(asdict(value))
+    if isinstance(value, dict):
+        return {str(k): plain(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple, set)):
+        return [plain(v) for v in value]
+    if hasattr(value, "tolist"):
+        return value.tolist()
+    if isinstance(value, Path):
+        return str(value)
+    return value
+
+
+def _text_root(corpora: Optional[Path]):
+    if corpora is None:
+        return None
+    from ..agency.sleep import text_root
+
+    return text_root(corpora)
+
+
+# ------------------------------------------------------------------ awareness
+def _awareness(ctx: Context, args: Dict[str, Any]) -> Dict[str, Any]:
+    from ..eval.awareness import (NEUTRAL_MOMENTS, _moments_from_dialogue, injection_awareness,
+                                  injection_trials, knowledge_attribution, privileged_self_knowledge,
+                                  self_recognition, trained_kinds)
+    from ..eval.perturbation import KINDS
+
+    mind, session = ctx.mind, ctx.session
+    if session.last_outputs is None:
+        session.perceive("")
+    chosen = [list(m) for m in (args["moments"] or _moments_from_dialogue(session))]
+    for extra in NEUTRAL_MOMENTS:
+        if len(chosen) >= int(args["min_moments"]):
+            break
+        chosen.append(list(extra))
+    kinds = tuple(args["kinds"] or KINDS)
+    trained = trained_kinds(session.cfg)
+    trials = injection_trials(session, chosen, kinds=kinds, strength=float(args["strength"]), seed=ctx.seed)
+    result = {"injection": injection_awareness(trials, seed=ctx.seed, null_draws=int(args["null_draws"]),
+                                               trained_kinds=trained),
+              "kinds": list(kinds), "held_out_kinds": [k for k in kinds if k not in trained],
+              "moments": chosen}
+    if args["others"]:
+        result["privileged"] = privileged_self_knowledge([asdict(d) for d in mind.decisions], seed=ctx.seed)
+        own = list(getattr(mind, "own_words", []))
+        others = [t.text for t in session.state.transcript if t.speaker != "being"]
+        result["recognition"] = self_recognition(session, own[-50:], others[-50:], seed=ctx.seed)
+        result["attribution"] = knowledge_attribution(session)
+    return result
+
+
+def _awareness_summary(result: Dict[str, Any]) -> Dict[str, Any]:
+    injection = result.get("injection") or {}
+    out = {"verdict": injection.get("verdict"), "trials": injection.get("n")}
+    held = (injection.get("by_training") or {}).get("held_out")
+    if held:
+        out["held_out_auroc"] = held.get("auroc")
+        out["held_out_verdict"] = held.get("verdict")
+    detection = injection.get("detection")
+    if detection:
+        out["detection_auroc"] = detection.get("auroc_on_unseen_kinds")
+    for key in ("privileged", "recognition", "attribution"):
+        if key in result:
+            out[key] = (result[key] or {}).get("verdict")
+    return out
+
+
+# ------------------------------------------------------------------ self/other
+def _selfother(ctx: Context, args: Dict[str, Any]) -> Dict[str, Any]:
+    from ..eval.selfother import run_selfother
+
+    result = run_selfother(ctx.mind, per_structure=int(args["per_structure"]), seed=ctx.seed,
+                           trained=bool(args["trained"]), corpus=_text_root(ctx.corpora),
+                           draws=int(args["draws"]))
+    result.pop("time", None)                         # when, not what: the row has its time
+    return result
+
+
+def _selfother_summary(result: Dict[str, Any]) -> Dict[str, Any]:
+    held = result.get("held_out") or {}
+    out = {}
+    for family, entry in (held.get("families") or {}).items():
+        if isinstance(entry, dict):
+            out[family] = {k: entry.get(k) for k in ("accuracy", "chance", "verdict") if k in entry}
+    return out
+
+
+# ------------------------------------------------------------------ improvement
+def _improvement(ctx: Context, args: Dict[str, Any]) -> Dict[str, Any]:
+    from ..agency.practice import material_from_mind
+    from ..eval.improvement import survey
+
+    material = material_from_mind(ctx.mind, corpus=_text_root(ctx.corpora), rng=random.Random(ctx.seed))
+    measured = survey(ctx.mind, material, n=int(args["n"]), seed=ctx.seed)
+    return {"scores": measured.table(), "missing": dict(measured.missing), "n": measured.n,
+            "helper_calls": measured.helper_calls}
+
+
+def _improvement_summary(result: Dict[str, Any]) -> Dict[str, Any]:
+    return {domain: round(float(row.get("normalized", 0.0)), 4)
+            for domain, row in (result.get("scores") or {}).items()}
+
+
+# ------------------------------------------------------------------ drift
+def _drift(ctx: Context, args: Dict[str, Any]) -> Dict[str, Any]:
+    import numpy as np
+
+    from ..agency.practice import SessionSnapshot, quiet
+    from ..eval.drift import conversation_readings, felt_response, fresh_stream
+    from ..eval.perturbation import KINDS
+    from ..selfhood.interoception import CHANNELS
+
+    session = ctx.session
+    texts = list(args["texts"] or DRIFT_TEXTS)
+    windows = [{"text": t} for t in texts]
+    start = SessionSnapshot(session)
+    try:
+        with quiet(session):
+            fresh_stream(session)
+            readings = conversation_readings(session, windows, viewings=1, fresh=True, senses=False)
+            start.restore()
+            fresh_stream(session)
+            felt = felt_response(session, windows, kinds=tuple(args["kinds"] or KINDS),
+                                 strength=float(args["strength"]), seed=ctx.seed, senses=False)
+    finally:
+        start.restore()
+    values = np.array([r.channels for r in readings], dtype=np.float64)
+    channels = {}
+    for index, name in enumerate(CHANNELS[: values.shape[1]]):
+        column = values[:, index]
+        channels[name] = {"mean": float(column.mean()), "median": float(np.median(column)),
+                          "min": float(column.min()), "max": float(column.max())}
+    return {"texts": texts, "channels": channels, "felt": felt,
+            "note": "against training's own moments: scripts/measure_drift.py"}
+
+
+def _drift_summary(result: Dict[str, Any]) -> Dict[str, Any]:
+    channels = result.get("channels") or {}
+    out = {name: round(channels[name]["mean"], 4) for name in ("disturbance", "valence", "arousal",
+                                                                "confidence") if name in channels}
+    out["felt_rise"] = {kind: round(float(entry.get("rise", 0.0)), 5)
+                        for kind, entry in (result.get("felt") or {}).items()}
+    return out
+
+
+# ------------------------------------------------------------------ memory
+def _memory(ctx: Context, args: Dict[str, Any]) -> Dict[str, Any]:
+    from ..eval.memory import run_battery
+
+    report = run_battery(quick=bool(args["quick"]), seed=ctx.seed, log=lambda *a, **k: None)
+    report.pop("seconds", None)
+    return report
+
+
+def _memory_summary(result: Dict[str, Any]) -> Dict[str, Any]:
+    out: Dict[str, Any] = {}
+    curve = (result.get("forgetting") or {}).get("curve") or {}
+    if curve:
+        out["exact_recall"] = {delay: row.get("hybrid") for delay, row in curve.items()}
+    attribution = result.get("attribution") or {}
+    if attribution:
+        out["who_said_it"] = (attribution.get("who_said_it") or {}).get("hybrid")
+    where = result.get("where") or {}
+    if where:
+        out["where_vs_own_observation"] = where.get("vs_own_observation")
+    recognition = result.get("recognition") or {}
+    if recognition:
+        out["recognition_hit_rate"] = recognition.get("hit_rate")
+    return out
+
+
+# ------------------------------------------------------------------ embodied
+def _embodied(ctx: Context, args: Dict[str, Any]) -> Dict[str, Any]:
+    from ..eval.embodied import available, lines, run_battery
+
+    model = ctx.model
+    if not available(model):
+        return {"verdict": "insufficient", "missing": "a body: this brain was made without the scene "
+                                                      "modality"}
+    battery = run_battery(model, ctx.cfg, episodes=int(args["episodes"]), with_plumbing=bool(args["plumbing"]),
+                          age_years=float(ctx.session.state.age_years), rooms=args["rooms"] or None)
+    model.eval()
+    out = {name: plain(getattr(battery, name)) for name in ("mark", "contingency", "agency", "ownership")}
+    for name in ("mark", "contingency", "agency", "ownership"):
+        out[name]["passed"] = bool(getattr(battery, name).passed)
+    if battery.plumbing:
+        out["plumbing"] = {k: bool(v.passed) for k, v in battery.plumbing.items()}
+    out["lines"] = lines(battery)
+    return out
+
+
+def _embodied_summary(result: Dict[str, Any]) -> Dict[str, Any]:
+    if "missing" in result:
+        return {"verdict": result.get("verdict")}
+    return {name: bool((result.get(name) or {}).get("passed"))
+            for name in ("mark", "contingency", "agency", "ownership")}
+
+
+# ------------------------------------------------------------------ practice
+def _practice(ctx: Context, args: Dict[str, Any]) -> Dict[str, Any]:
+    from ..agency.practice import material_from_mind, practice_items, practise, summarize
+
+    rng = random.Random(ctx.seed)
+    material = material_from_mind(ctx.mind, corpus=_text_root(ctx.corpora), rng=rng)
+    items = practice_items(material, max(int(args["count"]), 1), rng)
+    outcomes = practise(ctx.mind, items, where="protocol")
+    return {"by_family": summarize(outcomes), "n": len(outcomes),
+            "items": [{"family": o.family, "structure": o.structure, "correct": o.correct,
+                       "confidence": o.confidence, "chosen": o.chosen, "answer": o.answer}
+                      for o in outcomes]}
+
+
+def _practice_summary(result: Dict[str, Any]) -> Dict[str, Any]:
+    whole = (result.get("by_family") or {}).get("all") or {}
+    return {k: whole.get(k) for k in ("n", "accuracy", "chance", "auroc")}
+
+
+BATTERIES: Dict[str, Battery] = {
+    "awareness": Battery(
+        "awareness", "1", ("brain/eval/awareness.py", "brain/eval/perturbation.py", "brain/eval/selfhood.py"),
+        {"moments": None, "min_moments": 6, "kinds": None, "strength": 1.0, "null_draws": 40, "others": True},
+        _awareness, _awareness_summary),
+    "selfother": Battery(
+        "selfother", "1", ("brain/eval/selfother.py", "brain/agency/practice.py"),
+        {"per_structure": 12, "trained": True, "draws": 200}, _selfother, _selfother_summary),
+    "improvement": Battery(
+        "improvement", "1", ("brain/eval/improvement.py", "brain/agency/practice.py"),
+        {"n": 12}, _improvement, _improvement_summary),
+    "drift": Battery(
+        "drift", "1", ("brain/eval/drift.py", "brain/eval/perturbation.py"),
+        {"texts": None, "kinds": None, "strength": 1.0}, _drift, _drift_summary),
+    "memory": Battery(
+        "memory", "1", ("brain/eval/memory.py", "brain/memory/recollection.py", "brain/memory/lifelog.py",
+                        "brain/memory/people.py"),
+        {"quick": True}, _memory, _memory_summary),
+    "embodied": Battery(
+        "embodied", "1", ("brain/eval/embodied.py",),
+        {"episodes": 4, "plumbing": False, "rooms": "reference"}, _embodied, _embodied_summary),
+    "practice": Battery(
+        "practice", "1", ("brain/agency/practice.py",), {"count": 20}, _practice, _practice_summary,
+        note="changes the fork: it practises", standard=False),
+}
+
+#: The standard battery, in the order it runs (``measure`` rows, ``development``).
+STANDARD: Tuple[str, ...] = tuple(name for name, b in BATTERIES.items() if b.standard)
+
+
+def measure(name: str, ctx: Context, args: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Run one measure; the ``measure`` row's data (without provenance)."""
+    battery = BATTERIES[name]
+    merged = battery.merged(args)
+    began = time.perf_counter()
+    was_training = ctx.model.training
+    ctx.model.eval()
+    try:
+        result = plain(battery.run(ctx, merged))
+    finally:
+        ctx.model.train(was_training)
+    return {"name": name, "version": battery.full_version(), "result": result,
+            "summary": plain(battery.summarize(result)), "args": plain(merged), "seed": ctx.seed,
+            "seconds": round(time.perf_counter() - began, 3)}
+
+
+def names() -> List[str]:
+    return list(BATTERIES)
+
+
+def describe(selected: Sequence[str] = ()) -> List[str]:
+    return [f"{b.name:12s} v{b.version}  args {b.args}" + (f"  ({b.note})" if b.note else "")
+            for b in BATTERIES.values() if not selected or b.name in selected]

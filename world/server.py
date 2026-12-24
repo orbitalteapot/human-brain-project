@@ -53,6 +53,21 @@ People hosted by a person-runner (``python -m world.people_host``; ``world/hosti
 
 A host is never waited for: lockstep counts beings only.
 
+Admin messages (the realistic world's, ``docs/realistic-world.md``; any connection, each
+with the admin token in ``"token"`` and an ``"id"`` the reply echoes; only ``hello`` is
+open)::
+
+    -> {"type": "scenario", "id": 1, "token": T, "name": "false_belief", "options": {...}}
+    <- {"type": "scenario", "id": 1, "result": {...}}    the scenario staged; it plays live
+    -> {"type": "scenario_result", "id": 2, "token": T}
+    <- {"type": "scenario_result", "id": 2, "result": {...}, "done": bool, "so_far": {...}}
+
+and ``hello``, ``ask``, ``advance``, ``snapshot``, ``set_time``, ``log``, ``say_as``,
+``mark``, ``cover_mirror``, ``place``, ``needs``, ``control``, ``catalogue`` and
+``household``, as there. A scenario plays live (``world/live_scenarios.py``): staged in
+this house, its beats played tick by tick around whatever being is connected, which acts
+for itself. ``world.realistic_client.RealisticWorld`` speaks all of them.
+
 The owner's library (``--library DIR``) is served under ``/library`` (``world/library.py``:
 the catalogue, the files for the page's player, frames, pages), to the home network only.
 
@@ -79,6 +94,9 @@ from .api import TICK_SECONDS, VERBS, Action
 from .world import World
 
 _STATIC = Path(__file__).with_name("static")
+#: The realistic world's admin messages (``docs/realistic-world.md``), spoken here too.
+ADMIN = ("hello", "scenario", "scenario_result", "ask", "advance", "snapshot", "set_time", "log",
+         "say_as", "mark", "cover_mirror", "place", "needs", "control", "catalogue", "household")
 
 
 class Hub:
@@ -96,9 +114,12 @@ class Hub:
         self.lock = asyncio.Lock()
         self.task: Optional[asyncio.Task] = None
         self.ticks = 0
+        self.runner = None                                 # a scenario playing live
 
-    async def observation(self, name: str, socket: WebSocket) -> None:
+    async def observation(self, name: str, socket: WebSocket, applied: Optional[Action] = None) -> None:
         obs = self.world.observe(name)
+        if applied is not None and self.runner is not None:
+            self.runner.record(self.world, name, obs, applied)
         frames = [m.frame for m in obs.media if m.frame is not None and m.frame_size]
         if not self.beings.get(name, {}).get("media"):
             frames = []
@@ -117,6 +138,7 @@ class Hub:
             for name, being in self.beings.items():
                 if being["action"] is not None and name in world.names:
                     world.set_action(name, being["action"])
+                    being["applied"] = being["action"]
                     being["action"] = None
                     being["waiting"] = True
             for name, visitor in self.visitors.items():
@@ -129,11 +151,13 @@ class Hub:
                                               turn=visitor["turn"], say=say, verb=verb, target=target))
             world.step()
             self.ticks += 1
+            if self.runner is not None:
+                self.runner.update(world)
             for name, being in list(self.beings.items()):
                 if being["waiting"]:
                     being["waiting"] = False
                     try:
-                        await self.observation(name, being["socket"])
+                        await self.observation(name, being["socket"], being.get("applied") or Action())
                     except Exception:
                         pass
             for name, host in list(self.hosts.items()):
@@ -198,6 +222,106 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
     if activities is not None and activities.library is not None:
         from .library import router as library_router
         app.include_router(library_router(activities.library), prefix="/library")
+
+    async def admin(message: Dict[str, Any]) -> Dict[str, Any]:
+        """One admin request (the realistic world's extensions), with the admin token."""
+        kind_of = str(message.get("type"))
+        reply: Dict[str, Any] = {"type": kind_of, "id": message.get("id")}
+        if kind_of != "hello" and not secrets.compare_digest(
+                str(message.get("token") or "").encode(), app.state.admin_token.encode()):
+            return {"type": "error", "id": message.get("id"), "error": "this world wants an admin token"}
+        from . import live_scenarios
+        try:
+            async with hub.lock:
+                if kind_of == "hello":
+                    reply.update(world="reference", tick_seconds=TICK_SECONDS, pace=hub.pace,
+                                 rendering=bool(world.eyes), scenarios=live_scenarios.names())
+                elif kind_of == "scenario":
+                    options = message.get("options") or {}
+                    started = live_scenarios.start(world, str(message.get("name", "")),
+                                                   options if isinstance(options, dict) else {})
+                    if isinstance(started, live_scenarios.Runner):
+                        hub.runner = started
+                        reply["result"] = started.result
+                    else:
+                        reply["result"] = started
+                elif kind_of == "scenario_result":
+                    runner = hub.runner
+                    reply["result"] = runner.result if runner is not None else {}
+                    reply["done"] = runner.done if runner is not None else True
+                    reply["so_far"] = runner.so_far() if runner is not None else {}
+                elif kind_of == "ask":
+                    asker = str(message.get("asker") or "")
+                    reply["text"] = world.ask(str(message.get("person", "")), str(message.get("question", "")),
+                                              asker or None)
+                elif kind_of == "advance":
+                    steps = max(0, min(int(round(float(message.get("seconds", 0.0)) / TICK_SECONDS)), 200_000))
+                    for _ in range(steps):
+                        world.step()
+                        if hub.runner is not None:
+                            hub.runner.update(world)
+                    reply["tick"] = world.tick
+                elif kind_of == "snapshot":
+                    reply["state"] = world.snapshot()
+                elif kind_of == "set_time":
+                    day = int(message.get("day", -1))
+                    world.set_time(float(message.get("hours", 7.0)), None if day < 1 else day)
+                    reply["clock"] = world.clock
+                elif kind_of == "log":
+                    since = int(message.get("since", 0))
+                    reply["entries"] = [list(e) for e in world.log if e[0] >= since][-5000:]
+                elif kind_of == "say_as":
+                    who, text = str(message.get("name", "")), str(message.get("text", "")).strip()[:300]
+                    reply["ok"] = bool(text) and who in world.names
+                    if reply["ok"]:
+                        world.say(who, text)
+                elif kind_of == "mark":
+                    who = str(message.get("name", ""))
+                    reply["ok"] = who in world.names
+                    if reply["ok"]:
+                        world.mark(who, str(message.get("text", "red spot")), str(message.get("place", "forehead")),
+                                   bool(message.get("visible", True)))
+                elif kind_of == "cover_mirror":
+                    world.cover_mirror(bool(message.get("covered", True)))
+                    reply["ok"] = True
+                elif kind_of == "place":
+                    who = str(message.get("name", ""))
+                    reply["ok"] = who in world.names
+                    if reply["ok"]:
+                        agent = world.agent(who)
+                        heading = message.get("heading")
+                        world.place_agent(who, float(message.get("x", agent.x)), float(message.get("y", agent.y)),
+                                          None if heading is None else float(heading))
+                elif kind_of == "needs":
+                    agent = world.agent(str(message.get("name", "")))
+                    values = message.get("values") or {}
+                    if agent.needs is not None and isinstance(values, dict):
+                        for key, value in values.items():
+                            if hasattr(agent.needs, key):
+                                setattr(agent.needs, key, float(value))
+                    reply["needs"] = dict(vars(agent.needs)) if agent.needs is not None else {}
+                elif kind_of == "control":
+                    if getattr(world, "activities", None) is None:
+                        reply.update(ok=False, error="no activities here")
+                    else:
+                        seconds = message.get("seconds")
+                        reply.update(world.activities.control(
+                            str(message.get("op", "")), str(message.get("player") or "tv"),
+                            item=message.get("item") or None,
+                            seconds=float(seconds) if seconds is not None else None,
+                            volume=message.get("volume")))
+                elif kind_of == "catalogue":
+                    items = world.activities.catalogue() if getattr(world, "activities", None) is not None else []
+                    wanted = message.get("of_kind")
+                    reply["items"] = [i for i in items if wanted is None or i.get("kind") == wanted]
+                elif kind_of == "household":
+                    reply["household"] = getattr(world, "household", {})
+                    reply["people"] = [{"name": p.agent.name, "id": p.agent.id, "present": p.agent.present,
+                                        "routine": getattr(p, "routine", ""), "scripted": p.scripted}
+                                       for p in world.people.values()]
+        except (KeyError, ValueError, RuntimeError, TypeError) as error:
+            return {"type": "error", "id": message.get("id"), "error": str(error).strip("'\"")}
+        return reply
 
     @app.get("/", response_class=HTMLResponse)
     async def page() -> str:
@@ -267,6 +391,8 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
                         hub.hosts[who] = {"socket": ws, "channel": channel}
                         name, kind = who, "host"
                         await ws.send_text(json.dumps(channel.hello()))
+                elif kind_of in ADMIN and "id" in message:
+                    await ws.send_text(json.dumps(await admin(message), default=str))
                 elif name is None:
                     await ws.send_text(json.dumps({"type": "error", "error": "join first"}))
                 elif kind == "host" and kind_of in ("goal", "say", "release"):

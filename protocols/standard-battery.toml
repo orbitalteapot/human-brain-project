@@ -1,0 +1,47 @@
+# The standard battery: what is measured every day on a fork of the newest checkpoint.
+# Run by the battery timer (deploy/systemd/hbp-battery.timer):
+#   python -m brain.research.protocol battery --checkpoint checkpoints/life.pt
+# Its measure rows go into the life's record too (fork = true), so each measure has a
+# trajectory across days. Change it and the version changes: trajectories are per version.
+[protocol]
+name = "standard-battery"
+version = "1"
+description = """
+Every standard measure, once, on a fork of the newest checkpoint: awareness (held-out
+injection, privileged self-knowledge, self-recognition, attribution), self and other on
+structures it never practised, every domain it can be scored on, drift, the memory system,
+and the embodied tests. Nothing is learned from it.
+"""
+learn = false
+seed = 0
+
+[[steps]]
+do = "begin"
+title = "The standard battery"
+
+[[steps]]
+do = "measure"
+name = "awareness"
+
+[[steps]]
+do = "measure"
+name = "selfother"
+
+[[steps]]
+do = "measure"
+name = "improvement"
+
+[[steps]]
+do = "measure"
+name = "drift"
+
+[[steps]]
+do = "measure"
+name = "memory"
+
+[[steps]]
+do = "measure"
+name = "embodied"
+
+[[steps]]
+do = "end"
