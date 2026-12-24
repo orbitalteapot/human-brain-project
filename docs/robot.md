@@ -370,7 +370,7 @@ seconds; `velocity` as body-frame vx, vy, wz; `results` only on the tick a skill
    perception noise in the driver configuration.
 6. **Let it live there**, supervised:
 
-        python live_in_world.py --world robot:/etc/hbp/robot.toml --checkpoint checkpoints/brain.pt
+        python live_in_world.py --world robot:/etc/hbp/robot.toml --checkpoint checkpoints/life.pt
 
    With `--world robot:`, self-change defaults to **propose**: every change to its code
    waits for you. `--self-change auto` must be asked for explicitly, and a warning is
