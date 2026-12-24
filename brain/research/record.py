@@ -16,6 +16,11 @@ Layout under the root (``research/`` by default, never committed)::
     sessions/<id>.json        one file per research session: who, what protocol, when
     head.json                 the last row's seq and hash (an anchor researchers can copy)
 
+The folder holds people's words and names: the writer makes it, and ``days/`` and
+``sessions/``, readable by their owner only (0700), and every file it writes 0600, so
+another account on the machine cannot read the record. A file is never written through
+a symbolic link.
+
 A **row** is::
 
     {"seq": 1234, "t": 1767600000.25, "day": "2027-01-05", "kind": "heard",
@@ -260,6 +265,25 @@ def _finite(value: Any) -> Any:
     return value
 
 
+def _owner_only(path: str, flags: int) -> int:
+    """An ``open`` opener: files made readable by their owner only (0600), never through
+    a symbolic link."""
+    return os.open(path, flags | getattr(os, "O_NOFOLLOW", 0), 0o600)
+
+
+def private_folder(path: PathLike) -> Path:
+    """Make ``path`` (and its parents, as needed) and make it owner-only (0700)."""
+    path = Path(path)
+    path.mkdir(parents=True, exist_ok=True, mode=0o700)
+    try:
+        info = path.stat()
+        if info.st_mode & 0o077 and (not hasattr(os, "getuid") or info.st_uid == os.getuid()):
+            os.chmod(path, 0o700)
+    except OSError:
+        pass
+    return path
+
+
 def utc_day(t: float) -> str:
     return dt.datetime.fromtimestamp(t, dt.timezone.utc).strftime("%Y-%m-%d")
 
@@ -335,10 +359,10 @@ class ResearchRecord:
         self.root = Path(root)
         self.clock = clock
         self.sync_every, self.sync_seconds = int(sync_every), float(sync_seconds)
-        (self.root / "days").mkdir(parents=True, exist_ok=True)
-        (self.root / "sessions").mkdir(parents=True, exist_ok=True)
+        for folder in (self.root, self.root / "days", self.root / "sessions"):
+            private_folder(folder)
         self._lock = threading.RLock()
-        self._writer = open(self.root / ".writer", "a+")
+        self._writer = open(self.root / ".writer", "a+", opener=_owner_only)
         try:
             fcntl.flock(self._writer.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError as error:
@@ -381,7 +405,7 @@ class ResearchRecord:
                 self._handle.close()
             path = self.root / "days" / f"{day}.jsonl"
             fresh = not path.exists() or path.stat().st_size == 0
-            self._handle = open(path, "a", encoding="utf-8")
+            self._handle = open(path, "a", encoding="utf-8", opener=_owner_only)
             self._day = day
             if fresh:
                 self._append("day.begin", {"previous_day": previous or _previous_day(self.root, day)},
@@ -534,7 +558,7 @@ class ResearchRecord:
                 touched = 0
                 try:
                     with path.open("r", encoding="utf-8") as source, \
-                            temporary.open("w", encoding="utf-8") as out:
+                            open(temporary, "w", encoding="utf-8", opener=_owner_only) as out:
                         for line in source:
                             row = json.loads(line) if line.endswith("\n") else None
                             if row is not None and change(row):
@@ -557,7 +581,8 @@ class ResearchRecord:
                     temporary.unlink()
             if changed and self._handle is not None:
                 self._handle.close()
-                self._handle = open(self.root / "days" / f"{self._day}.jsonl", "a", encoding="utf-8")
+                self._handle = open(self.root / "days" / f"{self._day}.jsonl", "a", encoding="utf-8",
+                                    opener=_owner_only)
             return changed
 
     def close(self) -> None:
@@ -689,7 +714,9 @@ def _repair_tail(path: Path) -> Optional[Dict[str, Any]]:
 
 def _write_json(path: Path, value: Dict[str, Any]) -> None:
     tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(value, ensure_ascii=False, indent=1, default=_plain))
+    tmp.unlink(missing_ok=True)                        # a leftover (or a planted link) goes first
+    with open(tmp, "w", encoding="utf-8", opener=_owner_only) as handle:
+        handle.write(json.dumps(value, ensure_ascii=False, indent=1, default=_plain))
     os.replace(tmp, path)
 
 

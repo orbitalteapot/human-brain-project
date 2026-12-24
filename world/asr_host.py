@@ -30,6 +30,15 @@ with 403. It never writes audio or words to disk: the upload is read into memory
 transcribed and dropped. Its log holds durations and timings, never words. Audio that is
 digital silence (RMS under -60 dBFS: a muted microphone) is answered with no words without
 asking the model, which would otherwise invent some.
+
+**Bounded.** At most ``MAX_UPLOADS`` uploads are read and transcribed at once (more are
+answered 503), each at most ``MAX_BYTES``; a WAV's length is checked before its samples are
+decoded; a rate must be between ``MIN_RATE`` and ``MAX_RATE`` and resample to 16 kHz with
+a kernel of at most ``MAX_KERNEL`` values (an odd rate such as 96001 Hz would otherwise ask
+for billions); at most ``MAX_CHANNELS`` channels. **Not for browsers.** The world posts
+here; a browser never should. A request with an ``Origin`` header (a page, maybe one from
+the internet, making a browser on the home network post) or a ``Host`` that names an
+internet name (DNS rebinding) is refused (``world/home_network.py``, ``trusted_host``).
 """
 
 from __future__ import annotations
@@ -52,7 +61,7 @@ import numpy as np
 if __package__ in (None, ""):                         # run as a file: the repository on the path
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from world.home_network import private_address
+from world.home_network import private_address, trusted_host
 
 #: The speech model: the frozen hearing sense's model (``brain/config.py``
 #: ``hearing_encoder``), here whole, its decoder included.
@@ -62,6 +71,13 @@ PORT = 8300
 #: The largest upload read (the OpenAI endpoint's own limit), and the longest speech.
 MAX_BYTES = 25 * 1024 * 1024
 MAX_SECONDS = 120.0
+#: The rates read (a telephone's 8 kHz down to 1 kHz, up to a studio's 192 kHz), the
+#: channels, the resampler's kernel (filters x taps; 44.1 kHz needs 76 thousand, 11.025
+#: kHz 291 thousand) and the uploads served at once.
+MIN_RATE, MAX_RATE = 1_000, 192_000
+MAX_CHANNELS = 32
+MAX_KERNEL = 4_000_000
+MAX_UPLOADS = 4
 #: RMS under -60 dBFS is digital silence: no words, and the model is not asked.
 SILENCE = 10 ** (-60 / 20)
 ROUTES = ("/v1/audio/transcriptions", "/audio/transcriptions")
@@ -86,8 +102,9 @@ class BadRequest(ValueError):
 
 
 # ------------------------------------------------------------------ the audio --
-def read_wav(data: bytes) -> Tuple[np.ndarray, int]:
-    """A WAV file's samples, mixed to mono, as float32 in [-1, 1], and its rate."""
+def read_wav(data: bytes, max_seconds: Optional[float] = None) -> Tuple[np.ndarray, int]:
+    """A WAV file's samples, mixed to mono, as float32 in [-1, 1], and its rate.
+    ``max_seconds``: refuse (413) a longer one before its samples are decoded."""
     if len(data) < 12 or data[:4] != b"RIFF" or data[8:12] != b"WAVE":
         raise BadRequest("the file is not a WAV (RIFF/WAVE): send PCM or float WAV", 415)
     fmt, samples, at = None, None, 12
@@ -105,8 +122,13 @@ def read_wav(data: bytes) -> Tuple[np.ndarray, int]:
         raise BadRequest("the WAV has no fmt or no data chunk")
     tag, channels, rate, _, _, bits = fmt
     kinds = {(1, 8): "u1", (1, 16): "<i2", (1, 32): "<i4", (3, 32): "<f4", (3, 64): "<f8"}
-    if channels < 1 or rate < 1000:
-        raise BadRequest(f"the WAV has {channels} channels at {rate} Hz")
+    if channels < 1 or channels > MAX_CHANNELS or rate < MIN_RATE or rate > MAX_RATE:
+        raise BadRequest(f"the WAV has {channels} channels at {rate} Hz (1 to {MAX_CHANNELS} channels, "
+                         f"{MIN_RATE} to {MAX_RATE} Hz)")
+    if max_seconds is not None and bits >= 8:
+        seconds = len(samples) // (bits // 8) // channels / rate
+        if seconds > max_seconds:
+            raise BadRequest(f"{seconds:.0f} s of audio: at most {max_seconds:.0f} s", 413)
     if (tag, bits) == (1, 24):
         raw = np.frombuffer(samples[:len(samples) // 3 * 3], np.uint8).reshape(-1, 3).astype(np.int32)
         values = ((raw[:, 0] | raw[:, 1] << 8 | raw[:, 2] << 16) << 8 >> 8) / float(1 << 23)
@@ -135,6 +157,10 @@ def resample(audio: np.ndarray, rate: int, target: int = RATE) -> np.ndarray:
     orig, new = int(rate) // gcd, int(target) // gcd
     zeros, base = 6, min(orig, new) * 0.99
     width = math.ceil(zeros * orig / base)
+    if new * (2 * width + orig) > MAX_KERNEL:
+        raise BadRequest(f"{rate} Hz does not resample to {target} Hz here (its kernel would hold "
+                         f"{new * (2 * width + orig):,} values): send a common rate (8, 11.025, 16, "
+                         "22.05, 24, 32, 44.1, 48, 96 kHz)", 415)
     index = torch.arange(-width, width + orig, dtype=torch.float64)[None, None] / orig
     t = (torch.arange(0, -new, -1, dtype=torch.float64)[:, None, None] / new + index) * base
     t = t.clamp(-zeros, zeros)
@@ -269,9 +295,10 @@ class Transcriber:
     is a ``Reply``. One utterance is transcribed at a time (one model, one device)."""
 
     def __init__(self, recognize: Recognizer, language: Optional[str] = None,
-                 log: Callable[[str], None] = print):
+                 log: Callable[[str], None] = print, uploads: int = MAX_UPLOADS):
         self.recognize, self.language, self.log = recognize, language, log
         self.lock = threading.Lock()
+        self.uploads = threading.BoundedSemaphore(max(1, int(uploads)))
 
     @staticmethod
     def home(client: str) -> bool:
@@ -281,9 +308,27 @@ class Transcriber:
         self.log(f"refused {client}: not on the home network")
         return _error(403, "this transcription host answers the home network only")
 
-    def handle(self, client: str, method: str, path: str, content_type: str, body: bytes) -> Reply:
+    def browser(self, client: str, headers) -> Optional[Reply]:
+        """A refusal for a request a browser made (it carries ``Origin``) or that names an
+        internet name as its ``Host`` (DNS rebinding); None for the world's own requests."""
+        if headers is None:
+            return None
+        if headers.get("Origin") is not None:
+            self.log(f"refused {client}: a browser's request (Origin)")
+            return _error(403, "this transcription host answers the world, not a browser's page")
+        if not trusted_host(headers.get("Host")):
+            self.log(f"refused {client}: Host is not a home-network name")
+            return _error(403, "this transcription host answers home-network names only (an address, "
+                               "a local name, or a name in HBP_HOME_NAMES)")
+        return None
+
+    def handle(self, client: str, method: str, path: str, content_type: str, body: bytes,
+               headers=None) -> Reply:
         if not self.home(client):
             return self.refuse(client)
+        refused = self.browser(client, headers)
+        if refused is not None:
+            return refused
         if path.split("?", 1)[0].rstrip("/") not in ROUTES:
             return _error(404, f"POST {ROUTES[0]}")
         if method != "POST":
@@ -307,7 +352,7 @@ class Transcriber:
         response_format = text_of.get("response_format") or "json"
         if response_format not in ("json", "text"):
             raise BadRequest("response_format is json or text here")
-        audio, rate = read_wav(fields["file"][1])
+        audio, rate = read_wav(fields["file"][1], max_seconds=MAX_SECONDS)
         seconds = audio.size / rate
         if seconds > MAX_SECONDS:
             raise BadRequest(f"{seconds:.0f} s of audio: at most {MAX_SECONDS:.0f} s", 413)
@@ -348,6 +393,9 @@ def handler_for(transcriber: Transcriber):
             client = self.client_address[0]
             if not transcriber.home(client):                 # before reading a byte of it
                 return self._answer(transcriber.refuse(client))
+            refused = transcriber.browser(client, self.headers)
+            if refused is not None:
+                return self._answer(refused)
             try:
                 length = int(self.headers.get("Content-Length") or 0)
             except ValueError:
@@ -356,9 +404,16 @@ def handler_for(transcriber: Transcriber):
                 return self._answer(_error(411, "send a Content-Length"))
             if length > MAX_BYTES:
                 return self._answer(_error(413, f"at most {MAX_BYTES // (1024 * 1024)} MB"))
-            body = self.rfile.read(length) if length > 0 else b""
-            self._answer(transcriber.handle(client, method, self.path,
-                                            self.headers.get("Content-Type", ""), body))
+            if not transcriber.uploads.acquire(blocking=False):
+                return self._answer(_error(503, "busy: too many uploads at once; try again"))
+            try:
+                body = self.rfile.read(length) if length > 0 else b""
+                reply = transcriber.handle(client, method, self.path, self.headers.get("Content-Type", ""),
+                                           body, headers=self.headers)
+                del body
+            finally:
+                transcriber.uploads.release()               # free before answering
+            self._answer(reply)
 
         def do_POST(self):  # noqa: N802 — the http.server convention
             self._serve("POST")

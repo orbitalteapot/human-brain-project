@@ -74,6 +74,14 @@ the catalogue, the files for the page's player, frames, pages), to the home netw
 The page sees the whole house from above (it is the owner's view, not the being's).
 Speech typed there travels like any speech, so a being near the owner's avatar hears it
 as ``Heard(speaker=<owner's name>)``.
+
+**The home network only.** Every request and every socket must come from a home-network
+address (``world/home_network.py``) and name this machine by a home-network name (an
+address, a local name, or one in ``HBP_HOME_NAMES``: not an internet name made to resolve
+here, DNS rebinding), and a browser's socket must come from this server's own page
+(``Origin``): browsers apply no same-origin rule to WebSockets, so without this any page
+open in a browser on the home network could join as the being, or as a visitor speaking
+in anyone's name.
 """
 
 from __future__ import annotations
@@ -87,11 +95,27 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse, JSONResponse
 
 from .api import TICK_SECONDS, VERBS, Action
+from .home_network import private_address, same_origin, trusted_host
 from .world import World
+
+
+def refusal(client: Optional[str], headers) -> Optional[str]:
+    """Why a request or a socket is refused, or None: a client off the home network, a
+    ``Host`` that is an internet name (DNS rebinding), or a browser page from another
+    origin. Starlette's in-process test client calls itself ``testclient``."""
+    if client != "testclient" and not private_address(client):
+        return "the world is for the home network only"
+    host = headers.get("host")
+    if not trusted_host(host):
+        return "the world answers home-network names only (an address, a local name, or a name in HBP_HOME_NAMES)"
+    if not same_origin(headers.get("origin"), host):
+        return "the world takes sockets and requests from its own page only"
+    return None
+
 
 _STATIC = Path(__file__).with_name("static")
 #: The realistic world's admin messages (``docs/realistic-world.md``), spoken here too.
@@ -215,6 +239,14 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
             hub.task.cancel()
 
     app = FastAPI(title="The being's world", lifespan=lifespan)
+
+    @app.middleware("http")
+    async def home_only(request: Request, call_next):
+        why = refusal(request.client.host if request.client else None, request.headers)
+        if why is not None:
+            return JSONResponse({"detail": why}, status_code=403)
+        return await call_next(request)
+
     app.state.world = world
     app.state.hub = hub
     app.state.admin_token = admin_token or secrets.token_hex(24)
@@ -338,6 +370,9 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
 
     @app.websocket("/ws")
     async def socket(ws: WebSocket) -> None:
+        if refusal(ws.client.host if ws.client else None, ws.headers) is not None:
+            await ws.close(code=1008)                  # before accepting: the handshake is refused
+            return
         await ws.accept()
         name: Optional[str] = None
         kind = "being"

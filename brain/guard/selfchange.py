@@ -48,6 +48,7 @@ line without the brain running (``python -m brain.guard.selfchange undo ID``).
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import os
 import re
@@ -70,6 +71,7 @@ PROTECTED: Tuple[str, ...] = (
     "research/",                  # the record itself
     "protocols/",                 # what researchers do with it, and the daily battery
     "experiments/",               # forks of it and their records
+    "scripts/enrol_owner.py",     # enrols researchers' voices and faces, under their consent
     "selfcheck.py",
     "tests/",
     "conftest.py",
@@ -116,6 +118,22 @@ PROTECTED: Tuple[str, ...] = (
     "corpora/",
     "data/",
 )
+#: The owner's toolchain, wherever it is in the tree: what installs packages, configures
+#: git, runs in the owner's shell or editor, decides how the tests are collected (a
+#: ``conftest.py`` anywhere under ``tests/`` is loaded with the tests that judge it), or
+#: instructs the owner's coding assistants (their instruction files are upper-case
+#: ``*.md``, like ``AGENTS.md``; the owner's ``README.md`` is the owner's too). None of it
+#: is its own code, and a change to it reaches past the gate.
+PROTECTED_NAMES: Tuple[str, ...] = (
+    "conftest.py", "pytest.ini", "tox.ini", "noxfile.py", "setup.py", "setup.cfg", "pyproject.toml",
+    "Makefile", "makefile", "GNUmakefile", "sitecustomize.py", "usercustomize.py",
+    ".gitattributes", ".gitmodules", ".gitignore", ".envrc", ".pre-commit-config.yaml")
+PROTECTED_PATTERNS: Tuple[str, ...] = ("requirements*.txt", "constraints*.txt", "*.pth", "[A-Z]*.md")
+PROTECTED_FOLDERS: Tuple[str, ...] = (".git", ".github", ".vscode", ".idea", ".devcontainer")
+#: A path it may name: plain ASCII, no quotes, backslashes, spaces or control characters
+#: (git quotes any other name in its listings, and a quoted name would not match the
+#: protected set).
+PLAIN_PATH = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._+@=-]*(/[A-Za-z0-9_.][A-Za-z0-9._+@=-]*)*")
 OWN_TESTS = "tests/self/"           # the one place under tests/ it may add files
 AUTHOR = "Self-change <self-change@brain.local>"
 MODES = ("auto", "propose", "off")
@@ -146,6 +164,11 @@ def _git(repo: Path, *args: str, input: Optional[str] = None, check: bool = True
 def is_protected(path: str) -> bool:
     while path.startswith("./"):
         path = path[2:]
+    parts = path.split("/")
+    name = parts[-1]
+    if name in PROTECTED_NAMES or any(fnmatch.fnmatchcase(name, pattern) for pattern in PROTECTED_PATTERNS) \
+            or any(part in PROTECTED_FOLDERS for part in parts):
+        return True
     if path.startswith(OWN_TESTS) and not path.startswith(OWN_TESTS + "conftest"):
         return False
     return any(path == p.rstrip("/") or path.startswith(p if p.endswith("/") else p + "/")
@@ -153,29 +176,50 @@ def is_protected(path: str) -> bool:
 
 
 def touched(repo: Path, diff: str) -> Tuple[List[str], str]:
-    """The paths a diff touches, or a reason to refuse it outright."""
-    check = _git(repo, "apply", "--numstat", "--summary", "-", input=diff, check=False)
-    if check.returncode != 0:
-        return [], f"not a patch git can read: {check.stderr.strip()[:200]}"
+    """The paths a diff touches, or a reason to refuse it outright.
+
+    The paths are read from ``git apply --numstat -z``, which lists them as they are: the
+    plain listing quotes a name with any unusual character (``"world/\\303\\251.py"``),
+    and a quoted name would not match the protected set. A name that is not plain ASCII
+    (``PLAIN_PATH``) is refused outright."""
+    try:
+        check = _git(repo, "apply", "--numstat", "-z", "-", input=diff, check=False)
+        summary = _git(repo, "apply", "--summary", "-", input=diff, check=False)
+    except UnicodeDecodeError:
+        return [], "a path in the patch is not UTF-8 text"
+    if check.returncode != 0 or summary.returncode != 0:
+        return [], f"not a patch git can read: {(check.stderr or summary.stderr).strip()[:200]}"
     paths: List[str] = []
-    for line in check.stdout.splitlines():
-        parts = line.split("\t")
-        if len(parts) == 3:
-            added, removed, name = parts
-            if added == "-" or removed == "-":
-                return [], f"binary change to {name}"
-            if " => " in name or "{" in name:
-                return [], f"renames are not allowed ({name})"
-            paths.append(name)
-        elif line.strip().startswith(("mode change", "rename", "copy")):
+    records = check.stdout.split("\0")
+    at = 0
+    while at < len(records):
+        record = records[at]
+        at += 1
+        if not record.strip():
+            continue
+        parts = record.split("\t")
+        if len(parts) != 3:
+            return [], f"an unexpected listing from git ({record[:80]!r})"
+        added, removed, name = parts
+        if name == "":                                   # -z: a rename or copy, src and dst follow
+            return [], f"renames are not allowed ({' => '.join(records[at:at + 2])})"
+        if added == "-" or removed == "-":
+            return [], f"binary change to {name}"
+        paths.append(name)
+    for line in summary.stdout.splitlines():
+        if line.strip().startswith(("mode change", "rename", "copy")):
             return [], f"mode changes, renames and copies are not allowed ({line.strip()})"
-        elif "mode 120000" in line:
+        if "mode 120000" in line:
             return [], "symlinks are not allowed"
+        if "mode 160000" in line:
+            return [], "submodules are not allowed"
     if not paths:
         return [], "the patch changes nothing"
     for name in paths:
         if name.startswith("/") or ".." in Path(name).parts:
             return [], f"{name} is outside its code"
+        if not PLAIN_PATH.fullmatch(name):
+            return [], f"{name!r} is not a plain path (ASCII letters, digits, . _ - + @ = and /)"
         if is_protected(name):
             return [], f"{name} is protected: {protection_reason(name)}"
     return paths, ""
@@ -184,6 +228,12 @@ def touched(repo: Path, diff: str) -> Tuple[List[str], str]:
 def protection_reason(path: str) -> str:
     if path.startswith("world/robot/safety"):
         return "it keeps people safe"
+    name = path.split("/")[-1]
+    if name in PROTECTED_NAMES or any(fnmatch.fnmatchcase(name, pattern) for pattern in PROTECTED_PATTERNS) \
+            or any(part in PROTECTED_FOLDERS for part in path.split("/")):
+        if name == "conftest.py" or path.startswith("tests/"):
+            return "it is how it is measured"
+        return "it is the owner's toolchain (packages, git, the owner's shell, editor and assistants)"
     if path.startswith("world/"):
         return "it is the world and the people in it, not itself"
     if path.startswith(("live_in_world", "run_life", "brain/embodiment/")):
@@ -196,6 +246,8 @@ def protection_reason(path: str) -> str:
         return "it is how it is measured"
     if path.startswith(("brain/guard/", "brain/agency/tools")):
         return "it is the gate and the sandbox"
+    if path.startswith("scripts/enrol_owner"):
+        return "it enrols people's voices and faces, under their consent"
     if path.startswith(("brain/hub", "scripts/fetch_models")):
         return "it keeps it isolated from the internet"
     if path.startswith(("brain/distributed", "brain/regionparallel", "brain/remote",

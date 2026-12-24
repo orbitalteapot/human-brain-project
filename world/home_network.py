@@ -8,7 +8,25 @@ name is resolved and every address it resolves to must be private (as
 ``world/library.py`` refuses its clients). ``home_network`` says the same as a verdict
 and a reason, for ``system_check.py`` and the people's minds (``world/people_minds.py``).
 ``opener()`` is a urllib opener that ignores proxy settings in the environment and
-follows no redirects, so a request goes exactly where it was checked to go, or nowhere.
+follows no redirects, and checks every address again when it connects (a name is
+resolved once, checked, and that very address is the one connected to: a name that
+answered with a home address for the check cannot answer with another for the
+connection), so a request goes exactly where it was checked to go, or nowhere.
+
+The home ranges are listed here, not taken from ``ipaddress``'s ``is_private``, which
+also counts documentation, benchmarking and reserved ranges (``192.0.2.0/24``,
+``198.18.0.0/15``, ``240.0.0.0/4``, ``2001:db8::/32``...), the IPv6 transition ranges
+that carry traffic to the internet (Teredo, 6to4, local NAT64) and ``0.0.0.0/8``. A
+"fake-IP" proxy (some VPN tools) answers every name with an address in ``198.18.0.0/15``
+and carries the connection to the real host, so those ranges must not count as home.
+
+``trusted_host(header)`` is for the servers: a browser on the home network can be made
+to send requests by a page from the internet (cross-site requests, and DNS rebinding,
+where an internet name is made to resolve to a home address). Such a request names the
+internet name in its ``Host`` header; a request a person or a program on the home network
+makes names an address, a single-label name, a local suffix (``.local``, ``.lan``,
+``.home.arpa``, ``.internal``, ``.ts.net``...), this machine's own name, or a name listed
+in ``HBP_HOME_NAMES`` (comma-separated).
 
 This is the one implementation in Python; the realistic world's ``minds.gd``
 (``home_address``) checks the same ranges.
@@ -16,7 +34,9 @@ This is the one implementation in Python; the realistic world's ``minds.gd``
 
 from __future__ import annotations
 
+import http.client
 import ipaddress
+import os
 import socket
 import urllib.request
 from typing import Optional, Tuple
@@ -29,11 +49,22 @@ class IsolationError(ValueError):
 
 #: The owner's own devices over a private overlay (Tailscale and the like).
 OVERLAY = ipaddress.ip_network("100.64.0.0/10")
+#: The home ranges, and only these (the same list as ``minds.gd`` ``home_address``):
+#: private (RFC 1918), loopback, link-local, the private overlay; IPv6 loopback,
+#: unique-local (``fc00::/7``, which Tailscale's IPv6 addresses are in) and link-local.
+HOME_RANGES = tuple(ipaddress.ip_network(n) for n in (
+    "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16", str(OVERLAY),
+    "::1/128", "fc00::/7", "fe80::/10"))
+#: Name suffixes that never resolve on the internet (RFC 6762, RFC 8375, ICANN's
+#: ``.internal``, common router defaults, Tailscale's MagicDNS).
+LOCAL_SUFFIXES = (".local", ".lan", ".home", ".home.arpa", ".internal", ".localdomain", ".localhost",
+                  ".intranet", ".ts.net")
 
 
 def private_address(host: Optional[str]) -> bool:
-    """Whether an IP address is private, loopback, link-local or on a private overlay
-    (never the unspecified address)."""
+    """Whether an IP address is on the home network: private, loopback, link-local or on
+    a private overlay (``HOME_RANGES``; never the unspecified address, never a
+    documentation, benchmarking, reserved or transition range)."""
     try:
         address = ipaddress.ip_address((host or "").strip("[]").split("%")[0])
     except ValueError:
@@ -42,8 +73,7 @@ def private_address(host: Optional[str]) -> bool:
         address = address.ipv4_mapped
     if address.is_unspecified:
         return False
-    return (address.is_private or address.is_loopback or address.is_link_local
-            or (address.version == 4 and address in OVERLAY))
+    return any(address in network for network in HOME_RANGES if network.version == address.version)
 
 
 #: The same test by its older name (``world/people_minds.py``).
@@ -113,11 +143,124 @@ def check_url(url: str, what: str = "endpoint") -> str:
     return url
 
 
+def home_connection(address, timeout=socket._GLOBAL_DEFAULT_TIMEOUT, source_address=None,
+                    *args, **kwargs) -> socket.socket:
+    """``socket.create_connection`` that resolves ``(host, port)`` once, refuses it unless
+    every address it resolves to is a home address, and connects to one of those very
+    addresses (so a name cannot answer the check with one address and the connection
+    with another)."""
+    host, port = address[0], address[1]
+    try:
+        infos = socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM)
+    except OSError as error:
+        raise IsolationError(f"cannot resolve {host!r} ({error}): nothing leaves the house") from None
+    outside = sorted({info[4][0] for info in infos if not private_address(info[4][0])})
+    if not infos or outside:
+        raise IsolationError(f"{host!r} resolves to {', '.join(outside) or 'nothing'}, not the home "
+                             "network: nothing leaves the house")
+    last: Optional[OSError] = None
+    for family, kind, proto, _, where in infos:
+        sock = socket.socket(family, kind, proto)
+        try:
+            if timeout is not socket._GLOBAL_DEFAULT_TIMEOUT:
+                sock.settimeout(timeout)
+            if source_address:
+                sock.bind(source_address)
+            sock.connect(where)
+            return sock
+        except OSError as error:
+            last = error
+            sock.close()
+    raise last if last is not None else OSError(f"cannot connect to {host!r}")
+
+
+class _HomeHTTPConnection(http.client.HTTPConnection):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._create_connection = home_connection
+
+
+class _HomeHTTPSConnection(http.client.HTTPSConnection):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._create_connection = home_connection
+
+
+class _HomeHTTP(urllib.request.HTTPHandler):
+    def http_open(self, req):
+        return self.do_open(_HomeHTTPConnection, req)
+
+
+class _HomeHTTPS(urllib.request.HTTPSHandler):
+    def https_open(self, req):
+        return self.do_open(_HomeHTTPSConnection, req, context=self._context)
+
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):     # noqa: D401
         raise IsolationError(f"refused a redirect to {newurl!r}: nothing leaves the house")
 
 
 def opener() -> urllib.request.OpenerDirector:
-    """A urllib opener with no proxies and no redirects."""
-    return urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+    """A urllib opener with no proxies, no redirects, and connections only to home
+    addresses, checked as they are made (``home_connection``)."""
+    return urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect(),
+                                       _HomeHTTP(), _HomeHTTPS())
+
+
+# ------------------------------------------------------------------ for servers
+def _own_names() -> set:
+    names = {"localhost"}
+    for name in (socket.gethostname(), socket.getfqdn()):
+        if name:
+            names.add(name.lower().rstrip("."))
+    for name in os.environ.get("HBP_HOME_NAMES", "").split(","):
+        if name.strip():
+            names.add(name.strip().lower().rstrip("."))
+    return names
+
+
+def host_name(header: Optional[str]) -> str:
+    """The host in a ``Host`` header (or an ``Origin``'s host and port), without the port
+    or brackets, lower case."""
+    text = (header or "").strip().lower()
+    if "://" in text:
+        text = text.split("://", 1)[1]
+    text = text.split("/", 1)[0]
+    if text.startswith("["):
+        return text[1:].split("]", 1)[0]
+    if text.count(":") == 1:
+        text = text.rsplit(":", 1)[0]
+    return text.rstrip(".")
+
+
+def trusted_host(header: Optional[str]) -> bool:
+    """Whether a request's ``Host`` header names this machine the way the home network
+    does (an address on the home network, a single-label name, a local suffix, this
+    machine's own name or ``HBP_HOME_NAMES``), not an internet name a page from the
+    internet made a browser send (DNS rebinding). No header at all (HTTP/1.0, some
+    programs) is accepted: a browser always sends one."""
+    if header is None or not header.strip():
+        return True
+    host = host_name(header)
+    if not host:
+        return False
+    try:
+        ipaddress.ip_address(host.split("%")[0])
+        return private_address(host)
+    except ValueError:
+        pass
+    if "." not in host:
+        return True                                    # a single-label name: the LAN's own
+    return host.endswith(LOCAL_SUFFIXES) or host in _own_names()
+
+
+def same_origin(origin: Optional[str], host: Optional[str]) -> bool:
+    """A browser's ``Origin`` is absent (not a browser, or a same-origin ``GET``) or names
+    the same host and port as the request's ``Host``."""
+    if origin is None or origin == "":
+        return True
+    if origin.strip().lower() == "null":
+        return False
+    text = origin.strip().lower().split("://", 1)[-1].rstrip("/")
+    return bool(host) and text == host.strip().lower()
