@@ -422,6 +422,7 @@ class ForkTarget:
         self.run: Optional[Run] = None
         self.verified = ""
         self.protocol = None
+        self.world_url = ""
 
     @property
     def experiment_id(self) -> str:
@@ -435,6 +436,19 @@ class ForkTarget:
     def record_place(self) -> str:
         return str(self.experiment.research)
 
+    def problems(self, protocol) -> List[str]:
+        """What this fork cannot do for ``protocol``, said before anything runs."""
+        out = []
+        for step in protocol.steps:
+            if step.do == "scenario" and step.get("name") == "film":
+                if self.world_kind == "reference" and self.library is None:
+                    out.append(f"{step.where}: the film scenario needs films: give the fork's world a "
+                               f"library (--library DIR)")
+                elif self.world_kind != "reference":
+                    out.append(f"{step.where}: the realistic world has no film scenario yet; run it in "
+                               f"the reference world (--world reference --library DIR)")
+        return out
+
     def open(self, protocol) -> None:
         self.protocol = protocol
         self.run = self.experiment.new_run()
@@ -445,6 +459,7 @@ class ForkTarget:
                 self.godot = GodotFork(self.run.root / "world", seed=protocol.seed, start=protocol.start,
                                        log=self.log)
                 world, self.admin_token = self.godot.url, self.godot.token
+            self.world_url = world
             self.life = ForkLife(self.run, seed=protocol.seed, start=protocol.start, world=world,
                                  device=self.device, library=self.library, admin_token=self.admin_token,
                                  research=self.experiment.research, on_row=self._row, log=self.log)
@@ -607,6 +622,17 @@ class LiveTarget:
         self.measurer: Optional[ForkTarget] = None
         self.verified = ""
         self.protocol = None
+
+    def problems(self, protocol) -> List[str]:
+        """What the live life cannot be asked for ``protocol``, said before anything runs."""
+        out = []
+        if self.world is None and (protocol.uses("say") or protocol.uses("scenario")):
+            out.append("its say and scenario steps need the life's world: --live-world ws://worldpc:8800 and "
+                       "its admin token (--admin-token-file, or $WORLD_ADMIN_TOKEN)")
+        if self.source is None and protocol.uses("measure"):
+            out.append("its measures run on a fork of the life's newest checkpoint: give --checkpoint (it "
+                       "must exist here: run it on the life's machine)")
+        return out
 
     experiment_id = property(lambda self: self.measurer.experiment.id if self.measurer else "")
     run_number = property(lambda self: self.measurer.run_number if self.measurer else 0)

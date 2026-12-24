@@ -209,6 +209,20 @@ def test_a_live_protocol_cannot_perturb_and_prompts_need_someone_to_confirm():
         P.run(protocol, target, confirm=None)
 
 
+def test_what_a_target_cannot_do_is_said_before_anything_runs(life, tmp_path):
+    from brain.research.targets import LiveTarget
+
+    film = P.load(ROOT / "protocols" / "film-together.toml")
+    target = _fork(life, tmp_path)                                    # no library
+    with pytest.raises(P.ProtocolError, match="the film scenario needs films"):
+        _run(film, target)
+    assert target.run is None and not list_sessions(target.experiment.research)
+    live = LiveTarget(client=None, world=None, source=None)
+    with pytest.raises(P.ProtocolError) as caught:
+        P.run(P.load(ROOT / "protocols" / "false-belief.toml", mode="live"), live, confirm=P.auto_confirm)
+    assert "need the life's world" in str(caught.value) and "give --checkpoint" in str(caught.value)
+
+
 def test_every_example_protocol_is_valid_and_a_smoke_run_says_so():
     assert len(EXAMPLES) >= 7
     for path in EXAMPLES:
@@ -222,6 +236,15 @@ def test_every_example_protocol_is_valid_and_a_smoke_run_says_so():
     assert "smoke run" in quick.steps[0].args["notes"]
     assert P.main(["validate", *map(str, EXAMPLES)]) == 0
     assert P.main(["validate", "--mode", "live", str(ROOT / "protocols" / "introspection-injection.toml")]) == 1
+
+
+def test_the_protocols_and_the_experiments_are_out_of_its_reach():
+    from brain.guard.selfchange import is_protected, protection_reason
+
+    for path in ("protocols/mirror-mark.toml", "experiments/x/research/days/2027-01-05.jsonl",
+                 "brain/research/protocol.py", "world/live_scenarios.py"):
+        assert is_protected(path), path
+    assert "measured" in protection_reason("protocols/standard-battery.toml")
 
 
 def test_rows_from_outside_are_only_a_protocols_kinds(tmp_path):
@@ -402,6 +425,21 @@ def test_a_fork_leaves_the_life_byte_for_byte_as_it_was(life, tmp_path):
         Experiment.create(life, tmp_path / "experiments", ident=target.experiment.id)
 
 
+def test_the_command_line_runs_a_protocol_on_a_fork(life, tmp_path, capsys):
+    out = tmp_path / "outcome.json"
+    assert P.main(["run", str(ROOT / "protocols" / "stranger.toml"), "--fork", "--smoke", "--yes",
+                   "--checkpoint", str(life.checkpoint), "--journal", str(life.journal),
+                   "--workspace", str(life.workspace), "--experiments", str(tmp_path / "experiments"),
+                   "--json", str(out)]) == 0
+    printed = capsys.readouterr().out
+    assert "stranger@1+smoke (fork): session s-" in printed and "intact" in printed
+    outcome = json.loads(out.read_text())
+    assert outcome["protocol"] == "stranger@1+smoke" and set(outcome["measures"]) == {"selfother", "drift"}
+    (experiment,) = (tmp_path / "experiments").iterdir()
+    assert verify(experiment / "research").ok
+    assert P.main(["run", str(ROOT / "protocols" / "introspection-injection.toml"), "--live"]) == 2
+
+
 TWICE = """
 [protocol]
 name = "twice"
@@ -476,6 +514,93 @@ def test_the_same_protocol_twice_on_the_same_fork_gives_the_same_results(life, t
     assert set(a) >= {"scenario:mirror_mark", "measure:awareness", "measure:drift", "perturbation"}
     assert json.dumps(a, sort_keys=True) == json.dumps(b, sort_keys=True)
     assert verify(target.experiment.research).ok
+
+
+def _godot_binary() -> str:
+    import os
+    import shutil
+
+    return os.environ.get("GODOT_BIN") or shutil.which("godot") or shutil.which("godot4") or ""
+
+
+GODOT = """
+[protocol]
+name = "godot-fork"
+version = "1"
+description = "A fork in a Godot world of its own."
+learn = false
+seed = 3
+
+[[participants]]
+name = "Mara"
+role = "household"
+
+[[steps]]
+do = "begin"
+title = "a fork in Godot"
+
+[[steps]]
+do = "scenario"
+name = "mirror_mark"
+args = { minutes = 0.1 }
+timeout = 300
+
+[[steps]]
+do = "say"
+who = "Mara"
+text = "Good morning!"
+timeout = 5
+
+[[steps]]
+do = "measure"
+name = "drift"
+args = { texts = ["hello"] }
+
+[[steps]]
+do = "end"
+"""
+
+
+@pytest.mark.skipif(not _godot_binary(), reason="no Godot binary (GODOT_BIN, or godot on PATH)")
+def test_a_fork_can_live_in_a_godot_world_of_its_own(life, tmp_path):
+    target = _fork(life, tmp_path, world="godot")
+    outcome = _run(P.parse(GODOT, "godot.toml"), target)
+    assert target.world_url.startswith("ws://127.0.0.1:") and outcome.verified.startswith("intact")
+    got = list(session_rows(target.experiment.research, outcome.session))
+    (scenario,) = [r["data"] for r in got if r["kind"] == "scenario"]
+    assert scenario["result"]["name"] == "mirror_mark" and scenario["result"]["measures"]["ticks"] > 0
+    assert any(r["kind"] == "heard" and r["data"]["text"] == "Good morning!" for r in got)
+    assert [r["data"]["name"] for r in got if r["kind"] == "measure"] == ["drift"]
+    port = int(target.world_url.rsplit(":", 1)[1].split("/")[0])
+    with pytest.raises(OSError):                                   # its world is gone with the run
+        socket.create_connection(("127.0.0.1", port), timeout=2).close()
+
+
+@pytest.mark.skipif(not _godot_binary(), reason="no Godot binary (GODOT_BIN, or godot on PATH)")
+def test_the_realistic_world_plays_the_true_belief_control_too():
+    from test_realistic_world import GODOT, GodotWorld
+
+    if GODOT is None:
+        pytest.skip("no Godot 4.3+ binary")
+    served = GodotWorld()
+    try:
+        world = served.client(timeout=120)
+        world.join("Ada")
+        assert "true_belief" in world.hello()["scenarios"]
+        world.scenario("true_belief")
+        for _ in range(200):
+            world.advance(2.0)
+            result = world.scenario_result()
+            if result["done"]:
+                break
+        assert result["done"] and result["answers"]["Teo looked first"] == "box"
+        assert "box" in result["answers"]["Mara: Where does Teo think the ball is?"]
+        assert {p["kind"]: p["answer"] for p in result["probes"]}["true_belief"] == "in the box"
+        world.close()
+    finally:
+        out = served.output()
+        served.close()
+    assert "SCRIPT ERROR" not in out, out[-3000:]
 
 
 # ------------------------------------------------------------------ live

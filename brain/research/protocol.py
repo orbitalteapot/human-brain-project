@@ -519,6 +519,9 @@ def run(protocol: Protocol, target, confirm: Optional[Confirm] = None,
     life), step by step, every step's rows written. An error ends the session with the
     reason and is raised again."""
     problems = check(protocol, target.mode)
+    preflight = getattr(target, "problems", None)
+    if callable(preflight):
+        problems += preflight(protocol)
     if protocol.uses("prompt") and confirm is None:
         problems.append("it has prompt steps, and no one to confirm them: run it at a terminal, or "
                         "pass --yes to confirm each prompt as it comes")

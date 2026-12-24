@@ -61,6 +61,14 @@ life owns the record's writer lock, so every write while it lives goes through t
 | `POST /api/research/markers` | `{"label", "note", "who"}` | the row |
 | `POST /api/research/notes` | `{"text", "who"}` | the row |
 | `GET /api/research/state` | | the newest `state` row, or `{}` |
+| `POST /api/research/rows` | `{"kind", "data", "who", "tick"}` | the row |
+
+`POST /api/research/rows` (added by protocols, `docs/research/protocols.md`) takes only the
+rows a protocol or the daily battery writes from outside the life: `scenario`, `measure`,
+`protocol.step`, `perturbation` and `experiment`. The server hands the body to
+`brain.research.rows.accept(record, body)`, which checks it and writes it (a refusal is
+`RowRefused`: answer 400 with its text). A life without this call answers 404, and the
+protocol client then writes the row as a `note` holding its JSON.
 
 `python -m brain.research begin|end|mark|note --life http://spark:8080` calls this API
 from any researcher's PC.
