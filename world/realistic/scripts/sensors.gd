@@ -292,8 +292,15 @@ class AudioPath:
 
 
 # -------------------------------------------------------------------- the body --
+const ACTIVITIES = ["asleep", "lying", "sitting", "standing", "manipulating", "walking"]
+
+
 class RobotBody:
+	# As world/sensors.py's RobotBody. body: the body file (skills.gd's spec) whose battery,
+	# when it has one, is the battery: its capacity, and its draw by what the body is doing
+	# (battery.watts, the activity from skills.gd's activity) — one battery model.
 	var spec: Dictionary
+	var body: Dictionary = {}
 	var soc = 1.0
 	var charging = false
 	var temperatures: Dictionary = {}
@@ -301,16 +308,29 @@ class RobotBody:
 	var power_w = 0.0
 	var said_low = false
 
-	func _init(spec_: Dictionary, soc_: float = 0.8) -> void:
+	func _init(spec_: Dictionary, soc_: float = 0.8, body_: Dictionary = {}) -> void:
 		spec = spec_
+		var bb = body_.get("battery", null)
+		if bb is Dictionary and not bb.is_empty():
+			body = body_
 		soc = soc_ if has_battery() else 1.0
 		var th: Dictionary = spec.get("thermal", {})
 		if bool(th.get("enabled", false)):
 			for part in th.get("parts", {}):
 				temperatures[part] = float(th.get("ambient_c", 22.0))
 
+	func capacity_wh() -> float:
+		if not body.is_empty():
+			return float(body["battery"].get("capacity_wh", 0.0))
+		return float(spec.get("battery", {}).get("capacity_wh", 0.0))
+
 	func has_battery() -> bool:
-		return float(spec.get("battery", {}).get("capacity_wh", 0.0)) > 0.0
+		return capacity_wh() > 0.0
+
+	func body_watts(activity_: String, carrying_kg: float = 0.0) -> float:
+		var b: Dictionary = body["battery"]
+		var draw: Dictionary = b.get("watts", {})
+		return float(draw.get(activity_, draw.get("standing", 0.0))) + float(b.get("carry_w_per_kg", 0.0)) * maxf(carrying_kg, 0.0)
 
 	func hottest() -> Array:
 		var best = ""
@@ -328,14 +348,26 @@ class RobotBody:
 		return faults.has(part + " overheated")
 
 	func update(seconds: float, speed: float, carrying: float, acting: bool, asleep: bool, surroundings: float,
-			docked: bool) -> Array:
+			docked: bool, activity_: String = "") -> Array:
 		var events = []
 		var b: Dictionary = spec.get("battery", {})
 		var th: Dictionary = spec.get("thermal", {})
-		var walk = clampf(speed / 1.4, 0.0, 1.5)
-		var legs = float(b.get("walk_w", 0.0)) * walk
-		var arms = float(b.get("carry_w_per_kg", 0.0)) * carrying + (float(b.get("act_w", 0.0)) if acting else 0.0)
-		var base = float(b.get("sleep_w", 0.0)) if asleep else float(b.get("idle_w", 0.0))
+		var legs = 0.0
+		var arms = 0.0
+		var base = 0.0
+		if not body.is_empty():                       # the body file's draw, by activity
+			if not ACTIVITIES.has(activity_):
+				activity_ = "asleep" if asleep else ("walking" if speed > 0.05 else ("manipulating" if acting else "standing"))
+			var total = body_watts(activity_)
+			base = minf(total, body_watts("standing")) if activity_ == "walking" or activity_ == "manipulating" else total
+			var extra = maxf(total - base, 0.0)
+			legs = extra if activity_ == "walking" else 0.0
+			arms = (extra if activity_ == "manipulating" else 0.0) + body_watts(activity_, carrying) - total
+		else:
+			var walk = clampf(speed / 1.4, 0.0, 1.5)
+			legs = float(b.get("walk_w", 0.0)) * walk
+			arms = float(b.get("carry_w_per_kg", 0.0)) * carrying + (float(b.get("act_w", 0.0)) if acting else 0.0)
+			base = float(b.get("sleep_w", 0.0)) if asleep else float(b.get("idle_w", 0.0))
 		power_w = legs + arms + base
 		var charge_w = 0.0
 		if has_battery():
@@ -348,7 +380,7 @@ class RobotBody:
 			if charging and not was:
 				events.append("you are charging")
 			var before = soc
-			soc = clampf(soc + (charge_w - power_w) * seconds / 3600.0 / float(b["capacity_wh"]), 0.0, 1.0)
+			soc = clampf(soc + (charge_w - power_w) * seconds / 3600.0 / capacity_wh(), 0.0, 1.0)
 			if before < 1.0 and soc >= 1.0 and docked:
 				charging = false
 				events.append("your battery is full")
@@ -419,6 +451,7 @@ class Senses:
 	var depth = false
 	var touches: Dictionary = {}          # "part|other|kind" -> contact dict
 	var felt_warmth = -1.0
+	var from_body = false                 # chosen by its body file, not by --sensors or a join
 	var shut_down = false
 	var shut_at = 0
 	var last_turn = Vector2.ZERO          # heading + gaze yaw, gaze pitch at the last view
@@ -434,20 +467,59 @@ class Senses:
 
 
 # ------------------------------------------------------------ the world's glue --
-static func attach(world, a, value):
+static func battery_body(a) -> Dictionary:
+	# The body file whose battery is its battery ({} when its body has none).
+	if a.spec is Dictionary and a.spec.get("battery") is Dictionary and not a.spec["battery"].is_empty():
+		return a.spec
+	return {}
+
+
+static func attach(world, a, value, from_body: bool = false):
 	var s = spec(value)
 	var old = a.senses
 	var sn = Senses.new()
 	sn.spec = s
+	sn.from_body = from_body
 	sn.rng.seed = hash(a.id) ^ int(world.seed_value)
 	if old != null:
 		sn.depth = old.depth
-	if float(s.get("battery", {}).get("capacity_wh", 0.0)) > 0.0 or bool(s.get("thermal", {}).get("enabled", false)):
-		sn.robot = RobotBody.new(s, old.robot.soc if old != null and old.robot != null else 0.8)
+	var body = battery_body(a)
+	if float(s.get("battery", {}).get("capacity_wh", 0.0)) > 0.0 or bool(s.get("thermal", {}).get("enabled", false)) \
+			or not body.is_empty():
+		sn.robot = RobotBody.new(s, old.robot.soc if old != null and old.robot != null else 0.8, body)
 	a.senses = sn
 	if sn.robot != null and sn.robot.has_battery():
 		ensure_charger(world)
 	return sn
+
+
+static func embodied(world, a, chosen: bool):
+	# It has a body (a join, or a new body): its sensors follow the body file's sensors
+	# section, unless --sensors or a join chose them (chosen, or senses not from its body:
+	# those stay, their battery the new body's). As world/sensing.py's embodied.
+	var old = a.senses
+	if chosen or (old != null and not old.from_body):
+		return attach(world, a, old.spec, false) if old != null else null
+	var s = spec(_body_sensors(a.spec))
+	if is_ideal(s) and battery_body(a).is_empty():
+		if old != null and old.depth:
+			return attach(world, a, s, true)
+		a.senses = null
+		return null
+	return attach(world, a, s, true)
+
+
+static func _body_sensors(body: Dictionary) -> Dictionary:
+	return load("res://scripts/skills.gd").sensors_section(body)
+
+
+static func charges(a) -> bool:
+	# A body with a battery: it charges, it does not eat.
+	return a.senses != null and a.senses.robot != null and a.senses.robot.has_battery()
+
+
+static func overheated(a, part: String) -> bool:
+	return a.senses != null and a.senses.robot != null and a.senses.robot.derated(part)
 
 
 static func real(a):
@@ -489,12 +561,19 @@ static func live(world, a) -> bool:
 	var robot = s.robot
 	var n = a.needs
 	var carrying = 0.0
-	if a.holding != null and world.things.has(a.holding):
+	if not a.spec.is_empty() and world.skills != null:
+		carrying = world.skills.carrying(a)          # both hands, by world/bodies/objects.json
+	elif a.holding != null and world.things.has(a.holding):
 		var t = world.things[a.holding]
 		carrying = mass_of(t.kind, t.size)
 	var acting = a.gesture != "" or a.reach_until >= world.tick
+	var activity_ = ""
+	if not robot.body.is_empty() and world.skills != null:
+		activity_ = world.skills.activity(a)         # one battery model: the body file's draw
+		if activity_ == "standing" and acting:
+			activity_ = "manipulating"
 	for text in robot.update(C.TICK_SECONDS, a.speed, carrying, acting, a.asleep, world.surroundings(a.x, a.y),
-			docked(world, a)):
+			docked(world, a), activity_):
 		world._event(a, text)
 	var felt: Dictionary = robot.feel(n.energy, n.warmth, n.pain, n.health, C.TICK_SECONDS)
 	n.energy = felt["energy"]

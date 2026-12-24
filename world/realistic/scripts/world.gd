@@ -324,6 +324,7 @@ func join(name_: String, kind: String = "being", view_size: int = 0, no_name: bo
 			no_name and kind == "being", Skills.shape_of(spec) if kind == "being" else {})
 		if kind == "being":
 			skills.embody(a, spec)
+			Sensors.embodied(self, a, str(opts.get("sensors", "")) != "")   # its body file's sensors
 			var p = free_spot(a.x, a.y, a.id, a.radius)
 			a.x = p.x
 			a.y = p.y
@@ -332,6 +333,9 @@ func join(name_: String, kind: String = "being", view_size: int = 0, no_name: bo
 		return {"error": "%s is one of the people of the house" % name_}
 	elif kind == "being" and body_name != "" and a.kind == "being":
 		skills.embody(a, spec)
+		Sensors.embodied(self, a, str(opts.get("sensors", "")) != "")
+		if a.eyes != null:
+			a.eyes.configure(a.senses, self)
 		if a.body != null and a.body.has_method("reshape"):
 			a.body.reshape(float(spec["height"]), Skills.shape_of(spec))
 	a.present = true
@@ -343,6 +347,8 @@ func join(name_: String, kind: String = "being", view_size: int = 0, no_name: bo
 			add_child(e)
 			e.setup(a.slot, view_size, builder, sky.reflection_environment())
 			a.eyes = e
+			if a.senses != null:
+				e.configure(a.senses, self)          # its body file's camera
 	if kind == "being" and a.senses == null and str(opts.get("sensors", "")) != "":
 		set_sensors(name_, str(opts["sensors"]))     # API 3: --sensors, every being's default
 	return {"agent": a}
@@ -363,7 +369,7 @@ func set_depth(name_: String, on: bool) -> void:
 	if a == null:
 		return
 	if a.senses == null:
-		Sensors.attach(self, a, null)
+		Sensors.attach(self, a, Skills.sensors_section(a.spec) if not a.spec.is_empty() else null, true)
 	a.senses.depth = on
 	if a.eyes != null:
 		a.eyes.configure(a.senses, self)
@@ -545,7 +551,10 @@ func _step() -> void:
 	tick += 1
 	if clock_mode == "sim":
 		sim_seconds += C.TICK_SECONDS
+	var house_day = house.get("day", -1)
 	House.daily(self)                        # a new day: the house varied anew (when --vary)
+	if house.get("day", -1) != house_day and skills != null:
+		skills.forget_plans()                # furniture moved: walks are planned anew
 	for person in people.values():
 		person.agent.action = person.decide()
 	for a in agents.values():
@@ -922,6 +931,10 @@ func _refuse_reach(a, kind, obj) -> bool:
 
 
 func _do_grab(a, target) -> void:
+	var body_says: String = Skills.body_refusal(a, "grab")
+	if body_says != "":
+		_event(a, body_says)
+		return
 	if not skills.free_hand(a):
 		_event(a, skills.hands_full(a))
 		return
@@ -1050,6 +1063,10 @@ func _put_in_node(t, container) -> void:
 
 
 func _do_put(a, target) -> void:
+	var refusal = Skills.body_refusal(a, "put")
+	if refusal != "":
+		_event(a, refusal)
+		return
 	if a.holding == null:
 		_event(a, "you are not holding anything")
 		return
@@ -1180,6 +1197,10 @@ func set_door(id: String, open: bool) -> void:
 
 
 func _do_eat(a, target) -> void:
+	var refusal = Skills.body_refusal(a, "eat")
+	if refusal != "":
+		_event(a, refusal)
+		return
 	if target == null:
 		target = a.holding if a.holding != null else _nearest(a, func(k, o): return k == "thing" and o.food > 0.0)
 		if target == null:

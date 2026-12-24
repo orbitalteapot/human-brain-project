@@ -319,8 +319,10 @@ Extensions (this world only; a client that does not use them never sees them):
   `"depth": true`), and `"sensors": "optimus_like"` (or a sensors section) gives it a
   robot's senses with real sensors' errors: a camera model, depth holes and noise,
   contacts with forces, a battery and a charger, motor temperatures, its room's
-  acoustics on the owner's voice. `--sensors` sets every being's; the admin `press`
-  pushes or squeezes a being. See `docs/senses.md`.
+  acoustics on the owner's voice. Without either, a being has its body file's sensors
+  (`--body optimus_like`, or a join's `"body"`: the file's `sensors` section and its
+  battery, `docs/body.md`). `--sensors` sets every being's; the admin `press` pushes or
+  squeezes a being. See `docs/senses.md`.
 
 **The admin token.** Admin calls move bodies and things, set the time, make people
 speak and read the god view, so they are never open. Without `--admin-token` the world

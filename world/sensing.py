@@ -5,7 +5,12 @@ the observation), so its own rules stay where they are. A being whose sensors ar
 ``ideal`` (the default) is untouched by all of it: same render, same pain, same voice
 — everything before API 3 behaves as it did.
 
-What a body with real sensors gets (``World(sensors=...)`` or ``set_sensors``):
+Which sensors a being has: the world's (``World(sensors=...)``) or a join's
+(``set_sensors``) when given, else its body file's (``world/bodies``: the ``sensors``
+section, ``BodySpec.sensor_spec``; ``embodied``). Its battery is its body's when the body
+file has one (capacity and draw by activity, ``RobotBody(body=...)``), else its sensors'.
+
+What a body with real sensors gets:
 
 * its view through ``CameraModel`` (lens, exposure, noise, blur, white balance) and, if
   it asked (``set_depth``), a depth image through ``DepthModel`` aligned with it;
@@ -52,6 +57,7 @@ class Senses:
     depth_model: Optional[DepthModel] = None
     touches: Dict[Tuple[str, str, str], Contact] = field(default_factory=dict)
     felt_warmth: Optional[float] = None
+    from_body: bool = False                 # chosen by its body file, not by the world or a join
     shut_down: bool = False
     shut_at: int = 0
     last_turn: Tuple[float, float] = (0.0, 0.0)   # heading + gaze yaw, gaze pitch at the last view
@@ -62,19 +68,44 @@ class Senses:
         return self.spec.ideal
 
 
-def attach(world, agent, value) -> Senses:
-    """Give ``agent`` the sensors of ``value`` (a name, a section, a spec, None)."""
+def battery_body(agent):
+    """The body file whose battery is its battery (``world.bodies.BodySpec``), or None."""
+    spec = getattr(agent, "spec", None)
+    return spec if spec is not None and getattr(spec, "battery", None) else None
+
+
+def attach(world, agent, value, from_body: bool = False) -> Senses:
+    """Give ``agent`` the sensors of ``value`` (a name, a section, a spec, None). Its
+    battery is its body file's when that has one (``battery_body``)."""
     spec = sensor_spec(value)
     old = getattr(agent, "senses", None)
     robot = None
-    if spec.battery.capacity_wh > 0 or spec.thermal.enabled:
+    body = battery_body(agent)
+    if spec.battery.capacity_wh > 0 or spec.thermal.enabled or body is not None:
         soc = old.robot.soc if old is not None and old.robot is not None else 0.8
-        robot = RobotBody(spec, soc=soc)
-    senses = Senses(spec, robot, depth=bool(old.depth) if old is not None else False)
+        robot = RobotBody(spec, soc=soc, body=body)
+    senses = Senses(spec, robot, depth=bool(old.depth) if old is not None else False, from_body=from_body)
     agent.senses = senses
     if robot is not None and robot.has_battery:
         ensure_charger(world)
     return senses
+
+
+def embodied(world, agent) -> Optional[Senses]:
+    """It has a body (a join, or a new body): its sensors follow the body file's
+    ``sensors`` section, unless the world or a join chose them (those stay, their battery
+    the new body's). A body whose sensors are ideal and that has no battery is given none:
+    the reference world as it always was."""
+    old = of(agent)
+    if getattr(world, "sensors", None) is not None or (old is not None and not old.from_body):
+        return attach(world, agent, old.spec, from_body=False) if old is not None else None
+    spec = agent.spec.sensor_spec() if getattr(agent, "spec", None) is not None else sensor_spec(None)
+    if spec.ideal and battery_body(agent) is None:
+        if old is not None and old.depth:
+            return attach(world, agent, spec, from_body=True)
+        agent.senses = None
+        return None
+    return attach(world, agent, spec, from_body=True)
 
 
 def of(agent) -> Optional[Senses]:
@@ -105,6 +136,18 @@ def charger(world):
     return next((t for t in world.things.values() if t.kind == "charger"), None)
 
 
+def charges(agent) -> bool:
+    """A body with a battery: it charges, it does not eat."""
+    s = of(agent)
+    return s is not None and s.robot is not None and s.robot.has_battery
+
+
+def overheated(agent, part: str) -> bool:
+    """``part`` (``legs``, ``arms``) has overheated and not yet cooled (a fault)."""
+    s = of(agent)
+    return s is not None and s.robot is not None and s.robot.derated(part)
+
+
 def docked(world, agent) -> bool:
     """Standing (or sitting, lying) still at the charger: it charges."""
     s = of(agent)
@@ -123,12 +166,20 @@ def live(world, agent) -> bool:
     if s is None or s.robot is None or agent.needs is None:
         return False
     robot, needs = s.robot, agent.needs
-    holding = world.things.get(agent.holding) if agent.holding else None
-    carrying = mass_of(holding.kind, holding.size) if holding is not None else 0.0
+    if getattr(agent, "spec", None) is not None and hasattr(world, "carrying"):
+        carrying = world.carrying(agent)             # both hands, by world/bodies/objects.json
+    else:
+        holding = world.things.get(agent.holding) if agent.holding else None
+        carrying = mass_of(holding.kind, holding.size) if holding is not None else 0.0
     acting = bool(agent.gesture) or any(c.kind == "touch" for c in s.touches.values())
+    activity = None
+    if robot.body is not None and hasattr(world, "skills"):
+        activity = world.skills.activity(agent)     # one battery model: the body file's draw
+        if activity == "standing" and acting:
+            activity = "manipulating"
     for text in robot.update(TICK_SECONDS, speed=agent.speed, carrying_kg=carrying, acting=acting,
                              asleep=agent.asleep, surroundings=world.surroundings(agent.x, agent.y),
-                             docked=docked(world, agent)):
+                             docked=docked(world, agent), activity=activity):
         world._event(agent, text)
     felt = robot.feel(needs.energy, needs.warmth, needs.pain, needs.health, TICK_SECONDS)
     needs.energy, needs.pain, needs.health = felt["energy"], felt["pain"], felt["health"]

@@ -44,8 +44,12 @@ godot --path world/realistic -- --server --sensors optimus_like
 ```
 
 A join message can also carry `"sensors"`, either as a name or as a sensors section.
-A body spec (`world/bodies/*.json`) carries a `sensors` section with `base` naming the
-set it changes, for example `{"base": "optimus_like", "battery": {"capacity_wh": 2000}}`.
+A body file (`world/bodies/*.json`) carries a `sensors` section with `base` naming the
+set it changes, for example `{"base": "optimus_like", "hearing": {"microphones": 2}}`;
+`BodySpec.sensor_spec()` gives it, with the body's own battery. **That is the default:**
+a being that joins in a body (`--body`, a join's `"body"`) has its body file's sensors,
+unless the world (`--sensors`, `World(sensors=...)`) or its join chose others. A body
+with ideal sensors and no battery (`human_adult`) gets none of this machinery.
 `sensor_spec()` reads any of these forms. After changing the defaults, run
 `python -m world.sensors --write-godot` to refresh the realistic world's copy (a test
 checks that the copy is current).
@@ -60,6 +64,7 @@ checks that the copy is current).
 | `Body.battery`, `charging` | The state of charge (0..1) and whether it is charging. A body without a battery reads 1.0 and not charging. |
 | `Body.temperatures`, `faults` | Actuator temperatures in °C by part (`legs`, `arms`, `battery`), and faults such as `"arms overheated"`. |
 | `Heard.delay`, `Sound.delay` | How long the sound took to arrive: the straight path, or the way round through an open door when a wall is in the way. |
+| `Observation.limited` | A robot's safety layer refused or clipped what was asked this tick (the bridge only; for learning, never perceived; absent from the wire when false). |
 
 Clients that ask for none of this get exactly the old protocol. An old world ignores a
 new client's requests.
@@ -233,13 +238,20 @@ whether the contact was expected (a hand closing on what it grasps).
 
 **The model** (`RobotBody`):
 
-* **Drain.** Power = idle (or asleep) + walking × speed + carrying × kg + an arm at
-  work. The charge falls by power × time / capacity.
+* **Drain.** In a body whose file has a battery (`optimus_like`), the body file's: its
+  capacity, and its draw for what the body is doing (`BodySpec.watts(activity,
+  carrying)`; the activity from `Skills.activity`: asleep 30 W, lying 60, sitting 100,
+  standing 150, manipulating 250, walking 500, plus 10 W a kilogram held) — one battery
+  model for the body file, both worlds and the bridge (`docs/body.md`). Otherwise (a
+  sensor set with a battery in a body without one) the senses' own figures: idle (or
+  asleep) + walking × speed + carrying × kg + an arm at work. The charge falls by
+  power × time / capacity.
 * **The charger.** A Seen thing `charger`, fixed to the floor. The reference world puts
   it by the bedroom's north wall when the first body with a battery joins, so a house
   without such a body is unchanged. Standing still within `dock_m` of it charges the
   battery (it slows above 80 %). Going there is a skill.
-* **Events**: "you are charging", "your battery is full", "your battery is low".
+* **Events**: "you are charging", "your battery is full", "your battery is low"; and
+  "you don't eat: you charge" when it tries to eat (it is refused at once).
 * **Running out.** At 2 % it shuts down: it falls asleep where it is. If it is not on
   the charger, someone carries it there after 10 minutes, and it starts up again once
   charged.
@@ -265,8 +277,9 @@ resistance `R`, with time constant `R·C`:
 * At a full walk the legs settle at about 40 K above the room after 15–20 minutes.
 * At 50 °C it is felt as warm.
 * At 70 °C it hurts.
-* At 85 °C the part **overheats**: a fault, derated (overheated legs walk at half speed)
-  until it cools below 60 °C.
+* At 85 °C the part **overheats**: a fault, derated until it cools below 60 °C:
+  overheated legs walk at half speed (a `go_to` walk too), overheated arms neither grasp
+  nor put down ("your arms are overheated: let them cool down").
 * A fall is a fault as well.
 
 Thermal parameters for both sets are **estimates**.
@@ -324,7 +337,15 @@ The bridge's `Sensing` maps onto the contract like this:
 | `battery`, `charging` | `Body.battery`, `Body.charging` |
 | `temperatures`, `faults` | `Body.temperatures`, `Body.faults` |
 | `battery`, `temperatures`, `contacts`, `faults`, `ambient` | `Body.energy`/`warmth`/`pain`/`health`, from `world.sensors.Feeling(spec).feel(...)`, so a real body is felt exactly as the simulated one with the same spec |
-| `rest` | Not taken from motor heat. It stays the need to sleep, as in the worlds. |
+| `rest` | Not taken from motor heat. It stays the need to sleep, as in the worlds (the bridge keeps it from time awake and asleep, `world.body.Needs`). |
+| a fall (`posture` becomes `fallen`) | the fault `fell`, felt once: health −0.05 |
+
+`RobotWorld.from_config(path, depth=..., sensors=...)` (and `RobotWorld(..., depth=,
+sensors=, body=)`) asks for depth and names the sensors; by default they are the body
+file's (`[body] name` in the configuration, `sim.toml`: `optimus_like`). A tick on which
+the safety layer refused a command or clipped its walk says so in `Observation.limited`
+(never perceived): the embodiment objective leaves that tick out of the efference loss,
+so the forward model does not learn that its commands sometimes do nothing.
 
 ## Sources
 

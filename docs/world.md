@@ -167,8 +167,10 @@ being's own body is drawn.
 `set_sensors`), a being senses as a robot does, with real sensors' errors: a camera with
 a lens, exposure, noise and blur; depth aligned with its view (`World(depth=True)` or
 `set_depth`); contacts with forces; a battery that charges at the `charger`; motor
-temperatures; its room's acoustics. The default (`ideal`) is everything above,
-unchanged. See `docs/senses.md`.
+temperatures; its room's acoustics. Without it, a being has its body file's sensors
+(`World(body="optimus_like")`: the file's `sensors` section, and its battery drained by
+what the body does, `docs/body.md`); the default body's (`human_adult`, `ideal`) is
+everything above, unchanged. See `docs/senses.md`.
 
 ## Speed (measured on one CPU core, x86, this container)
 

@@ -323,6 +323,9 @@ class World(WorldClient):
 
     # ------------------------------------------------------------------ geometry --
     def _build_geometry(self) -> None:
+        skills = getattr(self, "skills", None)
+        if skills is not None:
+            skills.forget_plans()                    # the house changed (a new day's variation)
         segments, tags, movers = [], [], []
         self._tag_kind: Dict[str, str] = {}
         for wall in self.place.walls:
@@ -526,6 +529,12 @@ class World(WorldClient):
             agent.left = None
         if agent.seat is None:
             agent.x, agent.y = self.free_spot(agent.x, agent.y, agent.id, radius=agent.radius)
+        sensing.embodied(self, agent)                # its body file's sensors, its battery
+
+    @property
+    def body_spec(self) -> BodySpec:
+        """The body a being lives in here unless it joins with another (``world.bodies``)."""
+        return self.body
 
     def rename(self, name: str, new: str) -> None:
         """A being is given a name (by its owner): from now on it is ``new`` in the world,
@@ -931,8 +940,10 @@ class World(WorldClient):
         """Before a timed skill starts, what the body can already tell is refused at once,
         with the event the skill would have ended in (out of reach, hands full, too heavy,
         nothing in hand). What it only finds out by trying comes at the end."""
-        refusal = None
-        if verb in ("put", "drop") and not agent.holding:
+        refusal = self._body_refusal(agent, verb)
+        if refusal is not None:
+            pass
+        elif verb in ("put", "drop") and not agent.holding:
             refusal = "you are not holding anything"
         elif verb == "grab" and not self._free_hand(agent):
             refusal = self._hands_full(agent)
@@ -953,10 +964,24 @@ class World(WorldClient):
         self.log.append((self.tick, agent.id, verb, target, refusal))
         return False
 
+    @staticmethod
+    def _body_refusal(agent: Agent, verb: str) -> Optional[str]:
+        """What a robot body's state refuses (API 3, ``world/sensing.py``): a body with a
+        battery charges and does not eat; overheated arms neither grasp nor put down."""
+        if verb == "eat" and sensing.charges(agent):
+            return "you don't eat: you charge"
+        if verb in ("grab", "put") and sensing.overheated(agent, "arms"):
+            return "your arms are overheated: let them cool down"
+        return None
+
     def noise(self, kind: str, x: float, y: float, loudness: float, source: str = "") -> None:
         self._noises.append(Noise(kind, x, y, loudness, source))
 
     def _do_grab(self, agent: Agent, target: Optional[str]) -> None:
+        refusal = self._body_refusal(agent, "grab")
+        if refusal is not None:
+            self._event(agent, refusal)
+            return
         if not self._free_hand(agent):
             self._event(agent, self._hands_full(agent))
             return
@@ -1031,6 +1056,10 @@ class World(WorldClient):
         thing.on, thing.held_by = container.id, None
 
     def _do_put(self, agent: Agent, target: Optional[str]) -> None:
+        refusal = self._body_refusal(agent, "put")
+        if refusal is not None:
+            self._event(agent, refusal)
+            return
         if not agent.holding:
             self._event(agent, "you are not holding anything")
             return
@@ -1142,6 +1171,10 @@ class World(WorldClient):
         return 0.5 * (obj.a[0] + obj.b[0]), 0.5 * (obj.a[1] + obj.b[1])
 
     def _do_eat(self, agent: Agent, target: Optional[str]) -> None:
+        refusal = self._body_refusal(agent, "eat")
+        if refusal is not None:
+            self._event(agent, refusal)
+            return
         if target is None:
             target = agent.holding or self._nearest(agent, lambda k, o: k == "thing" and o.food > 0)
             if target is None:
@@ -1906,7 +1939,10 @@ class World(WorldClient):
     def set_depth(self, name: str, on: bool = True) -> None:
         """API 3: give (or take away) one being's depth image, aligned with its view."""
         agent = self.agent(name)
-        senses = sensing.of(agent) or sensing.attach(self, agent, None)
+        senses = sensing.of(agent)
+        if senses is None:
+            spec = agent.spec.sensor_spec() if agent.spec is not None else None
+            senses = sensing.attach(self, agent, spec, from_body=True)
         senses.depth = bool(on)
 
     def press(self, name: str, part: str = "arm", force: float = 20.0, other: str = "",

@@ -197,7 +197,8 @@ class TouchSpec:
 
 @dataclass
 class BatterySpec:
-    """Power. ``capacity_wh`` 0: no battery (the body eats, as before)."""
+    """Power. ``capacity_wh`` 0: no battery (the body eats, as before). A body file with a
+    battery (``world/bodies``) gives the capacity and the draw itself (``RobotBody``)."""
 
     capacity_wh: float = 0.0
     voltage: float = 0.0
@@ -893,13 +894,24 @@ def felt_as(force: float, part: str, spec: TouchSpec, transient: bool = True) ->
 
 
 # ======================================================================= the body ==
+#: What a body is doing, for its battery's draw (``world.bodies.ACTIVITIES``).
+ACTIVITIES = ("asleep", "lying", "sitting", "standing", "manipulating", "walking")
+
+
 class RobotBody:
     """A battery, actuator temperatures and faults, moved on in world time, and what they
-    are felt as. One per being; the world calls ``update`` every tick."""
+    are felt as. One per being; the world calls ``update`` every tick.
 
-    def __init__(self, spec: SensorSpec, soc: float = 0.8):
+    ``body``: the body it is in (a ``world.bodies.BodySpec``). When that body has a
+    battery, it is the battery: its capacity, and its draw by what the body is doing
+    (``BodySpec.watts(activity, carrying)``, the activity from ``Skills.activity``) — one
+    battery model for the body file, both worlds and the bridge. Without one, the senses'
+    own figures (``BatterySpec``: idle, walking by speed, carrying, acting) are used."""
+
+    def __init__(self, spec: SensorSpec, soc: float = 0.8, body=None):
         self.spec = spec
-        self.soc = float(soc) if spec.battery.capacity_wh > 0 else 1.0
+        self.body = body if body is not None and getattr(body, "battery", None) else None
+        self.soc = float(soc) if self.capacity_wh > 0 else 1.0
         self.charging = False
         ambient = spec.thermal.ambient_c
         self.temperatures: Dict[str, float] = {k: ambient for k in spec.thermal.parts} \
@@ -910,8 +922,15 @@ class RobotBody:
         self._shut_down = False
 
     @property
+    def capacity_wh(self) -> float:
+        """The battery's capacity: the body's own when it has one, else the sensors'."""
+        if self.body is not None:
+            return float(self.body.battery_wh)
+        return float(self.spec.battery.capacity_wh)
+
+    @property
     def has_battery(self) -> bool:
-        return self.spec.battery.capacity_wh > 0.0
+        return self.capacity_wh > 0.0
 
     @property
     def hottest(self) -> Tuple[str, float]:
@@ -923,8 +942,21 @@ class RobotBody:
     def warm(self) -> bool:
         return bool(self.temperatures) and self.hottest[1] >= self.spec.thermal.warm_c
 
-    def power(self, speed: float, carrying_kg: float, acting: bool, asleep: bool) -> Dict[str, float]:
-        """Watts drawn now, by where they go."""
+    def power(self, speed: float, carrying_kg: float, acting: bool, asleep: bool,
+              activity: Optional[str] = None) -> Dict[str, float]:
+        """Watts drawn now, by where they go (legs, arms, the rest). With a body that has a
+        battery, by what it is doing (its file's ``battery.watts``): walking's extra over
+        standing goes to the legs, manipulating's and carrying's to the arms."""
+        if self.body is not None:
+            if activity not in ACTIVITIES:
+                activity = ("asleep" if asleep else "walking" if speed > 0.05
+                            else "manipulating" if acting else "standing")
+            carry = self.body.watts(activity, carrying_kg) - self.body.watts(activity)
+            total = self.body.watts(activity)
+            base = min(total, self.body.watts("standing")) if activity in ("walking", "manipulating") else total
+            extra = max(total - base, 0.0)
+            return {"legs": extra if activity == "walking" else 0.0,
+                    "arms": (extra if activity == "manipulating" else 0.0) + carry, "base": base}
         b = self.spec.battery
         walk = min(max(speed, 0.0) / 1.4, 1.5)
         legs = b.walk_w * walk
@@ -933,12 +965,14 @@ class RobotBody:
         return {"legs": legs, "arms": arms, "base": base}
 
     def update(self, seconds: float, *, speed: float, carrying_kg: float = 0.0, acting: bool = False,
-               asleep: bool = False, surroundings: float = 0.5, docked: bool = False) -> List[str]:
+               asleep: bool = False, surroundings: float = 0.5, docked: bool = False,
+               activity: Optional[str] = None) -> List[str]:
         """Move the battery and the temperatures on by ``seconds``; returns what it
-        noticed happen (events)."""
+        noticed happen (events). ``activity``: what the body is doing (``ACTIVITIES``),
+        for a body whose battery is its file's."""
         events: List[str] = []
         b, th = self.spec.battery, self.spec.thermal
-        draw = self.power(speed, carrying_kg, acting, asleep)
+        draw = self.power(speed, carrying_kg, acting, asleep, activity)
         self.power_w = sum(draw.values())
         charge_w = 0.0
         if self.has_battery:
@@ -949,7 +983,7 @@ class RobotBody:
                 charge_w = b.charge_w * taper
             if self.charging and not was:
                 events.append("you are charging")
-            delta = (charge_w - self.power_w) * seconds / 3600.0 / b.capacity_wh
+            delta = (charge_w - self.power_w) * seconds / 3600.0 / self.capacity_wh
             before = self.soc
             self.soc = min(max(self.soc + delta, 0.0), 1.0)
             if before < 1.0 <= self.soc and docked:
