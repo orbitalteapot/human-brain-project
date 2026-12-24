@@ -20,7 +20,10 @@ the files directly (the folder is group-readable by ``hbp-research``:
 
 **Who may do what.** The peer's uid is read from the socket itself (``SO_PEERCRED``),
 never from anything it says. The life's account (``--life-user``) may write: rows, sessions,
-markers, notes. The owner's account (``--admin-user``) may do that and the owner's own
+markers, notes, and its world snapshot files (``{"op": "replay", "file", "offset", "data",
+"last", "info"}``, in pieces: the file is kept in the record's ``replay/`` folder, its hash
+checked against what the life sealed, and its ``replay`` row written here;
+``brain/research/replay.py``, ``send``/``receive``). The owner's account (``--admin-user``) may do that and the owner's own
 operations: ``resume`` (lift the welfare pause before the entity's next night). Anyone
 else is refused before a byte of theirs is read. Nobody may write the rows that are the
 writer's own (``RESERVED``: ``record.open``, ``day.begin``, ``session.begin``/``end``
@@ -137,7 +140,7 @@ ADMIN_CLIENTS = 4
 #: open and close through ``begin``/``end``, forgetting runs with the writer stopped.
 RESERVED = frozenset({"record.open", "day.begin", "session.begin", "session.end", "welfare",
                       RESUME, "forget"})
-WRITES = frozenset({"event", "begin", "end", "mark", "note", "resume"})
+WRITES = frozenset({"event", "begin", "end", "mark", "note", "resume", "replay"})
 ADMIN = frozenset({"resume", "forget"})
 _HEADER = struct.Struct(">I")
 
@@ -328,6 +331,8 @@ class Recorder:
             self.record.close()
             raise
         self._op_rows: Optional[List[Dict[str, Any]]] = None
+        #: World snapshot files the life is sending (``_op_replay``): file -> bytes so far.
+        self._uploads: Dict[str, int] = {}
         #: While a person is being forgotten: {"pseudonym", "redactor" (their names), "until"}.
         self._forgetting: Optional[Dict[str, Any]] = None
         self.forget_hold = FORGET_HOLD
@@ -610,6 +615,17 @@ class Recorder:
 
     def _op_learning(self, peer: Peer, request: Dict[str, Any]) -> bool:
         return self.record.learning()
+
+    def _op_replay(self, peer: Peer, request: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """A world snapshot file from the life (session replay), in pieces: the life cannot
+        write into the record's folder, so its sealed snapshot files come here, are kept in
+        the record's ``replay/`` folder, their hash checked, and sealed into the chain (a
+        ``replay`` row) — where a withdrawal's forget pass reaches them
+        (``brain/research/replay.py``: ``receive``)."""
+        from .replay import receive
+
+        row = receive(self.record, request, self._uploads)
+        return public(row) if row is not None else None
 
     # -------------------------------------------------------------- forgetting (the owner's)
     def life_connections(self) -> int:

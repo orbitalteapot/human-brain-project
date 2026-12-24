@@ -28,10 +28,20 @@ snapshots = replay.wire(record, world)      # ... and snapshots.close() when the
 
 and closes the writer when the life ends (a segment still open then is sealed and gets
 its `replay` row before `life.stop`). A world it cannot record (the fake room, a robot
-body) gets nothing. When the record is written by its writer process
-(`--research-socket`, `brain/research/recorder.py`), the life cannot write into the
-record's folder: the snapshot files stay in the life's own research folder
-(`--research-root`, `replay/`), and their rows name them by absolute path.
+body) gets nothing.
+
+**The life under its own account** (`--research-socket`: the record written by its writer
+process, `brain/research/recorder.py`, under another account). The life cannot write into
+the record's folder, and the writer cannot read the life's. So the life writes its
+snapshot segments into its own research folder (`--research-root`, `replay/`), and as
+each is sealed (a session's end, the life's end) **sends it through the writer**
+(`replay.send`; the writer's op `replay`, in 512 kB pieces): the writer keeps it in the
+record's `replay/` folder (0640, the readers' group), checks that its bytes hash to what
+the life sealed, refuses a different file of the same name, and writes its `replay` row
+itself. The life's copy is then removed. So the files sit with the record, the readers
+read them, and a withdrawal's record pass, which runs inside the writer
+(`governance.record_pass`), rewrites them there. A segment still open when someone
+withdraws is in the life's folder until its session ends.
 
 - **The reference world in process.** `wire` attaches a `SnapshotWriter` that writes to
   the record's `replay/` folder (`research/replay/`) while a research session is open.

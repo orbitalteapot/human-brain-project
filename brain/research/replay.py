@@ -40,6 +40,7 @@ import argparse
 import gzip
 import json
 import math
+import os
 import re
 import shutil
 import sys
@@ -76,7 +77,14 @@ def _relative(root: Path, path: PathLike) -> str:
 def seal(record: ResearchRecord, segments: Iterable[Dict[str, Any]], **extra: Any) -> List[Dict[str, Any]]:
     """One ``replay`` row per sealed segment (``SnapshotWriter`` infos, or index
     entries); returns the rows. ``extra`` goes into each row's data (``supersedes``,
-    ``reason``)."""
+    ``reason``).
+
+    A record written by its writer process (``recorder.RemoteRecord``: the life under its
+    own account) cannot be given files by path: each file is sent to the writer
+    (``send``), which keeps it in the record's ``replay/`` folder, checks its hash and
+    writes the row; the life's own copy is then removed."""
+    if getattr(record, "remote", False) and not extra:
+        return [row for row in (send(record, info) for info in segments) if row is not None]
     out = []
     # The record's own folder: a life whose record is written by another process
     # (``recorder.RemoteRecord``) keeps its snapshots in its own folder, named absolutely.
@@ -90,6 +98,107 @@ def seal(record: ResearchRecord, segments: Iterable[Dict[str, Any]], **extra: An
                 "format": info.get("format", sn.FORMAT), "version": info.get("version", sn.VERSION), **extra}
         out.append(record.event(KIND, data, tick=info.get("last_tick")))
     return out
+
+
+#: Bytes of a snapshot file per request to the record's writer (base64 keeps a request
+#: under ``recorder.MAX_REQUEST``).
+CHUNK = 512 << 10
+#: The largest snapshot file the writer takes (an hour is well under a megabyte).
+MAX_FILE = 256 << 20
+_FILE = re.compile(r"^snap-[0-9A-Za-z._-]{1,120}\.jsonl\.gz$")
+
+
+def send(record, info: Dict[str, Any], keep: bool = False) -> Optional[Dict[str, Any]]:
+    """Send one sealed snapshot file to the record's writer process in pieces
+    (``recorder`` op ``replay``) and return the ``replay`` row it wrote; the life's copy is
+    removed once the writer has it (``keep``: not). A file that cannot be read is
+    reported as a ``note`` and skipped."""
+    import base64
+
+    path = Path(info.get("path") or info["file"])
+    try:
+        data = path.read_bytes()
+    except OSError as error:
+        record.note(f"replay: the snapshot file {info.get('file')} could not be read ({error})")
+        return None
+    described = {k: info.get(k) for k in ("file", "sha256", "bytes", "frames", "keyframes", "first_tick",
+                                          "last_tick", "t0", "t1", "sessions", "world", "format", "version")}
+    row = None
+    offset = 0
+    while True:
+        piece = data[offset:offset + CHUNK]
+        last = offset + len(piece) >= len(data)
+        row = record.call("replay", file=str(info["file"]), offset=offset,
+                          data=base64.b64encode(piece).decode("ascii"), last=last,
+                          info=described if last else None)
+        offset += len(piece)
+        if last:
+            break
+    if not keep:
+        try:
+            path.unlink()
+        except OSError:
+            pass
+    return row
+
+
+def receive(record: ResearchRecord, request: Dict[str, Any], uploads: Dict[str, int]) -> Optional[Dict[str, Any]]:
+    """The writer's side of ``send``: one piece of a snapshot file (``file``, ``offset``,
+    ``data`` in base64, ``last``; with the last, ``info``: what ``SnapshotWriter`` sealed).
+    Pieces go into ``replay/<file>.part``; with the last, the file's SHA-256 must be the
+    one sealed, it takes its name, and its ``replay`` row is written (returned)."""
+    import base64
+    import binascii
+
+    from .record import file_mode, shared_with_group
+
+    name = str(request.get("file") or "")
+    if not _FILE.match(name):
+        raise ValueError("a snapshot file is named snap-....jsonl.gz")
+    offset = request.get("offset")
+    if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+        raise ValueError('"offset" must be a whole number')
+    try:
+        piece = base64.b64decode(str(request.get("data") or ""), validate=True)
+    except (binascii.Error, ValueError) as error:
+        raise ValueError(f'"data" is not base64 ({error})') from None
+    folder = Path(record.root) / FOLDER
+    if not folder.exists():
+        folder.mkdir(parents=True, exist_ok=True)
+        os.chmod(folder, 0o2750 if shared_with_group(record.root) else 0o700)
+    part = folder / (name + ".part")
+    if offset != uploads.get(name, 0 if offset == 0 else -1):
+        uploads.pop(name, None)
+        raise ValueError(f"{name}: a piece at {offset} was not expected (start again at 0)")
+    if offset + len(piece) > MAX_FILE:
+        uploads.pop(name, None)
+        raise ValueError(f"{name}: larger than {MAX_FILE} bytes")
+    flags = os.O_WRONLY | os.O_CREAT | (os.O_TRUNC if offset == 0 else os.O_APPEND) | getattr(os, "O_NOFOLLOW", 0)
+    handle = os.open(part, flags, file_mode(record.root))
+    try:
+        os.write(handle, piece)
+    finally:
+        os.close(handle)
+    uploads[name] = offset + len(piece)
+    if not request.get("last"):
+        return None
+    uploads.pop(name, None)
+    info = request.get("info")
+    if not isinstance(info, dict):
+        raise ValueError('the last piece carries "info"')
+    digest = sn.sha256_file(part)
+    if digest != info.get("sha256"):
+        part.unlink()
+        raise ValueError(f"{name}: its bytes hash to {digest}, not to {info.get('sha256')}")
+    target = folder / name
+    if target.exists() and sn.sha256_file(target) != digest:
+        part.unlink()
+        raise ValueError(f"{name}: a different file of that name is in the record")
+    os.replace(part, target)
+    entry = {k: info.get(k) for k in ("file", "sha256", "bytes", "frames", "keyframes", "first_tick", "last_tick",
+                                      "t0", "t1", "sessions", "world", "format", "version")}
+    entry.update(file=name, path=str(target), sha256=digest, bytes=target.stat().st_size)
+    return seal(record, [entry])[0]
 
 
 def seal_index(record: ResearchRecord, directory: PathLike) -> List[Dict[str, Any]]:
@@ -140,7 +249,8 @@ def wire(record: ResearchRecord, world, folder: Optional[PathLike] = None, mode:
     ends), or None for a world that keeps no snapshots (the fake world)."""
     if hasattr(world, "_call"):
         snapshots = RemoteSnapshots(world)
-    elif hasattr(world, "agents") and hasattr(world, "place") and hasattr(world, "tick"):
+    elif hasattr(world, "agents") and hasattr(getattr(world, "place", None), "to_dict") and hasattr(world, "tick"):
+        # the reference world (its ``place`` a Place; the fake room's is a method: no snapshots)
         snapshots = getattr(world, "snapshots", None)
         if snapshots is None:
             snapshots = sn.SnapshotWriter(Path(folder) if folder is not None else Path(record.root) / FOLDER,

@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import math
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -335,3 +336,41 @@ def test_godot_gives_the_body_files_sensors_one_battery_and_its_refusals():
         assert plain.join("Human").body.battery == 1.0                 # the human body: no battery
     finally:
         server.close()
+
+
+def test_the_life_under_its_own_account_sends_its_snapshots_through_the_writer(tmp_path):
+    """The life cannot write into the record's folder (two accounts): its sealed snapshot
+    files go through the record's writer, which keeps them with the record, checks their
+    hash and writes their rows; the life's copies are removed."""
+    from brain.research import replay
+    from brain.research.record import ResearchRecord, rows
+    from test_research_recorder import _remote, _writer
+
+    writer = _writer(tmp_path)
+    try:
+        remote = _remote(tmp_path, root=tmp_path / "life")
+        world = World(seed=3, people=False, start="10:00", body="optimus_like")
+        world.join("Ada")
+        snapshots = replay.wire(remote, world)
+        assert Path(snapshots.directory) == tmp_path / "life" / replay.FOLDER
+        sid = remote.begin("watching", participants=[{"name": "Anna", "role": "researcher"}])
+        for _ in range(10):
+            world.act("Ada", Action(turn=0.1))
+        remote.end(sid, reason="done")
+        remote.flush()                                    # the writer's rows on disk
+        made = list(rows(tmp_path / "record", kinds=["replay"]))
+        assert len(made) == 1 and made[0]["data"]["path"].startswith("replay/snap-")
+        assert (tmp_path / "record" / made[0]["data"]["path"]).exists()
+        assert not list((tmp_path / "life" / replay.FOLDER).glob("snap-*.jsonl.gz"))
+        assert replay.verify(tmp_path / "record", sid).ok
+        remote.close()
+    finally:
+        writer.stop()
+    # What the writer refuses: another name, a hash that is not the one sealed.
+    with ResearchRecord(tmp_path / "other") as record:
+        with pytest.raises(ValueError, match="named"):
+            replay.receive(record, {"file": "../x", "offset": 0, "data": "", "last": True}, {})
+        with pytest.raises(ValueError, match="hash"):
+            replay.receive(record, {"file": "snap-1-t0.jsonl.gz", "offset": 0, "data": "aGVsbG8=",
+                                    "last": True, "info": {"sha256": "0" * 64}}, {})
+        assert not list((tmp_path / "other" / replay.FOLDER).iterdir())
