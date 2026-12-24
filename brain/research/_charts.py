@@ -334,20 +334,25 @@ def nice_ticks(lo: float, hi: float, count: int = 5) -> List[float]:
     return ticks
 
 
-_TIME_STEPS = (1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400,
-               172800, 604800)
+_DAY = 86400
+#: Steps between time ticks, in seconds: up to a year, so a chart of a whole life (the
+#: development report, years of days) keeps to ``count`` labels instead of one a week.
+_TIME_STEPS = (1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, _DAY,
+               2 * _DAY, 7 * _DAY, 14 * _DAY, 30 * _DAY, 61 * _DAY, 91 * _DAY, 182 * _DAY, 365 * _DAY)
 
 
 def time_ticks(lo: float, hi: float, count: int = 7, days: bool = False) -> List[Tuple[float, str]]:
     span = max(hi - lo, 1e-9)
-    steps = [s for s in _TIME_STEPS if s >= 86400] if days else _TIME_STEPS
+    steps = [s for s in _TIME_STEPS if s >= _DAY] if days else _TIME_STEPS
     step = next((s for s in steps if span / s <= count), steps[-1])
     first = math.ceil(lo / step) * step
     out = []
     value = first
     while value <= hi + 1e-9:
-        if step >= 86400:
-            label = dt.datetime.fromtimestamp(value, dt.timezone.utc).strftime("%m-%d")
+        if step >= _DAY:
+            # Month and day; with the year once the chart spans most of one.
+            label = dt.datetime.fromtimestamp(value, dt.timezone.utc).strftime(
+                "%Y-%m-%d" if span > 300 * _DAY else "%m-%d")
         else:
             label = clock(value, seconds=step < 60)
         out.append((value, label))

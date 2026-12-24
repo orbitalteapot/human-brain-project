@@ -671,3 +671,20 @@ def test_the_page_serves_only_the_home_network_and_only_with_the_token(life, tmp
     assert not home.get("/api/verify", headers=good).json()["chain"]["ok"]
     assert home.get(f"/api/sessions/{sid}/report", headers=good).status_code == 409
     assert home.get(f"/api/sessions/{sid}/report?allow_broken=1", headers=good).status_code == 200
+
+
+def test_a_chart_across_many_days_keeps_to_a_few_date_labels():
+    """The development report's charts over 120 days drew a label a week, overlapping into
+    a smear; over a life of years it would be one a week for years. Days now step up to a
+    year, so a chart keeps to its count, and says the year once it spans most of one."""
+    import datetime as dt
+
+    from brain.research._charts import time_ticks
+
+    start = dt.datetime(2027, 3, 1, tzinfo=dt.timezone.utc).timestamp()
+    for days in (10, 120, 400, 3 * 365):
+        ticks = time_ticks(start, start + days * 86400, count=7, days=True)
+        assert 1 <= len(ticks) <= 7, (days, ticks)
+    labels = [label for _, label in time_ticks(start, start + 3 * 365 * 86400, count=7, days=True)]
+    assert all(len(label) == 10 and label[:2] == "20" for label in labels), labels
+    assert [label for _, label in time_ticks(start, start + 120 * 86400, count=7, days=True)][0].count("-") == 1
