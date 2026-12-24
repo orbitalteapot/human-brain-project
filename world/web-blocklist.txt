@@ -1,0 +1,62 @@
+# The web gateway's shipped blocklist (world/web_gateway.py, docs/computer.md): sites the
+# being's computer never opens, and search results it never shows. Adult content, by
+# default; safe search in the house's SearXNG catches most of the rest.
+#
+# One entry a line:
+#   example.com        the domain and every subdomain of it
+#   .xxx               every name ending so (a suffix, a top-level domain)
+#   keyword:word       every host name containing the word
+# The owner adds their own in /etc/hbp/web-blocklist.txt (the same format); both are read
+# again when they change, without a restart. This file is protected from the being's own
+# changes (brain/guard/selfchange.py).
+
+# Top-level domains for adult content.
+.xxx
+.porn
+.sex
+.adult
+.sexy
+
+# Words in a host name that mean adult content.
+keyword:porn
+keyword:hentai
+keyword:xvideo
+keyword:xhamster
+keyword:camgirl
+keyword:sexcam
+
+# Well-known adult sites (and every subdomain).
+pornhub.com
+xvideos.com
+xnxx.com
+xhamster.com
+xhamsterlive.com
+redtube.com
+youporn.com
+tube8.com
+spankbang.com
+eporner.com
+beeg.com
+youjizz.com
+tnaflix.com
+drtuber.com
+hclips.com
+txxx.com
+motherless.com
+chaturbate.com
+stripchat.com
+livejasmin.com
+bongacams.com
+cam4.com
+camsoda.com
+myfreecams.com
+onlyfans.com
+fansly.com
+manyvids.com
+clips4sale.com
+brazzers.com
+realitykings.com
+adultfriendfinder.com
+fapello.com
+nhentai.net
+rule34.paheal.net

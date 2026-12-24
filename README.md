@@ -121,7 +121,9 @@ whether it forgot anything else. It undoes the sleep if it forgot more than 2%.
 **[docs/setup.md](docs/setup.md)** sets it all up, machine by machine, with the first-day
 checklist: the brain on the DGX Spark, the realistic house on the world PC, its senses'
 frozen encoders and its teacher on a GPU PC, the people's small models on phones — all on
-the home network, nothing on the internet.
+the home network. Nothing reaches the internet but the being's own computer on the study
+desk, and only through its read-only web gateway: it may search and read pages there,
+names stripped, every look-up in the research record (**[docs/computer.md](docs/computer.md)**).
 
 ```bash
 python system_check.py --role spark --world ws://worldpc:8800 --preset spark-donor \

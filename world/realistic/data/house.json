@@ -63,7 +63,7 @@
     {"id": "table", "kind": "table", "boxes": [[8.6, 5.0, 10.2, 6.0, 0.75]], "color": [0.58, 0.4, 0.24], "surface": 0.75,
      "approach": [9.4, 6.5], "model": "table"},
     {"id": "desk", "kind": "desk", "boxes": [[9.0, 2.9, 10.6, 3.6, 0.75]], "color": [0.58, 0.4, 0.24], "surface": 0.75,
-     "approach": [9.8, 2.3], "model": "desk", "facing": -1.5708},
+     "approach": [9.8, 2.3], "seat": [9.8, 2.55, 0.45, 1.5708], "model": "desk", "facing": -1.5708},
     {"id": "shelf", "kind": "shelf", "boxes": [[11.5, 0.6, 11.9, 3.4, 1.4]], "color": [0.58, 0.4, 0.24], "surface": 1.4,
      "approach": [10.9, 2.0], "model": "shelf", "facing": 3.1416},
     {"id": "tree", "kind": "tree", "boxes": [[1.6, -4.5, 2.2, -3.9, 4.0]], "color": [0.3, 0.5, 0.25], "model": "tree"},
@@ -82,6 +82,7 @@
     {"id": "basket", "kind": "basket", "on": "floor", "at": [4.3, 3.4], "size": 0.4, "color": [0.7, 0.55, 0.3], "container": true, "home": "floor", "model": "basket"},
     {"id": "radio", "kind": "radio", "on": "counter", "at": [10.15, 7.55], "size": 0.2, "color": [0.55, 0.32, 0.2], "home": "counter", "model": ""},
     {"id": "board", "kind": "board", "on": "desk", "at": [10.25, 3.25], "size": 0.3, "color": [0.78, 0.62, 0.36], "home": "desk", "model": ""},
+    {"id": "computer", "kind": "computer", "on": "desk", "at": [9.85, 3.4], "size": 0.35, "color": [0.16, 0.17, 0.19], "movable": false, "home": "desk", "model": ""},
     {"id": "eggs", "kind": "eggs", "on": "counter", "at": [8.15, 7.45], "size": 0.12, "color": [0.95, 0.92, 0.82], "home": "counter", "ingredient": 0.25, "model": ""},
     {"id": "potatoes", "kind": "potatoes", "on": "counter", "at": [8.2, 7.72], "size": 0.15, "color": [0.7, 0.55, 0.35], "home": "counter", "ingredient": 0.2, "model": ""}
   ],

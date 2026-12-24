@@ -1,10 +1,13 @@
 """The one door to the Hugging Face hub: a living system reads its weights from the cache.
 
-The being is kept isolated. Every pretrained thing it borrows (the frozen senses, the
-speaker model, the teacher, the donor, their tokenizers and configs) is read from this
-machine's Hugging Face cache, with the hub libraries switched to offline mode for the
-load. Without that switch, ``transformers`` asks the hub for a newer revision on every
-load, even when the files are already cached.
+The being is kept isolated: nothing of it reaches the internet but its own computer's
+look-ups, and those only through the house's read-only web gateway
+(``world/web_gateway.py``, ``docs/computer.md``), never from this process. Every
+pretrained thing it borrows (the frozen senses, the speaker model, the teacher, the
+donor, their tokenizers and configs) is read from this machine's Hugging Face cache,
+with the hub libraries switched to offline mode for the load. Without that switch,
+``transformers`` asks the hub for a newer revision on every load, even when the files
+are already cached.
 
 Weights reach a machine once, when its owner runs ``python scripts/fetch_models.py``.
 That script and ``fetch`` here are the only code that downloads anything. A load whose

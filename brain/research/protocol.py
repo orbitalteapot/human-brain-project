@@ -25,8 +25,8 @@ A protocol is a TOML file (``protocols/*.toml``, ``docs/research/protocols.md``)
     [[steps]]
     do = "end"                     # closes it (last step, once)
 
-Steps: ``begin`` ``wait`` ``say`` ``scenario`` ``household`` ``perturb`` ``measure``
-``marker`` ``prompt`` ``end`` (``STEPS`` says what each takes). Every step writes its rows
+Steps: ``begin`` ``wait`` ``say`` ``scenario`` ``household`` ``computer`` ``perturb``
+``measure`` ``marker`` ``prompt`` ``end`` (``STEPS`` says what each takes). Every step writes its rows
 into the record: a ``protocol.step`` row as it begins, then what it did —
 ``session.begin`` / ``session.end``, ``scenario``, ``household``, ``measure``,
 ``perturbation``, ``marker``, and in a fork the words it heard and said. Nothing runs until
@@ -38,6 +38,12 @@ found, each saying which step and what to do.
 optionally ``people``, ``room`` and ``immediate``, checked by ``household_control.check_step``.
 A protocol that sets a mode sets ``normal`` again before its end (checked); a run that
 stops early (a welfare stop, an error) puts the household back to normal itself.
+
+``computer`` switches the being's computer's connection to the internet off (``on =
+false``) or on again (``on = true``) for the session (``docs/computer.md``): by default it
+may look things up during research sessions too, and the record shows when it did (``web``
+rows). Its step row is what the life sees (``brain/agency/computer.py``); a connection
+switched off comes back on by itself when that session ends, however it ends.
 
 Two ways to run one (``brain/research/targets.py``):
 
@@ -119,6 +125,8 @@ STEPS: Dict[str, Dict[str, Field]] = {
                  "ask": Field((bool,), False, "fork: ask the being the scenario's questions afterwards "
                                               "(by its own likelihood; default true)"),
                  "timeout": Field(Number, False, "world seconds it may take (default 900)")},
+    "computer": {"on": Field((bool,), True, "its computer's connection to the internet: false switches it "
+                                             "off for the session, true on again (docs/computer.md)")},
     "perturb": {"kind": Field((str,), True, "noise | amplify | foreign (brain/eval/perturbation.py)"),
                 "stream": Field((str,), True, "vision | hearing | reading | memory"),
                 "strength": Field(Number, False, "default 1.0"),
@@ -663,6 +671,8 @@ def _brief(step: Step) -> str:
         return f"{a.get('who')}: {a.get('text')!r}"
     if step.do in ("scenario", "measure"):
         return str(a.get("name"))
+    if step.do == "computer":
+        return "its computer's connection " + ("on" if a.get("on") else "off")
     if step.do == "perturb":
         return f"{a.get('kind')} into {a.get('stream')}"
     if step.do == "wait":
@@ -687,6 +697,9 @@ def _do(protocol: Protocol, step: Step, target, confirm: Optional[Confirm],
     if step.do == "household":
         data = target.household(protocol, step)
         return {"said": _household_said(data)}
+    if step.do == "computer":
+        # Its step row (written as the step began) is what the life's computer sees.
+        return {"said": "its computer's connection is " + ("on" if a["on"] else "off")}
     if step.do == "scenario":
         data = target.scenario(a["name"], dict(a.get("args") or {}), ask=bool(a.get("ask", True)),
                                timeout=float(a.get("timeout", 900.0)), seed=step_seed(protocol.seed, step.index))

@@ -471,6 +471,9 @@ class Mind:
         self.doing: Optional[Callable[[], tuple]] = None
         self.last_request = None
         # <<< friendship
+        # Its computer (brain/agency/computer.py, docs/computer.md): look-ups on the
+        # internet while it sits at the study desk; set by whoever runs it (open_computer).
+        self.computer = None
         if body is not None:
             # Each moment's perception reads how much of the body is usable.
             session.body = body
@@ -610,7 +613,8 @@ class Mind:
             "ask": True,
             "consult": bool(self.consultable()),
             "use_tool": len(self.toolbox) > 0 and (self.instruments.voice is not None
-                                                   or _improve().has_helpers(self)),  # improve
+                                                   or _improve().has_helpers(self)    # improve
+                                                   or self._at_computer()),            # computer
             "read": False,                    # needs a Library, which the session lacks
             "replay": len(self.session.episodic) > 0,
             "report": True,
@@ -917,6 +921,11 @@ class Mind:
         result is a string: a malformed proposal or a tool that raises is reported
         back, never raised — reading what went wrong is part of learning to use tools.
         """
+        # >>> computer: at its computer with no voice to propose a call, it looks up what it
+        # was asked, or what it wonders about (brain/agency/computer.py)
+        if self.instruments.voice is None and self._at_computer():
+            return self.computer.direct(self, heard)
+        # <<< computer
         # >>> improve: with no voice to propose a call, the helpers it wrote are asked
         # directly about what it heard (brain/agency/improve.py)
         direct = _improve().use_helper(self, heard)
@@ -947,6 +956,41 @@ class Mind:
         if "tool" in call:
             return self._call_tool(call["tool"], call.get("args"))
         return '[use_tool] the proposal had neither "tool" nor "write_tool"'
+
+    # >>> computer --------------------------------------------------- docs/computer.md
+    def _at_computer(self) -> bool:
+        computer = getattr(self, "computer", None)
+        return computer is not None and bool(computer.at)
+
+    def browse(self, topic: str = "") -> Optional[str]:
+        """At its computer with nothing asked of it: its policy chooses, as in a turn, and
+        if it chooses ``use_tool`` it looks something up about ``topic`` (what it wonders
+        about) — the voice proposing the call, or, with none, the computer itself. Logged
+        and rewarded like a turn's action; anything else it chooses is left for now.
+        Returns what the look-up gave, or None."""
+        if not self._at_computer():
+            return None
+        self._account_for_calls_outside_turns()
+        calls_at_start = self.instruments.calls
+        self.embody()
+        self._heard = topic
+        self._step = 0
+        choice = self.decide()
+        if choice["action"] != "use_tool":
+            return None
+        before = self.confidence()
+        found: List[str] = []
+        detail = self._act("use_tool", topic, [], found)
+        if detail:
+            self._perceive(detail)
+        after = self.confidence()
+        reward = after - before
+        if self.want:
+            reward += 0.5 * self.progress_on_goal()
+        self._log(choice, before, after, detail, reward)
+        self._close_turn(["use_tool"], calls_at_start)
+        return detail
+    # <<< computer
 
     def _write_tool(self, spec: object) -> str:
         problem = _tool_spec_problem(spec)

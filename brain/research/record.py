@@ -80,6 +80,13 @@ fields they do not know, and the writer may add more):
   "provenance"}``.
 * ``selfchange`` — a change to its own code: ``{"id", "status", "files", "reason"}``.
 * ``tool`` — a tool it used or wrote: ``{"name", "ok", "approved_by"}``.
+* ``web`` — a look-up on its computer (``brain/agency/computer.py``, ``docs/computer.md``):
+  ``{"op": "search"|"open", "query"`` (as it asked it; sealed: ``MAY_NAME``), ``"url"``
+  (sealed), ``"title"``, ``"chars"``, ``"sha256"`` (of the text it read), ``"results"``,
+  ``"refused": bool``, ``"reason"``, ``"sanitised": bool`` (the gateway took names, emails
+  or phone numbers out before it left the house), ``"removed"`` (how many of each, never
+  what), ``"truncated"``, ``"at_computer"}``. The text itself is in its life memory, not
+  here.
 * ``welfare`` — a welfare rule fired: ``{"channel", "value", "rule", "action"}``; and
   (governance, ``brain/research/welfare.py``) ``"threshold"``, ``"seconds"`` (how long
   it held), ``"sessions"`` (the research sessions open then; ended when ``action`` is
@@ -188,7 +195,8 @@ PERSONAL = ("text", "speaker", "to", "note", "label", "title", "notes", "partici
 #: ``PERSONAL``: adding one here leaves every older row verifying.
 MAY_NAME = ("reason", "summary", "approved_by", "args", "result", "with", "present",
             "people", "by", "about", "meta",
-            "bonds")                       # friendship: its bonds, by the names it knows
+            "bonds",                       # friendship: its bonds, by the names it knows
+            "query", "url")                # computer: what it looked up, and where (``web``)
 WHO = "@who"
 #: What a forgotten field reads as.
 FORGOTTEN = "[forgotten]"

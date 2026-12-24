@@ -9,7 +9,7 @@ Plan (metres; x east, y north; walls 2.6 m high, the garden fence 1.1 m)::
     y=4  +-----------------+    hall    +--------------------+
          |  living room    |            |  study             |
          |  hearth, sofa,  arch      study door  desk, shelf, |
-         |  basket, ball   |            |  the tin on the desk|
+         |  basket, ball   |            |  tin, computer      |
     y=0  +---[window]------+-[front door]-+----[window]-------+
          |                    garden                          |
          |    tree                                bench       |
@@ -297,8 +297,10 @@ def default_place() -> Place:
                   surface=0.9, approach=(10.9, 6.7), drink=True),
         Furniture("table", "table", [(8.6, 5.0, 10.2, 6.0, 0.75)], color=wood, surface=0.75,
                   approach=(9.4, 6.5)),
+        # The study desk, with its chair (sit at it) and the being's computer on it
+        # (docs/computer.md).
         Furniture("desk", "desk", [(9.0, 2.9, 10.6, 3.6, 0.75)], color=wood, surface=0.75,
-                  approach=(9.8, 2.3)),
+                  approach=(9.8, 2.3), seat=(9.8, 2.55, 0.45, 1.5708)),
         Furniture("shelf", "shelf", [(11.5, 0.6, 11.9, 3.4, 1.4)], color=wood, surface=1.4,
                   approach=(10.9, 2.0)),
         Furniture("tree", "tree", [(1.6, -4.5, 2.2, -3.9, 4.0)], color=(0.3, 0.5, 0.25)),
@@ -332,6 +334,10 @@ def default_place() -> Place:
         # API 2: a radio for the owner's music, a board game, ingredients for the stove.
         ThingSpec("radio", "radio", "counter", (10.15, 7.55), 0.2, (0.55, 0.32, 0.2), home="counter"),
         ThingSpec("board", "board", "desk", (10.25, 3.25), 0.3, (0.78, 0.62, 0.36), home="desk"),
+        # Its computer: used sitting at the desk (open it; standing up closes it). Its
+        # look-ups go through the house's read-only web gateway, never through the world.
+        ThingSpec("computer", "computer", "desk", (9.85, 3.4), 0.35, (0.16, 0.17, 0.19), movable=False,
+                  home="desk"),
         ThingSpec("eggs", "eggs", "counter", (8.15, 7.45), 0.12, (0.95, 0.92, 0.82), home="counter",
                   ingredient=0.25),
         ThingSpec("potatoes", "potatoes", "counter", (8.2, 7.72), 0.15, (0.7, 0.55, 0.35), home="counter",

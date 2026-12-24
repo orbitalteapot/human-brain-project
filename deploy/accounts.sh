@@ -18,6 +18,9 @@
 #   hbp-record    the record's writer (brain/research/recorder.py) and the daily anchor
 #                 push; owns /srv/hbp/research. Home /srv/hbp/record (.ssh: the anchor key).
 #   hbp-research  a group: who may read the record (the owner, the research page).
+#   hbp-web       its computer's read-only web gateway (world/web_gateway.py,
+#                 docs/computer.md): the one door to the internet. It owns nothing but its
+#                 audit log (/var/lib/hbp-web); the life asks it over /run/hbp-web/web.sock.
 #
 #   /srv/hbp/code       the code the writer, the page and the anchors run, with its .venv:
 #                       the owner's checkout (git clone it there); the life runs its own
@@ -25,7 +28,9 @@
 #   /srv/hbp/research   the record: hbp-record:hbp-research, folders 2750, files 0640.
 #   /etc/hbp            life.env (root:hbp-life 0640: the life reads its settings and cannot
 #                       change them), record.env (the owner's account, where anchors go),
-#                       welfare.toml (the welfare rules the writer runs).
+#                       welfare.toml (the welfare rules the writer runs), web-gateway.toml
+#                       (root:hbp-web 0640), web-blocklist.txt and web-names.txt (the owner's
+#                       own blocklist and names to strip; root-owned, the gateway reads them).
 #
 # Run it as root. It never follows a link the life could have planted: what is inside the
 # life's folders is written and chmod-ed as hbp-life (runuser), ownership changed with
@@ -129,6 +134,8 @@ id -u hbp-life >/dev/null 2>&1 || run useradd --system --user-group --home-dir "
     --shell /usr/sbin/nologin --comment "Human Brain Project: the life" hbp-life
 id -u hbp-record >/dev/null 2>&1 || run useradd --system --gid hbp-research --home-dir "$RECORD_HOME" \
     --shell /usr/sbin/nologin --comment "Human Brain Project: the research record's writer" hbp-record
+id -u hbp-web >/dev/null 2>&1 || run useradd --system --user-group --home-dir /var/lib/hbp-web \
+    --shell /usr/sbin/nologin --comment "Human Brain Project: its computer's web gateway" hbp-web
 run usermod -a -G hbp-research "$OWNER"
 # The life is in no group that reads the record (it writes through the writer's socket).
 if [ "$DRY" != 1 ] && grep -qx hbp-research <<< "$(id -nG hbp-life | tr ' ' '\n')"; then
@@ -266,6 +273,31 @@ fi
 if [ ! -e "$ETC/welfare.toml" ] && [ -e "$RECORD/welfare.toml" ]; then
     run install -o root -g root -m 0644 "$RECORD/welfare.toml" "$ETC/welfare.toml"
 fi
+# Its computer's web gateway (docs/computer.md): its settings (you may ask it too), your own
+# blocklist and your own names to strip. The life can read none of them.
+if [ ! -e "$ETC/web-gateway.toml" ]; then
+    if [ "$DRY" = 1 ]; then say "+ write $ETC/web-gateway.toml (admin_user = [\"$OWNER\"])"; else
+        sed -e "s/^admin_user = .*/admin_user = [\"$OWNER\"]                 # your account/" \
+            -e "s#/srv/hbp/code#$CODE#g" "$HERE/web-gateway.toml.example" > "$ETC/web-gateway.toml"
+        chown root:hbp-web "$ETC/web-gateway.toml"
+        chmod 0640 "$ETC/web-gateway.toml"
+    fi
+    say "wrote $ETC/web-gateway.toml: its computer's gateway (docs/computer.md)"
+fi
+for own in web-blocklist.txt web-names.txt; do
+    if [ ! -e "$ETC/$own" ]; then
+        if [ "$DRY" = 1 ]; then say "+ write $ETC/$own"; else
+            case "$own" in
+                web-blocklist.txt) printf '%s\n' "# Sites its computer never opens, besides the shipped list (world/web-blocklist.txt)." \
+                    "# One a line: example.com (and its subdomains), .suffix, keyword:word." > "$ETC/$own" ;;
+                web-names.txt) printf '%s\n' "# Names its web gateway strips from every look-up before it leaves the house, besides" \
+                    "# the participants registry's and the household's: yours, your family's. One a line." > "$ETC/$own" ;;
+            esac
+            chown root:hbp-web "$ETC/$own"
+            chmod 0640 "$ETC/$own"
+        fi
+    fi
+done
 
 # ------------------------------------------------------------------ the anchor key
 if [ ! -e "$RECORD_HOME/.ssh/hbp-anchor" ]; then
@@ -280,7 +312,7 @@ fi
 
 # ------------------------------------------------------------------ units
 if [ "$INSTALL_UNITS" = 1 ]; then
-    for unit in "$HERE"/systemd/system/*.service "$HERE"/systemd/system/*.timer; do
+    for unit in "$HERE"/systemd/system/*.service "$HERE"/systemd/system/*.timer "$HERE"/systemd/system/*.path; do
         name="$(basename "$unit")"
         if [ "$DRY" = 1 ]; then say "+ install $UNITS/$name (paths under $HBP_DIR)"; continue; fi
         sed "s#/srv/hbp#$HBP_DIR#g" "$unit" > "$UNITS/$name.new"
@@ -298,6 +330,9 @@ Done. Next (docs/setup.md, step 5: the life's own account):
   sudo systemctl enable --now hbp-coordinator.service hbp-life.service hbp-research-page.service \\
       hbp-battery.timer hbp-anchor.timer
   sudo systemctl start hbp-anchor.service                  # the first anchor, now
+  sudo deploy/searxng/install.sh                           # its computer's search (docs/computer.md)
+  sudo systemctl enable --now hbp-searxng.service hbp-web-names.path hbp-web-names.service \
+      hbp-web-gateway.service                              # its computer's read-only gateway
   cd $CODE && .venv/bin/python system_check.py --role spark ...   # the accounts, the writer, the anchor
 If your own user units ran the life before: systemctl --user disable --now hbp-life.service
 hbp-research-page.service hbp-battery.timer hbp-night.timer hbp-coordinator.service

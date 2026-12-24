@@ -617,6 +617,8 @@ class World(WorldClient):
                 self.skills.request(agent, action.verb, action.target, action.item)
         if action.say:
             self._say(agent, str(action.say))
+        if action.page is not None and self.activities is not None:
+            self.activities.show(agent, action.page)       # its computer's screen (docs/computer.md)
         look = action.look or (0.0, 0.0)
         agent.gaze_yaw = min(max(agent.gaze_yaw + float(look[0]), -agent.gaze_yaw_limit), agent.gaze_yaw_limit)
         agent.gaze_pitch = min(max(agent.gaze_pitch + float(look[1]), -agent.gaze_pitch_limit),
@@ -1101,6 +1103,9 @@ class World(WorldClient):
             self._event(agent, f"you {'opened' if opening else 'closed'} the door")
             self._noises.append(Noise("door", *self._mid(obj), 0.5, ""))
             return
+        if kind == "thing" and self.activities is not None and self.activities.is_computer(obj):
+            self.activities.computer_open(agent, obj, opening)     # its computer (docs/computer.md)
+            return
         if kind == "thing" and obj.lid:
             if self._refuse_reach(agent, kind, obj):
                 return
@@ -1234,7 +1239,7 @@ class World(WorldClient):
                 return
             spot = free[0]
         self._seat_on(agent, obj, spot, posture)
-        self._event(agent, f"you {verb} on the {obj.kind}")
+        self._event(agent, f"you {verb} {'at' if obj.kind == 'desk' else 'on'} the {obj.kind}")
 
     def _stand_up(self, agent: Agent) -> None:
         if agent.seat is not None:

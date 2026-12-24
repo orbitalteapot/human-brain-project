@@ -11,6 +11,7 @@ extends Node
 
 const C = preload("res://scripts/consts.gd")
 const Library = preload("res://scripts/library.gd")
+const Props = preload("res://scripts/props.gd")
 
 const SCREEN_RANGE := 7.0
 const SHARE_RANGE := 3.0
@@ -34,6 +35,9 @@ const BOARD_STEPS := 3
 const BOARD_MOVES := 40
 const SHELF_BOOKS := 14
 const SCREEN_TEXTURE := 320          # width of the picture drawn on the television
+const SCREEN_CHARS := 900            # what the computer's screen shows at once (docs/computer.md)
+const SCREEN_WAITING := "Your computer. Look something up, or open a page."
+const PAGE_LIMITS := {"title": 300, "url": 2048, "text": 200000}
 
 const NOTES_ON_CLOUDS := ["Notes on Clouds\n\nClouds are made of water that has learned to float. Warm air rises, carries water up as vapour that nobody can see, and cools as it climbs. When it is cool enough the vapour gathers on specks of dust into droplets far smaller than a raindrop, so many of them that together they are white. A cloud is not a thing so much as a place where this is happening.",
 	"The low flat clouds that cover the whole sky on a grey morning are stratus. They are a lid. Under them the light is even and shadows are faint, and a fine drizzle may fall that is hardly rain at all.\n\nThe heaped clouds with flat bottoms and bright round tops are cumulus. Each one sits on a column of rising warm air, and its flat base is the height at which that air became cool enough. On a summer afternoon they grow. If one grows tall enough its top freezes, spreads out like an anvil, and it becomes a storm.",
@@ -60,6 +64,7 @@ var history: Array = []
 var _frames: Dictionary = {}      # "screen|size|fit" -> {item, t, bytes, w, h, busy}
 var _meals := 0
 var _shelved := false
+var computers: Dictionary = {}    # thing id -> computer dict (its computer: docs/computer.md)
 
 
 static func player(id: String, kind: String) -> Dictionary:
@@ -81,6 +86,9 @@ func setup(the_world, library_url: String) -> void:
 			radios[tid] = player(tid, "radio")
 	if world.things.has("board"):
 		board = new_board()
+	for tid in world.things:
+		if world.things[tid].kind == "computer":
+			computers[tid] = computer(tid)
 	library.loaded.connect(_shelve)
 	library.setup(library_url)
 
@@ -265,6 +273,7 @@ func tick() -> void:
 				p["playing"] = false
 				_log("", "ended", p["item"], p["title"])
 	_read_on()
+	_computers_on()
 	_fly()
 	_cook_on()
 	_board_on()
@@ -391,9 +400,12 @@ func _audible(p: Dictionary, a) -> bool:
 
 
 static func media_dict(source: String, title: String, item: String, position: float, duration: float, text: String,
-		playing: bool, frame_size: int = 0, shared: Array = []) -> Dictionary:
-	return {"source": source, "title": title, "item": item, "position": C.r4(position), "duration": C.r4(duration),
+		playing: bool, frame_size: int = 0, shared: Array = [], url: String = "") -> Dictionary:
+	var m = {"source": source, "title": title, "item": item, "position": C.r4(position), "duration": C.r4(duration),
 		"text": text, "playing": playing, "frame_size": frame_size, "shared_with": shared}
+	if source == "computer":
+		m["url"] = url
+	return m
 
 
 func media(a, seen: Array) -> Array:
@@ -432,6 +444,13 @@ func media(a, seen: Array) -> Array:
 		var title = world.things[r["book"]].title if world.things.has(r["book"]) else r["book"]
 		out.append(media_dict("book", title, r["book"], float(r["page"]), float(pg.size()),
 			str(pg[r["page"] - 1]) if r["page"] >= 1 and r["page"] <= pg.size() else "", true))
+	for c in computers.values():                 # its computer's screen, for its user
+		if c["on"] and c["user"] == a.id:
+			if not c["screens"].is_empty() and (c["title"] != "" or c["url"] != ""):
+				out.append(media_dict("computer", c["title"], c["url"], float(c["screen"]), float(c["screens"].size()),
+					str(c["screens"][c["screen"] - 1]), true, 0, [], c["url"]))
+			else:
+				out.append(media_dict("computer", "", "", 0.0, 0.0, SCREEN_WAITING, true, 0, [], ""))
 	for p in radios.values():
 		if not world.things.has(p["id"]):
 			continue
@@ -467,6 +486,8 @@ func furniture_state(fid: String) -> Dictionary:
 
 
 func thing_state(t) -> Dictionary:
+	if computers.has(t.id):
+		return {"lit": computers[t.id]["on"]}
 	if radios.has(t.id):
 		return {"lit": radios[t.id]["playing"], "playing": radios[t.id]["playing"]}
 	if t.kind == "board" and board != null:
@@ -477,6 +498,9 @@ func thing_state(t) -> Dictionary:
 func forget(a) -> void:
 	for table in [reading, watching, listening, ready_until, frame_sizes, sightings]:
 		table.erase(a.id)
+	for c in computers.values():
+		if c["on"] and c["user"] == a.id:
+			_close_computer(c, "")
 
 
 func snapshot() -> Dictionary:
@@ -492,8 +516,13 @@ func snapshot() -> Dictionary:
 	var ck = {}
 	for id in cooking:
 		ck[id] = {"cook": cooking[id]["cook"], "ingredients": cooking[id]["ingredients"], "ready": cooking[id]["ready"]}
+	var cm = {}
+	for id in computers:
+		cm[id] = computer_state(computers[id])
+		cm[id]["screen_text"] = computer_text(id)          # as the scene draws it
 	return {"screens": sc, "radios": ra, "reading": rd, "watching": watching.duplicate(), "cooking": ck,
-		"board": board_state() if board != null else null, "hide": hide_score() if hide != null else null,
+		"board": board_state() if board != null else null, "computers": cm,
+		"hide": hide_score() if hide != null else null,
 		"games": games.slice(maxi(0, games.size() - 10)), "history": history.slice(maxi(0, history.size() - 20)),
 		"library": library.items.size(), "library_url": library.url}
 
@@ -1144,6 +1173,13 @@ func touch(a, kind, obj) -> bool:
 		else:
 			world._event(a, "the radio hisses: there is no music")
 		return true
+	if kind == "thing" and computers.has(obj.id):
+		var c: Dictionary = computers[obj.id]
+		if c["on"] and c["user"] == a.id:
+			world._event(a, "you touched the computer's keys")
+		else:
+			computer_open(a, obj, true)
+		return true
 	if kind == "furniture" and bool(obj.get("stove", false)):
 		if cooking.has(str(obj["id"])):
 			if a.needs != null:
@@ -1153,6 +1189,194 @@ func touch(a, kind, obj) -> bool:
 			world._event(a, "the stove is cold")
 		return true
 	return false
+
+
+# ----------------------------------------------------------- its computer --
+# The same as world/activities.py (docs/computer.md): open for one body sitting at its
+# desk; the page its look-up brought (Action.page) on the screen; closed when it leaves.
+static func computer(id: String) -> Dictionary:
+	return {"id": id, "on": false, "user": "", "title": "", "url": "", "screens": [], "screen": 1, "seconds": 0.0,
+		"digest": "", "shown": 0}
+
+
+static func computer_state(c: Dictionary) -> Dictionary:
+	var text = ""
+	if c["on"] and c["screen"] >= 1 and c["screen"] <= c["screens"].size():
+		text = str(c["screens"][c["screen"] - 1])
+	return {"on": c["on"], "user": c["user"], "title": c["title"], "url": c["url"],
+		"screen": c["screen"] if not c["screens"].is_empty() else 0, "screens": c["screens"].size(), "text": text,
+		"shown": c["shown"]}
+
+
+static func screens_of(text: String, size: int = SCREEN_CHARS) -> Array:
+	# A page cut into screens of at most size characters at line breaks (a longer line at
+	# spaces), keeping its lines.
+	var lines: Array = []
+	for raw in text.replace("\r", "").split("\n"):
+		var line: String = raw.rstrip(" \t")
+		while line.length() > size:
+			var cut = line.rfind(" ", size)
+			if cut <= 0:
+				cut = size
+			lines.append(line.substr(0, cut))
+			line = line.substr(cut).lstrip(" ")
+		lines.append(line)
+	var out: Array = []
+	var current: Array = []
+	var length := 0
+	for line in lines:
+		if not current.is_empty() and length + line.length() + 1 > size:
+			out.append("\n".join(current).strip_edges())
+			current = []
+			length = 0
+		current.append(line)
+		length += line.length() + 1
+	if not current.is_empty():
+		out.append("\n".join(current).strip_edges())
+	var pages: Array = []
+	for page in out:
+		if str(page).strip_edges() != "":
+			pages.append(page)
+	return pages if not pages.is_empty() else [""]
+
+
+func is_computer(t) -> bool:
+	return t != null and computers.has(t.id)
+
+
+func computer_open(a, t, opening: bool) -> void:
+	var c: Dictionary = computers[t.id]
+	if world._refuse_reach(a, "thing", t):
+		return
+	var user = world.agents.get(c["user"], null) if c["user"] != "" else null
+	if not opening:
+		if not c["on"]:
+			world._event(a, "the computer is already closed")
+		elif user != null and user != a:
+			world._event(a, world.what(a, user.id) + " is using the computer")
+		else:
+			_close_computer(c, "you closed the computer")
+		return
+	if c["on"] and c["user"] == a.id:
+		world._event(a, "the computer is already open")
+		return
+	if c["on"] and user != null and user != a:
+		world._event(a, world.what(a, user.id) + " is using the computer")
+		return
+	var desk = world.furniture.get(str(t.on), null) if t.on != null else null
+	if desk == null or a.seat != desk["id"] or a.posture != "sitting":
+		world._event(a, "sit %s to use the computer" % (("at the " + str(desk["kind"])) if desk != null else "at it"))
+		return
+	c["on"] = true
+	c["user"] = a.id
+	c["title"] = ""
+	c["url"] = ""
+	c["screens"] = []
+	c["screen"] = 1
+	c["seconds"] = 0.0
+	c["digest"] = ""
+	c["shown"] = 0
+	world._event(a, "you opened the computer: its screen lit up")
+	world._noise("click", t.x, t.y, 0.1, t.id)
+	_log(a, "computer", t.id, "open")
+	_computer_visual(c)
+
+
+func computer_show(a, page) -> bool:
+	# Action.page: the page its look-up brought, on the screen of the computer it sits at.
+	if typeof(page) != TYPE_DICTIONARY:
+		world._event(a, "your computer cannot show that")
+		return false
+	var values = {}
+	for key in PAGE_LIMITS:
+		var value = page.get(key, "")
+		if value == null:
+			value = ""
+		if typeof(value) != TYPE_STRING:
+			world._event(a, "your computer cannot show that")
+			return false
+		values[key] = str(value).substr(0, int(PAGE_LIMITS[key]))
+	var c = null
+	for one in computers.values():
+		if one["on"] and one["user"] == a.id:
+			c = one
+	if c == null:
+		world._event(a, "your computer is not open: sit at the desk and open it first")
+		return false
+	var digest = JSON.stringify([values["title"], values["url"], values["text"]]).sha256_text()
+	if digest == c["digest"]:
+		return true
+	c["title"] = " ".join(str(values["title"]).split(" ", false)).replace("\n", " ")
+	c["url"] = str(values["url"]).strip_edges()
+	c["screens"] = screens_of(str(values["text"]))
+	c["screen"] = 1
+	c["seconds"] = 0.0
+	c["digest"] = digest
+	c["shown"] = int(c["shown"]) + 1
+	world._event(a, "your computer shows " + (c["title"] if c["title"] != "" else (c["url"] if c["url"] != "" else "a page")))
+	_log(a, "computer", c["url"], c["title"])
+	_computer_visual(c)
+	return true
+
+
+func _close_computer(c: Dictionary, text: String) -> void:
+	var a = world.agents.get(c["user"], null) if c["user"] != "" else null
+	if a != null and text != "":
+		world._event(a, text)
+	if a != null:
+		_log(a, "computer", c["id"], "closed")
+	c["on"] = false
+	c["user"] = ""
+	c["title"] = ""
+	c["url"] = ""
+	c["screens"] = []
+	c["screen"] = 1
+	c["seconds"] = 0.0
+	c["digest"] = ""
+	_computer_visual(c)
+
+
+func _computers_on() -> void:
+	for c in computers.values():
+		if not c["on"]:
+			continue
+		var t = world.things.get(c["id"], null)
+		var a = world.agents.get(c["user"], null)
+		if t == null or a == null or not a.present or a.asleep or a.seat != t.on or a.posture != "sitting":
+			_close_computer(c, "the computer closed: you left the desk")
+			continue
+		if not c["screens"].is_empty() and c["screen"] < c["screens"].size():
+			c["seconds"] += C.TICK_SECONDS
+			var words = str(c["screens"][c["screen"] - 1]).replace("\n", " ").split(" ", false).size()
+			if c["seconds"] >= maxf(MIN_PAGE_SECONDS, words / WORDS_PER_MINUTE * 60.0):
+				c["screen"] += 1
+				c["seconds"] = 0.0
+				_computer_visual(c)
+
+
+func _computer_visual(c: Dictionary) -> void:
+	# The screen lit or dark, and the page's words on it (what visitors and replay see).
+	var t = world.things.get(c["id"], null)
+	if t == null or t.node == null:
+		return
+	var screen = t.node.get_node_or_null("visual/computer_screen")
+	if screen != null and screen.material_override is StandardMaterial3D:
+		screen.material_override.albedo_color = Color(0.93, 0.94, 0.96) if c["on"] else Color(0.03, 0.035, 0.04)
+	var words = t.node.get_node_or_null("visual/computer_text")
+	if words != null:
+		var state = computer_state(c)
+		var title = str(state["title"]) if c["on"] else ""
+		var body = str(state["text"]) if c["on"] and str(state["text"]) != "" else (SCREEN_WAITING if c["on"] else "")
+		words.text = Props.computer_screen_text(title, body)
+
+
+func computer_text(id: String) -> String:
+	# What the computer's screen shows now, read from the scene (tests, the owner's view).
+	var t = world.things.get(id, null)
+	if t == null or t.node == null:
+		return ""
+	var words = t.node.get_node_or_null("visual/computer_text")
+	return str(words.text) if words != null else ""
 
 
 # ----------------------------------------------------------------- people --
