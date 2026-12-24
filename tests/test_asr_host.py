@@ -8,13 +8,21 @@ model is read from the cache only (sockets refused), that the GPU PC's one fetch
 every file the model needs, the system check of it, and, with Godot, the whole way: a
 visitor speaks, the world asks a stand-in host for the words, and the being hears them in
 the visitor's name. The world refuses an ASR address off the home network.
+
+How sure: each line comes with its confidence, worked out by hand here from a fake
+recognizer's segments; what Whisper's defaults call silence or a repetition loop is
+dropped, by thresholds that can be changed or turned off; the real model's path scores
+its segments (a stand-in shaped like it); and, with Godot, the confidence and the line's
+source reach the being and the visitor beside the words.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import fnmatch
 import io
 import json
+import math
 import os
 import re
 import subprocess
@@ -109,6 +117,23 @@ class Fixed:
     def __call__(self, audio, language=None, prompt=None):
         self.heard.append((np.array(audio), language, prompt))
         return self.text
+
+
+class Scored:
+    """A fake Whisper: answers these segments for any audio (fresh copies each time, as
+    the host fills in what they lack) and remembers what it was given."""
+
+    def __init__(self, *segments):
+        self.segments, self.heard = segments, []
+
+    def __call__(self, audio, language=None, prompt=None):
+        self.heard.append(np.array(audio))
+        return [dataclasses.replace(s) for s in self.segments]
+
+
+def piece(text, no_speech=None, logprob=None, start=0.0, end=1.0):
+    """A segment as a fake Whisper would answer it."""
+    return asr_host.Segment(text, start, end, avg_logprob=logprob, no_speech_prob=no_speech)
 
 
 class Hosting:
@@ -223,6 +248,139 @@ def test_silence_is_no_words_and_the_model_is_not_asked(fixed):
     assert fixed.recognizer.heard == [] and "silence" in fixed.log[-1]
 
 
+# ------------------------------------------------------------------ how sure --
+LOOP = "Thank you. " * 6                                 # compresses about 3 to 1
+
+
+def ask(transcriber, response_format="json", seconds=1.0):
+    reply = transcriber.handle("127.0.0.1", "POST", "/v1/audio/transcriptions",
+                               *form(wav_bytes(tone(seconds, 16000), 16000), response_format=response_format))
+    assert reply.status == 200, reply.body
+    return json.loads(reply.body) if response_format != "text" else reply.body.decode()
+
+
+def test_each_line_comes_with_its_confidence():
+    """exp(avg_logprob) x (1 - no_speech_prob) per segment, averaged by characters."""
+    kettle = piece(" the kettle is on", no_speech=0.05, logprob=-0.2, end=1.2)
+    tea = piece(" and the tea", no_speech=0.1, logprob=-0.6, start=1.2, end=2.0)
+    log = []
+    transcriber = asr_host.Transcriber(Scored(kettle, tea), log=log.append)
+    sure = [math.exp(-0.2) * 0.95, math.exp(-0.6) * 0.9]
+    chars = [len("the kettle is on"), len("and the tea")]
+    expected = (chars[0] * sure[0] + chars[1] * sure[1]) / sum(chars)
+    assert ask(transcriber) == {"text": "the kettle is on and the tea", "confidence": round(expected, 4)}
+    assert ask(transcriber, "text") == "the kettle is on and the tea"
+    body = ask(transcriber, "verbose_json", seconds=2.0)
+    assert body["text"] == "the kettle is on and the tea" and body["duration"] == 2.0
+    assert body["confidence"] == pytest.approx(expected, abs=1e-4) and body["dropped"] == []
+    first = body["segments"][0]
+    assert first == {"id": 0, "start": 0.0, "end": 1.2, "text": "the kettle is on", "avg_logprob": -0.2,
+                     "no_speech_prob": 0.05, "confidence": round(sure[0], 4),
+                     "compression_ratio": round(asr_host.compression_ratio("the kettle is on"), 4)}
+    assert [s["id"] for s in body["segments"]] == [0, 1]
+    assert asr_host.compression_ratio(LOOP) > 2.4 > asr_host.compression_ratio("the kettle is on")
+    # A factor not known counts as 1; neither known: no confidence, and the reply as before.
+    assert piece("hi", logprob=-0.5).confidence() == pytest.approx(math.exp(-0.5))
+    assert piece("hi", no_speech=0.25).confidence() == pytest.approx(0.75)
+    assert asr_host.Transcriber(Fixed(), log=log.append).handle(
+        "127.0.0.1", "POST", "/v1/audio/transcriptions", *form(wav_bytes(tone(1.0, 16000), 16000))).body \
+        == json.dumps({"text": FIXED}).encode()
+    assert all("kettle" not in line and "tea" not in line for line in log)
+    assert re.search(r"answered in \d+\.\d\d s, confidence 0\.\d\d$", log[0]), log[0]
+
+
+@pytest.mark.parametrize("segment, reason", [
+    (piece("Thank you for watching.", no_speech=0.7, logprob=-1.2), "silence"),
+    (piece("Thank you for watching.", no_speech=0.8), "silence"),               # nothing overrules it
+    (piece("is the kettle on?", no_speech=0.7, logprob=-0.5), None),           # sure of its words
+    (piece("is the kettle on?", no_speech=0.5, logprob=-1.5), None),           # unsure, but speech
+    (piece(LOOP, no_speech=0.1, logprob=-0.3), "repetition"),
+    (piece(LOOP), "repetition"),                                               # the words alone say it
+])
+def test_what_whisper_would_call_silence_or_a_loop_is_dropped(segment, reason):
+    assert asr_host.Thresholds().reason(dataclasses.replace(
+        segment, compression_ratio=asr_host.compression_ratio(segment.text))) == reason
+    log = []
+    keep = piece(" yes", no_speech=0.02, logprob=-0.1)
+    transcriber = asr_host.Transcriber(Scored(segment, keep), log=log.append)
+    body = ask(transcriber, "verbose_json")
+    if reason is None:
+        assert body["text"] == f"{segment.text.strip()} yes" and body["dropped"] == []
+        assert "dropped" not in log[-1]
+    else:
+        assert body["text"] == "yes" and [s["text"] for s in body["segments"]] == ["yes"]
+        assert body["confidence"] == pytest.approx(keep.confidence(), abs=1e-4)   # of what is left
+        assert body["dropped"] == [{"id": 0, "start": 0.0, "end": 1.0, "reason": reason,
+                                    "avg_logprob": segment.avg_logprob, "no_speech_prob": segment.no_speech_prob,
+                                    "compression_ratio": round(asr_host.compression_ratio(segment.text.strip()), 4),
+                                    "confidence": asr_host._rounded(segment.confidence())}]
+        assert log[-1].endswith(f", dropped 1 of 2 segments ({reason})")
+    assert all("Thank" not in line and "kettle" not in line for line in log)
+
+
+def test_a_line_that_was_all_invention_is_no_words():
+    transcriber = asr_host.Transcriber(Scored(piece("Thank you for watching.", no_speech=0.9, logprob=-1.5)),
+                                       log=lambda line: None)
+    assert ask(transcriber) == {"text": ""}
+    body = ask(transcriber, "verbose_json")
+    assert body["text"] == "" and body["segments"] == [] and body["confidence"] is None
+    assert [d["reason"] for d in body["dropped"]] == ["silence"] and "text" not in body["dropped"][0]
+    looping = asr_host.Transcriber(Fixed(LOOP), log=lambda line: None)          # a recognizer of text alone
+    assert ask(looping) == {"text": ""}
+
+
+def test_the_thresholds_can_be_changed_or_turned_off():
+    unsure_silence = piece("Thank you for watching.", no_speech=0.7, logprob=-0.5)
+    silence = piece("Bye.", no_speech=0.7, logprob=-1.2)
+    loop = piece(LOOP, no_speech=0.1, logprob=-0.3)
+
+    def heard(thresholds):
+        return ask(asr_host.Transcriber(Scored(unsure_silence, silence, loop), log=lambda line: None,
+                                        thresholds=thresholds), "verbose_json")["text"]
+
+    assert heard(asr_host.Thresholds()) == "Thank you for watching."
+    assert heard(asr_host.Thresholds(logprob=None)) == ""                       # no_speech alone decides
+    assert heard(asr_host.Thresholds(no_speech=0.75)) == "Thank you for watching. Bye."
+    assert heard(asr_host.Thresholds(compression_ratio=4.0)) == f"Thank you for watching. {LOOP.strip()}"
+    assert heard(asr_host.Thresholds.off()) == f"Thank you for watching. Bye. {LOOP.strip()}"
+    assert asr_host.Thresholds.off().describe() == "drops nothing"
+    assert asr_host.Thresholds().describe() == ("drops silence (no_speech_prob > 0.6 unless avg_logprob > -1) "
+                                                "and repetition (compression_ratio > 2.4)")
+
+
+def test_the_thresholds_come_from_the_command_line(monkeypatch):
+    """Whisper's defaults for the model, none for the stand-in (its words are noise),
+    and each one set or turned off by its flag."""
+    class Stop(Exception):
+        pass
+
+    class Recognizer:
+        name, dtype = "fake", "float32"
+
+        def segments(self, audio, language=None, prompt=None):
+            return []
+
+    made = []
+
+    def serve(transcriber, host, port):
+        made.append(transcriber.thresholds)
+        raise Stop
+
+    monkeypatch.setattr(asr_host.WhisperRecognizer, "stand_in", classmethod(lambda cls, **kw: Recognizer()))
+    monkeypatch.setattr(asr_host.WhisperRecognizer, "load", classmethod(lambda cls, *a, **kw: Recognizer()))
+    monkeypatch.setattr(asr_host, "make_server", serve)
+    T = asr_host.Thresholds
+    for argv, expected in [([], T()), (["--stand-in"], T.off()),
+                           (["--no-speech-threshold", "0.8", "--compression-ratio-threshold", "off"],
+                            T(0.8, -1.0, None)),
+                           (["--stand-in", "--logprob-threshold", "-0.5"], T(None, -0.5, None))]:
+        with pytest.raises(Stop):
+            asr_host.main(argv + ["--device", "cpu"])
+        assert made[-1] == expected, argv
+    with pytest.raises(SystemExit):
+        asr_host.main(["--no-speech-threshold", "high", "--device", "cpu"])
+
+
 def test_uploads_it_cannot_hear_are_refused_with_a_reason(fixed):
     audio = wav_bytes(tone(0.5, 16000), 16000)
     cases = [
@@ -328,6 +486,38 @@ def test_language_prompt_and_long_speech_take_the_real_models_path(no_network):
 
     recognizer.model.generate = lambda *args, **kwargs: torch.tensor([said])
     assert recognizer(noise[:16000].astype(np.float32), "en", "Nova") == "hi there"
+
+
+def test_the_real_models_path_scores_its_segments(no_network):
+    """``segments`` on a stand-in shaped like the real model: one window is one segment
+    whose no_speech_prob is the no-speech token's probability right after the start of
+    the transcript (worked out here with a separate forward pass) and whose avg_logprob
+    is a mean log-probability; long-form speech gives a segment per window, timed; the
+    host serves their confidence. The small stand-in has no no-speech token: unknown."""
+    import torch
+
+    recognizer, tokenizer, ids = multilingual_stand_in()
+    assert recognizer.no_speech_token == ids["<|nospeech|>"]
+    noise = np.random.default_rng(3).normal(0, 0.1, 16000 * 45).astype(np.float32)
+    (segment,) = recognizer.segments(noise[:48000], "en")
+    features = recognizer.extractor(noise[:48000], sampling_rate=16000, return_tensors="pt")["input_features"]
+    with torch.inference_mode():
+        logits = recognizer.model(input_features=features,
+                                  decoder_input_ids=torch.tensor([[ids["<|startoftranscript|>"]]])).logits
+    assert segment.no_speech_prob == pytest.approx(float(torch.softmax(logits[0, -1], -1)[ids["<|nospeech|>"]]))
+    assert -math.log(len(tokenizer)) - 1 < segment.avg_logprob <= 0
+    assert (segment.start, segment.end) == (0.0, 3.0) and segment.text == recognizer(noise[:48000], "en")
+    assert recognizer.segments(noise[:48000], "no", "Nova, Mara") is not None            # prompt and language
+    long = recognizer.segments(noise, "en")                                            # 45 s: long-form
+    assert len(long) >= 2 and [s.start for s in long] == sorted(s.start for s in long) and long[-1].end <= 45.0
+    assert all(s.avg_logprob is not None and s.avg_logprob <= 0 and s.no_speech_prob is None for s in long)
+    transcriber = asr_host.Transcriber(recognizer.segments, log=lambda line: None, thresholds=asr_host.Thresholds.off())
+    body = ask(transcriber, "verbose_json", seconds=3.0)
+    assert body["confidence"] is not None and 0.0 <= body["confidence"] <= 1.0
+    small = asr_host.WhisperRecognizer.stand_in()
+    assert small.no_speech_token is None
+    assert all(s.no_speech_prob is None and s.avg_logprob is not None for s in small.segments(noise[:16000]))
+    assert not no_network
 
 
 # ------------------------------------------------------------------ isolated --
@@ -573,6 +763,59 @@ def test_godot_a_visitors_voice_becomes_words_the_being_hears(fixed):
         being.close()
     finally:
         world.close()
+
+
+@needs_godot
+def test_godot_a_recognised_line_carries_its_source_and_confidence():
+    """The world passes the host's confidence on with the words: the being hears the
+    visitor's voice as ``Heard(source="speech", confidence=...)`` and their typed line as
+    ``source="typed"`` with none; the visitor's own client is told the same of its lines;
+    every line the being hears says where it came from."""
+    from websockets.sync.client import connect
+
+    spoken = "is the kettle on?"
+    host = Hosting(Scored(piece(f" {spoken}", no_speech=0.1, logprob=-0.9)))
+    expected = math.exp(-0.9) * 0.9
+    world = GodotWorld(extra=["--asr", host.url])
+    try:
+        being = world.client(timeout=60)
+        being.join("Ada")
+        being.place("Ada", 8.5, 6.8, 0.0)
+        with connect(world.url, max_size=None, max_queue=None) as visitor:
+            visitor.send(json.dumps({"type": "join", "name": "Researcher", "kind": "visitor", "token": world.token}))
+            deadline = time.monotonic() + 60
+            while time.monotonic() < deadline:
+                if json.loads(visitor.recv(timeout=60)).get("type") == "joined":
+                    break
+            visitor.send(json.dumps({"type": "pose", "x": 9.5, "y": 6.8, "heading": 3.14159, "pitch": 0.0}))
+            being.act("Ada", Action())
+            visitor.send(json.dumps({"type": "say", "text": "hello Ada"}))
+            pcm = (tone(1.0, 16000, 220.0, 0.3) * 32767).astype("<i2").tobytes()
+            visitor.send(json.dumps({"type": "audio", "rate": 16000}))
+            visitor.send(pcm)
+            visitor.send(json.dumps({"type": "audio_end"}))
+            heard, told = [], []
+            for _ in range(150):
+                obs = being.act("Ada", Action())
+                heard += [h for h in obs.heard if not h.own]
+                told += [h for m in _drain(visitor) if m.get("type") == "tick" for h in m.get("heard", [])
+                         if h.get("own")]
+                if {spoken, "hello Ada"} <= {h["text"] for h in told} and \
+                        {spoken, "hello Ada"} <= {h.text for h in heard}:
+                    break
+                time.sleep(0.05)
+        lines = {h.text: h for h in heard if h.speaker == "Researcher"}
+        assert (lines["hello Ada"].source, lines["hello Ada"].confidence) == ("typed", None), heard
+        assert lines[spoken].source == "speech" and lines[spoken].confidence == pytest.approx(expected, abs=1e-3)
+        assert {h.source for h in heard} <= {"typed", "speech", "household", "world"} and all(h.source for h in heard)
+        mine = {h["text"]: h for h in told}
+        assert mine["hello Ada"]["source"] == "typed" and "confidence" not in mine["hello Ada"]
+        assert mine[spoken]["source"] == "speech" and mine[spoken]["confidence"] == pytest.approx(expected, abs=1e-3)
+        assert "SCRIPT ERROR" not in world.output()
+        being.close()
+    finally:
+        world.close()
+        host.close()
 
 
 @needs_godot

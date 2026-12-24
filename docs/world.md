@@ -408,7 +408,12 @@ At L ≥ 0.12 the words arrive as `Heard`; at 0.03 ≤ L < 0.12 only a `Sound("v
 below, nothing. `speaker` is the name if the listener knows it, else "" — visitors are
 known to everyone; a being learns a person's name when that person says "I'm <Name>"
 (or "I am", "my name is", "call me", "this is", "it's") in its hearing, words heard.
-Its own speech comes back as `Heard(own=True)`, distance 0, loudness 1. Sounds: 
+Its own speech comes back as `Heard(own=True)`, distance 0, loudness 1. Each line says
+where its words came from, `Heard.source` (`world.api.HEARD_SOURCES`): `typed` (a
+visitor), `household` (the people), `world` (a film, a scripted `say`, a being); the
+realistic world adds `speech`, a visitor's voice recognised by the ASR host, with
+`Heard.confidence` 0..1. Both are additive within API 3 and left off the wire when
+unset, so an old client sees the old protocol and an old observation parses. Sounds: 
 footsteps (0.25 × speed / 1.4 per tick, not one's own), door (0.5), thud (0.35–0.6),
 bump (0.3), crackle (lit fire, 0.25), lid, click, water, crunch, rattle (a locked door),
 rain. Bearings are relative to the head. A sleeper hears nothing below 0.5 and wakes at

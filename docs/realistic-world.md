@@ -199,7 +199,8 @@ and everything as the server's ticks describe them.
   them as `Heard(speaker="Owner")`, attenuated by distance and walls. With `--mic`, your
   voice goes to the world as sound. A being that joined with `audio: true` receives it
   as PCM next to its observation. With `--asr`, your voice also becomes words everyone
-  hears, `Heard(speaker="Owner")` as if typed (see "Speech to words"). With `--tts`,
+  hears, `Heard(speaker="Owner", source="speech", confidence=...)` (see "Speech to
+  words"); typed lines are `source="typed"`. With `--tts`,
   people's and the being's lines are spoken by the operating system's voices.
 * **VR**: OpenXR via SteamVR, Oculus/Meta or WMR runtimes. Start Godot with
   `--xr-mode on`. The left stick walks, the right trigger uses what you look at, and
@@ -214,9 +215,21 @@ words that come back are said in the world in your name: the being hears
 holds your words beside its own. Without `--asr` your voice is sound only. The ASR host
 for this is `world/asr_host.py` on the GPU PC (`docs/setup.md`, step 2): Whisper
 large-v3-turbo from the cache only, answering the home network only, keeping no audio and
-no words, its log durations and timings only. A muted microphone (digital silence) gives
-no words; Whisper can still invent a short phrase ("Thank you.") for a press of V with
-only room noise, so the record can hold a line the visitor did not say.
+no words, its log durations, timings and confidences only. A muted microphone (digital
+silence) gives no words. Whisper can still invent a short phrase ("Thank you for
+watching.") for a press of V with only room noise. So the world asks the host for
+`verbose_json`, and the host drops what Whisper's own defaults call silence or a
+repetition loop (`--no-speech-threshold 0.6`, `--logprob-threshold -1`,
+`--compression-ratio-threshold 2.4`; `off` turns one off). Every line it passes reaches
+the world as `Heard(source="speech", confidence=...)`: how sure the host was, 0..1 (the
+formula is in `world/asr_host.py`; clear speech should score about 0.6 to 0.9, an
+estimate). Typed lines are `source="typed"`, the household's `household`, a film's or a
+scripted line `world`. The being hears a line below 0.5 marked unclear and quieter
+(`brain/embodiment/senses.py`), never dropped; the visit client's talk log shows
+`(voice, confidence 0.42: unsure)`; the research record keeps both fields
+(`docs/research/capture.md`). Another OpenAI-compatible server's `verbose_json` has no
+`confidence`: its lines are speech with none. A line the host was sure of can still be
+wrong, so the record can hold a line the visitor did not say.
 
 How long from letting go of V to the being's observation holding the words:
 
