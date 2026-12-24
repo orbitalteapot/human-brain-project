@@ -1,0 +1,715 @@
+# The researcher's side of a visit: research sessions, markers and notes written to the
+# entity's research record through the life's research API (docs/research/contract.md,
+# section 3), and the observer panel, its inner state once a second. How a researcher
+# visits: docs/research/visiting.md.
+#
+#   F2         the observer panel on / off (never with --blind)
+#   F3         begin a session (type its title, Enter; Esc cancels)
+#   F4         end the open session (F4 again within 3 s to confirm)
+#   F5         a marker: then 1-9 for a label of --marker-labels, 0 or Enter to type one
+#   F6         a note (type it, Enter)
+#
+# Options: --research http://spark:8080 --research-token-file PATH (or --research-token)
+#   --research-with "Anna,Ben:guest" (more participants; role researcher unless named)
+#   --protocol NAME  --no-learn  --marker-labels "mark placed,looked at mirror"  --observer
+#   --blind (no observer panel; the session is begun with meta.blind)
+#   Scripted, from the moment the visit joins the world: --research-begin "title",
+#   --research-mark "label" (repeatable; each waits --research-mark-after seconds, the
+#   nearest one before it on the command line), --research-end (--research-end-after S).
+#
+# Every call is an HTTPRequest: the visit never waits for one. Writes go one at a time,
+# in order (a session begins before its markers). The token is sent only in the
+# Authorization header, to the research address checked against the home network (the
+# ranges of minds.gd home_address), with no redirects; it is never shown or logged.
+extends Node
+
+const Minds = preload("res://scripts/minds.gd")
+
+const POLL_SECONDS := 1.0
+const FEED_SECONDS := 8.0
+const FEED_CHARS := 78
+const ERROR_SECONDS := 15.0
+const CONFIRM_END_SECONDS := 3.0
+const ORANGE := Color(0.90, 0.62, 0.0)          # Okabe-Ito: errors, and valence below zero
+const BLUE := Color(0.0, 0.45, 0.70)             # valence above zero
+const SKY := Color(0.34, 0.71, 0.91)             # every other bar
+
+var visit
+var on := false                    # research mode is on (a home-network address and a token)
+var base := ""                     # http://spark:8080
+var blind := false
+var learn := true
+var protocol := ""
+var participants: Array = []       # [{"name", "role"}]
+var labels: Array = []             # the marker palette
+var session_id := ""
+var session_started := 0.0         # Unix seconds
+var _token := ""
+var _write: HTTPRequest
+var _poll: HTTPRequest
+var _queue: Array = []             # [{"method", "path", "body", "what", "done"}]
+var _busy := false
+var _polling := false
+var _next_poll := 0.0
+var _poll_error := ""
+var _script: Array = []            # scripted steps after the session began: marks, then the end
+var _script_at := -1.0
+var _scripted_begun := false
+var _end_armed_until := 0.0
+var _palette_open := false
+var _entry_for := ""               # "title" | "label" | "note"
+var _feed: Array = []              # [[text, until, is_error]]
+var _hud: Label
+var _feed_label: RichTextLabel
+var _palette: Label
+var _prompt: Label
+var _entry: LineEdit
+var panel: ObserverPanel
+
+
+func setup(the_visit, options: Dictionary) -> void:
+	visit = the_visit
+	name = "Research"
+	_make_ui()
+	base = str(options.get("research", "")).strip_edges().trim_suffix("/")
+	if not base.contains("://"):
+		base = "http://" + base
+	var scheme := base.get_slice("://", 0).to_lower()
+	if scheme != "http" and scheme != "https":
+		_refuse("research: %s is not an http address: research mode is off" % base)
+		return
+	if not Minds.home_network(base):
+		_refuse("research: %s is not on the home network: refused, research mode is off" % base)
+		return
+	_token = str(options.get("research_token", "")) if options.get("research_token", true) is String else ""
+	if _token == "" and options.has("research_token_file"):
+		var path := str(options["research_token_file"])
+		var f := FileAccess.open(path, FileAccess.READ)
+		if f == null:
+			_refuse("research: cannot read the token file %s: research mode is off" % path)
+			return
+		_token = f.get_as_text().strip_edges()
+	if _token == "":
+		_refuse("research: no token (give --research-token-file with a copy of research/.token): research mode is off")
+		return
+	on = true
+	blind = options.has("blind")
+	learn = not options.has("no_learn")
+	protocol = str(options.get("protocol", "")) if options.get("protocol", true) is String else ""
+	participants = [{"name": visit.my_name, "role": "researcher"}]
+	if options.get("research_with", true) is String:
+		for item in str(options["research_with"]).split(",", false):
+			var parts := item.split(":", true, 1)
+			var who := parts[0].strip_edges()
+			if who != "" and who != visit.my_name:
+				participants.append({"name": who, "role": parts[1].strip_edges() if parts.size() > 1 else "researcher"})
+	if options.get("marker_labels", true) is String:
+		for label in str(options["marker_labels"]).split(",", false):
+			if label.strip_edges() != "" and labels.size() < 9:
+				labels.append(label.strip_edges())
+	_write = _request_node(8.0)
+	_write.request_completed.connect(_on_written)
+	_poll = _request_node(3.0)
+	_poll.request_completed.connect(_on_polled)
+	_script = scripted_steps(OS.get_cmdline_user_args(), options)
+	panel.visible = options.has("observer") and not blind
+	_hud.visible = true
+	_feed_label.visible = true
+	_call("GET", "/api/research/sessions", null, "the research API", _on_sessions)
+	visit._log("[i]research mode: %s as %s%s%s[/i]" % [base, visit.my_name, " (blind)" if blind else "",
+		"" if learn else ", sessions not learned from"])
+
+
+func _refuse(text: String) -> void:
+	on = false
+	visit._log("[color=orange]%s[/color]" % text)
+
+
+func _request_node(seconds: float) -> HTTPRequest:
+	var h := HTTPRequest.new()
+	h.timeout = seconds
+	h.max_redirects = 0              # a call goes where it was checked to go, or nowhere
+	add_child(h)
+	return h
+
+
+static func scripted_steps(argv: PackedStringArray, options: Dictionary) -> Array:
+	# The scripted marks in command-line order (main.gd's parse keeps only the last of a
+	# repeated option), each with its wait: the nearest --research-mark-after before it,
+	# else the first one given, else 1 s; then the end, if asked.
+	var steps := []
+	var wait = null
+	var first_wait = null
+	var i := 0
+	while i < argv.size():
+		var a := argv[i]
+		var key := ""
+		var value = null
+		if a.begins_with("--"):
+			key = a.substr(2)
+			if key.contains("="):
+				value = key.split("=", true, 1)[1]
+				key = key.split("=", true, 1)[0]
+			elif i + 1 < argv.size() and not argv[i + 1].begins_with("--"):
+				value = argv[i + 1]
+				i += 1
+			key = key.replace("-", "_")
+		if key == "research_mark_after" and value != null:
+			wait = maxf(float(value), 0.0)
+			if first_wait == null:
+				first_wait = wait
+		elif key == "research_mark" and value != null and str(value).strip_edges() != "":
+			steps.append({"kind": "mark", "label": str(value).strip_edges(), "wait": wait})
+		i += 1
+	for step in steps:
+		if step["wait"] == null:
+			step["wait"] = first_wait if first_wait != null else 1.0
+	if options.has("research_end"):
+		steps.append({"kind": "end", "wait": maxf(float(options.get("research_end_after", 1.0)), 0.0)})
+	return steps
+
+
+# ------------------------------------------------------------------ the calls --
+func _call(method: String, path: String, body, what: String, done: Callable, failed := Callable(),
+		check := Callable()) -> void:
+	# ``check``, when given, is asked just before the call is sent: "" to send it, or why not.
+	_queue.append({"method": method, "path": path, "body": body, "what": what, "done": done, "failed": failed,
+		"check": check})
+	_pump()
+
+
+func _headers() -> PackedStringArray:
+	return PackedStringArray(["Authorization: Bearer " + _token, "Content-Type: application/json",
+		"Accept: application/json"])
+
+
+func _pump() -> void:
+	while not _busy and not _queue.is_empty():
+		var c: Dictionary = _queue[0]
+		var why := str((c["check"] as Callable).call()) if (c["check"] as Callable).is_valid() else ""
+		var err := OK
+		if why == "":
+			var method := HTTPClient.METHOD_POST if c["method"] == "POST" else HTTPClient.METHOD_GET
+			var data := JSON.stringify(c["body"]) if c["body"] != null else ""
+			err = _write.request(base + str(c["path"]), _headers(), method, data)
+			if err == OK:
+				_busy = true
+				return
+			why = "the call could not be made (error %d)" % err
+		_queue.pop_front()
+		_error("%s: %s" % [c["what"], why])
+		if (c["failed"] as Callable).is_valid():
+			(c["failed"] as Callable).call()
+
+
+func _on_written(result: int, code: int, _headers_in: PackedStringArray, body: PackedByteArray) -> void:
+	_busy = false
+	var c: Dictionary = _queue.pop_front() if not _queue.is_empty() else {}
+	var problem := _problem(result, code, body)
+	if problem != "":
+		_error("%s: %s" % [c.get("what", "research"), problem])
+		if c.has("failed") and (c["failed"] as Callable).is_valid():
+			(c["failed"] as Callable).call()
+	elif c.has("done"):
+		(c["done"] as Callable).call(_json(body.get_string_from_utf8()))
+	_pump()
+
+
+func _problem(result: int, code: int, body: PackedByteArray) -> String:
+	# What went wrong, plainly; "" when nothing did.
+	if result != HTTPRequest.RESULT_SUCCESS:
+		var words := {HTTPRequest.RESULT_CANT_CONNECT: "cannot connect", HTTPRequest.RESULT_CANT_RESOLVE: "cannot resolve the name",
+			HTTPRequest.RESULT_CONNECTION_ERROR: "the connection failed", HTTPRequest.RESULT_TIMEOUT: "no answer in time",
+			HTTPRequest.RESULT_REDIRECT_LIMIT_REACHED: "it answered with a redirect (not followed)",
+			HTTPRequest.RESULT_TLS_HANDSHAKE_ERROR: "the TLS handshake failed"}
+		return "%s (%s)" % [words.get(result, "the request failed (%d)" % result), base]
+	if code >= 200 and code < 300:
+		return "" if _json(body.get_string_from_utf8()) != null else "the answer is not JSON"
+	var said := body.get_string_from_utf8().strip_edges()
+	var answer = _json(said)
+	if typeof(answer) == TYPE_DICTIONARY and answer.has("error"):
+		said = str(answer["error"])
+	elif typeof(answer) == TYPE_DICTIONARY and answer.has("detail"):
+		said = str(answer["detail"])
+	var meaning := {401: "the token was refused", 403: "refused", 404: "not found", 400: "the request was refused"}
+	return "HTTP %d, %s: %s" % [code, meaning.get(code, "an error"), _scrub(said.left(160))]
+
+
+static func _json(text: String):
+	var j := JSON.new()
+	return j.data if j.parse(text) == OK else null
+
+
+func _scrub(text: String) -> String:
+	return text.replace(_token, "[token]") if _token != "" else text
+
+
+# ------------------------------------------------------------------ sessions --
+func _on_sessions(answer) -> void:
+	# The API answers; a session this researcher left open (the client closed) is taken up.
+	if typeof(answer) != TYPE_ARRAY:
+		return
+	var open_count := 0
+	var mine := {}
+	for info in answer:
+		if typeof(info) != TYPE_DICTIONARY or info.get("ended", null):
+			continue
+		open_count += 1
+		for p in info.get("participants", []):
+			if typeof(p) == TYPE_DICTIONARY and str(p.get("name", "")) == visit.my_name \
+					and float(info.get("started", 0.0)) >= float(mine.get("started", -1.0)):
+				mine = info
+	if session_id == "" and not mine.is_empty():
+		session_id = str(mine["id"])
+		session_started = float(mine.get("started", Time.get_unix_time_from_system()))
+		_say("session %s is still open: taken up (F4 ends it)" % session_id)
+	else:
+		_say("research API answers: %d sessions in the record, %d open" % [answer.size(), open_count])
+
+
+func begin(title: String) -> void:
+	title = title.strip_edges()
+	if not on:
+		return
+	if title == "":
+		_error("a session needs a title")
+		return
+	if session_id != "":
+		_error("session %s is open: end it first (F4)" % session_id)
+		return
+	var body := {"title": title, "protocol": protocol, "participants": participants, "learn": learn,
+		"notes": "", "live": true, "who": visit.my_name}
+	if blind:
+		body["meta"] = {"blind": true}
+	_call("POST", "/api/research/sessions", body, "begin session", func(answer):
+		if typeof(answer) != TYPE_DICTIONARY or str(answer.get("id", "")) == "":
+			_error("begin session: the answer has no id")
+			_stop_script()
+			return
+		session_id = str(answer["id"])
+		session_started = Time.get_unix_time_from_system()
+		_say("session %s begun: %s" % [session_id, title])
+		_start_script(), _stop_script,
+		func(): return "" if session_id == "" else "session %s is open: end it first (F4)" % session_id)
+
+
+func end_session(reason: String) -> void:
+	if not on:
+		return
+	if session_id == "":
+		_error("no session is open")
+		return
+	var sid := session_id
+	_call("POST", "/api/research/sessions/%s/end" % sid.uri_encode(), {"reason": reason, "who": visit.my_name},
+		"end session", func(answer):
+			if session_id == sid:
+				session_id = ""
+			var rows := ""
+			if typeof(answer) == TYPE_DICTIONARY and answer.get("first_seq", null) != null and answer.get("last_seq", null) != null:
+				rows = ", rows %d to %d" % [int(answer["first_seq"]), int(answer["last_seq"])]
+			_say("session %s ended%s" % [sid, rows]))
+
+
+func mark(label: String) -> void:
+	label = label.strip_edges()
+	if not on or label == "":
+		return
+	_call("POST", "/api/research/markers", {"label": label, "note": "", "who": visit.my_name}, "marker",
+		func(row): _say("marker '%s' · seq %s%s" % [label, _seq(row), "" if session_id != "" else " (no session open)"]))
+
+
+func note(text: String) -> void:
+	text = text.strip_edges()
+	if not on or text == "":
+		return
+	_call("POST", "/api/research/notes", {"text": text, "who": visit.my_name}, "note",
+		func(row): _say("note · seq %s" % _seq(row)))
+
+
+func _seq(row) -> String:
+	return str(int(row["seq"])) if typeof(row) == TYPE_DICTIONARY and row.get("seq", null) != null else "?"
+
+
+# --------------------------------------------------------------- the script --
+func joined() -> void:
+	# Like --say: the scripted protocol starts once the visit is in the world.
+	if not on or _scripted_begun:
+		return
+	_scripted_begun = true
+	if visit.args.get("research_begin", true) is String:
+		begin(str(visit.args["research_begin"]))
+	elif visit.args.has("research_begin"):
+		_error("--research-begin needs a title")
+	else:
+		_start_script()
+
+
+func _start_script() -> void:
+	if not _script.is_empty() and _script_at < 0.0:
+		_script_at = _now() + float(_script[0]["wait"])
+
+
+func _stop_script() -> void:
+	if not _script.is_empty():
+		_error("the scripted steps were not taken: the session did not begin")
+	_script.clear()
+	_script_at = -1.0
+
+
+func _run_script() -> void:
+	if _script.is_empty() or _script_at < 0.0 or _now() < _script_at:
+		return
+	var step: Dictionary = _script.pop_front()
+	if step["kind"] == "mark":
+		mark(str(step["label"]))
+	else:
+		end_session("scripted end")
+	_script_at = _now() + float(_script[0]["wait"]) if not _script.is_empty() else -1.0
+
+
+func _now() -> float:
+	return Time.get_ticks_msec() / 1000.0
+
+
+# ----------------------------------------------------------- the observer --
+func _poll_state() -> void:
+	if blind or not on or not panel.visible or _polling or _now() < _next_poll:
+		return
+	_next_poll = _now() + POLL_SECONDS
+	if _poll.request(base + "/api/research/state", _headers(), HTTPClient.METHOD_GET) == OK:
+		_polling = true
+
+
+func _on_polled(result: int, code: int, _headers_in: PackedStringArray, body: PackedByteArray) -> void:
+	_polling = false
+	var problem := _problem(result, code, body)
+	if problem != "":
+		if problem != _poll_error:
+			_error("observer: %s" % problem)
+		_poll_error = problem
+		panel.error = problem
+	else:
+		_poll_error = ""
+		panel.error = ""
+		var row = _json(body.get_string_from_utf8())
+		panel.row = row if typeof(row) == TYPE_DICTIONARY else {}
+	panel.queue_redraw()
+
+
+# --------------------------------------------------------------------- keys --
+func typing() -> bool:
+	return _entry != null and _entry.has_focus()
+
+
+func key(code: int) -> bool:
+	# Research keys; true when the key was one of them.
+	if not on:
+		if code == KEY_F2 or code == KEY_F3 or code == KEY_F4 or code == KEY_F5 or code == KEY_F6:
+			visit._log("[color=orange]research mode is off (start with --research and a token)[/color]")
+			return true
+		return false
+	if _palette_open:
+		if code >= KEY_1 and code <= KEY_9:
+			var i := code - KEY_1
+			if i < labels.size():
+				mark(labels[i])
+				_close_palette()
+			return true
+		if code == KEY_0 or code == KEY_KP_0 or code == KEY_ENTER or code == KEY_KP_ENTER:
+			_close_palette()
+			_ask("label", "Marker label (Enter drops it, Esc cancels):")
+			return true
+		if code == KEY_ESCAPE or code == KEY_F5:
+			_close_palette()
+			return true
+	match code:
+		KEY_F2:
+			if blind:
+				_say("blind: the observer panel is off for this visit")
+			else:
+				panel.visible = not panel.visible
+				_next_poll = 0.0
+			return true
+		KEY_F3:
+			if session_id != "":
+				_error("session %s is open: end it first (F4)" % session_id)
+			else:
+				_ask("title", "Session title (Enter begins it, Esc cancels):")
+			return true
+		KEY_F4:
+			if session_id == "":
+				_error("no session is open")
+			elif _now() < _end_armed_until:
+				_end_armed_until = 0.0
+				end_session("ended from the visit")
+			else:
+				_end_armed_until = _now() + CONFIRM_END_SECONDS
+				_say("F4 again to end session %s" % session_id)
+			return true
+		KEY_F5:
+			_palette_open = true
+			var lines := ["Marker:"]
+			for i in labels.size():
+				lines.append("%d  %s" % [i + 1, labels[i]])
+			lines.append("0  type a label        Esc  close")
+			_palette.text = "\n".join(lines)
+			_palette.visible = true
+			return true
+		KEY_F6:
+			_ask("note", "Note (Enter writes it, Esc cancels):")
+			return true
+	return false
+
+
+func _close_palette() -> void:
+	_palette_open = false
+	_palette.visible = false
+
+
+func _ask(what: String, prompt: String) -> void:
+	_entry_for = what
+	_prompt.text = prompt
+	_prompt.visible = true
+	_entry.text = ""
+	_entry.visible = true
+	_entry.grab_focus()
+
+
+func _on_entry(text: String) -> void:
+	var what := _entry_for
+	_close_entry()
+	match what:
+		"title":
+			begin(text)
+		"label":
+			mark(text)
+		"note":
+			note(text)
+
+
+func _on_entry_key(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
+		_close_entry()
+		_entry.accept_event()
+
+
+func _close_entry() -> void:
+	_entry_for = ""
+	_entry.text = ""
+	_entry.release_focus()
+	_entry.visible = false
+	_prompt.visible = false
+
+
+# ----------------------------------------------------------------------- HUD --
+func _say(text: String) -> void:
+	text = _scrub(text)
+	_feed.append([text, _now() + FEED_SECONDS, false])
+	visit._log("[color=#56b4e9]research: %s[/color]" % text)
+
+
+func _error(text: String) -> void:
+	text = _scrub(text)
+	_feed.append([text, _now() + ERROR_SECONDS, true])
+	visit._log("[color=orange]research error: %s[/color]" % text)
+
+
+func _make_ui() -> void:
+	# Top right: the session line, the confirmations under it, then the observer panel
+	# (moved left of a book's page when one is open: _place). Above the crosshair: the
+	# marker palette and the line typed for a title, a label or a note. The status line,
+	# the help and the films stay at the left, the talk at the bottom left.
+	var layer := CanvasLayer.new()
+	layer.layer = 2
+	add_child(layer)
+	_hud = _label(15)
+	_hud.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_hud.size = Vector2(600, 22)
+	layer.add_child(_hud)
+	_feed_label = RichTextLabel.new()
+	_feed_label.bbcode_enabled = true
+	_feed_label.scroll_active = false
+	_feed_label.autowrap_mode = TextServer.AUTOWRAP_OFF        # one line each; the talk log has it all
+	_feed_label.size = Vector2(600, 66)
+	_feed_label.visible = false
+	_feed_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_feed_label.add_theme_font_size_override("normal_font_size", 14)
+	_feed_label.add_theme_constant_override("outline_size", 4)
+	_feed_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
+	layer.add_child(_feed_label)
+	# Set before they are in the tree, so these positions are offsets from the centre.
+	_palette = _label(16)
+	_palette.set_anchors_preset(Control.PRESET_CENTER)
+	_palette.position = Vector2(-100, -134)
+	layer.add_child(_palette)
+	_prompt = _label(15)
+	_prompt.set_anchors_preset(Control.PRESET_CENTER)
+	_prompt.position = Vector2(-260, -134)
+	layer.add_child(_prompt)
+	_entry = LineEdit.new()
+	_entry.set_anchors_preset(Control.PRESET_CENTER)
+	_entry.position = Vector2(-260, -110)
+	_entry.size = Vector2(520, 32)
+	_entry.visible = false
+	_entry.text_submitted.connect(_on_entry)
+	_entry.gui_input.connect(_on_entry_key)
+	layer.add_child(_entry)
+	panel = ObserverPanel.new()
+	panel.visible = false
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(panel)
+
+
+func _label(font: int) -> Label:
+	var l := Label.new()
+	l.add_theme_font_size_override("font_size", font)
+	l.add_theme_constant_override("outline_size", 4)
+	l.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	l.visible = false
+	return l
+
+
+func _place() -> void:
+	var size := get_viewport().get_visible_rect().size
+	var page = visit.media_view.get("_page") if visit.media_view != null else null
+	var right := size.x - 12.0
+	if page is Control and page.visible:            # a book's page (visit_media.gd) is on the right
+		right = size.x - 528.0
+	_hud.position = Vector2(size.x - 12.0 - _hud.size.x, 8.0)      # above the page's top
+	_feed_label.position = Vector2(right - _feed_label.size.x, 30.0)
+	panel.position = Vector2(right - ObserverPanel.WIDTH, 100.0)
+
+
+func _process(_delta: float) -> void:
+	if not on:
+		return
+	_run_script()
+	_poll_state()
+	var parts := ["RESEARCH"]
+	if session_id != "":
+		var seconds := maxi(int(Time.get_unix_time_from_system() - session_started), 0)
+		parts.append("session %s" % session_id)
+		parts.append("%d:%02d:%02d" % [seconds / 3600, (seconds / 60) % 60, seconds % 60] if seconds >= 3600
+			else "%02d:%02d" % [seconds / 60, seconds % 60])
+		if not learn:
+			parts.append("not learned from")
+	else:
+		parts.append("no session (F3 begins one)")
+	if blind:
+		parts.append("blind")
+	_hud.text = "   ".join(parts)
+	var now := _now()
+	_feed = _feed.filter(func(item): return float(item[1]) > now)
+	var lines := []
+	for item in _feed.slice(-3):
+		var text := str(item[0])
+		text = (text.left(FEED_CHARS - 1) + "…" if text.length() > FEED_CHARS else text).replace("[", "[lb]")
+		lines.append("[color=#e69f00]error: %s[/color]" % text if item[2] else text)
+	var shown := "[right]%s[/right]" % "\n".join(lines) if not lines.is_empty() else ""
+	if _feed_label.text != shown:
+		_feed_label.text = shown
+	_place()
+	if panel.visible:
+		panel.size = Vector2(ObserverPanel.WIDTH, panel.height())
+		panel.queue_redraw()
+
+
+# ----------------------------------------------------------- the panel --
+class ObserverPanel extends Control:
+	# Its inside, from the newest state row: affect, needs, confidence, disturbance, sleep
+	# and the top of its policy. Every value is a number and a word beside its bar; colour
+	# never carries meaning alone (blue/orange for valence's sign, which the sign says too).
+	const WIDTH := 340.0
+	const ROW := 18.0
+	const FONT := 13
+	var row: Dictionary = {}
+	var error := ""
+
+	func _items() -> Array:
+		var items := []
+		var data: Dictionary = row.get("data", {}) if typeof(row.get("data", {})) == TYPE_DICTIONARY else {}
+		var head := "Observer"
+		if row.has("seq"):
+			var age := maxf(Time.get_unix_time_from_system() - float(row.get("t", 0.0)), 0.0)
+			head += "   state #%d, %s" % [int(row["seq"]), ("%d s old" % age) if age < 10.0 else ("STALE, %d s old" % age)]
+		items.append(["head", head])
+		if error != "":
+			items.append(["text", "cannot read its state:"])
+			var line := ""
+			for word in error.split(" "):
+				if line != "" and (line + " " + word).length() > 46:
+					items.append(["text", line])
+					line = ""
+				line = word if line == "" else line + " " + word
+			items.append(["text", line])
+			return items
+		if data.is_empty():
+			items.append(["text", "no state sampled yet"])
+			return items
+		var awake := "ASLEEP" if bool(data.get("asleep", false)) else "awake"
+		var night := str(data.get("night", "")) if data.get("night", null) != null else ""
+		items.append(["text", awake + ("   night: " + night if night != "" else "")])
+		var v = data.get("valence", null)
+		if v != null:
+			items.append(["bar", "valence", float(v), true, "%+.2f %s" % [float(v),
+				"pleasant" if float(v) > 0.05 else ("unpleasant" if float(v) < -0.05 else "neutral")]])
+		for k in ["arousal", "confidence", "disturbance"]:
+			if data.get(k, null) != null:
+				items.append(["bar", k, float(data[k]), false, "%.2f" % float(data[k])])
+		var needs = data.get("needs", {})
+		if typeof(needs) == TYPE_DICTIONARY and not needs.is_empty():
+			items.append(["sub", "needs   (0 met, 1 pressing)"])
+			for k in needs:
+				if needs[k] != null:
+					items.append(["bar", str(k), float(needs[k]), false, "%.2f" % float(needs[k])])
+		var policy = data.get("policy", {})
+		if typeof(policy) == TYPE_DICTIONARY and not policy.is_empty():
+			var ranked := []
+			for k in policy:
+				if policy[k] != null:
+					ranked.append([str(k), float(policy[k])])
+			ranked.sort_custom(func(a, b): return a[1] > b[1])
+			items.append(["sub", "policy, top three"])
+			for i in mini(3, ranked.size()):
+				items.append(["text", "%d.  %s   %d%%" % [i + 1, ranked[i][0], roundi(ranked[i][1] * 100.0)]])
+		var where := []
+		for k in ["place", "posture", "holding"]:
+			if data.get(k, null) != null and str(data[k]) != "":
+				where.append(("holding " if k == "holding" else "") + str(data[k]))
+		if not where.is_empty():
+			items.append(["text", " · ".join(where)])
+		return items
+
+	func height() -> float:
+		return _items().size() * ROW + 12.0
+
+	func _draw() -> void:
+		var font := ThemeDB.fallback_font
+		var items := _items()
+		draw_rect(Rect2(Vector2.ZERO, size), Color(0.05, 0.05, 0.08, 0.86))
+		var y := 6.0
+		for item in items:
+			var base_y := y + ROW - 5.0
+			match item[0]:
+				"head":
+					draw_string(font, Vector2(8, base_y), item[1], HORIZONTAL_ALIGNMENT_LEFT, WIDTH - 16, FONT + 1, Color(1, 1, 1))
+				"sub":
+					draw_string(font, Vector2(8, base_y), item[1], HORIZONTAL_ALIGNMENT_LEFT, WIDTH - 16, FONT, Color(0.8, 0.8, 0.8))
+				"text":
+					draw_string(font, Vector2(14, base_y), item[1], HORIZONTAL_ALIGNMENT_LEFT, WIDTH - 22, FONT, Color(1, 1, 1))
+				"bar":
+					draw_string(font, Vector2(14, base_y), item[1], HORIZONTAL_ALIGNMENT_LEFT, 92, FONT, Color(1, 1, 1))
+					var track := Rect2(110, y + 4, 104, ROW - 8)
+					draw_rect(track, Color(0.25, 0.25, 0.3, 0.9))
+					var value: float = item[2]
+					if item[3]:                                   # -1 .. 1 from the middle
+						var mid := track.position.x + track.size.x * 0.5
+						var w := clampf(value, -1.0, 1.0) * track.size.x * 0.5
+						draw_rect(Rect2(minf(mid, mid + w), track.position.y, absf(w), track.size.y), BLUE if value >= 0.0 else ORANGE)
+						draw_line(Vector2(mid, track.position.y - 2), Vector2(mid, track.end.y + 2), Color(1, 1, 1), 1.0)
+					else:
+						draw_rect(Rect2(track.position, Vector2(clampf(value, 0.0, 1.0) * track.size.x, track.size.y)), SKY)
+					draw_rect(track, Color(0.85, 0.85, 0.85), false, 1.0)
+					draw_string(font, Vector2(222, base_y), item[4], HORIZONTAL_ALIGNMENT_LEFT, WIDTH - 226, FONT, Color(1, 1, 1))
+			y += ROW

@@ -196,6 +196,7 @@ and everything as the server's ticks describe them.
 * **VR**: OpenXR via SteamVR, Oculus/Meta or WMR runtimes. Start Godot with
   `--xr-mode on`. The left stick walks, the right trigger uses what you look at, and
   you talk with `--mic`.
+* **Research**: a researcher's visit (sessions, markers, notes, the observer panel, blind mode) is in `docs/research/visiting.md`.
 
 ## Scenarios
 
