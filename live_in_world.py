@@ -412,6 +412,8 @@ class Living:
         self.timing = {"ticks": 0, "seconds": 0.0, "world_seconds": 0.0, "brain_seconds": 0.0}
         self.replies: list = []                   # (tick, heard, speaker, reply)
         self.nights: list = []                    # NightReport of each night lived
+        from brain.embodiment.addressee import Addressee
+        self.addressee = Addressee()              # whom a line is said to (it answers its own)
         # <<< life
         if self.research is not None:                                        # research
             self.research.life_start(
@@ -706,10 +708,13 @@ class Living:
             # but not answered: nobody on a screen is talking to it.
             spoken = [h for h in obs.heard
                       if h.text and not h.own and h.speaker not in MEDIA_SPEAKERS]
-            reply, result, said = None, None, None
-            if spoken:
-                # Its owner's words before anyone else's (the household chatters too).
-                said = next((h for h in reversed(spoken) if h.speaker == self.owner), spoken[-1])
+            reply, result = None, None
+            # The line most likely said to it (brain/embodiment/addressee.py): naming it,
+            # facing it, near, a reply to it, its owner's or a session participant's; lines
+            # between other people are heard (perceived below), not answered.
+            said = self.addressee.choose(obs, spoken, name=self.identity.name, owner=self.owner,
+                                         participants=self._session_participants())
+            if said is not None:
                 # >>> life: only its owner names it; it keeps the name it is given
                 given = self.identity.hear(said.text, said.speaker, self.owner)
                 if given:
@@ -878,6 +883,13 @@ class Living:
 
         return held_journal(journal)
     # <<< research
+
+    def _session_participants(self) -> set:
+        """The people in its open research sessions, if it keeps a research record (a
+        hook for whom it answers; ``brain.embodiment.addressee.session_participants``)."""
+        from brain.embodiment.addressee import session_participants
+
+        return session_participants(getattr(self, "research", None))
 
     # >>> life -------------------------------------------------- acting, timing, sound
     def _send(self, action, kind: str):

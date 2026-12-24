@@ -1,0 +1,190 @@
+# Research: the household during an experiment, and whom the entity answers
+
+The entity lives with a household of small models playing people (Mara, Teo, Ilse and
+Nell, `docs/people.md`). In ordinary life they come and go, greet it, chat and put films
+on. During a research session that is noise: two sessions of the same protocol would
+differ in who happened to be talking nearby. Two things keep a session controlled:
+
+1. **Household modes**: the owner, a researcher or a protocol step sets the household
+   `quiet`, sends them `elsewhere`, or sends them `away`, and back to `normal` after.
+2. **Addressee estimation**: the entity answers the line most likely said *to it*, so a
+   researcher's question is not lost under household chatter, and talk between other
+   people is heard but not answered.
+
+Both work the same in the reference world (`world/`) and the realistic world (Godot,
+`world/realistic/`).
+
+## Household modes
+
+| Mode | What the people do |
+|---|---|
+| `normal` | Their day as usual. Anyone who was away comes back into the part of their day they would be in, walking in from the gate. |
+| `quiet` | They stay and carry on with their day, but **start no conversation**: no greetings, none of their routine's lines, no film or radio put on, no small talk. They **answer only the entity** when it speaks to them; a visitor's question to them goes unanswered. |
+| `elsewhere` | They **leave the session's room and keep out of it**: steps that would take them in are skipped, nothing is fetched from there, and a model playing them cannot send them in. Elsewhere in the house they carry on as usual. |
+| `away` | They **leave the house** (waking, putting down what they hold, walking out of the gate) and stay out. Their day goes on without them until the mode ends. |
+
+- **For everyone, or for some.** `people` names them (`["Mara", "Teo"]`); omitted or
+  `"all"` means everyone. The status is `"mixed"` when they differ.
+- **The session's room** (`elsewhere`) is `room` (`"living room"`, `"kitchen"`, ...; a
+  waypoint or piece of furniture names the room it is in), or by default the room the
+  entity is in when the mode is set. It stays that room until the mode is set again.
+- **Walking or at once.** People walk out, so the entity may see and hear them go.
+  `immediate: true` puts them there at once instead (out of the room, out of the house,
+  or, back to `normal`, where their day has them).
+- **Etiquette.** In `quiet` and `elsewhere` nobody of the household talks over a visitor
+  who is speaking near the entity (within 6 m, or in its room): a reply that is due waits
+  until the visitor has finished, and a moment more (5 ticks, 1 s).
+- **Back to normal.** People who were kept out pick up the part of their day they are in
+  from its start, without saying its lines again (Nell goes back to the stove; Mara does
+  not announce the bread a second time).
+- **A scenario outranks a mode.** While a world scenario scripts the people
+  (`world/scenarios.py`, `scenarios.gd`), they follow the script; the mode applies again
+  when it is over (someone a scenario put back in the house while `away` walks out again).
+- **Hosted people.** A person played by a model through the person-runner is held to the
+  mode by the world: in `quiet` a line that answers no one and a `talk` goal are refused;
+  in `elsewhere` a goal into the room is refused; in `away` every goal is. The runner tells
+  the model ("The owner has asked everyone to keep quiet for now ...") so it stops trying.
+
+### What the entity perceives, and what is recorded
+
+The entity is never told the mode. It perceives what it would notice: people walking out,
+their steps and the door, and, in its observation's `events`, someone leaving the room it
+is in (`"Mara left the kitchen"`, `"someone left the kitchen"` when it does not know their
+name, `"Mara left"` at the gate) and someone coming back in after a mode ends (`"Nell came
+into the kitchen"`). Visitors get the same events.
+
+Every change is a **household event** the world keeps (the last 500) and reports:
+
+```json
+{"tick": 1203, "clock": 18.07, "day": 1, "kind": "mode", "mode": "elsewhere",
+ "people": ["Ilse", "Nell"], "room": "kitchen", "immediate": false, "by": "R03"}
+{"tick": 1215, "clock": 18.07, "day": 1, "kind": "moved", "person": "Nell",
+ "from": "kitchen", "to": "hall", "mode": "elsewhere"}
+```
+
+`moved` events record when each person actually left (or came back): the time a mode took
+to work is part of the data. The **status** (every person's mode, room, presence and
+room now; the household's mode; the last 50 events) comes back with every change, and:
+
+- the realistic world: in the admin `hello` and `household` replies, as `household_modes`
+  (and each person in `household` has `mode` and `room`);
+- the reference world: `/api/state` (as `household_modes`) and the message below with no
+  `mode`. (Its admin `hello`, where a world has it, should carry it as `household_modes`
+  too.)
+
+A protocol records the reply of each step it runs; a researcher's PC can poll the status.
+
+### The admin message
+
+The same message in both worlds, on any connection, with the world's **admin token**
+(as for the scenarios and for hosting people; a being never has it):
+
+```
+-> {"type": "household_mode", "id": 7, "token": T, "mode": "elsewhere",
+    "people": ["Mara", "Teo"], "room": "living room", "immediate": false, "by": "R03"}
+<- {"type": "household_mode", "id": 7, "ok": true, "event": {...}, "household": {status}}
+
+-> {"type": "household_mode", "id": 8, "token": T}                  (no mode: the status)
+<- {"type": "household_mode", "id": 8, "ok": true, "household": {status}}
+
+<- {"type": "error", "id": 7, "error": "this world wants an admin token"}
+<- {"type": "error", "id": 7, "error": "no household mode 'loud'; one of normal, quiet, elsewhere, away"}
+```
+
+`by` (optional, up to 40 characters) is kept in the event: a pseudonym, never a real name.
+
+### From Python, and from a protocol
+
+```python
+from world.household_control import set_household, household_status
+
+set_household("ws://worldpc:8800", "quiet", token=T, by="R03")      # either world, over its socket
+set_household(realistic_world, "elsewhere", room="living room")     # a RealisticWorld (its token)
+set_household(world, "away", people=["Teo"], immediate=True)        # an in-process World
+household_status("ws://worldpc:8800", token=T)
+```
+
+`set_household` returns `{"ok", "event", "household"}`; it raises `PermissionError`
+without the admin token and `ValueError` for a request the world refuses (an unknown mode,
+person or room; `elsewhere` with no room named and no entity in the house). Without
+`token` it finds one as `world.realistic_client.admin_token_from` does
+(`$WORLD_ADMIN_TOKEN`, or the world PC's own token file).
+
+A protocol step for it, for `brain/research/protocol.py` to add (the step is not in the
+protocol runner yet):
+
+```toml
+[[steps]]
+do = "household"
+mode = "elsewhere"            # normal | quiet | elsewhere | away (required)
+people = ["Mara", "Teo"]      # default: everyone
+room = "living room"          # elsewhere only; default: the entity's room
+immediate = false             # default false: they walk
+```
+
+`household_control.check_step(args, household_names)` returns its problems (empty when it
+can run; the runner's checking can call it), and `run_step(target, args, token=, by=)`
+runs it against the target's world (any of the three targets above) and returns the row to
+record: `{"kind": "household", "data": {"event": ..., "household": ...}}`. A protocol that
+sets a mode should set `normal` again before it ends.
+
+### Limits
+
+- **Paths.** Someone keeping out of a room may still pass through it when it is the only
+  way (the hall, on the way out of the house).
+- **Walls.** In `elsewhere`, voices from other rooms still carry, muffled, as they would.
+  Use `quiet` (or `away`) to silence them.
+- **What is already on.** `quiet` stops people putting a film or the radio on; one already
+  playing plays on. Stop it with the admin `control` message (`op: "stop"`).
+- **Their models.** A small model may keep proposing what the mode refuses; each refusal
+  is logged by the runner and changes nothing in the world.
+
+## Whom the entity answers
+
+`brain/embodiment/addressee.py` (`Addressee`, used by `live_in_world.py` each tick). Before
+it, the entity answered its owner's words first, else whoever spoke last. Now each line
+heard in a moment (a film's lines excepted: those are never answered) is scored by cues a
+listener has: its own senses and its own recent talk, never the world's truth.
+
+| Cue | Value | Weight |
+|---|---|---|
+| `names_it`: the line calls it by its current name | 1 as a vocative ("Nova, ...", "..., Nova?", "hey Nova"), 0.5 named elsewhere in the line (capitalised, as a name) | +4.0 |
+| `names_other`: the line calls someone else by a name it knows (a name it has heard a speaker go by or seen on a face), and not it | 1 vocative, 0.5 named elsewhere (capitalised: "a question for the owner" names no one) | -4.0 |
+| `facing`: the speaker, if it sees them, faces it | cos of how far they are turned from it: 1 facing, 0 side-on, -1 back turned; 0 unseen | +1.5 |
+| `near` | 1 within 1.5 m, -1 at 6 m and beyond, linear between | +1.0 |
+| `reply`: it spoke to this speaker in the last 12 s | 1; 0.5 if it last spoke to no one in particular | +2.0 |
+| `reply_to_other`: someone else called this speaker by name in the last 12 s | 1 | -2.0 |
+| `engaged`: it is talking with someone else (it answered them, or they named it, in the last 12 s) | 1 for anyone outside that conversation | -1.5 |
+| `loud`: a voice raised for its distance, or muffled by walls | `loudness x (1 + distance) - 1`, in [-1, 1] | +0.5 |
+| `recency`: later in the moment | 0 first line ... 1 last line (one line: 1) | +0.25 |
+| `owner`: its owner | 1 | +1.0 |
+| `participant`: someone in an open research session (not of the household) | 1 | +1.0 |
+
+The score is the weighted sum. A line below the **threshold (-1.0)** is not for it: it is
+heard and perceived like any sound of the house, but not answered. The best line above
+it is answered; **ties go to the owner's line**, then to the later one. There is no
+chance anywhere: the same moments give the same choices.
+
+- **One person speaking to it, as before.** A line with nothing against it scores about
+  0 and is answered, whoever says it.
+- **No longer answered.** A line that calls someone else by name ("Teo, shall we play
+  ball?"); a reply to someone else ("Yes! I'll get it." just after that); a line from
+  someone far off with their back turned; a line from someone else cutting into a
+  conversation it is having, unless they are close, face it or name it.
+- **Its name.** A being with no name yet is never named; once its owner names it, the
+  new name counts at once (`Identity.name`). Naming still works only from the owner's
+  words (`brain/embodiment/identity.py`), and only from a line it answers.
+- **Participants.** `Living._session_participants()` reads the names of the open
+  sessions' participants from the life's research record when it has one
+  (`ResearchRecord.open_sessions`), the household's role excepted; without a record, no
+  one is a participant.
+- **Weights.** `Weights` in the module; a life's are `living.addressee.weights`, and
+  `Weights.from_dict({...})` makes a set from a settings file (the defaults, with the
+  named ones changed). `living.addressee.explain()` gives the last moment's lines with
+  their cues, scores and which was chosen, for a record or a page.
+
+`tests/test_household_control.py` checks the modes over scripted minutes of the reference
+world (and `quiet` and `elsewhere` in Godot), the admin token, the events and the status,
+and the addressee rules (a researcher's line naming it beats later chatter, a line between
+two people is not answered, the owner's line wins ties, one speaker is answered as before),
+in a life too.

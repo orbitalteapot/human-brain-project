@@ -30,6 +30,15 @@ is moved while someone is out.
 
 People are never stuck for good: if a step makes no progress for eight seconds they
 skip the waypoint, and after twenty they step there directly (documented, rare).
+
+**Household modes** (``world/household_control.py``, ``docs/research/household.md``): for
+an experiment the owner or a protocol sets the household ``normal``, ``quiet`` (they stay,
+start no conversation, put nothing on, and answer only the being), ``elsewhere`` (they
+leave the session's room and keep out of it) or ``away`` (they walk out of the house and
+stay out); per person or all (``Person.set_mode``). A scenario's script outranks a mode.
+In ``quiet`` and ``elsewhere`` nobody talks over a visitor who is speaking near the being.
+Beings and visitors in a room someone leaves are told so (``"Mara left the living
+room"``), as they would notice it.
 """
 
 from __future__ import annotations
@@ -133,6 +142,17 @@ PLANS: Dict[str, Tuple[bool, str, List[tuple]]] = plans_of(load_household())
 
 SEARCH_ORDER = ("living room", "kitchen", "study", "bedroom", "hall", "garden")
 
+#: Household modes (world/household_control.py): what each does is in Person.set_mode.
+MODES = ("normal", "quiet", "elsewhere", "away")
+#: Where someone keeping out of the session's room goes, in order (the first not in it).
+REFUGES = ("kitchen", "study", "living room", "hall", "bedroom", "garden")
+#: A visitor who stopped speaking less than this many ticks ago is still "speaking".
+PAUSE_TICKS = 5
+#: How near the being (metres) a speaking visitor is talking to it (etiquette).
+ETIQUETTE_METRES = 6.0
+#: How long (ticks) after a mode ends someone coming back is noticed coming in.
+RETURN_TICKS = 1500
+
 
 class Person:
     """One person's routine, beliefs, and talk, stepping their body tick by tick."""
@@ -173,6 +193,14 @@ class Person:
         self._sensed_heard: List[object] = []
         self._sensed_sounds: Dict[Tuple[str, str], object] = {}
         self._sensed_events: List[str] = []
+        # Household control (world/household_control.py): normal | quiet | elsewhere | away.
+        self.mode = "normal"
+        self.mode_room: Optional[str] = None          # elsewhere: the session's room
+        self.mode_since = 0
+        self._was_zone: Optional[str] = None          # their zone after the last tick ("away")
+        self._returning_until = -1                    # coming back after a mode: noticed coming in
+        self._resume_quietly = False                  # a day resumed after a mode: without its lines
+        self._kept_out = False                        # elsewhere moved them or skipped a step
         self._init_beliefs()
 
     # -------------------------------------------------------------- beliefs --
@@ -369,13 +397,17 @@ class Person:
         if not self.character.talks:
             return
         name = other.name if other.id in self.agent.known else ""
-        self._queue(f"Oh! Hello{', ' + name if name else ''}.", soon=True)
+        self._queue(f"Oh! Hello{', ' + name if name else ''}.", soon=True, reply=other.kind == "being")
         self.conversing[other.id] = self.world.tick
 
     def answer(self, question: str, asker: Optional[Agent] = None) -> str:
         return self.world.mind.answer(self, asker, question)
 
-    def _queue(self, text: str, soon: bool = False) -> None:
+    def _queue(self, text: str, soon: bool = False, reply: bool = False) -> None:
+        """A line to say soon. ``reply``: it answers someone; in ``quiet`` nothing else is
+        said, and ``away`` says nothing (a scenario's script outranks both)."""
+        if not self.scripted and (self.mode == "away" or (self.mode == "quiet" and not reply)):
+            return
         delay = 1 if soon else 2 + self.rng.randrange(4)
         self.replies.append((self.world.tick + delay, text))
 
@@ -405,8 +437,20 @@ class Person:
         world, me = self.world, self.agent
         if not self.character.talks:
             return
+        controlled = self.mode != "normal" and not self.scripted
         for other, item in seen_agents:
             if other.kind == "person" or other.asleep or item.distance > 7.0:
+                continue
+            # quiet: no greetings, and only the being's own gestures answered; elsewhere:
+            # nothing called into the session's room
+            kept_out = self.mode == "elsewhere" and world.place.zone_at(other.x, other.y) == self.mode_room
+            if controlled and (self.mode == "quiet" or kept_out):
+                if other.gesture and (other.id, other.gesture_until) not in self.reacted:
+                    self.reacted.add((other.id, other.gesture_until))
+                    if self.mode == "quiet" and other.kind == "being" and other.gesture == "wave":
+                        self._queue("Hello there!" if other.id not in me.known else f"Hello, {other.name}!",
+                                    reply=True)
+                        self.conversing[other.id] = world.tick
                 continue
             if self.greeted.get(other.id) != world.day and item.distance < 6.0:
                 self.greeted[other.id] = world.day
@@ -484,9 +528,19 @@ class Person:
             return
         key, name = active
         self.current = key
+        if self.mode == "away":                    # out of the house: the day waits for them
+            self.routine = name
+            return
         if self.goal is not None:                  # the day goes on: the routine's next part wins
             self._end_goal("cancelled", f"time for {name}", restore=False)
-        self.plan = deque(self.world.plans[name][2])
+        present, _, steps = self.world.plans[name]
+        steps = list(steps)
+        if self._resume_quietly:                   # back after a household mode: no lines again
+            steps = [step for step in steps if step[0] != "say"]
+            self._resume_quietly = False
+        if present and not self.agent.present and (not steps or steps[0][0] != "arrive"):
+            steps.insert(0, ("arrive",))           # back from away into a part spent at home
+        self.plan = deque(steps)
         self.state = {}
         self.doing = self.routine = name
 
@@ -512,16 +566,21 @@ class Person:
         self._check_goal()
         if hasattr(world.mind, "poll"):
             for text in world.mind.poll(self):
-                self._queue(text, soon=True)
+                self._queue(text, soon=True, reply=True)
         for speaker, text, level in self.inbox:
-            if self.character.talks and self._addressed(speaker, text):
+            if self.character.talks and self._addressed(speaker, text) and self._may_answer(speaker):
                 self.conversing[speaker.id] = world.tick
                 self._respond(speaker, text)
         self.inbox = []
         self._answer_awaiting()
+        if self.mode == "elsewhere" and me.present and not self.scripted:
+            self._keep_out()
+        elif self.mode == "away" and me.present and not self.scripted \
+                and not any(step[0] == "leave" for step in self.plan):
+            self._go_away(False)                   # back in the house (a scenario set them there)
         arriving = bool(self.plan) and self.plan[0][0] == "arrive"
         action = self._run() if (me.present or arriving) else Action()
-        if me.present and not me.asleep and action.say is None:
+        if me.present and not me.asleep and action.say is None and not self._holding_back():
             due = [r for r in self.replies if r[0] <= world.tick]
             if due:
                 first = min(due)
@@ -545,7 +604,7 @@ class Person:
             return
         reply = world.mind.reply(self, speaker, text)
         if reply:
-            self._queue(reply)
+            self._queue(reply, reply=True)
         if self.hosted:
             self._note_addressed(speaker, text, "deflected" if nature.asks(text) else "template")
 
@@ -566,7 +625,7 @@ class Person:
             if all_ or tick >= entry["due"]:
                 del self._awaiting[uid]
                 if entry["fallback"]:
-                    self._queue(str(entry["fallback"]), soon=True)
+                    self._queue(str(entry["fallback"]), soon=True, reply=True)
 
     def after_tick(self) -> None:
         world, me = self.world, self.agent
@@ -595,6 +654,245 @@ class Person:
                         kinds.append(thing.kind)
         if me.present and (self.world.tick + self.stagger) % 5 == 0:
             self.look()
+        zone = world.place.zone_at(me.x, me.y) if me.present else "away"
+        if self._was_zone is not None and zone != self._was_zone:
+            self._moved(self._was_zone, zone)
+        self._was_zone = zone
+
+    # ------------------------------------------------------- household modes --
+    def set_mode(self, mode: str, room: Optional[str] = None, immediate: bool = False) -> Dict[str, object]:
+        """The household's mode for this person (``world/household_control.py``):
+
+        * ``normal`` — their day as usual (coming back if they were away);
+        * ``quiet`` — they stay and go on with their day, but start no conversation (no
+          greetings, no lines of their routine, no film put on, no small talk); they
+          answer only the being when it speaks to them, and wait while a visitor near the
+          being is speaking;
+        * ``elsewhere`` — they leave ``room`` (the session's) and keep out of it: steps
+          that would take them in are skipped, things there are not fetched;
+        * ``away`` — they leave the house (waking, putting down what they hold, walking out
+          of the gate) and stay out; the day goes on without them until the mode ends.
+
+        ``immediate``: be there at once (out of the room, out of the house, or back where
+        their day has them) instead of walking. A running scenario's script outranks the
+        mode (it applies again when the script is done). Returns their state."""
+        if mode not in MODES:
+            raise ValueError(f"a household mode is one of {MODES}")
+        world, me = self.world, self.agent
+        old = self.mode
+        self.mode, self.mode_since = mode, world.tick
+        self.mode_room = room if mode == "elsewhere" else None
+        self._was_zone = world.place.zone_at(me.x, me.y) if me.present else "away"
+        if old in ("elsewhere", "away") and mode != "away" and not (old == mode == "elsewhere"):
+            self._returning_until = world.tick + RETURN_TICKS
+        if self.scripted:
+            return self.mode_state()
+        if mode == "quiet" and old != "quiet":
+            self.replies = []                       # quiet from now: nothing already on their lips
+        if mode == "away":
+            self._go_away(immediate)
+            return self.mode_state()
+        if old == "away":                           # back: the part of the day they would be in
+            if immediate:
+                self.settle()
+                self.plan = deque(step for step in self.plan if step[0] != "say")
+                self.state = {}
+                self._was_zone = world.place.zone_at(me.x, me.y) if me.present else "away"
+            else:
+                self._resume_quietly = True
+                self.current = None
+        elif old == "elsewhere" and (self._kept_out or not self.plan):
+            self._resume_quietly = True             # what was skipped: the day's part again
+            self.current = None
+        self._kept_out = False
+        if mode == "elsewhere":
+            if self.goal is not None and any(self._leads_in(step) for step in self.plan):
+                self._end_goal("cancelled", f"keeping out of the {room}")
+            if immediate and me.present and world.place.zone_at(me.x, me.y) == room:
+                if me.holding:
+                    world.move_thing(me.holding, "floor", (me.x, me.y))
+                self._stand_now()
+                x, y = world.place.waypoints[self._refuge()]
+                me.x, me.y = world.free_spot(x, y, me.id)
+                self.state = {}
+                self._kept_out = True
+        return self.mode_state()
+
+    def mode_state(self) -> Dict[str, object]:
+        world, me = self.world, self.agent
+        return {"name": me.name, "mode": self.mode, "room": self.mode_room, "since": self.mode_since,
+                "present": me.present, "zone": world.place.zone_at(me.x, me.y) if me.present else "away",
+                "scripted": self.scripted}
+
+    def _stand_now(self) -> None:
+        me = self.agent
+        if me.seat or me.posture != "standing" or me.asleep:
+            me.posture, me.seat, me.asleep = "standing", None, False
+            me._seat_z = 0.0
+
+    def _go_away(self, immediate: bool) -> None:
+        world, me = self.world, self.agent
+        if self.goal is not None:
+            self._end_goal("cancelled", "asked to leave the house", restore=False)
+        self._awaiting.clear()
+        self.replies = []
+        self.state = {}
+        if not me.present:
+            self.plan = deque()
+            return
+        if immediate:
+            if me.holding:
+                world.move_thing(me.holding, "floor", (me.x, me.y))
+            self._stand_now()
+            me.present = False
+            self.plan = deque()
+        else:
+            steps: List[tuple] = [("verb", "wake")] if me.asleep else []
+            steps += [("screen", "stop"), ("stand",), ("put_away",), ("leave",)]
+            self.plan = deque(steps)
+        self.doing = "going out"
+
+    def _may_answer(self, speaker: Agent) -> bool:
+        """quiet: only the being is answered; away: no one (a scenario's script outranks
+        both)."""
+        if self.scripted:
+            return True
+        return self.mode in ("normal", "elsewhere") or (self.mode == "quiet" and speaker.kind == "being")
+
+    def _holding_back(self) -> bool:
+        """Etiquette (quiet, elsewhere): not a word while a visitor near the being speaks."""
+        if self.mode not in ("quiet", "elsewhere") or self.scripted:
+            return False
+        world = self.world
+        beings = [a for a in world.agents.values() if a.kind == "being" and a.present]
+        for visitor in world.agents.values():
+            if visitor.kind != "visitor" or not visitor.present:
+                continue
+            if visitor.speaking_until + PAUSE_TICKS < world.tick:
+                continue
+            for being in beings:
+                if math.hypot(visitor.x - being.x, visitor.y - being.y) <= ETIQUETTE_METRES \
+                        or world.place.zone_at(visitor.x, visitor.y) == world.place.zone_at(being.x, being.y):
+                    return True
+        return False
+
+    def _refuge(self) -> str:
+        """Where to wait out of the session's room: their day's own place if it is not in
+        it, else the first of ``REFUGES`` that is not."""
+        world, room = self.world, self.mode_room
+        candidates = []
+        planned = world.plans.get(self.routine)
+        if planned is not None:
+            candidates.append(planned[1])
+        for zone in REFUGES:
+            candidates += world.place.zone_waypoints.get(zone, [])
+        for name in candidates:
+            if name in world.place.waypoints and name not in ("gate", "away") \
+                    and self._well_inside(*world.place.waypoints[name]):
+                return name
+        return "gate"
+
+    def _well_inside(self, x: float, y: float) -> bool:
+        """A place well inside a room other than the session's (not a doorway on its edge)."""
+        zone_at = self.world.place.zone_at
+        zone = zone_at(x, y)
+        if zone in (self.mode_room, "away"):
+            return False
+        return all(zone_at(x + dx, y + dy) == zone for dx, dy in ((0.5, 0), (-0.5, 0), (0, 0.5), (0, -0.5)))
+
+    def _destinations(self, step: tuple) -> List[Tuple[float, float]]:
+        """Where a step would take them (or what it reaches for), as far as can be told."""
+        world, me = self.world, self.agent
+        kind = step[0]
+        out: List[Optional[Tuple[float, float]]] = []
+
+        def at(target) -> Optional[Tuple[float, float]]:
+            try:
+                return self._point(target)
+            except (KeyError, ValueError, TypeError, IndexError):
+                return None
+
+        def believed(thing) -> Optional[Tuple[float, float]]:
+            belief = self.where_is(thing) if thing and me.holding != thing else None
+            if belief is None or belief.where in world.agents:
+                return None
+            return belief.x, belief.y
+
+        if kind in ("goto", "sit", "rest") and len(step) > 1:
+            out.append(at(step[1]))
+        elif kind == "give" and len(step) > 2:
+            out.append(at(step[2]))
+        elif kind == "fetch" and len(step) > 1:
+            out.append(believed(step[1]))
+        elif kind == "put" and len(step) > 1:
+            thing, target = (step[1], step[2]) if len(step) > 2 else (me.holding, step[1])
+            out.append(believed(thing))
+            if target in world.furniture or target in world.things:
+                out.append(at(target))
+        elif kind == "fire":
+            out.append(at("hearth") if "hearth" in world.furniture else None)
+        elif kind in ("open", "close") and len(step) > 1 and step[1] in world.things:
+            out.append(at(step[1]))
+        elif kind == "verb" and len(step) > 2 and step[2] and step[2] != me.id:
+            target = step[2]
+            if target in world.furniture or target in world.things or target in world.agents:
+                out.append(at(target))
+        elif kind == "screen" and len(step) > 1 and step[1] == "play" \
+                and getattr(world, "activities", None) is not None:
+            out += [world.furniture[s].center for s in world.activities.screens if s in world.furniture]
+        return [p for p in out if p is not None]
+
+    def _leads_in(self, step: tuple) -> bool:
+        """elsewhere: whether a step would take them into the session's room."""
+        room, zone_at = self.mode_room, self.world.place.zone_at
+        return room is not None and any(zone_at(x, y) == room for x, y in self._destinations(step))
+
+    def _keep_out(self) -> None:
+        """elsewhere: skip what would take them into the room; if in it, go out first."""
+        world, me = self.world, self.agent
+        for _ in range(32):
+            if not self.plan or not self._leads_in(self.plan[0]):
+                break
+            self.plan.popleft()
+            self.state = {}
+            self._kept_out = True
+        if world.place.zone_at(me.x, me.y) != self.mode_room:
+            return
+        refuge = self._refuge()
+        head = self.plan[0] if self.plan else None
+        if head is not None and (head == ("goto", refuge) or head[0] == "leave" or head[:2] == ("verb", "wake")):
+            return                                 # on their way out already
+        steps: List[tuple] = [("verb", "wake")] if me.asleep else []
+        steps.append(("goto", refuge))
+        self.plan.extendleft(reversed(steps))
+        self.state = {}
+        self._kept_out = True
+
+    def _moved(self, before: str, after: str) -> None:
+        """Their zone changed. Leaving the session's room (elsewhere) or on their way out
+        of the house (away), beings and visitors in the room they leave notice it; coming
+        back after a mode ends, those in the room they come into do."""
+        world, me = self.world, self.agent
+        moving = not self.scripted and ((self.mode == "elsewhere" and before == self.mode_room)
+                                        or self.mode == "away")
+        returning = world.tick <= self._returning_until and after != "away"
+        if not (moving or returning):
+            return
+        for other in world.agents.values():
+            if other.kind not in ("being", "visitor") or not other.present or other.asleep:
+                continue
+            where = world.place.zone_at(other.x, other.y)
+            who = me.name if me.id in other.known else "someone"
+            if moving and where == before:
+                world._event(other, f"{who} left" if after == "away" else f"{who} left the {before}")
+            elif returning and where == after:
+                world._event(other, f"{who} came into the {after}")
+                self._returning_until = -1
+        note = getattr(world, "household_events", None)
+        if note is not None and (moving or returning):
+            note.append({"tick": world.tick, "clock": round(world.clock, 4), "day": world.day,
+                         "kind": "moved", "person": me.name, "from": before, "to": after,
+                         "mode": self.mode})
 
     # ---------------------------------------------------------------- hosting --
     def host(self, on: bool = True) -> None:
@@ -633,11 +931,17 @@ class Person:
             return True, "back to the routine"
         if me.asleep and do != "sleep":
             return False, f"{me.name} is asleep"
+        if self.mode == "away":
+            return False, f"{me.name} is going out of the house (household mode: away)"
+        if self.mode == "quiet" and do == "talk" and reply_to is None:
+            return False, "the household is quiet: speak only when the young one speaks to you"
         if self.goal is not None and self.goal["goal"] == goal:
             return True, "already doing that"                # a model repeating itself: let it run
         steps, error = expand_goal(self, goal)
         if error:
             return False, error
+        if self.mode == "elsewhere" and any(self._leads_in(step) for step in steps):
+            return False, f"keep out of the {self.mode_room} for now (household mode: elsewhere)"
         if say and do == "talk":
             line, _ = self.world.nature.guard(" ".join(str(say).split())[:300], me.name)
             steps.append(("say", line))
@@ -669,6 +973,8 @@ class Person:
         text = " ".join(str(text or "").split())[:300]
         if not text:
             return False, "nothing to say", None
+        if self.mode == "quiet" and reply_to is None:
+            return False, "the household is quiet: speak only when the young one speaks to you", None
         text, why = self.world.nature.guard(text, me.name)
         if reply_to is not None:
             try:
@@ -677,7 +983,7 @@ class Person:
                 return False, "reply_to is the id of what was said to them", None
             if self._awaiting.pop(reply_to, None) is None:
                 return False, "too late: the template already answered", why
-        self._queue(text, soon=True)
+        self._queue(text, soon=True, reply=True)
         return True, text, why
 
     def _check_goal(self) -> None:
@@ -747,6 +1053,7 @@ class Person:
             "goal_events": list(self.goal_events), "addressed": list(self.addressed),
             "awaiting": sorted(self._awaiting), "beliefs": beliefs,
             "inside": {k: list(v) for k, v in self.inside.items()},
+            "household": {"mode": self.mode, "room": self.mode_room},
         }
         self.goal_events, self.addressed = [], []
         return {"observation": self.observation().to_dict(), "person": person}
@@ -775,6 +1082,10 @@ class Person:
         kind = step[0]
         world, me = self.world, self.agent
         if kind == "say":
+            if self.mode == "quiet" and not self.scripted:
+                return True, None                  # quiet: the routine's lines go unsaid
+            if self._holding_back():
+                return False, None                 # a visitor is speaking to the being: wait
             return True, Action(say=step[1])
         if kind == "wait":
             left = self.state.setdefault("left", int(step[1] / TICK_SECONDS))
@@ -785,6 +1096,8 @@ class Person:
         if kind == "fidget":
             return self._fidget(step[1])
         if kind == "screen":                       # API 2: put a film on / turn off one's own
+            if step[1] == "play" and self.mode == "quiet" and not self.scripted:
+                return True, None                  # quiet: nothing put on
             if getattr(world, "activities", None) is not None:
                 world.activities.person_screen(me, step[1])
             return True, None
@@ -1199,7 +1512,7 @@ class Person:
             self.state.pop("goal", None)
             return False, None
         for zone in SEARCH_ORDER:
-            if zone in searched:
+            if zone in searched or (self.mode == "elsewhere" and zone == self.mode_room and not self.scripted):
                 continue
             waypoint = world.place.zone_waypoints[zone][0]
             done, action = self._goto(waypoint)

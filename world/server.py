@@ -82,6 +82,15 @@ here, DNS rebinding), and a browser's socket must come from this server's own pa
 (``Origin``): browsers apply no same-origin rule to WebSockets, so without this any page
 open in a browser on the home network could join as the being, or as a visitor speaking
 in anyone's name.
+
+Household modes for experiments (``world/household_control.py``,
+``docs/research/household.md``), on any connection, with the admin token::
+
+    -> {"type": "household_mode", "id": 7, "token": T, "mode": "quiet"|"elsewhere"|"away"|"normal",
+        "people": [...] or "all", "room": "living room", "immediate": false}
+    <- {"type": "household_mode", "id": 7, "ok": true, "event": {...}, "household": {...}}
+
+(no ``mode``: the status only; ``/api/state`` carries it too, as ``household_modes``).
 """
 
 from __future__ import annotations
@@ -266,8 +275,11 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
         try:
             async with hub.lock:
                 if kind_of == "hello":
+                    from .household_control import status as household_status
+
                     reply.update(world="reference", tick_seconds=TICK_SECONDS, pace=hub.pace,
-                                 rendering=bool(world.eyes), scenarios=live_scenarios.names())
+                                 rendering=bool(world.eyes), scenarios=live_scenarios.names(),
+                                 household_modes=household_status(world))
                 elif kind_of == "scenario":
                     options = message.get("options") or {}
                     started = live_scenarios.start(world, str(message.get("name", "")),
@@ -365,8 +377,10 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
 
     @app.get("/api/state")
     async def state() -> JSONResponse:
+        from .household_control import status as household_status
+
         async with hub.lock:
-            return JSONResponse(world.snapshot())
+            return JSONResponse({**world.snapshot(), "household_modes": household_status(world)})
 
     @app.websocket("/ws")
     async def socket(ws: WebSocket) -> None:
@@ -404,6 +418,12 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
                                                   "say": [], "verb": None}
                             await ws.send_text(json.dumps({"type": "joined", "id": world.names[name],
                                                            "map": world.place.to_dict()}))
+                elif kind_of == "household_mode":
+                    # Household modes for experiments (world/household_control.py): the owner's only.
+                    from .household_control import admin_reply
+                    async with hub.lock:
+                        reply = admin_reply(world, message, app.state.admin_token)
+                    await ws.send_text(json.dumps(reply, default=str))
                 elif kind_of == "host":
                     # A person-runner takes one of the people (world/hosting.py). Only the owner may.
                     if not secrets.compare_digest(str(message.get("token") or "").encode(), app.state.admin_token.encode()):
