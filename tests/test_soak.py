@@ -130,8 +130,10 @@ def test_one_simulated_day_of_the_soak(tmp_path, recorder):
     assert day["night"]["saved"] is not False
     assert day["log"]["counts"].get("traceback", 0) == 0, day["log"]["samples"]
     assert day["log"]["counts"].get("thread_exception", 0) == 0, day["log"]["samples"]
-    # No fork's files stay open (each fork's life memory used to: its lifelog, its lock).
-    assert not [kind for kind in day["fd_kinds"] if "(deleted)" in kind], day["fd_kinds"]
+    # No fork's files stay open (each fork's life memory used to: its lifelog, its lock, in a
+    # folder the battery had removed). pytest's own capture files are unlinked temporaries.
+    assert not [kind for kind in day["fd_kinds"] if "(deleted)" in kind and not kind.startswith("#")], \
+        day["fd_kinds"]
     assert day["disk"]["ck_episodes"] < 10_000_000, day["disk"]
     if recorder:
         assert day["writer_process"]["rss_mb"] > 0
