@@ -421,6 +421,7 @@ class Living:
         from brain.embodiment.addressee import Addressee
         self.addressee = Addressee()              # whom a line is said to (it answers its own)
         # <<< life
+        self._befriend()                          # friendship: its bonds, requests, errands
         if self.research is not None:                                        # research
             self.research.life_start(
                 checkpoint=args.checkpoint, name=self.identity.name or called, world=args.world,
@@ -428,6 +429,132 @@ class Living:
                 stage="realtime")
             with self.lock:                       # a session left open asked not to learn
                 self._learning_changed(self.research.learning())
+
+    # >>> friendship ------------------------------------------------ docs/friendship.md
+    def _befriend(self) -> None:
+        """Its bonds (beside its people memory, shared with the Mind), learned as it lives
+        (``brain/selfhood/bonds.py``); whom a person the world shows is to it (the people
+        memory's id); its own felt valence; and the Mind told who is asking and what it is
+        absorbed in, so a request is weighed as a choice (``brain/agency/requests.py``)."""
+        from brain.agency.mind import _bonds_of
+        from brain.selfhood.bonds import Bonds, Friendship
+
+        session = self.session
+        bonds = _bonds_of(session) or Bonds()
+        session.bonds = bonds
+        life = getattr(session, "life", None)
+
+        def resolve(name: str, track: str):
+            people = getattr(life, "people", None)
+            if people is not None:
+                person = (people.by_name(name) if name else None) or (
+                    people.by_track(f"{life.run}:{track}") if track else None)
+                if person is not None:
+                    return person.pid, person.name or name or track
+            return (name or track), (name or track)
+
+        def is_owner(key: str) -> bool:
+            owner = getattr(getattr(life, "people", None), "owner", None)
+            return (owner is not None and key == owner.pid) or key == self.owner
+
+        def felt():
+            observation = session.self_observation
+            state = observation.get("state") if isinstance(observation, dict) else None
+            if state is None:
+                return None
+            from brain.selfhood.bonds import body_valence
+
+            body = getattr(self.being.observation, "body", None)
+            own = float(getattr(state, "valence", 0.0))
+            return own if body is None else 0.5 * own + 0.5 * body_valence(body)
+
+        friendship = Friendship(bonds, owner=is_owner, resolve=resolve)
+        friendship.valence = felt
+        friendship.clock = time.time              # real time: bonds age across restarts
+        self.being.friendship = friendship
+        self.friendship = friendship
+        self.errand = None                        # a physical request it chose to help with
+        self._errand_from = None                  # (asker key, their feeling when it began)
+        if self.mind is not None:
+            self.mind.bonds = bonds
+            self.mind.who = lambda speaker: resolve(speaker, "") if speaker else ("", "")
+            self.mind.doing = self._doing
+
+    def _doing(self):
+        """What it is absorbed in now, for weighing a request: an activity it is doing
+        (a film, a book, music, play), how much it is learning from it, and its verb."""
+        obs = self.being.observation
+        media = list(getattr(obs, "media", []) or [])
+        if media:
+            first = media[0]
+            verb = {"screen": "watch", "book": "read", "music": "listen"}.get(first.source, "watch")
+            phrase = {"watch": "watching", "read": "reading", "listen": "listening to"}[verb]
+            title = first.title or {"watch": "the film", "read": "the book", "listen": "the music"}[verb]
+            return f"{phrase} {title}", 0.7, verb
+        if getattr(self.being.last_action, "verb", "") == "play":
+            return "playing", 0.6, "play"
+        return "", 0.0, ""
+
+    def _requests_now(self, obs, said, result, sent):
+        """A request it chose to help with becomes its errand; one it put off and can now
+        do is done; and now and then, with someone it cares about near, it proposes
+        something itself. Returns the action its errand sends this tick (a skill step,
+        sent as a guide its motor cortex learns from), or None."""
+        from brain.agency.requests import Errand
+        from brain.selfhood.empathy import estimate_of
+
+        mind, friendship = self.mind, self.friendship
+        if mind is None:
+            return None
+        choice = (result or {}).get("request") if result else None
+        if choice is not None and choice.get("choice") == "help" and said is not None:
+            request = mind.last_request.request if mind.last_request is not None else None
+            errand = Errand.of(request, person=said.speaker) if request is not None else None
+            if errand is not None:
+                self.errand = errand
+                key = request.who or said.speaker
+                self._errand_from = (key, estimate_of(self.session.last_outputs, self.session.world, key))
+        if self.errand is not None:
+            action = self.errand.next(obs)
+            if action is not None:
+                return action
+            key, before = self._errand_from or ("", None)
+            after = estimate_of(self.session.last_outputs, self.session.world, key) if key else None
+            mind.helped(their_change=None if before is None or after is None else after - before)
+            if self.research is not None:
+                self.research.write("request", {
+                    "direction": "done", "kind": self.errand.request.kind,
+                    "action": self.errand.request.action, "completed": bool(self.errand.done),
+                    "their_change": None if before is None or after is None else round(after - before, 4)},
+                    who=self.errand.person or "", tick=obs.tick)
+            self.errand, self._errand_from = None, None
+            return None
+        if said is not None or sent.say or obs.tick % 25:
+            return None
+        situation = mind.situation()
+        due = mind.requests.due(situation)
+        if due is not None:
+            sent.say = f"Now I can {due.what} for you" + (f", {due.label}" if due.label else "") + "."
+            self.errand = Errand.of(due, person=due.label)
+            self._write_request({"direction": "kept_later", "kind": due.kind, "action": due.action,
+                                 "text": due.text, "reply": sent.say}, due.label or "", obs.tick)
+            return None
+        now = friendship.clock() if friendship.clock is not None else time.time()
+        people = [(key, friendship.label(key), friendship.bonds.get(key))
+                  for key, seen_at in friendship.present.items()
+                  if now - seen_at <= 5.0 and friendship.bonds.get(key) is not None]
+        proposal = mind.requests.propose(situation, people)
+        if proposal is not None:
+            sent.say = proposal["text"]
+            self._write_request({"direction": "proposed", "what": proposal["what"],
+                                 "care": proposal["care"], "reply": proposal["text"],
+                                 "to": proposal["label"]}, "entity", obs.tick)
+        return None
+
+    def _write_request(self, data, who: str, tick) -> None:
+        if self.research is not None:
+            self.research.write("request", data, who=who, tick=tick)
+    # <<< friendship
 
     # >>> life ------------------------------------------------------- joining, naming
     def _join(self, kind: str = "being"):
@@ -703,6 +830,9 @@ class Living:
             # <<< research
             moment = being.perceive(cfg)
             world = {k: v.to(self.device) for k, v in stack([moment], session.tokenizer, cfg).items()}
+            from brain.selfhood import empathy                              # friendship
+            world.update({k: v.to(self.device) for k, v in
+                          empathy.stack([moment], [being], session.tokenizer, cfg).items()})
             session.world = world
             session.world_body = dict(zip(INTEROCEPTION, moment.interoception))
             self.body.feel({"posture": obs.body.posture, "holding": obs.body.holding,
@@ -755,6 +885,17 @@ class Living:
                 sent.say = " ".join("".join(c if c.isprintable() else " " for c in reply)
                                     .split())[:200] or None
             # <<< life
+            # >>> friendship: whom it is speaking to; its errand (its own choice to help,
+            # carried out by its skills, learned from as a guide); a request it put off,
+            # now done; something it proposes itself
+            self.friendship.addressing = (self.friendship.key_of(said.speaker, "")[0]
+                                          if said is not None and said.speaker else None)
+            errand = self._requests_now(obs, said, result, sent)
+            self._errand_now = errand is not None and not guided
+            if self._errand_now:
+                errand.say = sent.say
+                led, guided, sent = errand, True, errand
+            # <<< friendship
             feel = sent_and_felt(self.model, outputs, [moment], [sent])
             record = self._live_tick(moment, sent, {k: v[0] for k, v in chosen.items()},
                                      led=led, guided=guided)
@@ -804,9 +945,23 @@ class Living:
                 extra["policy"] = mind_policy(self.mind)
             research.turn(result, to=said.speaker or "someone", tick=tick,
                           answers=heard_rows.get(id(said)), **extra)
+            chosen_about = result.get("request")                     # friendship
+            if chosen_about:
+                asked = chosen_about.get("request") or {}
+                research.write("request", {
+                    "direction": "asked", "text": asked.get("text", ""), "kind": asked.get("kind"),
+                    "action": asked.get("action"), "thing": asked.get("thing"),
+                    "effort": asked.get("effort"), "choice": chosen_about.get("choice"),
+                    "reason": chosen_about.get("reason"), "because": chosen_about.get("because"),
+                    "values": chosen_about.get("values"),
+                    "probabilities": chosen_about.get("probabilities"),
+                    "terms": chosen_about.get("terms"), "care": chosen_about.get("care"),
+                    "reply": chosen_about.get("said"),
+                    "answers": heard_rows.get(id(said))}, who=said.speaker or "", tick=tick)
         elif sent.say:
             research.said(sent.say, kind="speech", tick=tick)
-        research.action(sent, guided=guided, tick=tick, own=own)
+        research.action(sent, guided=guided, tick=tick, own=own,
+                        **({"by": "errand"} if getattr(self, "_errand_now", False) else {}))
         if not sample:
             return
         policy = {}
@@ -822,7 +977,19 @@ class Living:
             "asleep": bool(body.asleep), "night": self.night.state,
             "place": getattr(getattr(self.session, "life", None), "place", "") or None,
             "posture": body.posture, "holding": body.holding,
-            "learning": self._learning}, tick=tick)
+            "learning": self._learning, **self._friendship_state()}, tick=tick)
+
+    def _friendship_state(self) -> dict:
+        """Its bonds (by name: sealed, ``record.MAY_NAME``) and how the people it cares
+        about seem to feel, for a ``state`` row (``docs/friendship.md``)."""
+        friendship = getattr(self, "friendship", None)
+        if friendship is None:
+            return {}
+        from brain.selfhood.empathy import felt_for_others
+
+        return {"bonds": friendship.snapshot(),
+                "felt_for_others": round(felt_for_others(self.session.last_outputs,
+                                                         self.session.world), 4)}
 
     def _record_resting(self, obs, sent) -> None:
         """A tick the night's routine took (to bed, asleep, waking): what reached it while
@@ -1030,6 +1197,9 @@ class Living:
         with self.lock:
             self.session.save()
             self.identity.save()                                        # life
+            bonds = getattr(getattr(self, "friendship", None), "bonds", None)   # friendship
+            if bonds is not None and bonds.path is not None:
+                bonds.save()
             if self.mind is not None:
                 from brain.agency.build import save_mind
 

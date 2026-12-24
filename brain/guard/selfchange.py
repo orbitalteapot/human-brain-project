@@ -102,6 +102,11 @@ PROTECTED: Tuple[str, ...] = (
     "live_in_world.py",
     "run_life.py",
     "brain/embodiment/",          # the body's interface to the world, its rewards, its caregiver
+    # Friendship (docs/friendship.md): what its bonds are learned from, and the empathic
+    # reward — a self that edited these could decide whom it likes, or pay itself for a
+    # friend's smile it never saw.
+    "brain/selfhood/bonds.py",
+    "brain/selfhood/empathy.py",
     # The guards of its nights: what was forgotten, when the night ends, what practice
     # counts as right.
     "brain/agency/sleep.py",

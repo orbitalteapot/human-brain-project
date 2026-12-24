@@ -57,6 +57,15 @@ fields they do not know, and the writer may add more):
   "policy": {action: probability}, "regions": {region: activity}, "asleep": bool,
   "night": str, "place", "posture", "holding"}``.
 * ``world`` — something that happened in the world: ``{"text"*, "kind"}``.
+* ``request`` — friendship (``docs/friendship.md``): a request made of it and what it
+  chose, ``{"direction": "asked", "text" (their words), "kind", "action", "thing",
+  "effort", "choice": "help"|"later"|"decline", "reason", "because", "values",
+  "probabilities", "terms", "care", "reply"}`` (``who``: the asker); a request it put
+  off and then did (``"kept_later"``), one it proposed itself (``"proposed"``: ``"to"``,
+  ``"what"``, ``"reply"``), or an errand it finished (``"done"``: ``"completed"``,
+  ``"their_change"``). ``state`` rows also carry ``"bonds"`` (``{name: {"warmth",
+  "trust", "familiarity", "hurt", "care"}}``, sealed: ``MAY_NAME``) and
+  ``"felt_for_others"``.
 * ``scenario`` — a scenario a protocol ran: ``{"name"*, "args", "live": bool}``.
 * ``measure`` — a measurement: ``{"name"*, "version", "result": {...}, "fork"}``.
 * ``night`` — a night or one of its phases: ``{"phase", "summary", "kept",
@@ -169,7 +178,8 @@ PERSONAL = ("text", "speaker", "to", "note", "label", "title", "notes", "partici
 #: ``erased`` digest) for it. New fields that may hold a name go here, not into
 #: ``PERSONAL``: adding one here leaves every older row verifying.
 MAY_NAME = ("reason", "summary", "approved_by", "args", "result", "with", "present",
-            "people", "by", "about", "meta")
+            "people", "by", "about", "meta",
+            "bonds")                       # friendship: its bonds, by the names it knows
 WHO = "@who"
 #: What a forgotten field reads as.
 FORGOTTEN = "[forgotten]"

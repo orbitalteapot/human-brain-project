@@ -70,7 +70,12 @@ cache. A donor of another architecture (or a mixture of experts) is refused, wit
 ### The Spark, with inherited language
 
 `--preset spark-donor`: Qwen3.5-2B as the donor (the 4B would make the whole brain
-6.2–6.7B), so the core's width is 2048. Counted on the meta device with the full 248k
+6.2–6.7B), so the core's width is 2048. It uses the **plain** model,
+`Qwen/Qwen3.5-2B-Base`, which is pretrained and not chat-tuned. That way the being does
+not inherit an assistant's habit of agreeing and pleasing (the owner's decision,
+[friendship.md](friendship.md)). The chat model stays available as
+`--preset spark-donor-chat`. Both have the same architecture, width and vocabulary, so
+everything below holds for either. Counted on the meta device with the full 248k
 vocabulary (with a 64k `sub:` cut, 3.61B and 2.65B):
 
 | Region | Trainable | of which inherited |

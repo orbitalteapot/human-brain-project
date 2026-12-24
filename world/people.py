@@ -54,6 +54,7 @@ from pathlib import Path
 from typing import Deque, Dict, List, Optional, Tuple
 
 from .api import TICK_SECONDS, Action, Body, Observation
+from .moods import Mood                                     # friendship: how they feel
 from .world import PERSON_FIELD_OF_VIEW, PERSON_VERTICAL_VIEW, MIN_LIGHT, TURN_RATE, WALK_SPEED, Agent
 
 import numpy as np
@@ -198,6 +199,9 @@ class Person:
         self.mode_room: Optional[str] = None          # elsewhere: the session's room
         self.mode_since = 0
         self._was_zone: Optional[str] = None          # their zone after the last tick ("away")
+        # Friendship (docs/friendship.md): how they feel, on its own random stream — their
+        # face shows it (World._person_state), training reads it (World.moods).
+        self.mood = Mood.of(seed=10_000 + seed)
         self._returning_until = -1                    # coming back after a mode: noticed coming in
         self._resume_quietly = False                  # a day resumed after a mode: without its lines
         self._kept_out = False                        # elsewhere moved them or skipped a step
@@ -629,6 +633,9 @@ class Person:
 
     def after_tick(self) -> None:
         world, me = self.world, self.agent
+        self.mood.step(TICK_SECONDS)                                       # friendship
+        if any("bump" in str(e) for e in me.events):                      # friendship
+            self.mood.hurt(0.15)
         if self.hosted:                               # what they sensed, for their runner
             self._sensed_events.extend(me.events)
             self._sensed_heard.extend(me.heard)

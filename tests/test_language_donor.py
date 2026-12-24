@@ -320,7 +320,9 @@ def test_language_init_is_for_a_new_life_only(world, tmp_path):
 
 def test_the_spark_donor_preset(world):
     preset = PRESETS["spark-donor"]["config"]
-    assert preset["language_init"] == "donor:Qwen/Qwen3.5-2B" and preset["model_dim"] == 2048
+    # The plain (base) donor: no assistant's habit of agreeing (docs/friendship.md).
+    assert preset["language_init"] == "donor:Qwen/Qwen3.5-2B-Base" and preset["model_dim"] == 2048
+    assert PRESETS["spark-donor-chat"]["config"]["language_init"] == "donor:Qwen/Qwen3.5-2B"
     cfg = apply_preset(Config(), "spark-donor")
     assert cfg.senses == "pretrained" and cfg.transformer_layers == 16
     # 16 of a 24-layer donor's layers, evenly spaced, first and last kept, the 3:1 kept
