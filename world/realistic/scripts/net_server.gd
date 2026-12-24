@@ -17,7 +17,8 @@
 #   visitor   -> {"type": "pose", x, y, heading, pitch}      the 3D visit client walks its avatar
 #             -> {"type": "audio", "rate": 16000} + binary PCM16 mono, then {"type": "audio_end"}
 #                (the owner's voice: heard as sound by beings that asked for audio, and
-#                transcribed with --asr into speech everyone hears)
+#                transcribed with --asr into speech everyone hears; the ASR host must be on the
+#                home network, as the people's minds must: python -m world.asr_host)
 #   being     join with "audio": true -> {"type": "audio", speaker, rate, loudness, bearing} + binary PCM16
 #             join with "unnamed": true: a being with no name yet (its name is a handle no one calls it by)
 #             -> {"type": "rename", "name": "Nova"} <- {"type": "renamed", "name": "Nova"}: it was given a name
@@ -52,6 +53,7 @@ extends Node
 const C = preload("res://scripts/consts.gd")
 const Scenarios = preload("res://scripts/scenarios.gd")
 const People = preload("res://scripts/people.gd")
+const Minds = preload("res://scripts/minds.gd")
 
 var world
 var server = TCPServer.new()
@@ -62,6 +64,7 @@ var port = 8800
 var admin_token = ""
 var admin_token_file = ""
 var asr_url = ""
+var asr_state = "off"             # off | on | refused (told to admin "hello")
 var _acc = 0.0
 var _capture_queue: Array = []
 var _status: Label
@@ -106,6 +109,13 @@ func start(the_world, options: Dictionary) -> bool:
 			return false
 		print("Admin token (scenarios, time, placing, the remote, snapshots): %s (readable only by you; --admin-token sets one)" % admin_token_file)
 	asr_url = str(options.get("asr", "")).trim_suffix("/")
+	if asr_url != "" and not (asr_url.begins_with("http") and Minds.home_network(asr_url)):
+		print("No ASR: %s is not on the home network (the world never reaches the internet); visitors' voices are heard as sound only" % asr_url)
+		asr_url = ""
+		asr_state = "refused"
+	elif asr_url != "":
+		asr_state = "on"
+		print("Visitors' speech becomes words through %s/audio/transcriptions" % asr_url)
 	var bind = str(options.get("bind", "*"))
 	var err = server.listen(port, bind)
 	if err != OK:
@@ -577,6 +587,7 @@ func _admin(s, t: String, m: Dictionary) -> void:
 			reply["rendering"] = world.eyes_enabled
 			reply["scenarios"] = Scenarios.NAMES
 			reply["engine"] = Engine.get_version_info().get("string", "")
+			reply["asr"] = asr_state
 		"scenario":
 			var options = m.get("options", {})
 			if typeof(options) != TYPE_DICTIONARY:
@@ -676,8 +687,9 @@ static func wav(pcm: PackedByteArray, rate: int) -> PackedByteArray:
 
 
 func _transcribe(speaker: String, pcm: PackedByteArray, rate: int) -> void:
-	# An OpenAI-compatible transcription endpoint (faster-whisper-server, whisper.cpp
-	# server, speaches, ...): the words become speech in the world, heard like any voice.
+	# An OpenAI-compatible transcription endpoint (python -m world.asr_host on the GPU PC;
+	# faster-whisper-server, speaches, ...): the words become speech in the world, heard
+	# like any voice.
 	if asr_url == "":
 		return
 	var boundary = "----hbp%d" % Time.get_ticks_usec()
@@ -698,6 +710,8 @@ func _transcribe(speaker: String, pcm: PackedByteArray, rate: int) -> void:
 				for s in sessions:
 					if s.name == speaker:
 						s.say.append(text.left(300))
+		else:
+			print("ASR: %s did not answer (result %d, HTTP %d): %s was heard as sound only" % [asr_url, result, code, speaker])
 		http.queue_free())
 	http.request_raw(asr_url + "/audio/transcriptions", ["Content-Type: multipart/form-data; boundary=" + boundary],
 		HTTPClient.METHOD_POST, body)

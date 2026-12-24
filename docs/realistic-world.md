@@ -132,7 +132,7 @@ Server options (after `--`):
 | `--no-people`, `--weather`, `--seed N` | an empty house; rain on some days; seeded chance |
 | `--household PATH` | the household file (default `world/household.json`, which the reference world reads too): the people, their routines, and each person's model — `mind` on their card, the **one place** the people's models are configured: an OpenAI-compatible endpoint per person on a phone or small PC, probed at start; a person whose model does not answer, or whose endpoint is not on the home network, talks with templates (`world/people_minds.py`; the file's `minds` section: timeout, max_tokens, retry_seconds) |
 | `--mind http://host:port/v1 --mind-model NAME [--mind-key-env VAR]` | the model for people whose card names none (llama.cpp server, Ollama, vLLM, LM Studio), on the home network. For people who also *act* on their own, use the person-runner (`docs/people.md`) |
-| `--asr http://host:port/v1` | turns the owner's microphone speech into words (OpenAI-compatible `/audio/transcriptions`: faster-whisper-server, speaches, whisper.cpp server) |
+| `--asr http://host:port/v1` | turns visitors' microphone speech into words: the ASR host on the GPU PC, `python -m world.asr_host` (`--asr http://gpu-pc:8300/v1`; see "Speech to words" below), or any OpenAI-compatible `/audio/transcriptions` on the home network. An address off the home network is refused, as the people's models are (`No ASR: ...` at start; admin `hello` says `asr`: `on`, `off` or `refused`) |
 | `--scenario NAME --scenario-options JSON` | start a scenario |
 | `--placeholders`, `--assets DIR`, `--no-view` | ignore fetched assets; use another folder; never render eyes |
 | `--admin-token T` | admin messages must carry this token (see below); without it the world makes one |
@@ -191,12 +191,45 @@ and everything as the server's ticks describe them.
   them as `Heard(speaker="Owner")`, attenuated by distance and walls. With `--mic`, your
   voice goes to the world as sound. A being that joined with `audio: true` receives it
   as PCM next to its observation. With `--asr`, your voice also becomes words everyone
-  hears. With `--tts`, people's and the being's lines are spoken by the operating
-  system's voices.
+  hears, `Heard(speaker="Owner")` as if typed (see "Speech to words"). With `--tts`,
+  people's and the being's lines are spoken by the operating system's voices.
 * **VR**: OpenXR via SteamVR, Oculus/Meta or WMR runtimes. Start Godot with
   `--xr-mode on`. The left stick walks, the right trigger uses what you look at, and
   you talk with `--mic`.
 * **Research**: a researcher's visit (sessions, markers, notes, the observer panel, blind mode) is in `docs/research/visiting.md`.
+
+### Speech to words
+
+When you let go of V, the world posts what you said (a 16 kHz WAV) to `--asr`, and the
+words that come back are said in the world in your name: the being hears
+`Heard(speaker=<you>, text=...)`, the people hear it too, and the being's research record
+holds your words beside its own. Without `--asr` your voice is sound only. The ASR host
+for this is `world/asr_host.py` on the GPU PC (`docs/setup.md`, step 2): Whisper
+large-v3-turbo from the cache only, answering the home network only, keeping no audio and
+no words, its log durations and timings only. A muted microphone (digital silence) gives
+no words; Whisper can still invent a short phrase ("Thank you.") for a press of V with
+only room noise, so the record can hold a line the visitor did not say.
+
+How long from letting go of V to the being's observation holding the words:
+
+| | 3 s utterance | basis |
+|---|---|---|
+| the ASR host's HTTP path alone (a recognizer answering fixed text) | 8 ms (16 kHz), 11 ms (48 kHz, resampled) | measured here, median of 20 |
+| a stand-in Whisper (2 layers, random), over HTTP | 66 ms | measured here, median of 20 |
+| through Godot, lockstep, headless: `audio_end` to `Heard` in the being's observation | 52 ms (fixed text), 115 ms (stand-in) | measured here, median of 10 (`tests/test_asr_host.py` drives the same) |
+| Whisper large-v3-turbo on a 12 GB GPU, fp16 | ~0.3-0.5 s | estimate, below |
+| Whisper large-v3-turbo on this 4-core CPU, fp32 | ~9-11 s | measured on the real architecture with random weights (the same arithmetic), best runs on a loaded container |
+
+Whisper always encodes a 30 s window, so the encoder's cost does not depend on the
+utterance: 32 layers over 1,500 positions, about 2.3 TFLOP. A 12 GB card in the RTX
+3060-4070 class does 25-58 TFLOPS of fp16 matrix arithmetic (accumulating in fp32, as
+PyTorch does); at half of that the encoder takes 0.08-0.2 s. Decoding is four layers and a
+51,866-word output, 172M parameters read per token (0.34 GB in fp16, about 1 ms of memory
+bandwidth), so per-token overhead in `generate` dominates: 5-10 ms a token, ~20 tokens for
+3 s of speech, 0.1-0.2 s. With the log-mel features (10-20 ms) and HTTP, 0.3-0.5 s. In real
+time the words are said at the world's next tick, up to 0.2 s later. On this container's
+4 vCPUs (load around 6 from other work) the encoder took 6.8-10 s at best and 20 tokens
+1-3.5 s more: a CPU host works but a visitor waits about 10 s.
 
 ## Scenarios
 

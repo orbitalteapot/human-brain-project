@@ -35,10 +35,11 @@ illumination. `python scripts/screenshots.py --out docs` makes both again.*
         │ observations, views)         │ (raw frames → features)  │ (teacher targets, aux)
  ┌──────┴───────── world PC ──────┐ ┌──┴──────── GPU PC ─────────┴──────────────┐
  │ Godot 4 world server :8800     │ │ feature host: DINOv2-B, Whisper turbo     │
- │ the house, the people, light,  │ │ teacher host: Qwen3.5-9B in 4-bit          │
- │ physics, the being's eyes      │ │ (a 12 GB card holds both)                  │
- │ you visit: --visit / VR / mic  │ └───────────────────────────────────────────┘
- └──────┬─────────────────────────┘
+ │ the house, the people, light,  │ │ teacher host: Qwen3.5-9B in 4-bit         │
+ │ physics, the being's eyes      │ │ ASR host :8300: Whisper turbo, visitors'  │
+ │ you visit: --visit / VR / mic  │ │ speech into words (world/asr_host.py)     │
+ │ --asr: speech to the ASR host ─┼─┤ (a 12 GB card holds all three)            │
+ └──────┬─────────────────────────┘ └───────────────────────────────────────────┘
         │ HTTP :8080 / :11434 (OpenAI-compatible)
  ┌──────┴──────── phones / small PCs ───────────────────────────────────────────┐
  │ llama-server (or Ollama): the people's models (world/household.json); and   │
@@ -50,7 +51,7 @@ illumination. `python scripts/screenshots.py --out docs` makes both again.*
 |---|---|---|
 | DGX Spark | the Spark (128 GB unified); any Linux box with a 48 GB+ GPU for a smaller preset | the brain, its training and its nights; the device coordinator |
 | World PC | RTX 2060/3050 6 GB, 4 cores, 16 GB RAM (`--quality medium`); recommended RTX 3070/4070 12 GB | the Godot world server, your visits (desktop, mic, VR) |
-| GPU PC | 12 GB card (teacher 4-bit ~5.5 GB + DINOv2-B + Whisper turbo); can be the world PC if it has 16 GB+ | feature host, teacher host |
+| GPU PC | 12 GB card (teacher 4-bit ~5.5 GB + DINOv2-B + Whisper turbo's encoder, and Whisper turbo whole for the ASR host, ~1.6 GB in fp16); can be the world PC if it has 16 GB+ | feature host, teacher host, ASR host (visitors' speech into words) |
 | Phones / small PCs | Android with 6–8 GB RAM (Termux) for a 1.7B Q4 model; any 8 GB PC with Ollama | the people's models; aux brains |
 
 The people's models are configured in **one place**, the household file
@@ -70,6 +71,7 @@ world.people_host`, `docs/people.md`), which uses the same `mind`.
 | GPU PC | Spark | TCP 47476 | feature host (TLS-PSK, enrolled) |
 | GPU PC, phones running aux brains | Spark | TCP 47475, UDP 47474 (beacon) | teacher host, aux brains (TLS-PSK, enrolled) |
 | world PC | phones / small PCs | TCP 8080 (llama-server) / 11434 (Ollama) | the people's models |
+| world PC | GPU PC | TCP 8300 | visitors' spoken words (the ASR host) |
 | your PC / headset | world PC | TCP 8800 | visiting |
 | your browser | Spark | TCP 8080 | the `/mind` page |
 
@@ -95,8 +97,17 @@ python world/realistic/fetch_assets.py                    # CC0 materials, sky, 
 GODOT=$(python world/realistic/get_godot.py --print)
 python -m world.library serve --root /mnt/nas/library --port 8810 &   # your films, books, music
 $GODOT --path world/realistic -- --server --port 8800 --quality high \
-    --library http://127.0.0.1:8810                       # real clock, real time
+    --library http://127.0.0.1:8810 --asr http://gpu-pc:8300/v1   # real clock, real time
 ```
+
+`--asr` is where a visitor's microphone speech becomes words: the ASR host on the GPU PC
+(step 2). Without it a researcher's spoken words reach the being as sound only, and the
+research record holds the being's words but not theirs. The world checks the address as
+it does the people's models: an address off the home network is refused, and it prints
+why (`No ASR: ...`); `gpu-pc` must resolve to the GPU PC's home address (or give the
+address). Typed lines always reach the being as words. With the unit below, put
+`WORLD_ARGS=--asr http://gpu-pc:8300/v1 --library http://127.0.0.1:8810` in
+`~/.config/hbp/world.env`.
 
 The library service only reads the folder and answers only clients on private addresses;
 films, books and music in it are what the television, the study shelf and the radio
@@ -119,14 +130,18 @@ eyes need a display: run it in your desktop session, or with a dummy HDMI plug; 
 `deploy/systemd/hbp-world.service` starts it at login. Then:
 
 ```bash
-python system_check.py --role world --world ws://127.0.0.1:8800 --admin-token-file world/realistic/.admin-token
+python system_check.py --role world --world ws://127.0.0.1:8800 --admin-token-file world/realistic/.admin-token \
+    --asr http://gpu-pc:8300/v1                           # once the ASR host runs (step 2)
 ```
+
+It says whether the world was started with `--asr` and kept the address (`world asr`),
+and, with `--asr`, that the ASR host answers from this PC (`asr host`).
 
 To visit from any PC: `$GODOT --path world/realistic -- --visit worldpc:8800 --name Owner
 --mic --tts` (`--xr-mode on ... --vr` for a headset). **Owner** is the name the life
 listens to for naming it (`--owner` on the Spark); keep it yours.
 
-### 2. The GPU PC: feature host and teacher host
+### 2. The GPU PC: feature host, teacher host and ASR host
 
 On the Spark, enrol it (once): `python -m brain.distributed pair --name gpu-pc --address
 spark:47475` prints a join code. On the GPU PC:
@@ -136,13 +151,31 @@ pip install bitsandbytes accelerate                       # 4-bit teacher
 python scripts/fetch_models.py --role gpu-pc              # once: DINOv2-B, Whisper turbo, speaker, Qwen3.5-9B
 python -m brain.regionparallel host --join <CODE> --media <its copy of corpora/video> --device cuda
 python -m brain.distributed worker --join <CODE> --gpu --models Qwen/Qwen3.5-9B --cpu 0.5
+python -m world.asr_host --port 8300 --device cuda        # visitors' speech into words, for the world
+python system_check.py --role gpu                         # the ASR host answers a second of sound
 ```
 
-(`deploy/systemd/hbp-features.service` and `hbp-teacher.service` run both at login, with
-the code in `~/.config/hbp/host.env` / `teacher.env`.) **No host downloads a model.**
-`fetch_models.py` is the one download: DINOv2-B, Whisper large-v3-turbo, the speaker
-model its people memory knows voices by (WavLM Base+ x-vector, ~0.4 GB) and Qwen3.5-9B
-(~19 GB) come into the GPU PC's Hugging Face cache, each is loaded back with the network
+(`deploy/systemd/hbp-features.service`, `hbp-teacher.service` and `hbp-asr.service` run
+all three at login, with the codes in `~/.config/hbp/host.env` / `teacher.env`.) Open TCP
+8300 in its firewall for the world PC.
+
+The **ASR host** (`world/asr_host.py`) is the world's `--asr`: an OpenAI-compatible
+`POST /v1/audio/transcriptions` (a WAV in, `{"text": ...}` out) running Whisper
+large-v3-turbo whole (decoder and processor too) in fp16, read from this PC's Hugging Face
+cache with the hub offline, as every model is. It answers the home network only and
+refuses any other client; it never writes audio or words to disk, and its log holds
+durations and timings, never words. Without `--language` it detects the language of each
+utterance (`--language no` or `en` fixes it). On a 12 GB card it adds about 2 GB (1.6 GB of
+fp16 weights, its CUDA context and one 30 s window's activations); a 3 s utterance is
+expected to take about 0.3-0.5 s (an estimate from the model's arithmetic, not measured on
+a GPU here: `docs/realistic-world.md`, "Speech to words"). On a CPU (`--device cpu`, fp32)
+it works but is slow: about 9-11 s for 3 s of speech on this repository's 4-core container.
+
+**No host downloads a model.** `fetch_models.py` is the one download: DINOv2-B, Whisper
+large-v3-turbo (the hearing sense and the ASR host's model, fetched whole: weights,
+tokenizer, processor and generation config), the speaker model its people memory knows
+voices by (WavLM Base+ x-vector, ~0.4 GB) and Qwen3.5-9B (~19 GB) come into the GPU PC's
+Hugging Face cache, each is loaded back with the network
 off, and it prints each card's licence line. From then on every load reads the cache with
 the hub offline (`brain/hub.py`): a model that is not there stops with the command to
 fetch it, and nothing asks the internet for a newer version. Without the speaker model,
@@ -222,16 +255,18 @@ under each red.
 In this order:
 
 1. Every machine: clone, Python 3.13 venv, `pip install -r requirements.txt`.
-2. World PC: `get_godot.py`, `fetch_assets.py`, start the world server; it prints where
-   its admin token is (`world/realistic/.admin-token`); copy that file to the Spark
-   (`chmod 600`).
+2. World PC: `get_godot.py`, `fetch_assets.py`, start the world server with `--asr
+   http://gpu-pc:8300/v1`; it prints where its admin token is
+   (`world/realistic/.admin-token`); copy that file to the Spark (`chmod 600`).
 3. Phones / small PCs: `llama-server --host 0.0.0.0` (or Ollama); fill each person's
    `mind` in `world/household.json` on the world PC; restart the world server and read who
    talks through which model; start `python -m world.people_host` beside it.
 4. Spark: `fetch_models.py --role spark --preset spark-donor`, `preflight.py`,
    `fetch_corpora.py`, the coordinator; `pair --name gpu-pc` (and any aux-brain phone).
 5. GPU PC: `fetch_models.py --role gpu-pc`, then start the feature host and the teacher
-   host with their join codes.
+   host with their join codes, and the ASR host (`python -m world.asr_host --port 8300
+   --device cuda`); `system_check.py --role gpu`, and on the world PC `system_check.py
+   --role world ... --asr http://gpu-pc:8300/v1`, until both are green.
 6. Spark: `system_check.py --role spark ...` until it is all green (the night schedule
    goes green with step 8).
 7. **Enrol the owner** on the Spark, before its first day: `python scripts/enrol_owner.py
@@ -279,7 +314,8 @@ hours. The log prints the real seconds per step; `--day-steps` scales it.
   it back a light hand for its first real days if it does not eat;
 * **know the household** — it hears them by name once they introduce themselves (they do,
   the first time each day they see it), and its memory and nights keep who said what;
-* **be visited and talked to** — yes: your words reach it with your name, its Mind decides
+* **be visited and talked to** — yes: your words (typed, or spoken with `--mic` through
+  the ASR host) reach it with your name, its Mind decides
   how to answer (attend, recall, think, ask, report) and the answer is said aloud in the
   world. With the inherited language (`spark-donor`) its speech is Qwen3.5-2B's decoder
   speaking from a prefix of its own state that two days have only begun to train: fluent
