@@ -6,6 +6,9 @@
 #   E use what you look at (pick up / put / open / close / sit), F touch, G point, H wave,
 #   Z sit, X lie down, C stand up, V hold to speak (with --mic), F1 help, Esc free the mouse.
 # Options: --name Owner  --mic  --tts  --vr (start Godot with --xr-mode on)  --say "text"
+# A researcher's visit: --research http://spark:8080 --research-token-file PATH, then F2 the
+# observer panel, F3 begin a session, F4 end it, F5 a marker, F6 a note (visit_research.gd;
+# docs/research/visiting.md).
 extends Node3D
 
 const C = preload("res://scripts/consts.gd")
@@ -18,6 +21,7 @@ const SkyScript = preload("res://scripts/sky.gd")
 const Eyes = preload("res://scripts/eyes.gd")
 const M = preload("res://scripts/model.gd")
 const VisitMedia = preload("res://scripts/visit_media.gd")
+const VisitResearch = preload("res://scripts/visit_research.gd")
 
 var ws := WebSocketPeer.new()
 var url := ""
@@ -53,6 +57,7 @@ var _tts_voices: Dictionary = {}
 var _said_test := false
 var xr := false
 var media_view                       # API 2: the film, the radio, a book's page, the remote (visit_media.gd)
+var research                         # sessions, markers, notes and the observer panel (visit_research.gd)
 
 
 func start(address: String, options: Dictionary) -> void:
@@ -82,6 +87,10 @@ func start(address: String, options: Dictionary) -> void:
 	media_view = VisitMedia.new()
 	add_child(media_view)
 	media_view.setup(self, options)
+	if options.has("research"):
+		research = VisitResearch.new()
+		add_child(research)
+		research.setup(self, options)
 	if options.has("vr"):
 		_start_vr()
 	if options.has("mic"):
@@ -174,7 +183,7 @@ func _physics_process(delta: float) -> void:
 		# On furniture (or fallen): the world placed the body; follow it.
 		player.global_position = C.p2g(float(server_pose["x"]), float(server_pose["y"]), float(server_pose.get("z", 0.0)))
 		yaw = float(server_pose["heading"]) if not xr else yaw
-	elif not chat_edit.has_focus():
+	elif not _typing():
 		var f := 0.0
 		var s := 0.0
 		if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
@@ -280,6 +289,8 @@ func _handle(m: Dictionary) -> void:
 			if args.has("say") and not _said_test:
 				_said_test = true
 				_send({"type": "say", "text": str(args["say"])})
+			if research != null:
+				research.joined()
 		"tick":
 			state = m.get("state", {})
 			_apply_state()
@@ -555,7 +566,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event is InputEventMouseButton and event.pressed and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	elif event is InputEventKey and event.pressed and not event.echo:
-		if chat_edit.has_focus():
+		if _typing():
+			return
+		if research != null and research.key(event.keycode):
 			return
 		if media_view.key(event.keycode):
 			return
@@ -591,6 +604,10 @@ func _unhandled_input(event: InputEvent) -> void:
 				_begin_talk()
 	elif event is InputEventKey and not event.pressed and event.keycode == KEY_V:
 		_end_talk()
+
+
+func _typing() -> bool:
+	return chat_edit.has_focus() or (research != null and research.typing())
 
 
 func _on_chat(text: String) -> void:
@@ -645,6 +662,9 @@ func _make_ui() -> void:
 		"close/sit), F touch, G point, H wave\nZ sit, X lie down, C stand up, V hold to speak (--mic), Esc free the mouse, F1 help" +
 		"\nT films, 1-9 put one on, Space pause/play, [ ] back/forward 10 s, Backspace stop, M radio, R read the book in hand" +
 		"\nE on the television: watch; the stove: cook; the board: move; a person, ball in hand: throw")
+	if args.has("research"):
+		help.text += ("\nResearch: F2 observer panel%s, F3 begin a session, F4 end it (twice)" % (" (off: blind)" if args.has("blind") else "") +
+			"\nF5 marker (then 1-9, or 0 to type one), F6 note")
 	layer.add_child(help)
 	if DisplayServer.get_name() != "headless":
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
