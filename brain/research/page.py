@@ -9,7 +9,9 @@ Open ``http://<spark>:8090/`` from a PC on the home network, paste the research 
 (``research/.token``, contract section 3: made owner-only, 0600, if there is none, and
 reused after that), and the page lists the sessions; each has its report (opened in a
 new tab, or saved) and its export (a zip of CSVs, the data dictionary and the
-manifest). The head hash and the verdict of a fresh walk of the chain are at the top.
+manifest). The head hash and the verdict of a fresh check of the chain are at the top
+(the routine check: closed days the anchored verified prefix vouches for are confirmed by
+their digest, the rest walked row by row; ``brain/research/verified.py``).
 
 Every request must come from the home network (``world/home_network.py``); every
 ``/api`` request must carry ``Authorization: Bearer <token>``. The page itself (``/``)
@@ -229,7 +231,7 @@ def create_app(root: Path = DEFAULT_ROOT, token: Optional[str] = None, allow_ide
 
     @app.get("/api/verify", dependencies=[Depends(bearer)])
     def get_verify(fresh: bool = True):
-        """A fresh walk of the whole chain (``fresh=0``: the last one, if nothing changed)."""
+        """A fresh check of the whole chain (``fresh=0``: the last one, if nothing changed)."""
         return JSONResponse({"head": head(root), "chain": verifier.describe(fresh)}, headers=_HEADERS)
 
     @app.get("/api/sessions", dependencies=[Depends(bearer)])

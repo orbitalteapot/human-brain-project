@@ -1,4 +1,4 @@
-"""``python -m brain.research verify|sessions|head [--root research]``; a researcher's
+"""``python -m brain.research verify [--full]|sessions|head [--root research]``; a researcher's
 ``begin|end|mark|note|state|alerts [--life URL --token-file PATH]``; and the owner's
 ``resume --reason TEXT``, which lifts the welfare pause before the entity's next night
 (``client.py``)."""
@@ -18,8 +18,10 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="python -m brain.research")
     parser.add_argument("--root", type=Path, default=DEFAULT_ROOT, help="the record's folder")
     sub = parser.add_subparsers(dest="command", required=True)
-    check = sub.add_parser("verify", help="walk the whole chain")
+    check = sub.add_parser("verify", help="check the chain: closed days the anchored verified prefix "
+                                          "vouches for by their digest, the rest row by row")
     check.add_argument("--anchor", default=None, help="a head hash copied earlier")
+    check.add_argument("--full", action="store_true", help="walk every row of the whole chain")
     sub.add_parser("sessions", help="list research sessions")
     sub.add_parser("head", help="the last row's seq and hash, to copy as an anchor")
     add_commands(sub)                       # begin|end|mark|note|state|alerts|resume (client.py)
@@ -28,7 +30,7 @@ def main(argv=None) -> int:
         return run_command(args)
 
     if args.command == "verify":
-        verdict = verify(args.root, anchor=args.anchor)
+        verdict = verify(args.root, anchor=args.anchor, incremental=not args.full)
         print(verdict.describe())
         return 0 if verdict.ok else 1
     if args.command == "sessions":

@@ -1,0 +1,39 @@
+# The record's whole walk, weekly (DGX Spark), as hbp-record: every row of the whole life,
+# hashed and linked, through every anchor on the other machines (ANCHOR_TARGETS in
+# /etc/hbp/record.env), and the verified prefix checked against the days it vouches for.
+# The daily anchor (hbp-anchor.service) walks only what the anchored prefix does not vouch
+# for; this is what catches what only a whole walk can (docs/security-review.md, M8). Its
+# result is kept in /srv/hbp/research/verified.jsonl (a "full" entry: system_check.py wants
+# one under 8 days old and intact) and in the journal; exit 2 when anything is broken.
+# brain/research/anchor.py, brain/research/verified.py.
+[Unit]
+Description=Human Brain Project: the research record's whole walk, weekly
+After=network-online.target hbp-record.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=hbp-record
+Group=hbp-research
+UMask=0027
+EnvironmentFile=/etc/hbp/record.env
+Environment=PYTHONDONTWRITEBYTECODE=1 HOME=/srv/hbp/record
+WorkingDirectory=/srv/hbp/code
+ExecStart=/srv/hbp/code/.venv/bin/python -m brain.research.anchor check --full --root /srv/hbp/research --key /srv/hbp/record/.ssh/hbp-anchor $ANCHOR_TARGETS
+Nice=19
+IOSchedulingClass=idle
+TimeoutStartSec=12h
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=-/srv/hbp/research/verified.jsonl /srv/hbp/record/.ssh
+ReadOnlyPaths=/srv/hbp/research
+InaccessiblePaths=-/srv/hbp/life
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+LockPersonality=yes
+IPAddressDeny=any
+IPAddressAllow=localhost link-local 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 fc00::/7

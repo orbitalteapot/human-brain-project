@@ -15,6 +15,9 @@ Layout under the root (``research/`` by default, never committed)::
     days/2027-01-05.jsonl     the chain, one file per UTC day, one JSON row per line
     sessions/<id>.json        one file per research session: who, what protocol, when
     head.json                 the last row's seq and hash (an anchor researchers can copy)
+    anchors.jsonl             the local copy of the daily anchors (``anchor.py``)
+    verified.jsonl            the verified prefix: closed days walked, with their digests
+                              (``verified.py``)
 
 The folder holds people's words and names: the writer makes it, and ``days/`` and
 ``sessions/``, readable by their owner only (0700), and every file it writes 0600, so
@@ -27,7 +30,10 @@ what only the writer's account writes.
 On the Spark set up with ``deploy/accounts.sh`` the writer is not the living process but
 a small process under its own account (``recorder.py``), which the life sends its rows
 to; ``anchor.py`` copies the newest hash to another machine each day, and
-``verify(anchors=...)`` checks the chain still passes through every copy.
+``verify(anchors=...)`` checks the chain still passes through every copy. Routine checks
+(``verify(incremental=True)``) confirm the closed days an anchored *verified prefix*
+vouches for by the SHA-256 of their bytes and walk only the rest (``verified.py``); the
+whole walk stays the default, and runs weekly.
 
 A **row** is::
 
@@ -97,6 +103,10 @@ fields they do not know, and the writer may add more):
   into one row with ``repeats``).
 * ``welfare.resume`` — the owner lifted the welfare pause (below) before the entity's
   next night: ``{"reason"*, "paused_by": seq of the welfare row, "rule"}``.
+* ``record.verified`` — the writer rewrote closed days the verified prefix holds
+  (``rewrite_rows``, to forget someone), walked each again and added an entry for its new
+  bytes (``verified.py``): ``{"after": "rewrite", "days": {day: {"sha256", "bytes", "rows",
+  "ok", "problem"}}, "prefix"`` (the prefix's newest entry then)``}``.
 * ``forget`` — a person was forgotten on request: ``{"pseudonym", "rows": n}``; and
   (governance, ``brain/research/governance.py``) ``"fields"`` (personal fields of
   other rows that named them or quoted them), ``"sessions"``, ``"redacted"``
@@ -180,7 +190,7 @@ import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Tuple, Union
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Sequence, Tuple, Union
 
 PathLike = Union[str, Path]
 
@@ -625,12 +635,22 @@ class ResearchRecord:
         outside the hash); one that does not is refused with ``ValueError`` before its
         day file is replaced. Each day file that changes is written beside itself and
         renamed over it, under the writer's lock, and the day file being written is
-        reopened. Returns how many rows changed."""
+        reopened. Returns how many rows changed.
+
+        A closed day the verified prefix holds (``verified.py``) is walked again as
+        rewritten, and an entry for its new bytes (``why: rewritten``) is added before
+        the new copy replaces it; then a ``record.verified`` row says which days were
+        walked again and what was found. So the next checks find each day as an entry
+        says, and the next anchor vouches for the new entries."""
+        from .verified import day_entry, read as read_prefix
+
         with self._lock:
             if self.closed:
                 raise RuntimeError("the research record is closed")
             self._sync(force=True)
             changed = 0
+            held = {e["day"]: e for e in read_prefix(self.root).entries if day_entry(e)}
+            redone: Dict[str, Dict[str, Any]] = {}
             for path in day_files(self.root):
                 temporary = path.with_name(path.name + ".rewrite")
                 touched = 0
@@ -653,6 +673,8 @@ class ResearchRecord:
                     temporary.unlink(missing_ok=True)
                     raise
                 if touched:
+                    if path.stem in held and path.stem != self._day:
+                        redone[path.stem] = self._walk_again(temporary, held[path.stem])
                     os.replace(temporary, path)
                     changed += touched
                 else:
@@ -661,7 +683,40 @@ class ResearchRecord:
                 self._handle.close()
                 self._handle = open(self.root / "days" / f"{self._day}.jsonl", "a", encoding="utf-8",
                                     opener=_owner_only)
+            if redone:
+                self.event("record.verified", {"after": "rewrite", "days": redone,
+                                               "prefix": read_prefix(self.root).head})
             return changed
+
+    def _walk_again(self, copy: Path, entry: Dict[str, Any]) -> Dict[str, Any]:
+        """Walk a rewritten day's new copy from where its verified entry says it begins:
+        it must hold the same rows, ending at the same hash (forgetting keeps every hash).
+        If it does, add an entry for its bytes; either way, say what was found."""
+        from .verified import SAME, append
+
+        day = entry["day"]
+        walker = _Walk(collect=[int(s) for s in entry["anchors"]])
+        walker.prev, walker.seq = entry["start"], entry["first"]
+        hasher = hashlib.sha256()
+        problem = walker.day(copy, digest=hasher, as_day=day)
+        size = copy.stat().st_size
+        now = {"kind": "day", "day": day, "bytes": size, "sha256": hasher.hexdigest(), "rows": walker.count,
+               "first": entry.get("first"), "start": entry.get("start"), "head": walker.prev,
+               "anchors": {str(s): walker.hashes.get(s) for s in sorted(walker.hashes)}, "why": "rewritten"}
+        if not problem and any(now[k] != entry.get(k) for k in SAME):
+            problem = (f"it now holds {now['rows']} rows ending at {now['head'][:16]}, not the {entry.get('rows')} "
+                       f"ending at {str(entry.get('head'))[:16]} it was verified with")
+        if not problem and now["anchors"] != entry.get("anchors"):
+            problem = "an anchored row in it changed"
+        said = {"sha256": now["sha256"], "bytes": size, "rows": now["rows"], "ok": not problem}
+        if problem:
+            said["problem"] = problem[:300]
+            return said
+        try:
+            append(self.root, [now], clock=self.clock)
+        except OSError as error:
+            said.update(ok=False, problem=f"its new entry could not be written: {error}"[:300])
+        return said
 
     def close(self) -> None:
         with self._lock:
@@ -866,15 +921,19 @@ class Verdict:
     rows: int
     head: str
     problem: str = ""
+    #: How the rows were checked when not every one was walked (``verified.py``): said
+    #: after an intact verdict.
+    how: str = ""
 
     def describe(self) -> str:
         if self.ok:
-            return f"intact: {self.rows} rows, head {self.head[:16]}"
+            return f"intact: {self.rows} rows, head {self.head[:16]}" + (f" ({self.how})" if self.how else "")
         return f"BROKEN after {self.rows} good rows: {self.problem}"
 
 
 def verify(root: PathLike = DEFAULT_ROOT, anchor: Optional[str] = None,
-           live: bool = False, anchors: Optional[Sequence[Any]] = None) -> Verdict:
+           live: bool = False, anchors: Optional[Sequence[Any]] = None,
+           incremental: bool = False) -> Verdict:
     """Walk the whole chain: every row's hash, every link, every seq in order, days in
     order. ``anchor``: a head hash copied earlier (``head.json``); the chain must still
     pass through it. ``anchors``: many such, each a hash or ``{"seq", "hash"}`` (the
@@ -882,8 +941,31 @@ def verify(root: PathLike = DEFAULT_ROOT, anchor: Optional[str] = None,
     every one, a ``{"seq", "hash"}`` at that very row; the first it no longer passes
     through, in the chain's order, is the problem. ``live``: the record is being written
     now, so an unfinished last line of the newest day (a row being written) is not yet
-    part of it; anywhere else, an unfinished line is a break."""
-    wanted: Dict[int, str] = {}                     # seq -> hash, for anchors that know their row
+    part of it; anywhere else, an unfinished line is a break.
+
+    ``incremental``: the routine check (``verified.py``). Closed days that the anchored
+    *verified prefix* (``verified.jsonl``) vouches for are confirmed by the SHA-256 of
+    their bytes, and only the rest is walked row by row; the anchors that vouch for the
+    prefix are ``anchors`` when given, else the local copy (``anchors.jsonl``). Without a
+    prefix, or one that no longer matches its anchors, it is the whole walk (and, in the
+    second case, a problem). The default stays the whole walk."""
+    if incremental:
+        from .verified import walk
+
+        return walk(root, anchor=anchor, live=live, anchors=anchors).as_verdict()
+    walker = _Walk(anchor, anchors)
+    files = day_files(root)
+    for path in files:
+        problem = walker.day(path, live=live and path == files[-1])
+        if problem:
+            return walker.broken(problem)
+    return walker.finish()
+
+
+def _anchored(anchor: Optional[str], anchors: Optional[Sequence[Any]]) -> Tuple[Dict[int, str], List[str]]:
+    """``verify``'s anchors: ``{seq: hash}`` for those that know their row, and the hashes
+    of those that do not."""
+    wanted: Dict[int, str] = {}
     loose: List[str] = [anchor] if anchor is not None else []
     for given in anchors or ():
         if isinstance(given, dict):
@@ -893,41 +975,103 @@ def verify(root: PathLike = DEFAULT_ROOT, anchor: Optional[str] = None,
                 wanted[int(given["seq"])] = str(given.get("hash"))
         else:
             loose.append(str(given))
-    prev, seq, count = GENESIS, 0, 0
-    looking, seen = set(loose), set()
-    files = day_files(root)
-    for path in files:
-        with path.open("r", encoding="utf-8") as handle:
-            for number, line in enumerate(handle, 1):
-                where = f"{path.name} line {number}"
-                if not line.endswith("\n"):
-                    if live and path == files[-1] and not handle.read():
-                        break                                     # being written
-                    return Verdict(False, count, prev, f"{where} is unfinished")
-                try:
-                    row = json.loads(line)
-                except json.JSONDecodeError:
-                    return Verdict(False, count, prev, f"{where} is not JSON")
-                if row.get("seq") != seq:
-                    return Verdict(False, count, prev, f"{where}: seq {row.get('seq')}, expected {seq}")
-                if row.get("prev") != prev:
-                    return Verdict(False, count, prev, f"{where}: does not link to the row before")
-                if row.get("day") != path.stem:
-                    return Verdict(False, count, prev, f"{where}: belongs to day {row.get('day')}")
-                if row_hash(row) != row.get("hash"):
-                    return Verdict(False, count, prev, f"{where}: its contents do not match its hash")
-                if seq in wanted and wanted[seq] != row["hash"]:
-                    return Verdict(False, count, prev, f"row {seq} ({where}) is not the row anchored "
-                                                       f"there (anchor {wanted[seq][:16]}, now "
-                                                       f"{row['hash'][:16]}): rewritten since")
-                prev, seq, count = row["hash"], seq + 1, count + 1
-                if prev in looking:
-                    seen.add(prev)
-    beyond = sorted(s for s in wanted if s >= seq)
-    if beyond:
-        return Verdict(False, count, prev, f"the anchor at row {beyond[0]} ({wanted[beyond[0]][:16]}) is "
-                                           f"beyond the chain's end (row {seq - 1}): rows were removed")
-    for given in loose:
-        if given not in seen:
-            return Verdict(False, count, prev, f"the anchor {given[:16]} is no longer in the chain")
-    return Verdict(True, count, prev)
+    return wanted, loose
+
+
+class _Walk:
+    """The chain, walked in order one day file at a time: where it has got to (the last
+    hash, the next seq, the rows counted), and what the anchors ask of it. ``verify``
+    walks every day file; ``verified.walk`` walks only those it cannot confirm by their
+    digest, with exactly these checks, and steps over the others (``step``).
+    ``collect``: seqs whose hashes to keep (``hashes``), without asking anything of them."""
+
+    def __init__(self, anchor: Optional[str] = None, anchors: Optional[Sequence[Any]] = None,
+                 collect: Iterable[int] = ()):
+        self.wanted, self.loose = _anchored(anchor, anchors)
+        self.looking, self.seen = set(self.loose), set()
+        self.keep = {int(s) for s in collect} | set(self.wanted)
+        self.hashes: Dict[int, str] = {}
+        self.prev, self.seq, self.count = GENESIS, 0, 0
+
+    def day(self, path: Path, live: bool = False, digest: Any = None, as_day: Optional[str] = None) -> str:
+        """Walk the rows of one day file on from here; the first problem, or "". ``live``:
+        an unfinished last line is a row being written, not a break. ``digest``: a hasher
+        given every complete line's bytes, in order (what the file's digest is made of).
+        ``as_day``: the day the file holds, when its name does not say it (a rewrite's
+        new copy, walked before it replaces the day)."""
+        prev, seq, count = self.prev, self.seq, self.count
+        wanted, keep, looking = self.wanted, self.keep, self.looking
+        stem = as_day or path.stem
+        name = f"{as_day}.jsonl" if as_day else path.name
+        loads, update = json.loads, digest.update if digest is not None else None
+        number, problem = 0, ""
+        try:
+            with path.open("rb") as handle:
+                for number, raw in enumerate(handle, 1):
+                    if not raw.endswith(b"\n"):
+                        if not (live and not handle.read()):       # else: a row being written
+                            problem = "is unfinished"
+                        break
+                    if update is not None:
+                        update(raw)
+                    try:
+                        row = loads(raw.decode("utf-8"))
+                    except ValueError:
+                        problem = "is not JSON"
+                        break
+                    if not isinstance(row, dict):
+                        problem = "is not a row"
+                        break
+                    if row.get("seq") != seq:
+                        problem = f": seq {row.get('seq')}, expected {seq}"
+                        break
+                    if row.get("prev") != prev:
+                        problem = ": does not link to the row before"
+                        break
+                    if row.get("day") != stem:
+                        problem = f": belongs to day {row.get('day')}"
+                        break
+                    value = row.get("hash")
+                    if row_hash(row) != value:
+                        problem = ": its contents do not match its hash"
+                        break
+                    if seq in keep:
+                        if seq in wanted and wanted[seq] != value:
+                            return (f"row {seq} ({name} line {number}) is not the row anchored there "
+                                    f"(anchor {wanted[seq][:16]}, now {value[:16]}): rewritten since")
+                        self.hashes[seq] = value
+                    prev, seq, count = value, seq + 1, count + 1
+                    if prev in looking:
+                        self.seen.add(prev)
+        finally:
+            self.prev, self.seq, self.count = prev, seq, count
+        if problem:
+            return f"{name} line {number}{'' if problem.startswith(':') else ' '}{problem}"
+        return ""
+
+    def step(self, rows: int, head: str, known: Dict[int, str]) -> None:
+        """Go past a day confirmed without walking it: ``rows`` rows ending at ``head``,
+        with ``known`` the hashes it is known to hold (its anchored rows)."""
+        for seq, value in known.items():
+            if seq in self.keep:
+                self.hashes[seq] = value
+            if value in self.looking:
+                self.seen.add(value)
+        self.prev, self.seq, self.count = head, self.seq + rows, self.count + rows
+        if head in self.looking:
+            self.seen.add(head)
+
+    def broken(self, problem: str) -> Verdict:
+        return Verdict(False, self.count, self.prev, problem)
+
+    def finish(self) -> Verdict:
+        """The verdict once every day file was walked or stepped over: the anchors beyond
+        the chain's end and those it never passed through are the problem."""
+        beyond = sorted(s for s in self.wanted if s >= self.seq)
+        if beyond:
+            return self.broken(f"the anchor at row {beyond[0]} ({self.wanted[beyond[0]][:16]}) is beyond the "
+                               f"chain's end (row {self.seq - 1}): rows were removed")
+        for given in self.loose:
+            if given not in self.seen:
+                return self.broken(f"the anchor {given[:16]} is no longer in the chain")
+        return Verdict(True, self.count, self.prev)
