@@ -1,5 +1,7 @@
 """The research page: the record's sessions, their reports and exports, and the chain's
-verdict, for researchers on the home network. It only reads.
+verdict, for researchers on the home network. It only reads, except blind coding
+(``/coding``, ``brain/research/coding_page.py``), whose judgements are written as
+``coding`` rows.
 
     python -m brain.research.page --root research --port 8090
 
@@ -190,6 +192,9 @@ def create_app(root: Path = DEFAULT_ROOT, token: Optional[str] = None, allow_ide
         return Response(payload, media_type="application/zip",
                         headers={**_HEADERS, "Content-Disposition": f'attachment; filename="{label}-{kind}.zip"'})
 
+    from .coding_page import mount as mount_coding          # blind coding: docs/research/rigour.md
+
+    mount_coding(app, root, home=home, bearer=bearer, verifier=verifier)
     return app
 
 
@@ -209,7 +214,8 @@ this tab only.</p>
 <tr><td class="muted">Last walked</td><td id="checked"></td></tr></tbody></table>
 <p><button id="verify" type="button">Walk the chain again</button>
 <button id="development" type="button">Development report</button>
-<button id="export-all" type="button">Export the whole record</button></p></section>
+<button id="export-all" type="button">Export the whole record</button>
+<a href="/coding">Blind coding</a></p></section>
 <section class="card" id="sessions" hidden><h2>Sessions</h2><p class="sub">Open a report in a new tab, save it, or
 download the session's export (CSV tables, data dictionary, manifest).</p>
 <div class="scroll"><table><thead><tr><th>began (UTC)</th><th>title</th><th>protocol</th><th>participants</th>
