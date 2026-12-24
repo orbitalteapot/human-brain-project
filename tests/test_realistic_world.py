@@ -230,7 +230,7 @@ def _house():
 
 
 def _people():
-    return json.loads((PROJECT / "data" / "people.json").read_text())
+    return json.loads((ROOT / "world" / "household.json").read_text())    # one household, both worlds
 
 
 def test_house_data_is_consistent():
@@ -265,12 +265,12 @@ def test_house_data_is_consistent():
 
 def test_people_data_is_consistent():
     people = _people()
-    plans = people["plans"]
+    plans = {k: v for k, v in people["plans"].items() if isinstance(v, dict)}
     kinds = {"arrive", "leave", "goto", "fetch", "put", "say", "wait", "stand", "sit", "fire", "unlock", "lock",
              "shut", "restock", "tidy", "put_away", "drop", "face", "verb", "look", "open", "close", "fidget",
-             "screen"}
+             "screen", "rest", "give"}
     for person in people["household"]:
-        assert person["name"] in ("Mara", "Teo", "Ilse")
+        assert person["name"] in ("Mara", "Teo", "Ilse", "Nell")
         hours = [h for h, _ in person["schedule"]]
         assert hours == sorted(hours)
         for _, plan in person["schedule"]:

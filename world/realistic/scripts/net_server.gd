@@ -33,10 +33,22 @@
 #                 "item", "seconds", "volume"}  <- {"type": "control", "ok", "state"|"error"}
 #             -> {"type": "catalogue"}           <- {"type": "catalogue", "items": [...], "library": url}
 #             and its own media (a page it reads, music it hears) in each "tick".
+#
+# Hosted people (a person-runner, python -m world.people_host; the reference world's
+# world/hosting.py speaks the same): with the admin token, a connection takes one of the
+# people; it is never waited for (lockstep counts beings only).
+#   host      -> {"type": "host", "name": "Mara", "token": T, "every": 5}
+#             <- {"type": "hosted", name, id, card, goals, nature, host, places, rooms, tick_seconds}
+#             <- {"type": "perception", "observation": {...}, "person": {...}}  every few ticks, and
+#                at once when someone speaks to them
+#             -> {"type": "goal", "goal": {"do": ...}, "say"} | {"type": "say", "text", "reply_to"} |
+#                {"type": "release"}    (a dropped connection releases too: back to the routine)
+#   admin     "household": the household as this world loaded it, and its people now.
 extends Node
 
 const C = preload("res://scripts/consts.gd")
 const Scenarios = preload("res://scripts/scenarios.gd")
+const People = preload("res://scripts/people.gd")
 
 var world
 var server = TCPServer.new()
@@ -71,6 +83,8 @@ class Session:
 	var audio_rate = 16000
 	var audio_buffer = PackedByteArray()
 	var expect_audio = false
+	var every = 5                   # a host: ticks between perceptions
+	var last_perceived = -1000000
 
 
 func start(the_world, options: Dictionary) -> bool:
@@ -200,6 +214,15 @@ func tick() -> void:
 		if s.kind == "being" and s.waiting:
 			s.waiting = false
 			_send_observation(s)
+	for s in sessions:
+		if s.kind != "host" or s.name == "" or world.agent(s.name) == null:
+			continue
+		var person = world.agent(s.name).controller
+		if person != null and (world.tick - s.last_perceived >= s.every or not person.addressed.is_empty()):
+			s.last_perceived = world.tick
+			var message: Dictionary = person.perception()
+			message["type"] = "perception"
+			_send_text(s, message)
 	var state = null
 	for s in sessions:
 		if s.kind != "visitor" or world.agent(s.name) == null:
@@ -324,6 +347,8 @@ func _poll() -> void:
 		sessions.erase(s)
 		if s.kind == "visitor" and s.name != "":
 			world.leave(s.name)              # a visitor's avatar leaves with them
+		if s.kind == "host" and s.name != "":
+			_release(s.name)                 # back to the routine and the templates
 		# a being's body stays: joining again with the same name takes it back
 
 
@@ -378,6 +403,9 @@ func _handle(s, m: Dictionary) -> void:
 				var v = float(m.get(axis, 0.0))
 				s.input[axis] = 0.0 if is_nan(v) else clampf(v, -1.0, 1.0)
 		"say":
+			if s.kind == "host":
+				_host_message(s, t, m)
+				return
 			var text = str(m.get("text", "")).strip_edges().left(300)
 			if s.kind == "visitor" and text != "":
 				s.say.append(text)
@@ -418,8 +446,40 @@ func _handle(s, m: Dictionary) -> void:
 			s.ws.close(1000, "left")
 		"ping":
 			_send_text(s, {"type": "pong", "id": m.get("id", null)})
+		"host":
+			_host(s, m)
+		"goal", "release":
+			_host_message(s, t, m)
 		_:
 			_admin(s, t, m)
+
+
+func _host_message(s, t: String, m: Dictionary) -> void:
+	# A hosted person's goal, words, or release (see _host).
+	if s.kind != "host" or s.name == "" or world.agent(s.name) == null:
+		_send_text(s, {"type": "error", "error": "not hosting anyone"})
+		return
+	var person = world.agent(s.name).controller
+	if t == "goal":
+		var g = m.get("goal", {})
+		var r: Array = person.host_goal(g if g is Dictionary else {}, m.get("say", null), m.get("reply_to", null))
+		var reply = {"type": "goal", "ok": r[0], "goal": g}
+		reply["steps" if r[0] else "error"] = r[1]
+		var do_ := str(g.get("do", "")) if g is Dictionary else ""
+		if m.get("say", null) != null and str(m.get("say")) != "" and (not r[0] or do_ != "talk"):
+			var spoken: Array = person.host_say(str(m["say"]), m.get("reply_to", null))
+			reply["said"] = {"ok": spoken[0], "text": spoken[1], "guarded": spoken[2] if spoken[2] != "" else null}
+		_send_text(s, reply)
+	elif t == "say":
+		var said: Array = person.host_say(str(m.get("text", "")), m.get("reply_to", null))
+		var reply2 = {"type": "said", "ok": said[0], "guarded": said[2] if said[2] != "" else null}
+		reply2["text" if said[0] else "error"] = said[1]
+		_send_text(s, reply2)
+	else:
+		var who: String = s.name
+		s.name = ""
+		_release(who)
+		_send_text(s, {"type": "released", "name": who})
 
 
 func _binary(s, packet: PackedByteArray) -> void:
@@ -430,6 +490,58 @@ func _binary(s, packet: PackedByteArray) -> void:
 	if s.audio_buffer.size() > 16000 * 2 * 60:
 		s.audio_buffer = s.audio_buffer.slice(s.audio_buffer.size() - 16000 * 2 * 60)
 	world.deliver_audio(s.name, packet, s.audio_rate)
+
+
+# ------------------------------------------------------------------ hosting --
+func _host(s, m: Dictionary) -> void:
+	# A person-runner takes one of the people: the owner's admin token only.
+	if admin_token == "" or str(m.get("token", "")) != admin_token:
+		_send_text(s, {"type": "error", "error": "hosting people wants the admin token"})
+		return
+	var who = str(m.get("name", "")).left(40)
+	var a = world.agent(who)
+	if a == null or a.kind != "person" or a.controller == null:
+		_send_text(s, {"type": "error", "error": "%s is not one of the people of the house" % who})
+		return
+	for other in sessions:
+		if other != s and other.kind == "host" and other.name == who and other.ws.get_ready_state() == WebSocketPeer.STATE_OPEN:
+			other.name = ""                  # the newer runner takes the person over
+			other.ws.close(1000, "taken over")
+	s.kind = "host"
+	s.name = who
+	s.every = clampi(int(m.get("every", People.host_settings().get("perceive_every_ticks", 5))), 1, 50)
+	s.last_perceived = -1000000
+	a.controller.host(true)
+	var places = {}
+	for z in world.layout.zones:
+		places[str(z["name"])] = true
+	for fid in world.furniture:
+		places[str(fid)] = true
+	for wp in world.layout.waypoints:
+		if not People.HIDDEN_PLACES.has(wp):
+			places[str(wp)] = true
+	var names = places.keys()
+	names.sort()
+	var rooms = []
+	for z in world.layout.zones:
+		rooms.append({"name": z["name"], "rect": z["rect"]})
+	var doings = {}
+	var plans: Dictionary = People.plans()
+	for k in plans:
+		doings[k] = str(plans[k].get("doing", ""))
+	_send_text(s, {"type": "hosted", "name": who, "id": a.id, "card": People.card(who), "goals": People.goals(),
+		"nature": {"deflection": People.nature()["deflection"], "rule": People.nature()["rule"]},
+		"host": People.host_settings(), "places": names, "rooms": rooms, "doings": doings,
+		"tick_seconds": C.TICK_SECONDS, "world": "realistic"})
+
+
+func _release(who: String) -> void:
+	for other in sessions:
+		if other.kind == "host" and other.name == who and other.ws.get_ready_state() == WebSocketPeer.STATE_OPEN:
+			return                           # someone else hosts them now
+	var a = world.agent(who)
+	if a != null and a.controller != null:
+		a.controller.host(false)
 
 
 # ------------------------------------------------------------------- admin --
@@ -474,6 +586,17 @@ func _admin(s, t: String, m: Dictionary) -> void:
 			reply["tick"] = world.tick
 		"snapshot":
 			reply["state"] = world.snapshot()
+		"household":
+			reply["household"] = People.data()
+			var people = []
+			for p in world.people.values():
+				people.append({"name": p.agent.name, "id": p.agent.id, "height": p.agent.height,
+					"color": [p.agent.color.r, p.agent.color.g, p.agent.color.b], "present": p.agent.present,
+					"routine": p.routine, "doing": p.doing, "hosted": p.hosted, "asleep": p.agent.asleep,
+					"posture": p.agent.posture, "seat": p.agent.seat, "scripted": p.scripted,
+					"zone": world.layout.zone_at(Vector2(p.agent.x, p.agent.y)) if p.agent.present else "away"})
+			reply["people"] = people
+			reply["guarded"] = People.guard_log.slice(maxi(0, People.guard_log.size() - 50))
 		"set_time":
 			world.set_time(float(m.get("hours", 7.0)), int(m.get("day", -1)))
 			reply["clock"] = world.clock()

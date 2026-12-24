@@ -4,7 +4,13 @@
 #   llm: an OpenAI-compatible chat endpoint (llama.cpp server, Ollama, vLLM, LM Studio ...),
 #     e.g. a small model on a phone or a PC; the person's character and *only their own
 #     beliefs* go into the prompt. Answers arrive asynchronously; on error or timeout the
-#     template answer is used. A person may have their own endpoint (data/people.json).
+#     template answer is used. A person may have their own endpoint (the household file,
+#     world/household.json, "mind"). An endpoint must be on the home network (private,
+#     loopback or link-local); any other is refused and the template answers.
+# What they are (the owner's decision): asked what they are, every mind answers with the
+# deflection to the owner and no model is asked; a model's line that claims to be human or
+# reveals a model is replaced by the deflection (people.gd: asks_nature, guard).
+# The fuller way to give each person a model is the person-runner (python -m world.people_host).
 extends Node
 
 const C = preload("res://scripts/consts.gd")
@@ -36,6 +42,9 @@ func poll(person) -> Array:
 
 
 func reply(person, speaker, text: String) -> String:
+	var People = load("res://scripts/people.gd")
+	if People.asks_nature(text):
+		return People.nature()["deflection"]
 	var endpoint: Dictionary = person.character.get("mind", {})
 	var use_url = str(endpoint.get("url", url)).trim_suffix("/")
 	if (mode == "llm" or endpoint.has("url")) and use_url.begins_with("http"):
@@ -85,6 +94,8 @@ func answer(person, asker, question: String) -> String:
 	var q = question.to_lower()
 	var w = C.words(question)
 	var People = load("res://scripts/people.gd")
+	if People.asks_nature(question):
+		return People.nature()["deflection"]
 	var thing = _find_thing(world, w)
 	# Someone tells them where a thing is: "the ball is in the box".
 	for i in w.size():
@@ -204,10 +215,11 @@ func _ask_llm(person, speaker, text: String, endpoint: String, model_name: Strin
 	var world = person.world
 	var me = person.agent
 	var who: String = speaker.name if me.known.has(speaker.id) else "someone you don't know yet"
+	var People = load("res://scripts/people.gd")
 	var system = ("You are %s, %s, living in an ordinary house with a garden. You are talking aloud to %s. " +
 		"Reply in one or two short spoken sentences, in character. Only state facts about where things are " +
-		"from 'What you know' below; if you don't know, say so. Never mention being an AI.\n\nWhat you know:\n%s") % [
-		me.name, person.character.get("description", "a person"), who, _facts(person)]
+		"from 'What you know' below; if you don't know, say so. %s\n\nWhat you know:\n%s") % [
+		me.name, person.character.get("description", "a person"), who, People.nature()["rule"], _facts(person)]
 	var messages = [{"role": "system", "content": system}]
 	for line in person.history.slice(maxi(0, person.history.size() - 8)):
 		messages.append({"role": "assistant" if line[0] == me.name else "user", "content": "%s: %s" % [line[0], line[1]] if line[0] != me.name else str(line[1])})
@@ -221,6 +233,11 @@ func _ask_llm(person, speaker, text: String, endpoint: String, model_name: Strin
 	add_child(http)
 	var fallback = answer(person, speaker, text)
 	var id: String = me.id
+	if not home_url(endpoint):
+		push_warning("refused %s's model endpoint %s: not on the home network" % [me.name, endpoint])
+		_ready_replies.get_or_add(id, []).append(fallback)
+		http.queue_free()
+		return
 	_pending[id] = int(_pending.get(id, 0)) + 1
 	http.request_completed.connect(func(result: int, code: int, _h, data: PackedByteArray):
 		var said = ""
@@ -232,6 +249,7 @@ func _ask_llm(person, speaker, text: String, endpoint: String, model_name: Strin
 					said = said.substr(me.name.length() + 1).strip_edges()
 		if said == "":
 			said = fallback
+		said = People.guard(said, me.name)[0]
 		_ready_replies.get_or_add(id, []).append(said.left(300))
 		_pending[id] = int(_pending.get(id, 1)) - 1
 		http.queue_free())
@@ -239,3 +257,43 @@ func _ask_llm(person, speaker, text: String, endpoint: String, model_name: Strin
 	if err != OK:
 		_ready_replies.get_or_add(id, []).append(fallback)
 		http.queue_free()
+
+
+# ------------------------------------------------------------- the home network --
+static func private_ip(ip: String) -> bool:
+	if ip == "":
+		return false
+	var low = ip.to_lower()
+	if low.contains(":"):
+		if low == "::1":
+			return true
+		if low.begins_with("::ffff:"):
+			return private_ip(low.substr(7))
+		for prefix in ["fe8", "fe9", "fea", "feb", "fc", "fd"]:
+			if low.begins_with(prefix):
+				return true
+		return false
+	var parts = low.split(".")
+	if parts.size() != 4:
+		return false
+	var a = int(parts[0])
+	var b = int(parts[1])
+	return a == 10 or a == 127 or (a == 172 and b >= 16 and b <= 31) or (a == 192 and b == 168) \
+		or (a == 169 and b == 254)
+
+
+static func home_url(url: String) -> bool:
+	# Whether a URL's host is on the home network (an IP as it is; a name as it resolves).
+	var rest = url.split("://", true, 1)
+	if rest.size() < 2:
+		return false
+	var host: String = rest[1].split("/", true, 1)[0]
+	if host.begins_with("["):
+		host = host.substr(1, host.find("]") - 1)
+	elif host.count(":") == 1:
+		host = host.split(":")[0]
+	if host == "":
+		return false
+	if host.is_valid_ip_address():
+		return private_ip(host)
+	return private_ip(IP.resolve_hostname(host))

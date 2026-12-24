@@ -26,12 +26,254 @@ The world walks them where they decide to go and handles the physics.
 ## What stays fixed
 
 - **Measurement stays valid.** During the self-awareness scenarios (false belief,
-  unexpected contents, the mirror mark test, the look-alike), people switch to the
-  scripted behaviour in `world/scenarios.py`, so results never depend on a model
-  improvising.
-- **One household, defined once.** Both worlds read the same role cards and routines,
-  so a change to the household never makes them drift apart.
+  unexpected contents, second order, the mirror mark test, the look-alike), people
+  switch to the scripted behaviour in `world/scenarios.py`, so results never depend on a
+  model improvising. No model is asked anything while a scenario runs, and the world
+  refuses a model's goals and words until it is over.
+- **One household, defined once.** Both worlds read the same file, `world/household.json`:
+  role cards, routines, plans, the goals a model may choose, the rule about what they
+  are, and each person's model endpoint. A change to the household never makes the
+  worlds drift apart (`tests/test_people_host.py` checks the realistic world loads the
+  same people as the reference world).
 - **The being cannot change them.** `world/` is protected from its own code changes
-  (`docs/self-change.md`). Only the owner edits the people.
-- **No internet.** A person's model endpoint must be on the home network;
-  `system_check.py` marks anything else red.
+  (`docs/self-change.md`). Only the owner edits the people. Hosting a person needs the
+  world's admin token, which a being never has, and a being cannot join under a
+  person's name.
+- **No internet.** A person's model endpoint, and the world the runner connects to, must
+  be on the home network (private, loopback or link-local addresses). Anything else is
+  refused before a byte is sent; proxies and redirects are refused too. `system_check.py`
+  marks anything else red.
+
+## The household
+
+| | Who | Their day (± up to 6 min a day) |
+|---|---|---|
+| **Mara** | a gardener in her forties who keeps the house | 07:30 lets herself in with bread · garden · lunch · reads on the sofa · 16:45 lights the fire · kitchen · 20:45 puts the fire out, leaves, locks the door |
+| **Teo** | a curious nine-year-old | 15:30 home from school, plays ball in the garden · 17:15 a film on the sofa · 18:45 goes home |
+| **Ilse** | an elderly neighbour, kind and tidy | 11:00 visits and tidies · 12:15 leaves · 16:30–18:15 tea in the kitchen |
+| **Nell** | the housemate, in her late twenties, fixes bicycles in town | 01:00 sleeps on the sofa bed · 05:00 up, tea in the kitchen · 06:15 reads in the study · 08:30 off to work · 17:30 home, cooks dinner (a meal on the stove for everyone) · 19:30 a film on the sofa · 22:30 reads before bed |
+
+Nell sleeps on the living-room sofa, which is a sofa bed in both worlds (it always had a
+place to lie: `bed` in `world/place.py` and `world/realistic/data/house.json`), so the
+house needed no new room. Woken at night, she stays awake while someone talks to her,
+then goes back to sleep. With her, someone is home every evening and every night; by day
+Mara is (the being is on its own in the house only while she is out in the garden).
+
+## How a person is played
+
+`python -m world.people_host` (the person-runner, `world/people_host.py`) drives each
+person with their own small model. It speaks the hosting protocol
+(`world/hosting.py`), which both worlds serve on their usual socket, so the same runner
+plays the people of the reference world and of the realistic world in Godot.
+
+- **Egocentric perception.** About once a second of world time the world sends the
+  person an `Observation` like the being's (`world/api.py`): what their eyes see now
+  (their wide field of view, line of sight, light), what they heard and who said it if
+  they know the voice, the sounds, what happened to them. With it come their own state
+  (routine, goal, what was said to them) and their **beliefs**: where they last saw each
+  thing, put it, or were told it is. Never the world's truth.
+- **Memory of their own.** The runner keeps what they saw where and when (worked out from
+  their own position and the bearing and distance of what they saw), who they last saw,
+  what was said, what happened, and notes the model writes for itself. It is kept on disk
+  (`--memory`, default `world/.people/<Name>.json`), so they remember the being from one
+  day to the next. False beliefs arise by themselves: a ball moved while Teo was at
+  school is remembered where he last saw it.
+- **What they decide.** Every `decide_every_seconds` of world time (10), and at once when
+  someone speaks to them, the model is asked what to say and what to do. It answers with
+  one JSON object: `{"say": "...", "goal": {"do": ...} or null, "note": "..."}`. A goal
+  comes from a fixed menu (in the household file):
+
+  | Goal | Arguments | What the world does |
+  |---|---|---|
+  | `go` | `to`: a room, a spot or a piece of furniture | walks there by the house's paths, opening doors |
+  | `pick_up` | `thing` | goes to where *they believe* it is, searches the rooms if it is not there |
+  | `put` | `thing`, `on`: furniture, a container or the floor | fetches it if needed, puts it there |
+  | `give` | `thing`, `to`: someone they can see | fetches it, walks up to them, hands it over |
+  | `open`, `close` | `what`: a door or the box | walks up to it and opens or closes it |
+  | `sit` | `on` (sofa), `seconds` | sits down for a while |
+  | `cook` | | eggs and potatoes on the stove, cooks: a meal |
+  | `play` | `with`: someone they can see | gets the ball and throws it to them |
+  | `film` | `seconds` | sits on the sofa and puts a film on (from the owner's library) |
+  | `read` | `book`, `seconds` | gets the book, sits, reads |
+  | `sleep` | | lies down in their own bed (only if they live here: Nell) |
+  | `talk` | `to`: someone they can see | walks up to them, faces them, says the words |
+  | `look` | `at` | turns to face it |
+  | `wave`, `wait` | `seconds` | |
+  | `routine` | | back to the day as usual |
+
+  The world checks every goal (the goal exists, every argument is something in the house,
+  a person is someone they can see now) and runs it with the person's own steps: the same
+  path planner, doors, fetching and physics as the routines. A goal ends when it is done,
+  after `goal_max_seconds` (600), or when the routine's next part begins (Mara still
+  leaves at 20:45). After a goal the routine carries on.
+- **The world never waits.** Calls run in threads. While one is pending the person
+  follows their routine. Someone who speaks to them gets the model's answer if it comes
+  within `reply_grace_seconds` (12 s of world time), else the template's, worked out from
+  their beliefs exactly as today; a late answer is dropped. A reply that is not JSON, a
+  goal that is invalid, a timeout or an endpoint that is down change nothing: the routine
+  goes on and the templates speak. Calls are rate-limited per person
+  (`min_call_real_seconds` 3 s apart except to answer someone, at most `calls_per_minute`
+  10), one at a time.
+- **Where things are, what is inside, who someone is.** Outside scenarios the model may
+  answer these, prompted only with the person's own beliefs and memory. During scenarios
+  the templates answer them from the tracked beliefs, as before.
+
+### What they are
+
+The rule is in the household file (`nature`) and is enforced three ways:
+
+1. **The role card.** Every prompt carries the rule: never say you are human, never say
+   or hint that you are an AI, a model, a program or a character; asked what you are,
+   answer only "That's a question for the owner."
+2. **Questions about it never reach a model.** "What are you?", "Are you human?", "Is
+   Mara real?", "Is this real?" are recognised (regular expressions in the household
+   file) and answered by the world with the deflection, in both worlds, hosted or not.
+3. **A guard on every line a model speaks.** A line that claims to be human ("I'm a real
+   person", "of course I'm human") or reveals a model ("as an AI", "language model", "I'm
+   just a character", "this is a simulation", a model's name) is replaced, whole, by the
+   deflection. The runner guards before sending and the world guards again (a runner
+   that does not cannot get past it); the realistic world's own optional model talk
+   (`--mind`) and the reference world's `LLMMind` are guarded too. Every replacement is
+   logged: the runner prints it, `world.nature.log` keeps it in the reference world, and
+   the realistic world's admin `household` call returns the last fifty.
+
+## Running the people on phones
+
+Each person needs an OpenAI-compatible chat endpoint on the home network. One device per
+person is the most responsive; one device can serve two or three people (their requests
+queue).
+
+**An Android phone with llama.cpp** (in Termux, from F-Droid):
+
+```bash
+pkg install git cmake clang
+git clone https://github.com/ggml-org/llama.cpp && cd llama.cpp
+cmake -B build && cmake --build build --config Release -j 4
+# a GGUF model copied to the phone (see the table below), then, on the home Wi-Fi:
+./build/bin/llama-server -m ~/models/qwen2.5-1.5b-instruct-q4_k_m.gguf \
+    --host 0.0.0.0 --port 8080 -c 4096 -t 4
+# its endpoint: http://<the phone's address, e.g. 192.168.1.41>:8080/v1
+```
+
+`termux-wake-lock` keeps it running with the screen off; give the phone a fixed address
+in the router (a DHCP reservation) so the household file stays right.
+
+**Ollama** (a small PC, a Mac, Linux; on Android, `pkg install ollama` in Termux):
+
+```bash
+OLLAMA_HOST=0.0.0.0:11434 ollama serve          # listen on the home network
+ollama pull qwen2.5:1.5b                        # once, on the device
+# its endpoint: http://<the device's address>:11434/v1   model: qwen2.5:1.5b
+```
+
+Models are downloaded once, onto the device, by the owner; nothing in this repository
+downloads one. An iPhone needs an app that serves an OpenAI-compatible endpoint on the
+local network; otherwise use an Android phone or a PC.
+
+**Suggested small models** (GGUF for llama.cpp, tags for Ollama; check each one's licence
+before use):
+
+| Device | Model (quantisation) | Size on disk |
+|---|---|---|
+| older phone, 3–4 GB RAM | Qwen2.5-0.5B-Instruct or 1.5B-Instruct (Q4_K_M), Llama 3.2 1B Instruct (Q4_K_M) | 0.4–1 GB |
+| phone, 6–8 GB RAM | Qwen2.5-1.5B-Instruct (Q5_K_M), Gemma 2 2B it (Q4_K_M), Llama 3.2 3B Instruct (Q4_K_M) | 1–2 GB |
+| phone, 12 GB RAM and up | Qwen2.5-3B-Instruct or Llama 3.2 3B Instruct (Q5_K_M), Phi-3.5-mini-instruct (Q4_K_M) | 2–2.5 GB |
+| small PC, CPU only, 16 GB | any of the 3–4B models at Q5/Q6; two or three people on one PC | |
+| PC with a GPU | any of them, several people at once, fast | |
+
+A 1.5B model plays a simple, consistent person; a 3–4B model follows the role card and the
+JSON answer format more reliably. A model that cannot answer in JSON still works: its
+plain words are spoken when it was spoken to, and it chooses no goals. The runner asks
+for JSON mode (`response_format`), and falls back to plain text if an endpoint refuses it.
+The system part of the prompt (the role card, the rule, the goals) does not change between
+calls, so llama.cpp's prompt cache keeps it and only the new part is processed.
+
+### Where each person's model is
+
+In `world/household.json`, each person's `mind`:
+
+```json
+{"name": "Nell", ..., "mind": {"url": "http://192.168.1.41:8080/v1", "model": "qwen2.5-1.5b-instruct"}}
+```
+
+`url` is the endpoint's base (`…/v1`; the runner adds `/chat/completions`), `model` the name
+the server knows the model by. People without a `mind` use the runner's `--mind` default;
+people with neither stay on their routines and the templates.
+
+### Starting them
+
+```bash
+# 1. the world (either one), on the world PC
+python -m world.server --port 8800                       # the reference world
+$GODOT --path world/realistic -- --server                # or the realistic world
+# 2. the people, on any PC on the home network (usually the world PC)
+python -m world.people_host --world ws://127.0.0.1:8800/ws
+python -m world.people_host --world ws://worldpc:8800/ws --mind http://192.168.1.41:8080/v1 \
+    --model qwen2.5-1.5b-instruct --only Nell,Mara       # a default endpoint, some people only
+```
+
+Hosting needs the world's admin token: the runner finds it itself on the world PC
+(`world/.admin-token` for the reference world, `world/realistic/.admin-token` for the
+realistic one, both readable only by the owner); elsewhere pass `--token` or set
+`WORLD_ADMIN_TOKEN`. Stop the runner (Ctrl-C) and the people go back to their routines and
+templates at once; start it again and they carry on with their memories. `--memory DIR`
+keeps the memories somewhere else; `--memory ''` keeps none.
+
+## Editing the role cards
+
+Everything about the people is in `world/household.json`; both worlds and the runner read
+it when they start, so restart them after an edit. `--household PATH` (world server,
+Godot, runner) uses another file.
+
+- `role`: who they are, in the second person, as the model reads it. Keep it short (a
+  small model follows 80–150 words best): who they are, how they speak, what they like,
+  how they relate to the young one who lives here and to the others. Do not mention
+  models or AI here; the rule is added to every prompt by itself.
+- `description` (one line), `small_talk` (the templates' lines), `height`, `color`,
+  `speed`.
+- `schedule`: `[hour, plan]` pairs, in order through the day; `plans` say what each part of
+  the day is (`doing` is how they would describe it; `present` whether they are in the
+  house; `steps` what they do).
+- `bed`: where they sleep, if they live here (only then can their model choose `sleep`).
+- `key`: whether they lock and unlock the front door (keep it to one person, Mara).
+- `mind`: their model endpoint.
+- `nature`: the deflection, the rule, and the patterns for questions, claims and
+  revelations. Changing these changes the owner's decision; both worlds read them.
+- `host`: the pacing above (`decide_every_seconds`, `reply_grace_seconds`,
+  `goal_max_seconds`, `min_call_real_seconds`, `calls_per_minute`, `timeout_real_seconds`,
+  `max_tokens`, `temperature`).
+- `goals`: the menu. Each goal's steps are the routines' steps, so a new goal made of them
+  works in both worlds at once.
+
+`python -m pytest tests/test_people_host.py -q` checks the file after an edit (every plan
+and goal made of steps both worlds know, the patterns compile, both worlds load the same
+people).
+
+## What they can and cannot do
+
+They **can** walk anywhere in the house and garden, open and close doors and the box,
+carry, put and hand over things, sit, cook, play ball, put a film on, read, wave, look,
+talk to whoever is near, answer what they are asked from what they believe, remember
+the being and their days together, and (Nell) sleep in her own bed.
+
+They **cannot** see through walls or in the dark, know where something is that they have
+not seen, been told about or put there, find someone they cannot see (they go to a room
+first), leave the property or lock the house by choice (arriving, leaving and locking up
+are the routines'), make the world wait, act or speak during a scenario, say what they
+are, reach anything outside the home network, or touch the being's code or the world's.
+They have no needs: they do not get hungry or tired, and a model does not change their
+day's shape (Mara still comes at 07:30 and leaves at 20:45).
+
+## What was run where this was built
+
+With a scripted fake model standing in for the phones (`tests/test_people_host.py`):
+hosted people in the reference world in process and over its socket, and in the realistic
+world (Godot 4.4.1, headless) over its socket, Nell walking from the kitchen to the living
+room through the hall and answering the being aloud; goals checked and refused; a slow
+model with the routine and the templates carrying on; the guard and the deflection in
+both worlds; every scenario with people hosted, giving the same results as without; the
+housemate's day and night in both worlds; endpoints off the home network refused. What
+only real phones and models can show: how well a 1–4B model plays its role card day after
+day, how often it answers in valid JSON and chooses sensible goals, how long a reply takes
+on each phone (and whether 12 s of grace is enough), battery and heat over a day, and how
+it feels to talk to them.

@@ -23,6 +23,8 @@ python -m world.server --port 8800
 #   --hide-reflections            reflections look like any other body
 #   --llm http://host:8000/v1/chat/completions   open talk for the people (optional)
 #   --library /mnt/nas/library    the owner's films, books and music (see Activities)
+#   --household world/household.json   the people (role cards, routines; docs/people.md)
+python -m world.people_host --world ws://127.0.0.1:8800/ws    # the people, played by small models
 ```
 
 A brain elsewhere connects with `world.client.RemoteWorld("ws://<host>:8800/ws",
@@ -56,14 +58,17 @@ Food eaten is brought back by Mara each morning. Day and night follow the sun; w
 
 ### People
 
-Three original characters share the house by day and go home at night, leaving the
-being alone with the house shut.
+Four original characters, defined once in `world/household.json` (the realistic world
+reads the same file): Mara, Teo and Ilse share the house by day and go home at night;
+Nell, the housemate, lives here, home in the evenings and asleep on the living-room sofa
+bed at night (01:00–05:00), so the house is shut at night but the being is not alone in it.
 
 | | Routine (± up to 6 min a day, from the seed) |
 |---|---|
 | **Mara** | 07:30 lets herself in and brings bread · 10:00 garden · 12:00 lunch · 14:00 reads on the sofa · 16:45 lights the fire · 19:00 kitchen · 20:45 puts the fire out, leaves, locks the door |
 | **Teo** | 15:30 home from school, fetches his ball from **wherever he believes it is** (and searches if it isn't there), plays in the garden · 17:15 drops it in the living room, sits on the sofa and puts a film on (with a library) · 18:45 turns it off if nobody else is in the room, and leaves |
 | **Ilse** | 11:00 visits and tidies things back to where they belong (the ball to the basket) · 12:15 leaves · 16:30 to 18:15 in the kitchen |
+| **Nell** | 01:00 lies down on the sofa bed and sleeps (woken, she talks, then sleeps again) · 05:00 up, tea in the kitchen · 06:15 the study · 08:30 off to work · 17:30 home, cooks the eggs and potatoes (a meal on the stove) · 19:30 a film on the sofa · 22:30 reads before bed |
 
 They walk the same physics as the being, open doors, carry and put things, greet the
 being the first time each day they see it ("Good morning, Ada! I'm Mara."), answer when
@@ -71,6 +76,19 @@ spoken to, name what is pointed at, wave back. Their talk is a template mind by 
 (`world/minds.py`); `LLMMind(url=...)` or `LLMMind(call=...)` adds open conversation,
 but where things are, what is in a box and who someone is are still answered from the
 person's own beliefs, never by the model and never from the world's truth.
+
+**Played by small models** ([`docs/people.md`](people.md)): a person-runner
+(`python -m world.people_host`) can host any of them with a small model on the home
+network. The world then sends the person an egocentric `Observation` and their own
+beliefs about once a second, runs the goals the model chooses from the household's menu
+with the person's own steps (`world/hosting.py` checks them), and keeps the routine and
+the templates going whenever the model is slow, wrong or absent. During scenarios they
+are scripted as always. Asked what they are ("what are you?", "are you human?"), every
+person deflects to the owner ("That's a question for the owner."), and any model line
+that claims to be human or reveals a model is replaced by that deflection
+(`world/nature.py`). Hosting needs the server's admin token (`--admin-token`, or the one
+written to `world/.admin-token`); a being cannot take a person's body by joining under
+their name.
 
 Ilse tidying the ball away while Teo is at school is a false-belief situation the world
 makes by itself, every day.
@@ -125,7 +143,7 @@ being's own body is drawn.
 
 | | |
 |---|---|
-| one being + three people, no rendering | about 1,800 ticks/s (360× real time); a simulated day in about 4 minutes |
+| one being + the household, no rendering | about 1,800 ticks/s (360× real time); a simulated day in about 4 minutes |
 | one being, empty house | about 3,800 ticks/s |
 | a 224×224 view | about 15–22 ms; with the mirror in view about 28 ms |
 
@@ -395,8 +413,12 @@ from these beliefs.
 `world/api.py` the contract · `world/world.py` the simulation · `world/activities.py` the
 activities · `world/library.py` the owner's library · `world/place.py` the
 house as data · `world/geometry.py` sight and collision · `world/body.py` marks and
-needs · `world/people.py` people, routines, beliefs · `world/minds.py` how they talk ·
+needs · `world/household.json` the people, defined once · `world/people.py` people, routines,
+beliefs · `world/minds.py` how they talk · `world/nature.py` what they say about what they are ·
+`world/hosting.py`, `world/people_host.py` people played by small models · `world/home_network.py`
+nothing leaves the house ·
 `world/scenarios.py` the scenarios · `world/eyes.py` the rendered view ·
 `world/server.py`, `world/client.py`, `world/static/index.html` the socket and the
 owner's page · `tests/test_world.py`, `tests/test_world_people.py`,
-`tests/test_world_server.py`, `tests/world_visit.js`, `tests/test_activities.py`.
+`tests/test_world_server.py`, `tests/world_visit.js`, `tests/test_activities.py`,
+`tests/test_people_host.py`.

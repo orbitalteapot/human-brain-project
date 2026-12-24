@@ -8,19 +8,39 @@
 # believes about a thing only when A sees B at a moment B can see that thing. Nothing a
 # person says about where things are comes from the world's truth: answers are read from
 # these beliefs, so false-belief situations arise by themselves.
+#
+# The household is defined once, in world/household.json (role cards, routines, plans, the
+# goals a hosted person may choose, the rule about what they are, their model endpoints):
+# the reference world reads the same file, so the people never drift apart between worlds.
+# A person may be hosted by a person-runner (python -m world.people_host): a small model
+# playing their role card chooses goals and words; this world checks each goal and runs it
+# with the person's own steps, and the routine carries on whenever no goal runs.
 extends RefCounted
 
 const C = preload("res://scripts/consts.gd")
 
 const SEARCH_ORDER := ["living room", "kitchen", "study", "bedroom", "hall", "garden"]
+const HIDDEN_PLACES := ["gate", "away"]
 
 static var _data: Dictionary = {}
+static var household_path: String = ""     # --household PATH; default: world/household.json
+static var _nature: Dictionary = {}
+static var guard_log: Array = []           # [who, why, the line it replaced]
+
+
+static func default_path() -> String:
+	return ProjectSettings.globalize_path("res://").path_join("../household.json").simplify_path()
 
 
 static func data() -> Dictionary:
 	if _data.is_empty():
-		var parsed = JSON.parse_string(FileAccess.get_file_as_string("res://data/people.json"))
-		_data = parsed if typeof(parsed) == TYPE_DICTIONARY else {"household": [], "plans": {}}
+		var path: String = household_path if household_path != "" else default_path()
+		var text := FileAccess.get_file_as_string(path)
+		var parsed = JSON.parse_string(text) if text != "" else null
+		if typeof(parsed) != TYPE_DICTIONARY:
+			push_error("cannot read the household file %s" % path)
+			parsed = {"household": [], "plans": {}, "goals": {}}
+		_data = parsed
 	return _data
 
 
@@ -29,7 +49,80 @@ static func household() -> Array:
 
 
 static func plans() -> Dictionary:
-	return data().get("plans", {})
+	var out = {}
+	var all: Dictionary = data().get("plans", {})
+	for k in all:
+		if all[k] is Dictionary:
+			out[k] = all[k]
+	return out
+
+
+static func goals() -> Dictionary:
+	var out = {}
+	var all: Dictionary = data().get("goals", {})
+	for k in all:
+		if all[k] is Dictionary:
+			out[k] = all[k]
+	return out
+
+
+static func host_settings() -> Dictionary:
+	return data().get("host", {})
+
+
+static func card(person_name: String) -> Dictionary:
+	for c in household():
+		if str(c.get("name", "")) == person_name:
+			return c
+	return {}
+
+
+# ------------------------------------------------------------- what they are --
+# The owner's decision (world/nature.py): a person never claims to be human and never
+# reveals that they are a model; asked what they are, they deflect to the owner.
+static func nature() -> Dictionary:
+	if _nature.is_empty():
+		var spec: Dictionary = data().get("nature", {})
+		_nature = {"deflection": str(spec.get("deflection", "That's a question for the owner.")),
+			"rule": str(spec.get("rule", "")), "questions": [], "claims": [], "revelations": []}
+		for key in ["questions", "claims", "revelations"]:
+			for pattern in spec.get(key, []):
+				var re := RegEx.create_from_string(str(pattern))
+				if re != null and re.is_valid():
+					_nature[key].append(re)
+				else:
+					push_error("household nature: a %s pattern does not compile: %s" % [key, pattern])
+	return _nature
+
+
+static func _one_line(text: String) -> String:
+	return " ".join(text.replace("\n", " ").replace("\t", " ").split(" ", false))
+
+
+static func asks_nature(text: String) -> bool:
+	var line := _one_line(text)
+	for re in nature()["questions"]:
+		if re.search(line) != null:
+			return true
+	return false
+
+
+static func guard(text: String, who: String = "") -> Array:
+	# [the line to speak, why it was replaced ("claim" | "revelation") or ""]
+	var line := _one_line(text)
+	var why := ""
+	for re in nature()["claims"]:
+		if why == "" and re.search(line) != null:
+			why = "claim"
+	for re in nature()["revelations"]:
+		if why == "" and re.search(line) != null:
+			why = "revelation"
+	if why == "":
+		return [text, ""]
+	guard_log.append([who, why, text])
+	if guard_log.size() > 1000:
+		guard_log = guard_log.slice(500)
+	return [nature()["deflection"], why]
 
 
 class Person:
@@ -56,8 +149,19 @@ class Person:
 	var talks = true
 	var silent_twin = false
 	var history: Array = []            # recent conversation lines, for a language model
+	var routine = "idle"               # the routine plan running (or held behind a goal)
 	var _after_put = null
 	var _put_tries: Dictionary = {}
+	# Hosted by a person-runner: goals and words from a model, run by this world.
+	var hosted = false
+	var goal = null                    # {goal, started, deadline, saved: [plan, routine]}
+	var goal_events: Array = []
+	var addressed: Array = []          # what was said to them since the last perception
+	var awaiting: Dictionary = {}      # utterance id -> {fallback, due}: their model may answer
+	var utterances = 0
+	var sensed_heard: Array = []
+	var sensed_sounds: Dictionary = {}
+	var sensed_events: Array = []
 
 	static func _plans() -> Dictionary:
 		return load("res://scripts/people.gd").plans()
@@ -332,14 +436,25 @@ class Person:
 		else:
 			var wp: Vector2 = world.layout.waypoints.get(str(p.get("where", "living")), Vector2(6, -7.5))
 			world._set_body_present(me, true)
+			me.posture = "standing"
+			me.seat = null
+			me.seat_z = 0.0
+			me.asleep = false
 			var spot: Vector2 = world.free_spot(wp.x, wp.y, me.id)
 			me.x = spot.x
 			me.y = spot.y
 			plan = []
+			var rest_step = null
 			for step in p.get("steps", []):
 				if step[0] != "arrive":
 					plan.append(step)
+				if step[0] == "rest":
+					rest_step = step
+			if rest_step != null and world.furniture.has(str(rest_step[1])):
+				world.lay_in_bed(me.name, true, str(rest_step[1]))     # asleep already, in their own bed
+				plan = [rest_step]
 		doing = name_
+		routine = name_
 		if bool(character.get("key", false)) and world.doors.has("front_door"):
 			world.set_door("front_door", false)
 			world.doors["front_door"]["locked"] = not bool(p.get("present", true))
@@ -354,12 +469,19 @@ class Person:
 		if active == null or active[0] == current:
 			return
 		current = active[0]
+		if goal != null:                   # the day goes on: the routine's next part wins
+			_end_goal("cancelled", "time for %s" % active[1], false)
 		plan = _plans().get(active[1], {}).get("steps", []).duplicate(true)
 		state = {}
 		doing = active[1]
+		routine = active[1]
 
 	func do(steps: Array) -> void:
-		# Script this person (scenarios): routines stop; these steps run in order.
+		# Script this person (scenarios): routines stop; these steps run in order. A model
+		# hosting them is set aside: goals end, and their words are the templates'.
+		if goal != null:
+			_end_goal("cancelled", "a scenario is running", false)
+		_answer_awaiting(true)
 		scripted = true
 		plan = steps.duplicate(true)
 		state = {}
@@ -372,6 +494,7 @@ class Person:
 	func decide() -> Dictionary:
 		var me = agent
 		_schedule()
+		_check_goal()
 		for text in world.mind.poll(self):
 			_queue(text, true)
 		for entry in inbox:
@@ -380,10 +503,9 @@ class Person:
 			history.append([speaker.name if agent.known.has(speaker.id) else "someone", text])
 			if talks and not silent_twin and _addressed(speaker, text):
 				conversing[speaker.id] = world.tick
-				var reply: String = world.mind.reply(self, speaker, text)
-				if reply != "":
-					_queue(reply)
+				_respond(speaker, text)
 		inbox = []
+		_answer_awaiting(false)
 		if history.size() > 12:
 			history = history.slice(history.size() - 12)
 		var arriving: bool = not plan.is_empty() and plan[0][0] == "arrive"
@@ -401,6 +523,14 @@ class Person:
 
 	func after_tick() -> void:
 		var me = agent
+		if hosted:                         # what they sensed, for their runner
+			sensed_events.append_array(me.events)
+			sensed_heard.append_array(me.heard)
+			sensed_sounds.merge(me.sounds, true)
+			if sensed_events.size() > 200:
+				sensed_events = sensed_events.slice(sensed_events.size() - 200)
+			if sensed_heard.size() > 200:
+				sensed_heard = sensed_heard.slice(sensed_heard.size() - 200)
 		me.events = []
 		me.heard = []
 		me.sounds = {}
@@ -429,6 +559,8 @@ class Person:
 	# ------------------------------------------------------------------ steps --
 	func _run() -> Dictionary:
 		for _i in 8:
+			if goal != null and plan.is_empty():
+				_end_goal("done", "")      # the goal is done: the routine carries on
 			if plan.is_empty():
 				if not scripted:
 					doing = "idle"
@@ -482,6 +614,10 @@ class Person:
 				return [true, null]
 			"leave":
 				return _leave()
+			"rest":
+				return _rest(str(step[1]))
+			"give":
+				return _give(str(step[1]), str(step[2]))
 			"fidget":
 				return _fidget(float(step[1]))
 			"goto":
@@ -557,6 +693,427 @@ class Person:
 					return [false, null]
 				return [true, null]
 		return [true, null]
+
+	# ---------------------------------------------------------------- hosting --
+	func _respond(speaker, text: String) -> void:
+		# Someone spoke to this person. Hosted (and no scenario running), their model gets
+		# reply_grace_seconds to answer, and the template answers if it has not; a question
+		# about what they are is always the owner's.
+		var People = load("res://scripts/people.gd")
+		var asks: bool = People.asks_nature(text)
+		if hosted and not scripted and not asks:
+			var fallback: String = world.mind.answer(self, speaker, text)
+			var uid = _note_addressed(speaker, text, null)
+			var grace = float(People.host_settings().get("reply_grace_seconds", 12.0))
+			awaiting[uid] = {"fallback": fallback, "due": world.tick + maxi(1, int(grace / C.TICK_SECONDS))}
+			return
+		var reply: String = world.mind.reply(self, speaker, text)
+		if reply != "":
+			_queue(reply)
+		if hosted:
+			_note_addressed(speaker, text, "deflected" if asks else "template")
+
+	func _note_addressed(speaker, text: String, answered) -> int:
+		utterances += 1
+		var known: bool = agent.known.has(speaker.id)
+		addressed.append({"id": utterances, "speaker": speaker.name if known else "", "speaker_id": speaker.id,
+			"text": text, "answered": answered, "tick": world.tick})
+		if addressed.size() > 50:
+			addressed = addressed.slice(addressed.size() - 50)
+		return utterances
+
+	func _answer_awaiting(all_: bool) -> void:
+		# The model did not answer in time (or is set aside): the template's answer.
+		var keys = awaiting.keys()
+		keys.sort()
+		for uid in keys:
+			var e: Dictionary = awaiting[uid]
+			if all_ or world.tick >= int(e["due"]):
+				awaiting.erase(uid)
+				if str(e["fallback"]) != "":
+					_queue(str(e["fallback"]), true)
+
+	func host(on: bool) -> void:
+		if on and not hosted:
+			sensed_events = []
+			sensed_heard = []
+			sensed_sounds = {}
+		if not on:
+			if goal != null:
+				_end_goal("cancelled", "the runner let go")
+			_answer_awaiting(true)
+			addressed = []
+			goal_events = []
+		hosted = on
+
+	func host_goal(g, say, reply_to = null) -> Array:
+		# [accepted, what it became or why not]
+		var me = agent
+		var People = load("res://scripts/people.gd")
+		if scripted:
+			return [false, "a scenario is running: people follow its script"]
+		if not me.present:
+			return [false, "%s is not in the house" % me.name]
+		if typeof(g) != TYPE_DICTIONARY or str(g.get("do", "")) == "":
+			return [false, "a goal is {'do': ..., and its arguments}"]
+		var do_ := str(g["do"])
+		if do_ == "routine":
+			if goal != null:
+				_end_goal("done", "back to the routine")
+			return [true, "back to the routine"]
+		if me.asleep and do_ != "sleep":
+			return [false, "%s is asleep" % me.name]
+		if goal != null and JSON.stringify(goal["goal"], "", true) == JSON.stringify(g, "", true):
+			return [true, "already doing that"]   # a model repeating itself: let it run
+		var r: Array = expand_goal(g)
+		if str(r[1]) != "":
+			return [false, r[1]]
+		var steps: Array = r[0]
+		if say != null and str(say) != "" and do_ == "talk":
+			steps.append(["say", People.guard(People._one_line(str(say)).left(300), me.name)[0]])
+			if reply_to != null:
+				awaiting.erase(int(reply_to))
+		var saved = goal["saved"] if goal != null else [plan, routine]
+		if goal != null:
+			_end_goal("cancelled", "a new goal", false)
+		var seconds = float(People.host_settings().get("goal_max_seconds", 600.0))
+		goal = {"goal": g.duplicate(true), "started": world.tick, "saved": saved,
+			"deadline": world.tick + int(seconds / C.TICK_SECONDS)}
+		plan = steps
+		state = {}
+		doing = "goal:" + do_
+		var names = []
+		for st in steps:
+			names.append(str(st[0]))
+		return [true, " ".join(names)]
+
+	func host_say(text: String, reply_to) -> Array:
+		# [spoken, the line or why not, why it was guarded or ""]
+		var me = agent
+		var People = load("res://scripts/people.gd")
+		if scripted:
+			return [false, "a scenario is running: people follow its script", ""]
+		if not me.present or me.asleep:
+			return [false, "%s is %s" % [me.name, "asleep" if me.asleep else "not in the house"], ""]
+		var line: String = People._one_line(text).left(300)
+		if line == "":
+			return [false, "nothing to say", ""]
+		var g: Array = People.guard(line, me.name)
+		line = g[0]
+		if reply_to != null:
+			var uid := int(reply_to)
+			if not awaiting.has(uid):
+				return [false, "too late: the template already answered", g[1]]
+			awaiting.erase(uid)
+		_queue(line, true)
+		return [true, line, g[1]]
+
+	func _check_goal() -> void:
+		if goal != null and world.tick >= int(goal["deadline"]):
+			_end_goal("cancelled", "it took too long")
+
+	func _end_goal(status: String, why: String, restore: bool = true) -> void:
+		var g = goal
+		goal = null
+		if g == null:
+			return
+		goal_events.append({"goal": g["goal"], "status": status, "why": why, "tick": world.tick})
+		if goal_events.size() > 20:
+			goal_events = goal_events.slice(goal_events.size() - 20)
+		if restore and not scripted:
+			plan = g["saved"][0]
+			state = {}
+			doing = g["saved"][1]
+			if status == "done" and hosted:     # a moment for their model to choose again
+				var linger = float(load("res://scripts/people.gd").host_settings().get("decide_every_seconds", 10.0))
+				plan.push_front(["wait", linger])
+
+	func observation() -> Dictionary:
+		# What this person senses, egocentric like a being's observation: what their eyes see
+		# now (their wide field) and everything heard, sounded and felt since the last one.
+		var me = agent
+		var seen: Array = world.perceive(me, C.PERSON_FIELD_OF_VIEW, C.PERSON_VERTICAL_VIEW, true) \
+			if me.present and not me.asleep else []
+		var touching = []
+		if me.holding != null:
+			touching.append(me.holding)
+		if me.seat != null:
+			touching.append(me.seat)
+		for c in me.contacts:
+			if not touching.has(c):
+				touching.append(c)
+		var body = {"position": [C.r4(me.x), C.r4(me.y), C.r4(me.base_z())], "heading": C.r4(C.wrap(me.heading)),
+			"gaze": [C.r4(me.gaze_yaw), C.r4(me.gaze_pitch)], "posture": me.posture, "speed": C.r4(me.speed),
+			"holding": me.holding, "touching": touching, "energy": 1.0, "rest": 1.0, "health": 1.0,
+			"warmth": 0.5, "pain": 0.0, "asleep": me.asleep, "marks": []}
+		var media = []
+		if world.activities != null and me.present and not me.asleep:
+			media = world.activities.media(me, seen)[0]
+		var obs = {"agent": me.name, "tick": world.tick, "clock": C.r4(world.clock()), "day": world.day(),
+			"seen": seen, "heard": sensed_heard, "sounds": sensed_sounds.values(), "body": body,
+			"events": sensed_events, "view_size": 0, "media": media}
+		sensed_heard = []
+		sensed_events = []
+		sensed_sounds = {}
+		return obs
+
+	func _belief_words(b: Dictionary) -> String:
+		var where = str(b["where"])
+		var zone = str(b["zone"])
+		var room = "in the garden" if zone == "garden" else "in the " + zone
+		if where == agent.id:
+			return "right here with me"
+		if world.agents.has(where):
+			return "with " + world.agents[where].name
+		if world.furniture.has(where):
+			var k = str(world.furniture[where]["kind"])
+			return ("in the sink " if k == "sink" else "on the " + k + " ") + room
+		if world.things.has(where):
+			return "in the %s %s" % [world.things[where].kind, room]
+		return ("on the floor " + room) if zone != "garden" else "on the ground in the garden"
+
+	func perception() -> Dictionary:
+		# One message for the runner: the observation, and their own state: routine, goal,
+		# what was said to them, and their beliefs (never the world's truth).
+		var me = agent
+		var list = []
+		var ids = beliefs.keys()
+		ids.sort()
+		for tid in ids:
+			var b: Dictionary = beliefs[tid]
+			var e = {"thing": tid, "kind": world.things[tid].kind if world.things.has(tid) else str(tid),
+				"source": b["source"], "tick": b["tick"], "zone": b["zone"]}
+			if b["where"] == null:
+				e["where"] = null
+				e["words"] = "not where they last saw it"
+			else:
+				var holder = world.agents.get(str(b["where"]), null)
+				e["where"] = holder.name if holder != null else b["where"]
+				e["words"] = _belief_words(b)
+			list.append(e)
+		var inside_out = {}
+		for k in inside:
+			inside_out[k] = inside[k].duplicate()
+		var pending = awaiting.keys()
+		pending.sort()
+		var out = {"name": me.name, "present": me.present, "asleep": me.asleep, "scripted": scripted,
+			"hosted": hosted, "routine": routine, "doing": doing,
+			"room": world.layout.zone_at(Vector2(me.x, me.y)) if me.present else "away",
+			"goal": goal["goal"].duplicate(true) if goal != null else null,
+			"goal_events": goal_events.duplicate(true), "addressed": addressed.duplicate(true),
+			"awaiting": pending, "beliefs": list, "inside": inside_out}
+		goal_events = []
+		addressed = []
+		return {"observation": observation(), "person": out}
+
+	# ---------------------------------------------------- goals a model chooses --
+	static func _norm(text) -> String:
+		return " ".join(str(text).strip_edges().to_lower().replace("_", " ").replace("-", " ").split(" ", false))
+
+	func _visible() -> Dictionary:
+		var out = {}
+		if not agent.present or agent.asleep:
+			return out
+		for s in world.perceive(agent, C.PERSON_FIELD_OF_VIEW, C.PERSON_VERTICAL_VIEW, false):
+			out[s["id"]] = true
+		return out
+
+	func _place_named(raw) -> String:
+		var name_ := _norm(raw)
+		for zone in world.layout.zone_waypoints:
+			var wps: Array = world.layout.zone_waypoints[zone]
+			if name_ == _norm(zone) and not wps.is_empty():
+				return str(wps[0])
+		var aliases = {"living": "living", "lounge": "living", "outside": "porch", "garden": "porch"}
+		if aliases.has(name_):
+			return aliases[name_]
+		for wp in world.layout.waypoints:
+			if name_ == _norm(wp) and not HIDDEN_PLACES.has(wp):
+				return str(wp)
+		for fid in world.furniture:
+			if name_ == _norm(fid) or name_ == _norm(world.furniture[fid]["kind"]):
+				return str(fid)
+		return ""
+
+	func _thing_named(raw) -> String:
+		var name_ := _norm(raw)
+		for tid in world.things:
+			if name_ == _norm(tid):
+				return str(tid)
+		for tid in world.things:
+			var k := _norm(world.things[tid].kind)
+			if name_ == k or name_ == k + "s" or (name_.ends_with("s") and name_.trim_suffix("s") == k):
+				return str(tid)
+		return ""
+
+	func _agent_named(raw):
+		var name_ := _norm(raw)
+		for a in world.agents.values():
+			if (name_ == _norm(a.name) or name_ == _norm(a.id)) and a.present:
+				return a
+		return null
+
+	func resolve_arg(kind: String, raw) -> Array:
+		# [value, ""] or [null, why not] for one goal argument of a type.
+		var me = agent
+		match kind:
+			"seconds":
+				var text := str(raw)
+				if not text.is_valid_float():
+					return [null, "%s is not a number of seconds" % text]
+				var most = float(load("res://scripts/people.gd").host_settings().get("goal_max_seconds", 600.0))
+				return [clampf(text.to_float(), 1.0, most), ""]
+			"place":
+				var found_place := _place_named(raw)
+				if found_place != "":
+					return [found_place, ""]
+				return [null, "there is no place called '%s' here" % str(raw)]
+			"thing":
+				var found_thing := _thing_named(raw)
+				if found_thing != "":
+					return [found_thing, ""]
+				return [null, "there is no '%s' in the house" % str(raw)]
+			"holder":
+				if _norm(raw) == "floor":
+					return ["floor", ""]
+				for fid in world.furniture:
+					var f: Dictionary = world.furniture[fid]
+					if _norm(raw) == _norm(fid) or _norm(raw) == _norm(f["kind"]):
+						if f.get("surface", null) == null and not bool(f.get("drink", false)) and not bool(f.get("stove", false)):
+							return [null, "you cannot put things on the %s" % f["kind"]]
+						return [str(fid), ""]
+				var t := _thing_named(raw)
+				if t != "" and world.things[t].container:
+					return [t, ""]
+				return [null, "you cannot put things on or in '%s'" % str(raw)]
+			"person":
+				var other = _agent_named(raw)
+				if other == null:
+					return [null, "'%s' is not here" % str(raw)]
+				if other == me:
+					return [null, "that is you"]
+				if not _visible().has(other.id):
+					return [null, "you cannot see %s from here" % (other.name if me.known.has(other.id) else "them")]
+				return [other.id, ""]
+			"openable":
+				var n := _norm(raw).replace(" ", "_")
+				if world.doors.has(n):
+					return [n, ""]
+				if world.doors.has(n + "_door"):
+					return [n + "_door", ""]
+				var t2 := _thing_named(raw)
+				if t2 != "" and world.things[t2].lid:
+					return [t2, ""]
+				return [null, "'%s' is not a door or a box that opens" % str(raw)]
+			"seat":
+				for fid in world.furniture:
+					var f2: Dictionary = world.furniture[fid]
+					if (_norm(raw) == _norm(fid) or _norm(raw) == _norm(f2["kind"])) and \
+							(f2.get("seat", null) != null or f2.get("bed", null) != null):
+						return [str(fid), ""]
+				return [null, "you cannot sit on '%s'" % str(raw)]
+			"target":
+				var other2 = _agent_named(raw)
+				if other2 != null and other2 != me:
+					return resolve_arg("person", raw)
+				var t3 := _thing_named(raw)
+				if t3 != "":
+					if _visible().has(t3):
+						return [t3, ""]
+					return [null, "you do not see the %s from here" % world.things[t3].kind]
+				var p := _place_named(raw)
+				if p != "":
+					return [p, ""]
+				return [null, "nothing called '%s' here" % str(raw)]
+		return [null, "unknown argument type %s" % kind]
+
+	func expand_goal(g: Dictionary) -> Array:
+		# [steps, ""] or [[], why not]: a goal the model chose, as this person's own steps.
+		var menu: Dictionary = load("res://scripts/people.gd").goals()
+		var do_ := str(g.get("do", ""))
+		if not menu.has(do_):
+			return [[], "unknown goal '%s'; one of: %s" % [do_, ", ".join(menu.keys())]]
+		var spec: Dictionary = menu[do_]
+		var values = {}
+		var args: Dictionary = spec.get("args", {})
+		for arg in args:
+			var parts: PackedStringArray = str(args[arg]).split("=", true, 1)
+			var kind: String = parts[0]
+			var raw = g.get(arg, null)
+			if raw == null or str(raw) == "":
+				if parts.size() < 2:
+					return [[], "%s needs '%s' (a %s)" % [do_, arg, kind]]
+				raw = parts[1]
+			var r: Array = resolve_arg(kind, raw)
+			if str(r[1]) != "":
+				return [[], "%s: %s" % [do_, r[1]]]
+			values[arg] = r[0]
+		var steps = []
+		for raw_step in spec.get("steps", []):
+			var step = []
+			for item in raw_step:
+				var v = item
+				if item is String and item.begins_with("$"):
+					v = values[item.substr(1)]
+				elif item is String and item.begins_with("@"):
+					v = character.get(item.substr(1), null)
+					if v == null or str(v) == "":
+						return [[], "%s: %s has no %s in this house" % [do_, agent.name, item.substr(1)]]
+				step.append(v)
+			steps.append(step)
+		return [steps, ""]
+
+	func _rest(furn: String) -> Array:
+		# Lie down in their own bed and sleep; woken, they stay awake while someone talks to
+		# them, then sleep again. Never done: the routine's next part ends it.
+		var me = agent
+		if me.asleep or not world.furniture.has(furn):
+			return [false, {}]
+		if me.seat == furn and me.posture == "lying":
+			var awake: int = int(state.get("awake", 0)) + 1
+			state["awake"] = awake
+			var recent = -10000
+			for t in conversing.values():
+				recent = maxi(recent, int(t))
+			if awake >= 150 and world.tick - recent >= 150:
+				state["awake"] = 0
+				return [false, {"verb": "sleep"}]
+			return [false, {}]
+		if world.tick < int(state.get("retry", 0)):
+			return [false, {}]
+		if me.posture != "standing" and me.seat != furn:
+			return [false, {"verb": "stand"}]
+		var r: Array = _goto(furn)
+		if not r[0]:
+			return r
+		var f: Array = _face(world.furniture[furn]["center"])
+		if not f[0]:
+			return f
+		state = {"retry": world.tick + 50}
+		return [false, {"verb": "lie", "target": furn}]
+
+	func _give(thing_id: String, to: String) -> Array:
+		# Take what they hold to someone and hand it over.
+		var me = agent
+		if me.holding != thing_id:
+			return [true, null]
+		var other = world.agent(to)
+		if other == null or not other.present or other == me:
+			return [true, null]
+		if not world.within_reach(me, "agent", other):
+			var tries: int = int(state.get("tries", 0))
+			if tries > 6:
+				return [true, null]
+			var r: Array = _goto(to)
+			if not r[0]:
+				return r
+			state = {"tries": tries + 1}
+			if not world.within_reach(me, "agent", other):
+				return [false, null]
+		var f: Array = _face(to)
+		if not f[0]:
+			return f
+		return [true, {"verb": "put", "target": other.id}]
 
 	func _fidget(seconds: float) -> Array:
 		# Moving on its own: small turns, a step now and then, a wave; never in step with

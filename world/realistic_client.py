@@ -294,6 +294,10 @@ class RealisticWorld(WorldClient):
     def hello(self) -> Dict[str, Any]:
         return self._call("hello")
 
+    def household(self) -> Dict[str, Any]:
+        """The household file as this world loaded it, its people now, and lines it guarded."""
+        return self._call("household")
+
     def scenario(self, name: str, **options) -> Dict[str, Any]:
         return self._call("scenario", name=name, options=options)["result"]
 

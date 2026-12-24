@@ -39,6 +39,15 @@ A visitor (the owner's page)::
     -> {"type": "radio", "op": ...}      the same for the radio
     -> {"type": "catalogue"}           <- {"type": "catalogue", "items": [...]}
 
+People hosted by a person-runner (``python -m world.people_host``; ``world/hosting.py``)::
+
+    -> {"type": "host", "name": "Mara", "token": T}    the owner's admin token (--admin-token, or the
+                                                       one written to --admin-token-file at start)
+    <- {"type": "hosted", ...}   then {"type": "perception", ...} every few ticks
+    -> {"type": "goal", "goal": {...}, "say": "..."} | {"type": "say", "text", "reply_to"} | {"type": "release"}
+
+A host is never waited for: lockstep counts beings only.
+
 The owner's library (``--library DIR``) is served under ``/library`` (``world/library.py``:
 the catalogue, the files for the page's player, frames, pages), to the home network only.
 
@@ -53,6 +62,7 @@ import argparse
 import asyncio
 import json
 import math
+import secrets
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Dict, Optional
@@ -77,6 +87,7 @@ class Hub:
         self.speed = speed
         self.beings: Dict[str, Dict[str, Any]] = {}
         self.visitors: Dict[str, Dict[str, Any]] = {}
+        self.hosts: Dict[str, Dict[str, Any]] = {}        # people played by a person-runner
         self.lock = asyncio.Lock()
         self.task: Optional[asyncio.Task] = None
         self.ticks = 0
@@ -120,6 +131,13 @@ class Hub:
                         await self.observation(name, being["socket"])
                     except Exception:
                         pass
+            for name, host in list(self.hosts.items()):
+                channel = host["channel"]
+                if channel.due():
+                    try:
+                        await host["socket"].send_text(json.dumps(channel.perception()))
+                    except Exception:
+                        pass
             if self.visitors:
                 state = world.snapshot()
                 for name, visitor in list(self.visitors.items()):
@@ -152,7 +170,10 @@ class Hub:
             await self.tick()
 
 
-def create_app(world: Optional[World] = None, pace: str = "realtime", speed: float = 1.0) -> FastAPI:
+def create_app(world: Optional[World] = None, pace: str = "realtime", speed: float = 1.0,
+               admin_token: Optional[str] = None) -> FastAPI:
+    """``admin_token``: what a person-runner must show to host people (a random one,
+    in ``app.state.admin_token``, if not given)."""
     world = world or World(clock="real")
     hub = Hub(world, pace, speed)
 
@@ -167,6 +188,7 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
     app = FastAPI(title="The being's world", lifespan=lifespan)
     app.state.world = world
     app.state.hub = hub
+    app.state.admin_token = admin_token or secrets.token_hex(24)
     activities = getattr(world, "activities", None)
     if activities is not None and activities.library is not None:
         from .library import router as library_router
@@ -198,7 +220,12 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
                     name = str(message["name"])[:40]
                     kind = message.get("kind", "being")
                     async with hub.lock:
-                        world.join(name, kind)
+                        try:
+                            world.join(name, kind)
+                        except ValueError as error:
+                            await ws.send_text(json.dumps({"type": "error", "error": str(error)}))
+                            name = None
+                            continue
                         if kind == "being":
                             size = int(message.get("view") or 0)
                             world.set_view(name, size)
@@ -213,8 +240,41 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
                                                   "say": [], "verb": None}
                             await ws.send_text(json.dumps({"type": "joined", "id": world.names[name],
                                                            "map": world.place.to_dict()}))
+                elif kind_of == "host":
+                    # A person-runner takes one of the people (world/hosting.py). Only the owner may.
+                    if not secrets.compare_digest(str(message.get("token") or "").encode(), app.state.admin_token.encode()):
+                        await ws.send_text(json.dumps({"type": "error", "error": "hosting people wants the admin token"}))
+                        continue
+                    from .hosting import HostChannel
+                    who = str(message.get("name", ""))[:40]
+                    async with hub.lock:
+                        try:
+                            channel = HostChannel(world, who, message.get("every"))
+                        except ValueError as error:
+                            await ws.send_text(json.dumps({"type": "error", "error": str(error)}))
+                            continue
+                        old = hub.hosts.pop(who, None)
+                        if old is not None:
+                            try:
+                                await old["socket"].close()
+                            except Exception:
+                                pass
+                        hub.hosts[who] = {"socket": ws, "channel": channel}
+                        name, kind = who, "host"
+                        await ws.send_text(json.dumps(channel.hello()))
                 elif name is None:
                     await ws.send_text(json.dumps({"type": "error", "error": "join first"}))
+                elif kind == "host" and kind_of in ("goal", "say", "release"):
+                    host = hub.hosts.get(name)
+                    if host is None or host["socket"] is not ws:
+                        await ws.send_text(json.dumps({"type": "error", "error": "not hosting anyone"}))
+                        continue
+                    async with hub.lock:
+                        reply = host["channel"].handle(message)
+                    if kind_of == "release":
+                        hub.hosts.pop(name, None)
+                    if reply is not None:
+                        await ws.send_text(json.dumps(reply))
                 elif kind_of == "act" and name in hub.beings:
                     action = Action.from_dict(message.get("action", {}))
                     if action.verb not in VERBS:
@@ -250,7 +310,7 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
                 elif kind_of == "catalogue" and name in hub.visitors:
                     items = world.activities.catalogue() if getattr(world, "activities", None) is not None else []
                     await ws.send_text(json.dumps({"type": "catalogue", "items": items}))
-                elif kind_of == "leave":
+                elif kind_of == "leave" and kind != "host":
                     async with hub.lock:
                         world.leave(name)
                     hub.beings.pop(name, None)
@@ -260,7 +320,13 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
         except WebSocketDisconnect:
             pass
         finally:
-            if name is not None:
+            if kind == "host" and name is not None:
+                host = hub.hosts.get(name)
+                if host is not None and host["socket"] is ws:
+                    hub.hosts.pop(name, None)
+                    async with hub.lock:
+                        host["channel"].release()      # back to the routine and the templates
+            elif name is not None:
                 hub.beings.pop(name, None)            # the body stays; only the connection goes
                 if hub.visitors.pop(name, None) is not None:
                     async with hub.lock:
@@ -286,6 +352,10 @@ def main() -> None:
     parser.add_argument("--llm-model", default="local")
     parser.add_argument("--library", default=None,
                         help="the owner's library folder (films, books, music; local or a NAS mount)")
+    parser.add_argument("--household", default=None, help="the household file (default world/household.json)")
+    parser.add_argument("--admin-token", default=None, help="what a person-runner must show to host people")
+    parser.add_argument("--admin-token-file", default=str(Path(__file__).with_name(".admin-token")),
+                        help="where the token is kept when none is given (made, readable only by you)")
     args = parser.parse_args()
     mind = None
     if args.llm:
@@ -298,11 +368,17 @@ def main() -> None:
         print(f"The library: {len(library.items)} items from {library.root}")
     world = World(seed=args.seed, clock=args.clock, start=args.start, people=not args.no_people,
                   weather=args.weather, reveal_reflections=not args.hide_reflections, mind=mind,
-                  library=library)
+                  library=library, household=args.household)
     import uvicorn
 
+    from .hosting import owner_token
+
+    token = args.admin_token or owner_token(args.admin_token_file)
+    if not args.admin_token:
+        print(f"Admin token (hosting people): {args.admin_token_file} (readable only by you)")
     print(f"The world is at http://{args.host}:{args.port}/  (beings: ws://{args.host}:{args.port}/ws)")
-    uvicorn.run(create_app(world, args.pace, args.speed), host=args.host, port=args.port, log_level="warning")
+    uvicorn.run(create_app(world, args.pace, args.speed, admin_token=token), host=args.host, port=args.port,
+                log_level="warning")
 
 
 if __name__ == "__main__":

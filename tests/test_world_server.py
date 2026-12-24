@@ -122,7 +122,7 @@ def test_the_map_and_state_are_served():
         page = httpx.get(f"http://127.0.0.1:{port}/").text
     assert {w["kind"] for w in plan["walls"]} == {"wall", "window", "fence"}
     assert plan["mirrors"][0]["id"] == "mirror"
-    assert {a["name"] for a in state["agents"]} == {"Mara", "Teo", "Ilse"}
+    assert {a["name"] for a in state["agents"]} == {"Mara", "Teo", "Ilse", "Nell"}
     assert "<canvas" in page and "/ws" in page
     import re
     assert "<script src" not in page and "<link" not in page                          # works offline

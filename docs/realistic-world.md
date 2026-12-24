@@ -6,7 +6,8 @@ can visit it as a person, walk around, and talk to the being and the people who 
 there.
 
 It is the same place as the fast reference world (`world/world.py`), with the same
-rooms, ids and spots, the same household (Mara, Teo, Ilse), the same senses and needs,
+rooms, ids and spots, the same household (Mara, Teo, Ilse and Nell, the housemate, read
+from the same file, `world/household.json`), the same senses and needs,
 and the same socket protocol. A being's body therefore connects to either world
 unchanged, and what it learns in one carries over to the other. The difference is that
 here the place has real geometry, physics, light and a rendered first-person view. The
@@ -16,9 +17,10 @@ place, the people and every piece of geometry are original to this project.
 world/realistic/            the Godot project (runs from this folder; no export step)
   project.godot             Forward+ renderer, Jolt physics, OpenXR-ready
   data/house.json           the place as data: walls with gaps, doors, mirror, zones, furniture, things, waypoints
-  data/people.json          the household, its routines and plans, optional per-person model endpoints
   scripts/world.gd          the logic: tick, verbs, movement, needs, hearing, sight, mirrors, observations
-  scripts/people.gd         people: routines, beliefs (first and second order), walking, fetching, tidying
+  scripts/people.gd         people: the household from world/household.json (the reference world reads the
+                            same file), routines, beliefs (first and second order), walking, fetching, tidying,
+                            hosting (goals a person's small model chooses, run here; the rule about what they are)
   scripts/minds.gd          how people talk: templates from beliefs, or an OpenAI-compatible model
   scripts/scenarios.gd      false belief, unexpected contents, second order, mirror mark, look-alike
   scripts/net_server.gd     the WebSocket server (the reference protocol, plus extensions)
@@ -32,7 +34,8 @@ world/realistic/            the Godot project (runs from this folder; no export 
   fetch_assets.py           downloads CC0 materials, skies and models on the world PC
   get_godot.py              downloads the official Godot build on the world PC (SHA-512 checked)
 world/realistic_client.py   RealisticWorld: the WorldClient contract over the socket (reconnects, timeouts)
-tests/test_realistic_world.py
+world/household.json        the people, defined once for both worlds (docs/people.md)
+tests/test_realistic_world.py, tests/test_people_host.py
 ```
 
 ## The world PC
@@ -89,7 +92,7 @@ The figures are posed by the world's own joints. Every limb of the mannequin dri
 matching bone of a skinned figure by direction, so any humanoid rig with recognisable bone
 names works: MPFB "game engine", Mixamo-style, Rocketbox `Bip01`, or Godot's humanoid
 profile. Put each figure in `assets/humans/<name>.glb`. The names are `being`, `visitor`,
-`Mara`, `Teo`, `Ilse` and `default`. The look-alike scenario uses `being` for the twin.
+`Mara`, `Teo`, `Ilse`, `Nell` and `default`. The look-alike scenario uses `being` for the twin.
 Then run `--scan`.
 
 * **MakeHuman / MPFB2 for Blender (CC0), the best free source.** MakeHuman's official
@@ -127,7 +130,8 @@ Server options (after `--`):
 | `--sun reference` (default) / `solar --latitude L --longitude L` | the reference world's day curve, or the real sun for a place and date (short winter days in the north) |
 | `--hide-reflections` | reflections carry no `reflection` flag and opaque ids, so the being has to tell itself from others |
 | `--no-people`, `--weather`, `--seed N` | an empty house; rain on some days; seeded chance |
-| `--mind http://host:port/v1 --mind-model NAME [--mind-key-env VAR]` | people talk through an OpenAI-compatible model (llama.cpp server, Ollama, vLLM, LM Studio); a person can have their own endpoint in `data/people.json` |
+| `--mind http://host:port/v1 --mind-model NAME [--mind-key-env VAR]` | people talk through an OpenAI-compatible model (llama.cpp server, Ollama, vLLM, LM Studio) on the home network; a person can have their own endpoint (`mind` in `world/household.json`). For people who also *act* on their own, use the person-runner (`docs/people.md`) |
+| `--household PATH` | the household file (default `world/household.json`, which the reference world reads too) |
 | `--asr http://host:port/v1` | turns the owner's microphone speech into words (OpenAI-compatible `/audio/transcriptions`: faster-whisper-server, speaches, whisper.cpp server) |
 | `--scenario NAME --scenario-options JSON` | start a scenario |
 | `--placeholders`, `--assets DIR`, `--no-view` | ignore fetched assets; use another folder; never render eyes |
@@ -254,6 +258,13 @@ Extensions (this world only; a client that does not use them never sees them):
   its first event), `say_as`, `mark`, `cover_mirror`, `place`, `control` (the remote),
   `catalogue`. Each reply echoes the request's `id`; a call without the token gets
   `{"type": "error", "error": "this world wants an admin token"}`.
+* hosted people (`docs/people.md`; the reference world's `world/hosting.py` speaks the same):
+  with the admin token, `{"type": "host", "name": "Nell", "token"}` takes one of the people
+  → `{"type": "hosted", card, goals, ...}`, then `{"type": "perception", "observation",
+  "person"}` every few ticks; `{"type": "goal", "goal": {"do": ...}, "say"}`,
+  `{"type": "say", "text", "reply_to"}` and `{"type": "release"}` (a dropped connection
+  releases too). Never waited for: lockstep counts beings only. Admin `household`: the
+  household as this world loaded it, its people now, and the lines the guard replaced.
 * API 2: a being's `join` with `"media": <size>` gets film frames (one binary frame per
   `Media` with a `frame_size`, after the view; the message says `"frames": n`). A
   visitor has the remote — `{"type": "screen"|"radio", "op", "item", "seconds"}` →
