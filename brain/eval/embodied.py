@@ -238,6 +238,12 @@ class Tick:
     ids: List[Optional[str]]
     labels: Dict[str, str]
     reflection_ids: List[Optional[str]] = field(default_factory=list)
+    build: Optional[torch.Tensor] = None   # [len(bodies.DESCRIPTOR)] which body it was in
+
+
+def _build(outputs) -> Optional[torch.Tensor]:
+    found = outputs.get("scene_build")
+    return None if found is None else found[0].detach().float().cpu()
 
 
 def trace(actor: Actor, world: FakeWorld, being: Being, ticks: int, policy: Policy,
@@ -268,7 +274,7 @@ def trace(actor: Actor, world: FakeWorld, being: Being, ticks: int, policy: Poli
                         memory=outputs["memory"][0].detach().float().cpu(), copy=copy,
                         change=padded, mask=padded_mask,
                         body_change=torch.tensor(body_change(moment, after)), ids=ids[:count],
-                        labels=dict(world.truth.get(being.name, {}))))
+                        labels=dict(world.truth.get(being.name, {})), build=_build(outputs)))
     return out
 
 
@@ -283,10 +289,13 @@ def predict(model, ticks: List[Tick], shuffle: Optional[random.Random] = None):
     efference_model = model.cerebellum.efference
     dtype = efference_model.dtype
     device = next(efference_model.parameters()).device
+    builds = [t.build for t in ticks]
+    build = (torch.stack(builds).to(device, dtype)
+             if builds and all(b is not None for b in builds) else None)
     return efference_model(torch.stack([t.things for t in ticks]).to(device, dtype),
                            torch.stack([t.body for t in ticks]).to(device, dtype),
                            torch.stack([t.memory for t in ticks]).to(device, dtype),
-                           torch.stack(copies).to(device, dtype))
+                           torch.stack(copies).to(device, dtype), build=build)
 
 
 # ------------------------------------------------------------------ (c) agency
@@ -313,14 +322,41 @@ def _changed(tick: Tick, n: int) -> bool:
     return bool(tick.mask[n] > 0) and float(tick.change[n].abs().sum()) > 1e-3
 
 
-def agency_test(actor: Actor, episodes: int = 4, ticks: int = 60, seed: int = HELD_OUT_SEED,
-                margin: float = 0.05) -> AgencyTest:
-    rng = random.Random(seed)
-    every: List[Tick] = []
-    for episode in range(episodes):
-        world = FakeWorld(seed=seed + episode, person_moves=0.15, chatter=0.0)
+class FakeRooms:
+    """Where (c) and (d) are measured unless told otherwise: the fake room, as always.
+
+    Another set of rooms (``brain/embodiment/reference.py``'s ``ReferenceRooms``: the
+    reference world, in a given body) offers the same two methods: ``agency(seed)`` — a
+    room where someone else moves things and itself, whose world keeps ``truth`` (who
+    caused each change), and the being in it; ``twins(seed)`` — two identical rooms, a
+    being in each."""
+
+    label = "fake room"
+
+    def agency(self, seed: int):
+        world = FakeWorld(seed=seed, person_moves=0.15, chatter=0.0)
         being = Being("agency-test", world)
         being.join()
+        return world, being
+
+    def twins(self, seed: int):
+        world = FakeWorld(seed=seed, person=False)
+        twin = FakeWorld(seed=seed, person=False)        # an identical room
+        being, other = Being("own-body", world), Being("other-body", twin)
+        being.join()
+        other.join()
+        return world, being, twin, other
+
+
+def agency_test(actor: Actor, episodes: int = 4, ticks: int = 60, seed: int = HELD_OUT_SEED,
+                margin: float = 0.05, rooms=None) -> AgencyTest:
+    """``rooms``: where (``FakeRooms`` by default; ``reference.ReferenceRooms`` for the
+    reference world in a given body)."""
+    rng = random.Random(seed)
+    rooms = rooms or FakeRooms()
+    every: List[Tick] = []
+    for episode in range(episodes):
+        world, being = rooms.agency(seed + episode)
         every.extend(trace(actor, world, being, ticks, babble, rng))
     scores = {}
     instant = {}
@@ -427,16 +463,15 @@ class OwnershipTest:
 
 
 def ownership_test(actor: Actor, episodes: int = 3, ticks: int = 60, seed: int = HELD_OUT_SEED,
-                   margin: float = 0.1) -> OwnershipTest:
+                   margin: float = 0.1, rooms=None) -> OwnershipTest:
+    """``rooms`` as for ``agency_test``: the other body is in an identical room (and, in
+    ``ReferenceRooms``, a body of the same build)."""
     rng = random.Random(seed)
+    rooms = rooms or FakeRooms()
     mine: List[Tick] = []
     theirs: List[torch.Tensor] = []
     for episode in range(episodes):
-        world = FakeWorld(seed=seed + episode, person=False)
-        twin = FakeWorld(seed=seed + episode, person=False)        # an identical room
-        being, other = Being("own-body", world), Being("other-body", twin)
-        being.join()
-        other.join()
+        world, being, twin, other = rooms.twins(seed + episode)
         other_rng = random.Random(seed + 100 + episode)
         being.perceiver = Perceiver(actor.cfg.scene_objects)
         actor.reset()
@@ -457,7 +492,7 @@ def ownership_test(actor: Actor, episodes: int = 3, ticks: int = 60, seed: int =
                              memory=outputs["memory"][0].float().cpu(), copy=copy,
                              change=torch.zeros(1), mask=torch.zeros(1),
                              body_change=torch.tensor(body_change(moment, after)),
-                             ids=[], labels={}))
+                             ids=[], labels={}, build=_build(outputs)))
 
     def errors(shuffle) -> Tuple[float, float]:
         prediction = predict(actor.model, mine, shuffle)["body"].float().cpu()

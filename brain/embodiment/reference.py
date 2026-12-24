@@ -127,3 +127,76 @@ def mirror_room(seed: int, condition: str, being: str = "self-test"):
     me = Being(being, world)
     me.observation = world.observe(being)
     return world, me
+
+
+# ------------------------------------------------------------- in another body
+#: The kitchen's gap between the table and the counter, where a companion wanders.
+KITCHEN_GAP = (8.3, 6.3, 10.8, 7.0)
+
+
+class ReferenceRooms:
+    """The reference world's rooms in ``body`` (``brain/embodiment/bodies.py``): for the
+    embodied measures (``agency`` and ``twins``, as ``brain/eval/embodied.py``'s
+    ``FakeRooms`` offers them) and for learning a body (``mirror``, ``hands``,
+    ``company``; ``brain/embodiment/adaptation.py``).
+
+    Every room is a fresh reference house at ten in the morning with nobody else in it
+    (unless a room says so), reflections hidden as the world hides them for
+    self-recognition, the being's body moved as ``body`` moves (``BodiedWorld``) and who
+    caused each change kept beside it for the measures."""
+
+    label = "reference world"
+
+    def __init__(self, body=None):
+        from . import bodies
+
+        self.body = bodies.load(body)
+
+    def _house(self, seed: int, companion: bool = False):
+        from world import World
+
+        from .bodied import BodiedWorld
+
+        world = World(seed=seed, people=False, start="10:00", reveal_reflections=False)
+        if companion:
+            world.join("Ada", "visitor")
+            world.place_agent("Ada", 9.6, 6.65, math.pi)
+        return BodiedWorld(world, self.body, companion="Ada" if companion else None,
+                           seed=seed, home=KITCHEN_GAP if companion else None)
+
+    def _being(self, world, name: str, x: float, y: float, heading: float):
+        from .life import Being
+
+        being = Being(name, world)
+        being.join()
+        world.world.place_agent(name, x, y, heading)
+        being.observation = world.observe(name)
+        return being
+
+    # ------------------------------------------------------------ the measures
+    def agency(self, seed: int):
+        """The kitchen, looking along the gap between the table and the counter, where
+        Ada wanders, picks things up and puts them down."""
+        world = self._house(seed, companion=True)
+        return world, self._being(world, "agency-test", 7.6, 6.65, 0.0)
+
+    def twins(self, seed: int):
+        """Two identical kitchens, a body of this build in each, nobody else."""
+        world, twin = self._house(seed), self._house(seed)
+        return (world, self._being(world, "own-body", 7.6, 6.65, 0.0),
+                twin, self._being(twin, "other-body", 7.6, 6.65, 0.0))
+
+    # -------------------------------------------------------- learning a body
+    def company(self, seed: int):
+        world = self._house(seed, companion=True)
+        return world, self._being(world, "self", 7.6, 6.65, 0.0)
+
+    def mirror(self, seed: int):
+        """In the hall, 1.5 m from the mirror and facing it."""
+        world = self._house(seed)
+        return world, self._being(world, "self", 6.0, 6.5, math.pi / 2)
+
+    def hands(self, seed: int):
+        """At the kitchen table, the apple on it within a hand's reach."""
+        world = self._house(seed)
+        return world, self._being(world, "self", 9.0, 6.3, -math.pi / 2)

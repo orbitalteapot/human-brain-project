@@ -97,4 +97,5 @@ def finish(output: Dict[str, torch.Tensor], workspace: Dict[str, torch.Tensor],
         "scene_thing_mask": scene["things"],
         "scene_things": span[:, :things],               # as the workspace holds them
         "scene_body": span[:, things],
+        "scene_build": scene["build"],                  # which body (bodies.DESCRIPTOR)
     })
