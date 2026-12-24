@@ -100,17 +100,23 @@ def open_research(args):
     life is writing it (one process writes the record; the conversation goes on)."""
     from brain.research.capture import open_capture, research_root
     from brain.research.record import RecordLocked
+    from brain.research.recorder import RECORDER_ERRORS
 
     root = research_root(args)
     if root is None:
         return None
+    socket = getattr(args, "research_socket", None)          # the record's writer process
     try:
-        capture = open_capture(root, state_hz=args.research_state_hz, token=False)
+        capture = open_capture(root, state_hz=args.research_state_hz, token=False, socket=socket)
     except RecordLocked:
         print(f"[research] {root} is being written by another process (the life?); this "
               f"conversation is not recorded there. --research-root records it elsewhere.")
         return None
-    print(f"[research] recording this conversation into {root}")
+    except RECORDER_ERRORS as error:
+        print(f"[research] {error}; this conversation is not recorded.")
+        return None
+    print(f"[research] recording this conversation into "
+          f"{capture.record.record_root if capture.remote else root}")
     return capture
 
 

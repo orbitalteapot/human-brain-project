@@ -41,13 +41,62 @@ switches back what may be learned from, as when a session ends through the API.
 `talk.py` attaches no rules (it is the owner at the terminal, not a life researchers
 visit); its record's sessions still keep the welfare pause.
 
+## The record's writer process
+
+On the Spark set up with `deploy/accounts.sh` (`docs/setup.md`, step 5; the owner's
+decision on `docs/security-review.md` H1 and M8) the life does not write the record
+itself. It runs as `hbp-life`; the record (`/srv/hbp/research`) belongs to `hbp-record`,
+whose one process, `python -m brain.research.recorder` (`hbp-record.service`), writes it.
+The life's units set `HBP_RECORD_SOCKET=/run/hbp-record/record.sock` (or give
+`--research-socket PATH`), and the life writes through a `RemoteRecord`
+(`brain/research/recorder.py`): the same calls as the record's (`event`, `begin`, `end`,
+`mark`, `note`, the open sessions, the pause, whether learning is on), each a request on
+a Unix socket.
+
+* **Who may write** is the peer's account, read from the socket by the kernel
+  (`SO_PEERCRED`): the life's account writes; the owner's also lifts the welfare pause
+  (`python -m brain.research.recorder resume --reason TEXT`, as the owner on the Spark;
+  `python -m brain.research resume` without `--life` does the same with
+  `HBP_RECORD_SOCKET` set); any other account is refused before a byte of it is read. The
+  life cannot write the writer's own rows (`record.open`, `day.begin`, sessions other than
+  through `begin`/`end`, `welfare`, `welfare.resume`, `forget`) nor choose a row's time.
+  Through the life's research API, `resume` answers 423 with how the owner lifts it.
+* **Welfare runs in the writer**, attached to the record there (`/etc/hbp/welfare.toml`,
+  else the defaults): every `state` row passes through the rules whoever wrote it; their
+  `welfare` rows, alerts (`alerts.jsonl`) and the sessions they end are the writer's; and
+  `begin` is refused there while the pause holds. Every reply carries the writer's view
+  (the open sessions, the pause, whether learning is on) and the rows the request wrote,
+  consequences included, so the life's `_learning_now` and its listeners see a session a
+  welfare rule ended on its very next tick, as before. `Living.welfare` is None: the
+  monitor is not in the life.
+* **The connection is named in the record**: its first write is preceded by a
+  `record.open` row with the peer's pid and uid (from the socket), `"via": "recorder"`,
+  its role and the provenance it reported.
+* **The life's `--research-root`** is then its own folder (`research/` beside its
+  checkpoints) and holds only the research API's token (the same token as the record's
+  `.token`, which `accounts.sh` copies there). The life reads nothing of the record: the
+  sessions and the alerts its API serves come from the writer.
+* **Readers** (analysis, the research page, reports, exports, `verify`) read the files as
+  before: a record folder that is setgid (2750, group `hbp-research`) makes the writer
+  share every file with the group (0640, `record.shared_with_group`); otherwise
+  everything stays owner-only.
+* **A writer that does not answer**: the life refuses to start, as with a record it
+  cannot open; once living, a request that the writer does not answer is a row not
+  written (counted, as always) and the next request connects again. A request is never
+  retried, so no row is written twice.
+
+Each day `hbp-anchor.timer` appends the record's newest `{seq, hash, t, day}` to a log on
+another machine (`brain/research/anchor.py`), and `python -m brain.research.anchor check`
+walks the chain through every anchor: a rewrite since one is reported plainly.
+
 ## Flags
 
 The life (`live_in_world.py`, `run_life.py`) and `talk.py` take:
 
 | Flag | Default | |
 |---|---|---|
-| `--research-root PATH` | `research/` beside the checkpoints' folder (`checkpoints/life.pt` -> `research/`), as `docs/setup.md` runs it | the record's folder |
+| `--research-root PATH` | `research/` beside the checkpoints' folder (`checkpoints/life.pt` -> `research/`), as `docs/setup.md` runs it | the record's folder; with `--research-socket`, the life's own folder for the API's token |
+| `--research-socket PATH` | `$HBP_RECORD_SOCKET` (the system units set `/run/hbp-record/record.sock`); unset: none | the record's writer process: rows go there instead of into `--research-root` |
 | `--research-state-hz HZ` | `1.0` | how many times a second of real time its inside is sampled (`state` rows); `0`: never |
 | `--no-research` | | no record |
 
@@ -309,6 +358,11 @@ are recorded; a measure keeps numbers and seals its words; a row that cannot be 
 does not stop the life; `run_life.py` keeps one record from infancy into real time;
 `talk.py` writes `heard`/`said`/`state`, and goes on unrecorded while a life holds the
 record.
+
+`tests/test_research_recorder.py`: the same through the record's writer process — rows
+identical to the in-process record's, the writer's refusals, `SO_PEERCRED`, welfare and the
+pause in the writer, bounded messages, a short life recording through it, the daily
+anchors, the accounts script and the system units.
 
 `tests/test_research_join.py` (where capture meets protocols and governance): the API
 takes a protocol's rows and only those; sustained pain ends the session with reason

@@ -60,6 +60,26 @@ def research_token(root: Path) -> str:
     return owner_token(Path(root) / ".token")
 
 
+def token_from_file(path: Path) -> str:
+    """The research token from a file this page reads but does not own: the record's
+    ``.token`` when the record is written by its own account and read by the group
+    ``hbp-research`` (``deploy/accounts.sh``: 0640), as the page's system unit runs. A
+    regular file of its own (never a link), at least 32 characters; never made here."""
+    import os
+    import stat
+
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    with os.fdopen(fd, "r", encoding="utf-8") as handle:
+        if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+            raise PermissionError(f"{path} is not a regular file")
+        if os.fstat(handle.fileno()).st_mode & 0o007:
+            raise PermissionError(f"{path} is readable by everyone: not trusted as the token")
+        token = handle.read().strip()
+    if len(token) < 32:
+        raise ValueError(f"{path} holds no research token")
+    return token
+
+
 class Verifier:
     """The chain's verdict, walked again whenever a day file changed since the last
     walk (one walk at a time; callers during a walk wait for it)."""
@@ -299,14 +319,20 @@ def main(argv=None) -> int:
     parser.add_argument("--port", type=int, default=8090)
     parser.add_argument("--allow-identified", action="store_true",
                         help="let a request ask for names (identified=1); off by default")
+    parser.add_argument("--token-file", type=Path, default=None,
+                        help="read the token from this file instead of <root>/.token (the record "
+                             "written by its own account: deploy/accounts.sh); never made here")
     args = parser.parse_args(argv)
     if not (args.root / "days").is_dir():
         print(f"{args.root} holds no record (no days/ folder)", file=sys.stderr)
         return 1
     import uvicorn
 
-    app = create_app(args.root, allow_identified=args.allow_identified)
-    print(f"Research page on port {args.port}; token: {args.root / '.token'} (readable only by you). "
+    token = token_from_file(args.token_file) if args.token_file else None
+    app = create_app(args.root, token=token, allow_identified=args.allow_identified)
+    where = args.token_file or args.root / ".token"
+    print(f"Research page on port {args.port}; token: {where}"
+          f"{'' if args.token_file else ' (readable only by you)'}. "
           f"{'Names can be asked for.' if args.allow_identified else 'Everything served is pseudonymised.'}")
     uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
     return 0

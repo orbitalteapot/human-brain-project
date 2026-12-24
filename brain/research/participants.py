@@ -202,14 +202,19 @@ class Registry:
         return new
 
     def save(self) -> None:
+        """Owner-only (0600) — or 0640 in a record shared with its readers' group
+        (``record.shared_with_group``: the research page reads names when asked)."""
+        from .record import file_mode
+
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        mode = file_mode(self.path.parent)
         temporary = self.path.with_name(self.path.name + ".tmp")
-        handle = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        handle = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
         with os.fdopen(handle, "w", encoding="utf-8") as out:
             out.write(json.dumps(self.data, ensure_ascii=False, indent=1) + "\n")
             out.flush()
             os.fsync(out.fileno())
-        os.chmod(temporary, 0o600)
+        os.chmod(temporary, mode)
         os.replace(temporary, self.path)
 
 

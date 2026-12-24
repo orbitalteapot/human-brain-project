@@ -1,0 +1,7 @@
+# ~hbp-anchor/.ssh/authorized_keys on the machine that keeps the anchors (a NAS, the GPU PC,
+# any Linux box other than the Spark). The Spark's key (deploy/accounts.sh made it,
+# /srv/hbp/record/.ssh/hbp-anchor.pub, and printed this line) may run one command only:
+# deploy/anchor-append.sh, which appends one anchor line or reads the log, nothing else.
+# `restrict` turns off every forwarding, the terminal and ~/.ssh/rc; `from=` (optional) takes
+# the key only from the Spark's address.
+restrict,from="192.168.1.10",command="/home/hbp-anchor/anchor-append.sh" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleExampleExampleExampleExampleExample hbp-record@spark anchors

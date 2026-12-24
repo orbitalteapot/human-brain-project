@@ -41,7 +41,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
-from .record import DEFAULT_ROOT, ParticipantRefused, RecordLocked, ResearchPaused, ResearchRecord
+from .record import DEFAULT_ROOT, ParticipantRefused, RecordLocked, ResearchPaused
 
 #: The token's file in the record's folder (``research/.token`` on the life's machine).
 TOKEN_NAME = ".token"
@@ -308,10 +308,20 @@ def _local(args, payload) -> int:
 
         _print_alerts(read_alerts(root, args.n), pause_of(root), args.n)
         return 0
+    from .recorder import RECORDER_ERRORS, open_writer
+
     try:
-        record = ResearchRecord(root)
+        record = open_writer(root)            # the writer process's, when $HBP_RECORD_SOCKET names it
     except RecordLocked:
-        print(f"{root} is being written by a running life: give --life (its page) instead")
+        print(f"{root} is being written by a running life (give --life: its page) or by the record's "
+              f"writer process (set HBP_RECORD_SOCKET=/run/hbp-record/record.sock)")
+        return 1
+    except RECORDER_ERRORS as error:
+        print(f"refused: {error}" if isinstance(error, PermissionError) else str(error))
+        return 1
+    except PermissionError:
+        print(f"{root} is written by the record's writer process: set HBP_RECORD_SOCKET="
+              f"/run/hbp-record/record.sock (the owner may write and resume there), or give --life")
         return 1
     try:
         if args.command == "begin":
@@ -330,7 +340,11 @@ def _local(args, payload) -> int:
         elif args.command == "mark":
             print(record.mark(payload["label"], note=payload["note"], who=payload["who"])["seq"])
         elif args.command == "resume":
-            row = record.resume(payload["reason"], who=payload["who"])
+            try:
+                row = record.resume(payload["reason"], who=payload["who"])
+            except PermissionError as error:      # the writer process: the owner's account only
+                print(f"refused: {error}")
+                return 1
             if row is None:
                 print("nothing to resume: research sessions are not paused")
                 return 1
