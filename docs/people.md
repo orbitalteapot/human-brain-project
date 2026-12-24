@@ -40,9 +40,12 @@ The world walks them where they decide to go and handles the physics.
   world's admin token, which a being never has, and a being cannot join under a
   person's name.
 - **No internet.** A person's model endpoint, and the world the runner connects to, must
-  be on the home network (private, loopback or link-local addresses). Anything else is
-  refused before a byte is sent; proxies and redirects are refused too. `system_check.py`
-  marks anything else red.
+  be on the home network: private, loopback or link-local addresses, or 100.64.0.0/10
+  (a private overlay such as Tailscale between your own devices); a name must resolve
+  only to such addresses. Anything else is refused before a byte is sent; proxies and
+  redirects are refused too. `world/home_network.py` is the one rule, used by the
+  people's minds and by `system_check.py`, which marks anything else red with the
+  reason.
 
 ## The household
 
