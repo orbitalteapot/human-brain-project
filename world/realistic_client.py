@@ -125,8 +125,9 @@ class RealisticWorld(WorldClient):
     def __init__(self, url: str = "ws://127.0.0.1:8800/ws", view_size: int = 0, timeout: float = 30.0,
                  reconnect: bool = True, retries: int = 5, backoff: float = 0.5, audio: bool = False,
                  admin_token: Optional[str] = None, media_size: Optional[int] = None,
-                 admin_token_file: Optional[os.PathLike] = None):
+                 admin_token_file: Optional[os.PathLike] = None, body: Optional[str] = None):
         self.url = normalize_url(url)
+        self.body = body                      # API 3: the body a being joins in (world/bodies/)
         self.view_size = int(view_size)
         self.timeout = float(timeout)
         self.reconnect = reconnect
@@ -196,6 +197,8 @@ class RealisticWorld(WorldClient):
             message["audio"] = True
         if name in self._unnamed:
             message["unnamed"] = True
+        if self.body and kind == "being":
+            message["body"] = self.body
         return json.dumps(message)
 
     def _rejoin(self, name: str, again: bool = True) -> Observation:

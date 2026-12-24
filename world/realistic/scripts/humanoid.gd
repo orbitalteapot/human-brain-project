@@ -3,6 +3,9 @@
 # with two-bone IK, pointing, waving, touching its own face, gaze. The figure is an
 # articulated mannequin; when a realistic CC0 figure was fetched (assets/humans), the
 # mannequin's joints drive that figure's skeleton instead (retargeted by limb direction).
+# A being's figure follows its body file (world/bodies/<name>.json, docs/body.md): its
+# eyes where its cameras are, its shoulders and arms as long as the file says, and a
+# robot's shell for a robot ("look": "robot").
 extends CharacterBody3D
 
 const C = preload("res://scripts/consts.gd")
@@ -16,6 +19,8 @@ var trousers = Color(0.22, 0.23, 0.28)
 var skin = Color(0.86, 0.69, 0.57)
 var hair = Color(0.25, 0.17, 0.11)
 var slot = -1                     # view slot: own head hidden from own eyes
+var shape: Dictionary = {}        # API 3: {look, eye_height, shoulder_height, radius, arm_length} (skills.gd)
+var _arm = Vector2.ZERO           # upper arm, forearm (metres)
 var smooth_motion = true          # interpolate the figure (visit client) or snap (server)
 
 # Pose inputs, set by the world (server) or from the state stream (visit client).
@@ -45,33 +50,32 @@ var _time = 0.0
 
 
 func setup(id: String, name_: String, kind_: String, height_: float, shirt_: Color, slot_: int,
-		assets = null, figure: String = "") -> void:
+		assets = null, figure: String = "", shape_: Dictionary = {}) -> void:
 	agent_id = id
 	display_name = name_
 	kind = kind_
 	height = height_
 	shirt = shirt_
 	slot = slot_
+	shape = shape_
 	name = "body_" + id
 	var tint = absi(hash(figure if figure != "" else name_))
 	skin = [Color(0.87, 0.7, 0.58), Color(0.72, 0.53, 0.4), Color(0.55, 0.38, 0.27), Color(0.93, 0.78, 0.67)][tint % 4]
 	hair = [Color(0.22, 0.15, 0.1), Color(0.55, 0.4, 0.22), Color(0.12, 0.1, 0.09), Color(0.62, 0.6, 0.58)][(tint / 4) % 4]
 	trousers = [Color(0.2, 0.22, 0.3), Color(0.35, 0.3, 0.25), Color(0.18, 0.18, 0.2)][(tint / 16) % 3]
+	if _robot():
+		skin = Color(0.07, 0.07, 0.08)          # the face plate and the hands: black
+		shirt = Color(0.9, 0.9, 0.88)           # the shell: white
+		trousers = Color(0.8, 0.8, 0.79)
+		hair = shirt
 	collision_layer = C.L_BODIES
 	collision_mask = C.L_WORLD | C.L_BODIES | C.L_GLASS | C.L_THINGS
 	motion_mode = CharacterBody3D.MOTION_MODE_FLOATING
-	var cs = CollisionShape3D.new()
-	var cap = CapsuleShape3D.new()
-	cap.radius = C.BODY_RADIUS
-	cap.height = maxf(height - 0.06, 2.0 * C.BODY_RADIUS + 0.01)
-	cs.shape = cap
-	cs.position = Vector3(0, 0.04 + cap.height * 0.5, 0)
-	cs.name = "shape"
-	add_child(cs)
+	_build_collision()
 	set_meta("id", id)
 	set_meta("kind", "person")
 	_build_mannequin()
-	if assets != null:
+	if assets != null and not _robot():
 		var model: Node3D = assets.human(figure if figure != "" else name_)
 		if model != null:
 			_rig = HumanRig.new()
@@ -81,6 +85,51 @@ func setup(id: String, name_: String, kind_: String, height_: float, shirt_: Col
 			else:
 				_rig = null
 				model.queue_free()
+
+
+func _robot() -> bool:
+	return str(shape.get("look", "human")) == "robot"
+
+
+func _build_collision() -> void:
+	var r = float(shape.get("radius", C.BODY_RADIUS))
+	var cs = CollisionShape3D.new()
+	var cap = CapsuleShape3D.new()
+	cap.radius = r
+	cap.height = maxf(height - 0.06, 2.0 * r + 0.01)
+	cs.shape = cap
+	cs.position = Vector3(0, 0.04 + cap.height * 0.5, 0)
+	cs.name = "shape"
+	add_child(cs)
+
+
+func reshape(height_: float, shape_: Dictionary) -> void:
+	# A being moved into another body: the figure and the collision shape are made again.
+	height = height_
+	shape = shape_
+	if _robot():
+		skin = Color(0.07, 0.07, 0.08)
+		shirt = Color(0.9, 0.9, 0.88)
+		trousers = Color(0.8, 0.8, 0.79)
+		hair = shirt
+	var old_shape = get_node_or_null("shape")
+	if old_shape != null:
+		remove_child(old_shape)
+		old_shape.queue_free()
+	_build_collision()
+	if visual != null:
+		remove_child(visual)
+		visual.queue_free()
+	j = {}
+	_head_meshes = []
+	_eyes = []
+	_mark_nodes = []
+	_mats = {}
+	_rig = null
+	var keep = marks
+	marks = []
+	_build_mannequin()
+	set_marks(keep)
 
 
 func set_collision_enabled(on: bool) -> void:
@@ -158,14 +207,29 @@ func _build_mannequin() -> void:
 	visual.name = "figure"
 	add_child(visual)
 	var hip_h = 0.52 * h
+	# Where the chest and the neck sit: a human's proportions, or — for a body with a file
+	# — shoulders at its shoulder height and eyes at its eye (camera) height.
+	var chest_up = 0.15 * h
+	var neck_up = 0.11 * h
+	var ua = 0.17 * h
+	var fa = 0.15 * h
+	if shape.has("eye_height") and shape.has("shoulder_height"):
+		var chest_y = float(shape["shoulder_height"]) - 0.075 * h
+		chest_up = maxf(chest_y - 0.55 * h, 0.08 * h)
+		neck_up = maxf(float(shape["eye_height"]) - 0.0778 * h - (0.55 * h + chest_up), 0.03 * h)
+		if shape.has("arm_length"):
+			var k = float(shape["arm_length"]) / (0.40 * h)
+			ua *= k
+			fa *= k
+	_arm = Vector2(ua, fa)
 	var hips = _pivot("hips", visual, Vector3(0, hip_h, 0))
 	_capsule(hips, 0.075 * h, 0.2 * h, trousers, Vector3(0, 0.01 * h, 0), true, Vector3(1, 1, 0.75))
 	var spine = _pivot("spine", hips, Vector3(0, 0.03 * h, 0))
-	_capsule(spine, 0.08 * h, 0.2 * h, shirt, Vector3(0, 0.09 * h, 0), false, Vector3(1.05, 1, 0.68))
-	var chest = _pivot("chest", spine, Vector3(0, 0.15 * h, 0))
+	_capsule(spine, 0.08 * h, maxf(0.2 * h, chest_up + 0.05 * h), shirt, Vector3(0, 0.09 * h, 0), false, Vector3(1.05, 1, 0.68))
+	var chest = _pivot("chest", spine, Vector3(0, chest_up, 0))
 	_capsule(chest, 0.085 * h, 0.25 * h, shirt, Vector3(0, 0.05 * h, 0), true, Vector3(1, 1.05, 0.62))
-	var neck = _pivot("neck", chest, Vector3(0, 0.11 * h, 0))
-	var nm = _capsule(neck, 0.024 * h, 0.06 * h, skin, Vector3(0, 0.02 * h, 0))
+	var neck = _pivot("neck", chest, Vector3(0, neck_up, 0))
+	var nm = _capsule(neck, 0.024 * h, maxf(0.06 * h, neck_up * 0.55), skin, Vector3(0, 0.02 * h, 0))
 	_head_meshes.append(nm)
 	var head = _pivot("head", neck, Vector3(0, 0.07 * h, 0))
 	var r = 0.065 * h
@@ -181,8 +245,6 @@ func _build_mannequin() -> void:
 	_head_meshes.append(_ball(head, r * 0.16, skin, Vector3(0, -r * 0.1, -r * 0.95), Vector3(0.8, 1.2, 1.0)))
 	_head_meshes.append(_ball(head, r * 0.22, skin.darkened(0.15), Vector3(0, -r * 0.48, -r * 0.8), Vector3(1.4, 0.35, 0.5)))
 	var sh = 0.115 * h
-	var ua = 0.17 * h
-	var fa = 0.15 * h
 	for side in ["l", "r"]:
 		var sx = -1.0 if side == "l" else 1.0
 		var shoulder = _pivot("shoulder_" + side, chest, Vector3(sx * sh, 0.075 * h, 0))
@@ -371,8 +433,8 @@ func _right_hand_target():
 func _solve_arm(side: String, target: Vector3, weight: float) -> void:
 	var shoulder: Node3D = j["shoulder_" + side]
 	var elbow: Node3D = j["elbow_" + side]
-	var l1 = 0.17 * height
-	var l2 = 0.15 * height + 0.05 * height
+	var l1 = _arm.x if _arm.x > 0.0 else 0.17 * height
+	var l2 = (_arm.y if _arm.y > 0.0 else 0.15 * height) + 0.05 * height
 	var s = shoulder.global_position
 	var to = target - s
 	var d = clampf(to.length(), 0.05, l1 + l2 - 0.001)

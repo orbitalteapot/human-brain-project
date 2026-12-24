@@ -103,7 +103,7 @@ def grow_now(args, own, cfg, device, schedule, log=print, research=None) -> bool
     tuner = Tuner()
     load_tuner(tuner, args.checkpoint)
     called = Identity.load(args.checkpoint, args.name).world_name
-    worlds = reference_worlds(cfg, args.beings, args.seed)
+    worlds = reference_worlds(cfg, args.beings, args.seed, **live_in_world.body_option(args))
     guidance = schedule.fading(args.guidance) if args.guidance > 0 else 0.0
     life = Life(trainer, worlds, names=[f"{called}-{i}" for i in range(len(worlds))],
                 guidance=guidance)

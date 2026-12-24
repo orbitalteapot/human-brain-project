@@ -31,8 +31,9 @@ class RemoteWorld(WorldClient):
     (API 2; default: its view size, else 224; 0 for none)."""
 
     def __init__(self, url: str = "ws://127.0.0.1:8800/ws", view_size: int = 0, timeout: float = 30.0,
-                 media_size: Optional[int] = None):
+                 media_size: Optional[int] = None, body: Optional[str] = None):
         self.url = url
+        self.body = body                     # API 3: the body a being joins in (world/bodies/)
         self.view_size = view_size
         self.media_size = (view_size or 224) if media_size is None else int(media_size)
         self.timeout = timeout
@@ -66,6 +67,8 @@ class RemoteWorld(WorldClient):
                    "media": self.media_size}
         if unnamed:
             message["unnamed"] = True        # a handle, not a name: no one calls it this
+        if self.body and kind == "being":
+            message["body"] = self.body
         socket.send(json.dumps(message))
         return self._receive(name)
 

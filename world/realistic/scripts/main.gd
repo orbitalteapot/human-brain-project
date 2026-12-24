@@ -11,6 +11,8 @@
 #   --library URL (the owner's library service: python -m world.library serve) --quit-after SECONDS
 #   --household PATH (the household file; default world/household.json, which the reference world
 #   reads too: the people, and each person's model, "mind" — the one place it is configured)
+#   --body NAME (the body a being lives in unless it joins with another: world/bodies/NAME.json,
+#   human_adult by default; optimus_like for a humanoid robot's; docs/body.md)
 extends Node3D
 
 const C = preload("res://scripts/consts.gd")
@@ -75,6 +77,7 @@ func _ready() -> void:
 		"smooth": args.has("local"),
 		"library": str(args.get("library", "")),
 		"household": str(args.get("household", "")),
+		"body": str(args.get("body", "")),
 	}
 	if args.has("assets"):
 		opts["assets_dir"] = str(args["assets"])

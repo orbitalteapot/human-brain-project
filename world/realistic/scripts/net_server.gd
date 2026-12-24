@@ -384,7 +384,8 @@ func _handle(s, m: Dictionary) -> void:
 					other.name = ""              # the newer connection takes the body over
 					other.ws.close(1000, "taken over")
 			var size = int(m.get("view", 0)) if m.get("view", 0) != null else 0
-			var r: Dictionary = world.join(name_, kind, size if kind == "being" else 0, bool(m.get("unnamed", false)))
+			var r: Dictionary = world.join(name_, kind, size if kind == "being" else 0, bool(m.get("unnamed", false)),
+				str(m.get("body", "")) if m.get("body", null) != null else "")      # API 3: its body
 			if r.has("error"):
 				_send_text(s, {"type": "error", "error": r["error"]})
 				return

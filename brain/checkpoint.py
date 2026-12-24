@@ -183,6 +183,58 @@ def migrate_interoception(
     return migrated, touched
 
 
+# >>> body: the world's verbs (world/api.py VERBS) are append-only; a body trained on an
+# earlier list keeps what it learned of each verb when the list grows (API 3: go, stop).
+WORLD_VERB_COUNTS = (16, 21)                 # API 1, API 2
+_VERB_ROWS = ("motor_cortex.verb.2.weight", "motor_cortex.verb.2.bias")
+#: Efference copies: [locomotion (5), one column per verb, then 5 more] (brain/embodiment/senses.py).
+_EFFERENCE_INPUTS = ("scene_cortex.efference.0.weight", "cerebellum.efference.copy.weight")
+_LOCOMOTION_COLUMNS = 5
+
+
+def migrate_world_verbs(
+    state_dict: Dict[str, torch.Tensor], target: Dict[str, torch.Tensor]
+) -> Tuple[Dict[str, torch.Tensor], List[str]]:
+    """Carry the motor cortex's verb head and the efference copy's weights into a longer
+    verb list. Verbs are appended, so an old verb keeps its index: its row of the verb
+    head is kept (a new verb's row is zero, its bias the old mean: neutral), and its
+    column of an efference weight too (the columns after the verbs move along; a new
+    verb's column is zero, so the copy reads exactly what it did before)."""
+    from world.api import VERBS
+
+    count = len(VERBS)
+    migrated = dict(state_dict)
+    touched: List[str] = []
+    for name, tensor in state_dict.items():
+        if name not in target or not torch.is_tensor(tensor) or target[name].shape == tensor.shape:
+            continue
+        want = target[name].shape
+        if any(name == n or name.endswith("." + n) for n in _VERB_ROWS):
+            old = tensor.shape[0]
+            if old not in WORLD_VERB_COUNTS or want[0] != count or tensor.shape[1:] != want[1:]:
+                continue
+            grown = torch.zeros(want, dtype=tensor.dtype, device=tensor.device)
+            if tensor.dim() == 1:
+                grown.fill_(float(tensor.float().mean()))
+            grown[:old] = tensor
+            migrated[name] = grown
+            touched.append(name)
+        elif any(name == n or name.endswith("." + n) for n in _EFFERENCE_INPUTS):
+            if tensor.dim() != 2 or tensor.shape[0] != want[0]:
+                continue
+            old = tensor.shape[1] - (want[1] - count)
+            if old not in WORLD_VERB_COUNTS:
+                continue
+            split = _LOCOMOTION_COLUMNS + old
+            grown = torch.zeros(want, dtype=tensor.dtype, device=tensor.device)
+            grown[:, :split] = tensor[:, :split]
+            grown[:, _LOCOMOTION_COLUMNS + count:] = tensor[:, split:]
+            migrated[name] = grown
+            touched.append(name)
+    return migrated, touched
+# <<< body
+
+
 #: Parameters added to the brain after checkpoints had been written, by name prefix. A
 #: checkpoint from before has no optimizer moments for them, so each group of its
 #: optimizer state is shorter than the optimizer's and cannot be loaded by position.
@@ -241,6 +293,12 @@ def load_compatible(model: nn.Module, state_dict: Dict[str, torch.Tensor]) -> Tu
         print(
             f"Carried the learned policy into the larger action space "
             f"({len(migrated)} tensor(s)); the actions it did not have start neutral."
+        )
+    state_dict, verbs = migrate_world_verbs(state_dict, target)
+    if verbs:
+        print(
+            f"Carried the body's learned actions into the world's longer verb list "
+            f"({len(verbs)} tensor(s)); the new verbs start neutral."
         )
     state_dict, grown = migrate_interoception(state_dict, target)
     if grown:

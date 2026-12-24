@@ -32,6 +32,7 @@ from typing import Callable, Deque, Dict, Iterable, List, Optional, Tuple
 import numpy as np
 
 from .api import TICK_SECONDS, VERBS, Action, Body, Heard, Observation, Seen, Sound, WorldClient
+from .bodies import BodySpec, load_body, object_info
 from .body import FACE_PLACES, Mark, Needs
 from .geometry import Blockers, Occluders, point_rect_distance, point_segment_distance, reflect_heading, wrap
 from .place import DOOR_HEIGHT, Door, Furniture, Mirror, Place, ThingSpec, default_place
@@ -96,6 +97,7 @@ class Thing:
     home: str = ""
     full: bool = False                       # a cup with water in it
     ingredient: float = 0.0                  # energy once cooked (API 2)
+    mass: Optional[float] = None             # kg; None: what world/bodies/objects.json says of its kind
 
     @staticmethod
     def from_spec(spec: ThingSpec, z: float) -> "Thing":
@@ -140,6 +142,24 @@ class Agent:
     bumping: Optional[str] = None
     last_refusal: int = -100
     controller: object = None                # a people.Person for people
+    # API 3: the body (world/bodies.py) a being lives in, and its skills (world/skills.py).
+    # People and visitors keep the reference body's figures.
+    spec: Optional[BodySpec] = None
+    left: Optional[str] = None               # what a second hand holds (the same id: held in both)
+    skill: object = None                     # the skill under way (skills.Skill)
+    queued: Optional[tuple] = None           # (verb, target, item) waiting for it
+    last_busy: int = -100
+    eye_height: Optional[float] = None       # standing; None: 0.1 m below the top of the head
+    walk_speed: float = WALK_SPEED
+    back_speed: float = BACK_SPEED
+    strafe_speed: float = STRAFE_SPEED
+    turn_rate: float = TURN_RATE
+    reach: float = REACH
+    reach_angle: float = REACH_ANGLE
+    gaze_yaw_limit: float = GAZE_YAW_LIMIT
+    gaze_pitch_limit: float = GAZE_PITCH_LIMIT
+    fall_speed: float = FALL_SPEED
+    fall_chance: float = FALL_CHANCE
 
     @property
     def base_z(self) -> float:
@@ -150,7 +170,7 @@ class Agent:
     @property
     def eye_z(self) -> float:
         if self.posture == "standing":
-            return self.height - 0.1
+            return self.height - 0.1 if self.eye_height is None else self.eye_height
         if self.posture == "sitting":
             return self._seat_z + 0.42 * self.height + 0.0
         if self.posture == "lying":
@@ -165,9 +185,14 @@ class Agent:
             return [(self.x, self.y, eye), (self.x, self.y, low)]
         return [(self.x, self.y, eye), (self.x, self.y, self._seat_z + 0.55 * (eye - self._seat_z))]
 
-    def hand(self) -> Tuple[float, float, float]:
-        return (self.x + 0.45 * math.cos(self.heading), self.y + 0.45 * math.sin(self.heading),
-                max(self.eye_z - 0.35, 0.1))
+    def hand(self, side: int = 0) -> Tuple[float, float, float]:
+        """Where a hand holds things: the main hand (0) in front, the second (1) to its left."""
+        x = self.x + 0.45 * math.cos(self.heading)
+        y = self.y + 0.45 * math.sin(self.heading)
+        if side:
+            x -= 0.25 * math.sin(self.heading)
+            y += 0.25 * math.cos(self.heading)
+        return (x, y, max(self.eye_z - 0.35, 0.1))
 
 
 @dataclass
@@ -216,13 +241,17 @@ class World(WorldClient):
     activities: the API 2 activities (television, books, radio, games, stove).
     media_frames: the size of the film frames a being without eyes is given while it
         watches (a being with eyes gets them at its view size; 0: none).
+    body: the body a being joins in unless it asks for another (``world/bodies.py``;
+        ``human_adult`` by default, the reference body; ``optimus_like`` a humanoid robot
+        whose skills take time and can fail, ``docs/body.md``).
     """
 
     def __init__(self, seed: int = 0, clock: str = "sim", start: str = "07:00", day: int = 1,
                  people=True, place: Optional[Place] = None, eyes: bool = False,
                  view_size: int = 224, reveal_reflections: bool = True, weather: bool = False,
                  now: Optional[Callable[[], dt.datetime]] = None, mind=None, library=None,
-                 activities: bool = True, media_frames: int = 224, household=None):
+                 activities: bool = True, media_frames: int = 224, household=None,
+                 body: Optional[str] = None):
         if clock not in ("sim", "real"):
             raise ValueError("clock is 'sim' or 'real'")
         self.seed = seed
@@ -238,6 +267,9 @@ class World(WorldClient):
         self.view_size = view_size
         self.reveal_reflections = reveal_reflections
         self.weather = weather
+        self.body = load_body(body)          # API 3: a being's body, unless it joins with another
+        from .skills import Skills
+        self.skills = Skills(self)
         self.furniture: Dict[str, Furniture] = {f.id: f for f in self.place.furniture}
         self.doors: Dict[str, Door] = {d.id: d for d in self.place.doors}
         self.mirrors: Dict[str, Mirror] = {m.id: m for m in self.place.mirrors}
@@ -440,9 +472,12 @@ class World(WorldClient):
         return self.agent(name).controller
 
     # ------------------------------------------------------------- WorldClient --
-    def join(self, name: str, kind: str = "being", unnamed: bool = False) -> Observation:
+    def join(self, name: str, kind: str = "being", unnamed: bool = False,
+             body: Optional[str] = None) -> Observation:
         """``unnamed``: a being that has no name yet joins by a handle (``name``) that no
-        one in the world takes for its name; ``rename`` gives it one later."""
+        one in the world takes for its name; ``rename`` gives it one later. ``body``: the
+        body it lives in (``world/bodies.py``; default the world's ``body``) — given again
+        on a later join, it moves into that one."""
         if kind not in ("being", "visitor"):
             raise ValueError("a body joins as a 'being' or a 'visitor'")
         if name in self.names:
@@ -450,12 +485,35 @@ class World(WorldClient):
             if agent.kind == "person":
                 raise ValueError(f"{name} is one of the people of the house")
             agent.present = True
+            if body is not None and agent.kind == "being":
+                self.embody(agent, load_body(body))
         else:
             agent = self._spawn(name, kind, color=(0.2, 0.45, 0.75) if kind == "being" else (0.75, 0.3, 0.3),
                                 unnamed=unnamed and kind == "being")
             if self.eyes and kind == "being":
                 agent.view_size = self.view_size
+            if kind == "being":
+                self.embody(agent, load_body(body) if body is not None else self.body)
         return self.observe(name)
+
+    def embody(self, agent: Agent, spec: BodySpec) -> None:
+        """Give a being this body: its size, eyes, reach, speeds and skills (API 3)."""
+        agent.spec = spec
+        agent.height = spec.height
+        agent.radius = spec.body_radius
+        agent.eye_height = None if abs(spec.eye_height - (spec.height - 0.1)) < 1e-9 else spec.eye_height
+        agent.walk_speed, agent.back_speed = spec.walk_speed, spec.back_speed
+        agent.strafe_speed, agent.turn_rate = spec.strafe_speed, spec.turn_rate
+        agent.reach, agent.reach_angle = spec.reach, spec.reach_angle
+        agent.gaze_yaw_limit, agent.gaze_pitch_limit = spec.gaze_yaw_limit, spec.gaze_pitch_limit
+        agent.fall_speed, agent.fall_chance = spec.fall_speed, spec.fall_chance
+        agent.skill, agent.queued = None, None
+        if spec.hands < 2 and agent.left is not None and agent.left != agent.holding:
+            if agent.left in self.things:
+                self._place_on_floor(self.things[agent.left], agent.x, agent.y)
+            agent.left = None
+        if agent.seat is None:
+            agent.x, agent.y = self.free_spot(agent.x, agent.y, agent.id, radius=agent.radius)
 
     def rename(self, name: str, new: str) -> None:
         """A being is given a name (by its owner): from now on it is ``new`` in the world,
@@ -500,8 +558,9 @@ class World(WorldClient):
         if self.activities is not None:
             self.activities.forget(agent)
         self.unnamed.discard(agent.id)
-        if agent.holding:
-            self._place_on_floor(self.things[agent.holding], agent.x, agent.y)
+        for held in dict.fromkeys([agent.holding, agent.left]):
+            if held and held in self.things:
+                self._place_on_floor(self.things[held], agent.x, agent.y)
         for other in self.agents.values():
             other.known.discard(agent.id)
 
@@ -552,18 +611,28 @@ class World(WorldClient):
                 self.log.append((self.tick, agent.id, "wake", None, "ok"))
             return
         if action.verb and action.verb != "none":
-            self._verb(agent, action.verb, action.target)
+            if agent.spec is None:
+                self._verb(agent, action.verb, action.target)
+            else:                                     # API 3: a being's body does skills
+                self.skills.request(agent, action.verb, action.target, action.item)
         if action.say:
             self._say(agent, str(action.say))
         look = action.look or (0.0, 0.0)
-        agent.gaze_yaw = min(max(agent.gaze_yaw + float(look[0]), -GAZE_YAW_LIMIT), GAZE_YAW_LIMIT)
-        agent.gaze_pitch = min(max(agent.gaze_pitch + float(look[1]), -GAZE_PITCH_LIMIT), GAZE_PITCH_LIMIT)
+        agent.gaze_yaw = min(max(agent.gaze_yaw + float(look[0]), -agent.gaze_yaw_limit), agent.gaze_yaw_limit)
+        agent.gaze_pitch = min(max(agent.gaze_pitch + float(look[1]), -agent.gaze_pitch_limit),
+                               agent.gaze_pitch_limit)
+        if agent.skill is not None:
+            # Its own controllers move it while a skill runs: walking and turning wait.
+            agent.speed = 0.0
+            self.skills.advance(agent)
+            agent.bumping = None
+            return
         turn = min(max(float(action.turn), -1.0), 1.0)
         forward = min(max(float(action.forward), -1.0), 1.0)
         strafe = min(max(float(action.strafe), -1.0), 1.0)
         if agent.posture in ("standing", "sitting") and turn:
             if agent.posture == "standing" or agent.seat is None:
-                agent.heading = wrap(agent.heading + turn * TURN_RATE * TICK_SECONDS)
+                agent.heading = wrap(agent.heading + turn * agent.turn_rate * TICK_SECONDS)
         agent.speed = 0.0
         if forward or strafe:
             if agent.posture == "standing":
@@ -576,8 +645,8 @@ class World(WorldClient):
             agent.bumping = None
 
     def _move(self, agent: Agent, forward: float, strafe: float) -> None:
-        v_forward = forward * (WALK_SPEED if forward >= 0 else BACK_SPEED)
-        v_strafe = strafe * STRAFE_SPEED
+        v_forward = forward * (agent.walk_speed if forward >= 0 else agent.back_speed)
+        v_strafe = strafe * agent.strafe_speed
         scale = 1.0
         if agent.needs is not None:
             if agent.needs.rest < 0.1 or agent.needs.energy < 0.05:
@@ -604,6 +673,8 @@ class World(WorldClient):
                 agent.x, agent.y = x0 + best[0], y0 + best[1]
         moved = math.hypot(agent.x - x0, agent.y - y0)
         agent.speed = moved / TICK_SECONDS
+        if agent.holding and moved > 0 and agent.spec is not None and agent.spec.slips:
+            self.skills.carried(agent, moved)             # API 3: what it carries may slip
         attempted = intended / TICK_SECONDS
         if hit is not None and moved < 0.5 * intended and attempted > 0.2:
             agent.contacts.append(hit)
@@ -629,19 +700,21 @@ class World(WorldClient):
         if tag in self.agents:
             other = self.agents[tag]
             other.events.append(f"{self._what(other, agent.id)} bumped into you")
-        if speed >= FALL_SPEED and agent.kind == "being" and self.rng.random() < FALL_CHANCE:
+        if speed >= agent.fall_speed and agent.kind == "being" and self.rng.random() < agent.fall_chance:
             agent.posture = "fallen"
             agent.seat = None
             agent._seat_z = 0.0
+            agent.skill, agent.queued = None, None
             self._event(agent, "you fell down")
             self._noises.append(Noise("thud", agent.x, agent.y, 0.6, ""))
             if agent.needs is not None:
                 agent.needs.hurt(0.35)
-            if agent.holding:
-                thing = self.things[agent.holding]
-                self._place_on_floor(thing, *agent.hand()[:2])
-                agent.holding = None
-                self._event(agent, f"you dropped the {thing.kind}")
+            for side, held in enumerate(dict.fromkeys([agent.holding, agent.left])):
+                if held and held in self.things:
+                    thing = self.things[held]
+                    self._place_on_floor(thing, *agent.hand(side)[:2])
+                    self._event(agent, f"you dropped the {thing.kind}")
+            agent.holding = agent.left = None
 
     # -------------------------------------------------------------- resolution --
     def resolve(self, agent: Agent, target: Optional[str]):
@@ -671,7 +744,8 @@ class World(WorldClient):
 
     def thing_position(self, thing: Thing) -> Tuple[float, float, float]:
         if thing.held_by and thing.held_by in self.agents:
-            return self.agents[thing.held_by].hand()
+            holder = self.agents[thing.held_by]
+            return holder.hand(1 if holder.left == thing.id and holder.holding != thing.id else 0)
         if thing.on in self.things:
             return self.thing_position(self.things[thing.on])[:2] + (self.things[thing.on].z + 0.03,)
         return (thing.x, thing.y, thing.z)
@@ -704,7 +778,7 @@ class World(WorldClient):
         if kind == "thing" and obj.held_by == agent.id:
             return True
         distance, angle = self.reach(agent, kind, obj)
-        return distance <= REACH and angle <= REACH_ANGLE
+        return distance <= agent.reach and angle <= agent.reach_angle
 
     def _nearest(self, agent: Agent, test) -> Optional[str]:
         best, best_d = None, None
@@ -735,12 +809,13 @@ class World(WorldClient):
         handler = getattr(self, f"_do_{verb}", None)
         before = len(agent.events)
         moved = agent.holding if verb in ("put", "drop") else target if verb == "grab" else None
+        had = (agent.holding, agent.left)
         if handler is not None:
             handler(agent, target)
         result = agent.events[before] if len(agent.events) > before else ""
         self.log.append((self.tick, agent.id, verb, target, result))
         if verb == "grab" and agent.holding:
-            moved = agent.holding
+            moved = agent.left if agent.left is not None and agent.left != had[1] else agent.holding
         if moved and result.startswith(("you put", "you picked", "you dropped", "you gave")):
             for person in self.people.values():
                 person.witness(agent, moved)            # people who see it done know where it went
@@ -752,11 +827,122 @@ class World(WorldClient):
         if not self._within_reach(agent, kind, obj):
             self._event(agent, "it is too far to reach")
             return True
+        if kind == "thing" and agent.spec is not None and agent.spec.reach_high is not None \
+                and obj.held_by != agent.id and self.thing_position(obj)[2] > agent.spec.reach_high:
+            self._event(agent, "it is too high to reach")
+            return True
         return False
 
+    # ------------------------------------------------- API 3: hands, load, skills --
+    def _free_hand(self, agent: Agent) -> bool:
+        if agent.holding is None:
+            return True
+        return agent.spec is not None and agent.spec.hands > 1 and agent.left is None
+
+    @staticmethod
+    def _hands_full(agent: Agent) -> str:
+        return "your hands are full" if agent.spec is not None and agent.spec.hands > 1 else "your hand is full"
+
+    def mass_of(self, thing: Thing) -> float:
+        """What a thing weighs with what is in it, kg (``world/bodies/objects.json``)."""
+        mass = thing.mass if thing.mass is not None else object_info(thing.kind, thing.size)[0]
+        for other in self.things.values():
+            if other.on == thing.id and other.id != thing.id:
+                mass += self.mass_of(other)
+        return mass
+
+    def carrying(self, agent: Agent) -> float:
+        """Kilograms in its hands."""
+        return sum(self.mass_of(self.things[held]) for held in dict.fromkeys([agent.holding, agent.left])
+                   if held is not None and held in self.things)
+
+    def _carry_refusal(self, agent: Agent, thing: Thing) -> Optional[str]:
+        """Why this body cannot take this thing as well as what it holds (None: it can)."""
+        spec = agent.spec
+        if spec is None:
+            return None
+        mass = self.mass_of(thing)
+        if mass > spec.lift_limit:
+            return f"the {thing.kind} is too heavy to lift"
+        if self.carrying(agent) + mass > spec.carry_limit:
+            return f"the {thing.kind} is too heavy to carry with what you hold"
+        if mass > spec.hand_payload:
+            if spec.hands < 2:
+                return f"the {thing.kind} is too heavy to lift"
+            if agent.holding is not None:
+                return f"the {thing.kind} needs both hands"
+        return None
+
+    def _grasp_holds(self, agent: Agent, thing: Thing) -> bool:
+        """Whether a grasp holds (``BodySpec.grasp_chance``); a slip is felt and said."""
+        spec = agent.spec
+        if spec is None or spec.certain:
+            return True
+        chance = spec.grasp_chance(thing.kind, thing.size, self.mass_of(thing),
+                                   other_hand_busy=agent.holding is not None)
+        if chance >= 1.0 or self.rng.random() < chance:
+            return True
+        self._event(agent, f"the {thing.kind} slipped from your fingers")
+        return False
+
+    def _sticks(self, agent: Agent, what: str) -> bool:
+        spec = agent.spec
+        if spec is None:
+            return False
+        chance = spec.stick_chance(what)
+        return chance > 0.0 and self.rng.random() < chance
+
+    def _settle_hands(self, agent: Agent) -> None:
+        """After a verb: a hand whose thing was put down, given or eaten is empty, and
+        the main hand is the one that holds something, if one does."""
+        if agent.left is not None:
+            thing = self.things.get(agent.left)
+            if thing is None or thing.held_by != agent.id:
+                agent.left = None
+        if agent.holding is None and agent.left is not None:
+            agent.holding, agent.left = agent.left, None
+
+    def _run_verb(self, agent: Agent, verb: str, target: Optional[str], item: Optional[str] = None) -> None:
+        """Do a verb now (a skill's last tick): ``item`` chooses which held thing."""
+        if item is not None and agent.left == item and agent.holding != item:
+            agent.holding, agent.left = agent.left, agent.holding
+        self._verb(agent, verb, target)
+        self._settle_hands(agent)
+
+    _REACHED = frozenset({"grab", "put", "open", "close", "eat", "drink", "sit", "lie", "touch"})
+
+    def _precheck(self, agent: Agent, verb: str, target: Optional[str], item: Optional[str]) -> bool:
+        """Before a timed skill starts, what the body can already tell is refused at once,
+        with the event the skill would have ended in (out of reach, hands full, too heavy,
+        nothing in hand). What it only finds out by trying comes at the end."""
+        refusal = None
+        if verb in ("put", "drop") and not agent.holding:
+            refusal = "you are not holding anything"
+        elif verb == "grab" and not self._free_hand(agent):
+            refusal = self._hands_full(agent)
+        elif verb in self._REACHED and target is not None and target != "floor":
+            kind, obj = self.resolve(agent, target)
+            if kind is None:
+                refusal = "you reach for nothing"
+            elif kind != "self":
+                if not (kind == "thing" and obj.held_by == agent.id):
+                    before = len(agent.events)
+                    if self._refuse_reach(agent, kind, obj):
+                        refusal = agent.events.pop(before)
+                if refusal is None and verb == "grab" and kind == "thing" and obj.held_by is None and obj.movable:
+                    refusal = self._carry_refusal(agent, obj)
+        if refusal is None:
+            return True
+        self._event(agent, refusal)
+        self.log.append((self.tick, agent.id, verb, target, refusal))
+        return False
+
+    def noise(self, kind: str, x: float, y: float, loudness: float, source: str = "") -> None:
+        self._noises.append(Noise(kind, x, y, loudness, source))
+
     def _do_grab(self, agent: Agent, target: Optional[str]) -> None:
-        if agent.holding:
-            self._event(agent, "your hand is full")
+        if not self._free_hand(agent):
+            self._event(agent, self._hands_full(agent))
             return
         if target is None:
             target = self._nearest(agent, lambda k, o: k == "thing" and o.movable and o.held_by is None)
@@ -778,8 +964,19 @@ class World(WorldClient):
         if not obj.movable:
             self._event(agent, f"you cannot lift the {obj.kind}")
             return
+        refusal = self._carry_refusal(agent, obj)
+        if refusal is not None:
+            self._event(agent, refusal)
+            return
+        if not self._grasp_holds(agent, obj):
+            return
         obj.held_by, obj.on = agent.id, None
-        agent.holding = obj.id
+        if agent.holding is None:
+            agent.holding = obj.id
+            if agent.spec is not None and agent.spec.hands > 1 and self.mass_of(obj) > agent.spec.hand_payload:
+                agent.left = obj.id                     # held in both hands
+        else:
+            agent.left = obj.id
         self._event(agent, f"you picked up the {obj.kind}")
 
     def _place_on_floor(self, thing: Thing, x: float, y: float) -> None:
@@ -891,6 +1088,10 @@ class World(WorldClient):
                 self._event(agent, "the door is locked")
                 self._noises.append(Noise("rattle", *self._mid(obj), 0.3, ""))
                 return
+            if self._sticks(agent, "door"):
+                self._event(agent, "the door is stuck")
+                self._noises.append(Noise("rattle", *self._mid(obj), 0.3, ""))
+                return
             if not opening:
                 for other in self.agents.values():
                     if other.present and point_segment_distance(other.x, other.y, *obj.a, *obj.b) < other.radius:
@@ -905,6 +1106,9 @@ class World(WorldClient):
                 return
             if obj.open == opening:
                 self._event(agent, f"the {obj.kind} is already {'open' if opening else 'closed'}")
+                return
+            if self._sticks(agent, "lid"):
+                self._event(agent, f"the {obj.kind} is stuck")
                 return
             obj.open = opening
             self._event(agent, f"you {'opened' if opening else 'closed'} the {obj.kind}")
@@ -1036,7 +1240,7 @@ class World(WorldClient):
         if agent.seat is not None:
             furn = self.furniture[agent.seat]
             ax, ay = furn.approach or (agent.x, agent.y)
-            agent.x, agent.y = self.free_spot(ax, ay, agent.id)
+            agent.x, agent.y = self.free_spot(ax, ay, agent.id, radius=agent.radius)
         agent.seat, agent._seat_z, agent.posture = None, 0.0, "standing"
 
     def _do_stand(self, agent: Agent, target: Optional[str]) -> None:
@@ -1056,6 +1260,7 @@ class World(WorldClient):
         self._fall_asleep(agent, "you fell asleep")
 
     def _fall_asleep(self, agent: Agent, text: str) -> None:
+        agent.skill, agent.queued = None, None
         agent.asleep = True
         agent.gesture = ""
         agent.gaze_yaw = agent.gaze_pitch = 0.0
@@ -1320,8 +1525,12 @@ class World(WorldClient):
     def move_thing(self, thing_id: str, to: str, at: Optional[Tuple[float, float]] = None) -> None:
         """Move a thing directly (scenario set-up; no one sees it happen unless looking)."""
         thing = self.things[thing_id]
-        if thing.held_by:
-            self.agents[thing.held_by].holding = None
+        if thing.held_by and thing.held_by in self.agents:
+            holder = self.agents[thing.held_by]
+            holder.holding = None if holder.holding == thing_id else holder.holding
+            holder.left = None if holder.left == thing_id else holder.left
+            thing.held_by = None
+            self._settle_hands(holder)
         if to in self.furniture:
             furn = self.furniture[to]
             self.put_on(thing, furn, at or furn.center)
@@ -1334,13 +1543,15 @@ class World(WorldClient):
     def place_agent(self, name: str, x: float, y: float, heading: Optional[float] = None) -> None:
         agent = self.agent(name)
         agent.seat, agent._seat_z, agent.posture = None, 0.0, "standing"
-        agent.x, agent.y = self.free_spot(x, y, agent.id)
+        agent.skill, agent.queued = None, None
+        agent.x, agent.y = self.free_spot(x, y, agent.id, radius=agent.radius)
         if heading is not None:
             agent.heading = wrap(heading)
 
     def lay_in_bed(self, name: str, asleep: bool = True, bed: str = "bed") -> None:
         agent = self.agent(name)
         furn = self.furniture[bed]
+        agent.skill, agent.queued = None, None
         self._seat_on(agent, furn, furn.bed, "lying")
         agent.asleep = asleep
 
@@ -1605,6 +1816,8 @@ class World(WorldClient):
         touching = []
         if agent.holding:
             touching.append(agent.holding)
+            if agent.left is not None and agent.left != agent.holding:
+                touching.append(agent.left)
         if agent.seat:
             touching.append(agent.seat)
         for contact in agent.contacts:
@@ -1617,6 +1830,16 @@ class World(WorldClient):
             health=_r(needs.health), warmth=_r(needs.warmth), pain=_r(needs.pain), asleep=agent.asleep,
             marks=list(agent.felt),
         )
+        if agent.spec is not None:                       # API 3: hands, load, the skill under way
+            body.hands = [agent.holding, agent.left] if agent.spec.hands > 1 else [agent.holding]
+            if agent.holding:
+                body.carrying = _r(self.carrying(agent))
+            skill = agent.skill
+            if skill is not None:
+                body.skill, body.skill_target, body.busy = skill.verb, skill.target, True
+                body.progress = _r(skill.progress)
+            if agent.queued is not None:
+                body.queued = agent.queued[0]
         view, size = None, 0
         if agent.view_size and agent.present:
             view = self.render(agent, agent.view_size)
@@ -1658,6 +1881,10 @@ class World(WorldClient):
                 "marks": [m.describe() for m in agent.marks], "gesture": agent.gesture,
                 "speaking": agent.speaking_until >= self.tick,
             }
+            if agent.spec is not None:                   # API 3
+                entry["body"] = agent.spec.name
+                entry["skill"] = agent.skill.verb if agent.skill is not None else ""
+                entry["left"] = self.things[agent.left].kind if agent.left in self.things else None
             if agent.needs is not None:
                 n = agent.needs
                 entry["needs"] = {"energy": _r(n.energy), "rest": _r(n.rest), "health": _r(n.health),

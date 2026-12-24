@@ -399,7 +399,8 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
                     kind = message.get("kind", "being")
                     async with hub.lock:
                         try:
-                            world.join(name, kind, unnamed=bool(message.get("unnamed")) and kind == "being")
+                            world.join(name, kind, unnamed=bool(message.get("unnamed")) and kind == "being",
+                                       body=message.get("body") if kind == "being" else None)   # API 3
                         except ValueError as error:
                             await ws.send_text(json.dumps({"type": "error", "error": str(error)}))
                             name = None
@@ -553,6 +554,8 @@ def main() -> None:
     parser.add_argument("--library", default=None,
                         help="the owner's library folder (films, books, music; local or a NAS mount)")
     parser.add_argument("--household", default=None, help="the household file (default world/household.json)")
+    parser.add_argument("--body", default=None, help="the body a being lives in unless it joins with another "
+                        "(world/bodies/NAME.json: human_adult by default, optimus_like; docs/body.md)")
     parser.add_argument("--admin-token", default=None, help="what a person-runner must show to host people")
     parser.add_argument("--admin-token-file", default=str(Path(__file__).with_name(".admin-token")),
                         help="where the token is kept when none is given (made, readable only by you)")
@@ -568,7 +571,7 @@ def main() -> None:
         print(f"The library: {len(library.items)} items from {library.root}")
     world = World(seed=args.seed, clock=args.clock, start=args.start, people=not args.no_people,
                   weather=args.weather, reveal_reflections=not args.hide_reflections, mind=mind,
-                  library=library, household=args.household)
+                  library=library, household=args.household, body=args.body)
     import uvicorn
 
     from .hosting import owner_token

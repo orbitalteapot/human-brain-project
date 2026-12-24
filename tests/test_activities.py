@@ -384,7 +384,7 @@ def test_cooking_makes_a_meal_that_gives_more_energy(library):
 def test_the_new_verbs_are_appended_and_a_world_without_them_says_so():
     assert VERBS[:16] == ("none", "grab", "drop", "put", "open", "close", "eat", "drink", "sit", "lie", "stand",
                           "sleep", "wake", "point", "wave", "touch")
-    assert VERBS[16:] == ("watch", "read", "play", "listen", "cook")
+    assert VERBS[16:21] == ("watch", "read", "play", "listen", "cook")      # API 3 appends after them
     plain = World(people=False, activities=False)
     plain.join("Ada")
     assert plain.act("Ada", Action(verb="watch")).events == ["there is nothing to watch here"]
