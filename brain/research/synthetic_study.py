@@ -134,7 +134,8 @@ def make_study(root, sessions: int = 13, seed: int = 0, effect: float = 1.0, wel
                coder_error: float = 0.03, resolver: Optional[str] = "R03", plan: Path = PLAN,
                scheme: Path = SCHEME) -> Dict[str, Any]:
     """Write the study under ``root``: the registry, the registration, ``sessions``
-    sessions an hour apart (session ``welfare_at`` ended by a welfare rule), and, with
+    sessions an hour apart (session ``welfare_at`` ended by a welfare rule; as the owner's
+    welfare rule says, the next night's report follows it and the rest go on the next day), and, with
     ``code``, the segments prepared and judged by ``coders`` (each judgement wrong with
     probability ``coder_error``), the disagreements then settled by ``resolver`` (None:
     left open). Returns what was written."""
@@ -152,15 +153,23 @@ def make_study(root, sessions: int = 13, seed: int = 0, effect: float = 1.0, wel
         registration = register_plan(plan, root, who="R01", writer=writer, log=lambda text: None)
     digest = (rg.protocol_info(PROTOCOL) or rg.ProtocolInfo("", "", "", "")).sha256 or None
     written: List[Dict[str, Any]] = []
+    later = 0.0                         # after a welfare stop, research resumes the next day
     for number in range(sessions):
-        clock.t = START + 3600 * (number + 1)
+        clock.t = START + later + 3600 * (number + 1)
         with ResearchRecord(root, clock=clock, provenance_of={"commit": COMMIT, "dirty": False}) as record:
             written.append(write_session(record, clock, rng, number + 1, name_study=number % 2 == 0, effect=effect,
                                          welfare=number == welfare_at, digest=digest))
+            if number == welfare_at:
+                # No research session may begin until after its next night (the owner's
+                # welfare rule): the night's report, then the study goes on a day later.
+                later = 86_400.0
+                clock.t = START + later + 600
+                record.event("night", {"phase": "report", "summary": "the night after the welfare stop",
+                                       "kept": True})
     out: Dict[str, Any] = {"root": root, "registration": registration, "sessions": written, "plan": plan,
                            "scheme": scheme}
     if code:
-        clock.t = START + 3600 * (sessions + 2)
+        clock.t = START + later + 3600 * (sessions + 2)
         writer = rg.RowWriter(root, clock=clock)
         prepared = cd.prepare(scheme, rg.Records(root), writer, who="R01", log=lambda text: None)
         state = cd.CodingIndex(root).schemes["mark-behaviour"]

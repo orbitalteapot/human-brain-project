@@ -43,7 +43,7 @@ fields they do not know, and the writer may add more):
 * ``life.start`` / ``life.stop`` — the life began or ended: ``{"name", "world",
   "preset", "modalities", "provenance"}``.
 * ``session.begin`` — ``{"id"*, "title"*, "protocol", "participants": [{"name", "role"}],
-  "learn": bool, "notes", "live": bool}``; ``session.end`` — ``{"id"*, "reason"}``
+  "learn": bool, "notes", "live": bool, "meta": {...}}``; ``session.end`` — ``{"id"*, "reason"}``
   (``id``: the session this row opens or closes, also when sessions overlap).
 * ``marker`` — a researcher's mark: ``{"label"*, "note"}``.
 * ``note`` — free text from a researcher or the system: ``{"text"*}``.
@@ -169,7 +169,7 @@ PERSONAL = ("text", "speaker", "to", "note", "label", "title", "notes", "partici
 #: ``erased`` digest) for it. New fields that may hold a name go here, not into
 #: ``PERSONAL``: adding one here leaves every older row verifying.
 MAY_NAME = ("reason", "summary", "approved_by", "args", "result", "with", "present",
-            "people", "by", "about")
+            "people", "by", "about", "meta")
 WHO = "@who"
 #: What a forgotten field reads as.
 FORGOTTEN = "[forgotten]"
@@ -520,7 +520,7 @@ class ResearchRecord:
             self.open_sessions[sid] = info
             row = self.event("session.begin", {k: info[k] for k in
                                                ("id", "title", "protocol", "participants", "learn",
-                                                "notes", "live")}, who=who)
+                                                "notes", "live", "meta")}, who=who)
             info["first_seq"] = row["seq"]
             _write_json(self.root / "sessions" / f"{sid}.json", info)
             for name in unknown:

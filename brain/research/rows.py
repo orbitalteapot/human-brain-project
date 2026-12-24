@@ -23,6 +23,8 @@ KINDS: Dict[str, str] = {
     "protocol.step": "do",       # a protocol's step began: {"protocol", "index", "do", ...}
     "perturbation": "kind",      # an injection into a fork's workspace: {"kind", "stream", "phase", ...}
     "experiment": "id",          # a fork was made or run: {"id", "run", "source", "provenance"}
+    "prereg": "study",           # a study's plan registered: {"study", "sha256", "text", ...} (rigour.md)
+    "coding": "scheme",          # blind coding: segments sealed, judgements, resolutions (rigour.md)
 }
 
 
