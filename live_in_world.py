@@ -93,7 +93,8 @@ def world_factory(spec: str, cfg, seed: int = 0, realtime: bool = False, body: O
         config = spec[len("robot:"):]
         return lambda i: RobotWorld.from_config(config, view_size=max(cfg.image_size, 64) if renders else 0,
                                                 audio="hearing" in cfg.modalities, index=i, seed=seed,
-                                                realtime=realtime)
+                                                realtime=realtime, depth=depth, sensors=sensors,
+                                                body=body)       # API 3: its depth and sensors
     if spec == "inprocess":
         try:
             from world import World          # the reference world

@@ -120,9 +120,20 @@ Every tick (0.2 s):
      onboard speech recognition) or through a `transcriber` you plug in. Raw sound also
      goes to `world.audio[name]` as `(meta, pcm16)` for a brain that hears.
    * **body**: pose, head angles, posture, speed, what it holds (the being's id for it)
-     and touches. Energy is the battery. Rest is how much heat headroom the motors have.
-     Warmth combines motor and room temperature. Pain comes from unexpected contact
-     force, overheating and faults. Health falls with faults.
+     and touches; and (API 3) the battery and whether it charges, the motor
+     temperatures and faults, and each contact as the touch model's part and kind. It is
+     felt exactly as the worlds feel a body with the same sensors
+     (`world.sensors.Feeling`, `docs/senses.md`): energy is the battery; warmth the room
+     (if measured) raised by hot motors; pain a contact past its body part's limit
+     (ISO/TS 15066) and heat past 70 °C; health falls 0.3 an hour while a part is
+     overheated and 0.05 once for each fall. Rest stays the need to sleep (time awake),
+     not the motors' heat.
+   * **depth and calibration** (API 3, `--modalities ...,depth` or
+     `from_config(depth=True)`): the aligned depth frame cropped and pooled to the view
+     (`depth_for_view`, the nearest reading per cell) and `Observation.camera`.
+   * **limited**: true on a tick on which the safety layer refused a command or clipped a
+     walk below what the command does in this body; the embodiment objective leaves such
+     ticks out of the efference loss.
    * **events**: how its skills ended ("you took hold of the cup", "you could not open
      the door: the door is locked"), and every refusal and stop of the safety layer, in
      words.
