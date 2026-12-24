@@ -1358,7 +1358,11 @@ def _record_handled(root: Path) -> Tuple[List[Path], List[Path]]:
     from .participants import JOIN_FOLDER
 
     root = Path(root)
-    return ([root / "days", root / "sessions", root / JOIN_FOLDER],
+    # experiments/: the forks' records the writer keeps (fork.deposit), each a chain of its
+    # own that a text sweep would break. They are copies of the life's experiments'
+    # records, which the life pass forgets in place (_forks); sending them again
+    # (python -m brain.research.fork deposit) replaces these.
+    return ([root / "days", root / "sessions", root / JOIN_FOLDER, root / "experiments"],
             [root / "participants.json", root / "head.json"])
 
 

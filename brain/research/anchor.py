@@ -3,6 +3,8 @@
     python -m brain.research.anchor push  --root research --ssh hbp-anchor@nas.local
     python -m brain.research.anchor push  --root research --to /mnt/anchors
     python -m brain.research.anchor check --root research --ssh hbp-anchor@nas.local
+    python -m brain.research.anchor rebase --root research --ssh hbp-anchor@nas.local \
+        --reason "the disk failed; restored the backup of 2027-03-01"
 
 The record's chain (``record.py``) has no key: whoever can write the record's folder can
 rewrite rows and recompute every hash after them, and ``verify`` then finds the chain
@@ -34,6 +36,25 @@ it, never change it:
 missing or changed on either side), and how old the newest anchor is (``system_check.py``
 wants one under 26 hours old).
 
+**A record restored from a backup** is shorter than its newest anchors (or, once the life
+wrote again, different after the backup's last row): ``check`` reports rows removed and
+``push`` refuses, every day. ``rebase`` is the owner's explicit answer, run as the record's
+own account (the account that owns its ``days/``; on the Spark ``hbp-record``, which only
+the owner can become): it checks that the record is whole and is the history every anchor
+saw up to the row it names (``--seq``, default the newest row: rebase before the life
+writes again), that no anchor beyond that row still holds (the backup is not newer than
+it says), and then appends a **re-baseline** line to every log, the other machines' and
+the local copy::
+
+    {"day": "2027-03-02", "hash": "<row N's hash>", "rebase": "<the reason>", "seq": N, "t": ...}
+
+It says, in the logs that cannot be changed, that history was restored to row N and why.
+From then on an anchor written before it for a row after N is *retired* (that history
+was lost with the disk), every other anchor must still hold, the re-baseline itself holds
+row N like an anchor, and the daily pushes go on. The old anchors stay in the logs as
+they were. The reason is kept in plain ASCII, at most 200 characters, without quotes or
+backslashes (``deploy/anchor-append.sh`` checks the same).
+
 No external services but ``ssh``: the standard library and files.
 """
 
@@ -56,8 +77,13 @@ from .record import DEFAULT_ROOT, day_files, file_mode, utc_day, verify
 PathLike = Union[str, Path]
 
 LOG_NAME = "anchors.jsonl"
-#: What an anchor line is, exactly (``deploy/anchor-append.sh`` checks the same).
-LINE = re.compile(r'^\{"day":"\d{4}-\d{2}-\d{2}","hash":"[0-9a-f]{64}","seq":\d{1,15},"t":\d{1,12}(\.\d{1,6})?\}$')
+#: What an anchor line is, exactly — or a re-baseline (``"rebase"``: why history was
+#: restored to that row; printable ASCII but quotes and backslashes): ``deploy/anchor-append.sh``
+#: checks the same.
+LINE = re.compile(r'^\{"day":"\d{4}-\d{2}-\d{2}","hash":"[0-9a-f]{64}",(?:"rebase":"[\x20\x21\x23-\x5b\x5d-\x7e]{1,200}",)?'
+                  r'"seq":\d{1,15},"t":\d{1,12}(\.\d{1,6})?\}$')
+#: The longest reason a re-baseline keeps.
+REASON_CHARS = 200
 #: The newest anchor should be younger than this (a day, and slack for the timer).
 MAX_AGE_HOURS = 26.0
 SSH_TIMEOUT = 60.0
@@ -69,8 +95,39 @@ class AnchorError(RuntimeError):
 
 # ------------------------------------------------------------------ anchors
 def anchor_line(anchor: Dict[str, Any]) -> str:
-    return json.dumps({"day": anchor["day"], "hash": anchor["hash"], "seq": int(anchor["seq"]),
-                       "t": round(float(anchor["t"]), 3)}, sort_keys=True, separators=(",", ":"))
+    line = {"day": anchor["day"], "hash": anchor["hash"], "seq": int(anchor["seq"]),
+            "t": round(float(anchor["t"]), 3)}
+    if anchor.get("rebase"):
+        line["rebase"] = str(anchor["rebase"])
+    return json.dumps(line, sort_keys=True, separators=(",", ":"))
+
+
+def plain_reason(text: str) -> str:
+    """A re-baseline's reason as the logs keep it: ASCII (accents dropped), no quotes or
+    backslashes, one line, at most ``REASON_CHARS`` characters."""
+    import unicodedata
+
+    text = unicodedata.normalize("NFKD", str(text or "")).encode("ascii", "ignore").decode("ascii")
+    text = text.replace('"', "'").replace("\\", "/")
+    text = "".join(c if " " <= c <= "~" else " " for c in text)
+    return " ".join(text.split())[:REASON_CHARS].strip()
+
+
+def is_rebase(anchor: Dict[str, Any]) -> bool:
+    return bool(anchor.get("rebase"))
+
+
+def standing(anchors: Sequence[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """``(standing, retired)``: an anchor is retired by a re-baseline written after it to a
+    row before its own (that history was restored away); every other one stands, the
+    re-baselines among them. Both in the chain's order."""
+    rebases = [a for a in anchors if is_rebase(a)]
+    keep, gone = [], []
+    for anchor in sorted(anchors, key=lambda a: (int(a["seq"]), float(a["t"]))):
+        later = [r for r in rebases if r is not anchor and float(r["t"]) > float(anchor["t"])
+                 and int(anchor["seq"]) > int(r["seq"])]
+        (gone if later else keep).append(anchor)
+    return keep, gone
 
 
 def parse(text: str, where: str = "") -> Tuple[List[Dict[str, Any]], List[str]]:
@@ -242,11 +299,13 @@ def _day_of(anchor: Dict[str, Any]) -> str:
 def check_anchors(root: PathLike, anchors: Sequence[Dict[str, Any]], live: bool = True) -> Finding:
     """Whether the chain at ``root`` is whole and passes through every anchor, each at
     its row; in words, the first anchor it no longer passes through and the last that
-    still holds, so the reader knows between which rows history was changed."""
-    unique = {(int(a["seq"]), a["hash"]): a for a in anchors}
-    ordered = [unique[k] for k in sorted(unique)]
+    still holds, so the reader knows between which rows history was changed. Anchors a
+    re-baseline retired (``standing``) are not asked to hold; the re-baselines are said."""
+    unique = {(int(a["seq"]), a["hash"], str(a.get("rebase") or "")): a for a in anchors}
+    every = [unique[k] for k in sorted(unique)]
+    ordered, retired = standing(every)
     finding = Finding(ok=True, anchors=len(ordered),
-                      newest=max(ordered, key=lambda a: float(a["t"])) if ordered else None)
+                      newest=max(every, key=lambda a: float(a["t"])) if every else None)
     whole = verify(root, live=live)
     if not whole.ok:
         finding.ok = False
@@ -275,6 +334,10 @@ def check_anchors(root: PathLike, anchors: Sequence[Dict[str, Any]], live: bool 
         newest = ordered[-1]
         finding.lines.append(f"intact: {whole.rows} rows, through all {len(ordered)} anchors (the "
                              f"newest of {_day_of(newest)})")
+    for rebase in (a for a in every if is_rebase(a)):
+        gone = sum(1 for a in retired if float(a["t"]) < float(rebase["t"]) and int(a["seq"]) > int(rebase["seq"]))
+        finding.lines.append(f"re-baselined on {rebase['day']}: history was restored to row {rebase['seq']} "
+                             f"({rebase['rebase']}); {gone} earlier anchor(s) beyond it retired")
     return finding
 
 
@@ -362,6 +425,94 @@ def check(root: PathLike, local: Optional[Path], targets: Sequence[Any],
     return status, said
 
 
+def _places(local: Optional[Path], targets: Sequence[Any]) -> List[Tuple[str, Callable[[str], None], set]]:
+    """Every place anchors are kept: (name, append, the lines it holds now)."""
+    out = []
+    if local is not None:
+        out.append((str(local), lambda line, where=local: append_line(where, line),
+                    {anchor_line(a) for a in parse(read_text(local))[0]}))
+    for target in targets:
+        out.append((target.name, target.append, {anchor_line(a) for a in parse(target.read())[0]}))
+    return out
+
+
+def rebase(root: PathLike, local: Optional[Path], targets: Sequence[Any], reason: str,
+           seq: Optional[int] = None, clock: Callable[[], float] = time.time) -> Tuple[int, List[str]]:
+    """Re-baseline the anchors after the record was restored from a backup (see the
+    module): (exit status, what to say). 0 recorded everywhere; 1 refused or a place did
+    not take it (nothing, or not everything, written: run it again); 2 the record is not
+    the anchored history up to row ``seq`` (nothing written)."""
+    reason = plain_reason(reason)
+    if not reason:
+        return 1, ["a re-baseline needs a reason, in words (--reason): it is kept in the logs for good"]
+    if not targets:
+        return 1, ["rebase where? --ssh USER@HOST or --to DIR: the other machines' logs must say it too"]
+    known, said, answered = gather(local, targets)
+    if not answered:
+        return 1, said + ["Not re-baselined: every machine that keeps the anchors must answer, so the "
+                          "restore is said in every log."]
+    whole = verify(root, live=True)
+    if not whole.ok:
+        return 2, said + [f"Not re-baselined: the restored record itself is broken ({whole.problem}); "
+                          f"restore a backup whose chain is whole."]
+    finding = check_anchors(root, known)
+    places = _places(local, targets)
+    if finding.ok:
+        # A re-baseline written to some places only (a machine was down): finish it.
+        missing = [(name, append, line) for line in sorted({anchor_line(a) for a in known if is_rebase(a)})
+                   for name, append, lines in places if line not in lines]
+        for name, append, line in missing:
+            append(line)
+            said.append(f"completed an earlier re-baseline on {name}")
+        if missing:
+            return 0, said + finding.lines
+        return 1, said + finding.lines + ["Nothing to re-baseline: the record passes through every anchor."]
+    newest = newest_row(root)
+    target_seq = int(newest["seq"]) if seq is None else int(seq)
+    unique = {(int(a["seq"]), a["hash"], str(a.get("rebase") or "")): a for a in known}
+    held, _ = standing(list(unique.values()))
+    hashes = hashes_at(root, [target_seq] + [int(a["seq"]) for a in held])
+    if target_seq not in hashes:
+        return 1, said + [f"Not re-baselined: the record has no row {target_seq} (its newest is "
+                          f"{newest['seq'] if newest else 'none'})."]
+    below = [a for a in held if int(a["seq"]) <= target_seq]
+    beyond = [a for a in held if int(a["seq"]) > target_seq]
+    broken = [a for a in below if hashes.get(int(a["seq"])) != a["hash"]]
+    if broken:
+        first = broken[0]
+        return 2, said + [f"Not re-baselined: the record is not the history the anchors saw up to row "
+                          f"{target_seq}: the anchor of {_day_of(first)} no longer holds. A re-baseline "
+                          f"vouches only for anchored history: restore a backup that is, or name an "
+                          f"earlier row (--seq) if the record was restored to one."]
+    still = [a for a in beyond if hashes.get(int(a["seq"])) == a["hash"]]
+    if still:
+        return 1, said + [f"Not re-baselined: the anchor of {_day_of(still[-1])} still holds, so the record "
+                          f"was restored to row {still[-1]['seq']} or later, not {target_seq}: give "
+                          f"--seq {still[-1]['seq']} or later."]
+    now = clock()
+    line = anchor_line({"day": utc_day(now), "hash": hashes[target_seq], "rebase": reason,
+                        "seq": target_seq, "t": round(now, 3)})
+    status = 0
+    for name, append, _ in reversed(places):           # the other machines first, the local copy last
+        try:
+            append(line)
+            said.append(f"re-baselined on {name}")
+        except (AnchorError, OSError, subprocess.SubprocessError) as error:
+            status = 1
+            said.append(f"NOT on {name}: {error} (run it again: it finishes what is missing)")
+    said.append(f"History was restored to row {target_seq} ({reason}). {len(beyond)} anchor(s) beyond it "
+                f"are retired; {len(below)} before it still hold. The daily anchors go on from here.")
+    return status, said
+
+
+def _owns_record(root: Path) -> bool:
+    """Whether this process runs as the account that owns the record (its ``days/``)."""
+    try:
+        return not hasattr(os, "getuid") or (root / "days").stat().st_uid == os.getuid()
+    except OSError:
+        return False
+
+
 def default_local(root: PathLike) -> Path:
     return Path(root) / LOG_NAME
 
@@ -378,7 +529,7 @@ def _targets(args) -> List[Any]:
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m brain.research.anchor",
                                      description="The record's newest hash, kept on another machine.")
-    parser.add_argument("command", choices=("push", "check"))
+    parser.add_argument("command", choices=("push", "check", "rebase"))
     parser.add_argument("--root", type=Path, default=DEFAULT_ROOT, help="the record's folder")
     parser.add_argument("--local", type=Path, default=None,
                         help=f"the local copy of the anchors (default <root>/{LOG_NAME})")
@@ -394,6 +545,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                         help="a folder mounted from elsewhere: DIR/anchors.jsonl; repeatable")
     parser.add_argument("--max-age", type=float, default=MAX_AGE_HOURS,
                         help=f"check: the newest anchor may be this many hours old (default {MAX_AGE_HOURS:g})")
+    parser.add_argument("--reason", default="",
+                        help="rebase: why history was restored (kept in every log, plain ASCII)")
+    parser.add_argument("--seq", type=int, default=None,
+                        help="rebase: the restored record's last row from the backup (default: its "
+                             "newest row; rebase before the life writes again)")
+    parser.add_argument("--yes", action="store_true", help="rebase: do not ask for confirmation")
     args = parser.parse_args(argv)
     local = None if args.no_local else (args.local or default_local(args.root))
     targets = _targets(args)
@@ -406,6 +563,26 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                   "proves nothing against someone who can write this machine")
             return 1
         status, said = push(args.root, local, targets)
+    elif args.command == "rebase":
+        if not _owns_record(args.root):
+            print(f"rebase is run as the account that owns the record ({args.root / 'days'}): on the "
+                  f"Spark, sudo -u hbp-record env HOME=/srv/hbp/record ...")
+            return 1
+        if not args.reason.strip():
+            print("rebase needs --reason: why the record was restored, in words (kept in every log)")
+            return 1
+        if not args.yes:
+            newest = newest_row(args.root)
+            row = args.seq if args.seq is not None else (newest or {}).get("seq")
+            try:
+                answer = input(f"Say in every anchor log, for good, that the record's history was restored "
+                               f"to row {row}? Type {row} to go on: ")
+            except EOFError:
+                answer = ""
+            if answer.strip() != str(row):
+                print("Nothing was written.")
+                return 1
+        status, said = rebase(args.root, local, targets, args.reason, seq=args.seq)
     else:
         status, said = check(args.root, local, targets, max_age_hours=args.max_age)
     for line in said:

@@ -301,7 +301,8 @@ Extensions (this world only; a client that does not use them never sees them):
   "name": "Nova"}` once its owner has named it: everyone in the house knows it by that
   name, and it joins again as that.
 * admin (any connection, **always with the admin token** in `"token"`; only `hello` is
-  open): `scenario`, `scenario_result` (with `so_far`: what a running scenario has
+  open, and `snapshots` with `op` `begin`, `end` or `status` takes the being token too: the
+  session replay, driven by the life's record): `scenario`, `scenario_result` (with `so_far`: what a running scenario has
   counted), `ask`, `advance` (step the world N seconds now), `snapshot` (the god view,
   never sent to a being), `set_time`, `log` (every verb with its first event), `say_as`,
   `mark`, `cover_mirror`, `place`, `needs` (set a being's needs, for tests and

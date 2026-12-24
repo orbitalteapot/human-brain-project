@@ -7,9 +7,11 @@ the realistic world in ``world/realistic/scripts/net_join.gd``):
   token. The being token is made owner-only (0600) at the world's first start, beside the
   admin token (``world/.being-token``, ``world/realistic/.being-token``); a copy goes to
   the machine the life runs on, as the admin token's does (``--being-token-file``). It lets
-  its holder live in the world and nothing more: no admin message, no hosting, and never a
-  name the visitors file lists or a guest's ("guest 3"), so the being's code cannot speak
-  in a researcher's name. The admin token may join as anything (it is the owner's).
+  its holder live in the world and nothing more: no hosting, never a name the visitors file
+  lists or a guest's ("guest 3"), so the being's code cannot speak in a researcher's name,
+  and no admin message but one (``BEING_MAY``): the session replay's ``snapshots``
+  (begin, end, status), which the life's record drives for its research sessions. The
+  admin token may join as anything and send every admin message (it is the owner's).
 * **As a named visitor** (``"kind": "visitor"``: a researcher, the owner, anyone in the
   research registry): with that person's *join token*. ``python -m
   brain.research.participants add`` issues one when the person is added (a file for them,
@@ -61,6 +63,10 @@ MAX_FAILURES = 5
 #: What a refusal for a missing or wrong token carries, so a client can try its next one.
 REFUSED = "token"
 _GUEST = re.compile(r"\s*guest\s*\d+\s*", re.IGNORECASE)
+#: The admin messages the being's token may send too, and with which ``op``: the session
+#: replay's snapshots of the world (``brain/research/replay.py``: its record begins and ends
+#: them with its research sessions). Every other admin message wants the admin token.
+BEING_MAY: Dict[str, Tuple[str, ...]] = {"snapshots": ("begin", "end", "status")}
 
 
 def digest(token: Optional[str]) -> str:
@@ -188,6 +194,13 @@ class JoinRules:
 
     def is_admin(self, token: Optional[str]) -> bool:
         return same_token(token, self._admin)
+
+    def being_may(self, kind: str, message: Dict[str, object]) -> bool:
+        """Whether ``message`` (an admin message of type ``kind``) is one the being's token
+        may send (``BEING_MAY``), with the being's token."""
+        ops = BEING_MAY.get(str(kind))
+        return ops is not None and str(message.get("op") or "status") in ops and \
+            same_token(str(message.get("token") or ""), self._being)
 
     def registered(self, name: str) -> bool:
         return str(name).strip().casefold() in self.visitors()

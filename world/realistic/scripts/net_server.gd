@@ -33,7 +33,8 @@
 #             -> a reply of the same type (for evaluation and the owner; never sent to a being's
 #             connection unasked). Every admin call but "hello" needs the admin token: --admin-token,
 #             or one made at start and written, readable only by the owner, to --admin-token-file
-#             (default world/realistic/.admin-token). A being never needs it.
+#             (default world/realistic/.admin-token). A being never needs it: the life's own
+#             "snapshots" (op begin, end, status) also take its being token (net_join.gd BEING_MAY).
 #
 # API 2 (activities): a being that joins with "media": <size> is given the film frames of a
 # screen it watches at that size: one binary frame per media entry with a frame_size, after the
@@ -729,7 +730,7 @@ func _release(who: String) -> void:
 # ------------------------------------------------------------------- admin --
 func _admin(s, t: String, m: Dictionary) -> void:
 	var reply = {"type": t, "id": m.get("id", null)}
-	if t != "hello" and not join.is_admin(str(m.get("token", ""))):
+	if t != "hello" and not join.is_admin(str(m.get("token", ""))) and not join.being_may(t, m):
 		s.failures += 1
 		reply["type"] = "error"
 		reply["error"] = "this world wants an admin token"

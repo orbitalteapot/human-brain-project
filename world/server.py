@@ -59,7 +59,8 @@ A host is never waited for: lockstep counts beings only.
 
 Admin messages (the realistic world's, ``docs/realistic-world.md``; any connection, each
 with the admin token in ``"token"`` and an ``"id"`` the reply echoes; only ``hello`` is
-open)::
+open, and ``snapshots`` (op begin, end, status) takes the being token too:
+``join_tokens.BEING_MAY``)::
 
     -> {"type": "scenario", "id": 1, "token": T, "name": "false_belief", "options": {...}}
     <- {"type": "scenario", "id": 1, "result": {...}}    the scenario staged; it plays live
@@ -304,7 +305,8 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
         """One admin request (the realistic world's extensions), with the admin token."""
         kind_of = str(message.get("type"))
         reply: Dict[str, Any] = {"type": kind_of, "id": message.get("id")}
-        if kind_of != "hello" and not rules.is_admin(str(message.get("token") or "")):
+        if kind_of != "hello" and not rules.is_admin(str(message.get("token") or "")) \
+                and not rules.being_may(kind_of, message):       # the replay's snapshots (join_tokens.BEING_MAY)
             return {"type": "error", "id": message.get("id"), "error": "this world wants an admin token",
                     "refused": "token"}
         from . import live_scenarios

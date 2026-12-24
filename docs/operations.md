@@ -53,6 +53,7 @@ After 06:30, so the night, the battery and the anchor have all run.
 # the Spark
 .venv/bin/python system_check.py --role spark --world ws://worldpc:8800 --preset spark-donor \
     --modalities text,hearing,scene --admin-token-file ~/.config/hbp/world-admin-token \
+    --being-token-file ~/.config/hbp/world-being-token \
     --life http://127.0.0.1:8080 --page-token-file ~/.config/hbp/page-token
 # the world PC
 python system_check.py --role world --world ws://127.0.0.1:8800 --admin-token-file world/realistic/.admin-token \
@@ -64,8 +65,9 @@ python system_check.py --role phone
 ```
 
 On the Spark it also checks that the life runs as `hbp-life` and cannot read your
-tokens, that the writer runs as `hbp-record` and refuses other accounts, and that the
-newest anchor is under 26 hours old.
+tokens, that it holds the world's being token only (`life's world key`: a warning if its
+command line names an admin token or it could read one), that the writer runs as
+`hbp-record` and refuses other accounts, and that the newest anchor is under 26 hours old.
 
 **2. The night.** It should have run and finished by 05:00:
 
@@ -257,10 +259,12 @@ HBP_RECORD_SOCKET=/run/hbp-record/record.sock .venv/bin/python -m brain.research
 
 ### The world refuses the life, or a researcher
 
-- **The life cannot join** ("refused"): the world's being or admin token changed (a
-  token file deleted on the world PC makes a new one). Copy the new file to
-  `~/.config/hbp/world-being-token` or `world-admin-token` (`chmod 600`), then
-  `sudo deploy/accounts.sh --owner $USER` gives the life its copy, and restart `hbp-life`.
+- **The life cannot join** ("refused"): the world's being token changed (a token file
+  deleted on the world PC makes a new one). Copy the new `world/realistic/.being-token` to
+  `~/.config/hbp/world-being-token` (`chmod 600`), then `sudo deploy/accounts.sh --owner
+  $USER` gives the life its copy, and restart `hbp-life`. The life joins with the being
+  token alone: it holds no admin token, and `system_check` warns ("life's world key") if
+  it can read one.
 - **A researcher is refused**: the visitors file on the world PC is older than their
   token, or they use another name than the one registered. Copy the visitors file again
   (section 6). If their token is lost or seen by others, issue a new one (section 6).
@@ -342,25 +346,24 @@ text and what they agreed may be recorded.
 
 ```bash
 sudo -u hbp-record /srv/hbp/code/.venv/bin/python -m brain.research.participants --root /srv/hbp/research \
-    --visitors-file /srv/hbp/research/visitors.json \
     add Anna --role researcher --consent-version 1 --date 2027-01-05 --recorded words,voice,face,movement
 ```
 
 - The name is the name they will visit under (`--name` in the visit client). It is
   their key in the registry.
-- They get a pseudonym (`R01`), a join token (`/srv/hbp/research/join/R01.token`) and a
-  line in the visitors file.
-- `--visitors-file` is needed on this setup: the default (`world/visitors.json` in the
-  code's checkout) is not writable by the record's account.
+- They get a pseudonym (`R01`), a join token (`/srv/hbp/research/join/R01.token`, the
+  record account's alone: its folder 0700, the file 0600) and a line in the visitors file,
+  `/srv/hbp/research/visitors.json` (beside the registry, readable by your group). The
+  registry, the token and the visitors file are written together: if one cannot be
+  written, nothing changes and the command says why.
 
 Then hand over what they need, and send the visitors file to the world PC:
 
 ```bash
 mkdir -p ~/hbp-handover && chmod 700 ~/hbp-handover
 sudo install -o $USER -m 0600 /srv/hbp/research/join/R01.token ~/hbp-handover/R01.token
-sudo install -o $USER -m 0600 /srv/hbp/research/visitors.json ~/hbp-handover/visitors.json
 install -m 0600 /srv/hbp/research/.token ~/hbp-handover/research.token
-scp ~/hbp-handover/visitors.json worldpc:human-brain-project/world/visitors.json
+scp /srv/hbp/research/visitors.json worldpc:human-brain-project/world/visitors.json
 ```
 
 Give `R01.token` and `research.token` to the researcher (a USB stick, or `scp` to their
@@ -368,10 +371,9 @@ own account), then delete `~/hbp-handover`. The world reads the visitors file ag
 it changes; no restart. Check on the world PC: `python system_check.py --role world ...
 --visitors-file world/visitors.json`.
 
-- **A new token** (lost, or seen by others): `... participants --root /srv/hbp/research
-  --visitors-file /srv/hbp/research/visitors.json token R01`, then hand it over and copy
-  the visitors file again. The old token stops working once the new file is on the world
-  PC.
+- **A new token** (lost, or seen by others): `sudo -u hbp-record ... participants --root
+  /srv/hbp/research token R01`, then hand it over and copy the visitors file again. The
+  old token stops working once the new file is on the world PC.
 - **Yourself from another PC**: register `Owner` with `--role owner` once and use your
   own join token. On the world PC itself the visit client uses the admin token.
 - **Never pass `--relation`** at enrolment: your decision is that it is told nothing
@@ -463,20 +465,31 @@ What forgetting removes and what it cannot reach is in
        --root /srv/hbp/research --key /srv/hbp/record/.ssh/hbp-anchor --ssh hbp-anchor@<anchor machine>
    ```
 
-   Forgetting keeps every hash, so every anchor still holds. Then copy the visitors file
-   to the world PC, which no longer lists them, and start the household's runner there:
+   Forgetting keeps every hash, so every anchor still holds. Then write the visitors file
+   again, which no longer lists them (it is the record account's to write: the withdrawal
+   says so if it could not), copy it to the world PC and start the household's runner there:
 
    ```bash
-   sudo install -o $USER -m 0600 /srv/hbp/research/visitors.json ~/visitors.json
-   scp ~/visitors.json worldpc:human-brain-project/world/visitors.json && rm ~/visitors.json
+   sudo -u hbp-record /srv/hbp/code/.venv/bin/python -m brain.research.participants --root /srv/hbp/research visitors
+   scp /srv/hbp/research/visitors.json worldpc:human-brain-project/world/visitors.json
    ```
 
 5. **Outside the stores.**
    - **Researchers** delete raw exports and notes that carry the person's name or
      pseudonym. Finished pseudonymised analyses may stay (your decision).
-   - **Fork records copied out** to `/srv/hbp/experiments/` (section 7) are outside the
-     life's folder, and the passes do not reach them. Copy each experiment's `research/`
-     out again (section 7) after the withdrawal: the life pass forgot them in its own copy.
+   - **Forks' records on the research side** (`/srv/hbp/research/experiments/<id>/`,
+     section 7) are copies the record's writer keeps of the life's experiments' records.
+     The life pass forgot the person in the life's own (every copy and every record,
+     keeping every hash); send them again, and the writer replaces its copies with them:
+
+     ```bash
+     sudo -u hbp-life sh -c 'cd /srv/hbp/life/human-brain-project && exec env HOME=/srv/hbp/life \
+         HBP_RECORD_SOCKET=/run/hbp-record/record.sock /srv/hbp/code/.venv/bin/python -m brain.research.fork deposit'
+     ```
+
+     It sends every experiment whose record changed since it was sent. A copy on the
+     research side whose experiment the life no longer has (deleted by hand) is not
+     reached: delete it, or keep it out of use, and note it in the main record.
    - **Backups** made before the withdrawal still hold them (section 9).
    - **Never** go back to a checkpoint from before they came: your decision is that its
      life only moves forward. What its weights learned from them stays.
@@ -486,13 +499,13 @@ Stop the life (`systemctl --user stop hbp-life`), and from the checkout run `pyt
 brain.research.participants withdraw R01 --dry-run`, then the same without `--dry-run`:
 both passes run in that one process. The defaults are the checkout's
 `checkpoints/life.pt`, journal, `experiments/` and `world/.people`. Then start the life
-again and copy `world/visitors.json` to the world PC.
+again and copy `research/visitors.json` to the world PC's `world/visitors.json`.
 
 ## 7. Protocols for researchers: forks and live runs on the Spark
 
 A fork needs the life's checkpoint and memory, which only the life's account can read,
-and so does a `measure` step in a live protocol. So on this setup you run them for
-researchers, as the life's account, in its clone. The protocol file must be in the life's
+and so does a `measure` step in a live protocol. So on this setup you run forks for
+researchers, as the life's account, in its clone (live protocols: below). The protocol file must be in the life's
 clone (`protocols/` there): bring a researcher's new protocol in as any code change
 (section 8).
 
@@ -500,52 +513,79 @@ clone (`protocols/` there): bring a researcher's new protocol in as any code cha
 
 ```bash
 sudo -u hbp-life sh -c 'cd /srv/hbp/life/human-brain-project && exec env HOME=/srv/hbp/life \
+    HBP_RECORD_SOCKET=/run/hbp-record/record.sock \
     /srv/hbp/code/.venv/bin/python -m brain.research.protocol run protocols/mirror-mark.toml \
     --checkpoint checkpoints/life.pt'
 ```
 
-It prints the experiment's id; its files are under `$L/experiments/<id>/`. Its record is
-in the life's folder, where researchers, the research page and `prereg check` cannot read
-it. Copy the record out after each run, to `experiments/` beside the record, where `prereg
-check` and `study` look for it:
+It prints the experiment's id; the fork is made under `$L/experiments/<id>/`
+(`--experiments DIR`, or `HBP_EXPERIMENTS`, elsewhere). When the run ends, by itself:
 
-```bash
-E=<experiment id>
-sudo install -d -o $USER -g hbp-research -m 2750 /srv/hbp/experiments /srv/hbp/experiments/$E
-sudo rsync -a --delete $L/experiments/$E/research/ /srv/hbp/experiments/$E/research/
-sudo cp $L/experiments/$E/experiment.json /srv/hbp/experiments/$E/
-sudo chown -R $USER:hbp-research /srv/hbp/experiments/$E
-sudo find /srv/hbp/experiments/$E -type d -exec chmod 2750 {} +
-sudo find /srv/hbp/experiments/$E -type f -exec chmod 0640 {} +
-```
+- **Its working copy goes.** `runs/<n>/`, the copy the run lived in, is deleted;
+  `summary.json` in the experiment says what ran (protocol, seed, rows, head hash).
+- **Its record reaches the research side.** The record alone (never the copy of its
+  memory) is sent through the record's writer (`HBP_RECORD_SOCKET`), which checks its
+  chain and keeps it in `/srv/hbp/research/experiments/<id>/`, readable by your group:
+  `prereg check`, `study`, blind coding and the research page find it there. The life's
+  record gets an `experiment.deposit` row with its head hash, so the daily anchors vouch
+  for it too. A second run on the same fork (`--experiment <id>`) is deposited again; the
+  writer keeps it only if it continues what it kept.
+- **Old copies of the life are freed.** Only the two newest experiments keep `fork/`
+  (about 40 GB each), to run on again; older ones lose `fork/` and keep their record and
+  summary (`--keep-forks N` to keep more or fewer). An experiment with a run still going
+  is never freed.
 
-Copy only `research/` and `experiment.json`, never `fork/` or `runs/`: those are copies of
-its memory and must stay the life's. A withdrawal forgets the person in `$L/experiments/`
-(every copy and every experiment's record), not in these copies: copy `research/` out
-again after one (section 6, step 5). When a study no longer needs to run on a fork again,
-free the copy (about 40 GB) and keep the record, as the battery does:
-
-```bash
-sudo -u hbp-life rm -rf $L/experiments/$E/fork $L/experiments/$E/runs
-```
-
-This is a gap of the two-account setup, not a designed procedure: no tool yet moves a
-fork's record to the readers.
-
-### A live protocol
-
-Its prompts appear in your terminal while the researcher visits. The life's account has
-its own copies of the research token (`research/.token`, the default) and of the world's
-admin token:
+If the writer was down when a run ended (the run says `did not reach the research side`),
+send what is missing later, as the life's account:
 
 ```bash
 sudo -u hbp-life sh -c 'cd /srv/hbp/life/human-brain-project && exec env HOME=/srv/hbp/life \
-    /srv/hbp/code/.venv/bin/python -m brain.research.protocol run protocols/stranger.toml --live \
-    --life http://127.0.0.1:8080 --live-world ws://worldpc:8800 \
-    --admin-token-file /srv/hbp/life/.config/hbp/world-admin-token --checkpoint checkpoints/life.pt'
+    HBP_RECORD_SOCKET=/run/hbp-record/record.sock /srv/hbp/code/.venv/bin/python -m brain.research.fork deposit'
+$AS_LIFE -m brain.research.fork --experiments $L/experiments list         # what is kept, what went where
+$AS_LIFE -m brain.research.fork --experiments $L/experiments prune --keep 0   # free every copy now
 ```
 
-Its rows go into the life's record through the research API, as any live session's do.
+The daily battery is different: its measures go into the life's record as they are made,
+and its fork is deleted at once, as before (the newest seven battery records stay in the
+life's folder).
+
+After a withdrawal (section 6) the life's experiments are forgotten in place; `fork deposit`
+sends their records again, so the copies on the research side are forgotten too.
+
+### A live protocol
+
+Its prompts appear in your terminal while the researcher visits. Its `say`, `scenario` and
+`household` steps are admin messages to the world, which want the world's admin token:
+yours. The life holds no admin token (it joins its world with its being token alone), so a
+live protocol runs from your own account, with the record's research token, which your
+group reads:
+
+```bash
+cd /srv/hbp/code
+.venv/bin/python -m brain.research.protocol run protocols/owner-returns.toml --live \
+    --life http://127.0.0.1:8080 --token-file /srv/hbp/research/.token \
+    --live-world ws://worldpc:8800 --admin-token-file ~/.config/hbp/world-admin-token
+```
+
+A live protocol with `measure` steps (`stranger.toml` has two) also needs the life's
+checkpoint for the fork its measures run on, which only the life's account can read. Run
+that one as the life's account, and lend it your admin token for the run through the
+environment, never in a file of the life's:
+
+```bash
+read -r WORLD_ADMIN_TOKEN < ~/.config/hbp/world-admin-token && export WORLD_ADMIN_TOKEN
+sudo --preserve-env=WORLD_ADMIN_TOKEN -u hbp-life sh -c 'cd /srv/hbp/life/human-brain-project && exec env \
+    HOME=/srv/hbp/life HBP_RECORD_SOCKET=/run/hbp-record/record.sock \
+    /srv/hbp/code/.venv/bin/python -m brain.research.protocol run protocols/stranger.toml --live \
+    --life http://127.0.0.1:8080 --live-world ws://worldpc:8800 --checkpoint checkpoints/life.pt'
+unset WORLD_ADMIN_TOKEN
+```
+
+While it runs the token is in that process's environment, which the life's account can
+read: lend it only for a run you are watching. (`--preserve-env` needs a sudo rule that
+allows it; the usual `%sudo ALL=(ALL:ALL) ALL` does.) Its rows go into the life's record
+through the research API, as any live session's do; the measures' fork is deposited and
+freed as any fork's.
 
 ## 8. Updating the code
 
@@ -609,9 +649,49 @@ still in it, words, name, voice prints and all. So:
   the backup. Your decision for withdrawals is that its life only moves forward; a
   restore after losing the disk is a separate decision, and yours to make.
 - **A restored record is shorter than its newest anchors.** `anchor check` then reports
-  "rows were removed" and `push` refuses every day. There is no tool yet to start the
-  anchors again after a restore; keep the old anchor logs as they are, as the history,
-  and write in the record what happened.
+  "rows were removed" and `push` refuses every day, until you re-baseline (below).
+
+### Anchoring again after a restore
+
+The daily anchors stop after a restore, on purpose: from the anchors' side a restore looks
+exactly like someone deleting history. Re-baselining is your explicit statement, in every
+anchor log, that history was restored to a given row and why. Do it before the writer and
+the life start on the restored copy, so the record's newest row is the backup's last:
+
+```bash
+sudo systemctl stop hbp-life hbp-record                  # if they are running
+# restore /srv/hbp/ from the backup, then: sudo deploy/accounts.sh --owner $USER
+sudo -u hbp-record env HOME=/srv/hbp/record /srv/hbp/code/.venv/bin/python -m brain.research.anchor check \
+    --root /srv/hbp/research --key /srv/hbp/record/.ssh/hbp-anchor --ssh hbp-anchor@<anchor machine>
+sudo -u hbp-record env HOME=/srv/hbp/record /srv/hbp/code/.venv/bin/python -m brain.research.anchor rebase \
+    --root /srv/hbp/research --key /srv/hbp/record/.ssh/hbp-anchor --ssh hbp-anchor@<anchor machine> \
+    --reason "the Spark's disk failed on 2 March; restored the backup of 1 March"
+sudo systemctl start hbp-record hbp-life
+```
+
+Use the same `--ssh`/`--to` places as `ANCHOR_TARGETS` in `/etc/hbp/record.env`. It asks
+you to type the row number; `--yes` skips that. Before it writes anything it checks that:
+
+- every place that keeps the anchors answers (the line must be in every log);
+- the restored chain is whole, and passes through every anchor up to that row: it vouches
+  only for history the anchors already saw (a backup that was changed is refused);
+- no anchor after that row still holds (the backup is not newer than the row it names).
+
+Then it appends one re-baseline line to the other machine's log and the local copy:
+`{"day", "hash" (row N's), "rebase" (your reason), "seq": N, "t"}`. The reason is kept in
+plain ASCII, at most 200 characters, quotes turned into apostrophes. From then on `check`
+says `re-baselined on <day>: history was restored to row N (<reason>)`, the anchors of the
+lost rows are retired (they stay in the logs, as the history), every earlier anchor must
+still hold, and the next day's `push` goes on as usual. If a place did not take the line
+(`NOT on ...`), run the same command again: it finishes what is missing.
+
+- **The life wrote before you re-baselined**: give the backup's last row with `--seq N`
+  (`check` says which anchors still hold; the newest of them is at or before N).
+- **The other machine's `anchor-append.sh`** must be the current one (it takes the
+  re-baseline line): copy `deploy/anchor-append.sh` there again (setup.md, step 5).
+- Write what happened in the record too, as a note, once the writer runs:
+  `HBP_RECORD_SOCKET=/run/hbp-record/record.sock .venv/bin/python -m brain.research note "restored
+  from the backup of 1 March; re-baselined the anchors"`.
 
 ## 10. The robot day
 
@@ -667,7 +747,7 @@ written to the record as a `safety` row.
 |---|---|
 | your services' checkout and its Python | `/srv/hbp/code`, `/srv/hbp/code/.venv` |
 | the life's clone, checkpoints, workspace, corpora | `/srv/hbp/life/human-brain-project/` |
-| the record | `/srv/hbp/research/` (`days/`, `sessions/`, `participants.json`, `join/`, `.token`, `alerts.jsonl`, `anchors.jsonl`) |
+| the record | `/srv/hbp/research/` (`days/`, `sessions/`, `participants.json`, `visitors.json`, `join/`, `.token`, `alerts.jsonl`, `anchors.jsonl`, `experiments/`: the forks' records) |
 | the writer's socket | `/run/hbp-record/record.sock` |
 | settings | `/etc/hbp/life.env` (the life's), `/etc/hbp/record.env` (`HBP_OWNER`, `ANCHOR_TARGETS`), `/etc/hbp/welfare.toml` |
 | the anchor key | `/srv/hbp/record/.ssh/hbp-anchor` |

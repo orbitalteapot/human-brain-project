@@ -127,10 +127,10 @@ server makes a random token at its first start, keeps it in
 `world/realistic/.admin-token` (or `--admin-token-file PATH`), created owner-only (0600),
 and prints where it is; it reuses it on every start, and deleting the file makes a new
 one. Python on the world PC finds it by itself. Copy it to the Spark as
-`~/.config/hbp/world-admin-token` (`chmod 600`); the life reads it with
-`--admin-token-file` (or `$WORLD_ADMIN_TOKEN`). `system_check.py` checks that the world
-refuses admin messages without it, that the life's token opens it, and that the file is
-owner-only.
+`~/.config/hbp/world-admin-token` (`chmod 600`) for your own tools there (`system_check`,
+live protocols: `--admin-token-file`, or `$WORLD_ADMIN_TOKEN`). The life is never given it.
+`system_check.py` checks that the world refuses admin messages without it, that the life's
+token opens it, and that the file is owner-only.
 
 **Who may join, and as whom** (`docs/research/visiting.md`, "Join tokens";
 `docs/security-review.md` H5). The world lets in only peers on the home network, and
@@ -140,17 +140,22 @@ without that person's join token:
 
 - **The being token.** The world makes it at its first start, as it makes the admin token
   (`world/realistic/.being-token`, owner-only; `--being-token-file PATH` elsewhere). It lets
-  the life join as the being and do nothing else: no admin message, and no visitor's name.
-  Copy it to the Spark as `~/.config/hbp/world-being-token` (`chmod 600`). The life reads it
-  with `--being-token-file` (or `$WORLD_BEING_TOKEN`). The admin token opens the being's
-  join too. A life that also has `--admin-token-file` (the default `life.env`) joins with
-  that. Give it the being token alone if it should not hold the admin token (`docs/security-review.md` H1).
+  the life join as the being and do nothing else: no visitor's name, and no admin message
+  but the session replay's `snapshots` (begin, end, status: its record drives them for its
+  research sessions). Copy it to the Spark as `~/.config/hbp/world-being-token` (`chmod
+  600`). The life reads it with `--being-token-file` (or `$WORLD_BEING_TOKEN`), and joins
+  with it alone: it makes no admin call of its own, so it is never given the admin token
+  (`docs/security-review.md` H1, H5). The `life.env` examples name only
+  `--being-token-file`; a life given `--admin-token-file` anyway says so in its log, and
+  `system_check` warns.
 - **The visitors file.** `world/visitors.json` lists who may join under their own name:
   names and the SHA-256 of each person's join token. `python -m brain.research.participants`
-  writes it on the Spark whenever someone is added, given a new token or withdraws. Copy
-  it here, to `world/visitors.json`
-  (`scp spark:human-brain-project/world/visitors.json world/`), as you copy the tokens the
-  other way. The world reads it again when it changes (`--visitors-file PATH` elsewhere).
+  writes it on the Spark, beside the research registry (`research/visitors.json`;
+  `/srv/hbp/research/visitors.json` once the record has its own account, step 5), whenever
+  someone is added, given a new token or withdraws. Copy it here, to `world/visitors.json`
+  (`scp spark:human-brain-project/research/visitors.json world/visitors.json`, or
+  `spark:/srv/hbp/research/visitors.json`), as you copy the tokens the other way. The world
+  reads it again when it changes (`--visitors-file PATH` elsewhere).
 - **Guests.** Unregistered visitors are refused unless the world is started with
   `--allow-guests`. They then join as "guest 1", "guest 2", ... whatever name they give.
 - **Limits.** At most `--max-sessions` (32) connections at once. Each connection has a
@@ -176,8 +181,8 @@ To visit on the world PC: `$GODOT --path world/realistic -- --visit 127.0.0.1:88
 --mic --tts` (`--xr-mode on ... --vr` for a headset). It joins with the world's admin
 token file, the owner's. From any other PC, add yourself to the research registry once
 (`python -m brain.research.participants add Owner --role owner` on the Spark). Copy the
-visitors file to the world PC and your join token (`research/join/O01.token`) to your
-PC, then add `--join-token-file ~/hbp/O01.token`. **Owner** is the name the life listens
+visitors file (`research/visitors.json` on the Spark) to the world PC's `world/visitors.json`
+and your join token (`research/join/O01.token`) to your PC, then add `--join-token-file ~/hbp/O01.token`. **Owner** is the name the life listens
 to for naming it (`--owner` on the Spark); keep it yours.
 
 ### 2. The GPU PC: feature host, teacher host and ASR host
@@ -256,7 +261,8 @@ python scripts/fetch_corpora.py --root corpora --all      # books and speech (vi
 python -m brain.distributed coordinator &                 # or deploy/systemd/hbp-coordinator.service
 mkdir -p ~/.config/hbp && cp deploy/life.env.example ~/.config/hbp/life.env    # edit WORLD, LIFE_ARGS
 python system_check.py --role spark --world ws://worldpc:8800 --preset spark-donor \
-    --modalities text,hearing,scene --admin-token-file ~/.config/hbp/world-admin-token
+    --modalities text,hearing,scene --admin-token-file ~/.config/hbp/world-admin-token \
+    --being-token-file ~/.config/hbp/world-being-token
 ```
 
 `--modalities text,hearing,scene` gives it hearing and a body; add `,vision` to see the
@@ -276,11 +282,8 @@ which runs, with your `life.env`:
 ```bash
 python run_life.py --world ws://worldpc:8800 --checkpoint checkpoints/life.pt \
     --preset spark-donor --modalities text,hearing,scene --corpora corpora --port 8080 \
-    --owner Owner --admin-token-file ~/.config/hbp/world-admin-token
+    --owner Owner --being-token-file ~/.config/hbp/world-being-token
 ```
-
-With only the being token (no `--admin-token-file`), add `--being-token-file
-~/.config/hbp/world-being-token` to `LIFE_ARGS`.
 
 **The life's page** (`--port 8080`: `/`, `/mind`, the dashboard, the research API) answers
 the home network only, and only under a home-network name. An address, a single-label or
@@ -343,9 +346,10 @@ group, the folders and their owners, the life's clone of `/srv/hbp/code`, copies
 `--from`'s checkpoints, workspace, corpora and record into the empty new places, gives the
 life one copy of the research token and the record another (the same token), does the same
 for the owner's page token (the life's copy in its `research/.page-token`, yours in
-`~/.config/hbp/page-token`), copies your `~/.config/hbp/world-admin-token` (and
-`world-being-token`, if you keep one there) for the life's own use, makes the anchor key and prints
-the line for the other machine, and installs the system units
+`~/.config/hbp/page-token`), copies your `~/.config/hbp/world-being-token` for the life's
+own use (never the admin token: a copy an earlier run gave it is taken back, and an old
+`/etc/hbp/life.env`'s `--admin-token-file` becomes `--being-token-file`), makes the anchor
+key and prints the line for the other machine, and installs the system units
 (`deploy/systemd/system/`). `--devices FILE` gives the life its own device registry (the
 GPU PC's hosts, aux phones; or pair them again as `hbp-life`). Log out and in once: you
 joined `hbp-research`. The life's code changes only in its own clone; you bring your
@@ -378,9 +382,11 @@ HBP_RECORD_SOCKET=/run/hbp-record/record.sock`: the researcher commands without 
 (`python -m brain.research begin|end|mark|note|resume`), preregistration and blind coding
 write through the writer as you; reading (`verify`, reports, exports, the page) reads the
 files. Adding a participant to the registry: `sudo -u hbp-record /srv/hbp/code/.venv/bin/python
--m brain.research.participants --root /srv/hbp/research --visitors-file
-/srv/hbp/research/visitors.json add ...`, from `/srv/hbp/code`, while everything runs (the
-writer reads the registry at each session's start).
+-m brain.research.participants --root /srv/hbp/research add ...`, from `/srv/hbp/code`, while
+everything runs (the writer reads the registry at each session's start). It writes the
+registry, the person's join token (`/srv/hbp/research/join/`, the record account's alone:
+0700, the token 0600) and the visitors file (`/srv/hbp/research/visitors.json`, beside the
+registry, readable by your group) together; copy the visitors file to the world PC.
 
 **Forgetting someone** spans both accounts' files, and each account does its own part
 (`docs/research/governance.md`, "Two passes, one plan"). Stop the life, keep the writer
@@ -403,8 +409,10 @@ part-way, the report says which pass, and the same command finishes it. Forgetti
 every hash, so every anchor still holds (`anchor check`). The household's memories are on
 the world PC: forget them there first, with `world.people_host` stopped (`python -m
 brain.research.governance household NAME --pseudonym R01 --household-memory world/.people`).
-Then copy the visitors file there. `docs/operations.md`, section 6, has the whole
-procedure.
+Then copy the visitors file there (it is the record account's to write: if the command
+says it was not written, `sudo -u hbp-record /srv/hbp/code/.venv/bin/python -m
+brain.research.participants --root /srv/hbp/research visitors` writes it). `docs/operations.md`,
+section 6, has the whole procedure.
 
 **Enrolling** a voice into the life's people memory runs as the life's account, with the
 life stopped. The life's account cannot read the registry, so you give it the person's
@@ -485,8 +493,8 @@ In this order:
    (`~/.config/hbp/page-token` once the life has its own account).
    Researchers: on the Spark, `python -m brain.research.participants add NAME --role
    researcher --consent-version 1` for each. Give them their join token file
-   (`research/join/R0n.token`) and a copy of `research/.token`. Copy `world/visitors.json`
-   to the world PC (`docs/research/visiting.md`).
+   (`research/join/R0n.token`) and a copy of `research/.token`. Copy `research/visitors.json`
+   to the world PC's `world/visitors.json` (`docs/research/visiting.md`).
 10. When the log says it lives in real time (`living in real time (2 accelerated day(s)
     behind it)`), visit it: `$GODOT --path world/realistic -- --visit worldpc:8800 --name
     Owner --mic --tts`. Walk up to it and say hello. Give it a name: "your name is …".

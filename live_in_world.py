@@ -126,6 +126,29 @@ def world_factory(spec: str, cfg, seed: int = 0, realtime: bool = False, body: O
                                 depth=depth, sensors=sensors)
 
 
+def held_admin_token(args) -> str:
+    """The world's admin token, only if the owner gave the life one (``--admin-token``,
+    ``--admin-token-file``) — never from the environment or the world PC's own file. The
+    life lives with its being token (``--being-token-file``): it makes no admin call of its
+    own (docs/security-review.md, H1 and H5), so holding the owner's key is a warning."""
+    from world.realistic_client import admin_token_from
+
+    given = getattr(args, "admin_token", "") or ""
+    path = getattr(args, "admin_token_file", None)
+    if not given and not path:
+        return ""
+    try:
+        token = admin_token_from(path, token=given)
+    except OSError as error:                  # a copy taken back (deploy/accounts.sh): it lives on without
+        print(f"[world] the admin token file {path} cannot be read ({type(error).__name__}); the life "
+              f"joins with its being token alone, as it should (leave --admin-token-file out)", flush=True)
+        return ""
+    if token:
+        print("[world] WARNING: this life holds the world's admin token. It needs only its being "
+              "token (--being-token-file): leave --admin-token(-file) out (docs/setup.md).", flush=True)
+    return token
+
+
 def body_option(args) -> Dict[str, str]:
     """``{"body": NAME}`` when ``--body`` was given, else nothing (``world/bodies``)."""
     body = getattr(args, "body", None)
@@ -429,11 +452,8 @@ class Living:
                                    **body_option(args), **house_choice(args))(0)
         if hasattr(self.world, "attach_record"):        # robot: its safety rows, in the record
             self.world.attach_record(getattr(self, "research", None))
-        if hasattr(self.world, "admin_token"):                         # life: admin messages
-            from world.realistic_client import admin_token_from
-
-            self.world.admin_token = admin_token_from(getattr(args, "admin_token_file", None),
-                                                      token=getattr(args, "admin_token", "") or "")
+        if hasattr(self.world, "admin_token"):                         # life: its key is the being token
+            self.world.admin_token = held_admin_token(args)
         if getattr(args, "being_token_file", None) is not None:          # its key to the world
             if hasattr(self.world, "being_token_file"):
                 self.world.being_token_file = args.being_token_file
@@ -1381,11 +1401,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--live-guidance", type=float, default=0.0,
                         help="in real time, how often a caregiver's hand guides it (0..1)")
     parser.add_argument("--admin-token", default="",
-                        help="the realistic world's admin token (scenarios, measures); or "
-                             "--admin-token-file, or $WORLD_ADMIN_TOKEN (default: the world "
-                             "PC's own world/realistic/.admin-token, when it runs there)")
+                        help="the world's admin token: not needed, and better not given (the life "
+                             "joins with its being token and makes no admin call; a warning says "
+                             "so). Never taken from $WORLD_ADMIN_TOKEN or the world PC's own file")
     parser.add_argument("--admin-token-file", type=Path, default=None,
-                        help="an owner-only file holding the world's admin token")
+                        help="an owner-only file holding the world's admin token (as --admin-token)")
     parser.add_argument("--being-token-file", type=Path, default=None,
                         help="an owner-only copy of the world's being token, what it joins the world "
                              "with (world/realistic/.being-token or world/.being-token on the world PC; "

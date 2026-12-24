@@ -1,5 +1,5 @@
 # A feature host (GPU PC): DINOv2 and Whisper, frozen, for the Spark's borrowed senses.
-# JOIN_CODE comes from `python -m brain.distributed pair gpu-pc` on the Spark; put it in
+# JOIN_CODE comes from `python -m brain.distributed pair --name gpu-pc` on the Spark; put it in
 # ~/.config/hbp/host.env as JOIN_CODE=brain1.... and MEDIA=/path/to/its/corpus/copy.
 [Unit]
 Description=Human Brain Project: feature host (frozen senses)
