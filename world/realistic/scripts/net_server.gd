@@ -706,7 +706,7 @@ func _release(who: String) -> void:
 # ------------------------------------------------------------------- admin --
 func _admin(s, t: String, m: Dictionary) -> void:
 	var reply = {"type": t, "id": m.get("id", null)}
-	if t != "hello" and not join.is_admin(str(m.get("token", ""))):
+	if t != "hello" and not join.is_admin(str(m.get("token", ""))) and not join.being_may(t, m):
 		s.failures += 1
 		reply["type"] = "error"
 		reply["error"] = "this world wants an admin token"

@@ -53,6 +53,17 @@ func is_admin(token: String) -> bool:
 	return same(token, admin_digest)
 
 
+# The admin messages the being's token may send too, with which "op" (world/join_tokens.py,
+# BEING_MAY): the session replay's snapshots, which the life's record begins and ends.
+const BEING_MAY := {"snapshots": ["begin", "end", "status"]}
+
+
+func being_may(t: String, m: Dictionary) -> bool:
+	if not BEING_MAY.has(t):
+		return false
+	return str(m.get("op", "status")) in BEING_MAY[t] and same(str(m.get("token", "")), being_digest)
+
+
 static func is_link(path: String) -> bool:
 	var dir := DirAccess.open(path.get_base_dir())
 	return dir != null and dir.is_link(path.get_file())

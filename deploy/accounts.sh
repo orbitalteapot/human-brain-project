@@ -12,9 +12,10 @@
 #   hbp-life      the life, its trainer and nights, the battery, the device coordinator.
 #                 Home /srv/hbp/life: its own clone of the code (it changes it: self-change),
 #                 checkpoints/, workspace/, corpora/, research/ (the research API's token
-#                 and the page's token only), ~/.config/hbp (the world's admin token, its
-#                 being token), ~/.brain (its devices).
-#                 It cannot read the owner's home, the record, or the anchors' key.
+#                 and the page's token only), ~/.config/hbp (the world's being token: what it
+#                 joins its world with; never the admin token), ~/.brain (its devices).
+#                 It cannot read the owner's home, the record, the anchors' key, or the
+#                 world's admin token.
 #   hbp-record    the record's writer (brain/research/recorder.py) and the daily anchor
 #                 push; owns /srv/hbp/research. Home /srv/hbp/record (.ssh: the anchor key).
 #   hbp-research  a group: who may read the record (the owner, the research page).
@@ -209,23 +210,27 @@ printf '%s\n' "$token" | write_as hbp-record 0640 "$RECORD/.token"
 printf '%s\n' "$token" | write_as hbp-life 0600 "$LIFE_REPO/research/.token"
 token=""
 
-# The world's admin token, for the life's own use (--admin-token-file in /etc/hbp/life.env).
-for source in "$OWNER_HOME/.config/hbp/world-admin-token" "$FROM/world/realistic/.admin-token"; do
-    if [ -s "$source" ] 2>/dev/null; then
-        write_as hbp-life 0600 "$LIFE_HOME/.config/hbp/world-admin-token" < "$source"
-        break
-    fi
-done
-
-# The world's being token (docs/security-review.md H5): what the life joins the world with,
-# instead of the admin token, if the owner gives it --being-token-file
-# (world/realistic/.being-token on the world PC; copied as the admin token is).
+# The world's being token (docs/security-review.md H5): what the life joins its world with
+# (--being-token-file in /etc/hbp/life.env; world/realistic/.being-token on the world PC,
+# which the owner copies to ~/.config/hbp/world-being-token). The life holds no other key to
+# the world: it makes no admin call of its own, so the admin token stays the owner's, and a
+# copy an earlier run of this script gave it is taken back.
+being=0
 for source in "$OWNER_HOME/.config/hbp/world-being-token" "$FROM/world/realistic/.being-token"; do
     if [ -s "$source" ] 2>/dev/null; then
         write_as hbp-life 0600 "$LIFE_HOME/.config/hbp/world-being-token" < "$source"
+        being=1
         break
     fi
 done
+if [ "$being" = 0 ] && [ "$DRY" != 1 ] && [ ! -s "$LIFE_HOME/.config/hbp/world-being-token" ]; then
+    say "NOTE: no being token for the life: copy world/realistic/.being-token from the world PC to"
+    say "  $OWNER_HOME/.config/hbp/world-being-token (chmod 600) and run this again; it cannot join its world without it"
+fi
+if [ "$DRY" = 1 ] || [ -e "$LIFE_HOME/.config/hbp/world-admin-token" ]; then
+    say "the life holds no admin token: removing its copy of the world's admin token, if any"
+    as hbp-life rm -f "$LIFE_HOME/.config/hbp/world-admin-token"
+fi
 
 # The owner's page token (brain/interface/server.py; docs/security-review.md M10): what the
 # life's page (/, /mind, the dashboard, tool approval) wants. One value, two copies, as the
@@ -257,6 +262,17 @@ if [ ! -e "$ETC/life.env" ]; then
     run install -o root -g hbp-life -m 0640 "$HERE/systemd/system/life.env.example" "$ETC/life.env"
     say "wrote $ETC/life.env from the example: edit WORLD and LIFE_ARGS (sudoedit $ETC/life.env)"
 else
+    # An earlier life.env gave the life the admin token's copy, taken back above: the being
+    # token's copy in its place.
+    old_admin="--admin-token-file $LIFE_HOME/.config/hbp/world-admin-token"
+    if grep -q -- "$old_admin" "$ETC/life.env" && { [ "$being" = 1 ] || [ -s "$LIFE_HOME/.config/hbp/world-being-token" ]; }; then
+        run sed -i "s#$old_admin#--being-token-file $LIFE_HOME/.config/hbp/world-being-token#" "$ETC/life.env"
+        say "$ETC/life.env: the life joins with its being token now (--being-token-file), not the admin token"
+    fi
+    if grep -q -- '--admin-token' "$ETC/life.env"; then
+        say "NOTE: $ETC/life.env still gives the life the world's admin token (--admin-token...): take it"
+        say "  out of LIFE_ARGS, with --being-token-file $LIFE_HOME/.config/hbp/world-being-token in its place (sudoedit $ETC/life.env)"
+    fi
     run chown root:hbp-life "$ETC/life.env"
     run chmod 0640 "$ETC/life.env"
 fi

@@ -291,7 +291,8 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
         """One admin request (the realistic world's extensions), with the admin token."""
         kind_of = str(message.get("type"))
         reply: Dict[str, Any] = {"type": kind_of, "id": message.get("id")}
-        if kind_of != "hello" and not rules.is_admin(str(message.get("token") or "")):
+        if kind_of != "hello" and not rules.is_admin(str(message.get("token") or "")) \
+                and not rules.being_may(kind_of, message):       # the replay's snapshots (join_tokens.BEING_MAY)
             return {"type": "error", "id": message.get("id"), "error": "this world wants an admin token",
                     "refused": "token"}
         from . import live_scenarios
