@@ -11,7 +11,7 @@ Read the first two before your first visit. The rest when you need them.
 | Page | What it is |
 |---|---|
 | [handbook.md](handbook.md) | **Start here.** The house rules, then every task with its commands: consent, tokens, visiting, protocols, preregistration, blind coding, analysis, ethics in practice. |
-| [consent.md](consent.md) | The consent text you read and sign (version 1): what is recorded, who sees it, how long it is kept, withdrawing and what forgetting cannot undo. |
+| [consent.md](consent.md) | The consent text you read and sign (version 2): what is recorded, who sees it, how long it is kept, withdrawing and what forgetting cannot undo. |
 | [visiting.md](visiting.md) | The visit client in research mode: join tokens, sessions, markers, notes, the observer panel, blind mode, keys and errors. |
 | [household.md](household.md) | The household during an experiment (`normal`, `quiet`, `elsewhere`, `away`) and how the entity decides whom it answers. |
 | [protocols.md](protocols.md) | Protocols: writing one, its steps, running it on a fork or live, the measures, the daily battery, forks. |

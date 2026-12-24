@@ -37,7 +37,7 @@ A file still open when the life stops is sealed then, and gets its row before
     "Anna": {
       "pseudonym": "R01",
       "role": "researcher",
-      "consent": {"date": "2027-01-05", "text_version": "1",
+      "consent": {"date": "2027-01-05", "text_version": "2",
                   "recorded": ["words", "voice", "face", "movement"]},
       "withdrawn": null
     },

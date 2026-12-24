@@ -277,7 +277,7 @@ def test_a_withdrawn_participant_is_refused_by_the_writer(tmp_path):
     from brain.research.participants import Registry
 
     registry = Registry.at(tmp_path / "record")
-    registry.add("Anna", "researcher", text_version="1")
+    registry.add("Anna", "researcher", text_version="2")
     registry.withdraw("Anna")
     registry.save()
     writer = _writer(tmp_path)
@@ -304,7 +304,7 @@ def test_forgetting_is_the_owners_and_runs_in_the_writer(tmp_path):
 
     root = tmp_path / "record"
     registry = Registry.at(root)
-    registry.add("Anna", "researcher", text_version="1")
+    registry.add("Anna", "researcher", text_version="2")
     issue_join_token(registry, "Anna", root)
     registry.save()
     with ResearchRecord(root, clock=Clock(), provenance_of={}) as record:
@@ -367,7 +367,7 @@ def test_the_owners_hold_lapses_and_can_be_released(tmp_path):
     from brain.research.participants import Registry
 
     registry = Registry.at(tmp_path / "record")
-    registry.add("Anna", "researcher", text_version="1")
+    registry.add("Anna", "researcher", text_version="2")
     registry.save()
     writer = _writer(tmp_path, life=(ME + 1,), admin=(ME,))
     try:
@@ -579,7 +579,7 @@ def test_a_record_shared_with_its_readers_group_is_group_readable(tmp_path):
     from brain.research.participants import Registry
 
     registry = Registry.at(root)
-    registry.add("Anna", "researcher", text_version="1")
+    registry.add("Anna", "researcher", text_version="2")
     registry.save()
     for path in [*root.glob("days/*.jsonl"), *root.glob("sessions/*.json"), root / "head.json", root / ".writer",
                  root / "participants.json"]:

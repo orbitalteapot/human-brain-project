@@ -1,8 +1,9 @@
 """Who takes part in research, under which pseudonym, and what they agreed to.
 
-    python -m brain.research.participants add Anna --role researcher --consent-version 1
-    python -m brain.research.participants add Anna --role researcher --consent-version 1 \\
+    python -m brain.research.participants add Anna --role researcher --consent-version 2
+    python -m brain.research.participants add Anna --role researcher --consent-version 2 \\
         -- --voice anna.wav --encode-on-coordinator           # and enrol her voice
+    python -m brain.research.participants consent R01 --consent-version 2   # she read the new text
     python -m brain.research.participants list
     python -m brain.research.participants show R01 --holdings  # what is kept about her
     python -m brain.research.participants withdraw R01 --dry-run
@@ -81,8 +82,11 @@ REGISTRY_NAME = "participants.json"
 ROLES: Dict[str, str] = {"owner": "O", "researcher": "R", "guest": "G", "household": "H"}
 #: What a person may agree to have recorded (``docs/research/consent.md``).
 RECORDED: Tuple[str, ...] = ("words", "voice", "face", "movement")
-#: The version of ``docs/research/consent.md`` this code was written with.
-CONSENT_VERSION = "1"
+#: The version of ``docs/research/consent.md`` this code was written with. A researcher or
+#: guest whose consent is to an older version takes part again only once they have read
+#: this one and agreed (``participants consent``): version 2 says that a salted digest of a
+#: withdrawn person's name is kept (``Registry.keep_withdrawn``), which version 1 did not.
+CONSENT_VERSION = "2"
 #: Roles that take part only with a consent record.
 NEEDS_CONSENT = ("researcher", "guest")
 #: Roles that visit the world in person, and so are given a join token.
@@ -110,9 +114,33 @@ def withdrew_message(name: str) -> str:
             f"(python -m brain.research.participants add, with their consent)")
 
 
+def consent_outdated(entry: Dict[str, Any]) -> str:
+    """Why ``entry``'s consent is to an older text than ``CONSENT_VERSION`` ("" when it is
+    not, or their role needs none): they consent again before they take part again."""
+    consent = (entry or {}).get("consent") or {}
+    if entry.get("role") not in NEEDS_CONSENT or not consent:
+        return ""
+    version = str(consent.get("text_version", ""))
+    if version == CONSENT_VERSION:
+        return ""
+    return (f"{entry.get('pseudonym', '?')} consented to version {version or '?'} of the consent text; "
+            f"it is now version {CONSENT_VERSION} (docs/research/consent.md). They take part again once "
+            f"they have read it and agreed: python -m brain.research.participants consent NAME "
+            f"--consent-version {CONSENT_VERSION}")
+
+
 def forgotten_key(pseudonym: str) -> str:
     """The key a withdrawn person's entry is kept under: no name, the pseudonym."""
     return f"{FORGOTTEN} {pseudonym}"
+
+
+def _current(text_version: str) -> None:
+    """Only the consent text as it is now can be agreed to: anyone who read an older one
+    reads this one first."""
+    if str(text_version) != CONSENT_VERSION:
+        raise RegistryError(f"version {text_version} is not the consent text as it is now: they read "
+                            f"version {CONSENT_VERSION} (docs/research/consent.md) and agree to it "
+                            f"(--consent-version {CONSENT_VERSION})")
 
 
 class Registry:
@@ -185,6 +213,9 @@ class Registry:
         consent = entry.get("consent") or {}
         if not consent:
             return False, f"{key} ({entry['pseudonym']}) has no consent record"
+        outdated = consent_outdated(entry)
+        if outdated:
+            return False, outdated
         if what is not None and what not in (consent.get("recorded") or []):
             return False, (f"{key} ({entry['pseudonym']}) did not agree that their {what} may "
                            f"be recorded (consent: {', '.join(consent.get('recorded') or []) or 'nothing'})")
@@ -218,6 +249,9 @@ class Registry:
             if entry.get("withdrawn"):
                 raise ParticipantRefused(f"{entry.get('pseudonym', name)} withdrew on {entry['withdrawn']} "
                                          f"and takes part no more")
+            outdated = consent_outdated(entry)
+            if outdated:
+                raise ParticipantRefused(outdated)
             registered = str(entry.get("role") or "")
             if role and registered and (role == "household") != (registered == "household"):
                 if role == "household":
@@ -321,6 +355,7 @@ class Registry:
                 raise RegistryError(f"a {role} takes part only with a consent record: give the "
                                     f"version of docs/research/consent.md they read "
                                     f"(--consent-version {CONSENT_VERSION})")
+            _current(text_version)
             what = list(RECORDED if recorded is None else recorded)
             unknown = [w for w in what if w not in RECORDED]
             if unknown:
@@ -336,6 +371,33 @@ class Registry:
         letter = ROLES[role]
         issued = self.data.setdefault("issued", {})
         issued[letter] = max(int(issued.get(letter, 0)), int(pseudonym[1:]))
+        return entry
+
+    def consent(self, who: str, text_version: str, consent_date: Optional[str] = None,
+                recorded: Optional[Sequence[str]] = None) -> Dict[str, Any]:
+        """``who`` (a name or pseudonym, not withdrawn) read the consent text as it is now
+        and agreed again: their consent record becomes the new one, and the one before is
+        kept in ``consent_history``. Same entry, same pseudonym: they never left. Only the
+        current text (``CONSENT_VERSION``) can be agreed to; ``recorded`` defaults to what
+        they agreed to before."""
+        key, entry = self.find(who)
+        if entry.get("withdrawn"):
+            raise RegistryError(f"{entry['pseudonym']} withdrew: they come back only as a new "
+                                f"registration (participants add)")
+        if entry.get("role") not in NEEDS_CONSENT:
+            raise RegistryError(f"{key} is {entry.get('role')}: that role takes part without a consent record")
+        _current(text_version)
+        before = entry.get("consent") or {}
+        what = list(before.get("recorded") or RECORDED) if recorded is None else list(recorded)
+        unknown = [w for w in what if w not in RECORDED]
+        if unknown:
+            raise RegistryError(f"cannot record {', '.join(unknown)}: one of {', '.join(RECORDED)}")
+        date = consent_date or today_utc()
+        dt.date.fromisoformat(date)                      # a date, or ValueError
+        if before:
+            entry.setdefault("consent_history", []).append(before)
+        entry["consent"] = {"date": date, "text_version": str(text_version),
+                            "recorded": [w for w in RECORDED if w in what]}
         return entry
 
     def record_withdrawn(self, role: str, date: Optional[str] = None,
@@ -541,6 +603,7 @@ def _print_list(registry: Registry) -> None:
     for key, entry in sorted(registry.people.items(), key=lambda item: item[1].get("pseudonym", "")):
         consent = entry.get("consent") or {}
         agreed = (f"{consent.get('date', '?')} v{consent.get('text_version', '?')}" if consent else "-")
+        agreed += " (old)" if consent_outdated(entry) else ""
         print(f"{entry.get('pseudonym', '?'):<10} {entry.get('role', '?'):<11} {agreed:<22} "
               f"{entry.get('withdrawn') or '-':<11} {key}")
     kept = len(registry.withdrawn_names().get("names") or [])
@@ -663,6 +726,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                              "registry (names and join-token digests; copy it to the world PC's "
                              f"world/visitors.json; default {VISITORS_NAME} in the record's folder)")
 
+    again = sub.add_parser("consent", help="they read the consent text as it is now and agreed again "
+                                           "(same pseudonym; the consent before is kept in its history)")
+    again.add_argument("who", help="a name or a pseudonym")
+    again.add_argument("--consent-version", required=True,
+                       help=f"the version of docs/research/consent.md they read (this code's: {CONSENT_VERSION})")
+    again.add_argument("--date", default=None, help="the date they consented (default: today, UTC)")
+    again.add_argument("--recorded", default=None,
+                       help="what they agreed may be recorded, comma-separated (default: as before)")
+
     sub.add_parser("list", help="everyone registered")
 
     token = sub.add_parser("token", help="a new join token for someone who visits (the old one stops "
@@ -741,6 +813,26 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                       if flag in passed]
             entry["enrolled"] = {"date": today_utc(), "with": sorted(set(wanted))}
             registry.save()
+        return 0
+    if args.command == "consent":
+        recorded = (None if args.recorded is None
+                    else [w.strip() for w in args.recorded.split(",") if w.strip()])
+        try:
+            entry = registry.consent(args.who, args.consent_version, consent_date=args.date, recorded=recorded)
+            registry.save()
+        except KeyError as error:
+            print(f"Not changed: {error.args[0] if error.args else error}")
+            return 1
+        except (RegistryError, ValueError) as error:
+            print(f"Not changed: {error}")
+            return 2
+        except OSError as error:
+            print(f"Not changed: {error}. {_WRITER_HINT}")
+            return 1
+        consent = entry["consent"]
+        print(f"{entry['pseudonym']} agreed to version {consent['text_version']} of the consent text on "
+              f"{consent['date']} (may be recorded: {', '.join(consent['recorded']) or 'nothing'}); "
+              f"they may take part again.")
         return 0
     if args.command == "list":
         _print_list(registry)
