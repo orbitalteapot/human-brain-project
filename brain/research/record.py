@@ -62,6 +62,10 @@ fields they do not know, and the writer may add more):
   (governance, ``brain/research/welfare.py``) ``"threshold"``, ``"seconds"`` (how long
   it held), ``"sessions"`` (the research sessions open then; ended when ``action`` is
   ``"end_sessions"``) and ``"message"`` (the same in words).
+* ``safety`` — the robot bridge's hard safety layer refused or stopped something
+  (``world/robot/safety.py``): ``{"rule", "action", "target", "text", "repeats"}``
+  (``target`` and ``text`` are personal; the same refusal within a second is folded
+  into one row with ``repeats``).
 * ``forget`` — a person was forgotten on request: ``{"pseudonym", "rows": n}``; and
   (governance, ``brain/research/governance.py``) ``"fields"`` (personal fields of
   other rows that named them or quoted them), ``"sessions"``, ``"redacted"``

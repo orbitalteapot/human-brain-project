@@ -96,6 +96,9 @@ These are protected, and any change touching them is refused with the reason:
   `brain/remote.py`.
 - **Its isolation:** `brain/hub.py`, which reads every borrowed model from the machine's
   cache with the hub offline, and `scripts/fetch_models.py`, the one download.
+- **What keeps people safe:** the robot bridge's hard safety layer
+  (`world/robot/safety.py`) and its limits (`world/robot/safety.toml`). In a robot body
+  (`--world robot:`) self-change defaults to `propose`: changes wait for the owner.
 - **Checkpoint saving, `.git`, CI, data, checkpoints and the workspace.**
 
 Everything else is open to it, including its own agency code, its regions and its
