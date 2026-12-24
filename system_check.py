@@ -17,8 +17,9 @@ What it checks (each only where the role needs it):
 * **feature hosts** — with borrowed senses, an enrolled host serves each frozen encoder
   (listened for on the feature port), or the owner chose ``--encode-on-coordinator``;
 * **the teacher host** and **aux brains** — from the device coordinator's last status;
-* **the people's minds** — every endpoint in ``world/minds.json`` answers, and is on the
-  home network (isolated: anything outside private address ranges is red);
+* **the people's minds** — every person's model endpoint (their ``mind`` in
+  ``world/household.json``) answers, and is on the home network (isolated: anything
+  outside private address ranges is red; ``world/home_network.py``);
 * **containment** — the self-change sandbox holds (probed);
 * **the night** — a cron entry or systemd timer/service runs the life (or ``night.py``);
 * **disk** and the **memory budget** of the configured brain against this machine;
@@ -153,7 +154,7 @@ def check_admin(checklist: Checklist, url: str, token: str, timeout: float = 10.
 
 def check_world(checklist: Checklist, url: str, sees: bool = False, timeout: float = 10.0) -> None:
     from world.api import Action
-    from world.people_minds import home_network
+    from world.home_network import home_network
     from world.realistic_client import RealisticWorld, normalize_url
 
     url = normalize_url(url)
@@ -320,12 +321,19 @@ def check_aux(checklist: Checklist) -> None:
 
 
 def check_minds(checklist: Checklist, path: Optional[Path]) -> None:
-    from world.people_minds import DEFAULT_PATH, MindsConfig, home_network, status
+    """Each person's model, as the household file names it (``mind`` on their card)."""
+    from world.home_network import home_network
+    from world.people_minds import DEFAULT_PATH, MindsConfig, status
 
     config = MindsConfig.load(path)
     if config.path is None:
-        checklist.add("people's minds", OK, f"templates for everyone (no {path or DEFAULT_PATH})",
-                      "")
+        checklist.add("people's minds", FAIL, f"no household file at {path or DEFAULT_PATH}",
+                      "Both worlds read world/household.json; restore it (git checkout "
+                      "world/household.json) or pass --household PATH.")
+        return
+    if not config.people:
+        checklist.add("people's minds", OK, f"templates for everyone (no person's card in "
+                      f"{config.path.name} names a model)", "")
         return
     for name, (mode, detail) in status(config, timeout=3.0).items():
         endpoint = config.endpoint_for(name)
@@ -528,7 +536,7 @@ def run_checks(args, cfg=None) -> Checklist:
         _guard(checklist, "godot", lambda: check_godot(checklist))
         _guard(checklist, "assets", lambda: check_assets(checklist))
     if spark or world_pc:
-        _guard(checklist, "people's minds", lambda: check_minds(checklist, args.minds))
+        _guard(checklist, "people's minds", lambda: check_minds(checklist, args.household))
     if role in ("phone", "all") and args.llama:
         _guard(checklist, "llama-server", lambda: check_llama(checklist, args.llama))
     if role == "gpu":
@@ -545,8 +553,9 @@ def main(argv=None) -> int:
     parser.add_argument("--preset", default=None)
     parser.add_argument("--set", action="append", metavar="field=value")
     parser.add_argument("--batch-size", type=int, default=4)
-    parser.add_argument("--minds", type=Path, default=None,
-                        help="the people's minds (default world/minds.json)")
+    parser.add_argument("--household", type=Path, default=None,
+                        help="the household file whose people's models are checked "
+                             "(default world/household.json)")
     parser.add_argument("--feature-wait", type=float, default=10.0,
                         help="seconds to listen for feature hosts")
     parser.add_argument("--encode-on-coordinator", action="store_true")

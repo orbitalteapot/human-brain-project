@@ -191,7 +191,8 @@ def test_the_household_lives_its_morning():
     world = World(start="07:20", seed=0)
     world.join("Ada")
     assert world.doors["front_door"].locked
-    assert not any(p.agent.present for p in world.people.values())
+    home = {p.agent.name for p in world.people.values() if p.agent.present}
+    assert home == {"Nell"}                                     # only the housemate, up since five
     world.things.pop("bread")                                   # eaten yesterday
     world.run(40 * 60)
     mara = world.agent("Mara")
@@ -201,10 +202,11 @@ def test_the_household_lives_its_morning():
     assert any(text.startswith("Good morning") for _, who, text in world.transcript if who == "Mara")
 
 
-def test_at_night_the_house_is_shut_and_the_being_alone():
+def test_at_night_the_house_is_shut_and_only_the_housemate_is_home():
     world = World(start="23:30", seed=0)
     world.join("Ada")
-    assert not any(p.agent.present for p in world.people.values())
+    home = {p.agent.name for p in world.people.values() if p.agent.present}
+    assert home == {"Nell"}                                     # the day's people went home; Nell lives here
     assert world.doors["front_door"].locked and not world.furniture["hearth"].lit
     world.set_time(18.0)
     world2 = World(start="18:00", seed=0)

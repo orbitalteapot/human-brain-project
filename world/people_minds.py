@@ -1,52 +1,45 @@
-"""The people's minds, configured in one place: ``world/minds.json``.
+"""The people's minds, configured in one place: each person's ``mind`` in ``world/household.json``.
 
-Mara, Teo and Ilse talk with templates grounded in their own beliefs (``world/minds.py``,
-``world/realistic/scripts/minds.gd``) unless a small language model is given to them. The
-owner's small models — llama.cpp's ``llama-server`` on a phone (Termux), Ollama or LM
-Studio on a PC — serve the OpenAI-compatible API, and this file says which person talks
-through which::
+The people of the house (Mara, Teo, Ilse and Nell, the housemate) talk with templates
+grounded in their own beliefs (``world/minds.py``, ``world/realistic/scripts/minds.gd``)
+unless a small language model is given to them. The owner's small models — llama.cpp's
+``llama-server`` on a phone (Termux), Ollama or LM Studio on a PC — serve the
+OpenAI-compatible API, and the household file (``world/household.json``, the one file
+both worlds and the person-runner read) says which person talks through which, on their
+role card::
 
-    {
-      "default": {"url": "", "model": "local"},
-      "people": {
-        "Mara": {"url": "http://192.168.1.31:8080/v1", "model": "qwen3-1.7b"},
-        "Teo":  {"url": "http://192.168.1.32:8080/v1", "model": "qwen3-0.6b"},
-        "Ilse": {"url": "http://pc-kitchen:11434/v1", "model": "qwen3:1.7b"}
-      },
-      "timeout": 12, "max_tokens": 90, "retry_seconds": 300
-    }
+    {"name": "Mara", ..., "mind": {"url": "http://192.168.1.31:8080/v1", "model": "qwen3-1.7b"}}
 
 ``url`` is the API's base (``.../v1``: ``/chat/completions`` and ``/models`` are under it);
-an empty one means templates. A person without an entry uses ``default``. ``key_env`` names
-an environment variable holding a key, for a server that wants one (never the key itself).
+an empty ``mind`` means the world's own default (``--llm`` on the reference server,
+``--mind`` on the realistic one), else templates. ``key_env`` names an environment
+variable holding a key, for a server that wants one (never the key itself). How they are
+used when they only talk is the file's ``"minds"`` section::
 
-Both worlds read it — the realistic world (``godot ... -- --server --minds world/minds.json``;
-by default it reads this file when it exists) and the reference server
-(``python -m world.server --minds world/minds.json``) — and ``system_check.py`` checks every
-endpoint in it. **Templates when none is reachable**: every endpoint is probed when the
-world starts (``GET <url>/models``); a person whose model does not answer talks with
-templates, and the endpoint is tried again every ``retry_seconds``; a request that fails or
-times out is answered by the template. Where things are, what is in a box and who someone
-is are always answered from the person's own beliefs, never by a model.
+    "minds": {"timeout": 12, "max_tokens": 90, "retry_seconds": 300}
+
+Both worlds read it — the realistic world (``godot ... -- --server [--household PATH]``)
+and the reference server (``python -m world.server [--household PATH]``) — and
+``system_check.py`` checks every endpoint in it. **Templates when none is reachable**:
+every endpoint is probed when the world starts (``GET <url>/models``); a person whose
+model does not answer talks with templates, and the endpoint is tried again every
+``retry_seconds``; a request that fails or times out is answered by the template. Where
+things are, what is in a box, who someone is and what they are (the owner's to answer,
+``world/nature.py``) are never the model's to say. People who also *act* on their own
+are the person-runner's (``world/people_host.py``), from the same ``mind``.
 
 **Isolated.** The being's world never reaches the internet: an endpoint must be on the
-home network — a private, loopback or link-local address (or 100.64.0.0/10, the address
-space a private overlay such as Tailscale gives the owner's own devices), or a name that
-resolves only to such addresses. Any other endpoint is refused (that person talks with
-templates) and ``system_check.py`` marks it red.
-
-``world/minds.example.json`` is the template to copy; ``world/minds.json`` is git-ignored
-(it names the owner's machines).
+home network (``world/home_network.py``) — a private, loopback or link-local address (or
+100.64.0.0/10, the address space a private overlay such as Tailscale gives the owner's
+own devices), or a name that resolves only to such addresses. Any other endpoint is
+refused (that person talks with templates) and ``system_check.py`` marks it red.
 """
 
 from __future__ import annotations
 
-import ipaddress
 import json
 import os
-import socket
 import threading
-import urllib.parse
 import time
 import urllib.error
 import urllib.request
@@ -54,12 +47,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
+from .home_network import OVERLAY, home_address, home_network, opener   # noqa: F401 — one implementation
 from .minds import LLMMind, TemplateMind
 
 HERE = Path(__file__).resolve().parent
-DEFAULT_PATH = HERE / "minds.json"
-EXAMPLE_PATH = HERE / "minds.example.json"
-HOUSEHOLD = ("Mara", "Teo", "Ilse")
+#: The household file: the one place a person's model is named (``world/people.py``).
+DEFAULT_PATH = HERE / "household.json"
 
 
 @dataclass
@@ -91,86 +84,51 @@ class Endpoint:
 @dataclass
 class MindsConfig:
     path: Optional[Path] = None
-    default: Endpoint = field(default_factory=Endpoint)
+    default: Endpoint = field(default_factory=Endpoint)     # the world's --llm / --mind
     people: Dict[str, Endpoint] = field(default_factory=dict)
+    household: List[str] = field(default_factory=list)      # everyone on a role card
     timeout: float = 12.0
     max_tokens: int = 90
     retry_seconds: float = 300.0
 
     @classmethod
-    def load(cls, path=None) -> "MindsConfig":
-        """``path``, else ``world/minds.json`` if it exists; no file: templates for all."""
+    def load(cls, path=None, default: Optional[Endpoint] = None) -> "MindsConfig":
+        """The household file at ``path`` (``world/household.json`` by default): each
+        person's ``mind``, and the ``"minds"`` settings. ``default``: the endpoint for a
+        person without one of their own (the world's ``--llm``/``--mind``). No file:
+        templates for all."""
         path = Path(path) if path else DEFAULT_PATH
-        config = cls(path=path if path.exists() else None)
+        config = cls(path=path if path.exists() else None, default=default or Endpoint())
         if not path.exists():
             return config
         data = json.loads(path.read_text(encoding="utf-8"))
-        config.default = _endpoint(data.get("default") or {})
-        config.people = {str(name): _endpoint(spec or {})
-                         for name, spec in (data.get("people") or {}).items()}
-        config.timeout = float(data.get("timeout", config.timeout))
-        config.max_tokens = int(data.get("max_tokens", config.max_tokens))
-        config.retry_seconds = float(data.get("retry_seconds", config.retry_seconds))
+        for card in data.get("household") or []:
+            if not isinstance(card, dict) or not card.get("name"):
+                continue
+            name = str(card["name"])
+            config.household.append(name)
+            mind = card.get("mind") or {}
+            if isinstance(mind, dict) and str(mind.get("url", "") or "").strip():
+                config.people[name] = _endpoint(mind)
+        settings = data.get("minds") or {}
+        config.timeout = float(settings.get("timeout", config.timeout))
+        config.max_tokens = int(settings.get("max_tokens", config.max_tokens))
+        config.retry_seconds = float(settings.get("retry_seconds", config.retry_seconds))
         return config
 
     def endpoint_for(self, person: str) -> Endpoint:
-        """The person's own entry (an empty ``url`` there: templates for them), else the
-        default."""
+        """The person's own ``mind``, else the default (empty: templates for them)."""
         return self.people.get(person, self.default)
 
     def endpoints(self) -> Dict[str, Endpoint]:
-        """Every person of the household (and anyone else named) with their endpoint."""
-        names = list(HOUSEHOLD) + [n for n in self.people if n not in HOUSEHOLD]
+        """Every person of the household with their endpoint."""
+        names = list(self.household) + [n for n in self.people if n not in self.household]
         return {name: self.endpoint_for(name) for name in names}
 
 
 def _endpoint(spec: Dict[str, object]) -> Endpoint:
     return Endpoint(url=str(spec.get("url", "") or ""), model=str(spec.get("model", "local") or "local"),
                     key_env=str(spec.get("key_env", "") or ""))
-
-
-#: The owner's own devices over a private overlay (Tailscale and the like).
-OVERLAY = ipaddress.ip_network("100.64.0.0/10")
-
-
-def home_address(address: str) -> bool:
-    """A private, loopback, link-local or private-overlay address."""
-    try:
-        ip = ipaddress.ip_address(address.split("%", 1)[0])
-    except ValueError:
-        return False
-    if ip.version == 6 and ip.ipv4_mapped is not None:
-        ip = ip.ipv4_mapped
-    return bool(ip.is_private or ip.is_loopback or ip.is_link_local
-                or (ip.version == 4 and ip in OVERLAY)) and not ip.is_unspecified
-
-
-def home_network(url_or_host: str, resolve: bool = True) -> Tuple[bool, str]:
-    """Is this on the home network? An address is checked as it is; a name must resolve,
-    and only to home addresses (a name that does not resolve here is not trusted)."""
-    text = (url_or_host or "").strip()
-    host = urllib.parse.urlsplit(text).hostname if "://" in text else text.rsplit(":", 1)[0] \
-        if text.count(":") == 1 else text.strip("[]")
-    if not host:
-        return False, "no host"
-    if home_address(host):
-        return True, f"{host} is a home-network address"
-    try:
-        ipaddress.ip_address(host)
-        return False, f"{host} is a public address: the being's world never reaches the internet"
-    except ValueError:
-        pass
-    if not resolve:
-        return False, f"{host} is a name (not checked)"
-    try:
-        addresses = {info[4][0] for info in socket.getaddrinfo(host, None)}
-    except OSError:
-        return False, f"{host} does not resolve here"
-    outside = sorted(a for a in addresses if not home_address(a))
-    if outside:
-        return False, (f"{host} resolves to {', '.join(outside[:2])}, outside the home network: "
-                       f"the being's world never reaches the internet")
-    return True, f"{host} resolves to {', '.join(sorted(addresses)[:2])} (home network)"
 
 
 def probe(endpoint: Endpoint, timeout: float = 3.0) -> Tuple[bool, str]:
@@ -184,13 +142,12 @@ def probe(endpoint: Endpoint, timeout: float = 3.0) -> Tuple[bool, str]:
     request = urllib.request.Request(endpoint.base + "/models")
     if endpoint.key:
         request.add_header("Authorization", f"Bearer {endpoint.key}")
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))   # the owner's LAN
-    try:
-        with opener.open(request, timeout=timeout) as response:
+    try:                              # the owner's LAN: no proxies, no redirects
+        with opener().open(request, timeout=timeout) as response:
             data = json.loads(response.read() or b"{}")
     except urllib.error.HTTPError as error:
         return False, f"HTTP {error.code} from {endpoint.base}/models"
-    except (urllib.error.URLError, OSError, ValueError) as error:
+    except (urllib.error.URLError, OSError, ValueError) as error:   # IsolationError too
         return False, f"{endpoint.base} unreachable: {getattr(error, 'reason', error)}"
     served = [str(m.get("id", "")) for m in (data.get("data") or []) if isinstance(m, dict)]
     if served and endpoint.model not in ("", "local") and endpoint.model not in served:
@@ -285,9 +242,12 @@ class PeopleMinds(TemplateMind):
         return lines
 
 
-def for_world(path=None, probe_now: bool = True, log=print) -> TemplateMind:
-    """The minds a world's people talk with, from the one configuration."""
-    config = MindsConfig.load(path)
+def for_world(path=None, probe_now: bool = True, log=print, default: str = "",
+              default_model: str = "local") -> TemplateMind:
+    """The minds a world's people talk with, from the household file (``path``; default
+    ``world/household.json``); ``default``: the world's own endpoint for a person whose
+    card names none (``--llm``)."""
+    config = MindsConfig.load(path, default=Endpoint(url=default or "", model=default_model or "local"))
     if not any(config.endpoints().values()):
         return TemplateMind()
     minds = PeopleMinds(config, probe_now=probe_now, log=log)

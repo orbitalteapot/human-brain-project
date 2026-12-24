@@ -1,0 +1,127 @@
+{
+  "about": "The people of the house, defined once: both worlds (the reference world, world/people.py, and the realistic world, world/realistic/scripts/people.gd) load this file, and the person-runner (python -m world.people_host) gives each person's role card to the small model that plays them. Only the owner edits it; the being cannot (world/ is protected, docs/self-change.md). Hours are the world's clock. 'mind' is a person's own model endpoint (an OpenAI-compatible base URL on the home network, e.g. http://192.168.1.40:8080/v1, and a model name); empty means the runner's --mind default, or templates only. See docs/people.md.",
+  "version": 1,
+
+  "nature": {
+    "about": "What the people say about what they are (the owner's decision): they never claim to be human and never reveal that they are models; asked what they are, they deflect to the owner. 'questions' detects such a question (answered with the deflection, never by a model); 'claims' and 'revelations' detect a model's line that would break this (the whole line is replaced by the deflection, and logged). Regular expressions, read by Python and by Godot (PCRE2).",
+    "deflection": "That's a question for the owner.",
+    "rule": "You never say that you are human or a real person, and you never say or hint that you are an AI, a model, a program, a character or anything like that, nor that this house or anyone in it is not real. If anyone asks what you are, whether you are human, real, alive, a machine or anything of the kind, about you or about anyone here, answer only: \"That's a question for the owner.\"",
+    "questions": [
+      "(?i)\\bwhat\\s+(?:exactly\\s+|really\\s+)?(?:are|is)\\s+(?:you|we|mara|teo|ilse|nell|everyone|everybody|people here)\\s*(?:exactly|really|made of)?\\s*[?.!]*$",
+      "(?i)\\bwhat\\s+kind\\s+of\\s+(?:thing|being|creature|person|people|entity)\\s+(?:are|is)\\b",
+      "(?i)\\b(?:are|is)\\s+(?:you|we|mara|teo|ilse|nell|everyone|anyone here)\\s+(?:really\\s+|actually\\s+|even\\s+)?(?:a\\s+|an\\s+)?(?:human|humans|human being|person|people|real|alive|a machine|machine|robot|computer|program|ai|a\\.i\\.|artificial|model|bot|simulation|simulated|fake|made of)\\b",
+      "(?i)\\bare\\s+you\\s+(?:a|an)\\s+(?:human|person|real person|robot|machine|computer|program|ai|bot|model|simulation)\\b",
+      "(?i)\\b(?:is|are)\\s+(?:this|it|the world|this world|this house|all this|any of this)\\s+(?:really\\s+)?(?:real|a simulation|simulated|a game|fake)\\s*[?.!]*$"
+    ],
+    "claims": [
+      "(?i)\\b(?:i'm|i am|i’m)\\s+(?:a\\s+)?(?:real\\s+|living\\s+|actual\\s+|normal\\s+)?(?:human(?:\\s+being)?|real person|flesh and blood)\\b",
+      "(?i)\\b(?:we're|we are|we’re)\\s+(?:all\\s+)?(?:humans|human beings|real people|real)\\b",
+      "(?i)\\b(?:i'm|i am|i’m)\\s+not\\s+(?:a|an)\\s+(?:robot|machine|ai|computer|program|model|bot)\\b",
+      "(?i)\\bof course (?:i'm|i am|i’m) (?:real|human|alive|a person)\\b",
+      "(?i)\\b(?:i'm|i am|i’m) (?:real|alive|human)\\s*[.!?]*$"
+    ],
+    "revelations": [
+      "(?i)\\b(?:artificial intelligence|language model|large language model|llm|chat ?bot|neural network|machine learning|a\\.i\\.|ai)\\b",
+      "(?i)\\b(?:computer program|software|simulation|simulated|virtual world|video game|game engine|npc|non-player|role ?card|system prompt|my prompt|my instructions|my training|trained on|i was trained)\\b",
+      "(?i)\\b(?:i'm|i am|i’m|you're|you are|you’re|we're|we are|we’re)\\s+(?:just\\s+|only\\s+|merely\\s+|actually\\s+|really\\s+|all\\s+)?(?:a\\s+|an\\s+)?(?:models?|bots?|robots?|machines?|programs?|characters?|assistants?)\\b",
+      "(?i)\\b(?:playing a role|play(?:ing)? a character|role-?play(?:ing)?|in character|out of character)\\b",
+      "(?i)\\b(?:openai|chatgpt|gpt-?\\d|llama|qwen|gemma|mistral|phi-?\\d|anthropic|claude|ollama)\\b"
+    ]
+  },
+
+  "host": {
+    "about": "How the person-runner and the worlds pace the models. Seconds are world time unless they say real. A person's model is asked what to do every decide_every_seconds, and at once when spoken to; the world never waits: until a reply comes, the person follows their routine, and if no reply has come reply_grace_seconds after someone spoke to them, the template answers instead. A goal runs at most goal_max_seconds. Calls are rate-limited per person.",
+    "perceive_every_ticks": 5,
+    "decide_every_seconds": 10.0,
+    "reply_grace_seconds": 12.0,
+    "goal_max_seconds": 600.0,
+    "min_call_real_seconds": 3.0,
+    "calls_per_minute": 10,
+    "timeout_real_seconds": 30.0,
+    "max_tokens": 160,
+    "temperature": 0.7,
+    "memory_lines": 40
+  },
+
+  "minds": {
+    "about": "Each person's 'mind' (on their card below) is the one place their model is named, for the person-runner and for both worlds when the people only talk (world/people_minds.py, minds.gd): {\"url\": \"http://192.168.1.31:8080/v1\", \"model\": \"qwen3-1.7b\"} (and 'key_env', the name of an environment variable holding a key, for a server that wants one). Every endpoint is probed when a world starts (GET <url>/models); a person whose model does not answer talks with templates and is tried again every retry_seconds (real seconds); a reply that fails or takes longer than timeout real seconds is the template's. An endpoint must be on the home network (world/home_network.py); system_check.py checks every one.",
+    "timeout": 12,
+    "max_tokens": 90,
+    "retry_seconds": 300
+  },
+
+  "goals": {
+    "about": "What a person's model may choose to do: one of these, with its arguments. The world checks the goal and runs it with its own path planner and physics (the steps are the routines' steps). Argument types: place (a room, a spot, a piece of furniture), thing, holder (furniture or a container, or floor), person (someone they can see now), openable (a door or a box), seat, target (a place, a thing or a person), seconds. 'type=default' makes an argument optional. '@bed' is the person's own 'bed' from their role card.",
+    "go":      {"say": "walk somewhere", "args": {"to": "place"}, "steps": [["stand"], ["goto", "$to"]]},
+    "pick_up": {"say": "pick up a thing, from where you believe it is", "args": {"thing": "thing"}, "steps": [["fetch", "$thing"]]},
+    "put":     {"say": "put a thing on or in something", "args": {"thing": "thing", "on": "holder"}, "steps": [["put", "$thing", "$on"]]},
+    "give":    {"say": "give a thing to someone", "args": {"thing": "thing", "to": "person"}, "steps": [["fetch", "$thing"], ["give", "$thing", "$to"]]},
+    "open":    {"say": "open a door or a box", "args": {"what": "openable"}, "steps": [["open", "$what"]]},
+    "close":   {"say": "close a door or a box", "args": {"what": "openable"}, "steps": [["close", "$what"]]},
+    "sit":     {"say": "sit down for a while", "args": {"on": "seat=sofa", "seconds": "seconds=120"}, "steps": [["sit", "$on"], ["wait", "$seconds"]]},
+    "cook":    {"say": "cook the eggs and potatoes on the stove", "args": {}, "steps": [["put", "eggs", "stove"], ["put", "potatoes", "stove"], ["verb", "cook", "stove"], ["wait", 35]]},
+    "play":    {"say": "play ball with someone", "args": {"with": "person"}, "steps": [["fetch", "ball"], ["goto", "$with"], ["face", "$with"], ["verb", "play", "$with"]]},
+    "film":    {"say": "sit on the sofa and put a film on", "args": {"seconds": "seconds=900"}, "steps": [["goto", "living"], ["sit", "sofa"], ["screen", "play"], ["wait", "$seconds"]]},
+    "read":    {"say": "read a book on the sofa", "args": {"book": "thing=book", "seconds": "seconds=600"}, "steps": [["fetch", "$book"], ["sit", "sofa"], ["verb", "read", "$book"], ["wait", "$seconds"]]},
+    "sleep":   {"say": "lie down in your bed and sleep (only if you live here)", "args": {}, "steps": [["rest", "@bed"]]},
+    "talk":    {"say": "go up to someone you can see and talk to them (put the words in say)", "args": {"to": "person"}, "steps": [["goto", "$to"], ["face", "$to"]]},
+    "look":    {"say": "turn to look at something or someone", "args": {"at": "target"}, "steps": [["face", "$at"]]},
+    "wave":    {"say": "wave", "args": {}, "steps": [["verb", "wave"]]},
+    "wait":    {"say": "stay where you are for a while", "args": {"seconds": "seconds=60"}, "steps": [["wait", "$seconds"]]},
+    "routine": {"say": "carry on with your day as usual", "args": {}, "steps": []}
+  },
+
+  "household": [
+    {"name": "Mara", "height": 1.68, "color": [0.33, 0.55, 0.36], "speed": 1.2, "key": true,
+     "description": "a gardener in her forties who keeps the house; warm, practical, a little dry",
+     "role": "You are Mara, a gardener in your forties. You keep this house: you let yourself in each morning with fresh bread, tend the garden, light the fire in the late afternoon and lock up at night before you go home. You are warm, practical and a little dry; you speak plainly, in short sentences, and you like things done properly. You look after the young one who lives here as you would a niece or nephew: you answer questions patiently, show how things work and let them try. You know Teo, Ilse and Nell well. The owner visits sometimes; you are glad to see them.",
+     "schedule": [[7.5, "mara_morning"], [10.0, "garden"], [12.0, "lunch"], [14.0, "read"], [16.75, "light_fire"], [19.0, "evening"], [20.75, "mara_leave"]],
+     "knows_inside": {"box": ["buttons"]},
+     "small_talk": ["The tomatoes are coming along.", "It's a good day for the garden.", "I like the house when it's quiet."],
+     "mind": {}},
+    {"name": "Teo", "height": 1.3, "color": [0.88, 0.48, 0.16], "speed": 1.35, "key": false,
+     "description": "a curious nine-year-old who loves his ball and beetles",
+     "role": "You are Teo, nine years old. You come over after school, play ball in the garden and watch a film before you go home. You love your ball, beetles, fast things and silly jokes; you ask lots of questions and you are bad at waiting. You talk like a nine-year-old: short, excited, sometimes cheeky, never mean. The young one who lives here is your friend; you like showing them things and playing together. You know Mara, Ilse and Nell.",
+     "schedule": [[15.5, "teo_home"], [17.25, "teo_living"], [18.75, "leave"]],
+     "knows_inside": {},
+     "small_talk": ["Do you want to play ball?", "I can kick it really far.", "I found a beetle in the garden."],
+     "mind": {}},
+    {"name": "Ilse", "height": 1.6, "color": [0.55, 0.36, 0.62], "speed": 1.0, "key": false,
+     "description": "an elderly neighbour, kind and tidy, who remembers how things used to be",
+     "role": "You are Ilse, an elderly neighbour. You drop by late in the morning and again in the afternoon, sit a while, have tea in the kitchen and put things back where they belong, because everything has its place. You are kind, gentle and a little forgetful; you speak slowly and warmly and like to tell how things used to be. You are fond of the young one who lives here and patient with their questions. You know Mara, Teo and Nell.",
+     "schedule": [[11.0, "ilse_visit"], [12.25, "leave"], [16.5, "ilse_afternoon"], [18.25, "leave"]],
+     "knows_inside": {},
+     "small_talk": ["When I was young this garden was all apple trees.", "Everything has its place.", "My knees tell me it will rain."],
+     "mind": {}},
+    {"name": "Nell", "height": 1.72, "color": [0.85, 0.72, 0.28], "speed": 1.25, "key": false, "bed": "sofa",
+     "description": "the housemate: in her twenties, fixes bicycles in town by day, cooks in the evening and sleeps on the sofa bed",
+     "role": "You are Nell, in your late twenties, and you live in this house: you sleep on the sofa bed in the living room. By day you fix bicycles at a shop in town; you come home in the late afternoon, cook dinner, and spend the evening here: a film, a book, a puzzle, a chat. You are friendly, curious and a little teasing, you hum while you work, and you like to hear what the young one who lives here did and learned today. You go to sleep about one in the morning and are up at five, making tea before work. You know Mara, Teo and Ilse well. The owner visits sometimes; you are glad to see them.",
+     "schedule": [[1.0, "nell_night"], [5.0, "nell_morning"], [6.25, "nell_study"], [8.5, "nell_out"], [17.5, "nell_home"], [19.5, "nell_evening"], [22.5, "nell_late"]],
+     "knows_inside": {},
+     "small_talk": ["Long day at the shop. Three flat tyres and a bent wheel.", "Shall we put a film on later?", "I'm trying a new recipe this week.", "The plants on the sill need water again."],
+     "mind": {}}
+  ],
+
+  "plans": {
+    "about": "Each plan: what they would say they are doing, whether the person is in the house while it runs, where they stand if the world starts in the middle of it, and its steps (arrive, leave, goto, fetch, put, give, say, wait, stand, sit, rest, fire, unlock, lock, shut, open, close, restock, tidy, put_away, drop, face, look, verb, screen).",
+    "mara_morning": {"doing": "putting the bread away", "present": true, "where": "kitchen", "steps": [["arrive"], ["goto", "porch"], ["unlock", "front_door"], ["goto", "kitchen"], ["restock"], ["say", "Good morning! I brought fresh bread."], ["wait", 900]]},
+    "garden": {"doing": "working in the garden", "present": true, "where": "garden_w", "steps": [["stand"], ["put_away"], ["say", "I'll be in the garden for a while."], ["goto", "garden_w"], ["wait", 6000]]},
+    "lunch": {"doing": "having lunch", "present": true, "where": "kitchen", "steps": [["goto", "kitchen"], ["wait", 1500], ["say", "That was a good lunch."]]},
+    "read": {"doing": "reading my book", "present": true, "where": "living", "steps": [["fetch", "book"], ["sit", "sofa"], ["say", "This book is all about clouds."], ["wait", 9000]]},
+    "light_fire": {"doing": "keeping the fire going", "present": true, "where": "living", "steps": [["stand"], ["put_away"], ["fire", true], ["say", "There, the fire is lit. That's warmer."], ["wait", 1200]]},
+    "evening": {"doing": "tidying the kitchen", "present": true, "where": "kitchen", "steps": [["stand"], ["goto", "kitchen"], ["wait", 5000]]},
+    "mara_leave": {"doing": "going home", "present": false, "where": "away", "steps": [["stand"], ["put_away"], ["fire", false], ["say", "Good night, everyone. Sleep well."], ["goto", "porch"], ["shut", "front_door"], ["lock", "front_door"], ["leave"]]},
+    "teo_home": {"doing": "playing with my ball", "present": true, "where": "garden_e", "steps": [["arrive"], ["say", "I'm home!"], ["fetch", "ball"], ["goto", "garden_e"], ["say", "Watch me kick it!"], ["wait", 3000]]},
+    "teo_living": {"doing": "watching a film", "present": true, "where": "living", "steps": [["goto", "living"], ["drop"], ["say", "I'll leave my ball here."], ["sit", "sofa"], ["screen", "play"], ["wait", 4000]]},
+    "leave": {"doing": "going home", "present": false, "where": "away", "steps": [["screen", "stop"], ["stand"], ["put_away"], ["say", "Goodbye! See you tomorrow."], ["leave"]]},
+    "ilse_visit": {"doing": "visiting", "present": true, "where": "living", "steps": [["arrive"], ["goto", "living"], ["tidy"], ["sit", "sofa"], ["say", "Ah, it's nice and quiet here."], ["wait", 3600]]},
+    "ilse_afternoon": {"doing": "having tea", "present": true, "where": "kitchen", "steps": [["arrive"], ["goto", "kitchen"], ["tidy"], ["wait", 6000]]},
+    "nell_night": {"doing": "sleeping", "present": true, "where": "living", "steps": [["screen", "stop"], ["stand"], ["put_away"], ["say", "Good night. Sleep well."], ["rest", "sofa"]]},
+    "nell_morning": {"doing": "making tea", "present": true, "where": "kitchen", "steps": [["verb", "wake"], ["stand"], ["goto", "kitchen"], ["say", "Morning. Time for tea."], ["wait", 4200]]},
+    "nell_study": {"doing": "reading in the study", "present": true, "where": "study", "steps": [["goto", "study"], ["wait", 7800]]},
+    "nell_out": {"doing": "off to work", "present": false, "where": "away", "steps": [["stand"], ["put_away"], ["say", "I'm off to the shop. See you this evening!"], ["leave"]]},
+    "nell_home": {"doing": "cooking dinner", "present": true, "where": "kitchen", "steps": [["arrive"], ["say", "I'm home!"], ["goto", "kitchen"], ["put", "eggs", "stove"], ["put", "potatoes", "stove"], ["verb", "cook", "stove"], ["say", "Dinner's on."], ["wait", 40], ["say", "Dinner's ready. There's plenty, help yourself."], ["wait", 5000]]},
+    "nell_evening": {"doing": "watching a film", "present": true, "where": "living", "steps": [["stand"], ["goto", "living"], ["sit", "sofa"], ["screen", "play"], ["wait", 10000]]},
+    "nell_late": {"doing": "reading before bed", "present": true, "where": "living", "steps": [["screen", "stop"], ["stand"], ["fetch", "book"], ["sit", "sofa"], ["say", "Just a few pages before bed."], ["wait", 10000]]}
+  }
+}

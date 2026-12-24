@@ -119,23 +119,27 @@ def test_the_admin_token_file_must_be_owner_only(tmp_path):
 def test_the_peoples_minds_are_green_only_on_the_home_network(tmp_path):
     from test_people_minds import FakeModel
 
+    from test_people_minds import _household
+
     model = FakeModel()
     try:
-        path = tmp_path / "minds.json"
-        path.write_text(json.dumps({"people": {
+        path = _household(tmp_path, {
             "Mara": {"url": model.base, "model": "tiny-chat"},
             "Teo": {"url": f"http://127.0.0.1:{_dead_port()}/v1"},
-            "Ilse": {"url": "http://8.8.8.8:8080/v1"}}}))
+            "Ilse": {"url": "http://8.8.8.8:8080/v1"}})
         checklist = Checklist()
         check_minds(checklist, path)
     finally:
         model.close()
     states = _states(checklist)
-    assert states == {"mind: Mara": OK, "mind: Teo": WARN, "mind: Ilse": FAIL}
-    assert "never a public endpoint" in checklist.checks[-1].fix
+    assert states == {"mind: Mara": OK, "mind: Teo": WARN, "mind: Ilse": FAIL, "mind: Nell": OK}
+    assert "never a public endpoint" in [c for c in checklist.checks if c.name == "mind: Ilse"][0].fix
+    shipped = Checklist()
+    check_minds(shipped, None)                        # world/household.json: no model named yet
+    assert shipped.checks[0].state == OK and "templates" in shipped.checks[0].detail
     none = Checklist()
-    check_minds(none, tmp_path / "absent.json")
-    assert none.checks[0].state == OK and "templates" in none.checks[0].detail
+    check_minds(none, tmp_path / "absent.json")       # both worlds need the household file
+    assert none.checks[0].state == FAIL and "household" in none.checks[0].detail
 
 
 def test_the_night_schedule_disk_memory_python_and_containment(tmp_path):
@@ -167,7 +171,7 @@ def test_it_prints_a_green_red_list_and_fails_on_red(tmp_path, capsys):
 
     with serving(World(seed=0, start="09:00"), pace="lockstep") as port:
         code = system_check.main(["--role", "world", "--world", f"127.0.0.1:{port}",
-                                  "--minds", str(tmp_path / "absent.json"), "--no-color"])
+                                  "--no-color"])
     out = capsys.readouterr().out
     assert "[ OK ] world server" in out and "System check — world" in out
     assert code in (0, 1)                       # Godot/assets may be absent on this machine

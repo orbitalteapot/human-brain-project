@@ -1,6 +1,7 @@
 """The people's minds from the owner's small models, configured in one place.
 
-``world/minds.json`` names an OpenAI-compatible endpoint per person (llama.cpp on a phone,
+Each person's ``mind`` in the household file (``world/household.json``, which both worlds
+and the person-runner read) names an OpenAI-compatible endpoint (llama.cpp on a phone,
 Ollama on a PC). A fake endpoint stands in here (an HTTP server serving ``/v1/models`` and
 ``/v1/chat/completions``); another person's endpoint is a port nothing listens on. Both
 worlds — the reference one (``world.people_minds.PeopleMinds``) and the realistic one
@@ -17,6 +18,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Optional
 
 import pytest
 
@@ -84,42 +86,60 @@ def model():
     served.close()
 
 
-def _config(tmp_path: Path, model: FakeModel) -> Path:
-    path = tmp_path / "minds.json"
-    path.write_text(json.dumps({
-        "default": {"url": "", "model": "local"},
-        "people": {"Mara": {"url": model.base, "model": "tiny-chat"},
-                   "Teo": {"url": f"http://127.0.0.1:{_dead_port()}/v1", "model": "gone"},
-                   "Ilse": {"url": "http://8.8.8.8:8080/v1", "model": "outside"}},
-        "timeout": 5, "retry_seconds": 300}))
+HOUSEHOLD = Path(__file__).resolve().parents[1] / "world" / "household.json"
+
+
+def _household(tmp_path: Path, minds: dict, settings: Optional[dict] = None,
+               name: str = "household.json") -> Path:
+    """The real household file, with these people's ``mind`` filled in."""
+    data = json.loads(HOUSEHOLD.read_text(encoding="utf-8"))
+    for card in data["household"]:
+        card["mind"] = dict(minds.get(card["name"], {}))
+    data["minds"] = {**data.get("minds", {}), **(settings or {})}
+    path = tmp_path / name
+    path.write_text(json.dumps(data))
     return path
+
+
+def _config(tmp_path: Path, model: FakeModel) -> Path:
+    return _household(tmp_path, {
+        "Mara": {"url": model.base, "model": "tiny-chat"},
+        "Teo": {"url": f"http://127.0.0.1:{_dead_port()}/v1", "model": "gone"},
+        "Ilse": {"url": "http://8.8.8.8:8080/v1", "model": "outside"}},
+        {"timeout": 5, "retry_seconds": 300})
 
 
 def test_the_configuration_and_the_probe(tmp_path, model):
     config = MindsConfig.load(_config(tmp_path, model))
     assert config.endpoint_for("Mara").chat == model.base + "/chat/completions"
     assert not config.endpoint_for("Someone")                  # no entry: the default, templates
+    assert not config.endpoint_for("Nell") and config.timeout == 5.0   # no mind on her card
     assert probe(config.endpoint_for("Mara"))[0]
     reached, why = probe(config.endpoint_for("Teo"), timeout=1.0)
     assert not reached and "unreachable" in why
     seen = status(config, timeout=1.0)
     assert seen["Mara"][0] == "model" and seen["Teo"][0] == "templates"
     assert seen["Ilse"][0] == "templates" and "never reaches the internet" in seen["Ilse"][1]
+    assert seen["Nell"] == ("templates", "no model configured")
     assert Endpoint(url="http://x:1/v1/chat/completions").base == "http://x:1/v1"
     # Isolated: an endpoint outside the home network is never used.
     public = Endpoint(url="http://8.8.8.8:8080/v1", model="x")
     reached, why = probe(public)
     assert not reached and "never reaches the internet" in why
-    outside = tmp_path / "outside.json"
-    outside.write_text(json.dumps({"people": {"Mara": {"url": "http://8.8.8.8/v1"}}}))
+    outside = _household(tmp_path, {"Mara": {"url": "http://8.8.8.8/v1"}}, name="outside.json")
     said = []
     minds = for_world(outside, log=said.append)
     assert not getattr(minds, "minds", {}) and any("internet" in line for line in said)
     # No file at all: everyone talks with templates.
     assert type(for_world(tmp_path / "absent.json")).__name__ == "TemplateMind"
-    example = json.loads((Path(__file__).resolve().parents[1] / "world" / "minds.example.json")
-                         .read_text())
-    assert set(example["people"]) == {"Mara", "Teo", "Ilse"}
+    # The shipped household file: the four people, no model named yet (templates), and the
+    # settings for when they are.
+    shipped = MindsConfig.load()
+    assert shipped.path == HOUSEHOLD and shipped.household == ["Mara", "Teo", "Ilse", "Nell"]
+    assert not shipped.people and shipped.retry_seconds == 300.0
+    # The world's own default (--llm) for a person whose card names none.
+    defaulted = MindsConfig.load(_config(tmp_path, model), default=Endpoint(url=model.base))
+    assert defaulted.endpoint_for("Nell").base == model.base
 
 
 def _talk(world: World, who: str, line: str, ticks: int = 60, seconds: float = 0.0) -> list:
@@ -152,7 +172,7 @@ def test_the_reference_world_people_talk_through_their_own_models(tmp_path, mode
     assert isinstance(minds, PeopleMinds)
     assert any("Mara: talks through tiny-chat" in line for line in said)
     assert any("Teo: talks with templates" in line for line in said)
-    world = World(seed=0, start="10:00", mind=minds)
+    world = World(seed=0, start="10:00", mind=minds, household=_config(tmp_path, model))
     world.join("Ada")
     for person in world.people.values():
         person.do([])
@@ -171,7 +191,7 @@ def test_the_realistic_world_people_talk_through_their_own_models(tmp_path, mode
 
     if GODOT is None:
         pytest.skip("no Godot 4.3+ binary (GODOT_BIN)")
-    server = GodotWorld(extra=["--minds", str(_config(tmp_path, model)), "--admin-token", "t"])
+    server = GodotWorld(extra=["--household", str(_config(tmp_path, model)), "--admin-token", "t"])
     try:
         world = RealisticWorld(server.url, timeout=60, admin_token="t")
         world.join("Ada")
@@ -181,6 +201,11 @@ def test_the_realistic_world_people_talk_through_their_own_models(tmp_path, mode
         world.set_time(10.5)
         world.place("Mara", 9.6, 4.5, 3.1416)
         world.place("Ada", 9.0, 4.4, 0.0)
+        # Her greeting first ("I'm Mara"): a model's answer comes in real time, and one
+        # heard before she has introduced herself is from someone Ada does not know yet.
+        for _ in range(60):
+            if any(h.speaker == "Mara" for h in world.act("Ada", Action()).heard):
+                break
         world.act("Ada", Action(say="Mara, tell me about your morning."))
         for _ in range(120):
             heard += [h.text for h in world.act("Ada", Action()).heard if h.speaker == "Mara"]

@@ -6,10 +6,11 @@
 #
 # Server options: --bind ADDR --start HH:MM --day N --speed X --seed N --no-people --weather
 #   --hide-reflections --quality low|medium|high|ultra --placeholders --assets DIR --no-view
-#   --sun reference|solar --latitude L --longitude L --minds PATH (default ../minds.json: the people's
-#   models, one place) --mind URL --mind-model NAME --mind-key-env VAR
+#   --sun reference|solar --latitude L --longitude L --mind URL --mind-model NAME --mind-key-env VAR
 #   --asr URL --scenario NAME --scenario-options JSON --admin-token TOKEN --admin-token-file PATH
 #   --library URL (the owner's library service: python -m world.library serve) --quit-after SECONDS
+#   --household PATH (the household file; default world/household.json, which the reference world
+#   reads too: the people, and each person's model, "mind" — the one place it is configured)
 extends Node3D
 
 const C = preload("res://scripts/consts.gd")
@@ -70,10 +71,10 @@ func _ready() -> void:
 		"mind": str(args.get("mind", "template")),
 		"mind_model": str(args.get("mind_model", "local")),
 		"mind_key_env": str(args.get("mind_key_env", "")),
-		"minds": str(args.get("minds", "")),
 		"lockstep": str(args.get("pace", "realtime")) == "lockstep" or args.has("lockstep"),
 		"smooth": args.has("local"),
 		"library": str(args.get("library", "")),
+		"household": str(args.get("household", "")),
 	}
 	if args.has("assets"):
 		opts["assets_dir"] = str(args["assets"])

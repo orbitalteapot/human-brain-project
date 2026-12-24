@@ -1,5 +1,16 @@
 """The people of the house: routines, simple goals, and beliefs of their own.
 
+The household is defined once, in ``world/household.json`` (``load_household``): role
+cards, routines, plans, the goals a model may choose, the rule about what they are, and
+each person's model endpoint. The realistic world reads the same file. Four people:
+Mara, Teo and Ilse by day, and Nell, the housemate, who lives here (evenings, nights on
+the sofa bed). Each may be **hosted**: played by a small model through a person-runner
+(``world/people_host.py``); the world then runs the goals the model chooses with this
+module's own steps (``host_goal``), speaks its words through the guard about what they
+are (``host_say``), sends it what they perceive (``perception``), and keeps the routine
+and the templates going whenever the model is slow, wrong, absent or set aside for a
+scenario.
+
 Each person is an ``Agent`` in the world (seen, heard and bumped into like any body)
 driven by a ``Person``: a daily routine of plans, a template mind for talk, and
 **beliefs** — where each thing is, as far as they know:
@@ -24,13 +35,16 @@ skip the waypoint, and after twenty they step there directly (documented, rare).
 from __future__ import annotations
 
 import heapq
+import json
 import math
+import os
 import random
 from collections import deque
 from dataclasses import dataclass, field, replace
+from pathlib import Path
 from typing import Deque, Dict, List, Optional, Tuple
 
-from .api import TICK_SECONDS, Action
+from .api import TICK_SECONDS, Action, Body, Observation
 from .world import PERSON_FIELD_OF_VIEW, PERSON_VERTICAL_VIEW, MIN_LIGHT, TURN_RATE, WALK_SPEED, Agent
 
 import numpy as np
@@ -58,60 +72,64 @@ class Character:
     knows_inside: Dict[str, List[str]] = field(default_factory=dict)
     small_talk: List[str] = field(default_factory=list)
     talks: bool = True                       # False: never speaks or greets (the look-alike)
+    description: str = ""                    # one line: who they are
+    role: str = ""                           # the role card a model plays them from
+    bed: Optional[str] = None                # where they sleep, if they live here (furniture id)
+    mind: Dict[str, object] = field(default_factory=dict)   # their own model endpoint (url, model)
 
 
-def household() -> List[Character]:
-    """Three original characters who share the being's house by day."""
-    return [
-        Character("Mara", 1.68, (0.33, 0.55, 0.36), speed=1.2, key=True,
-                  schedule=[(7.5, "mara_morning"), (10.0, "garden"), (12.0, "lunch"), (14.0, "read"),
-                            (16.75, "light_fire"), (19.0, "evening"), (20.75, "mara_leave")],
-                  knows_inside={"box": ["buttons"]},
-                  small_talk=["The tomatoes are coming along.", "It's a good day for the garden.",
-                              "I like the house when it's quiet."]),
-        Character("Teo", 1.3, (0.88, 0.48, 0.16), speed=1.35,
-                  schedule=[(15.5, "teo_home"), (17.25, "teo_living"), (18.75, "leave")],
-                  small_talk=["Do you want to play ball?", "I can kick it really far.",
-                              "I found a beetle in the garden."]),
-        Character("Ilse", 1.6, (0.55, 0.36, 0.62), speed=1.0,
-                  schedule=[(11.0, "ilse_visit"), (12.25, "leave"), (16.5, "ilse_afternoon"),
-                            (18.25, "leave")],
-                  small_talk=["When I was young this garden was all apple trees.",
-                              "Everything has its place.", "My knees tell me it will rain."]),
-    ]
+# ------------------------------------------------------------------ the household file --
+HOUSEHOLD_FILE = Path(__file__).with_name("household.json")
+_loaded: Dict[str, Tuple[float, Dict[str, object]]] = {}
 
 
-# Plans: (present while it runs, where to stand if the world starts mid-plan, steps).
-PLANS: Dict[str, Tuple[bool, str, List[tuple]]] = {
-    "mara_morning": (True, "kitchen", [
-        ("arrive",), ("goto", "porch"), ("unlock", "front_door"), ("goto", "kitchen"),
-        ("restock",), ("say", "Good morning! I brought fresh bread."), ("wait", 900)]),
-    "garden": (True, "garden_w", [
-        ("stand",), ("put_away",), ("say", "I'll be in the garden for a while."), ("goto", "garden_w"),
-        ("wait", 6000)]),
-    "lunch": (True, "kitchen", [("goto", "kitchen"), ("wait", 1500), ("say", "That was a good lunch.")]),
-    "read": (True, "living", [
-        ("fetch", "book"), ("sit", "sofa"), ("say", "This book is all about clouds."), ("wait", 9000)]),
-    "light_fire": (True, "living", [
-        ("stand",), ("put_away",), ("fire", True), ("say", "There, the fire is lit. That's warmer."),
-        ("wait", 1200)]),
-    "evening": (True, "kitchen", [("stand",), ("goto", "kitchen"), ("wait", 5000)]),
-    "mara_leave": (False, "away", [
-        ("stand",), ("put_away",), ("fire", False), ("say", "Good night, everyone. Sleep well."),
-        ("goto", "porch"), ("shut", "front_door"), ("lock", "front_door"), ("leave",)]),
-    "teo_home": (True, "garden_e", [
-        ("arrive",), ("say", "I'm home!"), ("fetch", "ball"), ("goto", "garden_e"),
-        ("say", "Watch me kick it!"), ("wait", 3000)]),
-    "teo_living": (True, "living", [
-        ("goto", "living"), ("drop",), ("say", "I'll leave my ball here."), ("sit", "sofa"),
-        ("screen", "play"), ("wait", 4000)]),
-    "leave": (False, "away", [("screen", "stop"), ("stand",), ("put_away",), ("say", "Goodbye! See you tomorrow."),
-                              ("leave",)]),
-    "ilse_visit": (True, "living", [
-        ("arrive",), ("goto", "living"), ("tidy",), ("sit", "sofa"),
-        ("say", "Ah, it's nice and quiet here."), ("wait", 3600)]),
-    "ilse_afternoon": (True, "kitchen", [("arrive",), ("goto", "kitchen"), ("tidy",), ("wait", 6000)]),
-}
+def load_household(path: Optional[os.PathLike] = None) -> Dict[str, object]:
+    """The household, defined once (``world/household.json``): role cards, routines,
+    plans, the goals a person's model may choose, the rule about what they are, and
+    each person's model endpoint. The realistic world reads the same file."""
+    path = Path(path) if path else HOUSEHOLD_FILE
+    stamp = path.stat().st_mtime
+    key = str(path.resolve())
+    cached = _loaded.get(key)
+    if cached is None or cached[0] != stamp:
+        cached = (stamp, json.loads(path.read_text(encoding="utf-8")))
+        _loaded[key] = cached
+    return cached[1]
+
+
+def character_of(card: Dict[str, object]) -> Character:
+    return Character(
+        str(card["name"]), float(card.get("height", 1.7)), tuple(card.get("color", (0.5, 0.5, 0.5))),
+        speed=float(card.get("speed", 1.2)), key=bool(card.get("key", False)),
+        schedule=[(float(h), str(p)) for h, p in card.get("schedule", [])],
+        knows_inside={k: list(v) for k, v in dict(card.get("knows_inside", {})).items()},
+        small_talk=list(card.get("small_talk", [])), description=str(card.get("description", "")),
+        role=str(card.get("role", "")), bed=card.get("bed") or None, mind=dict(card.get("mind") or {}))
+
+
+def household(path: Optional[os.PathLike] = None) -> List[Character]:
+    """The people of the house, from the household file (four original characters:
+    Mara, Teo and Ilse by day, and Nell, the housemate, evenings and nights)."""
+    return [character_of(card) for card in load_household(path).get("household", [])]
+
+
+def _step(raw) -> tuple:
+    return tuple(raw)
+
+
+def plans_of(data: Dict[str, object]) -> Dict[str, Tuple[bool, str, List[tuple]]]:
+    """Plans as (present while it runs, where to stand if the world starts mid-plan, steps)."""
+    out: Dict[str, Tuple[bool, str, List[tuple]]] = {}
+    for name, plan in dict(data.get("plans", {})).items():
+        if not isinstance(plan, dict):
+            continue                                   # the "about" note
+        out[name] = (bool(plan.get("present", True)), str(plan.get("where", "living")),
+                     [_step(step) for step in plan.get("steps", [])])
+    return out
+
+
+# Plans of the default household file (each world keeps its own copy, ``World.plans``).
+PLANS: Dict[str, Tuple[bool, str, List[tuple]]] = plans_of(load_household())
 
 SEARCH_ORDER = ("living room", "kitchen", "study", "bedroom", "hall", "garden")
 
@@ -140,8 +158,21 @@ class Person:
         self.conversing: Dict[str, int] = {}
         self.reacted: set = set()
         self.doing = "idle"
+        self.routine = "idle"                       # the routine plan running (or held behind a goal)
         self._after_put: Optional[Tuple[str, str]] = None
         self._put_tries: Dict[str, int] = {}
+        # Hosted by a person-runner (world/people_host.py): a small model playing this
+        # person's role card chooses goals and words; the world runs the goals with this
+        # person's own steps, and the routine carries on whenever no goal is running.
+        self.hosted = False
+        self.goal: Optional[Dict[str, object]] = None
+        self.goal_events: List[Dict[str, object]] = []
+        self.addressed: List[Dict[str, object]] = []
+        self._awaiting: Dict[int, Dict[str, object]] = {}
+        self._utterances = 0
+        self._sensed_heard: List[object] = []
+        self._sensed_sounds: Dict[Tuple[str, str], object] = {}
+        self._sensed_events: List[str] = []
         self._init_beliefs()
 
     # -------------------------------------------------------------- beliefs --
@@ -421,7 +452,7 @@ class Person:
             me.present = False
             return
         key, name = active
-        present, where, steps = PLANS[name]
+        present, where, steps = world.plans[name]
         self.current = key
         if not present:
             me.present = False
@@ -429,9 +460,14 @@ class Person:
         else:
             x, y = world.place.waypoints.get(where, world.place.spawn["person"][:2])
             me.present = True
+            me.posture, me.seat, me._seat_z, me.asleep = "standing", None, 0.0, False
             me.x, me.y = world.free_spot(x, y, me.id)
             self.plan = deque(step for step in steps if step[0] != "arrive")
-        self.doing = name
+            rest = next((step for step in steps if step[0] == "rest"), None)
+            if rest is not None and rest[1] in world.furniture:
+                world.lay_in_bed(me.name, asleep=True, bed=rest[1])   # asleep already, in their own bed
+                self.plan = deque([rest])
+        self.doing = self.routine = name
         if self.character.key:
             door = world.doors.get("front_door")
             if door is not None:
@@ -448,12 +484,18 @@ class Person:
             return
         key, name = active
         self.current = key
-        self.plan = deque(PLANS[name][2])
+        if self.goal is not None:                  # the day goes on: the routine's next part wins
+            self._end_goal("cancelled", f"time for {name}", restore=False)
+        self.plan = deque(self.world.plans[name][2])
         self.state = {}
-        self.doing = name
+        self.doing = self.routine = name
 
     def do(self, steps: List[tuple]) -> None:
-        """Script this person (scenarios): routines stop; these steps run in order."""
+        """Script this person (scenarios): routines stop; these steps run in order. A
+        model hosting them is set aside: goals end, and their words are the templates'."""
+        if self.goal is not None:
+            self._end_goal("cancelled", "a scenario is running", restore=False)
+        self._answer_awaiting(all_=True)
         self.scripted = True
         self.plan = deque(steps)
         self.state = {}
@@ -467,16 +509,16 @@ class Person:
     def decide(self) -> Action:
         world, me = self.world, self.agent
         self._schedule()
+        self._check_goal()
         if hasattr(world.mind, "poll"):
             for text in world.mind.poll(self):
                 self._queue(text, soon=True)
         for speaker, text, level in self.inbox:
             if self.character.talks and self._addressed(speaker, text):
                 self.conversing[speaker.id] = world.tick
-                reply = world.mind.reply(self, speaker, text)
-                if reply:
-                    self._queue(reply)
+                self._respond(speaker, text)
         self.inbox = []
+        self._answer_awaiting()
         arriving = bool(self.plan) and self.plan[0][0] == "arrive"
         action = self._run() if (me.present or arriving) else Action()
         if me.present and not me.asleep and action.say is None:
@@ -487,8 +529,53 @@ class Person:
                 action.say = first[1]
         return action
 
+    def _respond(self, speaker: Agent, text: str) -> None:
+        """Someone spoke to this person. Hosted (and no scenario running), their model
+        gets ``reply_grace_seconds`` to answer, and the template answers if it has not;
+        a question about what they are is always the owner's (``world/nature.py``)."""
+        world = self.world
+        nature = world.nature
+        if self.hosted and not self.scripted and not nature.asks(text):
+            from .minds import TemplateMind
+            mind = world.mind if isinstance(world.mind, TemplateMind) else TemplateMind()
+            fallback = TemplateMind.reply(mind, self, speaker, text)        # grounded in beliefs; may learn
+            uid = self._note_addressed(speaker, text, None)
+            grace = float(world.host_settings.get("reply_grace_seconds", 12.0))
+            self._awaiting[uid] = {"fallback": fallback, "due": world.tick + max(1, int(grace / TICK_SECONDS))}
+            return
+        reply = world.mind.reply(self, speaker, text)
+        if reply:
+            self._queue(reply)
+        if self.hosted:
+            self._note_addressed(speaker, text, "deflected" if nature.asks(text) else "template")
+
+    def _note_addressed(self, speaker: Agent, text: str, answered: Optional[str]) -> int:
+        self._utterances += 1
+        known = speaker.id in self.agent.known
+        self.addressed.append({"id": self._utterances, "speaker": speaker.name if known else "",
+                               "speaker_id": speaker.id, "text": text, "answered": answered,
+                               "tick": self.world.tick})
+        del self.addressed[:-50]
+        return self._utterances
+
+    def _answer_awaiting(self, all_: bool = False) -> None:
+        """The model did not answer in time (or is set aside): the template's answer."""
+        tick = self.world.tick
+        for uid in sorted(self._awaiting):
+            entry = self._awaiting[uid]
+            if all_ or tick >= entry["due"]:
+                del self._awaiting[uid]
+                if entry["fallback"]:
+                    self._queue(str(entry["fallback"]), soon=True)
+
     def after_tick(self) -> None:
         world, me = self.world, self.agent
+        if self.hosted:                               # what they sensed, for their runner
+            self._sensed_events.extend(me.events)
+            self._sensed_heard.extend(me.heard)
+            self._sensed_sounds.update(me.sounds)
+            del self._sensed_events[:-200]
+            del self._sensed_heard[:-200]
         me.events = []
         me.heard, me.sounds = [], {}
         if self._after_put is not None:
@@ -509,9 +596,166 @@ class Person:
         if me.present and (self.world.tick + self.stagger) % 5 == 0:
             self.look()
 
+    # ---------------------------------------------------------------- hosting --
+    def host(self, on: bool = True) -> None:
+        """A person-runner takes this person (``on``) or lets them go back to their
+        routine and templates (any goal ends; any question waiting gets its template
+        answer)."""
+        if on and not self.hosted:
+            self._sensed_events, self._sensed_heard, self._sensed_sounds = [], [], {}
+            if getattr(self.world, "activities", None) is not None:
+                self.world.activities.set_frame_size(self.agent, 0)     # words, not film frames
+        if not on:
+            if self.goal is not None:
+                self._end_goal("cancelled", "the runner let go")
+            self._answer_awaiting(all_=True)
+            self.addressed, self.goal_events = [], []
+        self.hosted = on
+
+    def host_goal(self, goal: Dict[str, object], say: Optional[str] = None,
+                  reply_to: Optional[int] = None) -> Tuple[bool, str]:
+        """Run a goal the person's model chose (validated; see ``world/hosting.py``).
+        Returns (accepted, what it became or why not). A ``talk`` goal's words are said
+        on arriving (guarded like any line; they answer ``reply_to``, if given)."""
+        from .hosting import expand_goal
+
+        world, me = self.world, self.agent
+        if self.scripted:
+            return False, "a scenario is running: people follow its script"
+        if not me.present:
+            return False, f"{me.name} is not in the house"
+        if not isinstance(goal, dict) or not goal.get("do"):
+            return False, "a goal is {'do': ..., and its arguments}"
+        do = str(goal["do"])
+        if do == "routine":
+            if self.goal is not None:
+                self._end_goal("done", "back to the routine")
+            return True, "back to the routine"
+        if me.asleep and do != "sleep":
+            return False, f"{me.name} is asleep"
+        if self.goal is not None and self.goal["goal"] == goal:
+            return True, "already doing that"                # a model repeating itself: let it run
+        steps, error = expand_goal(self, goal)
+        if error:
+            return False, error
+        if say and do == "talk":
+            line, _ = self.world.nature.guard(" ".join(str(say).split())[:300], me.name)
+            steps.append(("say", line))
+            try:
+                self._awaiting.pop(int(reply_to), None)
+            except (TypeError, ValueError):
+                pass
+        saved = self.goal["saved"] if self.goal is not None else (self.plan, self.routine)
+        if self.goal is not None:
+            self._end_goal("cancelled", "a new goal", restore=False)
+        seconds = float(world.host_settings.get("goal_max_seconds", 600.0))
+        self.goal = {"goal": dict(goal), "started": world.tick, "saved": saved,
+                     "deadline": world.tick + int(seconds / TICK_SECONDS)}
+        self.plan = deque(steps)
+        self.state = {}
+        self.doing = f"goal:{do}"
+        return True, " ".join(str(step[0]) for step in steps) or do
+
+    def host_say(self, text: str, reply_to: Optional[int] = None) -> Tuple[bool, str, Optional[str]]:
+        """Words from the person's model: (spoken, the line or why not, why it was guarded).
+        A reply to someone (``reply_to``) that comes after the template answered is
+        dropped; any line that breaks the rule about what they are becomes the
+        deflection (``world/nature.py``)."""
+        me = self.agent
+        if self.scripted:
+            return False, "a scenario is running: people follow its script", None
+        if not me.present or me.asleep:
+            return False, f"{me.name} is {'asleep' if me.asleep else 'not in the house'}", None
+        text = " ".join(str(text or "").split())[:300]
+        if not text:
+            return False, "nothing to say", None
+        text, why = self.world.nature.guard(text, me.name)
+        if reply_to is not None:
+            try:
+                reply_to = int(reply_to)
+            except (TypeError, ValueError):
+                return False, "reply_to is the id of what was said to them", None
+            if self._awaiting.pop(reply_to, None) is None:
+                return False, "too late: the template already answered", why
+        self._queue(text, soon=True)
+        return True, text, why
+
+    def _check_goal(self) -> None:
+        if self.goal is not None and self.world.tick >= int(self.goal["deadline"]):
+            self._end_goal("cancelled", "it took too long")
+
+    def _end_goal(self, status: str, why: str, restore: bool = True) -> None:
+        goal, self.goal = self.goal, None
+        if goal is None:
+            return
+        self.goal_events.append({"goal": goal["goal"], "status": status, "why": why, "tick": self.world.tick})
+        del self.goal_events[:-20]
+        if restore and not self.scripted:
+            plan, routine = goal["saved"]
+            self.plan, self.state, self.doing = plan, {}, routine
+            if status == "done" and self.hosted:          # a moment for their model to choose again
+                linger = float(self.world.host_settings.get("decide_every_seconds", 10.0))
+                self.plan.appendleft(("wait", linger))
+
+    def observation(self) -> Observation:
+        """What this person senses, egocentric like a being's ``Observation``: what their
+        eyes see now (their wide field), and everything heard, sounded and felt since the
+        last one. Built for their runner; nothing in it is the world's truth."""
+        world, me = self.world, self.agent
+        seen = world.perceive(me, PERSON_FIELD_OF_VIEW, PERSON_VERTICAL_VIEW) if me.present else []
+        touching = [t for t in (me.holding, me.seat) if t]
+        touching += [c for c in me.contacts if c not in touching]
+        body = Body(position=(round(me.x, 4), round(me.y, 4), round(me.base_z, 4)),
+                    heading=round(_wrap(me.heading), 4), gaze=(round(me.gaze_yaw, 4), round(me.gaze_pitch, 4)),
+                    posture=me.posture, speed=round(me.speed, 4), holding=me.holding, touching=touching,
+                    asleep=me.asleep)
+        media = []
+        if getattr(world, "activities", None) is not None and me.present and not me.asleep:
+            media = world.activities.media(me, seen)
+            for m in media:
+                m.frame, m.frame_size = None, 0
+        obs = Observation(agent=me.name, tick=world.tick, clock=round(world.clock, 4), day=world.day, seen=seen,
+                          heard=list(self._sensed_heard), sounds=list(self._sensed_sounds.values()), body=body,
+                          events=list(self._sensed_events), media=media)
+        self._sensed_events, self._sensed_heard, self._sensed_sounds = [], [], {}
+        return obs
+
+    def perception(self) -> Dict[str, object]:
+        """One message for the runner: the observation, and this person's own state —
+        their routine, goal, what was said to them, and their beliefs (what they saw,
+        did or were told; never the world's truth)."""
+        from .minds import TemplateMind
+
+        world, me = self.world, self.agent
+        words = TemplateMind()
+        beliefs = []
+        for thing_id, belief in sorted(self.beliefs.items()):
+            entry = {"thing": thing_id, "kind": _kind(world, thing_id), "source": belief.source,
+                     "tick": belief.tick, "zone": belief.zone}
+            if belief.where is None:
+                entry["where"], entry["words"] = None, "not where they last saw it"
+            else:
+                holder = world.agents.get(belief.where)
+                entry["where"] = holder.name if holder is not None else belief.where
+                entry["words"] = words.place_words(self, belief)
+            beliefs.append(entry)
+        person = {
+            "name": me.name, "present": me.present, "asleep": me.asleep, "scripted": self.scripted,
+            "hosted": self.hosted, "routine": self.routine, "doing": self.doing,
+            "room": world.place.zone_at(me.x, me.y) if me.present else "away",
+            "goal": dict(self.goal["goal"]) if self.goal is not None else None,
+            "goal_events": list(self.goal_events), "addressed": list(self.addressed),
+            "awaiting": sorted(self._awaiting), "beliefs": beliefs,
+            "inside": {k: list(v) for k, v in self.inside.items()},
+        }
+        self.goal_events, self.addressed = [], []
+        return {"observation": self.observation().to_dict(), "person": person}
+
     # ----------------------------------------------------------------- steps --
     def _run(self) -> Action:
         for _ in range(8):                         # instantaneous steps chain within a tick
+            if self.goal is not None and not self.plan:
+                self._end_goal("done", "")         # the goal is done: the routine carries on
             if not self.plan:
                 if not self.scripted:
                     self.doing = "idle"
@@ -568,6 +812,15 @@ class Person:
             return self._fetch(step[1])
         if kind == "put":
             return self._put(step[1], step[2] if len(step) > 2 else None)
+        if kind in ("open", "close"):
+            return self._open_close(str(step[1]), kind)
+        if kind == "give":
+            return self._give(str(step[1]), str(step[2]))
+        if kind == "rest":
+            return self._rest(str(step[1]))
+        if kind == "look":
+            self.look(fov=2.0 * math.pi)
+            return True, None
         if kind == "put_away":
             if me.holding and me.holding in world.things:
                 home = world.things[me.holding].home
@@ -642,6 +895,90 @@ class Person:
             if abs(_wrap(want - me.heading)) < 0.5:
                 step = 0.3
         return False, Action(turn=turn, forward=step)
+
+    def _open_close(self, target: str, verb: str) -> Tuple[bool, Optional[Action]]:
+        """Go up to a door or a box and open or close it."""
+        world, me = self.world, self.agent
+        kind, obj = world.resolve(me, target)
+        if kind not in ("door", "thing") or (kind == "thing" and not obj.lid):
+            return True, None
+        if obj.open == (verb == "open"):
+            return True, None
+        if kind == "door":
+            (ax, ay), (bx, by) = obj.a, obj.b
+            mx, my = (ax + bx) / 2.0, (ay + by) / 2.0
+            nx, ny = -(by - ay), bx - ax
+            norm = math.hypot(nx, ny) or 1.0
+            nx, ny = nx / norm, ny / norm
+            if (me.x - mx) * nx + (me.y - my) * ny < 0:
+                nx, ny = -nx, -ny
+            centre = (mx, my)
+            spot = (mx + 0.6 * nx, my + 0.6 * ny)
+        else:
+            centre = world.thing_position(obj)[:2]
+            spot = self.state.get("spot") or self.stand_near(*centre)
+        self.state["spot"] = spot
+        if not world._within_reach(me, kind, obj):
+            done, action = self._goto(spot)
+            if not done:
+                return False, action
+        turned, action = self._face(centre)
+        if not turned:
+            return False, action
+        return True, Action(verb=verb, target=target)
+
+    def _give(self, thing_id: str, to: str) -> Tuple[bool, Optional[Action]]:
+        """Take what they hold to someone and hand it over."""
+        world, me = self.world, self.agent
+        if me.holding != thing_id:
+            return True, None                         # they could not get it
+        other = world.agents.get(to) or (world.agent(to) if to in world.names else None)
+        if other is None or not other.present or other is me:
+            return True, None
+        if not world._within_reach(me, "agent", other):
+            tries = self.state.get("tries", 0)
+            if tries > 6:
+                return True, None                     # they keep moving away
+            done, action = self._goto(other.id)
+            if not done:
+                return False, action
+            self.state = {"tries": tries + 1}
+            if not world._within_reach(me, "agent", other):
+                return False, None
+        turned, action = self._face(other.id)
+        if not turned:
+            return False, action
+        return True, Action(verb="put", target=other.id)
+
+    def _rest(self, furniture: str) -> Tuple[bool, Optional[Action]]:
+        """Lie down in their own bed and sleep; woken, they stay awake while someone
+        talks to them, then sleep again. Never done: the routine's next part ends it."""
+        world, me = self.world, self.agent
+        if me.asleep:
+            return False, Action()
+        if furniture not in world.furniture:
+            return False, Action()
+        if me.seat == furniture and me.posture == "lying":
+            awake = self.state.get("awake", 0) + 1
+            self.state["awake"] = awake
+            recent = max(self.conversing.values(), default=-10_000)
+            if awake >= 150 and world.tick - recent >= 150:
+                self.state["awake"] = 0
+                return False, Action(verb="sleep")
+            return False, Action()
+        if world.tick < self.state.get("retry", 0):
+            return False, Action()
+        if me.posture != "standing" and me.seat != furniture:
+            return False, Action(verb="stand")
+        done, action = self._goto(furniture)
+        if not done:
+            return False, action
+        furn = world.furniture[furniture]
+        turned, action = self._face(furn.center)
+        if not turned:
+            return False, action
+        self.state = {"retry": world.tick + 50}       # if it is taken, try again in a while
+        return False, Action(verb="lie", target=furniture)
 
     def _leave(self) -> Tuple[bool, Optional[Action]]:
         world, me = self.world, self.agent

@@ -5,12 +5,19 @@
 #     e.g. a small model on a phone or a PC; the person's character and *only their own
 #     beliefs* go into the prompt. Answers arrive asynchronously; on error or timeout the
 #     template answer is used.
-# Which person talks through which model is configured in ONE place, world/minds.json (read
-# by default when it exists; --minds PATH for another; world/people_minds.py documents it).
-# Every endpoint is probed when the world starts (GET <base>/models): a person whose model
-# does not answer talks with templates, and the endpoint is tried again every retry_seconds.
-# (--mind URL, and a person's "mind" in data/people.json, are still honoured where the
-# configuration names no model for them.)
+# Which person talks through which model is configured in ONE place: each person's "mind"
+# in the household file, world/household.json (--household PATH for another), which the
+# reference world and the person-runner read too; its "minds" section says how they are
+# used (timeout, max_tokens, retry_seconds; world/people_minds.py documents it). --mind URL
+# is the endpoint for a person whose card names none. Every endpoint is probed when the
+# world starts (GET <base>/models): a person whose model does not answer talks with
+# templates, and the endpoint is tried again every retry_seconds. An endpoint must be on
+# the home network (private, loopback, link-local or a private overlay, as
+# world/home_network.py); any other is refused and the template answers.
+# What they are (the owner's decision): asked what they are, every mind answers with the
+# deflection to the owner and no model is asked; a model's line that claims to be human or
+# reveals a model is replaced by the deflection (people.gd: asks_nature, guard).
+# The fuller way to give each person a model is the person-runner (python -m world.people_host).
 extends Node
 
 const C = preload("res://scripts/consts.gd")
@@ -22,9 +29,6 @@ var key_env = ""
 var timeout = 12.0
 var max_tokens = 90
 var retry_seconds = 300.0
-var config_path = ""
-var people_config: Dictionary = {}     # person name -> {url, model, key_env}
-var default_endpoint: Dictionary = {}
 var reachable: Dictionary = {}         # endpoint base -> true | false (absent: not known yet)
 var checked: Dictionary = {}           # endpoint base -> seconds when last probed
 var refused: Dictionary = {}           # endpoint bases outside the home network (said once)
@@ -39,7 +43,6 @@ static func make(opts: Dictionary) -> Node:
 	m.url = str(opts.get("mind", "")).trim_suffix("/")
 	m.model = str(opts.get("mind_model", "local"))
 	m.key_env = str(opts.get("mind_key_env", ""))
-	m.load_config(str(opts.get("minds", "")))
 	return m
 
 
@@ -51,12 +54,19 @@ static func base_of(endpoint_url: String) -> String:
 
 
 static func home_address(address: String) -> bool:
-	# A private, loopback, link-local or private-overlay (100.64.0.0/10) address.
-	if address.find(":") >= 0:
-		var a6 = address.to_lower()
-		return a6 == "::1" or a6.begins_with("fc") or a6.begins_with("fd") or a6.begins_with("fe8") \
-			or a6.begins_with("fe9") or a6.begins_with("fea") or a6.begins_with("feb")
-	var q = address.split(".")
+	# A private, loopback, link-local or private-overlay (100.64.0.0/10) address — the same
+	# ranges as world/home_network.py.
+	var low = address.strip_edges().to_lower()
+	if low.contains(":"):
+		if low == "::1":
+			return true
+		if low.begins_with("::ffff:"):
+			return home_address(low.substr(7))
+		for prefix in ["fe8", "fe9", "fea", "feb", "fc", "fd"]:
+			if low.begins_with(prefix):
+				return true
+		return false
+	var q = low.split(".")
 	if q.size() != 4:
 		return false
 	var a = int(q[0])
@@ -86,39 +96,25 @@ static func home_network(base: String) -> bool:
 	return true
 
 
-func load_config(path: String) -> void:
-	if path == "" or path == "true":
-		var guess = ProjectSettings.globalize_path("res://").path_join("../minds.json").simplify_path()
-		path = guess if FileAccess.file_exists(guess) else ""
-	if path == "":
+func load_settings() -> void:
+	# How the people's models are used when they only talk: the household file's "minds".
+	var People = load("res://scripts/people.gd")
+	var settings = People.data().get("minds", {})
+	if typeof(settings) != TYPE_DICTIONARY:
 		return
-	if not FileAccess.file_exists(path):
-		push_warning("no minds configuration at %s: the people talk with templates" % path)
-		return
-	var data = JSON.parse_string(FileAccess.get_file_as_string(path))
-	if typeof(data) != TYPE_DICTIONARY:
-		push_warning("%s is not a JSON object: the people talk with templates" % path)
-		return
-	config_path = path
-	default_endpoint = data.get("default", {}) if typeof(data.get("default", {})) == TYPE_DICTIONARY else {}
-	people_config = data.get("people", {}) if typeof(data.get("people", {})) == TYPE_DICTIONARY else {}
-	timeout = float(data.get("timeout", timeout))
-	max_tokens = int(data.get("max_tokens", max_tokens))
-	retry_seconds = float(data.get("retry_seconds", retry_seconds))
-	print("people's minds: %s" % path)
+	timeout = float(settings.get("timeout", timeout))
+	max_tokens = int(settings.get("max_tokens", max_tokens))
+	retry_seconds = float(settings.get("retry_seconds", retry_seconds))
 
 
 func endpoint_for(person) -> Dictionary:
-	# The configuration's entry for this person, else its default; else the person's own
-	# "mind" in people.json; else --mind. {} means templates.
+	# The person's own "mind" on their card in the household file; else --mind. {} means
+	# templates.
 	var name_: String = person.agent.name
 	var spec: Dictionary = {}
-	if people_config.has(name_) and typeof(people_config[name_]) == TYPE_DICTIONARY:
-		spec = people_config[name_]
-	elif str(default_endpoint.get("url", "")) != "":
-		spec = default_endpoint
-	elif person.character.get("mind", {}).has("url"):
-		spec = person.character["mind"]
+	var own = person.character.get("mind", {})
+	if typeof(own) == TYPE_DICTIONARY and str(own.get("url", "")) != "":
+		spec = own
 	elif mode == "llm":
 		spec = {"url": url, "model": model, "key_env": key_env}
 	if not base_of(str(spec.get("url", ""))).begins_with("http"):
@@ -134,11 +130,12 @@ func endpoint_for(person) -> Dictionary:
 
 
 func _ready() -> void:
-	# Probe every configured endpoint once the world has its people.
+	# Probe every configured endpoint once the world has its people (and its household file).
 	await get_tree().process_frame
 	var world = get_parent()
 	if world == null or not ("people" in world):
 		return
+	load_settings()
 	for p in world.people.values():
 		var e = endpoint_for(p)
 		if e.is_empty():
@@ -183,6 +180,9 @@ func poll(person) -> Array:
 
 
 func reply(person, speaker, text: String) -> String:
+	var People = load("res://scripts/people.gd")
+	if People.asks_nature(text):
+		return People.nature()["deflection"]
 	var e = endpoint_for(person)
 	if not e.is_empty():
 		var b: String = e["base"]
@@ -235,6 +235,8 @@ func answer(person, asker, question: String) -> String:
 	var q = question.to_lower()
 	var w = C.words(question)
 	var People = load("res://scripts/people.gd")
+	if People.asks_nature(question):
+		return People.nature()["deflection"]
 	var thing = _find_thing(world, w)
 	# Someone tells them where a thing is: "the ball is in the box".
 	for i in w.size():
@@ -354,10 +356,11 @@ func _ask_llm(person, speaker, text: String, endpoint: String, model_name: Strin
 	var world = person.world
 	var me = person.agent
 	var who: String = speaker.name if me.known.has(speaker.id) else "someone you don't know yet"
+	var People = load("res://scripts/people.gd")
 	var system = ("You are %s, %s, living in an ordinary house with a garden. You are talking aloud to %s. " +
 		"Reply in one or two short spoken sentences, in character. Only state facts about where things are " +
-		"from 'What you know' below; if you don't know, say so. Never mention being an AI.\n\nWhat you know:\n%s") % [
-		me.name, person.character.get("description", "a person"), who, _facts(person)]
+		"from 'What you know' below; if you don't know, say so. %s\n\nWhat you know:\n%s") % [
+		me.name, person.character.get("description", "a person"), who, People.nature()["rule"], _facts(person)]
 	var messages = [{"role": "system", "content": system}]
 	for line in person.history.slice(maxi(0, person.history.size() - 8)):
 		messages.append({"role": "assistant" if line[0] == me.name else "user", "content": "%s: %s" % [line[0], line[1]] if line[0] != me.name else str(line[1])})
@@ -371,6 +374,11 @@ func _ask_llm(person, speaker, text: String, endpoint: String, model_name: Strin
 	add_child(http)
 	var fallback = answer(person, speaker, text)
 	var id: String = me.id
+	if not home_network(endpoint):
+		push_warning("refused %s's model endpoint %s: not on the home network" % [me.name, endpoint])
+		_ready_replies.get_or_add(id, []).append(fallback)
+		http.queue_free()
+		return
 	_pending[id] = int(_pending.get(id, 0)) + 1
 	http.request_completed.connect(func(result: int, code: int, _h, data: PackedByteArray):
 		var said = ""
@@ -383,6 +391,7 @@ func _ask_llm(person, speaker, text: String, endpoint: String, model_name: Strin
 		if said == "":
 			said = fallback
 			reachable[endpoint] = false            # it failed: templates until it answers again
+		said = People.guard(said, me.name)[0]
 		_ready_replies.get_or_add(id, []).append(said.left(300))
 		_pending[id] = int(_pending.get(id, 1)) - 1
 		http.queue_free())

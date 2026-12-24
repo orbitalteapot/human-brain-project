@@ -198,8 +198,11 @@ class World(WorldClient):
     clock: ``"sim"`` — time moves ``TICK_SECONDS`` per tick from ``start`` on ``day``;
         ``"real"`` — the time of day is the machine's local clock (``now`` overrides it),
         so night in the world is the being's real night.
-    people: the household (Mara, Teo, Ilse) with their routines; ``False`` for an
-        empty house; or a list of ``people.Character``.
+    people: the household (Mara, Teo, Ilse and Nell, the housemate) with their
+        routines; ``False`` for an empty house; or a list of ``people.Character``.
+    household: the household file (``world/household.json`` by default): role cards,
+        routines, plans, the goals a hosted person may choose, and the rule about what
+        they are. The realistic world reads the same file.
     eyes: render a first-person view for beings (``view_size`` square RGB).
     reveal_reflections: ``Seen.reflection`` is set for what is seen in a mirror and
         the reflection keeps the thing's id. ``False`` makes a reflection look like any
@@ -219,7 +222,7 @@ class World(WorldClient):
                  people=True, place: Optional[Place] = None, eyes: bool = False,
                  view_size: int = 224, reveal_reflections: bool = True, weather: bool = False,
                  now: Optional[Callable[[], dt.datetime]] = None, mind=None, library=None,
-                 activities: bool = True, media_frames: int = 224):
+                 activities: bool = True, media_frames: int = 224, household=None):
         if clock not in ("sim", "real"):
             raise ValueError("clock is 'sim' or 'real'")
         self.seed = seed
@@ -259,10 +262,16 @@ class World(WorldClient):
         self._renderer = None
         self.people: Dict[str, object] = {}
         from .minds import TemplateMind
+        from .nature import Nature
+        from .people import Person, character_of, load_household, plans_of
+        self.household = load_household(household)
+        self.plans = plans_of(self.household)
+        self.nature = Nature(self.household.get("nature"))
+        self.host_settings: Dict[str, object] = dict(self.household.get("host", {}))
         self.mind = mind if mind is not None else TemplateMind()
         if people:
-            from .people import Person, household
-            characters = household() if people is True else list(people)
+            characters = ([character_of(card) for card in self.household.get("household", [])]
+                          if people is True else list(people))
             for character in characters:
                 agent = self._spawn(character.name, "person", height=character.height,
                                     color=character.color)
@@ -438,6 +447,8 @@ class World(WorldClient):
             raise ValueError("a body joins as a 'being' or a 'visitor'")
         if name in self.names:
             agent = self.agents[self.names[name]]
+            if agent.kind == "person":
+                raise ValueError(f"{name} is one of the people of the house")
             agent.present = True
         else:
             agent = self._spawn(name, kind, color=(0.2, 0.45, 0.75) if kind == "being" else (0.75, 0.3, 0.3),

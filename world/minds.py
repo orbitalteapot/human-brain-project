@@ -11,7 +11,13 @@ endpoint (``url``) or a plain callable. Questions about where things are, what i
 box and who someone is are still answered by the templates, so a model cannot leak the
 truth; the model's prompt carries the person's beliefs, not the world. Calls run in a
 background thread and the reply is spoken a few ticks later; any failure falls back to
-the templates. It is never required.
+the templates. It is never required. (The fuller way to give each person a model of
+their own is the person-runner, ``world/people_host.py``.)
+
+**What they are** (the owner's decision, ``world/nature.py``): asked what they are —
+"what are you?", "are you human?" — every mind answers with the deflection ("That's a
+question for the owner."), never a model; a model's line that claims to be human or
+reveals a model is replaced by it. An endpoint must be on the home network.
 """
 
 from __future__ import annotations
@@ -120,7 +126,11 @@ class TemplateMind:
 
     # --------------------------------------------------------------- answers --
     def grounded(self, person, asker, text: str) -> Optional[str]:
-        """Answers that must come from beliefs: where, what is inside, who, when."""
+        """Answers that must come from beliefs: where, what is inside, who, when; and
+        what they are, which is the owner's to answer."""
+        nature = getattr(person.world, "nature", None)
+        if nature is not None and nature.asks(text):
+            return nature.deflection
         words = _words(text)
         joined = " ".join(words)
         me = person.agent
@@ -263,6 +273,11 @@ class TemplateMind:
 
     @staticmethod
     def activity(person) -> str:
+        plan = getattr(person.world, "household", {}).get("plans", {}).get(person.doing)
+        if isinstance(plan, dict) and plan.get("doing"):
+            return str(plan["doing"])
+        if str(person.doing).startswith("goal:"):
+            return "busy"
         return {
             "read": "reading my book", "garden": "working in the garden", "lunch": "having lunch",
             "light_fire": "keeping the fire going", "evening": "tidying the kitchen",
@@ -285,6 +300,9 @@ class LLMMind(TemplateMind):
                  max_tokens: int = 80):
         if url is None and call is None:
             raise ValueError("an LLM mind needs a url or a callable")
+        if url is not None:
+            from .home_network import check_url
+            check_url(url, "people's model endpoint")        # nothing leaves the house
         self.url, self.model, self.api_key = url, model, api_key
         self.call, self.timeout, self.max_tokens = call, timeout, max_tokens
         self._ready: Dict[str, "queue.Queue[str]"] = {}
@@ -297,11 +315,12 @@ class LLMMind(TemplateMind):
             if belief.where is not None:
                 beliefs.append(f"the {self.kind(person, thing_id)} is {self.place_words(person, belief)}")
         lines = [f"{s}: {t}" for _, s, t in list(world.transcript)[-8:]]
+        rule = getattr(getattr(world, "nature", None), "rule", "")
         system = (
             f"You are {person.agent.name}, a person in a small house with a garden. You are "
             f"{self.activity(person)}. It is {self.time_words(world.clock)}. As far as you know: "
             + "; ".join(beliefs) + ". Answer in one or two short, warm, plain sentences. Never "
-            "claim to know where something is beyond what you believe.")
+            "claim to know where something is beyond what you believe. " + rule)
         who = speaker.name if speaker is not None and speaker.id in person.agent.known else "someone"
         return [{"role": "system", "content": system},
                 {"role": "user", "content": "Recent talk:\n" + "\n".join(lines) + f"\n{who} says: {text}"}]
@@ -311,10 +330,12 @@ class LLMMind(TemplateMind):
             return str(self.call(messages)).strip()
         body = json.dumps({"model": self.model, "messages": messages, "max_tokens": self.max_tokens,
                            "temperature": 0.7}).encode()
+        from .home_network import opener
+
         request = urllib.request.Request(self.url, body, {"Content-Type": "application/json"})
         if self.api_key:
             request.add_header("Authorization", f"Bearer {self.api_key}")
-        with urllib.request.urlopen(request, timeout=self.timeout) as response:
+        with opener().open(request, timeout=self.timeout) as response:   # no proxies, no redirects
             data = json.loads(response.read())
         return data["choices"][0]["message"]["content"].strip()
 
@@ -341,6 +362,10 @@ class LLMMind(TemplateMind):
     def poll(self, person) -> List[str]:
         box = self._ready.get(person.agent.id)
         out = []
+        nature = getattr(person.world, "nature", None)
         while box is not None and not box.empty():
-            out.append(box.get_nowait())
+            line = box.get_nowait()
+            if nature is not None:
+                line, _ = nature.guard(line, person.agent.name)     # never human, never a model
+            out.append(line)
         return out

@@ -3,7 +3,8 @@
 One life: a developmental brain on the **DGX Spark** that lives, with a body, in a
 realistic house served by the **world PC**, sees through frozen encoders on a **GPU PC**,
 learns language from a teacher on that GPU PC, sleeps 01:00–05:00 every night, and that
-you visit as a person in its world. The people of the house (Mara, Teo, Ilse) talk
+you visit as a person in its world. The people of the house (Mara, Teo, Ilse and Nell,
+the housemate who lives there) talk
 through small models on **phones or small PCs**. Everything stays on your home network:
 **the being's world never reaches the internet** (only you, at set-up, download software,
 weights and assets).
@@ -40,7 +41,7 @@ illumination. `python scripts/screenshots.py --out docs` makes both again.*
  └──────┬─────────────────────────┘
         │ HTTP :8080 / :11434 (OpenAI-compatible)
  ┌──────┴──────── phones / small PCs ───────────────────────────────────────────┐
- │ llama-server (or Ollama): the people's models (world/minds.json); optionally │
+ │ llama-server (or Ollama): the people's models (world/household.json); and   │
  │ an aux brain the being may consult (python -m brain.distributed worker --aux) │
  └───────────────────────────────────────────────────────────────────────────────┘
 ```
@@ -52,13 +53,14 @@ illumination. `python scripts/screenshots.py --out docs` makes both again.*
 | GPU PC | 12 GB card (teacher 4-bit ~5.5 GB + DINOv2-B + Whisper turbo); can be the world PC if it has 16 GB+ | feature host, teacher host |
 | Phones / small PCs | Android with 6–8 GB RAM (Termux) for a 1.7B Q4 model; any 8 GB PC with Ollama | the people's models; aux brains |
 
-The people's models are configured in **one place**, `world/minds.json` (copy
-`world/minds.example.json`): an OpenAI-compatible base URL and model per person. They are
-probed when the world starts; a person whose model does not answer talks with templates
-(grounded in that person's beliefs) and is tried again every five minutes. An endpoint
-outside private address ranges is refused, and `system_check.py` marks it red. (The
-people are to become small role-playing agents that also decide what to do; that is a
-later step — the phones and small PCs here are where their models will run.)
+The people's models are configured in **one place**, the household file
+`world/household.json` that both worlds read: each person's `mind` on their role card, an
+OpenAI-compatible base URL and model. They are probed when the world starts; a person whose
+model does not answer talks with templates (grounded in that person's beliefs) and is tried
+again every five minutes. An endpoint outside private address ranges is refused, and
+`system_check.py` marks it red. To have them also *act* on their own — choose what to do
+from their role cards — run the person-runner beside the world (`python -m
+world.people_host`, `docs/people.md`), which uses the same `mind`.
 
 ## What each machine must reach
 
@@ -89,7 +91,7 @@ pip install -r requirements.txt
 ```bash
 python world/realistic/get_godot.py                       # Godot 4 (SHA-512 checked) into world/realistic/bin/
 python world/realistic/fetch_assets.py                    # CC0 materials, sky, furniture (2K); --res 4k with 16 GB VRAM
-cp world/minds.example.json world/minds.json              # then put in the phones' addresses (step 3)
+# the phones' addresses go into world/household.json, each person's "mind" (step 3)
 GODOT=$(python world/realistic/get_godot.py --print)
 python -m world.library serve --root /mnt/nas/library --port 8810 &   # your films, books, music
 $GODOT --path world/realistic -- --server --port 8800 --quality high \
@@ -147,7 +149,7 @@ back as features; the Spark never runs a frozen encoder unless you start it with
 
 ### 3. Phones and small PCs: the people's models (and aux brains)
 
-On an Android phone (Termux) — one per person, or one phone for all three:
+On an Android phone (Termux) — one per person, or one phone for several:
 
 ```bash
 pkg install llama-cpp
@@ -156,9 +158,12 @@ llama-server -m qwen3-1.7b-q4_k_m.gguf --host 0.0.0.0 --port 8080 -c 4096 -t 4
 ```
 
 or on a small PC, `ollama pull qwen3:1.7b && OLLAMA_HOST=0.0.0.0 ollama serve`. Put each
-address in `world/minds.json` on the world PC (`"Mara": {"url":
-"http://192.168.1.31:8080/v1", "model": "qwen3-1.7b"}`) and restart the world server; it
-prints who talks through which model. Keep the phone charging and on the home Wi-Fi.
+address on that person's card in `world/household.json` on the world PC (`{"name": "Mara",
+..., "mind": {"url": "http://192.168.1.31:8080/v1", "model": "qwen3-1.7b"}}`) and restart
+the world server; it prints who talks through which model. For people who also act on
+their own, start the person-runner on the world PC too: `python -m world.people_host
+--world ws://127.0.0.1:8800/ws` (it finds the world's admin token there). Keep the phone
+charging and on the home Wi-Fi.
 
 An **aux brain** (a small model the being itself may consult, `--consult`) is the same
 server on `127.0.0.1` plus the device worker: `python -m brain.distributed worker --join
@@ -214,8 +219,9 @@ In this order:
 2. World PC: `get_godot.py`, `fetch_assets.py`, start the world server; it prints where
    its admin token is (`world/realistic/.admin-token`); copy that file to the Spark
    (`chmod 600`).
-3. Phones / small PCs: `llama-server --host 0.0.0.0` (or Ollama); fill `world/minds.json`
-   on the world PC; restart the world server and read who talks through which model.
+3. Phones / small PCs: `llama-server --host 0.0.0.0` (or Ollama); fill each person's
+   `mind` in `world/household.json` on the world PC; restart the world server and read who
+   talks through which model; start `python -m world.people_host` beside it.
 4. Spark: `preflight.py`, `fetch_corpora.py`, the coordinator; `pair --name gpu-pc` (and
    any aux-brain phone).
 5. GPU PC: start the feature host and the teacher host with their join codes.

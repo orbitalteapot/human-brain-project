@@ -75,5 +75,7 @@ filmqa_results.json
 # What a running being writes: its tools (approved and pending) and their sandboxes
 workspace/
 
-# The owner's machines: which model each person of the house talks through (copy world/minds.example.json)
-world/minds.json
+# The reference world's admin token (world/server.py) and what the people of the house
+# remember (world/people_host.py --memory): the owner's, never committed
+world/.admin-token
+world/.people/

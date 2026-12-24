@@ -18,8 +18,9 @@ request is sent once more. ``timeout`` bounds every wait.
 The realistic world's extensions (ignored by the reference server, never sent to a being's
 own connection) are reached through a separate admin connection: ``hello``, ``scenario``,
 ``scenario_result``, ``ask``, ``advance``, ``snapshot``, ``set_time``, ``log``, ``say_as``,
-``mark``, ``cover_mirror``, ``place``, ``needs``, and (API 2) ``control`` (the
-television's and the radio's remote) and ``catalogue``. A being with no name yet joins
+``mark``, ``cover_mirror``, ``place``, ``needs``, ``household`` (the household file as
+the world loaded it), and (API 2) ``control`` (the television's and the radio's remote)
+and ``catalogue``. A being with no name yet joins
 with ``unnamed=True`` and is given one with ``rename``. ``audio=True`` asks for the
 owner's voice as sound: PCM16
 chunks heard by a body arrive in ``world.audio[name]`` as ``(meta, bytes)``.
@@ -343,6 +344,10 @@ class RealisticWorld(WorldClient):
 
     def hello(self) -> Dict[str, Any]:
         return self._call("hello")
+
+    def household(self) -> Dict[str, Any]:
+        """The household file as this world loaded it, its people now, and lines it guarded."""
+        return self._call("household")
 
     def scenario(self, name: str, **options) -> Dict[str, Any]:
         return self._call("scenario", name=name, options=options)["result"]

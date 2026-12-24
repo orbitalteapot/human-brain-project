@@ -119,6 +119,8 @@ func setup(options: Dictionary) -> void:
 	activities.setup(self, str(opts.get("library", "")))
 	mind = Minds.make(opts)
 	add_child(mind)
+	if str(opts.get("household", "")) != "":
+		People.household_path = str(opts["household"])         # else world/household.json
 	if bool(opts.get("people", true)):
 		for character in People.household():
 			var agent = _spawn(character["name"], "person", float(character["height"]), C.color_of(character["color"]))
