@@ -102,6 +102,7 @@ def test_a_crash_mid_row_loses_only_that_row(tmp_path):
     with path.open("a") as handle:
         handle.write('{"seq": 3, "t": 1, "kind": "no')               # cut off by a crash
     assert not rec.verify(tmp_path).ok
+    assert rec.verify(tmp_path, live=True).ok, "a row being written is not a break"
     with _record(tmp_path, clock) as record:                            # the next start repairs
         record.event("note", {"text": "after"})
     assert rec.verify(tmp_path).ok
@@ -141,6 +142,8 @@ def test_sessions_mark_their_rows_and_say_whether_to_learn(tmp_path):
     assert info["title"] == "Mirror visit" and info["learn"] is False and info["ended"]
     inside = [r["kind"] for r in rec.session_rows(tmp_path, sid)]
     assert inside == ["session.begin", "marker", "heard", "session.end"]
+    ends = [r for r in rec.session_rows(tmp_path, sid) if r["kind"].startswith("session.")]
+    assert [r["data"]["id"] for r in ends] == [sid, sid]
     assert [i["id"] for i in rec.list_sessions(tmp_path)] == [sid]
 
 
@@ -231,3 +234,13 @@ def test_listeners_see_each_row_and_a_failing_one_is_dropped(tmp_path):
     assert kinds == ["day.begin", "record.open", "state", "welfare", "note", "state"]
     assert seen == ["state", "welfare", "state"]
     assert rec.verify(tmp_path).ok
+
+
+def test_an_action_aimed_at_a_person_can_be_forgotten(tmp_path):
+    with _record(tmp_path, Clock()) as record:
+        row = record.event("action", {"verb": "wave", "target": "Anna", "move": 0.0}, who="entity")
+    assert "target" in row["salt"]
+    before = row["hash"]
+    rec.erase(row, ["target"])
+    assert row["data"] == {"verb": "wave", "target": rec.FORGOTTEN, "move": 0.0}
+    assert rec.row_hash(row) == before
