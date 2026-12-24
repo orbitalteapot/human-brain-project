@@ -482,10 +482,10 @@ capsules that slide along what they hit.
 * **The sun**: `--sun solar` gives real day lengths. The default reproduces the reference
   curve, so light, warmth and sight agree with it.
 * **Who saw it done.** Someone who sees a person put, take, drop or give a thing knows where
-  it went and that the person knows it, in both worlds. Here the person who did it, seeing
-  them watch, also knows at once that they saw it; the reference world leaves that to the
-  person's next look round, which a box closed straight after can come too late for (its
-  true-belief control gets the same answer, by its timing).
+  it went and that the person knows it, in both worlds; and the person who did it, seeing
+  them watch, knows at once that they saw it, in both worlds too (the reference world used
+  to leave that to the person's next look round, which a box closed straight after can
+  come too late for).
 
 ## Licences
 

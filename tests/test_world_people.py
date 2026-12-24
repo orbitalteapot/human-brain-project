@@ -427,10 +427,49 @@ def test_godot_a_person_turns_to_what_they_put_a_thing_in():
 def test_godot_a_person_seeing_it_done_knows_and_one_who_does_not_does_not():
     """The reference world's witness, in Godot: who sees someone put a thing somewhere knows
     where it went at once, and that they know it (second order); who does not, does not. The
-    one who did it, seeing them watch, knows they saw it (Godot does not wait for a look)."""
+    one who did it, seeing them watch, knows they saw it (as the reference world now does)."""
     out = godot_people_checks("witness")
     assert out["on"] == "basket" and out["mara_before"] != "basket"
     assert out["mara"] == "basket" and out["mara_of_teo"] == "basket"
     assert out["ilse"] != "basket"
     assert out["teo_of_mara"] == "basket" and out["teo_of_ilse"] != "basket"
     assert "Teo thinks the ball is in the basket" in out["asked"]
+
+
+def _teo_puts_the_ball_away(mara_at):
+    world = World(start="16:00", seed=1)
+    world.join("Ada")
+    for p in world.people.values():
+        p.do([])
+        p.agent.present = True
+    world.place_agent("Mara", *mara_at)
+    world.place_agent("Ilse", 8.6, 6.6, 0.0)                    # in the kitchen
+    world.place_agent("Teo", 3.4, 1.0, math.pi)
+    teo, mara = world.person("Teo"), world.person("Mara")
+    teo.do([("fetch", "ball"), ("put", "ball", "basket")])
+    for _ in range(int(40 / TICK_SECONDS)):
+        world.act("Ada", Action())
+        if world.things["ball"].on == "basket":
+            break                                               # the tick it was put: no look since
+    assert world.things["ball"].on == "basket"
+    return teo, mara, world.person("Ilse")
+
+
+def _thinks(person, other, thing="ball"):
+    return getattr(person.others.get(other.agent.id, {}).get(thing), "where", None)
+
+
+def test_the_one_who_put_it_away_knows_who_saw_them_at_once():
+    """As in Godot: the one who put a thing away, seeing someone watch, knows at once that
+    they saw it (A believes B believes what B could see while A saw B). Before, the
+    reference world left that to the doer's next look, which a box closed straight after
+    can come too late for (the true-belief control then hung on one tick's timing). With
+    their back to the watcher, they do not know it."""
+    teo, mara, ilse = _teo_puts_the_ball_away((4.0, 3.9, -math.pi / 2))     # face to face
+    assert teo.sees(mara.agent) and mara.sees(teo.agent)
+    assert _thinks(mara, teo) == "basket" and _thinks(teo, mara) == "basket"
+    assert _thinks(teo, ilse) != "basket"
+
+    teo, mara, _ = _teo_puts_the_ball_away((1.6, 1.0, 0.0))                  # behind his back
+    assert mara.sees(teo.agent) and not teo.sees(mara.agent)
+    assert _thinks(mara, teo) == "basket" and _thinks(teo, mara) != "basket"

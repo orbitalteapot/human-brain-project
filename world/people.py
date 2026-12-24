@@ -330,6 +330,12 @@ class Person:
         truth = self._truth(thing)
         self.beliefs[thing_id] = truth
         self.others.setdefault(actor.id, {})[thing_id] = truth
+        # And the one who did it, seeing me watch, knows I saw it (A believes B believes
+        # what B could see while A saw B), at once: a box closed straight after leaves no
+        # look in which to learn it (as in Godot, world/realistic/scripts/people.gd).
+        doer = world.people.get(actor.id)
+        if doer is not None and doer is not self and doer.sees(me):
+            doer.others.setdefault(me.id, {})[thing_id] = truth
         box = world.things.get(thing.on) if thing.on in world.things else None
         if box is not None and box.lid:
             kinds = self.inside.setdefault(box.id, [])
