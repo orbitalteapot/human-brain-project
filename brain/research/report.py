@@ -68,8 +68,8 @@ def _record_card(data: ResearchData, extra: str = "") -> str:
     unverified = int((~data.events["verified"].fillna(False).astype(bool)).sum()) if not data.events.empty else 0
     head = data.head or {}
     prov = data.provenance
-    rows = [[c.when(r.t), r.kind, (r.commit or "")[:12], "yes" if r.dirty else "no" if r.dirty is False else "",
-             r.checkpoint or "", r.checkpoint_fingerprint or ""] for r in prov.itertuples()] if not prov.empty else []
+    rows = [[c.when(r.t), r.kind, _s(r.commit)[:12], _yes(r.dirty), _s(r.checkpoint), _s(r.checkpoint_fingerprint)]
+            for r in prov.itertuples()] if not prov.empty else []
     return (f'<section class="card"><h2>Record and provenance</h2><p class="sub">{c.esc(status)}</p>'
             + c.table(["", ""], [
                 ["Chain", verdict.describe()],
@@ -90,6 +90,16 @@ def _footer(data: ResearchData) -> str:
             f'“{c.esc(data.root.name)}”; analysis code {c.esc((code.get("commit") or "unknown")[:12])}'
             f'{" (uncommitted changes)" if code.get("dirty") else ""}. Every number is read from the record or '
             f'derived as docs/research/analysis.md describes. Times are UTC.</footer>')
+
+
+def _s(value: Any) -> str:
+    """A cell as text: empty for missing values (None or NaN)."""
+    return "" if value is None or (isinstance(value, float) and value != value) else str(value)
+
+
+def _yes(value: Any) -> str:
+    return "yes" if value is True or value == 1 and value in (True, False) else \
+        "no" if value is False or value == 0 and value in (True, False) else ""
 
 
 def _groups(columns: Sequence[str]) -> List[List[str]]:
@@ -119,9 +129,9 @@ def session_report(data: ResearchData, sid: str, identified: bool = False) -> st
     markers = data.markers.sort_values("t") if not data.markers.empty else data.markers
     refs = [(float(m.t), str(i + 1), f"Marker {i + 1}: {m.label}\n{c.when(m.t)} UTC" + (f"\n{m.note}" if m.note else ""))
             for i, m in enumerate(markers.itertuples())]
-    title = str(info["title"] or sid)
-    status = "open" if info["open"] else f"ended ({info['end_reason'] or 'no reason given'})"
-    meta = (f"{sid} · protocol {info['protocol'] or '–'} · {c.when(t0)} – {c.when(t1) if not info['open'] else 'now'} UTC"
+    title = _s(info["title"]) or sid
+    status = "open" if info["open"] else f"ended ({_s(info['end_reason']) or 'no reason given'})"
+    meta = (f"{sid} · protocol {_s(info['protocol']) or '–'} · {c.when(t0)} – {c.when(t1) if not info['open'] else 'now'} UTC"
             f" · {c.duration(info['duration_s'])} · {status} · {'live' if info['live'] else 'not live'}"
             f" · {'learned from at night' if info['learn'] else 'not learned from (learn: false)'}")
     body = [_header("Research session report", title, meta, data)]
@@ -152,8 +162,8 @@ def session_report(data: ResearchData, sid: str, identified: bool = False) -> st
 
 
 def _participants(data: ResearchData, info: pd.Series, talk: pd.DataFrame) -> str:
-    names = [n for n in str(info["participant_names"] or "").split(";") if n]
-    roles = str(info["participant_roles"] or "").split(";")
+    names = [n for n in _s(info["participant_names"]).split(";") if n]
+    roles = _s(info["participant_roles"]).split(";")
     listed = {name: roles[i] if i < len(roles) else "" for i, name in enumerate(names)}
     stats = {row.person: row for row in talk.itertuples()} if not talk.empty else {}
     people = list(dict.fromkeys(names + sorted(stats)))
@@ -196,7 +206,7 @@ def _timeline(data: ResearchData, t0: float, t1: float, refs, markers: pd.DataFr
     heard, films, said, acts, other = (c.Lane("Heard: people"), c.Lane("Heard: films"), c.Lane("Said"),
                                        c.Lane("Actions"), c.Lane("Scenarios, welfare"))
     for row in utter.itertuples() if not utter.empty else []:
-        text = f"{row.text}"
+        text = _s(row.text)
         if row.kind == "heard" and not row.media:
             heard.marks.append({"t": row.t, "color": colors.get(row.speaker, "var(--ink2)"),
                                 "tip": f"{row.speaker}: {text[:160]}\n{c.clock(row.t)} UTC"})
@@ -369,8 +379,8 @@ def _result_text(row: pd.Series) -> str:
 
 def _measures(data: ResearchData) -> str:
     measures = data.measures
-    rows = [[c.when(r["t"]), r.get("name"), r.get("version"), _result_text(r), r.get("fork") or "",
-             (r.get("commit") or "")[:12], r.get("checkpoint_fingerprint") or ""]
+    rows = [[c.when(r["t"]), _s(r.get("name")), _s(r.get("version")), _result_text(r), _s(r.get("fork")),
+             _s(r.get("commit"))[:12], _s(r.get("checkpoint_fingerprint"))]
             for _, r in measures.iterrows()] if not measures.empty else []
     return ('<section class="card"><h2>Measures</h2><p class="sub">Measurements written during the session, with the '
             'code and checkpoint in effect.</p>'
@@ -380,7 +390,7 @@ def _measures(data: ResearchData) -> str:
 
 def _welfare(data: ResearchData) -> str:
     welfare = data.welfare
-    rows = [[c.when(r["t"]), r.get("channel"), r.get("value"), r.get("rule"), r.get("action")]
+    rows = [[c.when(r["t"]), _s(r.get("channel")), r.get("value"), _s(r.get("rule")), _s(r.get("action"))]
             for _, r in welfare.iterrows()] if not welfare.empty else []
     icon = c.badge(f"{len(rows)} welfare rule{'s' if len(rows) != 1 else ''} fired", "warning", "!") if rows else \
         c.badge("No welfare rule fired", "good", "✓")
@@ -477,8 +487,8 @@ def _daily_section(data: ResearchData, days: pd.DataFrame) -> str:
 
 
 def _sessions_table(data: ResearchData) -> str:
-    rows = [[r.id, r.title, r.protocol, c.when(r.started), c.duration(r.duration_s), r.participant_names, r.rows,
-             "no" if r.learn is False else "yes"] for r in data.sessions.itertuples()] if not data.sessions.empty else []
+    rows = [[r.id, _s(r.title), _s(r.protocol), c.when(c.finite(r.started)), c.duration(c.finite(r.duration_s)),
+             _s(r.participant_names), r.rows, "no" if r.learn is False else "yes"] for r in data.sessions.itertuples()] if not data.sessions.empty else []
     return ('<section class="card"><h2>Sessions</h2>'
             + c.table(["id", "title", "protocol", "began (UTC)", "length", "participants", "rows", "learned from"],
                       rows, numeric=[6], scroll=True, empty="No sessions.") + "</section>")
@@ -486,7 +496,8 @@ def _sessions_table(data: ResearchData) -> str:
 
 def _nights_table(data: ResearchData) -> str:
     nights = data.nights
-    rows = [[c.when(r["t"]), r.get("phase"), r.get("summary"), r.get("kept"), r.get("checkpoint_fingerprint")]
+    rows = [[c.when(r["t"]), _s(r.get("phase")), _s(r.get("summary")), _s(r.get("kept")),
+             _s(r.get("checkpoint_fingerprint"))]
             for _, r in nights.iterrows()] if not nights.empty else []
     return ('<section class="card"><h2>Nights</h2>'
             + c.table(["time (UTC)", "phase", "summary", "kept", "checkpoint after"], rows, time_columns=[0],

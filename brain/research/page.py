@@ -30,13 +30,14 @@ import time
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
+import pandas as pd
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 
 from world.home_network import private_address
 
 from . import _charts as c
-from .analysis import BrokenRecord, _sessions, check, head, load
+from .analysis import BrokenRecord, _sessions, check, head, load, read_registry
 from .export import Pseudonymiser, export_zip
 from .record import DEFAULT_ROOT, Verdict, day_files, list_sessions
 from .report import development_report, session_report
@@ -145,14 +146,10 @@ def create_app(root: Path = DEFAULT_ROOT, token: Optional[str] = None, allow_ide
     def get_sessions(request: Request):
         names = identified(request)
         infos = {info["id"]: info for info in list_sessions(root) if info.get("id")}
-        import pandas as pd
-
         table = _sessions(root, list(infos), infos, [], pd.DataFrame(), verifier.verdict())
         out = []
         pseudonyms = None
         if not names:
-            from .analysis import read_registry
-
             registry = read_registry(root)
             seen = [n for v in table["participant_names"].fillna("") for n in str(v).split(";")] if len(table) else []
             pseudonyms = Pseudonymiser(registry, seen)

@@ -731,6 +731,8 @@ def _sessions(root: Path, ids: Sequence[str], infos: Dict[str, Dict[str, Any]],
     chained, and a forgotten participant stays forgotten even where a file still
     names them."""
     begins, ends = _bounds(session_rows, infos, events)
+    counts = (events["sessions"].fillna("").astype(str).str.split(";").explode().value_counts().to_dict()
+              if not events.empty else {})
     records = []
     for sid in ids:
         info = infos.get(sid, {"id": sid})
@@ -746,7 +748,7 @@ def _sessions(root: Path, ids: Sequence[str], infos: Dict[str, Dict[str, Any]],
         started = begin["t"] if begin is not None else info.get("started")
         ended = end["t"] if end is not None else info.get("ended")
         reason = ((end or {}).get("data") or {}).get("reason") if end is not None else info.get("end_reason")
-        rows_in = int(in_sessions(events, sid).sum()) if not events.empty else 0
+        rows_in = int(counts.get(sid, 0))
         records.append({
             "id": sid, "title": pick("title", ""), "protocol": pick("protocol", ""),
             "participant_names": names, "participant_roles": roles, "participants": count,
