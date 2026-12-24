@@ -105,6 +105,8 @@ TRAINING_STATE = ("optimizer", "scheduler", "scaler", "target")
 SHARED = (".state", ".episodes", ".entities", ".mind.pt")
 #: Linux's ioctl that makes ``dst`` share ``src``'s blocks, copied on write (a reflink).
 FICLONE = 0x40049409
+#: Seconds a fork made for one run is left alone by ``prune`` before its run has begun.
+FRESH = 3600.0
 #: How current a fork's copy of the life is (``experiment.json``'s ``snapshot``): the
 #: running life saved itself when asked, just before the copy; or the copy is of what it
 #: saved last (at the night's end, or when it stopped), and ``why`` says why.
@@ -385,7 +387,8 @@ class Experiment:
             f"({'the checkpoint without ' + ', '.join(without) + '; ' if without else ''}"
             f"{len(skipped)} file(s) a fork does not need left out"
             f"{'; ' + str(ways['reflink']) + ' reflinked' if ways['reflink'] else ''}), from "
-            f"{source.checkpoint} into {fork} (its {snapshot['how']})")
+            f"{source.checkpoint} into {fork}: the life "
+            f"{'as it saved itself for the fork' if snapshot['how'] == SAVED else 'as of its last save'}")
         info = {
             "id": ident, "label": label, "created": when.isoformat(timespec="seconds"),
             "created_t": when.timestamp(),
@@ -601,6 +604,9 @@ def prune(root: Optional[os.PathLike] = None, keep: int = KEEP_FORKS, log=print,
                 shutil.rmtree(left, ignore_errors=True)
                 log(f"[fork] removed a run's working copy left in {left} ({size / 1e6:.1f} MB)")
             continue
+        if not experiment.keep and experiment.kept and not int(experiment.info.get("runs") or 0) \
+                and time.time() - float(experiment.info.get("created_t") or 0.0) < FRESH:
+            continue                           # made moments ago for a run that has not begun yet
         if not experiment.keep and (experiment.research / "days").is_dir():
             verdict = verify(experiment.research)
             if not verdict.ok:

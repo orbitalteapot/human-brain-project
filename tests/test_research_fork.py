@@ -137,6 +137,7 @@ def test_a_fork_copies_once_only_what_it_needs_and_goes_when_its_rows_are_safe(t
     assert verify(fresh.research).ok and any(r["kind"] == "said" for r in rows(fresh.research))
     with pytest.raises(FileNotFoundError, match="no longer has its copy"):
         fresh.new_run()
+    assert trains.kept and experiment.copies()      # the run's prune left one not begun and one running
 
 
 def test_a_forks_copy_stays_until_its_rows_reach_the_research_side(tmp_path):

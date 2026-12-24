@@ -1077,6 +1077,32 @@ def test_a_forks_record_on_the_research_side_is_forgotten_and_can_still_be_sent_
         writer.stop()
 
 
+def test_system_check_counts_what_the_forks_still_hold_of_a_withdrawal_that_did_not_finish(life, tmp_path,
+                                                                                            monkeypatch):
+    import re
+
+    import system_check as sc
+
+    stores, clock = life
+    forks = tmp_path / "forks"
+    _fork_of(stores, forks, clock)
+
+    def broken(stores_, person, dry_run):
+        raise OSError("the disk is full")
+    monkeypatch.setattr(gov, "LIFE_STORES", [(n, broken if n == "journal" else part) for n, part in gov.LIFE_STORES])
+    assert not gov.forget_person(NAME, stores, log=lambda line: None).finished
+
+    def held(experiments) -> int:
+        checklist = sc.Checklist()
+        sc.check_withdrawals(checklist, stores.record, stores.checkpoint, tmp_path / "visitors.json",
+                             experiments=experiments)
+        (found,) = checklist.checks
+        assert found.state == sc.FAIL and NAME not in found.detail
+        return int(re.search(r"\((\d+) file\(s\) here", found.detail).group(1))
+
+    assert held(forks) >= held(tmp_path / "no-forks") + 8           # the fork's copy and its record count too
+
+
 def test_the_households_memories_are_forgotten_where_they_are(life, capsys):
     stores, _ = life
     household = stores.household

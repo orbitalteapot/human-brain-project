@@ -244,7 +244,9 @@ experiments/<id>/              never committed (/experiments/ in .gitignore; --e
   request"` or `"last save"`, with `why`), and the provenance of every row measured on it
   says `snapshot`. The life is given nothing for this: it is asked through its research
   API and holds its being token alone. A save asked for within 10 s of the last one is
-  answered with that one.
+  answered with that one. The life goes on living while it is copied, so the copied
+  lifelog may hold a few moments past the save (rows are only ever added to it; the forked
+  life opens it as the life would after a stop).
 * **Its record reaches the research side.** On the Spark with its own accounts a fork runs
   as the life's account, so its record is in the life's folder. When a run ends, the record
   alone is sent through the record's writer (`$HBP_RECORD_SOCKET`, or `--record-socket`),
