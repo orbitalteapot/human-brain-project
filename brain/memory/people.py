@@ -564,14 +564,31 @@ class PeopleMemory:
         piece lies from the rest sets how much a point of cosine is worth for them.
         ``made_up``: synthetic voices (``brain/eval/voices.made_up_voices``) whose
         scores against the new print set a floor under its threshold (``voiceprint``)."""
+        return self.enrol(name, voice_samples, avatar=avatar, appearance_vector=appearance_vector,
+                          when=when, chunk_seconds=chunk_seconds, embed=embed, made_up=made_up,
+                          owner=True)
+
+    def enrol(self, name: str, voice_samples: Sequence[Tuple[np.ndarray, int]] = (),
+              avatar: str = "", appearance_vector: Optional[np.ndarray] = None,
+              when: Optional[float] = None, chunk_seconds: float = 2.5, embed=None,
+              made_up: Sequence[Tuple[np.ndarray, int]] = (), owner: bool = False,
+              relation: str = "") -> Person:
+        """Someone known before they are met, as ``enrol_owner`` enrols its person: a
+        researcher or a guest who consented (``brain/research/participants.py``), known
+        by voice and name from their first visit. Not its person unless ``owner``;
+        ``relation`` is what they are to it, if its owner decides to say (nothing by
+        default: being told "a researcher" would be part of the experiment)."""
         when = time.time() if when is None else float(when)
-        person = self.by_name(name) or self.owner
+        person = self.by_name(name) or (self.owner if owner else None)
         if person is None:
             person = self._new(when, name)
             person.last_seen = 0.0                    # known, and not yet met
         person.name = person.name or name.strip()
-        person.owner = True
-        person.relation_to_me = "the one who made me"
+        if owner:
+            person.owner = True
+            person.relation_to_me = "the one who made me"
+        elif relation:
+            person.relation_to_me = relation
         if avatar and not person.called(avatar):
             person.aliases = (person.aliases + [avatar])[-8:]
         embedded: Dict[str, List[np.ndarray]] = {}                       # voiceprint
@@ -597,9 +614,27 @@ class PeopleMemory:
         # <<< voiceprint
         if appearance_vector is not None:
             self._learn(person, {"world": np.asarray(appearance_vector, np.float32)}, "", True)
-        for other in self.people.values():
-            if other.pid != person.pid:
-                other.owner = False
+        if owner:
+            for other in self.people.values():
+                if other.pid != person.pid:
+                    other.owner = False
+        return person
+
+    # ----------------------------------------------------------------- forgetting
+    def forget(self, pid: str) -> Optional[Person]:
+        """Forget someone, on their request (``brain/research/governance.py``): their
+        record (name, aliases, facts, relationships, tracks, places), every stored view
+        of their voice, look and face, their voice prints and the thresholds kept for
+        them, and their token. Their id is never given to anyone else (``created`` only
+        grows). Returns the record removed, or None.
+
+        What stays: similarity scores they contributed to the thresholds pooled over
+        everyone (``Calibration`` genuine/impostor, ``PrintCalibration`` overall and
+        others' impostor scores) — numbers, not views, and not traceable to them."""
+        person = self.people.pop(pid, None)
+        self.banks.pop(pid, None)
+        self.vectors.pop(pid, None)
+        self.prints.forget(pid)
         return person
 
     # ----------------------------------------------------------------- telling

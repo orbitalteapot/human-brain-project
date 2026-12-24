@@ -173,6 +173,21 @@ class EntityStore:
     def known(self) -> List[Entity]:
         return [e for e in self.entities if e.known]
 
+    def forget(self, names) -> int:
+        """Forget whoever is called any of ``names`` (on their request,
+        ``brain/research/governance.py``): their name, their contexts and every stored
+        view of them. The slot stays, empty and nameless, so other identifiers do not
+        move; with no views it matches nothing. Returns how many were forgotten."""
+        lowered = {str(n).strip().lower() for n in names if str(n).strip()}
+        forgotten = 0
+        for entity in self.entities:
+            if entity.name and entity.name.strip().lower() in lowered:
+                self.bank[entity.identifier].zero_()
+                self.filled[entity.identifier] = 0
+                entity.name, entity.contexts, entity.encounters = "", [], 0
+                forgotten += 1
+        return forgotten
+
     # ------------------------------------------------------------- persistence
     def save(self, path: Union[str, Path]) -> None:
         path = Path(path)

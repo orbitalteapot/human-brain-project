@@ -56,8 +56,15 @@ fields they do not know, and the writer may add more):
   "provenance"}``.
 * ``selfchange`` — a change to its own code: ``{"id", "status", "files", "reason"}``.
 * ``tool`` — a tool it used or wrote: ``{"name", "ok", "approved_by"}``.
-* ``welfare`` — a welfare rule fired: ``{"channel", "value", "rule", "action"}``.
-* ``forget`` — a person was forgotten on request: ``{"pseudonym", "rows": n}``.
+* ``welfare`` — a welfare rule fired: ``{"channel", "value", "rule", "action"}``; and
+  (governance, ``brain/research/welfare.py``) ``"threshold"``, ``"seconds"`` (how long
+  it held), ``"sessions"`` (the research sessions open then; ended when ``action`` is
+  ``"end_sessions"``) and ``"message"`` (the same in words).
+* ``forget`` — a person was forgotten on request: ``{"pseudonym", "rows": n}``; and
+  (governance, ``brain/research/governance.py``) ``"fields"`` (personal fields of
+  other rows that named them or quoted them), ``"sessions"``, ``"redacted"``
+  (``{seq: sha256}`` of each redacted copy, below), ``"stores"`` (what was removed
+  from each of the life's other stores, as numbers) and ``"date"``.
 
 Text in ``heard``/``said`` is exactly what was said. **A person can be forgotten
 without breaking the chain.** A row's hash covers its personal fields (``PERSONAL``:
@@ -65,7 +72,17 @@ words, names, notes; and ``who``) only through a salted digest of each, and each
 keeps its own random salts (``salt``). Forgetting a field (``erase``) replaces its value
 with ``FORGOTTEN``, deletes its salt and keeps its digest (``erased``): the hash and the
 chain are unchanged, and without the salt the words cannot be recovered by guessing.
-A ``forget`` row says who and how many rows.
+A ``forget`` row says who and how many rows. Fields that may name a person in passing
+(``MAY_NAME``: an action's target, a reason, a summary...) are sealed the same way in
+rows written since they were listed.
+
+When a field is forgotten only because it *named* or *quoted* the person (the entity's
+"hello Anna"), governance keeps a **redacted copy** beside the row:
+``"redacted": {field: value with the name and their words replaced by FORGOTTEN}``.
+It is outside the row's hash; the ``forget`` row that made it commits to it
+(``redacted``: ``{seq: sha256}``), and ``governance.verify_redactions`` checks every copy
+against the latest ``forget`` row that names its row. ``rewrite_rows`` is the only way
+rows already written change, and only in ways that keep their hashes.
 
 No external services: the standard library and files.
 """
@@ -100,6 +117,15 @@ _FIELDS = ("seq", "t", "day", "kind", "tick", "session", "prev")
 #: ``who``.
 PERSONAL = ("text", "speaker", "to", "note", "label", "title", "notes", "participants",
             "heard", "name", "reply")
+#: Data fields that may name a person in passing (an action's target, a session's end
+#: reason, a night's summary, who approved a tool, a scenario's arguments, a result):
+#: sealed like ``PERSONAL`` in every row written since they were listed here, so that
+#: governance can forget a name in them too. A row written before keeps them plain, and
+#: its hash covers them as they are: a field is sealed in a row exactly when the row has
+#: a salt (or an ``erased`` digest) for it. New fields that may hold a name go here,
+#: never into ``PERSONAL``: adding one here leaves every older row verifying.
+MAY_NAME = ("target", "reason", "summary", "approved_by", "args", "result", "with",
+            "present", "people", "by", "about")
 WHO = "@who"
 #: What a forgotten field reads as.
 FORGOTTEN = "[forgotten]"
@@ -111,7 +137,8 @@ def _dumps(value: Any) -> str:
 
 
 def personal_keys(row: Dict[str, Any]) -> List[str]:
-    keys = [k for k in (row.get("data") or {}) if k in PERSONAL]
+    salted = row.get("salt") or {}
+    keys = [k for k in (row.get("data") or {}) if k in PERSONAL or k in salted]
     if row.get("who") or WHO in (row.get("erased") or {}):
         keys.append(WHO)
     return sorted(set(keys) | set(row.get("erased") or {}))
@@ -143,8 +170,10 @@ def row_hash(row: Dict[str, Any]) -> str:
 
 
 def seal(row: Dict[str, Any]) -> Dict[str, Any]:
-    """Give a new row a salt for each personal field, then its hash."""
-    row["salt"] = {k: os.urandom(16).hex() for k in personal_keys(row)}
+    """Give a new row a salt for each personal field (``PERSONAL``, ``MAY_NAME``, who),
+    then its hash."""
+    keys = set(personal_keys(row)) | {k for k in (row.get("data") or {}) if k in MAY_NAME}
+    row["salt"] = {k: os.urandom(16).hex() for k in sorted(keys)}
     if not row["salt"]:
         del row["salt"]
     row["hash"] = row_hash(row)
@@ -412,6 +441,50 @@ class ResearchRecord:
         """Whether what happens now may be learned from at night: false while any open
         session asked not to be."""
         return all(info.get("learn", True) for info in self.open_sessions.values())
+
+    def rewrite_rows(self, change: Callable[[Dict[str, Any]], bool]) -> int:
+        """Change rows already written, to forget a person and for nothing else:
+        ``change(row)`` edits a row in place and returns whether it did. A change must
+        leave the row's hash as it was (``erase`` does; a top-level ``redacted`` copy is
+        outside the hash); one that does not is refused with ``ValueError`` before its
+        day file is replaced. Each day file that changes is written beside itself and
+        renamed over it, under the writer's lock, and the day file being written is
+        reopened. Returns how many rows changed."""
+        with self._lock:
+            if self.closed:
+                raise RuntimeError("the research record is closed")
+            self._sync(force=True)
+            changed = 0
+            for path in day_files(self.root):
+                temporary = path.with_name(path.name + ".rewrite")
+                touched = 0
+                try:
+                    with path.open("r", encoding="utf-8") as source, \
+                            temporary.open("w", encoding="utf-8") as out:
+                        for line in source:
+                            row = json.loads(line) if line.endswith("\n") else None
+                            if row is not None and change(row):
+                                if row_hash(row) != row.get("hash"):
+                                    raise ValueError(f"changing row {row.get('seq')} would "
+                                                     f"break the chain: refused")
+                                line = json.dumps(row, ensure_ascii=False, separators=(",", ":"),
+                                                  allow_nan=False) + "\n"
+                                touched += 1
+                            out.write(line)
+                        out.flush()
+                        os.fsync(out.fileno())
+                except BaseException:
+                    temporary.unlink(missing_ok=True)
+                    raise
+                if touched:
+                    os.replace(temporary, path)
+                    changed += touched
+                else:
+                    temporary.unlink()
+            if changed and self._handle is not None:
+                self._handle.close()
+                self._handle = open(self.root / "days" / f"{self._day}.jsonl", "a", encoding="utf-8")
+            return changed
 
     def close(self) -> None:
         with self._lock:

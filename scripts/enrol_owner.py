@@ -29,6 +29,14 @@ a voice print (512 numbers), not as audio.
 
 Speak naturally for 10–30 seconds — reading anything aloud is fine; more, in different
 moods, is better. Enrolling again adds to what it knows of your voice.
+
+**A researcher or a guest** (``--role researcher`` / ``--role guest``) is enrolled the
+same way, so the being knows them by voice and name from their first visit, but is not
+marked as its person, and is told nothing about what they are unless ``--relation``
+says so. They must be in the research registry first, with their consent recorded
+(``python -m brain.research.participants add NAME --role researcher ...``, which runs
+this for you with everything after ``--``): a voice sample is refused unless they
+agreed that their voice may be recorded, and anyone who withdrew is refused.
 """
 
 from __future__ import annotations
@@ -189,6 +197,14 @@ def main(argv=None) -> int:
                         help="your avatar's colour (0..1) and height (m), if the world shows it")
     parser.add_argument("--state", type=Path, default=Path("checkpoints/mind.state"),
                         help="the mind state it lives beside (memory goes to <its dir>/memory)")
+    parser.add_argument("--role", choices=("owner", "researcher", "guest"), default="owner",
+                        help="who they are to the research (default: its owner, its person)")
+    parser.add_argument("--relation", default="",
+                        help="for a researcher or guest: what they are to it, if you decide to "
+                             "tell it (default: nothing)")
+    parser.add_argument("--registry", type=Path, default=Path("research/participants.json"),
+                        help="the research registry a researcher or guest must be in, with "
+                             "consent (default %(default)s)")
     from brain.config import Config
     from brain.regionparallel.launch import add_feature_arguments
 
@@ -198,6 +214,15 @@ def main(argv=None) -> int:
     add_feature_arguments(parser)
     args = parser.parse_args(argv)
 
+    if args.role != "owner":
+        from brain.research.participants import Registry
+
+        voiced = bool(args.voice) or args.record > 0
+        allowed, why = Registry(args.registry).allows(args.name, "voice" if voiced else None)
+        if not allowed:
+            print(f"Not enrolled: {why}. Register them with their consent first: "
+                  f"python -m brain.research.participants add {args.name} --role {args.role} ...")
+            return 2
     samples = [read_audio(path) for path in args.voice]
     if args.record > 0:
         samples.append(record(args.record))
@@ -217,11 +242,20 @@ def main(argv=None) -> int:
             from brain.eval.voices import made_up_voices
 
             made_up = [(m, voices.RATE) for m in made_up_voices()]
-        owner = memory.enrol_owner(args.name, samples, avatar=args.avatar or args.name,
-                                   appearance_vector=look, embed=embed, made_up=made_up)
+        if args.role == "owner":
+            owner = memory.enrol_owner(args.name, samples, avatar=args.avatar or args.name,
+                                       appearance_vector=look, embed=embed, made_up=made_up)
+        else:
+            owner = memory.enrol(args.name, samples, avatar=args.avatar or args.name,
+                                 appearance_vector=look, embed=embed, made_up=made_up,
+                                 relation=args.relation)
         memory.save(root)
         views = len(memory.banks.get(owner.pid, {}).get("voice", []))
-        print(f"Enrolled {owner.name} as its person ({owner.relation_to_me}).")
+        if args.role == "owner":
+            print(f"Enrolled {owner.name} as its person ({owner.relation_to_me}).")
+        else:
+            print(f"Enrolled {owner.name} ({args.role}"
+                  + (f"; to it: {owner.relation_to_me}" if owner.relation_to_me else "") + ").")
         print(f"  voice: {views} view{'s' if views != 1 else ''} of your voice"
               + ("" if views else " — none: it will know you by name in the world and at the keyboard"))
         prints = [(cue, table[owner.pid]) for cue, table in memory.prints.prints.items()

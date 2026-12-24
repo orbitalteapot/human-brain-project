@@ -1,0 +1,576 @@
+"""Governance: participants under pseudonyms with their consent, and a person who
+withdraws forgotten everywhere the life keeps them — with the chain, the indexes and
+everyone else's memories intact, and an honest account of what stays.
+
+The forgetting test builds a synthetic life with every store a real one has (the record
+with a session, the lifelog with sealed index blocks, the people memory with voice views
+and a voice print, moment vectors, the diary, the Mind's transcript, the episodic and
+entity stores, the household's memories, the journal, other files beside the
+checkpoint, an analysis export) and then reads every byte of every file afterwards.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+import json
+import os
+import time
+import wave
+from pathlib import Path
+
+import numpy as np
+import pytest
+import torch
+
+from brain.eval import voices
+from brain.memory.diary import read_diary, write_diary
+from brain.memory.entities import EntityStore
+from brain.memory.episodic import EpisodicStore
+from brain.memory.lifelog import LifeLog
+from brain.memory.people import PeopleMemory
+from brain.memory.recollection import EpisodeVectors, LifeMemory
+from brain.memory.state import MindState
+from brain.research import governance as gov
+from brain.research import participants as parts
+from brain.research import record as rec
+
+ROOT = Path(__file__).resolve().parent.parent
+NAME = "Zephyrine"
+PHRASE = "my grandmother's blue umbrella was stolen in Oslo"
+OTHER = "Bertil"
+OTHER_PHRASE = "the tomatoes need more sunlight this spring"
+
+
+def _a_recent_morning() -> float:
+    """01:00 local today, or yesterday when it is not yet 03:00: the synthetic life is
+    lived a little before now, so forgetting (on the real clock) comes after it."""
+    now = dt.datetime.now()
+    midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    start = midnight + dt.timedelta(hours=1)
+    if now - midnight < dt.timedelta(hours=3):
+        start -= dt.timedelta(days=1)
+    return start.timestamp()
+
+
+NOON = _a_recent_morning()
+
+
+class Clock:
+    def __init__(self, t: float = NOON):
+        self.t = t
+
+    def __call__(self) -> float:
+        return self.t
+
+    def tick(self, seconds: float = 5.0) -> float:
+        self.t += seconds
+        return self.t
+
+
+# ------------------------------------------------------------------ a synthetic life
+def _speaker(seed: int):
+    rng = np.random.default_rng(seed)
+    return rng, voices.random_speaker(rng)
+
+
+def _print_of(seed: int):
+    """A stand-in speaker model: each person's utterances land near their own point."""
+    centre = np.random.default_rng(seed).normal(size=16).astype(np.float32)
+
+    def embed(piece, rate):
+        noise = np.random.default_rng(int(abs(float(piece[:50].sum())) * 1e6) % 2**31).normal(size=16)
+        return "speaker:standin", (centre + 0.05 * noise).astype(np.float32)
+    return embed
+
+
+def build_life(tmp: Path, clock: Clock) -> gov.Stores:
+    research, checkpoints = tmp / "research", tmp / "checkpoints"
+    household, journal = tmp / "world" / ".people", tmp / "corpora" / "learned" / "journal.txt"
+    checkpoints.mkdir(parents=True)
+    registry = parts.Registry.at(research)
+    registry.add("Owner", "owner")
+    registry.add(NAME, "researcher", consent_date="2027-01-04", text_version="1")
+    registry.add(OTHER, "researcher", consent_date="2027-01-04", text_version="1")
+    registry.save()
+
+    # The people memory: both researchers enrolled (voice views and a voice print).
+    people = PeopleMemory(checkpoints / "memory" / "people")
+    for name, seed in ((NAME, 1), (OTHER, 2)):
+        rng, speaker = _speaker(seed)
+        sample = np.concatenate([voices.utterance(speaker, rng) for _ in range(4)])
+        people.enrol(name, [(sample, 16_000)], avatar=name, embed=_print_of(seed),
+                     appearance_vector=np.array([0.2 * seed, 0.3, 0.4, 0.8, 0.0], np.float32))
+    people.save()
+
+    # The lifelog, with sealed blocks (8 rows each) and moment vectors.
+    life = LifeMemory(checkpoints / "memory", clock=clock, block=8, lists=4)
+    life.place = "kitchen"
+    first = life.heard(NAME, f"Hello, {PHRASE}. I'm {NAME}.")
+    clock.tick()
+    life.said(f"Hello {NAME}, I am sorry about the umbrella")
+    clock.tick()
+    life.heard(OTHER, f"I think {OTHER_PHRASE}.")
+    clock.tick()
+    life.heard(OTHER, f"{NAME} told me about Oslo yesterday")
+    for i in range(14):
+        clock.tick()
+        life.write({"k": "scene", "thing": "cup", "tid": f"cup{i}", "where": f"on the table {i}",
+                    "text": f"the cup was on the table {i}"})
+    pid = first.person.pid
+    life.write({"k": "scene", "who": pid, "name": NAME, "text": f"{NAME} was here"})
+    life.write({"k": "scene", "thing": "ball", "where": f"held by {NAME}",
+                "text": f"the ball was held by {NAME}"})
+    assert life.log.sealed >= 2
+    # The diary: the day's grounded claims quote her.
+    entry = write_diary(life, checkpoints / "brain.pt", day=dt.datetime.fromtimestamp(NOON).date())
+    assert NAME in entry["text"]
+    store = life._episode_store(16)                   # every moment's hippocampal summary
+    for row in range(len(life.log)):
+        store.add(row, np.full(16, row + 1.0, np.float32))
+    life.close()
+
+    # The research record: a session with both of them.
+    with rec.ResearchRecord(research, clock=clock, provenance_of={"commit": "test"}) as record:
+        sid = record.begin("Umbrella visit", protocol="talk-1",
+                           participants=[{"name": NAME, "role": "researcher"},
+                                         {"name": OTHER, "role": "researcher"}],
+                           notes=f"{NAME} leads, {OTHER} observes")
+        clock.tick()
+        record.event("heard", {"text": f"Hello, {PHRASE}.", "speaker": NAME, "distance": 1.1}, who=NAME)
+        record.event("said", {"text": f"Hello {NAME}, I am sorry about the umbrella", "to": NAME,
+                              "kind": "reply"}, who="entity")
+        record.mark("umbrella story told", note="it looked at her", who=NAME)
+        record.event("action", {"verb": "give", "target": NAME, "guided": False}, who="entity")
+        record.event("heard", {"text": OTHER_PHRASE, "speaker": OTHER, "distance": 2.0}, who=OTHER)
+        record.note(f"{NAME} seemed tired", who=OTHER)
+        for i in range(5):
+            record.event("state", {"valence": 0.1 * i, "interoception": {"pain": 0.0}}, who="entity")
+        clock.tick()
+        record.end(sid, reason=f"{NAME} had to leave")
+
+    # The Mind's transcript, the episodic and entity stores.
+    state = MindState()
+    state.remember_turn(NAME, f"Hello, {PHRASE}.", NOON)
+    state.remember_turn("being", f"Hello {NAME}!", NOON + 1)
+    state.remember_turn(OTHER, OTHER_PHRASE, NOON + 2)
+    state.save(checkpoints / "world.state")
+    episodic = EpisodicStore(8, capacity=16)
+    episodic.write(torch.ones(8), text=f"{NAME}: Hello, {PHRASE}.", source="live")
+    episodic.write(torch.ones(8) * 2, text=f"{OTHER}: {OTHER_PHRASE}", source="live")
+    episodic.write(torch.ones(8) * 3, text="Q: what is rain?\nA: water", source="told",
+                   metadata={"from": "voice"})
+    episodic.save(checkpoints / "world.episodes")
+    entities = EntityStore(8, capacity=8)
+    entities.name_current(torch.tensor([1.0, 0, 0, 0, 0, 0, 0, 0]), NAME)
+    entities.name_current(torch.tensor([0, 1.0, 0, 0, 0, 0, 0, 0]), OTHER)
+    entities.save(checkpoints / "world.entities")
+
+    # The household's memories, the journal, and other files.
+    household.mkdir(parents=True)
+    (household / "Mara.json").write_text(json.dumps({
+        "name": "Mara", "sightings": {}, "people": {NAME: {"room": "kitchen"}, OTHER: {"room": "hall"}},
+        "talk": [f"[day 1 10:00] {NAME}: Hello, {PHRASE}.", f"[day 1 10:01] You: Hello {NAME}!",
+                 f"[day 1 10:02] {OTHER}: {OTHER_PHRASE}"],
+        "events": [], "notes": [f"{NAME} likes tea"]}, indent=1))
+    old = time.time() - 3600
+    os.utime(household / "Mara.json", (old, old))
+    journal.parent.mkdir(parents=True)
+    learned = f"Who is {NAME}?\nA visitor.\n\n"                  # consolidated already
+    journal.write_text(learned + "What is rain?\nWater.\n\n")
+    (journal.parent / "journal.txt.consolidated").write_text(json.dumps({"offset": len(learned)}))
+    (checkpoints / "brain.pt.instruments.jsonl").write_text(
+        json.dumps({"question": f"who is {NAME}?", "answer": "a visitor"}) + "\n"
+        + json.dumps({"question": "what is rain?", "answer": "water"}) + "\n")
+    (checkpoints / "brain.pt.identity.json").write_text(json.dumps(
+        {"name": "Kit", "history": [{"name": "Kit", "given_by": NAME}]}, indent=1))
+    torch.save({"instrument_log": [{"q": f"what did {NAME} mean by {PHRASE}?"}],
+                "policy": {"w": torch.zeros(2)}}, checkpoints / "brain.pt.mind.pt")
+    (research / "exports").mkdir()
+    (research / "exports" / "umbrella.csv").write_text(
+        f"t,who,text\n1,R01,\"Hello, {PHRASE}.\"\n2,R02,{OTHER_PHRASE}\n")
+    return gov.Stores(record=research, checkpoint=checkpoints / "brain.pt", household=household,
+                      journal=journal)
+
+
+def _files(stores: gov.Stores):
+    out = []
+    for root in stores.scanned():
+        out += [root] if root.is_file() else [p for p in root.rglob("*") if p.is_file()]
+    return sorted(out)
+
+
+def _fingerprints(stores: gov.Stores):
+    return {p: hashlib.sha256(p.read_bytes()).hexdigest() for p in _files(stores)}
+
+
+def _holding(stores: gov.Stores, *needles: str):
+    """Files whose bytes hold any needle, case-insensitively (a scan of its own)."""
+    found = []
+    for path in _files(stores):
+        data = path.read_bytes().lower()
+        if any(n.lower().encode() in data for n in needles):
+            found.append(path)
+    return found
+
+
+@pytest.fixture
+def life(tmp_path):
+    clock = Clock()
+    return build_life(tmp_path, clock), clock
+
+
+# ------------------------------------------------------------------ forgetting
+def test_a_withdrawn_person_is_forgotten_everywhere_and_everything_still_verifies(life, capsys):
+    stores, clock = life
+    assert len(_holding(stores, NAME)) >= 12 and _holding(stores, PHRASE)
+
+    before = _fingerprints(stores)
+    dry = gov.forget_person(NAME, stores, dry_run=True, log=lambda line: None)
+    assert _fingerprints(stores) == before, "a dry run changes nothing"
+    assert dry.pseudonym == "R01" and dry.stores["record"]["rows_erased"] == 2
+
+    report = gov.forget_person(NAME, stores, today="2027-01-06", log=lambda line: None)
+    print(report.describe())
+    assert report.complete, report.describe()
+    assert NAME not in report.describe() and NAME not in json.dumps(report.as_dict())
+
+    # Not a byte of her name or her words is left anywhere.
+    assert _holding(stores, NAME, PHRASE, "blue umbrella was stolen") == []
+
+    # The chain, every redacted copy and the lifelog's indexes verify.
+    assert rec.verify(stores.record).ok
+    assert gov.verify_redactions(stores.record).ok
+    assert all(v.startswith("ok") for v in report.checks.values()), report.checks
+
+    # Per store, what was removed (as numbers; dry run and real run agree).
+    numbers = report.stores
+    assert numbers["record"]["rows_erased"] == 2                 # her words, her marker
+    assert numbers["record"]["fields_erased"] == 7              # "hello Zephyrine", the target, ...
+    assert numbers["record"]["sessions"] == 1
+    assert numbers["lifelog"]["rows_forgotten"] == 2 and numbers["lifelog"]["rows_redacted"] >= 4
+    assert numbers["lifelog"]["indexes_rebuilt"] == 1
+    assert numbers["moment_vectors"]["removed"] == numbers["lifelog"]["rows_forgotten"] + \
+        numbers["lifelog"]["rows_redacted"]
+    assert numbers["people_memory"]["people"] == 1 and numbers["people_memory"]["voice_views"] >= 3
+    assert numbers["people_memory"]["voice_prints"] == 1 and numbers["people_memory"]["look_views"] == 1
+    assert numbers["diary"]["entries_redacted"] == 1
+    assert numbers["transcripts"] == {"turns_removed": 1, "turns_redacted": 1, "files": 1}
+    assert numbers["episodic"]["episodes_removed"] == 1
+    assert numbers["entities"]["named_views_forgotten"] == 1
+    assert numbers["household_memories"]["lines_removed"] == 1
+    assert numbers["household_memories"]["people_entries"] == 1
+    assert numbers["journal"]["passages_redacted"] == 1
+    assert numbers["other_files"]["files_redacted"] == 4 and numbers["other_files"]["files_left"] == 0
+    assert numbers["registry"] == {"withdrawn": 1}
+    for store, counts in dry.stores.items():                   # the dry run counted the same
+        assert {k: v for k, v in numbers[store].items() if k != "indexes_rebuilt"} == counts, store
+
+    # Everyone else is untouched: their words, voice, record and index entries.
+    record_rows = list(rec.rows(stores.record))
+    heard = [r for r in record_rows if r["kind"] == "heard"]
+    assert [r["data"]["text"] for r in heard] == [rec.FORGOTTEN, OTHER_PHRASE]
+    said = next(r for r in record_rows if r["kind"] == "said")
+    assert said["data"]["text"] == rec.FORGOTTEN
+    assert said["redacted"]["text"] == "Hello [forgotten], I am sorry about the umbrella"
+    begin = next(r for r in record_rows if r["kind"] == "session.begin")
+    assert begin["redacted"]["participants"] == [
+        {"name": rec.FORGOTTEN, "role": "researcher", "pseudonym": "R01"},
+        {"name": OTHER, "role": "researcher"}]
+    forget = [r for r in record_rows if r["kind"] == "forget"]
+    assert len(forget) == 1 and forget[0]["data"]["pseudonym"] == "R01"
+    assert forget[0]["data"]["rows"] == 2 and forget[0]["data"]["stores"]["lifelog"]["rows_forgotten"] == 2
+    session = rec.list_sessions(stores.record)[0]
+    assert session["participants"][0] == {"name": rec.FORGOTTEN, "role": "researcher", "pseudonym": "R01"}
+    assert session["forgotten"] == ["R01"] and OTHER in session["notes"]
+
+    log = LifeLog(stores.memory / "lifelog", writable=False)
+    try:
+        assert len(log.postings("zephyrine")) == 0 and len(log.postings("umbrella")) == 1   # its own words
+        assert len(log.postings("tomatoes")) == 2               # his words, and the diary quoting him
+        found = log.keyword(["tomatoes", "sunlight"], k=1)
+        assert OTHER_PHRASE in log.row(found[0][0])["text"]
+        assert all(PHRASE not in str(log.row(r)) for r, _ in log.nearest(log.embedder(PHRASE), k=10))
+    finally:
+        log.close()
+    people = PeopleMemory.load(stores.memory / "people")
+    assert people.by_name(NAME) is None and len(people) == 1
+    bertil = people.by_name(OTHER)
+    assert len(people.banks[bertil.pid]["voice"]) >= 3 and people.prints.has("speaker:standin", bertil.pid)
+    state = MindState.load(stores.folder / "world.state")
+    assert [(t.speaker, t.text) for t in state.transcript] == [("being", "Hello [forgotten]!"),
+                                                             (OTHER, OTHER_PHRASE)]
+    assert [e.text for e in EpisodicStore.load(stores.folder / "world.episodes").recent()] == [
+        f"{OTHER}: {OTHER_PHRASE}", "Q: what is rain?\nA: water"]
+    entities = EntityStore.load(stores.folder / "world.entities")
+    assert [e.name for e in entities.entities] == ["", OTHER] and int(entities.filled[0]) == 0
+    marker = json.loads((stores.journal.parent / "journal.txt.consolidated").read_text())
+    assert stores.journal.read_text()[:marker["offset"]] == "Who is [forgotten]?\nA visitor.\n\n"
+
+    # The registry: her name is gone, her pseudonym is kept and never given again.
+    registry = parts.Registry.at(stores.record)
+    assert list(registry.people) == ["Owner", OTHER, "[forgotten] R01"]
+    assert registry.people["[forgotten] R01"]["withdrawn"] == "2027-01-06"
+    assert registry.add("Ylva", "researcher", text_version="1")["pseudonym"] == "R03"
+    with pytest.raises(gov.AlreadyWithdrawn):
+        gov.forget_person("R01", stores, log=lambda line: None)
+
+
+def test_nothing_is_changed_while_a_life_holds_the_stores(life):
+    stores, clock = life
+    before = _fingerprints(stores)
+    with rec.ResearchRecord(stores.record, clock=clock, provenance_of={}) as record:
+        with pytest.raises(gov.LifeIsRunning, match="research record"):
+            gov.forget_person(NAME, stores, log=lambda line: None)
+        record.event("note", {"text": "still living"})
+    def outside_the_life_s_own_rows(prints):        # the life wrote its note; nothing else moved
+        return {p: h for p, h in prints.items() if "days" not in p.parts and p.name != "head.json"}
+    assert outside_the_life_s_own_rows(_fingerprints(stores)) == outside_the_life_s_own_rows(before)
+    log = LifeLog(stores.memory / "lifelog")                    # talk.py's lock
+    try:
+        with pytest.raises(gov.LifeIsRunning, match="lifelog"):
+            gov.forget_person(NAME, stores, log=lambda line: None)
+    finally:
+        log.close()
+    os.utime(stores.household / "Mara.json")                     # the household just saved
+    with pytest.raises(gov.LifeIsRunning, match="people of the house"):
+        gov.forget_person(NAME, stores, log=lambda line: None)
+    assert NAME in parts.Registry.at(stores.record).people
+
+
+def test_the_command_line_withdraws_with_a_dry_run_first(life, capsys):
+    stores, _ = life
+    old = time.time() - 3600
+    os.utime(stores.household / "Mara.json", (old, old))
+    base = ["--root", str(stores.record), "withdraw", "R01", "--checkpoint", str(stores.checkpoint),
+            "--household-memory", str(stores.household), "--journal", str(stores.journal)]
+    assert parts.main(base + ["--dry-run"]) == 0
+    out = capsys.readouterr().out
+    assert "nothing was changed" in out and "R01" in out and NAME not in out
+    assert parts.main(["--root", str(stores.record), "show", "R01", "--holdings", "--checkpoint",
+                       str(stores.checkpoint), "--household-memory", str(stores.household),
+                       "--journal", str(stores.journal)]) == 0
+    shown = capsys.readouterr().out
+    assert "What is kept about R01" in shown and "voice prints 1" in shown
+    assert parts.main(base + ["--yes", "--report", str(stores.record.parent / "report.json")]) == 0
+    out = capsys.readouterr().out
+    assert "was forgotten" in out and "cannot reach" in out and NAME not in out
+    assert json.loads((stores.record.parent / "report.json").read_text())["pseudonym"] == "R01"
+    assert parts.main(base + ["--yes"]) == 3                        # already withdrawn
+    assert "was forgotten then" in capsys.readouterr().out
+
+
+# ------------------------------------------------------------------ the record's part
+def test_fields_that_may_name_someone_are_sealed_in_new_rows_and_old_rows_still_verify(tmp_path, monkeypatch):
+    clock = Clock()
+    monkeypatch.setattr(rec, "MAY_NAME", ())                     # a record written before
+    with rec.ResearchRecord(tmp_path, clock=clock, provenance_of={}) as record:
+        old = record.event("action", {"verb": "give", "target": "Anna"}, who="entity")
+    monkeypatch.undo()
+    assert "target" not in old.get("salt", {})
+    with rec.ResearchRecord(tmp_path, clock=clock, provenance_of={}) as record:
+        new = record.event("action", {"verb": "give", "target": "Anna"}, who="entity")
+    assert "target" in new["salt"]
+    assert rec.verify(tmp_path).ok, "older rows keep verifying"
+
+    path = rec.day_files(tmp_path)[0]
+    lines = path.read_text().splitlines()
+    row = json.loads(lines[-1])
+    rec.erase(row, ["target"])
+    assert row["data"]["target"] == rec.FORGOTTEN and rec.row_hash(row) == row["hash"]
+    tampered = json.loads(lines[-1])
+    del tampered["salt"]["target"]                              # unsealing it is found
+    assert rec.row_hash(tampered) != tampered["hash"]
+
+
+def test_rewriting_rows_keeps_the_chain_and_refuses_what_would_break_it(tmp_path):
+    clock = Clock()
+    with rec.ResearchRecord(tmp_path, clock=clock, provenance_of={}) as record:
+        record.event("heard", {"text": "secret words", "speaker": "Anna"}, who="Anna")
+        clock.tick(86_400)
+        record.event("heard", {"text": "more secret words", "speaker": "Anna"}, who="Anna")
+        assert record.rewrite_rows(lambda row: row["who"] == "Anna" and bool(rec.erase(row))) == 2
+        record.event("note", {"text": "after"})                  # the open day file was reopened
+
+        def forge(row):
+            if row["kind"] == "note":
+                row["data"]["text"] = "something else"
+                return True
+            return False
+        with pytest.raises(ValueError, match="break the chain"):
+            record.rewrite_rows(forge)
+    assert rec.verify(tmp_path).ok
+    assert [r["data"]["text"] for r in rec.rows(tmp_path, kinds=["heard"])] == [rec.FORGOTTEN] * 2
+    assert not list(tmp_path.glob("days/*.rewrite"))
+    assert b"secret" not in b"".join(p.read_bytes() for p in rec.day_files(tmp_path))
+
+
+def test_a_changed_redacted_copy_is_found(life):
+    stores, _ = life
+    gov.forget_person(NAME, stores, log=lambda line: None)
+    path = next(p for p in rec.day_files(stores.record) if '"redacted"' in p.read_text())
+    lines = path.read_text().splitlines()
+    i = next(i for i, line in enumerate(lines) if '"redacted"' in line)
+    row = json.loads(lines[i])
+    key = next(iter(row["redacted"]))
+    row["redacted"][key] = "words nobody said"
+    lines[i] = json.dumps(row)
+    path.write_text("\n".join(lines) + "\n")
+    assert rec.verify(stores.record).ok                         # outside the hash...
+    assert not gov.verify_redactions(stores.record).ok          # ...but committed to
+
+
+# ------------------------------------------------------------------ the stores' own methods
+def test_lifelog_rebuild_after_sealing_and_an_interrupted_redaction(tmp_path):
+    log = LifeLog(tmp_path / "log", block=8, lists=4)
+    for i in range(21):
+        log.append({"t": float(i), "k": "heard", "who": "p1" if i % 3 == 0 else "p2",
+                    "text": f"word{i} alpha" + (" secret" if i % 3 == 0 else "")})
+    log.rebuild()                         # this failed once a block was sealed
+    assert [int(log.postings(f"word{i}")[0]) for i in range(21)] == list(range(21))
+
+    def crash(changed):
+        raise KeyboardInterrupt
+    log._finish_redaction = crash
+    with pytest.raises(KeyboardInterrupt):
+        log.redact(lambda row: {**row, "text": "[forgotten]"} if row["who"] == "p1" else None)
+    log._lock.close()                     # the process died here, holding nothing
+    again = LifeLog(tmp_path / "log")     # ...and the next open finishes the job
+    try:
+        assert not (tmp_path / "log" / "redact.ready").exists()
+        assert len(again.postings("secret")) == 0 and len(again) == 21
+        assert again.row(3)["text"] == "[forgotten]" and again.row(4)["text"] == "word4 alpha"
+        assert int(again.postings("word20")[0]) == 20
+    finally:
+        again.close()
+
+
+def test_the_memory_stores_forget_one_and_keep_the_rest(tmp_path):
+    episodic = EpisodicStore(4, capacity=8)
+    for i, text in enumerate(["Anna: hi", "Ben: hello", "Anna: bye", "rain"]):
+        episodic.write(torch.full((4,), float(i + 1)), text=text, timestamp=float(i))
+    assert episodic.forget(lambda e: e.text.startswith("Anna")) == 2
+    assert [e.text for e in episodic.recent()] == ["Ben: hello", "rain"]
+    assert episodic.search(torch.full((4,), 2.0), top_k=5)[0].text in ("Ben: hello", "rain")
+    assert len(episodic) == 2
+
+    entities = EntityStore(4, capacity=4)
+    entities.name_current(torch.tensor([1.0, 0, 0, 0]), "Anna")
+    entities.name_current(torch.tensor([0, 1.0, 0, 0]), "Ben")
+    assert entities.forget(["anna"]) == 1
+    assert entities.by_name("Anna") is None and entities.match(torch.tensor([1.0, 0, 0, 0]))[0].name == "Ben"
+
+    vectors = EpisodeVectors(tmp_path, 4)
+    for row in range(5):
+        vectors.add(row, np.full(4, row + 1.0, np.float32))
+    assert vectors.forget([1, 3, 99]) == 2
+    again = EpisodeVectors(tmp_path, 4)
+    assert again.get(1) is None and again.get(3) is None and float(again.get(4)[0]) == 5.0
+
+    people = PeopleMemory()
+    rng, speaker = _speaker(5)
+    anna = people.enrol("Anna", [(voices.utterance(speaker, rng), 16_000)], embed=_print_of(5))
+    ben = people.enrol("Ben", embed=_print_of(6))
+    people.remember_vector(anna.pid, np.ones(4, np.float32))
+    assert people.forget(anna.pid).name == "Anna"
+    assert people.by_name("Anna") is None and anna.pid not in people.banks
+    assert anna.pid not in people.vectors and not people.prints.has("speaker:standin", anna.pid)
+    assert people.by_name("Ben") is ben and people._new(0.0).pid != anna.pid   # ids never reused
+
+
+# ------------------------------------------------------------------ participants
+def test_pseudonyms_by_role_never_reused_and_consent_required(tmp_path):
+    registry = parts.Registry.at(tmp_path)
+    assert registry.add("Alex", "owner")["pseudonym"] == "O01"
+    assert registry.add("Anna", "researcher", text_version="1")["pseudonym"] == "R01"
+    assert registry.add("Ben", "researcher", text_version="1", recorded=["words"])["pseudonym"] == "R02"
+    assert registry.add("Gus", "guest", text_version="1")["pseudonym"] == "G01"
+    assert registry.add("Mara", "household")["pseudonym"] == "H01"
+    with pytest.raises(parts.RegistryError, match="consent"):
+        registry.add("Cleo", "researcher")
+    with pytest.raises(parts.RegistryError, match="already"):
+        registry.add("anna", "guest", text_version="1")
+    with pytest.raises(parts.RegistryError, match="cannot record"):
+        registry.add("Dora", "guest", text_version="1", recorded=["thoughts"])
+    registry.save()
+    assert oct(os.stat(tmp_path / "participants.json").st_mode & 0o777) == "0o600"
+    again = parts.Registry.at(tmp_path)
+    entry = again.people["Anna"]
+    assert entry["consent"]["text_version"] == "1" and entry["consent"]["recorded"] == list(parts.RECORDED)
+    assert entry["withdrawn"] is None and again.people["Mara"]["consent"] is None
+    assert again.find("r01")[0] == "Anna" and again.pseudonym("BEN") == "R02"
+    assert again.allows("Anna", "voice")[0] and not again.allows("Ben", "voice")[0]
+    again.withdraw("Ben", "2027-02-01")
+    again.save()
+    third = parts.Registry.at(tmp_path)
+    del third.people["[forgotten] R02"]                            # even if the entry is lost
+    assert third.add("Cleo", "researcher", text_version="1")["pseudonym"] == "R03"
+
+
+def test_the_command_line_registers_and_enrols_a_researcher(tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("BRAIN_DEVICES", str(tmp_path / "devices.json"))
+    rng, speaker = _speaker(3)
+    path = tmp_path / "anna.wav"
+    audio = np.concatenate([voices.utterance(speaker, rng) for _ in range(5)])
+    with wave.open(str(path), "wb") as handle:
+        handle.setnchannels(1)
+        handle.setsampwidth(2)
+        handle.setframerate(16_000)
+        handle.writeframes((np.clip(audio, -1, 1) * 32767).astype(np.int16).tobytes())
+    state = tmp_path / "checkpoints" / "world.state"
+    root = str(tmp_path / "research")
+    enrol = ["--", "--voice", str(path), "--state", str(state), "--voice-model", "stand-in",
+             "--encode-on-coordinator"]
+    assert parts.main(["--root", root, "add", "Anna", "--role", "researcher", "--consent-version", "1"]
+                      + enrol) == 0
+    out = capsys.readouterr().out
+    assert "Anna is R01" in out and "Enrolled Anna (researcher)" in out
+    people = PeopleMemory.load(state.parent / "memory" / "people")
+    anna = people.by_name("Anna")
+    assert anna is not None and not anna.owner and anna.relation_to_me == ""
+    assert len(people.banks[anna.pid]["voice"]) >= 3
+    assert any(anna.pid in table for table in people.prints.prints.values()), "a voice print"
+    assert parts.Registry.at(root).people["Anna"]["enrolled"]["with"] == ["voice"]
+
+    # No voice consent, no voice enrolment; nobody unregistered either.
+    assert parts.main(["--root", root, "add", "Ben", "--role", "guest", "--consent-version", "1",
+                       "--recorded", "words,movement"] + enrol) == 2
+    assert "did not agree" in capsys.readouterr().out
+    assert PeopleMemory.load(state.parent / "memory" / "people").by_name("Ben") is None
+    enrol_main = _enrol_script()
+    assert enrol_main(["--name", "Cleo", "--role", "guest", "--registry",
+                       str(Path(root) / "participants.json"), "--voice", str(path),
+                       "--state", str(state)]) == 2
+    assert parts.main(["--root", root, "list"]) == 0
+    listed = capsys.readouterr().out
+    assert "R01" in listed and "G01" in listed and "Anna" in listed
+    assert parts.main(["--root", root, "show", "R01"]) == 0
+    assert '"pseudonym": "R01"' in capsys.readouterr().out
+    assert parts.main(["--root", root, "add", "Dora", "--role", "researcher"]) == 2
+
+
+def _enrol_script():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("enrol_owner", ROOT / "scripts" / "enrol_owner.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.main
+
+
+def test_the_consent_text_is_the_version_the_code_records():
+    text = (ROOT / "docs" / "research" / "consent.md").read_text()
+    assert f"Version {parts.CONSENT_VERSION}" in text
+    for words in ("voice print", "face", "withdraw", "cannot", "owner"):
+        assert words in text.lower()
+
+
+def test_forgetting_reaches_no_network(life, monkeypatch):
+    import socket
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("forgetting tried to open a connection")
+    monkeypatch.setattr(socket.socket, "connect", refuse)
+    monkeypatch.setattr(socket, "create_connection", refuse)
+    stores, _ = life
+    assert gov.forget_person(NAME, stores, log=lambda line: None).complete
