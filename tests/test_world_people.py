@@ -109,6 +109,28 @@ def test_events_and_words_are_kept_for_a_being_that_misses_ticks():
     assert world.observe("Ada").heard == []
 
 
+def test_a_visitor_that_never_observes_keeps_only_the_newest(monkeypatch):
+    """docs/soak.md, G: an in-process visitor that only speaks heard for ever."""
+    import world.world as world_module
+
+    assert world_module.UNOBSERVED_KEEP == 600                               # documented in world.py
+    monkeypatch.setattr(world_module, "UNOBSERVED_KEEP", 50)
+    world = World(people=False, start="12:00")
+    world.join("Ada")
+    world.join("Owner", "visitor")
+    world.place_agent("Owner", 3.5, 6.6, math.pi)
+    world.place_agent("Ada", 3.0, 6.6, 0.0)
+    owner = world.agent("Owner")
+    for k in range(400):
+        world.say("Owner", f"line {k}")
+        world._event(owner, f"event {k}")
+        world.act("Ada", Action())                                  # Ada observes; Owner never does
+    assert len(owner.heard) == 50 and owner.heard[-1].text == "line 399"   # the newest kept
+    assert [e for e in owner.events][-1] == "event 399" and len(owner.events) == 50
+    assert owner.dropped == 2 * 350
+    assert world.observe("Owner").heard[0].text == "line 350"
+
+
 # -------------------------------------------------------------------------- people --
 def test_people_answer_from_belief_not_truth():
     world = World(start="10:00", seed=0)

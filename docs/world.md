@@ -95,7 +95,10 @@ bed at night (01:00–05:00), so the house is shut at night but the being is not
 
 They walk the same physics as the being, open doors, carry and put things, greet the
 being the first time each day they see it ("Good morning, Ada! I'm Mara."), answer when
-spoken to, name what is pointed at, wave back. Their talk is a template mind by default
+spoken to, name what is pointed at, wave back. They talk like people
+(`world/conversation.py`, [`docs/people.md`](people.md)): one answer a turn, not every
+remark answered, a conversation closed after a few answers and a rest from it after, at
+most six answers a minute. Their talk is a template mind by default
 (`world/minds.py`); `LLMMind(url=...)` or `LLMMind(call=...)` adds open conversation,
 but where things are, what is in a box and who someone is are still answered from the
 person's own beliefs, never by the model and never from the world's truth.
@@ -413,7 +416,9 @@ footsteps (0.25 × speed / 1.4 per tick, not one's own), door (0.5), thud (0.35�
 bump (0.3), crackle (lit fire, 0.25), lid, click, water, crunch, rattle (a locked door),
 rain. Bearings are relative to the head. A sleeper hears nothing below 0.5 and wakes at
 0.5. Everything heard, every sound (latest per source) and every event since a body's
-last observation arrive with its next one.
+last observation arrive with its next one, up to the newest 600 of each
+(`UNOBSERVED_KEEP`: two minutes of something heard every tick): a body that never
+observes (an in-process visitor that only speaks) does not keep them for ever.
 
 **Moving.** Walking 1.4 m/s at `forward` 1, backwards 0.7, sideways 0.8, turning 2
 rad/s at `turn` ±1 (inputs clamped to ±1); half speed when rest < 0.1 or energy < 0.05,

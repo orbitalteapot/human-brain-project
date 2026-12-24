@@ -64,6 +64,12 @@ REACH_ANGLE = math.radians(100.0)           # how far round from straight ahead 
 GESTURE_TICKS = 5
 FALL_SPEED = 1.2                            # bumping at or above this may knock it over
 FALL_CHANCE = 0.25
+# --- what waits for an observation -------------------------------------------------
+#: A body that does not observe keeps only the newest this many lines heard, events and
+#: sounds (an in-process visitor or script that joins and only speaks would otherwise keep
+#: them for ever: docs/soak.md, G). 600 is two minutes of world time with something heard
+#: every tick; a client observes at least every few seconds, so it loses nothing.
+UNOBSERVED_KEEP = 600
 
 
 def _r(value: float) -> float:
@@ -143,6 +149,7 @@ class Agent:
     bumping: Optional[str] = None
     last_refusal: int = -100
     controller: object = None                # a people.Person for people
+    dropped: int = 0                         # heard/events/sounds dropped unobserved (UNOBSERVED_KEEP)
     # API 3: the body (world/bodies.py) a being lives in, and its skills (world/skills.py).
     # People and visitors keep the reference body's figures.
     spec: Optional[BodySpec] = None
@@ -620,6 +627,9 @@ class World(WorldClient):
         self._deliver()
         for person in self.people.values():
             person.after_tick()
+        for agent in self.agents.values():
+            if agent.controller is None:
+                _keep_newest(agent)                  # docs/soak.md, G
         if getattr(self, "snapshots", None) is not None: self.snapshots.after_tick(self)  # noqa: E701 — world/snapshots.py
 
     # ------------------------------------------------------------------ action --
@@ -2026,6 +2036,21 @@ class World(WorldClient):
             "speech": [{"tick": t, "speaker": s, "text": x} for t, s, x in list(self.transcript)[-30:]],
             "activities": self.activities.snapshot() if self.activities is not None else None,
         }
+
+
+def _keep_newest(agent: Agent) -> None:
+    """What a body has heard, felt and sounded since it last observed, kept to the newest
+    ``UNOBSERVED_KEEP`` of each: the oldest go first, and ``agent.dropped`` counts them."""
+    keep = UNOBSERVED_KEEP
+    for name in ("heard", "events"):
+        items = getattr(agent, name)
+        if len(items) > keep:
+            agent.dropped += len(items) - keep
+            del items[:-keep]
+    if len(agent.sounds) > keep:
+        for key in list(agent.sounds)[:len(agent.sounds) - keep]:
+            del agent.sounds[key]
+            agent.dropped += 1
 
 
 def _introduces(text: str, name: str) -> bool:
