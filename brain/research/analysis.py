@@ -9,6 +9,7 @@ can run while the life is writing. ``docs/research/analysis.md`` is the walk-thr
     data = an.load("research", session="s-20270105-140200-a1b2")
     print(data.verdict.describe())      # the chain was walked before anything was read
     data.utterances                     # heard and said
+    data.subset(min_confidence=0.5)     # without speech the recogniser was unsure of
     an.latency(data)                    # heard from a person -> its next words to them
     an.marker_locked(data, ["valence"]) # state around each marker, averaged
 
@@ -25,10 +26,18 @@ fields as ``data.<key>`` columns, others as JSON), ``utterances`` (heard and sai
 ``regions.*``, ``valence``, ``arousal`` ...), ``markers``, ``measures`` (``result.*``
 flattened, with the code commit and checkpoint fingerprint in effect), ``sessions``
 (one row per session, from the chain's ``session.begin``/``session.end`` rows, and
-the session files only where the chain says nothing), ``nights``, ``welfare``,
+the session files only where the chain says nothing; ``ended_by`` says ``night``,
+``timeout`` or ``welfare`` for a session no person ended), ``nights``, ``welfare``,
 ``scenarios`` and ``provenance``. Every field the record's contract lists is optional
 and unknown fields are kept, so a column may be missing or empty: the measures below
 check before they use one.
+
+**Heard lines say where they came from.** A heard row may carry ``source`` (``typed``,
+``speech``, ``household``, ``world``) and, for speech, ``confidence`` (how sure the ASR
+host was, 0..1). ``load`` and ``subset`` take ``sources`` (keep only heard lines from
+these) and ``min_confidence`` (drop speech recognised below it); a row without the
+fields (an old row) has source ``""`` and no confidence, and is never dropped for its
+confidence.
 
 **Nothing here claims more than its numbers.** ``compare`` gives a difference, two
 effect sizes and a permutation p-value, with the caveat that samples from one session
@@ -49,6 +58,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple, Union
 import numpy as np
 import pandas as pd
 
+from .capture import ENDED_BY
 from .record import (DEFAULT_ROOT, FORGOTTEN, Verdict, day_files, list_sessions, utc_day,
                      verify)
 
@@ -147,16 +157,21 @@ class ResearchData:
         return float(self.events["t"].min()), float(self.events["t"].max())
 
     def subset(self, session: Union[None, str, Sequence[str]] = None, start: When = None,
-               end: When = None) -> "ResearchData":
-        """The same data restricted to some sessions and/or a time window ``[start, end)``."""
+               end: When = None, sources: Optional[Sequence[str]] = None,
+               min_confidence: Optional[float] = None) -> "ResearchData":
+        """The same data restricted to some sessions and/or a time window ``[start, end)``,
+        and to the heard lines ``heard_kept`` keeps (``sources``, ``min_confidence``)."""
         ids = _ids(session)
         lo, hi = _seconds(start), _seconds(end)
+        sources = _sources(sources)
         changes: Dict[str, pd.DataFrame] = {}
         for name in TABLES:
             frame = getattr(self, name)
             if name == "provenance" or frame.empty:
                 continue
             keep = pd.Series(True, index=frame.index)
+            if name in ("utterances", "events"):
+                keep &= heard_kept(frame, sources, min_confidence)
             if name == "sessions":
                 if ids:
                     keep &= frame["id"].isin(ids)
@@ -179,6 +194,10 @@ class ResearchData:
             filters["start"] = lo
         if hi is not None:
             filters["end"] = hi
+        if sources is not None:
+            filters["sources"] = sources
+        if min_confidence is not None:
+            filters["min_confidence"] = float(min_confidence)
         return replace(self, filters=filters, **changes)
 
     def people(self) -> List[str]:
@@ -208,14 +227,16 @@ class ResearchData:
 def load(root: PathLike = DEFAULT_ROOT, session: Union[None, str, Sequence[str]] = None,
          start: When = None, end: When = None, kinds: Optional[Sequence[str]] = None,
          allow_broken: bool = False, anchor: Optional[str] = None,
-         verdict: Optional[Verdict] = None, registry: Optional[PathLike] = None) -> ResearchData:
+         verdict: Optional[Verdict] = None, registry: Optional[PathLike] = None,
+         sources: Optional[Sequence[str]] = None, min_confidence: Optional[float] = None) -> ResearchData:
     """Read a record (``research/`` or a fork's ``experiments/<id>/research/``) into
     tables, after walking its chain.
 
     ``session``: one id or several (rows written while any was open); ``start``/``end``:
     a window ``[start, end)`` in Unix seconds, ISO text or datetimes (UTC unless they
     say otherwise); ``kinds``: only these row kinds in ``events`` and the tables built
-    from them. ``anchor``: a head hash copied earlier, which the chain must still pass
+    from them. ``sources``/``min_confidence``: only the heard lines ``heard_kept`` keeps.
+    ``anchor``: a head hash copied earlier, which the chain must still pass
     through. ``verdict``: a verdict already taken (``check``) for this root, to skip the
     walk. A record that does not verify raises ``BrokenRecord`` unless ``allow_broken``.
     """
@@ -243,7 +264,7 @@ def load(root: PathLike = DEFAULT_ROOT, session: Union[None, str, Sequence[str]]
     events = _events(rows)
     provenance_table = _provenance(provenance_rows)
     wanted_sessions = ids or _sessions_in_window(infos, session_rows, lo, hi)
-    return ResearchData(
+    data = ResearchData(
         root=root, verdict=verdict, head=head(root),
         filters={k: v for k, v in (("session", ids), ("start", lo), ("end", hi),
                                    ("kinds", list(kinds) if kinds else None)) if v},
@@ -257,6 +278,39 @@ def load(root: PathLike = DEFAULT_ROOT, session: Union[None, str, Sequence[str]]
         scenarios=_simple(rows, "scenario", ("who", "name", "args", "live")),
         provenance=provenance_table,
         registry=read_registry(root, registry), skipped=skipped)
+    if sources is None and min_confidence is None:
+        return data
+    return data.subset(sources=sources, min_confidence=min_confidence)
+
+
+def _sources(sources: Union[None, str, Sequence[str]]) -> Optional[List[str]]:
+    if sources is None:
+        return None
+    return [sources] if isinstance(sources, str) else [str(s) for s in sources]
+
+
+def heard_kept(frame: pd.DataFrame, sources: Union[None, str, Sequence[str]] = None,
+               min_confidence: Optional[float] = None) -> pd.Series:
+    """Which rows of ``utterances`` or ``events`` to keep: every row that is not a heard
+    line, and the heard lines whose ``source`` is among ``sources`` (when given; ``""``
+    stands for a row that names none) and that are not speech recognised with a
+    ``confidence`` below ``min_confidence`` (when given). A line without a confidence
+    (typed, an old row, an ASR host that gave none) is never dropped for its confidence:
+    nothing says it was unsure."""
+    keep = pd.Series(True, index=frame.index)
+    sources = _sources(sources)
+    if frame.empty or (sources is None and min_confidence is None) or "kind" not in frame:
+        return keep
+    prefix = "" if "speaker" in frame else "data."            # utterances, or events
+    heard = frame["kind"] == "heard"
+    source = (frame[prefix + "source"].fillna("").astype(str) if prefix + "source" in frame
+              else pd.Series("", index=frame.index))
+    if sources is not None:
+        keep &= ~heard | source.isin(sources)
+    if min_confidence is not None and prefix + "confidence" in frame:
+        confidence = pd.to_numeric(frame[prefix + "confidence"], errors="coerce")
+        keep &= ~(heard & (source == "speech") & (confidence < float(min_confidence)))
+    return keep
 
 
 def _ids(session: Union[None, str, Sequence[str]]) -> List[str]:
@@ -458,8 +512,10 @@ def _utterances(rows: List[Dict[str, Any]]) -> pd.DataFrame:
                 _flat(key, value, record, 0)
         records.append(record)
     frame = _frame(records, ("tick", "kind", "speaker", "to", "text", "media", "said_as", "distance",
-                             "loudness"))
+                             "loudness", "source", "confidence"))
     frame["media"] = frame["media"].fillna(False).astype(bool)
+    frame["source"] = frame["source"].fillna("").astype(str)
+    frame["confidence"] = pd.to_numeric(frame["confidence"], errors="coerce")
     return frame
 
 
@@ -732,6 +788,8 @@ def _sessions(root: Path, ids: Sequence[str], infos: Dict[str, Dict[str, Any]],
         started = begin["t"] if begin is not None else info.get("started")
         ended = end["t"] if end is not None else info.get("ended")
         reason = ((end or {}).get("data") or {}).get("reason") if end is not None else info.get("end_reason")
+        # Nobody ended it: the life's night, a timeout or a welfare rule did (no ``who``).
+        nobody = ended is not None and str(reason or "") in ENDED_BY and not (end or {}).get("who")
         rows_in = int(counts.get(sid, 0))
         records.append({
             "id": sid, "title": pick("title", ""), "protocol": pick("protocol", ""),
@@ -739,7 +797,7 @@ def _sessions(root: Path, ids: Sequence[str], infos: Dict[str, Dict[str, Any]],
             "learn": pick("learn", True), "live": pick("live", True), "notes": pick("notes", ""),
             "started": started, "ended": ended,
             "duration_s": (float(ended) - float(started)) if ended is not None and started is not None else None,
-            "end_reason": reason, "open": ended is None,
+            "end_reason": reason, "ended_by": str(reason) if nobody else "", "open": ended is None,
             "first_seq": begin["seq"] if begin is not None else info.get("first_seq"),
             "last_seq": end["seq"] if end is not None else info.get("last_seq"),
             "rows": rows_in, "source": source,
@@ -747,8 +805,8 @@ def _sessions(root: Path, ids: Sequence[str], infos: Dict[str, Dict[str, Any]],
             "meta": json.dumps(info.get("meta") or {}, sort_keys=True)})
     frame = pd.DataFrame.from_records(records) if records else pd.DataFrame(columns=[
         "id", "title", "protocol", "participant_names", "participant_roles", "participants", "learn", "live",
-        "notes", "started", "ended", "duration_s", "end_reason", "open", "first_seq", "last_seq", "rows",
-        "source", "verified", "meta"])
+        "notes", "started", "ended", "duration_s", "end_reason", "ended_by", "open", "first_seq", "last_seq",
+        "rows", "source", "verified", "meta"])
     frame["start"] = utc(frame["started"])
     frame["end"] = utc(frame["ended"])
     return frame.sort_values("started", kind="stable").reset_index(drop=True) if len(frame) else frame

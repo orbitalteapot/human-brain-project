@@ -14,22 +14,60 @@ visitor's words beside the being's. This is that endpoint.
 16, 24 or 32 bit, or float; any rate, any channels), ``model`` (any name: there is one
 model here), and optional ``language`` (``en``, ``no``, ...; without it the model detects
 the language) and ``prompt`` (words to expect: names, say). It answers ``{"text": ...}``
-(``response_format=text``: the words as plain text). Audio is mixed to mono and resampled
+with ``"confidence"`` beside it when it is known (``response_format=text``: the words as
+plain text; ``verbose_json``: OpenAI's shape, below). Audio is mixed to mono and resampled
 to 16 kHz (a windowed-sinc resampler, as ``torchaudio.functional.resample``).
+
+**How sure it is, and what it drops.** Whisper can invent words from silence or room
+noise ("Thank you for watching."), and such a line would reach the being looking like
+any other. So the host keeps Whisper's own measures of each segment it heard:
+
+* ``no_speech_prob``: the probability the model gave its no-speech token at the start of
+  the transcript (the prompt before it), as Whisper reads it;
+* ``avg_logprob``: the mean log-probability of the tokens it chose, the end token
+  included;
+* ``compression_ratio``: the words' UTF-8 bytes over their zlib-compressed bytes. A
+  phrase said over and over compresses well (``Thank you. Thank you. ...``: about 3).
+
+It drops a segment that Whisper's own decoding defaults would treat as no speech: silence
+(``no_speech_prob > 0.6`` unless ``avg_logprob > -1``) or a repetition loop
+(``compression_ratio > 2.4``). The thresholds are ``Thresholds`` (``--no-speech-threshold``,
+``--logprob-threshold``, ``--compression-ratio-threshold``; ``off`` turns a rule off). What
+is left is answered with one ``confidence`` in 0..1:
+
+    segment confidence = exp(avg_logprob) x (1 - no_speech_prob)
+    line confidence    = the kept segments' confidences, averaged, each weighted by its
+                         number of characters
+
+``exp(avg_logprob)`` is the geometric mean of the chosen tokens' probabilities, and
+``1 - no_speech_prob`` how sure the model was that someone spoke at all. A factor that is
+not known counts as 1; a line whose segments know neither has no confidence (``null``),
+as for a recognizer that answers text alone. On clear speech Whisper's ``avg_logprob`` is
+usually between -0.1 and -0.4 with a small ``no_speech_prob``, so such a line should score
+about 0.6 to 0.9 (an estimate: the model itself was not run here); a segment at the edge
+of the silence rule scores exp(-1) x 0.4 = 0.15.
+
+``verbose_json`` answers ``{"task", "language", "duration", "text", "segments": [{"id",
+"start", "end", "text", "avg_logprob", "no_speech_prob", "compression_ratio",
+"confidence"}], "dropped": [the same without "text", with "reason": "silence" or
+"repetition"], "confidence"}``. The world asks for it (``net_server.gd``) and passes
+``confidence`` on with the line (``world.api.Heard``, ``source: "speech"``).
 
 The model is Whisper large-v3-turbo (``WhisperForConditionalGeneration`` and its
 processor), read from this machine's Hugging Face cache with the hub offline
 (``brain.hub.cached``): ``python scripts/fetch_models.py --role gpu-pc`` fetched it once,
 with the GPU PC's other models. fp16 on a GPU, fp32 on a CPU. ``--stand-in`` serves a small
 randomly initialised Whisper built from a config instead (placeholder words, nothing
-downloaded): the wiring without the model, for tests and timing.
+downloaded): the wiring without the model, for tests and timing. Its words are noise by
+construction, so it drops nothing unless a threshold is given.
 
 **Isolated and forgetful.** It answers clients on the home network only (private,
 loopback, link-local or a private overlay: ``world/home_network.py``) and refuses any other
 with 403. It never writes audio or words to disk: the upload is read into memory,
-transcribed and dropped. Its log holds durations and timings, never words. Audio that is
-digital silence (RMS under -60 dBFS: a muted microphone) is answered with no words without
-asking the model, which would otherwise invent some.
+transcribed and dropped. Its log holds durations, timings, confidences and how many
+segments it dropped, never words. Audio that is digital silence (RMS under -60 dBFS: a
+muted microphone) is answered with no words without asking the model, which would
+otherwise invent some.
 
 **Bounded.** At most ``MAX_UPLOADS`` uploads are read and transcribed at once (more are
 answered 503), each at most ``MAX_BYTES``; a WAV's length is checked before its samples are
@@ -51,10 +89,11 @@ import struct
 import sys
 import threading
 import time
+import zlib
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Callable, Dict, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple, Union
 
 import numpy as np
 
@@ -81,9 +120,7 @@ MAX_UPLOADS = 4
 #: RMS under -60 dBFS is digital silence: no words, and the model is not asked.
 SILENCE = 10 ** (-60 / 20)
 ROUTES = ("/v1/audio/transcriptions", "/audio/transcriptions")
-
-#: ``recognize(audio, language, prompt) -> text``: 16 kHz mono float32 audio in [-1, 1].
-Recognizer = Callable[[np.ndarray, Optional[str], Optional[str]], str]
+FORMATS = ("json", "text", "verbose_json")
 
 #: The stand-in's config: a two-layer Whisper with 80 mel bins and 96 tokens.
 STAND_IN = dict(vocab_size=96, num_mel_bins=80, d_model=32, encoder_layers=1, decoder_layers=1,
@@ -91,6 +128,133 @@ STAND_IN = dict(vocab_size=96, num_mel_bins=80, d_model=32, encoder_layers=1, de
                 decoder_ffn_dim=64, max_source_positions=1500, max_target_positions=64,
                 decoder_start_token_id=1, bos_token_id=1, eos_token_id=2, pad_token_id=2,
                 begin_suppress_tokens=None, suppress_tokens=None)
+
+
+@dataclass
+class Segment:
+    """A stretch of recognised words, with Whisper's own measures of it (None: not known).
+
+    ``start`` and ``end`` are seconds into the upload; ``avg_logprob``, ``no_speech_prob``
+    and ``compression_ratio`` are as the module says. The host fills in a missing
+    ``compression_ratio`` from the words: it needs nothing else."""
+
+    text: str
+    start: float = 0.0
+    end: float = 0.0
+    avg_logprob: Optional[float] = None
+    no_speech_prob: Optional[float] = None
+    compression_ratio: Optional[float] = None
+
+    def confidence(self) -> Optional[float]:
+        """``exp(avg_logprob) x (1 - no_speech_prob)`` in 0..1; a factor that is not known
+        counts as 1, and None when neither is known."""
+        logprob, no_speech = _finite(self.avg_logprob), _finite(self.no_speech_prob)
+        if logprob is None and no_speech is None:
+            return None
+        sure = math.exp(min(logprob, 0.0)) if logprob is not None else 1.0
+        spoke = 1.0 - min(max(no_speech, 0.0), 1.0) if no_speech is not None else 1.0
+        return sure * spoke
+
+    def describe(self, index: int, words: bool = True) -> Dict[str, object]:
+        """As ``verbose_json`` lists it (``words=False``: a dropped segment, without them)."""
+        out: Dict[str, object] = {"id": index, "start": round(float(self.start), 3), "end": round(float(self.end), 3)}
+        if words:
+            out["text"] = self.text
+        out.update(avg_logprob=_rounded(self.avg_logprob), no_speech_prob=_rounded(self.no_speech_prob),
+                   compression_ratio=_rounded(self.compression_ratio), confidence=_rounded(self.confidence()))
+        return out
+
+
+#: ``recognize(audio, language, prompt)``: 16 kHz mono float32 audio in [-1, 1] -> its
+#: words, as text alone (nothing known of how sure) or as ``Segment``s.
+Recognizer = Callable[[np.ndarray, Optional[str], Optional[str]], Union[str, Sequence[Segment]]]
+
+
+@dataclass(frozen=True)
+class Thresholds:
+    """When a segment is not words anyone said, as Whisper's own decoding defaults judge it
+    (``no_speech_threshold`` 0.6, ``logprob_threshold`` -1.0, ``compression_ratio_threshold``
+    2.4). None turns a rule off. ``reason`` says why a segment is dropped."""
+
+    no_speech: Optional[float] = 0.6
+    logprob: Optional[float] = -1.0
+    compression_ratio: Optional[float] = 2.4
+
+    @classmethod
+    def off(cls) -> "Thresholds":
+        return cls(None, None, None)
+
+    def reason(self, segment: Segment) -> Optional[str]:
+        """``"silence"``: the model thought nobody spoke (``no_speech_prob`` above its
+        threshold) and its words were not sure enough to overrule it (``avg_logprob`` not
+        above its threshold, or not known); ``"repetition"``: the words loop
+        (``compression_ratio`` above its threshold). None: keep it."""
+        no_speech, logprob = _finite(segment.no_speech_prob), _finite(segment.avg_logprob)
+        if self.no_speech is not None and no_speech is not None and no_speech > self.no_speech:
+            if self.logprob is None or logprob is None or logprob <= self.logprob:
+                return "silence"
+        ratio = _finite(segment.compression_ratio)
+        if self.compression_ratio is not None and ratio is not None and ratio > self.compression_ratio:
+            return "repetition"
+        return None
+
+    def describe(self) -> str:
+        rules = []
+        if self.no_speech is not None:
+            rules.append(f"silence (no_speech_prob > {self.no_speech:g}"
+                         + (f" unless avg_logprob > {self.logprob:g})" if self.logprob is not None else ")"))
+        if self.compression_ratio is not None:
+            rules.append(f"repetition (compression_ratio > {self.compression_ratio:g})")
+        return "drops " + " and ".join(rules) if rules else "drops nothing"
+
+
+def compression_ratio(text: str) -> float:
+    """The words' UTF-8 bytes over their zlib-compressed bytes, as Whisper measures it."""
+    data = text.encode("utf-8")
+    return len(data) / len(zlib.compress(data)) if data else 0.0
+
+
+def line_confidence(segments: Sequence[Segment]) -> Optional[float]:
+    """The segments' confidences averaged, each weighted by its number of characters (at
+    least 1); None when none of them has one."""
+    known = [(max(len(s.text.strip()), 1), s.confidence()) for s in segments]
+    known = [(weight, c) for weight, c in known if c is not None]
+    if not known:
+        return None
+    return sum(weight * c for weight, c in known) / sum(weight for weight, _ in known)
+
+
+def as_segments(heard: Union[str, Sequence[Segment]], seconds: float) -> List[Segment]:
+    """What a recognizer answered, as segments with their compression ratio: text alone is
+    one segment over the whole upload whose other measures are not known."""
+    if isinstance(heard, str):
+        segments = [Segment(heard, 0.0, seconds)]
+    else:
+        segments = [s if isinstance(s, Segment) else Segment(str(s)) for s in heard]
+    out = []
+    for segment in segments:
+        segment.text = str(segment.text).strip()
+        if not segment.text:
+            continue
+        if segment.compression_ratio is None:
+            segment.compression_ratio = compression_ratio(segment.text)
+        out.append(segment)
+    return out
+
+
+def _finite(value) -> Optional[float]:
+    """A float, or None for nothing, NaN or a value that is not a number. -inf stays."""
+    try:
+        value = float(value)
+    except (TypeError, ValueError):
+        return None
+    return None if math.isnan(value) else value
+
+
+def _rounded(value) -> Optional[float]:
+    """For JSON: four decimals, and -inf as -100 (JSON has no infinity)."""
+    value = _finite(value)
+    return None if value is None else round(max(min(value, 1e6), -100.0), 4)
 
 
 class BadRequest(ValueError):
@@ -208,7 +372,8 @@ class WhisperRecognizer:
     """Whisper (``WhisperForConditionalGeneration``) as a ``Recognizer``: log-mel features
     of the utterance, then the model's own generation, greedy. Up to 30 s in one window;
     longer speech in Whisper's sequential long-form mode (the real model; a stand-in hears
-    the first 30 s)."""
+    the first 30 s). Called, it answers the words; ``segments`` answers them with
+    Whisper's measures of each (``Segment``), which is what the host serves."""
 
     def __init__(self, model, extractor, tokenizer, device="cpu", name: str = MODEL):
         import torch
@@ -220,6 +385,7 @@ class WhisperRecognizer:
         self.multilingual = bool(getattr(generation, "lang_to_id", None))
         self.long_form = getattr(generation, "no_timestamps_token_id", None) is not None
         self.window = int(extractor.n_samples)
+        self.no_speech_token = _token_id(tokenizer, ("<|nospeech|>", "<|nocaptions|>"))
 
     @classmethod
     def load(cls, name: str = MODEL, device: str = "cpu") -> "WhisperRecognizer":
@@ -249,8 +415,9 @@ class WhisperRecognizer:
         extractor = WhisperFeatureExtractor(feature_size=config.num_mel_bins)
         return cls(model.to(device), extractor, StandInWords(), device, "stand-in")
 
-    def __call__(self, audio: np.ndarray, language: Optional[str] = None,
-                 prompt: Optional[str] = None) -> str:
+    def _inputs(self, audio: np.ndarray, language: Optional[str], prompt: Optional[str]):
+        """The log-mel features of ``audio`` and ``generate``'s options: one window, or
+        (past 30 s, the real model) Whisper's long-form mode, which takes a mask."""
         import torch
 
         if self.long_form and audio.shape[-1] > self.window:
@@ -266,12 +433,115 @@ class WhisperRecognizer:
                 options["language"] = language
         if prompt and hasattr(self.tokenizer, "get_prompt_ids"):
             options["prompt_ids"] = torch.as_tensor(self.tokenizer.get_prompt_ids(prompt)).to(self.device)
+        return features["input_features"].to(self.device, self.dtype), options
+
+    def _words(self, ids) -> str:
+        # One sequence at a time: Whisper's tokenizer strips a prompt only from a single one.
+        return self.tokenizer.decode(ids, skip_special_tokens=True).strip()
+
+    def __call__(self, audio: np.ndarray, language: Optional[str] = None,
+                 prompt: Optional[str] = None) -> str:
+        import torch
+
+        inputs, options = self._inputs(audio, language, prompt)
         with torch.inference_mode():
-            ids = self.model.generate(features["input_features"].to(self.device, self.dtype), **options)
+            ids = self.model.generate(inputs, **options)
         if not torch.is_tensor(ids):                      # long-form may answer a dict
             ids = ids["sequences"]
-        # One sequence at a time: Whisper's tokenizer strips a prompt only from a single one.
-        return self.tokenizer.decode(ids[0], skip_special_tokens=True).strip()
+        return self._words(ids[0])
+
+    def segments(self, audio: np.ndarray, language: Optional[str] = None,
+                 prompt: Optional[str] = None) -> List[Segment]:
+        """The words as ``Segment``s. One window is one segment: its ``avg_logprob`` from
+        the scores generation chose by, its ``no_speech_prob`` from one more step of the
+        decoder over the same encoding. Long-form gives a segment per stretch its
+        timestamps mark, with ``avg_logprob`` from the scores of the window it came from;
+        ``no_speech_prob`` is not known there, so the silence rule cannot drop them."""
+        import torch
+
+        inputs, options = self._inputs(audio, language, prompt)
+        seconds = round(audio.shape[-1] / RATE, 3)
+        with torch.inference_mode():
+            if "attention_mask" in options:
+                out = self.model.generate(inputs, return_dict_in_generate=True, output_scores=True, **options)
+                return self._stretches(out, seconds)
+            encoded = self.model.get_encoder()(inputs)            # once, for both
+            out = self.model.generate(encoder_outputs=encoded, return_dict_in_generate=True,
+                                      output_scores=True, **options)
+            sequence = (out if torch.is_tensor(out) else out["sequences"])[0]
+            scores = None if torch.is_tensor(out) else out.get("scores")
+            text = self._words(sequence)
+            if not text:
+                return []
+            made = len(scores) if scores else 0
+            prefix = sequence[:len(sequence) - made]
+            return [Segment(text, 0.0, min(seconds, self.window / RATE),
+                            avg_logprob=_mean_logprob(scores, sequence[len(sequence) - made:]) if made else None,
+                            no_speech_prob=self._no_speech(encoded, prefix))]
+
+    def _no_speech(self, encoded, prefix) -> Optional[float]:
+        """The probability of the no-speech token right after the start-of-transcript token
+        (the prompt before it), as Whisper reads it; None for a model without one."""
+        import torch
+
+        start = getattr(self.model.generation_config, "decoder_start_token_id", None)
+        if self.no_speech_token is None or start is None:
+            return None
+        ids = [int(i) for i in prefix]
+        ids = ids[:ids.index(start) + 1] if start in ids else [start]
+        logits = self.model(encoder_outputs=encoded, decoder_input_ids=torch.tensor([ids], device=self.device)).logits
+        if self.no_speech_token >= logits.shape[-1]:
+            return None
+        return float(torch.softmax(logits[0, -1].float(), dim=-1)[self.no_speech_token])
+
+    def _stretches(self, out, seconds: float) -> List[Segment]:
+        """Long-form's stretches as segments (one for the whole when it gives none)."""
+        import torch
+
+        parts = None if torch.is_tensor(out) else out.get("segments")
+        if not parts or not parts[0]:
+            text = self._words((out if torch.is_tensor(out) else out["sequences"])[0])
+            return [Segment(text, 0.0, seconds)] if text else []
+        found = []
+        for part in parts[0]:
+            text = self._words(part["tokens"])
+            if not text:
+                continue
+            result = part.get("result") or {}
+            scores, sequence, logprob = result.get("scores"), result.get("sequences"), None
+            if scores is not None and sequence is not None and part.get("idxs") is not None:
+                offset = len(sequence) - len(scores)          # the forced tokens before the scored ones
+                a, b = (int(i) for i in part["idxs"])
+                if offset <= a < b <= len(sequence):
+                    logprob = _mean_logprob(scores[a - offset:b - offset], sequence[a:b])
+            found.append(Segment(text, float(part["start"]), float(part["end"]), avg_logprob=logprob))
+        return found
+
+
+def _token_id(tokenizer, names: Sequence[str]) -> Optional[int]:
+    """The id of the first of ``names`` the tokenizer knows; None (the stand-in's words)."""
+    convert = getattr(tokenizer, "convert_tokens_to_ids", None)
+    if convert is None:
+        return None
+    unknown = getattr(tokenizer, "unk_token_id", None)
+    for name in names:
+        found = convert(name)
+        if isinstance(found, int) and found >= 0 and found != unknown:
+            return found
+    return None
+
+
+def _mean_logprob(scores, tokens) -> Optional[float]:
+    """The mean log-probability of ``tokens`` under the scores generation chose them by
+    (one ``[vocab]`` or ``[1, vocab]`` per token), the end token included. A step whose
+    scores were all masked (no probability to read) is left out; None if every one was."""
+    import torch
+
+    steps = torch.stack([step.reshape(-1, step.shape[-1])[0] for step in scores]).float()
+    chosen = torch.as_tensor(tokens)[-steps.shape[0]:].to(steps.device).long()
+    values = torch.log_softmax(steps, dim=-1).gather(-1, chosen[:, None]).squeeze(-1)
+    values = values[~torch.isnan(values)]
+    return float(values.mean()) if values.numel() else None
 
 
 # ------------------------------------------------------------------ the endpoint --
@@ -292,11 +562,14 @@ def _error(status: int, message: str) -> Reply:
 
 class Transcriber:
     """The endpoint without its socket: ``handle(client, method, path, content type, body)``
-    is a ``Reply``. One utterance is transcribed at a time (one model, one device)."""
+    is a ``Reply``. One utterance is transcribed at a time (one model, one device).
+    ``thresholds``: which segments are dropped (default: Whisper's own)."""
 
     def __init__(self, recognize: Recognizer, language: Optional[str] = None,
-                 log: Callable[[str], None] = print, uploads: int = MAX_UPLOADS):
+                 log: Callable[[str], None] = print, uploads: int = MAX_UPLOADS,
+                 thresholds: Optional[Thresholds] = None):
         self.recognize, self.language, self.log = recognize, language, log
+        self.thresholds = Thresholds() if thresholds is None else thresholds
         self.lock = threading.Lock()
         self.uploads = threading.BoundedSemaphore(max(1, int(uploads)))
 
@@ -350,29 +623,51 @@ class Transcriber:
         text_of = {key: value.decode("utf-8", "replace").strip() for key, (name, value) in fields.items()
                    if name is None}
         response_format = text_of.get("response_format") or "json"
-        if response_format not in ("json", "text"):
-            raise BadRequest("response_format is json or text here")
+        if response_format not in FORMATS:
+            raise BadRequest("response_format is json, text or verbose_json here")
         audio, rate = read_wav(fields["file"][1], max_seconds=MAX_SECONDS)
         seconds = audio.size / rate
         if seconds > MAX_SECONDS:
             raise BadRequest(f"{seconds:.0f} s of audio: at most {MAX_SECONDS:.0f} s", 413)
         began = time.monotonic()
         audio = resample(audio, rate)
+        language = text_of.get("language") or self.language
+        kept: List[Tuple[int, Segment]] = []
+        dropped: List[Tuple[int, Segment, str]] = []
         if audio.size == 0 or float(np.sqrt(np.mean(np.square(audio, dtype=np.float64)))) < SILENCE:
-            text, what = "", "silence"
+            what = "silence"
         else:
             try:
                 with self.lock:
-                    text = str(self.recognize(audio, text_of.get("language") or self.language,
-                                              text_of.get("prompt") or None)).strip()
+                    heard = self.recognize(audio, language, text_of.get("prompt") or None)
             except ValueError as error:                  # an unknown language, say
                 raise BadRequest(f"the model refused it: {error}") from None
+            for index, segment in enumerate(as_segments(heard, round(seconds, 3))):
+                reason = self.thresholds.reason(segment)
+                if reason is None:
+                    kept.append((index, segment))
+                else:
+                    dropped.append((index, segment, reason))
             what = "speech"
-        self.log(f"{client}: {seconds:.2f} s of {what} at {rate} Hz, answered in "
-                 f"{time.monotonic() - began:.2f} s")
+        text = " ".join(segment.text for _, segment in kept)
+        confidence = _rounded(line_confidence([segment for _, segment in kept]))
+        line = (f"{client}: {seconds:.2f} s of {what} at {rate} Hz, answered in "
+                f"{time.monotonic() - began:.2f} s")
+        if confidence is not None:
+            line += f", confidence {confidence:.2f}"
+        if dropped:
+            reasons = ", ".join(sorted({reason for _, _, reason in dropped}))
+            line += f", dropped {len(dropped)} of {len(dropped) + len(kept)} segments ({reasons})"
+        self.log(line)
         if response_format == "text":
             return Reply(200, text.encode(), "text/plain; charset=utf-8")
-        return _json(200, {"text": text})
+        if response_format == "verbose_json":
+            return _json(200, {"task": "transcribe", "language": language or None, "duration": round(seconds, 3),
+                               "text": text, "segments": [segment.describe(i) for i, segment in kept],
+                               "dropped": [dict(segment.describe(i, words=False), reason=reason)
+                                           for i, segment, reason in dropped],
+                               "confidence": confidence})
+        return _json(200, {"text": text} if confidence is None else {"text": text, "confidence": confidence})
 
 
 def handler_for(transcriber: Transcriber):
@@ -440,6 +735,16 @@ def default_device() -> str:
     return "cuda" if torch.cuda.is_available() else "cpu"
 
 
+def _threshold(text: str) -> Union[float, str]:
+    """A threshold from the command line: a number, or ``off``."""
+    if text.strip().lower() == "off":
+        return "off"
+    try:
+        return float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a number or 'off'") from None
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0],
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -451,8 +756,23 @@ def main(argv=None) -> int:
     parser.add_argument("--language", default=None,
                         help="the visitors' language when a request names none (default: detected)")
     parser.add_argument("--stand-in", action="store_true",
-                        help="a small random Whisper (placeholder words): the wiring without the model")
+                        help="a small random Whisper (placeholder words): the wiring without the model; "
+                             "it drops nothing unless a threshold below is given")
+    parser.add_argument("--no-speech-threshold", type=_threshold, default=None, metavar="P|off",
+                        help="drop a segment as silence when no_speech_prob is above P and avg_logprob is not "
+                             f"above the logprob threshold (default {Thresholds.no_speech})")
+    parser.add_argument("--logprob-threshold", type=_threshold, default=None, metavar="L|off",
+                        help=f"an avg_logprob above L keeps a segment the silence rule would drop "
+                             f"(default {Thresholds.logprob})")
+    parser.add_argument("--compression-ratio-threshold", type=_threshold, default=None, metavar="R|off",
+                        help="drop a segment as a repetition loop when its compression ratio is above R "
+                             f"(default {Thresholds.compression_ratio})")
     args = parser.parse_args(argv)
+    default = Thresholds.off() if args.stand_in else Thresholds()
+    thresholds = Thresholds(*(getattr(default, name) if given is None else (None if given == "off" else given)
+                              for name, given in (("no_speech", args.no_speech_threshold),
+                                                  ("logprob", args.logprob_threshold),
+                                                  ("compression_ratio", args.compression_ratio_threshold))))
 
     device = args.device or default_device()
     began = time.monotonic()
@@ -468,11 +788,12 @@ def main(argv=None) -> int:
             return 2
     loaded = time.monotonic() - began
     began = time.monotonic()
-    recognizer(np.random.default_rng(0).normal(0, 0.05, RATE).astype(np.float32))   # warm up
+    recognizer.segments(np.random.default_rng(0).normal(0, 0.05, RATE).astype(np.float32))   # warm up
     print(f"{recognizer.name} on {device} ({str(recognizer.dtype).replace('torch.', '')}): loaded in "
-          f"{loaded:.1f} s, a first second of audio in {time.monotonic() - began:.2f} s", flush=True)
-    transcriber = Transcriber(recognizer, language=args.language,
-                              log=lambda line: print(line, flush=True))
+          f"{loaded:.1f} s, a first second of audio in {time.monotonic() - began:.2f} s; it "
+          f"{thresholds.describe()}", flush=True)
+    transcriber = Transcriber(recognizer.segments, language=args.language,
+                              log=lambda line: print(line, flush=True), thresholds=thresholds)
     server = make_server(transcriber, args.host, args.port)
     print(f"Speech to words at http://{args.host}:{server.server_address[1]}/v1/audio/transcriptions "
           f"(home network only; no audio or words are kept). The world: --asr "

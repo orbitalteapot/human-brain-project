@@ -47,15 +47,18 @@ import subprocess
 import time
 from collections import deque
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from .fork import KEEP_FORKS, Experiment, Run, Source
+from .fork import KEEP_FORKS, LAST_SAVE, SAVED, Experiment, Run, Source
 from .record import RecordLocked, ResearchPaused, ResearchRecord, session_info, verify
 
 TICK_SECONDS = 0.2
 #: How often a live protocol asks the life whether its session is still open while it
 #: waits (seconds).
 POLL_SECONDS = 1.0
+#: How long a fork waits for the running life to save before it copies it (seconds,
+#: ``--save-timeout``): a save holds the life between two ticks for as long as it takes.
+SAVE_SECONDS = 60.0
 
 
 class StepFailed(RuntimeError):
@@ -113,6 +116,55 @@ def _summary(result: Dict[str, Any]) -> Dict[str, Any]:
         out["asked"] = len(answered)
         out["by_kind"] = {p["kind"]: p["being"]["chose"] for p in answered}
     return out
+
+
+# ------------------------------------------------------------------ a current copy
+def life_snapshot(client, timeout: float = SAVE_SECONDS, log: Callable[[str], None] = print) -> Dict[str, Any]:
+    """Ask the running life to save itself now (``POST /api/research/save``: its mind
+    state, its people memory and life memory, its Mind), so that the fork copied next is
+    of its present, not of its last night: by day the people memory and the mind state
+    are written only at the night's save. ``client``: a ``ResearchClient`` holding the
+    research token (None: not asked). Waits at most ``timeout`` seconds; a life that does
+    not answer in time, is not running, or refuses, leaves the copy at its last save,
+    and the answer says why (``Experiment.create`` keeps it, the experiment's rows say
+    it). The life is given nothing for this: it is asked through its research API, on its
+    own machine, and holds no key but its being token."""
+    asked = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+    if client is None or timeout <= 0:
+        why = ("not asked (--save-timeout 0)" if client is not None
+               else "no life to ask (no research token, or --life '')")
+        return {"how": LAST_SAVE, "why": why}
+    from .client import ResearchAPIError
+
+    began = time.monotonic()
+    try:
+        answer = client.save(timeout=timeout) or {}
+    except ResearchAPIError as error:
+        if not error.status and "timed out" in str(error).lower():
+            why = f"the life did not save within {timeout:.0f} s"
+        elif not error.status:
+            why = f"the life did not answer (not running? then its last save is its present): {error.message}"
+        else:
+            why = f"the life would not save ({error.status}: {error.message})"
+        log(f"[fork] the fork is of the life's last save: {why}")
+        return {"how": LAST_SAVE, "asked": asked, "why": why[:300]}
+    log(f"[fork] the life saved itself for its fork ({time.monotonic() - began:.1f} s)")
+    return {"how": SAVED, "asked": asked, "saved": answer.get("saved"), "seconds": answer.get("seconds"),
+            "recent": bool(answer.get("recent"))}
+
+
+def _client_for(life: str, token: str, timeout: float, log=print):
+    """The research API's client for a fork's save request, or None (no life, no token,
+    or an address off the home network: said)."""
+    if not life or not token:
+        return None
+    from .client import ResearchClient
+
+    try:
+        return ResearchClient(life, token, timeout=max(float(timeout), 1.0))
+    except ValueError as error:                  # not on the home network: never asked
+        log(f"[fork] not asking {life} to save: {error}")
+        return None
 
 
 # ------------------------------------------------------------------ the forked life
@@ -505,11 +557,12 @@ class ForkTarget:
     """A protocol on a fork: each run on a fresh working copy, its rows in the experiment's
     record, its world its own.
 
-    When the run ends (``close``): its working copy goes and ``summary.json`` says what it
-    was (``Experiment.finish_run``); its finished record is deposited through the record's
+    When the run ends (``close``): ``summary.json`` says what it was
+    (``Experiment.finish_run``); its finished record is deposited through the record's
     writer (``deposit_to``: a socket; None: ``$HBP_RECORD_SOCKET`` if set; "": never), so it
-    reaches the research side; and only the newest ``keep_forks`` experiments keep their
-    copy of the life (``fork.prune``; None: none freed here)."""
+    reaches the research side; once its rows are safe (``rows_safe``) the copy it lived in
+    is deleted (a kept fork keeps ``fork/``); and only the newest ``keep_forks`` kept forks
+    keep their copy of the life (``fork.prune``; None: none freed here)."""
 
     mode = "fork"
 
@@ -593,11 +646,17 @@ class ForkTarget:
         except BaseException:
             self.close()
             raise
+        info = self.experiment.info
         self.write("experiment", {"id": self.experiment.id, "run": self.run.number, "world": self.world_kind,
                                   "library": str(self.library or ""), "device": self.device,
                                   "seed": protocol.seed, "protocol": protocol.ident, "digest": protocol.digest,
-                                  "source": self.experiment.info["source"], "provenance": provenance,
-                                  "being": self.life.name})
+                                  "source": info["source"], "provenance": provenance,
+                                  "being": self.life.name,
+                                  # how current the copy is: saved on request, or its last save and why
+                                  "snapshot": info.get("snapshot") or {"how": LAST_SAVE},
+                                  "keep": self.experiment.keep,
+                                  "copy": {k: (info.get("copy") or {}).get(k)
+                                           for k in ("bytes", "life_bytes", "checkpoint_without")}})
 
     def _row(self, kind: str, data: Dict[str, Any], who: str = "", tick: Optional[int] = None) -> None:
         if self.record is not None:
@@ -768,9 +827,20 @@ class ForkTarget:
         self._finish()
 
     def _finish(self) -> None:
-        """The run is over: its working copy goes, its record goes to the research side,
-        old copies of the life are freed. Never raises: the run's outcome stands."""
-        if self._finished or self.run is None:
+        """The run is over: its line in ``summary.json``; its record to the research side
+        (with a record's writer); then, once its rows are safe (``rows_safe``), the copy
+        it lived in goes — for a fork made for one run that is the whole copy of the life;
+        a kept fork keeps ``fork/``, and only the newest ``keep_forks`` kept forks keep
+        theirs (``fork.prune``). Never raises: the run's outcome stands."""
+        if self._finished:
+            return
+        if self.run is None:                      # nothing ran on it (refused before it began)
+            experiment = self.experiment
+            if not experiment.keep and experiment.kept and not int(experiment.info.get("runs") or 0) \
+                    and not experiment.running():
+                self._finished = True
+                freed = experiment.free()
+                self.log(f"[fork] nothing ran on it: its copy of the life is deleted ({freed / 1e6:.1f} MB)")
             return
         self._finished = True
         protocol = self.protocol
@@ -779,9 +849,9 @@ class ForkTarget:
         if self._verdict is not None:
             entry.update(rows=self._verdict.rows, head=self._verdict.head)
         try:
-            self.experiment.finish_run(self.run, entry)
+            self.experiment.finish_run(self.run, entry, remove=False)
         except OSError as error:
-            self.log(f"[fork] the run's working copy {self.run.root} was not removed: {error}")
+            self.log(f"[fork] the run's line in summary.json was not written: {error}")
         from .recorder import RECORDER_ERRORS, writer_socket
 
         where = writer_socket(self.deposit_to) if self.deposit_to != "" else None
@@ -795,6 +865,20 @@ class ForkTarget:
                 self.log(f"[fork] its record did not reach the research side ({error}); send it again as "
                          f"the life's account: python -m brain.research.fork --experiments "
                          f"{self.experiment.root.parent} deposit {self.experiment.id}")
+        safe, why = self.rows_safe(bool(where))
+        try:
+            if self.experiment.keep:              # its fork/ stays; the run's working copy goes
+                shutil.rmtree(self.run.root, ignore_errors=True)
+            elif safe:
+                freed = self.experiment.free()
+                self.log(f"[fork] its rows are safe ({why}): the copy of the life it lived in is deleted "
+                         f"({freed / 1e6:.1f} MB); its record and results stay in {self.experiment.root}")
+            else:
+                self.experiment.note(copy_kept=why)
+                self.log(f"[fork] the copy of the life it lived in is kept ({self.run.root}): {why}. "
+                         f"python -m brain.research.fork prune frees it")
+        except OSError as error:
+            self.log(f"[fork] the copy of the life in {self.run.root} was not removed: {error}")
         if self.keep_forks is not None:
             from .fork import prune
 
@@ -802,6 +886,25 @@ class ForkTarget:
                 prune(self.experiment.root.parent, self.keep_forks, log=self.log)
             except OSError as error:
                 self.log(f"[fork] old copies of the life were not freed: {error}")
+
+    def rows_safe(self, through_writer: bool) -> Tuple[bool, str]:
+        """Whether the run's rows are safe without its copy of the life, and how (or why
+        not): its record verifies and holds them, and — when there is a record's writer
+        to deposit through — the writer kept it with that very head."""
+        verdict = self._verdict
+        if verdict is None:
+            return False, "its record was not verified"
+        if not verdict.ok:
+            return False, f"its record does not verify ({verdict.describe()})"
+        if not verdict.rows:
+            return False, "its record holds no rows"
+        if through_writer:
+            went = self.deposited or {}
+            if went.get("head") != verdict.head:
+                return False, ("its record did not reach the research side ("
+                               + (went.get("error") or "the writer kept another head") + ")")
+            return True, f"{verdict.rows} rows, deposited with head {str(verdict.head)[:12]}"
+        return True, f"{verdict.rows} rows, verified in {self.experiment.research}"
 
 
 # ------------------------------------------------------------------ on the live life
@@ -814,8 +917,9 @@ class LiveTarget:
     def __init__(self, client, world=None, source: Optional[Source] = None,
                  experiments: Optional[Path] = None, device: str = "cpu",
                  corpora: Optional[Path] = None, log: Callable[[str], None] = print,
-                 poll: float = POLL_SECONDS):
+                 poll: float = POLL_SECONDS, save_timeout: float = SAVE_SECONDS):
         self.client, self.world, self.source = client, world, source
+        self.save_timeout = float(save_timeout)
         self.experiments, self.device, self.corpora, self.log = experiments, device, corpora, log
         self.measurer: Optional[ForkTarget] = None
         self.verified = ""
@@ -939,8 +1043,11 @@ class LiveTarget:
                                  "checkpoint: give --checkpoint (on the life's machine)")
             from .protocol import parse
 
+            # The life saves itself first (its research API, which this protocol speaks to
+            # already), so its measures are of its present.
             experiment = Experiment.create(self.source, self.experiments,
-                                           label=f"{self.protocol.name}-measures", log=self.log)
+                                           label=f"{self.protocol.name}-measures", log=self.log,
+                                           snapshot=life_snapshot(self.client, self.save_timeout, self.log))
             self.measurer = ForkTarget(experiment, device=self.device, corpora=self.corpora, log=self.log,
                                        deliver=lambda kind, data: self.write(kind, data))
             self.measurer.open(parse(_MEASURE_HOST, "measures"))
@@ -979,11 +1086,28 @@ def _source(args) -> Source:
     return Source.of(args.checkpoint, args.state, args.journal, args.workspace)
 
 
+def _snapshot_of(args, log=print) -> Dict[str, Any]:
+    """Ask the running life (``--life``, with the research token) to save before its fork
+    is copied, waiting ``--save-timeout`` seconds (``life_snapshot``)."""
+    from .client import token_from
+
+    timeout = float(getattr(args, "save_timeout", SAVE_SECONDS))
+    if timeout <= 0:
+        return {"how": LAST_SAVE, "why": "not asked (--save-timeout 0)"}
+    try:
+        token = token_from(getattr(args, "token_file", None), getattr(args, "token", "") or "")
+    except (OSError, ValueError):
+        token = ""
+    return life_snapshot(_client_for(getattr(args, "life", "") or "", token, timeout, log), timeout, log)
+
+
 def fork_target(args, protocol) -> ForkTarget:
     if args.experiment:
         experiment = Experiment.open(args.experiment, args.experiments)
     else:
-        experiment = Experiment.create(_source(args), args.experiments, label=protocol.name)
+        experiment = Experiment.create(_source(args), args.experiments, label=protocol.name,
+                                       keep=bool(getattr(args, "keep", False) or protocol.keep),
+                                       trains=protocol.trains, snapshot=_snapshot_of(args))
     token = ""
     if str(args.fork_world).startswith("ws"):
         from world.home_network import check_url
@@ -1009,7 +1133,8 @@ def live_target(args) -> LiveTarget:
         check_url(args.live_world if "://" in args.live_world else f"ws://{args.live_world}", "life's world")
         world = RealisticWorld(args.live_world, admin_token=admin_token_from(args.admin_token_file), timeout=60)
     source = _source(args) if Path(args.checkpoint).exists() else None
-    return LiveTarget(client, world, source, args.experiments, args.device, args.corpora)
+    return LiveTarget(client, world, source, args.experiments, args.device, args.corpora,
+                      save_timeout=float(getattr(args, "save_timeout", SAVE_SECONDS)))
 
 
 # ------------------------------------------------------------------ development over time
@@ -1103,7 +1228,10 @@ def battery_command(args) -> int:
     threads = torch.get_num_threads()
     if args.threads:
         torch.set_num_threads(int(args.threads))
-    experiment = Experiment.create(_source(args), args.experiments, label="battery")
+    timeout = float(getattr(args, "save_timeout", SAVE_SECONDS))
+    snapshot = (life_snapshot(deliver.client, timeout) if timeout > 0
+                else {"how": LAST_SAVE, "why": "not asked (--save-timeout 0)"})
+    experiment = Experiment.create(_source(args), args.experiments, label="battery", snapshot=snapshot)
     target = ForkTarget(experiment, device=args.device, corpora=args.corpora, deliver=deliver, until=until,
                         owner=args.owner, keep_forks=None, deposit_to="")   # its measures are in the life's record
     from .client import ResearchAPIError
@@ -1116,8 +1244,7 @@ def battery_command(args) -> int:
         return 1
     finally:
         torch.set_num_threads(threads)
-        for folder in ("fork", "runs"):                      # the copy goes; its record stays
-            shutil.rmtree(experiment.root / folder, ignore_errors=True)
+        target.close()                    # its copy goes once its rows are safe (closed already if it ran)
         _prune(args.experiments, "battery-", int(args.keep))
     print("\n".join(outcome.lines()))
     print("[battery] delivered: " + (", ".join(deliver.delivered) or "nothing"))

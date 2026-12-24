@@ -281,6 +281,109 @@ def test_response_latency_and_turns_on_known_data(tmp_path):
     assert talk.loc["Ben", "exchanges"] == 2
 
 
+def _heard_from(root: Path) -> None:
+    """Heard lines from every source, a recognised one the host was unsure of, and rows
+    written before heard rows said where they came from."""
+    with rec.ResearchRecord(root, clock=Clock(), provenance_of={"commit": "test"}) as record:
+        sid = record.begin("voices", participants=[{"name": "Anna", "role": "researcher"}])
+    rows = [
+        (10, "heard", {"text": "hello", "speaker": "Anna"}, "Anna"),                                # an old row
+        (12, "said", {"text": "hello Anna", "to": "Anna", "kind": "reply", "confidence": 0.2}, "entity"),
+        (20, "heard", {"text": "is the kettle on?", "speaker": "Anna", "source": "speech", "confidence": 0.82},
+         "Anna"),
+        (22, "said", {"text": "it is", "to": "Anna", "kind": "reply"}, "entity"),
+        (30, "heard", {"text": "thank you for watching", "speaker": "Anna", "source": "speech",
+                       "confidence": 0.21}, "Anna"),
+        (31, "heard", {"text": "maybe", "speaker": "Anna", "source": "speech"}, "Anna"),      # no confidence given
+        (40, "heard", {"text": "tea?", "speaker": "Mara", "source": "household"}, "Mara"),
+        (50, "heard", {"text": "I typed this", "speaker": "Anna", "source": "typed"}, "Anna"),
+        (52, "said", {"text": "I read it", "to": "Anna", "kind": "reply"}, "entity"),
+        (60, "heard", {"text": "of all the gin joints", "speaker": "Rick", "media": True, "source": "world"}, ""),
+    ]
+    clock = _write(root, rows, Clock(1_767_600_001.0))
+    with rec.ResearchRecord(root, clock=clock, provenance_of={"commit": "test"}) as record:
+        clock.t += 1
+        record.end(sid)
+    return sid
+
+
+def test_heard_lines_can_be_filtered_by_source_and_confidence(tmp_path):
+    root = tmp_path / "research"
+    sid = _heard_from(root)
+    data = an.load(root)
+    utter = data.utterances.set_index("text")
+    assert utter.loc["hello", "source"] == "" and math.isnan(utter.loc["hello", "confidence"])
+    assert utter.loc["is the kettle on?", "source"] == "speech" and utter.loc["is the kettle on?", "confidence"] == 0.82
+    assert utter.loc["hello Anna", "confidence"] == 0.2                     # a reply's own: never filtered
+
+    def heard(d):
+        return d.utterances.loc[d.utterances["kind"] == "heard", "text"].tolist()
+
+    everything = heard(data)
+    sure = an.load(root, min_confidence=0.5)
+    assert heard(sure) == [t for t in everything if t != "thank you for watching"]
+    assert len(sure.utterances[sure.utterances["kind"] == "said"]) == 3
+    assert "thank you for watching" not in set(sure.events["data.text"].dropna())
+    assert len(sure.events) == len(data.events) - 1 and sure.filters["min_confidence"] == 0.5
+    assert heard(data.subset(min_confidence=0.5)) == heard(sure)
+    assert heard(an.load(root, min_confidence=0.9)) == heard(sure)[:1] + heard(sure)[2:]   # 0.82 goes too
+    assert heard(an.load(root, sources=["speech"])) == ["is the kettle on?", "thank you for watching", "maybe"]
+    assert heard(an.load(root, sources=["", "typed"])) == ["hello", "I typed this"]       # "": rows naming none
+    assert heard(an.load(root, sources="speech", min_confidence=0.5)) == ["is the kettle on?", "maybe"]
+    # The measures run on what is left; the same session reads the same.
+    kept = an.load(root, session=sid, min_confidence=0.5)
+    assert heard(kept) == heard(sure) and an.turns(kept).set_index("person").loc["Anna", "heard"] == 4
+    assert an.latency(kept)["answered"].sum() == 3
+
+
+def test_old_rows_without_a_source_still_analyse(tmp_path):
+    """A record written before heard rows had ``source`` and ``confidence`` loads, its
+    measures run, a filter leaves its lines alone, and its export and report work."""
+    root = tmp_path / "research"
+    data = _conversation(root)
+    assert set(data.utterances["source"]) == {""} and data.utterances["confidence"].isna().all()
+    for filtered in (an.load(root, min_confidence=0.99), data.subset(min_confidence=0.99)):
+        assert filtered.utterances["seq"].tolist() == data.utterances["seq"].tolist()
+        assert an.latency(filtered).equals(an.latency(data)) and an.turns(filtered).equals(an.turns(data))
+    assert an.load(root, sources=["typed"]).utterances["kind"].eq("said").all()     # no heard row says typed
+    out = tmp_path / "export"
+    ex.export(data, out)
+    assert {"source", "confidence"} <= set(pd.read_csv(out / "utterances.csv", nrows=0).columns)
+    assert an.daily(data)["rows"].sum() == len(data.events)
+
+
+def test_the_export_and_the_report_show_source_and_confidence(tmp_path):
+    root = tmp_path / "research"
+    sid = _heard_from(root)
+    out = tmp_path / "export"
+    assert ex.main([str(out), "--root", str(root), "--min-confidence", "0.5", "--no-parquet"]) == 0
+    utter = pd.read_csv(out / "utterances.csv", keep_default_na=False)
+    assert "thank you for watching" not in set(utter["text"]) and "maybe" in set(utter["text"])
+    assert set(utter.loc[utter["kind"] == "heard", "source"]) == {"", "speech", "household", "typed", "world"}
+    manifest = json.loads((out / "manifest.json").read_text())
+    assert manifest["filters"]["min_confidence"] == 0.5
+    dictionary = pd.read_csv(out / "data_dictionary.csv").set_index(["table", "column"])["description"]
+    assert "ASR host" in dictionary[("utterances", "confidence")] and "typed" in dictionary[("utterances", "source")]
+    assert dictionary[("sessions", "source")].startswith("chain:")            # the sessions' own, unchanged
+    html = rp.session_report(an.load(root, session=sid), sid)
+    assert "speech 0.21, unsure" in html and "speech 0.82<" in html and ">household<" in html
+    assert "speech 0.82, unsure" not in html
+    # The research page: its report shows them; its export can leave the unsure speech out.
+    from fastapi.testclient import TestClient
+
+    from brain.research.page import create_app
+
+    app = create_app(root)
+    good = {"Authorization": f"Bearer {(root / '.token').read_text().strip()}"}
+    home = TestClient(app, client=("192.168.1.20", 4000))
+    assert "speech 0.21, unsure" in home.get(f"/api/sessions/{sid}/report", headers=good).text
+    zipped = home.get(f"/api/export.zip?session={sid}&min_confidence=0.5", headers=good)
+    assert zipped.status_code == 200
+    utter = zipfile.ZipFile(io.BytesIO(zipped.content)).read("utterances.csv").decode()
+    assert "watching" not in utter and "kettle" in utter
+    assert home.get("/api/export.zip?min_confidence=high", headers=good).status_code == 422
+
+
 def test_time_in_place_ethogram_and_attention_on_known_data(tmp_path):
     rows = [(t, "state", {"place": "kitchen" if t < 10 or t >= 100 else "hall"}, "entity")
             for t in list(range(0, 15)) + list(range(100, 105))]

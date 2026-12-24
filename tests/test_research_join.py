@@ -271,6 +271,118 @@ def test_a_participant_who_withdrew_is_refused_and_a_stranger_noted(tmp_path, ca
     assert verify(root).ok
 
 
+def test_one_who_withdrew_is_refused_by_name_until_they_consent_again(tmp_path, capsys):
+    """The soak's finding J: withdrawing re-keys their entry without the name, so their name
+    was then taken for a stranger's and admitted with a note. The registry now keeps a salted
+    digest of the name, apart from their entry, and a session naming them is refused, saying
+    they withdrew; consenting again registers them anew, under a new pseudonym."""
+    import json
+
+    from brain.research.__main__ import main
+    from brain.research.participants import main as participants
+
+    root = tmp_path / "research"
+    common = ["--root", str(root), "--visitors-file", str(tmp_path / "visitors.json")]
+    assert participants(common + ["add", "Quinlan", "--role", "researcher", "--consent-version", "1"]) == 0
+    registry = Registry.at(root)
+    registry.withdraw("Quinlan")
+    registry.save()
+    text = (root / "participants.json").read_text()
+    assert "quinlan" not in text.lower()                                # nowhere in clear
+    kept = json.loads(text)
+    (digest,) = kept["withdrawn_names"]["names"]
+    assert kept["withdrawn_names"]["salt"] and digest not in json.dumps(kept["people"])   # not beside R01
+    capsys.readouterr()
+
+    capture = _life(root)
+    home, auth = _client(_app(capture)), _auth(root)
+    for name in ("Quinlan", " quinlan "):
+        refused = home.post("/api/research/sessions", headers=auth, json={
+            "title": "x", "participants": [{"name": name, "role": "researcher"}]})
+        assert refused.status_code == 403, refused.json()
+        assert "withdrew" in refused.json()["error"] and "consenting again" in refused.json()["error"]
+    assert home.post("/api/research/sessions", headers=auth, json={
+        "title": "x", "participants": [{"name": "Quinlan"}]}).status_code == 403
+    assert list_sessions(root) == []
+    with pytest.raises(ParticipantRefused, match="withdrew"):
+        capture.begin("x", participants=[{"name": "QUINLAN", "role": "guest"}])
+    capture.close()
+    assert main(["--root", str(root), "begin", "--title", "y", "--participant", "Quinlan:researcher"]) == 1
+    assert "Quinlan withdrew" in capsys.readouterr().out
+    assert Registry.at(root).allows("Quinlan")[1].startswith("Quinlan withdrew")    # no enrolment either
+
+    # They come back only by consenting again: a new pseudonym, and the name is theirs again.
+    assert participants(common + ["add", "Quinlan", "--role", "researcher", "--consent-version", "1"]) == 0
+    assert "new registration with a new pseudonym" in capsys.readouterr().out
+    registry = Registry.at(root)
+    assert registry.find("Quinlan")[1]["pseudonym"] == "R02" and "withdrawn_names" not in registry.data
+    with ResearchRecord(root, provenance_of={}) as record:
+        sid = record.begin("back again", participants=[{"name": "Quinlan", "role": "researcher"}])
+        record.end(sid, "done")
+    assert list(rows(root, kinds=["note"], session=sid)) == []          # not a stranger: registered
+
+    # A withdrawal from before digests were kept is refused once the owner names them.
+    assert participants(common + ["refuse", "Ola"]) == 0
+    assert "Ola" not in (root / "participants.json").read_text()
+    with ResearchRecord(root, provenance_of={}) as record, pytest.raises(ParticipantRefused, match="ola withdrew"):
+        record.begin("z", participants=[{"name": "ola"}])
+    assert participants(common + ["refuse", "Quinlan"]) == 2            # registered: withdraw them instead
+    assert verify(root).ok
+
+
+def test_one_of_the_house_is_not_taken_for_a_registered_person(tmp_path):
+    """The record knows people by name: a session that names one of the house by a
+    registered person's name, or a visitor by the name of one of the house, is refused
+    rather than quietly taking one for the other; and a withdrawn name given to one of the
+    house is refused until they are registered as such."""
+    root = tmp_path / "research"
+    registry = Registry.at(root)
+    registry.add("Nell", "researcher", text_version="1")
+    registry.add("Mara", "household")
+    registry.add("Sam", "guest", text_version="1")
+    registry.add("Quinlan", "researcher", text_version="1")
+    registry.withdraw("Quinlan")
+    registry.save()
+    with ResearchRecord(root, provenance_of={}) as record:
+        with pytest.raises(ParticipantRefused, match="as a researcher"):
+            record.begin("x", participants=[{"name": "Nell", "role": "household"}])
+        with pytest.raises(ParticipantRefused, match="one of the house"):
+            record.begin("x", participants=[{"name": "mara", "role": "researcher"}])
+        with pytest.raises(ParticipantRefused, match="register them as such"):
+            record.begin("x", participants=[{"name": "Quinlan", "role": "household"}])
+        # As the registry has them, or with no role, they take part; the visit client
+        # gives "researcher" to whoever visits, so a guest is not refused for it.
+        for people in ([{"name": "Nell", "role": "researcher"}, {"name": "Mara", "role": "household"}],
+                       [{"name": "Nell"}, {"name": "Mara"}], [{"name": "Sam", "role": "researcher"}]):
+            record.end(record.begin("visit", participants=people), "done")
+    registry = Registry.at(root)
+    registry.add("Quinlan", "household")                                # one of the house, so called
+    registry.save()
+    with ResearchRecord(root, provenance_of={}) as record:
+        record.end(record.begin("visit", participants=[{"name": "Quinlan", "role": "household"}]), "done")
+        with pytest.raises(ParticipantRefused, match="one of the house"):
+            record.begin("x", participants=[{"name": "Quinlan", "role": "researcher"}])
+
+
+def test_a_person_cannot_end_a_session_with_the_lifes_own_reasons(tmp_path, capsys):
+    """``night``, ``timeout`` and ``welfare`` say that no person ended a session (the
+    analysis and the page mark it so): a researcher's end gives a reason of their own."""
+    from brain.research.__main__ import main
+
+    root = tmp_path / "research"
+    capture = _life(root)
+    home, auth = _client(_app(capture)), _auth(root)
+    sid = home.post("/api/research/sessions", headers=auth, json={"title": "x"}).json()["id"]
+    for reason in ("night", " Timeout", "welfare"):
+        refused = home.post(f"/api/research/sessions/{sid}/end", headers=auth, json={"reason": reason})
+        assert refused.status_code == 400 and "other words" in refused.json()["error"]
+    assert home.post(f"/api/research/sessions/{sid}/end", headers=auth,
+                     json={"reason": "we stopped for the night"}).status_code == 200
+    capture.close()
+    assert main(["--root", str(root), "end", "s-x", "--reason", "night"]) == 1
+    assert "other words" in capsys.readouterr().out
+
+
 def test_in_the_life_a_welfare_stop_ends_the_session_and_learning_follows(tmp_path, monkeypatch):
     """The life attaches the welfare rules to its record; a rule that ends a session does it
     from inside the record (never taking the life's lock), and the life's next tick sees

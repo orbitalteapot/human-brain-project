@@ -526,7 +526,7 @@ class Activities:
             distance = math.hypot(x - listener.x, y - listener.y)
             bearing = world._bearing(listener, x, y) if distance > 1e-6 else 0.0
             if level >= WORDS_LOUDNESS:
-                listener.heard.append(Heard("film", text, _r(bearing), _r(distance), _r(level)))
+                listener.heard.append(Heard("film", text, _r(bearing), _r(distance), _r(level), source="world"))
             else:
                 listener.sounds[("voice", "film")] = Sound("voice", _r(bearing), _r(distance), _r(level))
 

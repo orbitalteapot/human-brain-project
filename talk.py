@@ -260,6 +260,14 @@ def main(argv=None, read=input) -> None:
     def learning() -> bool:
         return research is None or research.learning()
 
+    def stale() -> None:                            # research: a session nobody ended, open
+        if research is not None:                    # longer than --research-max-session-hours
+            hours = float(getattr(args, "research_max_session_hours", 0) or 0)
+            for info in research.close_stale(longest=hours * 3600.0 if hours > 0 else None):
+                print(f"[research] session {info.get('id')} was ended: open too long (timeout)")
+
+    stale()
+
     def measured(name: str, lines, result=None, **extra) -> None:
         if research is not None:
             research.measure(name, result, lines=list(lines), **extra)
@@ -422,8 +430,9 @@ def main(argv=None, read=input) -> None:
             if research is not None:
                 from brain.research.capture import held_journal
 
+                stale()
                 mind.journal = journal if learning() or journal is None else held_journal(journal)
-                heard_row = research.words(message, speaker=args.who, via="terminal")
+                heard_row = research.words(message, speaker=args.who, via="terminal", source="typed")
                 sample = research.state_due()
             # <<< research
             try:

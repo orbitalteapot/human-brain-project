@@ -26,6 +26,10 @@ the brain, so it cannot recognise itself in a mirror by reading a string.
 
 Heard speech goes into the text stream (``heard_text``) — "Ada: hello", its own voice
 as "me: ..." — and each voice is also a token, so where a voice came from is perceived.
+A line recognised from a voice that the ASR host was unsure of (``Heard.source ==
+"speech"``, ``confidence`` below ``world.api.UNSURE``) still reaches it, never dropped:
+marked "Ada (unclear): ..." in the text, and its voice token only as loud as its loudness
+times that confidence, so it weighs less than words it heard clearly.
 
 **Depth** (API 3, the ``depth`` modality): with a depth image beside the view, each
 thing's distance is read from it — the depth at the pixel the thing's direction lands on
@@ -53,7 +57,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 import torch
 
-from world.api import VERBS, Action, Body, Observation, Seen
+from world.api import UNSURE, VERBS, Action, Body, Observation, Seen
 
 #: Token types in the scene stream.
 TYPES = ("thing", "voice", "sound", "event")
@@ -280,6 +284,13 @@ def depth_input(obs: Observation, size: int) -> torch.Tensor:
     return out
 
 
+def unsure(heard) -> bool:
+    """A line recognised from a voice (``source`` ``"speech"``) whose confidence is known
+    and below ``UNSURE``. Typed lines, and lines whose confidence is not known, are not."""
+    confidence = getattr(heard, "confidence", None)
+    return getattr(heard, "source", "") == "speech" and confidence is not None and float(confidence) < UNSURE
+
+
 class Perceiver:
     """Featurizes one being's observations, remembering the last one so a thing's
     motion since the previous tick is perceived (and a new thing is marked new). With a
@@ -335,8 +346,8 @@ class Perceiver:
         things = sorted(measured, key=lambda s: s.distance)[:room]
         tokens = [self._thing(s, me) for s in things] + voices + events + sounds
         self._last = {s.id: s for s in measured}
-        heard = " ".join(("me" if h.own else (h.speaker or "someone")) + ": " + h.text
-                         for h in obs.heard if h.text)
+        heard = " ".join(("me" if h.own else (h.speaker or "someone")) + (" (unclear)" if unsure(h) else "")
+                         + ": " + h.text for h in obs.heard if h.text)
         return Moment(tokens=tokens[: self.max_tokens], body=proprioception(obs.body),
                       efference=efference(last_action, last_target_kind, agency),
                       interoception=interoception(obs.body), needs=needs(obs.body),
@@ -367,7 +378,8 @@ class Perceiver:
         return features
 
     def _voice(self, heard) -> List[float]:
-        return self._spatial(heard.bearing, heard.distance, heard.loudness, heard.own)
+        loudness = heard.loudness * heard.confidence if unsure(heard) else heard.loudness
+        return self._spatial(heard.bearing, heard.distance, loudness, heard.own)
 
     def _sound(self, sound) -> List[float]:
         return self._spatial(sound.bearing, sound.distance, sound.loudness, False)

@@ -153,6 +153,36 @@ def test_a_films_lines_are_recorded_as_media(tmp_path, monkeypatch):
     assert answered & {row["seq"] for row in owner}
 
 
+def test_heard_rows_keep_where_the_words_came_from_and_how_sure(tmp_path, monkeypatch):
+    """A line recognised from a voice is recorded with ``source`` and ``confidence``, a
+    typed one with its source, and a line whose world says neither exactly as before."""
+    class Visit(FakeWorld):
+        def act(self, name, action):
+            obs = super().act(name, action)
+            if obs.tick % 3 == 0:
+                obs.heard += [Heard("Owner", "is the kettle on?", distance=1.0, source="speech", confidence=0.3124),
+                              Heard("Owner", "hello there", distance=1.0, source="typed"),
+                              Heard("Mara", "tea, anyone?", distance=2.0)]
+            return obs
+
+    living = _living(tmp_path, monkeypatch, world=lambda: Visit(seed=4, chatter=0.0))
+    living.run(ticks=8)
+    living.close()
+    root = tmp_path / "research"
+    assert verify(root).ok
+    data = {row["data"]["text"]: row["data"] for row in rows(root, kinds=["heard"])}
+    assert (data["is the kettle on?"]["source"], data["is the kettle on?"]["confidence"]) == ("speech", 0.312)
+    assert data["hello there"]["source"] == "typed" and "confidence" not in data["hello there"]
+    assert not {"source", "confidence"} & set(data["tea, anyone?"])
+    # Outside the world: the caller says what it knows (talk.py: typed); the page does not.
+    capture = open_capture(tmp_path / "words", token=False)
+    capture.words("typed words", speaker="Anna", via="terminal", source="typed")
+    capture.words("from the page", speaker="Anna", via="page")
+    capture.close()
+    words = [row["data"] for row in rows(tmp_path / "words", kinds=["heard"])]
+    assert [w.get("source") for w in words] == ["typed", None]
+
+
 def test_a_life_refuses_to_start_on_a_record_another_process_writes(tmp_path, monkeypatch):
     holder = open_capture(tmp_path / "research")
     try:
@@ -513,6 +543,82 @@ def test_night_transitions_and_resting_ticks(tmp_path, monkeypatch):
     assert states[-1]["data"]["night"] in ("bedtime", "sleeping") and "regions" not in states[-1]["data"]
 
 
+def test_the_night_ends_every_open_session_before_it_learns(tmp_path, monkeypatch):
+    """The soak's finding K: a session nobody ended stayed open for ever, and a ``learn:
+    false`` one would have kept the being from learning again. The night ends every open
+    session as it begins (reason ``night``, no one's name), and one begun while it slept as
+    it wakes; learning is back on; analysis and the research page say the night ended it."""
+    import datetime as dt
+
+    from fastapi.testclient import TestClient
+
+    from brain.research.analysis import load
+    from brain.research.page import create_app
+
+    living = _living(tmp_path, monkeypatch)
+    root = tmp_path / "research"
+    living.night.clock = lambda: dt.datetime(2027, 1, 5, 14, 0)        # the afternoon
+    quiet = living.research.begin("a quiet visit", participants=[{"name": "Anna", "role": "researcher"}],
+                                  learn=False)
+    living.run(ticks=2)
+    assert living._learning is False and quiet in living.research.record.open_sessions
+    living.night.clock = lambda: dt.datetime(2027, 1, 6, 1, 0)         # 01:00: its night begins
+    living.tick()
+    assert living.night.state == "bedtime" and living.research.record.open_sessions == {}
+    assert living._learning is True and living.mind.journal == living.args.journal
+    asleep = living.research.begin("watching it sleep", learn=False)
+    living._night_moved("waking", "awake")                             # it wakes: that one ends too
+    assert living.research.record.open_sessions == {} and living._learning is True
+    living.close()
+
+    infos = {info["id"]: info for info in list_sessions(root)}
+    assert infos[quiet]["end_reason"] == "night" and infos[asleep]["end_reason"] == "night"
+    kinds = [(r["kind"], (r["data"].get("phase") or r["data"].get("id"))) for r in rows(root)
+             if r["kind"] in ("night", "session.end")]
+    assert kinds == [("night", "bedtime"), ("session.end", quiet), ("night", "awake"), ("session.end", asleep)]
+    assert all(r["who"] == "" for r in rows(root, kinds=["session.end"]))
+    sessions = load(root).sessions.set_index("id")
+    assert list(sessions["ended_by"]) == ["night", "night"] and not sessions["open"].any()
+    page = TestClient(create_app(root), client=("192.168.1.20", 4000))
+    listed = page.get("/api/sessions", headers={"Authorization": f"Bearer {research_token(root)}"}).json()
+    assert [s["state"] for s in listed["sessions"]] == ["ended by the night"] * 2
+    assert verify(root).ok
+
+
+def test_a_session_open_too_long_or_over_a_night_the_life_missed_is_ended(tmp_path, monkeypatch):
+    """A session longer than ``--research-max-session-hours`` is ended (reason
+    ``timeout``), looked for once a minute and when the life starts; and one a night came
+    for while no life was running is ended as the life starts (reason ``night``), so a
+    ``learn: false`` session does not carry into its next day."""
+    import datetime as dt
+
+    from brain.research.record import ResearchRecord
+
+    now = time.time()
+    local = dt.datetime.fromtimestamp(now)
+    window = f"{(local - dt.timedelta(hours=2)):%H:%M}-{(local - dt.timedelta(hours=1)):%H:%M}"   # passed
+    root = tmp_path / "research"
+    began = {}
+    for title, ago, learn in (("overnight", 3 * 3600, False), ("long", 40 * 60, False), ("fresh", 5 * 60, True)):
+        with ResearchRecord(root, clock=lambda ago=ago: now - ago, provenance_of={}) as record:
+            began[title] = record.begin(title, learn=learn)
+    living = _living(tmp_path, monkeypatch, window=window, research_max_session_hours=0.5)
+    assert living._learning is True                                    # neither learn:false one is left
+    assert set(living.research.record.open_sessions) == {began["fresh"]}
+    living.args.research_max_session_hours = 0.05                      # 3 minutes: fresh is too long now
+    living.run(ticks=1)
+    assert set(living.research.record.open_sessions) == {began["fresh"]}  # looked for once a minute
+    living._stale_at = 0.0
+    living.run(ticks=1)
+    assert living.research.record.open_sessions == {}
+    living.close()
+    reasons = {info["title"]: info["end_reason"] for info in list_sessions(root)}
+    assert reasons == {"overnight": "night", "long": "timeout", "fresh": "timeout"}
+    start = next(rows(root, kinds=["life.start"]))["seq"]
+    assert all(r["seq"] > start and r["who"] == "" for r in rows(root, kinds=["session.end"]))
+    assert verify(root).ok
+
+
 def test_the_gate_and_its_tools_are_recorded(tmp_path):
     from brain.agency.tools import ToolBox
     from brain.guard.selfchange import Change
@@ -638,6 +744,7 @@ def test_a_conversation_in_talk_writes_the_record(tmp_path, monkeypatch, capsys)
     heard = [row for row in rows(root, kinds=["heard"])]
     assert [row["data"]["text"] for row in heard] == ["hello there", "what is a river?"]
     assert all(row["who"] == "Anna" and row["data"]["via"] == "terminal" for row in heard)
+    assert all(row["data"]["source"] == "typed" and "confidence" not in row["data"] for row in heard)
     replies = [row for row in rows(root, kinds=["said"]) if row["data"]["kind"] == "reply"]
     assert len(replies) == 2 and replies[0]["data"]["to"] == "Anna"
     assert replies[0]["data"]["answers"] == heard[0]["seq"]

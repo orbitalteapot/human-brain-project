@@ -273,6 +273,7 @@ def test_a_fork_lets_go_of_its_films_and_of_the_welfare_global(tmp_path):
     life = _make_life(tmp_path / "life")
     library = write_library(tmp_path / "library")
     before = welfare.current()
+    decoders_before = {t for t in threading.enumerate() if t.name.startswith("av:")}
     experiment = Experiment.create(life, tmp_path / "experiments", label="film", log=lambda *_: None)
     (experiment.research / "welfare.toml").write_text(TINY_BRAIN_WELFARE)
     target = ForkTarget(experiment, library=library, log=lambda *_: None)
@@ -281,15 +282,15 @@ def test_a_fork_lets_go_of_its_films_and_of_the_welfare_global(tmp_path):
     assert outcome.verified.startswith("intact")
     assert welfare.current() is before                     # a fork's monitor is not the process's
     gc.collect()
-    films = []
+    films = []                                   # this test's films only: others may be open
     for fd in os.listdir("/proc/self/fd") if Path("/proc/self/fd").exists() else []:
         try:
-            films += [fd] if os.readlink(f"/proc/self/fd/{fd}").endswith(".mp4") else []
+            films += [fd] if os.readlink(f"/proc/self/fd/{fd}").startswith(os.path.realpath(library)) else []
         except OSError:
             pass
     assert not films, "a film is still open"
-    decoders = [t for t in threading.enumerate() if t.name.startswith("av:")]
-    assert not decoders
+    decoders = {t for t in threading.enumerate() if t.name.startswith("av:")}
+    assert not decoders - decoders_before
 
 
 # ------------------------------------------------------------------ F: stores that grow as they fill

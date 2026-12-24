@@ -105,8 +105,8 @@ def _digest(folder: Path) -> dict:
 TINY_BRAIN_WELFARE = "[rules.pain]\nend_sessions = false\n[rules.distress]\nend_sessions = false\n"
 
 
-def _fork(life: Source, root: Path, label: str = "test", **options) -> ForkTarget:
-    experiment = Experiment.create(life, root, label=label, log=lambda *_: None)
+def _fork(life: Source, root: Path, label: str = "test", keep: bool = False, **options) -> ForkTarget:
+    experiment = Experiment.create(life, root, label=label, log=lambda *_: None, keep=keep)
     (experiment.research / "welfare.toml").write_text(TINY_BRAIN_WELFARE)
     return ForkTarget(experiment, log=lambda *_: None, **options)
 
@@ -496,7 +496,7 @@ def test_a_fork_leaves_the_life_byte_for_byte_as_it_was(life, tmp_path):
     outcome = _run(P.smoke(P.load(ROOT / "protocols" / "owner-returns.toml")), target)
     assert outcome.session and _digest(home) == before
     fork = target.experiment.root
-    assert (fork / "fork" / "checkpoints" / "life.pt").exists() and (fork / "fork" / "state" / "memory").is_dir()
+    assert not target.experiment.copies() and (fork / "research" / "days").is_dir()   # its copy went; its rows stay
     copied = {f["to"] for f in target.experiment.info["files"]}
     assert {"checkpoints/life.pt", "checkpoints/life.pt.config.json", "checkpoints/life.pt.self.json",
             "checkpoints/life.pt.mind.pt", "state/world.state", "journal/journal.txt"} <= copied
@@ -737,7 +737,7 @@ def _results(root: Path, sid: str) -> dict:
 
 def test_the_same_protocol_twice_on_the_same_fork_gives_the_same_results(life, tmp_path):
     protocol = P.parse(TWICE, "twice.toml")
-    target = _fork(life, tmp_path)
+    target = _fork(life, tmp_path, keep=True)                  # kept, to run on again
     first = _run(protocol, target)
     again = ForkTarget(Experiment.open(target.experiment.id, tmp_path), log=lambda *_: None)
     second = _run(protocol, again)
@@ -891,6 +891,12 @@ def standin_api(record: ResearchRecord, token: str, with_rows: bool = True):
                 return accept(record, await body(request))
             except RowRefused as error:
                 raise HTTPException(400, str(error)) from None
+
+    @app.post("/api/research/save")
+    async def save(request: Request):              # a fork asks the life to save before it is copied
+        await body(request)
+        app.state.saves = getattr(app.state, "saves", 0) + 1
+        return {"saved": "2027-01-06T05:30:00Z", "t": 0.0, "seconds": 0.01, "recent": False}
 
     return app
 
@@ -1068,13 +1074,16 @@ def test_the_daily_battery_writes_its_measures_into_the_live_record(life, tmp_pa
     from brain.research.targets import battery_command
 
     live = tmp_path / "live-record"
-    with ResearchRecord(live, provenance_of={}) as record, Serving(standin_api(record, "tok")) as api:
-        assert battery_command(_battery_args(life, tmp_path, life=f"http://127.0.0.1:{api.port}",
-                                             token="tok", record=live)) == 0
+    with ResearchRecord(live, provenance_of={}) as record:
+        app = standin_api(record, "tok")
+        with Serving(app) as api:
+            assert battery_command(_battery_args(life, tmp_path, life=f"http://127.0.0.1:{api.port}",
+                                                 token="tok", record=live)) == 0
+    assert app.state.saves == 1                   # the life saved before its fork was copied
     measures = [r["data"] for r in rows(live, kinds=["measure"])]
     assert [m["name"] for m in measures] == ["drift", "memory"]
     assert all(m["fork"] is True and m["provenance"]["checkpoint_fingerprint"] == fingerprint(life.checkpoint)
-               for m in measures)
+               and m["provenance"]["snapshot"] == "saved on request" for m in measures)
     # No life running (nothing answers): the battery writes the record itself.
     direct = tmp_path / "no-life-record"
     assert battery_command(_battery_args(life, tmp_path, life=f"http://127.0.0.1:{_free_port()}",

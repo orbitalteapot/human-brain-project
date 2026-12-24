@@ -1,5 +1,5 @@
 # The realistic world's door and join rules, called directly (tests/test_security_join.py):
-#   godot --headless --path world/realistic --script <this file> -- <visitors file>
+#   godot --headless --path world/realistic --script <this file> -- <visitors file> [<another>]
 # Prints one line, "CHECKS <json>", and quits.
 extends SceneTree
 
@@ -48,5 +48,13 @@ func _init() -> void:
 	out["joins"] = verdicts
 	out["taken"] = [join.taken("ANNA"), join.taken("guest 7"), join.taken("Nova")]
 	out["admin"] = [join.is_admin("admin-" + "a".repeat(40)), join.is_admin(""), join.is_admin("admin")]
+	# A second visitors file, if given: one that keeps the name of someone who withdrew.
+	if argv.size() > 1:
+		var gone = NetJoin.new()
+		gone.setup("admin-" + "a".repeat(40), "being-" + "b".repeat(40), argv[1], true)
+		out["withdrawn"] = {
+			"digest": NetJoin.name_digest(" Quinlan ", "0123456789abcdef"),
+			"joins": [gone.admit("visitor", "Quinlan", ""), gone.admit("visitor", "quinlan", "admin-" + "a".repeat(40)),
+				gone.admit("visitor", "Anna", "anna-" + "c".repeat(40)), gone.admit("visitor", "Someone", "")]}
 	print("CHECKS " + JSON.stringify(out))
 	quit()

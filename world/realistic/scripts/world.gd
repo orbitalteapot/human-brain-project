@@ -613,7 +613,12 @@ func _apply(a, action: Dictionary) -> void:
 			skills.request(a, verb, target, str(item) if item != null else null)
 	var say = action.get("say", null)
 	if say != null and str(say) != "":
-		_say(a, str(say))
+		# Where a visitor's words came from (net_server.gd: typed, or recognised from their
+		# voice, with how sure); nobody else may say, so a being cannot pass for speech.
+		if a.kind == "visitor":
+			_say(a, str(say), str(action.get("say_source", "")), action.get("say_confidence", null))
+		else:
+			_say(a, str(say))
 	var page = action.get("page", null)
 	if page != null and activities != null:
 		activities.computer_show(a, page)        # its computer's screen (docs/computer.md)
@@ -1538,7 +1543,12 @@ func _do_touch(a, target) -> void:
 
 
 # ------------------------------------------------------------------------- speech --
-func _say(a, text: String) -> void:
+# Where words come from, by who says them, when nothing else says (world.api.Heard.source):
+# a visitor types, the household is the household, anyone else (a being) is the world.
+const SOURCE_OF_KIND := {"visitor": "typed", "person": "household"}
+
+
+func _say(a, text: String, source: String = "", confidence = null) -> void:
 	# Speech is words: control characters (a young being's babble can hold any byte) go.
 	var printable = ""
 	for ch in text:
@@ -1547,8 +1557,14 @@ func _say(a, text: String) -> void:
 	if cleaned == "":
 		return
 	var loudness = 2.0 if cleaned.ends_with("!") else 1.0
-	var source: Array = Sensors.speech_source(a, loudness)     # API 3: from its head
-	_speech.append({"speaker": a.id, "text": cleaned, "x": a.x, "y": a.y, "z": source[0], "loudness": source[1]})
+	var origin: Array = Sensors.speech_source(a, loudness)     # API 3: from its head
+	if not source in ["typed", "speech", "household", "world"]:
+		source = str(SOURCE_OF_KIND.get(a.kind, "world"))
+	var said := {"speaker": a.id, "text": cleaned, "x": a.x, "y": a.y, "z": origin[0], "loudness": origin[1],
+		"source": source}
+	if said["source"] == "speech" and typeof(confidence) in [TYPE_INT, TYPE_FLOAT]:
+		said["confidence"] = snappedf(clampf(float(confidence), 0.0, 1.0), 0.001)
+	_speech.append(said)
 	a.speaking_until = tick + maxi(2, int(cleaned.split(" ", false).size() / 2.5 / C.TICK_SECONDS))
 	transcript.append([tick, a.name, cleaned])
 	if transcript.size() > 200:
@@ -1556,10 +1572,11 @@ func _say(a, text: String) -> void:
 
 
 func say(name_: String, text: String) -> bool:
+	# Someone speaks because the world says so (the admin's say_as: a protocol, a scenario).
 	var a = agent(name_)
 	if a == null:
 		return false
-	_say(a, text)
+	_say(a, text, "world")
 	return true
 
 
@@ -1653,7 +1670,7 @@ func _deliver() -> void:
 		var speaker = agents.get(s["speaker"], null)
 		for l in listeners:
 			if l.id == s["speaker"]:
-				l.heard.append(Sensors.own_voice(l, s["text"], float(s["loudness"])))
+				l.heard.append(_from(Sensors.own_voice(l, s["text"], float(s["loudness"])), s))
 				continue
 			var level = loudness(s["x"], s["y"], l.x, l.y, s["loudness"])
 			if level < C.SOUND_LOUDNESS:
@@ -1674,13 +1691,21 @@ func _deliver() -> void:
 				var took = Sensors.delay(self, l, s["x"], s["y"])          # API 3
 				if took > 0.0:
 					heard_now["delay"] = took
-				l.heard.append(heard_now)
+				l.heard.append(_from(heard_now, s))
 				if l.controller != null and speaker != null:
 					l.controller.hear(speaker, s["text"], level)
 			else:
 				l.sounds["voice|" + str(s["speaker"])] = {"kind": "voice", "bearing": C.r4(bearing), "distance": C.r4(distance), "loudness": C.r4(level)}
 	_noises.clear()
 	_speech.clear()
+
+
+static func _from(heard: Dictionary, said: Dictionary) -> Dictionary:
+	# A heard line says where its words came from, and a recognised one how sure.
+	heard["source"] = said["source"]
+	if said.has("confidence"):
+		heard["confidence"] = said["confidence"]
+	return heard
 
 
 func deliver_audio(speaker_name: String, pcm: PackedByteArray, rate: int) -> void:
