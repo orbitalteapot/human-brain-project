@@ -4,6 +4,10 @@ These hold:
 
 * the brain lives a short life in the simulated humanoid through ``--world robot:``,
   and every tick its ``Action`` becomes skills and the body becomes an ``Observation``;
+* the simulated body is its body file (``optimus_like`` unless the configuration names
+  another): speeds, turn rate, reach, eye height, what it carries, how long a skill
+  takes and its battery come from the file, and a changed file changes them; the
+  owner's safety limits may be stricter;
 * the chain holds in detail: what it sees has stable ids it can act on; turning,
   walking, grasping, speaking and letting go reach the body and come back as events;
 * each safety rule refuses or stops as the owner configured, and the being is told
@@ -29,12 +33,12 @@ import pytest
 from world.api import Action, Observation
 from world.robot import (Perception, RobotWorld, SafetyConfig, SafetyLayer, Skill, StandInDetector,
                          Tracker)
-from world.robot.driver import CameraFrame, Contact, Detection, Pose
+from world.robot.driver import CameraFrame, Contact, Detection, Pose, Target
 from world.robot.perception import locate
 from world.robot.sim_driver import SimDriver
 
 REPO = Path(__file__).resolve().parents[1]
-COUNTER = (8.5, 6.6, math.pi / 2)            # in the kitchen, the cup on the counter ahead
+COUNTER = (8.5, 6.9, math.pi / 2)            # in the kitchen, the cup on the counter ahead, in reach
 
 
 def quiet(*_args, **_kwargs) -> None:
@@ -45,11 +49,13 @@ def quiet(*_args, **_kwargs) -> None:
 def bodies():
     made = []
 
-    def make(at=COUNTER, people=False, record=None, masses=None, durations=None, **limits):
+    def make(at=COUNTER, people=False, record=None, masses=None, body="optimus_like", **limits):
         from world import World
 
         world = World(seed=1, people=people, start="10:00")
-        driver = SimDriver(world=world, at=at, masses=masses, durations=durations)
+        for kind, mass in (masses or {}).items():                    # what the world says it weighs
+            world.things[kind].mass = mass
+        driver = SimDriver(world=world, at=at, body=body)
         config = SafetyConfig.load()                   # the owner's defaults
         config.heartbeat = 5.0                         # tests think between ticks
         for name, value in limits.items():
@@ -126,7 +132,7 @@ trace = "trace.jsonl"
         for _, action, skills in chain:                              # every Action became skills
             assert isinstance(action, Action)
             names = {s.name for s in skills}
-            assert names <= {"walk", "look_at", "say", "grasp", "release", "place", "touch", "open",
+            assert names <= {"walk", "walk_to", "look_at", "say", "grasp", "release", "place", "touch", "open",
                              "close", "sit", "stand", "rest", "gesture", "cook", "stop", "reach"}
         obs = living.being.observation
         assert isinstance(obs, Observation) and obs.tick == 12 and obs.agent == "Kit"
@@ -151,7 +157,7 @@ def test_the_chain_of_observation_and_action_holds(bodies):
     assert obs.body.heading != pytest.approx(heading)
     obs, _ = live(bridge, Action(turn=-0.5), 3)
     assert seen(obs, "cup").id == cup.id                              # still the same cup
-    obs, events = live(bridge, Action(verb="grab", target=cup.id), 6)
+    obs, events = live(bridge, Action(verb="grab", target=cup.id), 12)      # the body takes 2 s over it
     grasp = [c for c in bridge.driver.commands if c.name == "grasp"]
     assert len(grasp) == 1 and grasp[0].target.native == "cup"       # one skill, not one per tick
     assert grasp[0].force <= bridge.safety.config.max_grip
@@ -165,6 +171,147 @@ def test_the_chain_of_observation_and_action_holds(bodies):
     assert "this body does not eat; it charges while it rests" in events
     obs, events = live(bridge, Action(verb="open", target="nothing-1"), 2)
     assert any(e.startswith("you could not open") for e in events)
+
+
+# ------------------------------------------------------------------ the body file
+def _body_file(folder: Path, name: str, **changes) -> Path:
+    """optimus_like with ``changes`` (nested tables replaced whole), as a file of its own."""
+    data = json.loads((REPO / "world" / "bodies" / "optimus_like.json").read_text())
+    data.update(name=name, **changes)
+    path = folder / f"{name}.json"
+    path.write_text(json.dumps(data))
+    return path
+
+
+#: A grasp that never slips, a door that never sticks: what a body can do is then all reach
+#: and load, not chance.
+CERTAIN = {"grasp": {"default": 1.0, "by_shape": {}, "by_kind": {}, "tiny_size": 0.0, "tiny_factor": 1.0,
+                     "heavy_penalty": 0.0, "other_hand_busy": 1.0},
+           "slip_per_metre": {"default": 0.0}, "stick": {"door": 0.0, "lid": 0.0}}
+
+
+def _driver(body, at=(8.5, 6.5, math.pi / 2)) -> SimDriver:
+    from world import World
+
+    driver = SimDriver(world=World(seed=1, people=False, start="10:00"), at=at, body=body)
+    driver.connect("kit")
+    driver.limit(5.0, 5.0, 100.0, 40.0)               # no owner's limits here: the body's own
+    return driver
+
+
+def _body_does(driver: SimDriver) -> dict:
+    """What the body does: its top walking speed and turn rate, whether its arm reaches the
+    cup 1.05 m away (and how long a grasp took), and the battery an idle half minute uses."""
+    out = {}
+    world = driver.world
+    world.place_agent("kit", 6.0, 1.2, math.pi / 2)                 # up the hall
+    driver.start(Skill("walk", velocity=(3.0, 0.0, 0.0), ttl=5.0))
+    driver.wait(1.4)
+    out["speed"] = driver.sense().velocity[0]
+    driver.stop()
+    heading = driver.agent.heading
+    driver.start(Skill("walk", velocity=(0.0, 0.0, 6.0), ttl=5.0))
+    driver.wait(0.4)
+    out["turn"] = ((driver.agent.heading - heading + math.pi) % (2 * math.pi) - math.pi) / 0.4
+    driver.stop()
+    world.place_agent("kit", 8.5, 6.5, math.pi / 2)                 # the cup 1.05 m from its centre
+    driver.poll()
+    driver.start(Skill("grasp", target=Target(id="cup-1", kind="cup", native="cup")))
+    results = []
+    for _ in range(60):
+        driver.wait(0.2)
+        results += [r for r in driver.poll() if r.name == "grasp"]
+        if results:
+            break
+    out["grasp"] = (results[0].status, results[0].reason, results[0].seconds)
+    out["payload"] = driver.sense().payload
+    if driver.agent.holding:
+        driver.start(Skill("release"))
+        driver.wait(2.0)
+    before = driver.sense().battery
+    driver.wait(30.0)
+    out["battery"] = before - driver.sense().battery
+    return out
+
+
+def test_the_simulated_body_is_its_body_file(tmp_path):
+    from world.bodies import load_body
+    from world.robot import RobotWorld
+
+    optimus = load_body("optimus_like")
+    driver = _driver("optimus_like")
+    assert SimDriver(people=False).body is optimus                   # the default body
+    agent = driver.agent
+    assert agent.spec is optimus and driver.eye_height == optimus.eye_height == 1.6
+    assert (agent.reach, agent.walk_speed, agent.turn_rate, agent.radius) == (0.85, 0.6, 1.0, 0.28)
+    did = _body_does(driver)
+    assert did["speed"] == pytest.approx(optimus.walk_speed, abs=1e-6)          # 0.6 m/s at most
+    assert did["turn"] == pytest.approx(optimus.turn_rate, rel=0.05)
+    assert did["grasp"][:2] == ("failed", "it is too far to reach")             # a 0.85 m arm
+    assert did["battery"] == pytest.approx(optimus.drain("standing", 30.0), rel=0.05)
+
+    # The same robot, another body file: slower, a longer arm, a slower grasp, a small battery.
+    path = _body_file(tmp_path, "slow_long_arm", walk_speed=0.3, back_speed=0.15, strafe_speed=0.15, turn_rate=0.5,
+                      reach=1.2, eye_height=1.5, carry_limit=30.0,
+                      skills={**optimus.skills, "grab": 4.0, "drop": 0.6},
+                      battery={**optimus.battery, "capacity_wh": 230.0}, **CERTAIN)
+    other = load_body(str(path))
+    changed = _driver(str(path))
+    assert changed.eye_height == 1.5 and changed.agent.reach == 1.2
+    did = _body_does(changed)
+    assert did["speed"] == pytest.approx(0.3, abs=1e-6)
+    assert did["turn"] == pytest.approx(0.5, rel=0.05)
+    status, _, seconds = did["grasp"]
+    assert status == "succeeded" and seconds == pytest.approx(4.0, abs=0.21)   # its own 4 s
+    assert did["payload"] == pytest.approx(0.3)                                 # the world's cup
+    assert did["battery"] == pytest.approx(other.drain("standing", 30.0), rel=0.05)
+    assert did["battery"] == pytest.approx(10 * optimus.drain("standing", 30.0), rel=0.05)
+
+    # What it can carry is the body's: a 25 kg box is too heavy for optimus_like (20 kg),
+    # not for a body that carries 30 kg.
+    for body, holds in ((optimus.name, False), (str(path), True)):
+        driver = _driver(body, at=(8.5, 6.9, math.pi / 2))
+        driver.world.things["cup"].mass = 25.0
+        driver.start(Skill("grasp", target=Target(id="cup-1", kind="cup", native="cup")))
+        results = []
+        for _ in range(40):
+            driver.wait(0.2)
+            results += driver.poll()
+            if results:
+                break
+        if holds:
+            assert results[0].status == "succeeded" and driver.sense().payload == pytest.approx(25.0)
+        else:
+            assert (results[0].status, results[0].reason) == \
+                ("failed", "the cup is too heavy to carry with what you hold")
+
+    # Named in the driver configuration (a path beside it), and the owner's limits stay the
+    # owner's: a body that could walk 1.4 m/s still keeps to the safety file's 0.6.
+    fast = _body_file(tmp_path, "fast", walk_speed=1.4)
+    config = tmp_path / "robot.toml"
+    config.write_text(f"""
+[driver]
+kind = "sim"
+[driver.options]
+body = "{fast.name}"
+people = false
+at = [6.0, 1.2, 1.5708]
+[perception]
+detector = "standin"
+[safety]
+config = "{(REPO / 'world/robot/safety.toml').as_posix()}"
+[safety.overrides.heartbeat]
+deadline = 5.0
+""")
+    bridge = RobotWorld.from_config(config, log=quiet)
+    bridge.join("kit")
+    try:
+        assert bridge.driver.body.walk_speed == 1.4 and bridge.driver.body.path == str(fast)
+        assert bridge.perception.eye_height == bridge.driver.eye_height == 1.6
+        obs, _ = live(bridge, Action(forward=1.0), 12)
+        assert obs.body.speed == pytest.approx(0.6, abs=1e-6)                  # the owner's limit
+    finally:
+        bridge.leave("kit")
 
 
 # ------------------------------------------------------------------ the safety rules

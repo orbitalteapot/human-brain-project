@@ -5,47 +5,52 @@ how the bridge and the safety layer are tested end to end today, and the "sim" s
 of the sim-to-real checks (``sim2real.py``). It behaves like a robot, not like the
 reference world: the being gets no narration from it, only what a robot's sensors
 give — a camera frame (and, for the stand-in detector, what is truly in view), words
-and sounds from the microphones, the pose, contacts with their forces, what the hand
-holds and how heavy it is, a battery, motor temperatures, faults, the emergency stop.
+and sounds from the microphones, the pose, contacts with their forces, what the hands
+hold and how heavy it is, a battery, motor temperatures, faults, the emergency stop.
 
-Skills take time (``durations``, seconds) and can fail (``failures``, a chance per
-skill, or the world refusing: "it is too far to reach"); a velocity (``walk``) is held
-only for its ``ttl``, and the body's own deadman stops it when the heartbeat is not
-renewed in time — as a real robot's controller must.
+**Its body is a body file** (``world/bodies/<name>.json``, ``docs/body.md``; ``body``,
+default ``optimus_like``), the same one the worlds give a being: the agent joins the
+world in that body, so its size, eye height, reach (and how high), hands, what it can
+lift and carry, its speeds and turn rate are the file's, and its skills are the world's
+own (``world/skills.py``): each takes the file's time, a grasp holds with the file's
+chance (by shape, size and weight), a door or lid may stick, a thing too far, too high
+or too heavy is refused. Its battery is the file's (capacity, and the draw of what it is
+doing). Nothing of a body is set here: another robot is another file. The owner's safety
+limits (``safety.toml``, ``limit``) stay the owner's and may be stricter than the body.
+
+A velocity (``walk``) is held only for its ``ttl``, and the body's own deadman stops it
+when the heartbeat is not renewed in time — as a real robot's controller must. While the
+hands work (a skill under way in the world), the legs hold still.
 
 What it does not simulate (``docs/robot.md``): balance and falls from the legs
 themselves, joint torques, depth images (detections carry their distance instead),
 lighting on the camera beyond the reference world's, the microphone's raw sound
-(words come transcribed), a charger dock (it charges while resting).
+(words come transcribed), a charger dock (it charges while resting, at ``charge_hours``
+for a full charge: the dock's figure, not the body's).
 """
 
 from __future__ import annotations
 
 import heapq
 import math
-import random
 import threading
 import time
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
 from ..api import TICK_SECONDS, Action
-from ..world import (BACK_SPEED, GAZE_PITCH_LIMIT, GAZE_YAW_LIMIT, REACH, REACH_ANGLE, STRAFE_SPEED,
-                     TURN_RATE, WALK_SPEED)
+from ..bodies import BodySpec, load_body
 from .driver import (AudioChunk, CameraFrame, Contact, Person, Pose, RobotDriver, Sensing, Skill,
                      SkillResult)
 
-#: Seconds each skill takes in the simulated body (a real humanoid's are longer; the
-#: sim-to-real check shows by how much).
-DURATIONS: Dict[str, float] = {"reach": 0.6, "grasp": 0.8, "release": 0.4, "place": 0.8, "touch": 0.6,
-                               "open": 1.0, "close": 1.0, "gesture": 0.8, "sit": 1.2, "stand": 1.2,
-                               "rest": 1.6}
-#: Kilograms of the reference world's things (what the wrist would feel).
-MASSES: Dict[str, float] = {"cup": 0.3, "apple": 0.2, "bread": 0.4, "ball": 0.4, "book": 0.6,
-                            "lamp": 1.5, "box": 0.8, "buttons": 0.05, "basket": 1.2, "radio": 1.4,
-                            "board": 0.7, "eggs": 0.7, "potatoes": 1.5}
+#: The body the simulated robot has unless its configuration names another
+#: (``world/bodies/``; ``sim.toml``: ``body``).
+DEFAULT_BODY = "optimus_like"
+#: The robot's skills done by the world's verbs (``world/skills.py`` times them).
 VERB_OF = {"grasp": "grab", "release": "drop", "place": "put", "touch": "touch", "open": "open",
            "close": "close", "sit": "sit", "stand": "stand", "rest": "lie"}
+#: How fast the neck turns the head, rad/s (a body file has no figure for it yet).
+NECK_SPEED = 1.5
 
 
 @dataclass
@@ -57,43 +62,39 @@ class _Run:
     path: List[Tuple[float, float]] = field(default_factory=list)
     last_progress: Tuple[int, float, float] = (0, 0.0, 0.0)
     before: object = None              # what is checked after a verb is applied
+    watching: bool = False             # the world has had its verb: its skill is watched
+    world_skill: object = None         # the world's skill doing it (skills.Skill), while it runs
 
 
 class SimDriver(RobotDriver):
     """A humanoid in the reference world. ``world``: one to live in (else a new
-    ``world.World`` from ``seed``, ``people``, ``start``); ``at``: where it stands at
-    first (x, y, heading); ``view``: camera frame size (0: no frames, only what is in
-    view); ``realtime``: let real time pass in ``wait`` (for visitors) or not (tests).
-    ``eye_height``: the camera above the floor (an Optimus-sized humanoid's ~1.6 m)."""
+    ``world.World`` from ``seed``, ``people``, ``start``); ``body``: its body file (a name
+    in ``world/bodies/`` or a path; default ``optimus_like``) — its size, eye height,
+    reach, hands, loads, speeds, skills and battery; ``at``: where it stands at first (x,
+    y, heading); ``view``: camera frame size (0: no frames, only what is in view);
+    ``battery``: its charge at first (0..1); ``charge_hours``: the dock's time for a full
+    charge; ``realtime``: let real time pass in ``wait`` (for visitors) or not (tests)."""
 
     name = "sim"
     simulated = True
 
     def __init__(self, world=None, seed: int = 0, people: bool = True, start: str = "08:00",
                  at: Optional[Tuple[float, float, float]] = None, view: int = 0,
-                 durations: Optional[Dict[str, float]] = None, failures: Optional[Dict[str, float]] = None,
-                 masses: Optional[Dict[str, float]] = None, battery: float = 1.0,
-                 battery_hours: float = 4.0, charge_hours: float = 1.5, mass: float = 60.0,
-                 people_range: float = 10.0, ambient: float = 22.0, realtime: bool = False,
-                 eye_height: float = 1.6):
+                 body: "str | BodySpec" = DEFAULT_BODY, battery: float = 1.0, charge_hours: float = 1.5,
+                 people_range: float = 10.0, ambient: float = 22.0, realtime: bool = False):
+        self.body = load_body(body)
         if world is None:
             from ..world import World
 
             world = World(seed=seed, people=people, start=start, eyes=view > 0,
-                          view_size=max(view, 16))
+                          view_size=max(view, 16), body=self.body)
         self.world = world
         self.at = at
         self.view = int(view)
-        self.durations = {**DURATIONS, **(durations or {})}
-        self.failures = dict(failures or {})
-        self.masses = {**MASSES, **(masses or {})}
-        self.mass, self.people_range, self.ambient = float(mass), float(people_range), float(ambient)
+        self.people_range, self.ambient = float(people_range), float(ambient)
         self.realtime = bool(realtime)
-        self.eye_height = float(eye_height)
-        self.rng = random.Random(seed)
+        self.eye_height = self.body.eye_height       # the head camera above the floor (perception)
         self.battery = float(battery)
-        self.drain_idle = 1.0 / (battery_hours * 3600.0 * 1.6)
-        self.drain_walk = 1.0 / (battery_hours * 3600.0)
         self.charge = 1.0 / (charge_hours * 3600.0)
         self.temperatures = {"leg_motors": ambient + 8.0, "arm_motors": ambient + 5.0}
         self.agent_name = "robot"
@@ -102,7 +103,8 @@ class SimDriver(RobotDriver):
         self._results: List[SkillResult] = []
         self._velocity = (0.0, 0.0, 0.0)          # what the legs are doing now
         self._walk: Optional[Tuple[Tuple[float, float, float], float]] = None   # wanted, until (world s)
-        self._limits = (1.4, 2.0, 1.5, 40.0)     # speed, turn, acceleration, grip (until told)
+        # speed, turn, acceleration, grip: the body's own until the safety layer says (limit)
+        self._limits = (self.body.walk_speed, self.body.turn_rate, 1.5, 40.0)
         self._deadman: Optional[float] = None
         self._audio_words: list = []
         self._audio_sounds: list = []
@@ -119,7 +121,7 @@ class SimDriver(RobotDriver):
     # -------------------------------------------------------------- lifecycle
     def connect(self, name: str = "robot") -> None:
         self.agent_name = name
-        self._obs = self.world.join(name, "being")
+        self._obs = self.world.join(name, "being", body=self.body)      # the body file's body
         if self.at is not None:
             x, y, heading = self.at
             self.world.place_agent(name, x, y, heading)
@@ -214,6 +216,13 @@ class SimDriver(RobotDriver):
         return out
 
     def _end(self, run: _Run, status: str, reason: str = "") -> None:
+        if status == "cancelled" and run.world_skill is not None:
+            try:
+                agent = self.agent
+            except KeyError:                       # it has left the world
+                agent = None
+            if agent is not None and agent.skill is run.world_skill:
+                self.world.skills.cancel(agent)    # its controllers stop what they were doing
         self._runs.pop(run.skill.channel, None)
         self._results.append(SkillResult(run.skill.id, run.skill.name, status, reason, _tid(run.skill),
                                          seconds=run.ticks * TICK_SECONDS))
@@ -239,12 +248,15 @@ class SimDriver(RobotDriver):
     # -------------------------------------------------------------- the body moving
     def _compose(self) -> Action:
         agent = self.agent
-        speed_limit, turn_limit, accel, _ = self._limits
+        speed, turn, accel, _ = self._limits
+        # The owner's limits, and never more than its legs can: the body file's figures.
+        speed_limit, turn_limit = min(speed, agent.walk_speed), min(turn, agent.turn_rate)
+        busy = agent.skill is not None             # its hands are at work: the legs hold still
         wanted = (0.0, 0.0, 0.0)
         if self._walk is not None:
             velocity, until = self._walk
             if self.world.seconds < until:
-                wanted = velocity
+                wanted = velocity if not busy else wanted
             else:
                 self._walk = None
         base = self._runs.get("base")
@@ -263,18 +275,20 @@ class SimDriver(RobotDriver):
                 say = voice.skill.text[:200] or None
             self._end(voice, "succeeded")
         # The legs: limited speed, turn rate and speeding up, as the robot's controller.
-        vx, vy, wz = wanted
+        vx, vy, wz = wanted if not busy else (0.0, 0.0, 0.0)
         scale = min(1.0, speed_limit / max(math.hypot(vx, vy), 1e-9))
         vx, vy = vx * scale, vy * scale
+        vx = max(min(vx, agent.walk_speed), -agent.back_speed)
+        vy = max(min(vy, agent.strafe_speed), -agent.strafe_speed)
         wz = max(min(wz, turn_limit), -turn_limit)
         pvx, pvy, pwz = self._velocity
         step = accel * TICK_SECONDS
         vx = vx if abs(vx) <= abs(pvx) and vx * pvx >= 0 else pvx + max(min(vx - pvx, step), -step)
         vy = vy if abs(vy) <= abs(pvy) and vy * pvy >= 0 else pvy + max(min(vy - pvy, step), -step)
         self._velocity = (vx, vy, wz)
-        forward = vx / WALK_SPEED if vx >= 0 else vx / BACK_SPEED
-        return Action(forward=max(min(forward, 1.0), -1.0), strafe=max(min(vy / STRAFE_SPEED, 1.0), -1.0),
-                      turn=max(min(wz / TURN_RATE, 1.0), -1.0), look=look, verb=verb, target=target, say=say)
+        forward = vx / agent.walk_speed if vx >= 0 else vx / agent.back_speed
+        return Action(forward=max(min(forward, 1.0), -1.0), strafe=max(min(vy / agent.strafe_speed, 1.0), -1.0),
+                      turn=max(min(wz / agent.turn_rate, 1.0), -1.0), look=look, verb=verb, target=target, say=say)
 
     def _goal(self, skill: Skill) -> Optional[Tuple[float, float]]:
         if skill.pose is not None:
@@ -346,7 +360,7 @@ class SimDriver(RobotDriver):
             return (0.0, 0.0, 0.0), "none", None
         if run.path:
             run.path[-1] = goal                      # a moving target
-        arrive = 0.25 if skill.pose is not None else max(REACH * 0.8, 0.5)
+        arrive = 0.25 if skill.pose is not None else max(agent.reach * 0.8, 0.5)
         if math.dist((agent.x, agent.y), goal) <= arrive:
             self._end(run, "succeeded")
             return (0.0, 0.0, 0.0), "none", None
@@ -368,18 +382,15 @@ class SimDriver(RobotDriver):
         return (vx, 0.0, wz), "none", None
 
     def _timed_verb(self, run: _Run, agent) -> Tuple[str, Optional[str]]:
-        """A skill that takes ``durations`` seconds, then is done by one of the
-        reference world's verbs; whether it worked is seen on the next tick."""
+        """A skill its own controllers carry out: the world's verb, which its body takes
+        the body file's time over and may fail (out of reach, too heavy, a grasp that
+        slips, a door that sticks). Given once the body is free; judged when the world's
+        skill is over (``_progress``)."""
         skill = run.skill
         if run.applied:
-            self._judge(run, agent)
             return "none", None
-        if run.ticks * TICK_SECONDS + 1e-9 < self.durations.get(skill.name, 0.6):
-            return "none", None
-        chance = float(self.failures.get(skill.name, 0.0))
-        if chance and self.rng.random() < chance:
-            self._end(run, "failed", "it slipped" if skill.name == "grasp" else "it did not work")
-            return "none", None
+        if agent.skill is not None or agent.queued is not None:
+            return "none", None                    # still doing something else: it waits
         run.applied = True
         run.before = self._state_of(skill, agent)
         native = skill.target.native if skill.target is not None else None
@@ -392,7 +403,7 @@ class SimDriver(RobotDriver):
     def _state_of(self, skill: Skill, agent):
         native = skill.target.native if skill.target is not None else None
         _, obj = self.world.resolve(agent, native) if native else (None, None)
-        return {"holding": agent.holding, "posture": agent.posture,
+        return {"held": {h for h in (agent.holding, agent.left) if h}, "posture": agent.posture,
                 "open": getattr(obj, "open", None) if obj is not None else None}
 
     def _judge(self, run: _Run, agent) -> None:
@@ -402,8 +413,8 @@ class SimDriver(RobotDriver):
                                                                     "you closed", "you sat", "you lay",
                                                                     "you stood", "you touched",
                                                                     "you dropped"))), "")
-        ok = {"grasp": after["holding"] is not None and after["holding"] != before["holding"],
-              "release": after["holding"] is None, "place": after["holding"] is None,
+        ok = {"grasp": bool(after["held"] - before["held"]),
+              "release": after["held"] < before["held"], "place": after["held"] < before["held"],
               "open": after["open"] is True, "close": after["open"] is False,
               "sit": agent.posture == "sitting", "stand": agent.posture == "standing",
               "rest": agent.posture == "lying", "touch": not said, "gesture": True,
@@ -414,7 +425,8 @@ class SimDriver(RobotDriver):
         run.ticks += 1
         skill = run.skill
         if skill.name == "reach":
-            if run.ticks * TICK_SECONDS + 1e-9 < self.durations.get("reach", 0.6):
+            # The arm reaching out takes as long as a touch, in this body.
+            if run.ticks * TICK_SECONDS + 1e-9 < self.body.seconds("touch"):
                 return "none", None
             native = skill.target.native if skill.target is not None else None
             kind, obj = self.world.resolve(agent, native) if native else (None, None)
@@ -422,8 +434,11 @@ class SimDriver(RobotDriver):
                 self._end(run, "failed", "you reach for nothing")
             else:
                 distance, angle = self.world.reach(agent, kind, obj)
-                ok = distance <= REACH and angle <= REACH_ANGLE
-                self._end(run, "succeeded" if ok else "failed", "" if ok else "it is too far to reach")
+                high = kind == "thing" and self.body.reach_high is not None and obj.held_by != agent.id \
+                    and self.world.thing_position(obj)[2] > self.body.reach_high
+                ok = distance <= agent.reach and angle <= agent.reach_angle and not high
+                self._end(run, "succeeded" if ok else "failed",
+                          "" if ok else ("it is too high to reach" if high else "it is too far to reach"))
             return "none", None
         return self._timed_verb(run, agent)
 
@@ -442,9 +457,9 @@ class SimDriver(RobotDriver):
             yaw = _wrap(math.atan2(dy, dx) - agent.heading)
             dz = (where[2] if len(where) > 2 else 0.8) - agent.eye_z
             pitch = math.atan2(dz, math.hypot(dx, dy))
-        yaw = max(min(yaw, GAZE_YAW_LIMIT), -GAZE_YAW_LIMIT)
-        pitch = max(min(pitch, GAZE_PITCH_LIMIT), -GAZE_PITCH_LIMIT)
-        step = 1.5 * TICK_SECONDS                     # the neck: 1.5 rad/s
+        yaw = max(min(yaw, agent.gaze_yaw_limit), -agent.gaze_yaw_limit)          # the body's neck
+        pitch = max(min(pitch, agent.gaze_pitch_limit), -agent.gaze_pitch_limit)
+        step = NECK_SPEED * TICK_SECONDS
         dyaw = max(min(yaw - agent.gaze_yaw, step), -step)
         dpitch = max(min(pitch - agent.gaze_pitch, step), -step)
         if abs(yaw - agent.gaze_yaw) < 0.03 and abs(pitch - agent.gaze_pitch) < 0.03:
@@ -452,21 +467,30 @@ class SimDriver(RobotDriver):
         return dyaw, dpitch
 
     def _progress(self, obs) -> None:
-        """Skills whose verb was applied in the step just taken are judged now."""
+        """Skills whose verb the world had are judged once its skill is over: at once
+        when it was done within the tick or refused, else when the body is done with it."""
         agent = self.agent
         for run in list(self._runs.values()):
-            if run.applied and run.skill.channel in ("arm", "base"):
-                self._judge(run, agent)
+            if not run.applied or run.skill.channel not in ("arm", "base"):
+                continue
+            if not run.watching:
+                run.watching, run.world_skill = True, agent.skill
+                if run.world_skill is not None:
+                    continue                       # under way: the body file's time
+            elif agent.skill is run.world_skill:
+                continue
+            run.world_skill = None
+            self._judge(run, agent)
 
     # -------------------------------------------------------------- the body living
     def _live(self, dt: float) -> None:
         agent = self.agent
         speed = math.hypot(*self._velocity[:2])
         resting = agent.posture == "lying"
-        if resting:
+        if resting:                                 # on its dock
             self.battery = min(1.0, self.battery + self.charge * dt)
-        else:
-            self.battery = max(0.0, self.battery - (self.drain_idle + self.drain_walk * speed / 1.4) * dt)
+        else:                                       # the body file's draw for what it is doing
+            self.battery = max(0.0, self.battery - self.body.drain(self.world.skills.activity(agent), dt))
         load = {"leg_motors": 0.25 + speed / 1.0, "arm_motors": 0.15 + (0.5 if agent.holding else 0.0)}
         if resting:
             load = {k: 0.0 for k in load}
@@ -504,10 +528,12 @@ class SimDriver(RobotDriver):
                 continue
             other = self.world.agents.get(tag)
             speed = math.hypot(*self._velocity[:2])
-            force = self.mass * max(speed, 0.05) / 0.25            # stopped within a quarter second
+            force = self.body.mass * max(speed, 0.05) / 0.25      # stopped within a quarter second
             contacts.append(Contact("torso", force, other=tag, person=other is not None))
         if agent.holding:
             contacts.append(Contact("right_hand", self._limits[3] * 0.5, other=agent.holding, expected=True))
+        if agent.left is not None and agent.left != agent.holding:
+            contacts.append(Contact("left_hand", self._limits[3] * 0.5, other=agent.left, expected=True))
         self._contacts = contacts
 
     # -------------------------------------------------------------- senses
@@ -530,17 +556,17 @@ class SimDriver(RobotDriver):
                                  vfov=math.radians(90.0), head=(agent.gaze_yaw, agent.gaze_pitch),
                                  stamp=self.world.seconds, truth=list(obs.seen) if obs is not None else [])
             holding = agent.holding
-            kind = self.world.things[holding].kind if holding in self.world.things else ""
             reset, self._reset = self._reset, False
             posture = {"lying": "resting"}.get(agent.posture, agent.posture)
-            measured = (agent.speed * (1 if self._velocity[0] >= 0 else -1), 0.0, self._velocity[2]) \
-                if agent.speed else (0.0, 0.0, self._velocity[2])
+            turning = self._velocity[2] if agent.skill is None else 0.0
+            measured = (agent.speed * (1 if self._velocity[0] >= 0 else -1), 0.0, turning) \
+                if agent.speed else (0.0, 0.0, turning)
             return Sensing(
                 stamp=self.world.seconds, pose=Pose(agent.x, agent.y, agent.heading),
                 velocity=measured, head=(agent.gaze_yaw, agent.gaze_pitch), posture=posture,
                 camera=camera, audio=AudioChunk(words=list(words), sounds=list(sounds)),
                 people=people, contacts=list(self._contacts), holding=holding,
-                payload=self.masses.get(kind, 0.5) if holding else 0.0,
+                payload=self.world.carrying(agent) if holding else 0.0,       # the world's own masses
                 grip_force=self._limits[3] * 0.5 if holding else 0.0,
                 battery=self.battery, charging=agent.posture == "lying",
                 temperatures={k: round(v, 2) for k, v in self.temperatures.items()},
