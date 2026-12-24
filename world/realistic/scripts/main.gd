@@ -3,12 +3,14 @@
 #   godot --path world/realistic -- --server [--port 8800] [--clock real|sim] [--pace realtime|lockstep]
 #   godot --path world/realistic -- --visit worldpc:8800 [--name Owner] [--vr] [--mic] [--tts]
 #   godot --path world/realistic -- --local            (server and visit client in one window)
+#   godot --path world/realistic -- --replay DIR [--from T --to T] [--speed X]   (scripts/replay.gd)
 #
 # Server options: --bind ADDR --start HH:MM --day N --speed X --seed N --no-people --weather
 #   --hide-reflections --quality low|medium|high|ultra --placeholders --assets DIR --no-view
 #   --sun reference|solar --latitude L --longitude L --mind URL --mind-model NAME --mind-key-env VAR
 #   --asr URL --scenario NAME --scenario-options JSON --admin-token TOKEN --admin-token-file PATH
 #   --library URL (the owner's library service: python -m world.library serve) --quit-after SECONDS
+#   --snapshots DIR [--snapshots-rate HZ] [--snapshots-when always|session] (scripts/snapshots.gd)
 #   --household PATH (the household file; default world/household.json, which the reference world
 #   reads too: the people, and each person's model, "mind" — the one place it is configured)
 extends Node3D
@@ -47,6 +49,9 @@ func _ready() -> void:
 	args = parse(OS.get_cmdline_user_args())
 	if args.has("quit_after"):
 		_quit_at = float(args["quit_after"])
+	if args.has("replay"):          # a research session watched again (scripts/replay.gd)
+		add_child(load("res://scripts/replay.gd").new().start(args))
+		return
 	if args.has("visit"):
 		var Visit = load("res://scripts/visit.gd")
 		var v = Visit.new()
@@ -82,6 +87,7 @@ func _ready() -> void:
 	add_child(world)
 	world.lockstep = opts["lockstep"]
 	world.setup(opts)
+	if args.has("snapshots"): world.add_child(load("res://scripts/snapshots.gd").new().setup(world, args))  # --snapshots DIR
 	net = NetServer.new()
 	net.name = "Net"
 	add_child(net)

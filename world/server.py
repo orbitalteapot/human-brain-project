@@ -375,6 +375,10 @@ def main() -> None:
     parser.add_argument("--admin-token", default=None, help="what a person-runner must show to host people")
     parser.add_argument("--admin-token-file", default=str(Path(__file__).with_name(".admin-token")),
                         help="where the token is kept when none is given (made, readable only by you)")
+    parser.add_argument("--snapshots", default=None,
+                        help="record the world's global state into this folder, always (world/snapshots.py; "
+                             "brain/research/replay.py plays it back)")
+    parser.add_argument("--snapshots-rate", type=float, default=5.0, help="snapshot frames per second of world time")
     args = parser.parse_args()
     # The people's minds: each person's own model ("mind" in the household file), else
     # --llm for everyone without one, else templates (world/people_minds.py).
@@ -388,6 +392,11 @@ def main() -> None:
     world = World(seed=args.seed, clock=args.clock, start=args.start, people=not args.no_people,
                   weather=args.weather, reveal_reflections=not args.hide_reflections, mind=mind,
                   library=library, household=args.household)
+    snapshots = None
+    if args.snapshots:
+        from .snapshots import SnapshotWriter
+        snapshots = SnapshotWriter(args.snapshots, rate=args.snapshots_rate).attach(world)
+        print(f"Snapshots: {args.snapshots}, {args.snapshots_rate:g} frames a second of world time")
     import uvicorn
 
     from .hosting import owner_token
@@ -398,6 +407,8 @@ def main() -> None:
     print(f"The world is at http://{args.host}:{args.port}/  (beings: ws://{args.host}:{args.port}/ws)")
     uvicorn.run(create_app(world, args.pace, args.speed, admin_token=token), host=args.host, port=args.port,
                 log_level="warning")
+    if snapshots is not None:
+        snapshots.close()
 
 
 if __name__ == "__main__":

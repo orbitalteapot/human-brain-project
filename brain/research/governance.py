@@ -30,6 +30,8 @@ themselves), and then, store by store:
   **the entity store** (``*.entities``: the named face views), **the household's
   memories** (``world/.people``), **the journal** its nights learn from, and any other
   text, JSON or small torch file beside the checkpoint or in the record's folder.
+* **the world snapshots** (``research/replay/``, ``brain/research/replay.py``): their body and
+  its track leave every frame; each rewritten file gets a ``replay`` row superseding its old hash.
 * **the registry**: ``withdrawn`` set, the entry re-keyed ``[forgotten] R01``.
 
 Then it checks: the chain and every redacted copy verify, the lifelog's indexes find
@@ -1187,6 +1189,8 @@ def forget_person(who: str, stores: Optional[Stores] = None, *, also: Sequence[s
                            ("household_memories", _household), ("journal", _journal)):
             report.stores[name] = part(stores, person, True)
         report.stores["other_files"] = _other_files(stores, person, True, rewrite_limit)
+        from .replay import forget as forget_in_replays            # the world snapshots (replay.py)
+        report.stores["world_snapshots"] = forget_in_replays(stores.record, person.names, dry_run=True)
         _plain_fields(report)
         return report
 
@@ -1219,6 +1223,9 @@ def forget_person(who: str, stores: Optional[Stores] = None, *, also: Sequence[s
                                ("household_memories", _household), ("journal", _journal)):
                 report.stores[name] = part(stores, person, False)
             report.stores["other_files"] = _other_files(stores, person, False, rewrite_limit)
+            from .replay import forget as forget_in_replays        # the world snapshots (replay.py)
+            report.stores["world_snapshots"] = forget_in_replays(stores.record, person.names, writer,
+                                                                 redact=person.redactor.text)
             if entry is not None:
                 registry.withdraw(key, date)
             else:
