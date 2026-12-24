@@ -462,6 +462,7 @@ def load_place(home: Optional[str] = None) -> "Place":
     place = place_from_house(data)
     if home and home != "designed":
         place.name = str(data.get("name") or Path(str(home)).name)
+        place.info["home"] = str(house_file(home).parent)    # where it was read from (a fork finds it)
     return place
 
 

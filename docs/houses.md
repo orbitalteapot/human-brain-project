@@ -90,6 +90,20 @@ stays reachable, and what stands on it moves with it. A piece in a corner, a bui
 bath...) or one someone is sitting or lying on when the day changes stays where it is.
 The scenarios play the same in a varied house (`tests/test_houses.py`).
 
+**The research scenarios in a home.** In the designed house, varied or not, a scenario
+stands bodies and puts things exactly where it was written to. In any other house
+(`world/stages.py`) the same staging is laid out around what the house has: the free floor
+of the room it calls the living room for the ball, the basket and the box, with the being
+where it sees them and another room Teo goes to that has no sight of them (even with every
+door open); the tin where the house keeps it, and a room Ilse comes in from; the mirror and
+the floor before it; the television; a window of the living room onto the garden, with a
+door out, for the second-order scenario (whose answers then follow what Teo actually saw:
+`truth.teo_saw_mara`). A house without what a scenario needs is told so ("film: this house
+has no television"). A fork's world is built in the house the life lives in
+(`docs/research/protocols.md`). Tested on the sample imports: false and true belief,
+unexpected contents, the mirror and the look-alike play in the two-room scan; second order
+in the scan with its front door labelled.
+
 **The variation is reported** so the research record can store it: the realistic world's
 `hello` (and admin `house`, with the last 30 days) has `house: {name, source, vary,
 variation}`; each new variation is a `house` entry in its log (admin `log`) and a printed

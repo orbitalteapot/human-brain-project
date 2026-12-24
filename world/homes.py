@@ -34,7 +34,10 @@ def place_for(home: Optional[str] = None, vary: bool = False, seed: int = 0, lev
     house = read_house(home)
     place = varied_place(house, seed, day, level)
     if home and home != "designed":
+        from .place import house_file
+
         place.name = str(house.get("name") or Path(str(home)).name)
+        place.info["home"] = str(house_file(home).parent)
     return place
 
 
@@ -55,7 +58,10 @@ def house_of(world) -> Dict[str, object]:
     """{"name", "variation"} for a world in process (its Place) or served elsewhere (hello)."""
     place = getattr(world, "place", None)
     if place is not None and hasattr(place, "info"):
-        return {"name": place.name, "source": place.info.get("source", {}), "variation": place.info.get("variation")}
+        out = {"name": place.name, "source": place.info.get("source", {}), "variation": place.info.get("variation")}
+        if place.info.get("home"):
+            out["home"] = place.info["home"]                  # its folder, on this machine
+        return out
     hello = getattr(world, "hello", None)
     if callable(hello):
         try:
@@ -98,6 +104,11 @@ def note_house(checkpoint: Path, house: Dict[str, object], world_kind: str = "",
         return None
     when = (now or dt.datetime.now(dt.timezone.utc)).isoformat(timespec="seconds")
     entry = {"house": name, "since": when, "world": world_kind, "source": house.get("source", {})}
+    if house.get("home"):
+        entry["home"] = str(house["home"])                    # where a fork finds it again
+    variation = house.get("variation")
+    if isinstance(variation, dict) and variation.get("seed") is not None:
+        entry["vary"] = {"seed": int(variation["seed"]), "level": float(variation.get("level", 0.5))}
     past.append(entry)
     path = history_file(checkpoint)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -106,6 +117,22 @@ def note_house(checkpoint: Path, house: Dict[str, object], world_kind: str = "",
                                "houses": past}, indent=1))
     tmp.replace(path)
     return move_record(last, name, world_kind) if last is not None else None
+
+
+def last_house(checkpoint: Path) -> Dict[str, object]:
+    """The house a life last lived in, as ``place_for`` takes it: ``{"home", "vary",
+    "vary_seed", "vary_level"}`` from its house history (``note_house``); the designed house
+    when it has none. A fork's world is built from it (``brain/research/targets.py``), so a
+    protocol runs in the house the life lives in."""
+    past = history(checkpoint)
+    if not past:
+        return {"home": None, "vary": False}
+    entry = past[-1]
+    name = str(entry.get("house") or "designed")
+    home = None if name == "designed" else str(entry.get("home") or name)
+    vary = entry.get("vary") if isinstance(entry.get("vary"), dict) else None
+    return {"home": home, "vary": vary is not None, "vary_seed": int(vary["seed"]) if vary else 0,
+            "vary_level": float(vary["level"]) if vary else 0.5}
 
 
 def revary(worlds, house, day: int) -> int:

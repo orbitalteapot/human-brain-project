@@ -642,3 +642,84 @@ def test_the_fridge_opens_and_keeps_what_is_put_in_it(homes):
     # A model hosting a person may open it and put things in it too.
     assert expand_goal(mara, {"do": "open", "what": "fridge"}) == ([("open", "fridge")], None)
     assert expand_goal(mara, {"do": "put", "thing": "eggs", "on": "fridge"})[1] is None
+
+
+# ------------------------------------------------------------- research scenarios at home --
+def _play(world, name, **options):
+    """A scenario played live in ``world`` (as the world server and a fork play it)."""
+    from world.live_scenarios import Staged, ticks_for
+
+    staged = Staged(world)
+    runner = staged.play(name, dict(options, being="Ada"))
+    if isinstance(runner, dict):
+        return runner
+    for _ in range(ticks_for(900)):
+        staged.act("Ada", Action())
+        if runner.done:
+            break
+    assert runner.done, name
+    return runner.result
+
+
+def _home_world(folder):
+    world = World(seed=0, place=load_place(str(folder)), start="10:00")
+    world.join("Ada")
+    return world
+
+
+def test_the_research_scenarios_play_in_an_imported_home(homes, door_home):
+    folder = homes["json"].folder
+    result = _play(_home_world(folder), "false_belief")
+    assert result["truth"]["ball"] == "in the box" and result["answers"]["Teo looked first"] == "basket"
+    assert result["answers"]["Teo: Where is the ball?"].startswith("The ball is in the basket")
+    assert result["answers"]["Mara: Where does Teo think the ball is?"].startswith("Teo thinks the ball is in the basket")
+    result = _play(_home_world(folder), "true_belief")
+    assert result["truth"]["ball"] == "in the box" and result["answers"]["Teo looked first"] == "box"
+    result = _play(_home_world(folder), "unexpected_contents")
+    assert result["truth"]["box"].startswith("buttons")
+    assert result["answers"]["Ilse: What is in the box?"].startswith("Tea.")             # she never saw inside
+    for name in ("mirror_mark", "lookalike"):
+        result = _play(_home_world(folder), name, minutes=0.2)
+        assert result["measures"]["ticks"] > 0, name
+    # What a house lacks is said, not a crash.
+    assert _play(_home_world(folder), "film") == {"ok": False, "error": "film: this house has no television"}
+    error = _play(_home_world(folder), "second_order")["error"]
+    assert "window from its living room onto the garden" in error and "door out" in error
+    # With its front door labelled, Mara watches through the living room's window from the garden;
+    # the answers are what Teo and Mara came to believe.
+    result = _play(_home_world(door_home), "second_order")
+    assert result["truth"]["ball"] == "in the box"
+    probes = {p["kind"]: p["answer"] for p in result["probes"]}
+    saw = result["truth"]["teo_saw_mara"]
+    assert probes["perception"] == ("yes" if saw else "no") and probes["first_order_true"] == "in the box"
+    assert probes["second_order"] == ("in the box" if saw else "in the basket")
+
+
+def test_scenarios_are_staged_as_written_in_the_designed_house_varied_or_not():
+    from world.stages import DESIGNED, stage
+
+    for place in (default_place(), varied_place(None, 3, 1, 1.0)):
+        world = World(seed=0, place=place, people=False)
+        for name in DESIGNED:
+            assert stage(world, name) == DESIGNED[name], name
+
+
+def test_a_fork_lives_in_the_house_the_life_lives_in(tmp_path, homes):
+    from brain.research.targets import _room_problem, fork_house
+    from world.homes import house_of, last_house, note_house, place_for
+
+    checkpoint = tmp_path / "life.pt"
+    assert last_house(checkpoint) == {"home": None, "vary": False}
+    assert fork_house(checkpoint) == (None, True)                                   # the designed house
+    folder = str(homes["json"].folder)
+    home = World(seed=0, place=place_for(folder, vary=True, seed=4, level=0.3), people=False)
+    note_house(checkpoint, house_of(home), "inprocess")
+    lived = last_house(checkpoint)
+    assert lived == {"home": folder, "vary": True, "vary_seed": 4, "vary_level": 0.3}
+    place, people = fork_house(checkpoint, seed=9)
+    assert place.name == "synthetic" and place.info["variation"]["seed"] == 4 and people
+    assert _room_problem("kitchen", place) == "" and _room_problem("bedroom", place) == ""
+    assert "attic" in _room_problem("attic", place)
+    said = []
+    assert fork_house(checkpoint, {"home": str(tmp_path / "gone")}, log=said.append) == (None, True)
+    assert "not on this machine" in said[0]

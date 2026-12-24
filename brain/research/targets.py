@@ -24,7 +24,9 @@ marker     the experiment's record                     ``POST /api/research/mark
 ``ForkLife`` is the forked life itself: ``live_in_world.Living`` built on a run's working
 copy (``brain/research/fork.py``) with no night, no borrowed models, no feature hosts and
 no self-change, moved into a world of its own: the reference world in this process
-(``world/live_scenarios.Staged``), or a world served for it. It captures itself
+(``world/live_scenarios.Staged``) built in the house the life lives in (its house history
+beside the checkpoint, ``world.homes.last_house``: the designed house or its home, varied as
+it was), or a world served for it. It captures itself
 (``brain/research/capture.py``) into the experiment's record, never the life's: what it
 heard, said and did, its inside sampled, with the welfare rules watching it as they watch
 the life.
@@ -149,8 +151,11 @@ class ForkLife:
                  device: str = "cpu", library: Optional[Path] = None, admin_token: str = "",
                  record: Optional[ResearchRecord] = None, on_row: Optional[Callable[..., None]] = None,
                  owner: str = "Owner", log: Callable[[str], None] = print,
-                 being_token_file: Optional[Path] = None):
-        """``being_token_file``: the served world's being token, which the forked life
+                 being_token_file: Optional[Path] = None, house: Optional[Dict[str, Any]] = None):
+        """``house``: the house of the fork's own world (``{"home", "vary", "vary_seed",
+        "vary_level"}``); by default the one the life lives in (``fork_house``).
+
+        ``being_token_file``: the served world's being token, which the forked life
         joins with, as the life does (the admin token stays with the runner, ``admin``);
         without one it joins with ``admin_token``.
 
@@ -211,8 +216,9 @@ class ForkLife:
 
                 library_ = Library(library)
             self.library = library_                  # its films' decoders, closed with it
+            place, people = fork_house(run.checkpoint, house, int(seed), log)
             house = World(seed=int(seed), clock="sim", start=start, eyes="vision" in cfg.modalities,
-                          view_size=max(int(cfg.image_size), 64), library=library_)
+                          view_size=max(int(cfg.image_size), 64), library=library_, place=place, people=people)
             self.world = Staged(house)
             old = living.world
             living.world = self.world
@@ -329,7 +335,7 @@ class ForkLife:
                     self.world.move_thing(agent.holding, "floor", (agent.x, agent.y))
                 agent.present = False
         else:
-            self.admin.place(who, 2.5, -6.0)                 # out at the end of the garden path
+            self.admin.place(who, *_served_gate(self.world))  # out at the end of the garden path
 
     def speak(self, who: str, text: str) -> None:
         if self.kind == "reference":
@@ -415,15 +421,51 @@ class ForkLife:
             library.close()
 
 
-def _room_problem(room: str) -> str:
-    """Why the reference world has no such room ("" when it has): checked before a fork
-    runs, as the world itself would check it."""
+def fork_house(checkpoint: Path, house: Optional[Dict[str, Any]] = None, seed: int = 0,
+               log: Callable[[str], None] = print):
+    """(the Place, whether the household lives there) for a fork's reference world: the
+    house the life lives in (its house history beside ``checkpoint``) or ``house``. A home
+    that is not on this machine: the designed house, said."""
+    from world.homes import household_for, last_house, place_for
+
+    lived = dict(house) if house is not None else last_house(Path(checkpoint))
+    home, vary = lived.get("home"), bool(lived.get("vary"))
+    if not home and not vary:
+        return None, True
+    try:
+        place = place_for(home, vary, int(lived.get("vary_seed", seed)), float(lived.get("vary_level", 0.5)))
+        return place, household_for(home)
+    except (OSError, ValueError, KeyError) as error:
+        log(f"[fork] its house {home!r} is not on this machine ({error}): the fork lives in the designed house")
+        return None, True
+
+
+def _served_gate(world) -> tuple:
+    """Where people leave a served world's house: its gate, from the house it says it is
+    when that house is on this machine; the designed house's garden path otherwise."""
+    from world.homes import house_of
+    from world.place import read_house
+
+    name = str(house_of(world).get("name") or "designed")
+    if name != "designed":
+        try:
+            gate = read_house(name).get("gate")
+            if gate:
+                return float(gate[0]), float(gate[1])
+        except (OSError, ValueError):
+            pass
+    return 2.5, -6.0
+
+
+def _room_problem(room: str, place=None) -> str:
+    """Why the fork's reference world (``place``; the designed house by default) has no such
+    room ("" when it has): checked before a fork runs, as the world itself would check it."""
     from types import SimpleNamespace
 
     from world.household_control import resolve_room
     from world.world import default_place
 
-    place = default_place()
+    place = place or default_place()
     try:
         resolve_room(SimpleNamespace(place=place, furniture={f.id: f for f in place.furniture}), room)
     except (ValueError, KeyError) as error:
@@ -552,9 +594,10 @@ class ForkTarget:
     def problems(self, protocol) -> List[str]:
         """What this fork cannot do for ``protocol``, said before anything runs."""
         out = []
+        place = self._house() if self.world_kind == "reference" else None
         for step in protocol.steps:
             if step.do == "household" and step.get("room") and self.world_kind == "reference":
-                problem = _room_problem(str(step.get("room")))
+                problem = _room_problem(str(step.get("room")), place)
                 if problem:
                     out.append(f"{step.where}: {problem}")
             if step.do == "scenario" and step.get("name") == "film":
@@ -565,6 +608,14 @@ class ForkTarget:
                     out.append(f"{step.where}: the realistic world has no film scenario yet; run it in "
                                f"the reference world (--world reference --library DIR)")
         return out
+
+    def _house(self):
+        """The Place the fork's reference world will be built in (the life's house)."""
+        found = sorted((self.experiment.fork / "checkpoints").glob("*.houses.json"))
+        if not found:
+            return None
+        checkpoint = found[0].with_name(found[0].name[: -len(".houses.json")])
+        return fork_house(checkpoint, None, 0, self.log)[0]
 
     def open(self, protocol) -> None:
         self.protocol = protocol
