@@ -71,7 +71,9 @@ import ast
 import json
 import math
 import operator
+import os
 import re
+import threading
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -79,6 +81,7 @@ from typing import Callable, Dict, List, Optional, Sequence
 
 import torch
 
+from . import logs
 from ..memory.recollection import on_heard, on_said, on_told       # life memory
 from ..regions.basal_ganglia import ACTIONS, LIVE_ONLY, policy_loss
 from ..selfhood.interoception import CHANNELS
@@ -334,6 +337,206 @@ class Decision:
     step: int = 0              # which deliberation step of its turn (0 = first choice)
 
 
+_DECISION_FIELDS = tuple(Decision.__dataclass_fields__)
+
+
+def _decision(row: Dict[str, object]) -> Decision:
+    return Decision(**{k: v for k, v in row.items() if k in _DECISION_FIELDS})
+
+
+class Decisions:
+    """Every choice its policy ran (``Mind.decisions``), as a sequence that does not grow
+    in memory for as long as it lives.
+
+    ``len`` counts every one it has made, and positions count from its first, so
+    ``decisions[start:]`` is what it chose since ``start`` (``InstrumentAudit``) and
+    ``decisions[-12:]`` its last twelve however long it has lived. The newest ``keep``
+    (``MAX_DECISIONS``: as many as ``mind.pt`` always kept, and so what a fork and the
+    daily battery have always read) are read back by iterating, indexing or slicing,
+    oldest first, with the same results as a list of them; older ones are in the
+    decision log beside the checkpoint (``<checkpoint>.decisions.jsonl`` and its kept
+    days, ``brain/agency/logs.py``), which holds every choice, ``report`` included.
+
+    Once the Mind has a home (``attach``: ``<checkpoint>.mind.decisions.jsonl``, beside
+    ``mind.pt``), each decision is appended to that file as it is made and only the newest
+    ``hot`` are held in memory; the rest of the ``keep`` are read from the file when a
+    measure asks for them (the battery, ``/aware``, the night's status). The file is cut
+    back to the newest ``keep`` once it holds twice that. Without a home (a Mind made for a
+    test or for a night's practice) the ``keep`` stay in memory. In memory, a decision is
+    ~2.4 KB (its two dicts of floats): the whole list of them was 6-110 MB a day on the
+    Spark, for as long as the process lived (``docs/soak.md``, finding B).
+    """
+
+    HOT = 1024
+
+    def __init__(self, keep: int = 20_000, hot: Optional[int] = None):
+        self.keep = int(keep)
+        self.hot = int(hot if hot is not None else self.HOT)
+        self.total = 0
+        self.path: Optional[Path] = None
+        self._items: List[Decision] = []               # the newest, in memory
+        self._scores: List[tuple] = []                 # (action, reward) of the newest ``keep``
+        self._file_rows = 0                            # complete rows in the file
+        # The page's thread reads the newest (``/mind``) while a turn appends one.
+        self._lock = threading.Lock()
+
+    # ----------------------------------------------------------- the sequence
+    @property
+    def _bound(self) -> int:
+        return self.hot if self.path is not None else self.keep
+
+    def __len__(self) -> int:
+        return self.total
+
+    def __bool__(self) -> bool:
+        return self.total > 0
+
+    @property
+    def first_kept(self) -> int:
+        """The position of the oldest decision that can be read back."""
+        return max(0, self.total - self.keep)
+
+    @property
+    def in_memory(self) -> int:
+        return len(self._items)
+
+    def append(self, decision: Decision) -> None:
+        with self._lock:
+            position = self.total
+            self.total += 1
+            self._items.append(decision)
+            self._scores.append((decision.action, decision.reward))
+            bound = self._bound
+            if len(self._items) > bound + max(64, bound // 8):
+                del self._items[:-bound]
+            if len(self._scores) > self.keep + max(64, self.keep // 8):
+                del self._scores[:-self.keep]
+        if self.path is not None:
+            try:
+                with self.path.open("a", encoding="utf-8") as handle:
+                    handle.write(json.dumps({"n": position, **asdict(decision)}, default=str) + "\n")
+                self._file_rows += 1
+            except OSError as error:            # memory keeps it; the file is for later
+                print(f"[mind] a decision was not written to {self.path.name}: {error}")
+            if self._file_rows > 2 * self.keep:
+                self._compact()
+
+    def __iter__(self):
+        return iter(self._between(self.first_kept, self.total))
+
+    def __getitem__(self, index):
+        if isinstance(index, slice):
+            start, stop, step = index.indices(self.total)
+            if step == 1:
+                return self._between(start, stop)
+            wanted = [p for p in range(start, stop, step) if p >= self.first_kept]
+            if not wanted:
+                return []
+            low = min(wanted)
+            found = self._between(low, max(wanted) + 1)
+            return [found[p - low] for p in wanted if p - low < len(found)]
+        position = int(index) + (self.total if int(index) < 0 else 0)
+        if not self.first_kept <= position < self.total:
+            raise IndexError("decision index out of range (older ones are in the decision log)")
+        return self._between(position, position + 1)[0]
+
+    def _between(self, start: int, stop: int) -> List[Decision]:
+        """Decisions at positions ``[start, stop)`` that can be read back."""
+        with self._lock:
+            total, items = self.total, self._items[:]
+        start, stop = max(start, max(0, total - self.keep)), min(stop, total)
+        if stop <= start:
+            return []
+        first = total - len(items)
+        if start >= first:
+            return items[start - first: stop - first]
+        older = self._read(start, min(stop, first))
+        return older + items[max(0, start - first): max(0, stop - first)]
+
+    def _read(self, start: int, stop: int) -> List[Decision]:
+        if self.path is None or not self.path.exists():
+            return []
+        out = []
+        with self.path.open("r", encoding="utf-8", errors="replace") as handle:
+            for line in handle:
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                n = row.get("n") if isinstance(row, dict) else None
+                if isinstance(n, int) and start <= n < stop:
+                    out.append(_decision(row))
+        return out
+
+    def scores(self) -> List[tuple]:
+        """(action, reward) of each decision that can be read back, oldest first."""
+        with self._lock:
+            return self._scores[-self.keep:] if self.keep else []
+
+    # ----------------------------------------------------------- its file
+    def attach(self, path, rows: Optional[Sequence[Dict[str, object]]] = None, count: int = 0) -> None:
+        """Keep the decisions in ``path`` from now: what is there is read back (the newest
+        ``hot`` into memory); ``rows`` (a ``mind.pt`` from before this file, its decision
+        list) start it when given; ``count`` is how many it had made when last saved."""
+        path = Path(path)
+        if rows is not None:
+            self._write(path, [{"n": i, **dict(r)} for i, r in enumerate(rows)])
+        self.path = path
+        found = self._load_rows(path)
+        self.total = max(int(count), (found[-1].get("n", -1) + 1) if found else 0, len(found))
+        tail = [r for r in found if isinstance(r.get("n"), int) and r["n"] >= self.total - self.keep]
+        self._items = [_decision(r) for r in tail[-self.hot:]]
+        self._scores = [(str(r.get("action", "")), float(r.get("reward", 0.0) or 0.0)) for r in tail]
+        self._file_rows = len(found)
+
+    def save_to(self, path) -> None:
+        """Write the ones that can be read back to ``path`` (a Mind saved somewhere else
+        than its home); a Mind with no home makes it its home."""
+        path = Path(path)
+        if self.path is not None and path.resolve() == self.path.resolve():
+            return
+        first = self.first_kept
+        self._write(path, [{"n": first + i, **asdict(d)} for i, d in enumerate(self._between(first, self.total))])
+        if self.path is None:
+            self.path, self._file_rows = path, self.total - first
+            del self._items[:-self.hot]
+
+    @staticmethod
+    def _load_rows(path: Path) -> List[Dict[str, object]]:
+        """The complete rows of ``path`` (a line cut short by a crash is cut off)."""
+        if not path.exists():
+            return []
+        data = path.read_bytes()
+        end = data.rfind(b"\n") + 1
+        if end != len(data):
+            os.truncate(path, end)
+        rows = []
+        for line in data[:end].splitlines():
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(row, dict) and isinstance(row.get("n"), int):
+                rows.append(row)
+        return rows
+
+    @staticmethod
+    def _write(path: Path, rows: Sequence[Dict[str, object]]) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        partial = path.with_name(path.name + ".partial")
+        with partial.open("w", encoding="utf-8") as handle:
+            for row in rows:
+                handle.write(json.dumps(row, default=str) + "\n")
+        partial.replace(path)
+
+    def _compact(self) -> None:
+        """The file cut back to the newest ``keep`` (written aside, then renamed in)."""
+        first = self.first_kept
+        rows = [r for r in self._load_rows(self.path) if r["n"] >= first]
+        self._write(self.path, rows)
+        self._file_rows = len(rows)
+
+
 @dataclass
 class Goal:
     """What it is trying to get better at, chosen from its own weaknesses."""
@@ -413,7 +616,7 @@ class Mind:
         self.max_deliberation = max_deliberation
         self.explore = explore
         self.want = bool(want)
-        self.decisions: List[Decision] = []
+        self.decisions = Decisions(keep=MAX_DECISIONS)
         self.goal: Optional[Goal] = None
         self.advisors = Advisors()
         # The body: read-only, and nothing in it reaches a device.
@@ -446,6 +649,7 @@ class Mind:
             "requests": [],         # friendship: what it was asked and what it chose
         }
         self._calls_accounted = self.instruments.calls
+        self._logs: Optional[str] = None        # the prefix its logs go to, once known
 
         # The policy is the only part that learns live. That matches AWAKE_PLASTIC in
         # brain/autonomy/consolidate.py: what it chooses adapts within a conversation,
@@ -1300,8 +1504,18 @@ class Mind:
 
     # -------------------------------------------------------------------- logs
     def _unwritten_row(self, kind: str, row: Dict[str, object]) -> None:
+        """A row for the logs ``write_logs`` keeps. At most ``MAX_LOG`` wait in memory:
+        once the Mind knows where its logs go (``write_logs`` or ``load`` told it), a full
+        queue is appended there now; before that, the oldest give way."""
         rows = self._unwritten[kind]
         rows.append(row)
+        if len(rows) >= MAX_LOG and self._logs is not None:
+            try:
+                logs.append(Path(f"{self._logs}.{kind}.jsonl"), rows)
+                rows.clear()
+                return
+            except OSError as error:
+                print(f"[mind] its {kind} log could not be written: {error}")
         del rows[:-MAX_LOG]
 
     def _instrument_record(self, actions: Sequence[str], entries, label: str = ""
@@ -1365,19 +1579,21 @@ class Mind:
           calls listed separately (``who_decides``). Calls made outside any turn get a
           record of their own with no actions.
 
+        Each file holds the current day; earlier days are kept whole beside it, in
+        ``<prefix>.logs/<kind>/<day>.jsonl``, and read back with it by ``load_records``
+        (``brain/agency/logs.py``).
+
         Returns the three paths, whether or not anything new was written to each.
         """
         self._account_for_calls_outside_turns()
+        self._logs = str(prefix)
         paths: Dict[str, Path] = {}
         for kind in ("decisions", "competence", "instruments", "thoughts",   # think
                      "requests"):                                                # friendship
             path = Path(f"{prefix}.{kind}.jsonl")
             rows = self._unwritten.setdefault(kind, [])
             if rows:
-                path.parent.mkdir(parents=True, exist_ok=True)
-                with path.open("a", encoding="utf-8") as handle:
-                    for row in rows:
-                        handle.write(json.dumps(row, default=str) + "\n")
+                logs.append(path, rows)
                 rows.clear()
             paths[kind] = path
         return paths
@@ -1386,12 +1602,15 @@ class Mind:
     def save(self, path) -> Path:
         """Keep what it learned while talking, so the self develops across sessions.
 
-        The policy is saved whole (float32), with its optimizer, the decision log, the
-        current goal and the instrument log. Written to a temporary file and renamed,
-        so a crash mid-write leaves the previous version rather than half of this one.
+        The policy is saved whole (float32), with its optimizer, the current goal and the
+        instrument log. Written to a temporary file and renamed, so a crash mid-write
+        leaves the previous version rather than half of this one. Its decisions are not
+        in it: they are appended, as they are made, to ``decisions_path(path)`` beside it
+        (``Decisions``); a Mind saved elsewhere than its home writes them there too.
         """
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
+        self.decisions.save_to(decisions_path(path))
         payload = {
             "version": 1,
             "saved": time.time(),
@@ -1399,7 +1618,9 @@ class Mind:
             "policy": {k: v.detach().cpu() for k, v in
                        self.brain.basal_ganglia.state_dict().items()},
             "optimizer": self.optimizer.state_dict(),
-            "decisions": [asdict(d) for d in self.decisions[-MAX_DECISIONS:]],
+            "decisions": [],                        # in decisions_path(path), since
+            "decision_log": decisions_path(path).name,
+            "decision_count": len(self.decisions),
             "goal": asdict(self.goal) if self.goal else None,
             "instrument_log": self.instruments.log[-MAX_LOG:],
             "advisors": self.advisors.state(),
@@ -1421,8 +1642,11 @@ class Mind:
         precision they were saved at.
         """
         path = Path(path)
+        if checkpoint is not None:
+            self._logs = str(checkpoint)                # its logs, beside its checkpoint
         if not path.exists():
-            return {"restored": "nothing"}
+            self.decisions.attach(decisions_path(path))     # its home, from the first choice
+            return {"restored": "nothing", "decisions": len(self.decisions)}
         payload = torch.load(path, map_location="cpu", weights_only=False)
         if payload.get("actions") != list(ACTIONS):
             # >>> think: a policy over an earlier action set is carried forward by name
@@ -1431,6 +1655,7 @@ class Mind:
 
             policy = migrate_policy(payload.get("policy") or {}, payload.get("actions"))
             if policy is None:
+                self._load_decisions(path, payload)
                 return {"restored": "nothing", "reason": "the action set has changed"}
             payload = {**{k: v for k, v in payload.items() if k != "optimizer"},
                        "policy": policy, "actions": list(ACTIONS)}
@@ -1440,6 +1665,7 @@ class Mind:
         current = ganglia.state_dict()
         saved = payload["policy"]
         if any(k not in saved or saved[k].shape != v.shape for k, v in current.items()):
+            self._load_decisions(path, payload)
             return {"restored": "nothing", "reason": "the policy's shape has changed"}
 
         self._account_for_calls_outside_turns()
@@ -1462,22 +1688,36 @@ class Mind:
                     target[rows] = saved[name][rows].to(target.device, target.dtype)
             restored = "instrument rows (training is newer for the rest)"
 
-        known = {f.name for f in Decision.__dataclass_fields__.values()}
-        self.decisions = [Decision(**{k: v for k, v in d.items() if k in known})
-                          for d in payload.get("decisions", [])]
+        self._load_decisions(path, payload)
         goal = payload.get("goal")
         self.goal = Goal(**goal) if goal else None
         self.instruments.log = list(payload.get("instrument_log", []))
         self.advisors.load_state(payload.get("advisors", {}))
         return {"restored": restored, "decisions": len(self.decisions)}
 
+    def _load_decisions(self, path: Path, payload: Dict[str, object]) -> None:
+        """Its decisions, from their file beside ``mind.pt``; a ``mind.pt`` written before
+        they had one holds them in its list, which starts the file."""
+        legacy = None if "decision_log" in payload else list(payload.get("decisions") or [])
+        self.decisions.attach(decisions_path(path), rows=legacy,
+                              count=int(payload.get("decision_count", 0) or 0))
+
     def instrument_value(self) -> Dict[str, Dict[str, float]]:
-        """How much each action has actually helped, from its own record."""
+        """How much each action has actually helped, from its own record (the decisions
+        it keeps: ``Decisions``, the newest ``MAX_DECISIONS``)."""
         table: Dict[str, List[float]] = {}
-        for decision in self.decisions:
-            table.setdefault(decision.action, []).append(decision.reward)
+        for action, reward in self.decisions.scores():
+            table.setdefault(action, []).append(reward)
         return {a: {"times": len(r), "mean_reward": sum(r) / len(r)}
                 for a, r in table.items()}
+
+
+def decisions_path(mind_file) -> Path:
+    """Where a Mind saved at ``mind_file`` (``<checkpoint>.mind.pt``) keeps its decisions:
+    ``<checkpoint>.mind.decisions.jsonl``."""
+    mind_file = Path(mind_file)
+    stem = mind_file.name[:-3] if mind_file.name.endswith(".pt") else mind_file.name
+    return mind_file.with_name(stem + ".decisions.jsonl")
 
 
 def _thinking():

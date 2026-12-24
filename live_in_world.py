@@ -369,6 +369,10 @@ class Living:
     #: so a life nobody visits on the page kept one state per turn for as long as it lived
     #: (``docs/soak.md``). The newest are kept.
     PENDING_TURNS = 4096
+    #: What it answered (``replies``: tick, heard, speaker, reply), the newest kept in
+    #: memory (``len`` counts them all): every one is also in its transcript and lifelog,
+    #: and in the research record when it keeps one.
+    REPLIES = 1024
 
     def __init__(self, args, cfg, device, research=None):
         from brain import Brain
@@ -497,7 +501,9 @@ class Living:
 
         self.rng = _random.Random(getattr(args, "seed", 0))
         self.timing = {"ticks": 0, "seconds": 0.0, "world_seconds": 0.0, "brain_seconds": 0.0}
-        self.replies: list = []                   # (tick, heard, speaker, reply)
+        from brain.agency.logs import Recent
+
+        self.replies = Recent(self.REPLIES)       # (tick, heard, speaker, reply); len counts all
         self.nights: list = []                    # NightReport of each night lived
         from brain.embodiment.addressee import Addressee
         self.addressee = Addressee()              # whom a line is said to (it answers its own)

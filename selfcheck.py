@@ -68,6 +68,14 @@ def log_path(checkpoint: Path, given: Optional[Path], suffix: str) -> Path:
     return given if given is not None else checkpoint.with_suffix(checkpoint.suffix + suffix)
 
 
+def has_log(path: Path) -> bool:
+    """The log has rows to read: today's file, or its earlier days kept beside it
+    (``brain/agency/logs.py``)."""
+    from brain.agency import logs
+
+    return bool(logs.segments(path))
+
+
 def decides_and_feels(life: SelfModel, decisions: Path, competence: Path,
                       audit: Path, control: Optional[Path]) -> None:
     """The four measures of the deciding self, each only where its log exists."""
@@ -84,7 +92,7 @@ def decides_and_feels(life: SelfModel, decisions: Path, competence: Path,
         print("Affect meaning  no self-states logged yet — each self-episode records the")
         print("                state it was in, and none has been written with one.")
 
-    if decisions.exists():
+    if has_log(decisions):
         for line in wanting_lines({"instrument_use": instrument_use(load_records(decisions))}):
             print(line)
     else:
@@ -92,9 +100,9 @@ def decides_and_feels(life: SelfModel, decisions: Path, competence: Path,
         print("                The Mind keeps its choices in Mind.decisions, in memory only;")
         print("                nothing writes them out, so when it consults cannot be read here.")
 
-    if competence.exists():
+    if has_log(competence):
         snapshots = load_records(competence)
-        controls = load_records(control) if control is not None and control.exists() else None
+        controls = load_records(control) if control is not None and has_log(control) else None
         for line in wanting_lines({"wanting": wanting_to_improve(snapshots, controls)}):
             print(line)
     else:
@@ -103,7 +111,7 @@ def decides_and_feels(life: SelfModel, decisions: Path, competence: Path,
         print("                over time, so whether it improves more where it is trying is")
         print("                not recorded — it is not estimated from anything else.")
 
-    if audit.exists():
+    if has_log(audit):
         result = who_decides(load_records(audit))
         for line in wanting_lines({"who_decides": result}):
             print(line)
@@ -206,7 +214,7 @@ def main() -> None:
     )
 
     decisions = log_path(args.checkpoint, args.decisions, ".decisions.jsonl")
-    if decisions.exists():
+    if has_log(decisions):
         from brain.eval.awareness import awareness_lines, privileged_self_knowledge
 
         rows = [r for r in load_records(decisions) if r.get("self_state")]

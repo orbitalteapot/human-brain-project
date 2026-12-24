@@ -982,26 +982,16 @@ def load_records(path: Union[str, Path]) -> List[Dict[str, object]]:
     """A log written as a JSON list or as JSON lines, read back as dicts.
 
     Used for the decision log, the competence snapshots and the instrument audit.
-    A line that does not parse is skipped rather than guessed at.
+    A line that does not parse is skipped rather than guessed at. A log the Mind keeps
+    beside its checkpoint holds the current day, its earlier days kept beside it
+    (``brain/agency/logs.py``): they are read too, oldest first, so the rows are the
+    ones the single file used to hold.
     """
-    text = Path(path).read_text(encoding="utf-8").strip()
-    if not text:
-        return []
-    if text.startswith("["):
-        loaded = json.loads(text)
-        return [row for row in loaded if isinstance(row, dict)]
-    rows = []
-    for line in text.splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            row = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(row, dict):
-            rows.append(row)
-    return rows
+    from ..agency import logs
+
+    if not logs.segments(path):
+        raise FileNotFoundError(f"no log at {path}")
+    return logs.read_rows(path)
 
 
 def wanting_lines(results: Dict[str, object]) -> List[str]:
