@@ -950,8 +950,8 @@ def test_forks_of_the_life_are_forgotten_too(life, tmp_path):
     experiments = tmp_path / "experiments"
     experiment = Experiment.create(Source.of(checkpoint=stores.checkpoint, journal=stores.journal,
                                              workspace=tmp_path / "workspace"),
-                                   root=experiments, label="mirror", log=lambda line: None)
-    run = experiment.new_run()
+                                   root=experiments, label="mirror", log=lambda line: None, keep=True)
+    run = experiment.new_run()                                           # kept: fork/ and runs/1/
     with rec.ResearchRecord(experiment.research, clock=clock, provenance_of={}) as record:
         record.event("heard", {"text": f"Hello, {PHRASE}.", "speaker": NAME}, who=NAME)
         record.event("said", {"text": f"Hello {NAME}, welcome back", "to": NAME}, who="entity")

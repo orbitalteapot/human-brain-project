@@ -450,6 +450,7 @@ class Living:
         # <<< computer
         if self.research is not None:                                        # research
             self.research.lock = self.lock
+            self.research.save_life = self.save     # a fork asks it to save first (POST /api/research/save)
             self.research.on_learning.append(self._learning_changed)
             self.research.watch_model(model)
             if self.mind is not None:

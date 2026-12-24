@@ -84,6 +84,7 @@ life owns the record's writer lock, so every write while it lives goes through t
 | `POST /api/research/rows` | `{"kind", "data", "who", "tick"}` | the row |
 | `GET /api/research/alerts?n=20` | | `{"alerts": [alert, ...], "paused": pause or null}` |
 | `POST /api/research/resume` | `{"reason", "who"}` | the `welfare.resume` row |
+| `POST /api/research/save` | `{}` | `{"saved", "t", "seconds", "recent"}` |
 
 - `title` (sessions), `label` (markers), `text` (notes) and `reason` (resume) are
   required. `learn` and `live` are a literal `true` or `false`, and both default to
@@ -110,6 +111,11 @@ life owns the record's writer lock, so every write while it lives goes through t
   with `POST /api/research/resume`, which is answered only on the life's own machine
   (loopback) and writes a `welfare.resume` row with the reason (409 when nothing is
   paused).
+- `POST /api/research/save` asks the life to save itself now (its mind state, people and
+  life memory, its Mind; between two ticks), so that a fork copied next is of its present
+  (`protocols.md`, "Forks"). Answered only on the life's own machine (loopback), like
+  `resume`; at most once every 10 s (sooner: the last save, `"recent": true`); 409 from a
+  page with no living life, 503 when the save failed. It writes no row.
 - **Participants** are checked against the registry (section 2) when it exists: a
   participant who withdrew is refused (403, by pseudonym); a name the registry does not
   have may take part, and a `note` row in the session says so.

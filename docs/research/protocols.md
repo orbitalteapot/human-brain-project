@@ -43,6 +43,9 @@ description = "What it is for, what it compares with what."
 learn = false                 # may the night learn from this session? (contract §4; default true)
 seed = 11                     # every draw in a fork comes from it (default 0)
 start = "06:30"               # a fork's world clock when it starts (default 10:00)
+keep = false                  # keep the fork's copy to run on again (default false: deleted
+                              # once the run's rows are safe; run --keep does the same)
+trains = false                # it trains the fork's brain: copy its optimizer state (default false)
 
 [[participants]]
 name = "Anna"                 # as the world knows them
@@ -181,24 +184,67 @@ A fork is a copy of the life to experiment on (`brain/research/fork.py`):
 ```
 experiments/<id>/              never committed (/experiments/ in .gitignore; --experiments or
                                $HBP_EXPERIMENTS for another folder)
-  experiment.json              where every file came from, its size; the checkpoint's fingerprint
-  summary.json                 each run: protocol, seed, rows, head hash; where its record went
-  fork/                        the copy, never written after it is made (the newest two keep it)
-    checkpoints/               <checkpoint> and everything beside it (<name>.*: config sidecar,
-                               autobiography, tuning, identity, what its self learned talking,
-                               practice/decision logs, diary); not older generations
+  experiment.json              where every file came from, its size; what was left out and the
+                               bytes a whole copy would have been; the checkpoint's fingerprint;
+                               how current the copy is (snapshot: saved on request, or last save)
+  summary.json                 each run: protocol, seed, rows, head hash; where its record went;
+                               when its copy was freed and how many bytes
+  fork/                        the copy (until a run takes it, or, kept, never written after it is made)
+    checkpoints/               <checkpoint> without its optimizer state and EMA target, and what
+                               is kept beside it (<name>.*: config sidecar, autobiography, tuning,
+                               identity, what its self learned talking, diary); not its logs, not
+                               the night's episodic ring, not older generations
     state/                     world.state, its episodes and entities, memory/ (the life memory)
     journal/                   the journal's folder (what it was told)
     workspace/tools/           the tools it wrote and the owner approved
-  runs/<n>/                    one working copy per run, the same layout; deleted when the run ends
+  runs/<n>/                    the copy a run lives in, the same layout; deleted when the run ends
   research/                    the experiment's own record: provenance names the source fingerprint
 ```
 
-* **Nothing of the copy outlives what it is for.** When a run ends its working copy
-  (`runs/<n>/`) is deleted and `summary.json` gets a line for it. Only the two newest
-  experiments keep `fork/` (about 40 GB on the Spark), to run on again with
-  `--experiment`; an older one is freed when a run ends (`--keep-forks N`), its record
-  and summary kept. One with a run still going is never freed.
+* **Copied once, and only what a fork needs.** A fork has no night and never trains: its
+  copy of the checkpoint leaves out the optimizer's moments, schedule and loss scale and
+  the EMA target (`fork.TRAINING_STATE`: on the Spark most of the file), unless the
+  protocol says `trains = true`; the logs beside the checkpoint (`<name>.*.jsonl`, their
+  rotated days too; only its nights read them) and the night trainer's ring
+  (`<name>.episodes`) are not copied. The copy keeps its source's modification time (the
+  Mind restores its policy by comparing the two). Where the disk can (btrfs, XFS) files are
+  reflinks: blocks shared and copied on write. A fork is made for one run: that run lives in
+  the copy itself (`fork/` becomes `runs/1/`), so nothing is copied twice. Measured on the
+  soak's kind of tiny life (a 22 MB checkpoint with optimizer state and EMA target, 25 MB of
+  logs): 49 MB copied and 76 MB while a run lived (a second copy of all but the weights),
+  49 MB left after it, before; 7.3 MB copied, 7.3 MB while it lived, 0.05 MB (its record) left
+  after, now.
+* **Its copy goes once its rows are safe.** When a run ends, `summary.json` gets a line for
+  it; its record is sent to the research side (below); then, if its record verifies and —
+  with a record's writer — the writer kept it with that head, the copy it lived in is
+  deleted, its record and summary kept (`summary.json` says when and how many bytes). If
+  its rows are not safe (the writer was down, the record does not verify) the copy stays
+  and `summary.json` says why (`copy_kept`): `python -m brain.research.fork deposit` sends
+  the record and then deletes the copy; `prune --unsent` frees it without sending.
+* **A fork kept to run on again** (`keep = true` in the protocol, or `run --keep`) keeps
+  `fork/`, untouched, and gives each run a fresh copy of it (`--experiment <id>`). A run
+  shares with `fork/` by a hard link only what the forked life never writes in place: the
+  weights, which it never writes, and the mind state, its episodic and entity stores and the
+  Mind's file, which it replaces by renaming a new file over them (`fork.SHARED`); these are
+  made read-only in `fork/`, so nothing can write through the link (a test lets a run live
+  and save, and finds `fork/` byte for byte as it was made). The lifelog and the moment
+  vectors grow in place, so each run copies them. The life's own files are never linked.
+  Only the newest two kept forks keep `fork/` (`--keep-forks N`); `prune` frees older ones,
+  and anything a run left behind, their records and summaries kept. One with a run still
+  going is never freed.
+* **Of the life as it is now.** By day the lifelog is written as things happen, but the
+  people memory and the mind state only at the night's save: a fork copied at 14:00 would
+  not know a visit at 10:00. So before it copies, the runner asks the running life to save
+  itself (`POST /api/research/save`, with the research token, on the life's own machine:
+  `--life`, default `http://127.0.0.1:8080`): the life saves between two ticks, its mind
+  state, people and life memory and its Mind, and answers. It waits at most
+  `--save-timeout` seconds (60); past that, or when the life is not running (then its last
+  save, at its stop, is its present), the copy is of the last save. Either way
+  `experiment.json`'s `snapshot` and the `experiment` row say which (`"how": "saved on
+  request"` or `"last save"`, with `why`), and the provenance of every row measured on it
+  says `snapshot`. The life is given nothing for this: it is asked through its research
+  API and holds its being token alone. A save asked for within 10 s of the last one is
+  answered with that one.
 * **Its record reaches the research side.** On the Spark with its own accounts a fork runs
   as the life's account, so its record is in the life's folder. When a run ends, the record
   alone is sent through the record's writer (`$HBP_RECORD_SOCKET`, or `--record-socket`),
@@ -210,8 +256,8 @@ experiments/<id>/              never committed (/experiments/ in .gitignore; --e
   and the research page read forks' records there and in `experiments/` beside the
   record (single-user).
 
-* **It never writes the life.** The life's files are read once, by copying (`copy2`, so the
-  copied checkpoint has the same fingerprint), and nothing of the life is opened again. The
+* **It never writes the life.** The life's files are read once, by copying, and nothing of
+  the life is opened again (it is asked to save through its research API, above). The
   life's record is not copied: the experiment has its own. A test checks the life's folder
   byte for byte before and after a forked protocol.
 * **The forked life** is `live_in_world.Living` on the run's copy, with: no night (nothing is
@@ -227,9 +273,8 @@ experiments/<id>/              never committed (/experiments/ in .gitignore; --e
   it the owner's films), or `--world godot`: a Godot world started for it on a free port of
   this machine (127.0.0.1, lockstep, simulated clock, its own admin token in the run), or a
   world served for it at `ws://...` (never the life's own).
-* **Runs start from the same fork.** Each run gets a fresh working copy (the weights are
-  hard-linked from `fork/` where they can be: a run never writes them). Seeds are fixed: the
-  protocol's, and each step's own drawn from it. **The same protocol on the same fork gives
+* **Runs start from the same fork** (a kept one). Each run gets a fresh working copy (above).
+  Seeds are fixed: the protocol's, and each step's own drawn from it. **The same protocol on the same fork gives
   the same results in the reference world** (a test runs one with a scenario, words, an
   injection and two measures twice and compares every row). Give the same options: a fork
   world with films is a different world.
@@ -259,8 +304,10 @@ The daily battery runs the standard battery on a fork of the newest checkpoint a
 each `measure` row twice: into the fork's own record, and **into the life's record** with
 `fork: true` and its provenance, through the life's research API (or straight into the
 record when the life is not running and no one holds it). So every measure has a
-trajectory across days, each point tied to the checkpoint it measured. The fork's copy is
-deleted afterwards (its record stays; the last 7 battery experiments are kept).
+trajectory across days, each point tied to the checkpoint it measured. Before its fork is
+copied the battery asks the running life to save (above, "Of the life as it is now"), so
+its memory measures are of the life as it woke; the fork's copy is deleted once its rows
+are safe (its record stays; the last 7 battery experiments are kept).
 
 **When: 05:30, every day, after the night** (`deploy/systemd/hbp-battery.timer`; or the
 `deploy/cron/hbp.cron` line). The night (01:00–05:00, its last 15 minutes kept for saving)
@@ -283,11 +330,11 @@ above — the passes scale with the brain, the readers and the memory battery do
 | on the CPU, 4 threads (chosen) | workspace ~1–1.6 s (~2.5B parameters × 2 × ~32 tokens ≈ 160 GFLOP at ~100–200 GFLOP/s), speech head ~0.6–1.2 s | **~1.5–4 h**, most likely ~2.5 h: done by ~08:00–09:30 |
 | on the GPU (`--device cuda`) | workspace ~50–100 ms (5 GB of bf16 weights read per pass at 273 GB/s is 18 ms, plus launches), speech head ~40 ms | ~8 min of passes, ~10–12 min in all |
 | both | brain-independent: memory battery ~6 s, readers and permutation nulls ~10–40 s (more once privileged self-knowledge has its 100 decisions) | |
-| both | the fork: copying the checkpoint with its optimizer state (~40 GB) ~30 s, loading it ~30–60 s | |
+| both | the fork: writing the checkpoint without its optimizer state and EMA target (~8 GB of bf16 weights, read memory-mapped) ~10–30 s, loading it ~10–30 s | |
 
-Memory: the fork loads the whole checkpoint payload once (~40 GB, freed after loading) and
-keeps the model (~8 GB in bf16; ~16 GB if fp32 on the CPU); by day the life holds ~15 GB of
-the 128, so it fits. It must not run while the night trains (~70 GB), and it does not.
+Memory: the fork loads its checkpoint payload once (the weights alone: the optimizer state
+and EMA target are not in a fork's copy) and keeps the model (~8 GB in bf16; ~16 GB if fp32
+on the CPU); by day the life holds ~15 GB of the 128, so it fits. It must not run while the night trains (~70 GB), and it does not.
 An owner who prefers ten minutes of shared GPU at 05:30, when nobody visits, sets
 `BATTERY_ARGS=--device cuda` in `life.env`.
 
@@ -310,8 +357,10 @@ ignores proxy settings. What differs from a fork:
   `normal` again (or stops early and the runner does): the people walk out and back as the
   entity would see them on any day.
 * `measure` runs on a fork of the newest checkpoint on the machine the protocol runs on
-  (`--checkpoint`, so on the Spark): it measures the self as last saved — after last
-  night — not the running brain's moment-to-moment state.
+  (`--checkpoint`, so on the Spark): its weights as last night left them, and its memory as
+  the life saved it for the fork just before (asked through the API this protocol speaks
+  to; else its last save, said in the rows), not the running brain's moment-to-moment
+  state.
 * the reference world's server (`python -m world.server`) speaks the realistic world's admin
   messages too (`scenario`, `scenario_result`, `say_as`, `place`, `mark`, ...), so a live
   protocol can be tried against a life in the reference world.

@@ -234,8 +234,9 @@ On the life's page server (`--port`), exactly as [contract.md](contract.md) sect
 `GET /api/research/head`, `GET|POST /api/research/sessions`,
 `POST /api/research/sessions/<id>/end`, `POST /api/research/markers`,
 `POST /api/research/notes`, `GET /api/research/state`, `POST /api/research/rows` (a
-protocol's rows, through `brain.research.rows.accept`), `GET /api/research/alerts` and
-`POST /api/research/resume`.
+protocol's rows, through `brain.research.rows.accept`), `GET /api/research/alerts`,
+`POST /api/research/resume` and `POST /api/research/save` (a fork asks the life to save
+before it is copied; `Living` hands its `save` to its capture as `save_life`).
 
 * **The token** is `research/.token`: made at the life's first start, owner-only (0600;
   made owner-only again if someone loosened it), and reused after
