@@ -19,6 +19,8 @@ extends Node3D
 
 const C = preload("res://scripts/consts.gd")
 const Layout = preload("res://scripts/layout.gd")
+const House = preload("res://scripts/house.gd")
+const V = preload("res://scripts/variation.gd")
 const Builder = preload("res://scripts/builder.gd")
 const Assets = preload("res://scripts/assets.gd")
 const Props = preload("res://scripts/props.gd")
@@ -72,6 +74,31 @@ var _logged := -1
 var _done := false
 
 
+var _varied := false
+
+
+func _recorded_layout():
+	# The house the frames were recorded in: the designed house or an imported home (when its
+	# folder is here), with the recorded variation applied (scripts/variation.gd: the same
+	# record the world varied itself by), else the designed house as drawn.
+	var out = Layout.new()
+	var house: Dictionary = head.get("house", {})
+	var home := str(house.get("name", "designed"))
+	if home == "designed" or not FileAccess.file_exists(House.home_file(home)):
+		home = ""
+	var base: Dictionary = House.read(home)
+	var variation = head.get("variation", null)
+	if base.is_empty():
+		out.load_file()
+		return out
+	var data: Dictionary = base
+	if variation is Dictionary and not variation.is_empty():
+		data = V.apply(base, variation)
+		_varied = true
+	out.load_data(data, House.home_file(home).get_base_dir())
+	return out
+
+
 func start(options: Dictionary) -> Node:
 	# The options; the house is built and the frames read once this node is in the tree.
 	args = options
@@ -88,8 +115,7 @@ func _ready() -> void:
 	_load_frames(folder, str(options.get("session", "")))
 	_load_timeline(folder, options)
 	var quality := str(options.get("quality", "high"))
-	layout = Layout.new()
-	layout.load_file()
+	layout = _recorded_layout()
 	assets = Assets.new()
 	assets.setup(str(options.get("assets", ProjectSettings.globalize_path("res://assets"))),
 		not options.has("placeholders"), quality == "high" or quality == "ultra")
@@ -111,8 +137,9 @@ func _ready() -> void:
 	var notes := []
 	if str(house.get("hash", "")) != "" and str(house.get("hash", "")) != house_now and head.get("world", "") == "realistic":
 		notes.append("the house has changed since this was recorded (house.json differs): what you see may not be where things were")
-	if head.get("variation", null) != null:
-		notes.append("recorded in a varied house (%s); shown as drawn" % str(head["variation"].get("day", "")) if head["variation"] is Dictionary else "recorded in a varied house")
+	if head.get("variation", null) is Dictionary and not head["variation"].is_empty():
+		notes.append(("recorded in a varied house (day %s): furniture, doors and clutter as varied, materials as drawn"
+			% str(head["variation"].get("day", ""))) if _varied else "recorded in a varied house; shown as drawn")
 	if head.get("world", "") == "reference":
 		notes.append("recorded in the reference world: the same plan, drawn by the realistic world")
 	warning.text = "\n".join(notes)

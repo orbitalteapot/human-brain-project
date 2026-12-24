@@ -303,7 +303,8 @@ def accelerated(args, cfg, device) -> int:
 
     called = Identity.load(args.checkpoint, getattr(args, "name", None)).world_name
     life = Life(trainer, [make(i) for i in range(args.beings)],
-                names=[f"{called}-{i}" for i in range(args.beings)], guidance=guidance)
+                names=[f"{called}-{i}" for i in range(args.beings)], guidance=guidance,
+                body=getattr(args, "body", None))          # --body: a world that cannot move it is wrapped
     began = time.monotonic()
     for step in range(1, args.accelerated + 1):
         metrics = life.step()
@@ -415,11 +416,25 @@ class Living:
                                                       token=getattr(args, "admin_token", "") or "")
         # A world served elsewhere paces the ticks itself (act waits for its step).
         self.paced = args.world not in ("fake", "inprocess")
+        # The body it lives in (--body; docs/body-change.md): a world that cannot move that
+        # body itself (the fake room) is lived in through BodiedWorld; its self is told which.
+        from brain.embodiment import bodies as body_kinds
+
+        if getattr(args, "body", None):
+            from brain.embodiment.bodied import BodiedWorld, native_body
+
+            wanted = body_kinds.load(args.body)
+            if body_kinds.of(self.world).name != wanted.name and native_body(self.world).name != wanted.name:
+                self.world = BodiedWorld(self.world, wanted)
+        self.form = body_kinds.of(self.world).title
+        # Session replay (docs/research/replay.md): the world's snapshots while a research
+        # session is open, sealed into the record when it ends.
+        self.snapshots = self._replay() if self.research is not None else None
         # >>> life: it joins as its name, or by a handle no one calls it by while it has none
         called = self.identity.world_name
         self.being = Being(called, self.world, perceiver=Perceiver(cfg.scene_objects))
         self.being.observation = self._join(args.kind)
-        self.body.inhabit(args.world, self.identity.name or "someone with no name yet")
+        self.body.inhabit(args.world, self.identity.name or "someone with no name yet", form=self.form)
         self.house, self.house_move = note_move(args, self.world)   # the designed house, or its home
         print(self.identity.describe())
         self.recorder = Recorder(cfg, self.session.tokenizer.pad_id, called)
@@ -445,6 +460,24 @@ class Living:
                 self.research.write("world", self.house_move)
             with self.lock:                       # a session left open asked not to learn
                 self._learning_changed(self.research.learning())
+
+    def _replay(self):                                                # research: replay
+        """Wire the world's snapshots to the record (``replay.wire``): the reference world
+        in process gets a writer in the record's ``replay/`` folder, recording while a
+        session is open; a world over a socket (the realistic world, or the reference
+        server, started with ``--snapshots DIR``) is asked over its admin socket when a
+        session begins and ends. A world that keeps none (the fake room, a robot) gets
+        nothing. Returns the writer (closed when the life ends) or None."""
+        from brain.embodiment.bodied import BodiedWorld
+        from brain.research import replay
+
+        world = self.world.world if isinstance(self.world, BodiedWorld) else self.world
+        try:
+            return replay.wire(self.research.record, world)
+        except Exception as error:  # noqa: BLE001 — replay is extra; the record goes on
+            self.research.note(f"replay: the world's snapshots are not recorded "
+                               f"({type(error).__name__}: {error})")
+            return None
 
     # >>> life ------------------------------------------------------- joining, naming
     def _join(self, kind: str = "being"):
@@ -482,7 +515,7 @@ class Living:
         else:
             self.being.name = name
         self.recorder.name = name
-        self.body.inhabit(self.args.world, name)
+        self.body.inhabit(self.args.world, name, form=getattr(self, "form", ""))
         print(f"[name] {given_by} named it {name}." + (f" (It was {previous}.)" if previous else ""))
     # <<< life
 
@@ -1061,6 +1094,19 @@ class Living:
             server = getattr(self.args, "_feature_server", None)
             if server is not None:
                 server.stop()
+            snapshots, self.snapshots = getattr(self, "snapshots", None), None
+            if snapshots is not None and hasattr(snapshots, "close"):  # research: replay
+                try:
+                    # A session still open: its last segment is sealed now, and given its
+                    # row (segments a session's end already gave a row are not again).
+                    sealed = [{k: v for k, v in info.items() if k != "_returned"}
+                              for info in snapshots.close() if not info.get("_returned")]
+                    if sealed and self.research is not None and not self._stopped:
+                        from brain.research import replay
+
+                        replay.seal(self.research.record, sealed)
+                except Exception as error:  # noqa: BLE001 — the record goes on
+                    print(f"[replay] the last snapshots were not sealed: {type(error).__name__}: {error}")
             if self.research is not None and not self._stopped:        # research
                 self._stopped = True
                 self.research.life_stop(reason=reason, ticks=self.timing["ticks"],

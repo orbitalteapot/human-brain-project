@@ -96,10 +96,16 @@ static func variation_key(variation) -> String:
 
 
 func _house_of() -> Dictionary:
+	# Which house (the designed one or an imported home, scripts/house.gd's world.house) and
+	# today's variation, if it is varied.
+	var h: Dictionary = world.house if world.house is Dictionary else {}
 	var data: Dictionary = world.layout.data
-	var variation = data.get("variation", null)
-	return {"name": str(data.get("name", "designed")),
-		"hash": FileAccess.get_file_as_string("res://data/house.json").sha256_text(),
+	var variation = h.get("variation", data.get("variation", null))
+	if variation is Dictionary and variation.is_empty():
+		variation = null
+	var path := str(h.get("dir", "res://data")).path_join("house.json")
+	return {"name": str(h.get("name", data.get("name", "designed"))),
+		"hash": FileAccess.get_file_as_string(path).sha256_text(), "day": h.get("day", -1),
 		"variation": variation, "key": variation_key(variation)}
 
 
@@ -145,6 +151,10 @@ func state() -> Dictionary:
 			"at": a.gesture_target if a.gesture != "" else null,
 			"zone": world.layout.zone_at(Vector2(a.x, a.y)) if a.present else "away",
 			"doing": doing, "height": qp(a.height), "color": rgb(a.color)}
+		if not a.spec.is_empty():                       # API 3: the skill under way (docs/body.md)
+			bodies[a.id]["skill"] = str(a.skill["verb"]) if a.skill != null else ""
+		if a.senses != null and a.senses.robot != null and a.senses.robot.has_battery():
+			bodies[a.id]["bat"] = roundi(float(a.senses.robot.soc) * 100.0)   # API 3: its battery, %
 	var things := {}
 	var lights := {}
 	for t in world.things.values():
@@ -221,7 +231,7 @@ static func diff(before, now: Dictionary) -> Dictionary:
 func _on_tick(tick: int) -> void:
 	if _closed or not recording() or tick % every != 0:
 		return
-	var house := _house_of() if str(world.layout.data.get("variation", "")) != str(_house.get("variation", "")) else _house
+	var house := _house_of() if world.house.get("day", -1) != _house.get("day", -1) else _house   # a new day's variation
 	record(tick, state(), house)
 
 

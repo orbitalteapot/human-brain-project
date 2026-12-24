@@ -28,6 +28,8 @@ Off unless asked for — tests and scenarios that need a fixed house get the hou
 # the realistic world: a new variation each world day (the default), or only at start
 godot --path world/realistic -- --server --vary --vary-seed 7 --vary-level 0.6 [--vary-every day|start]
 
+# the reference world served (the same flags; the house is varied at start)
+python -m world.server --vary --vary-seed 7 --vary-level 0.6        # or --home flat
 # the life in the reference world in process (each copy of the house its own seed)
 python live_in_world.py --world inprocess --vary --vary-level 0.6 ...
 python run_life.py ... --vary            # growing up: the copies varied anew each accelerated day

@@ -40,7 +40,9 @@ milliradians (integers), the clock in whole seconds since midnight::
      "bodies": {id: {"name", "kind" (being|person|visitor), "present", "x", "y", "z", "h" (heading),
                      "gy", "gp" (gaze yaw, pitch), "pose" (standing|sitting|lying|fallen), "asleep",
                      "hold" (a thing's id or null), "say" (speaking now), "gest", "at" (what a gesture
-                     is at), "zone", "doing", "height", "color"}},
+                     is at), "zone", "doing", "height", "color",
+                     "skill" (a being with a body file: the skill under way, "" for none; docs/body.md),
+                     "bat" (a body with a battery: its charge, whole percent; docs/senses.md)}},
      "things": {id: {"kind", "x", "y", "z", "on", "by" (held by), "open", "lit", "full", "hidden", "color"}},
      "doors":  {id: {"open", "locked"}},  "mirrors": {id: {"covered"}},
      "lights": {id: {"kind" (lamp|fire), "on"}},
@@ -149,6 +151,11 @@ def state_of(world, variation: Optional[str] = None) -> Dict[str, Any]:
             "zone": world.place.zone_at(a.x, a.y) if a.present else "away",
             "doing": str(getattr(controller, "doing", "") or "") if controller is not None else "",
             "height": qp(a.height), "color": [round(float(c), 2) for c in a.color]}
+        if getattr(a, "spec", None) is not None:               # API 3: the skill under way
+            bodies[a.id]["skill"] = a.skill.verb if a.skill is not None else ""
+        senses = getattr(a, "senses", None)
+        if senses is not None and senses.robot is not None and senses.robot.has_battery:
+            bodies[a.id]["bat"] = int(round(senses.robot.soc * 100))   # API 3: its battery, percent
     things: Dict[str, Any] = {}
     for thing in world.things.values():
         x, y, z = world.thing_position(thing)

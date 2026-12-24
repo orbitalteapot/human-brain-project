@@ -18,20 +18,27 @@ in 3D, from any angle.
 
 ## Recording
 
-**In the life.** Once the life has its record and its world, one call wires them together:
+**In the life.** The life does this itself: once `live_in_world.py` has its record and
+its world, it calls
 
 ```python
 from brain.research import replay
 snapshots = replay.wire(record, world)      # ... and snapshots.close() when the life ends
 ```
 
+and closes the writer when the life ends (a segment still open then is sealed and gets
+its `replay` row before `life.stop`). A world it cannot record (the fake room, a robot
+body) gets nothing.
+
 - **The reference world in process.** `wire` attaches a `SnapshotWriter` that writes to
   the record's `replay/` folder (`research/replay/`) while a research session is open.
-- **The realistic world.** `wire` drives the world's own writer over its admin socket.
-  Start the world with the writer:
+- **The realistic world** (and the reference world served, `python -m world.server`).
+  `wire` drives the world's own writer over its admin socket (the admin message
+  `snapshots`, with the life's admin token). Start the world with the writer:
 
   ```bash
   godot --path world/realistic -- --server --snapshots /data/snapshots --snapshots-when session
+  python -m world.server --snapshots /data/snapshots --snapshots-when session
   ```
 
 When the record writes a `session.begin` row, the world starts a new segment. When it
@@ -76,7 +83,9 @@ tick (`n`) and the Unix time (`t`), the same clock the record's rows use, plus:
 - `bodies`, for the being, the people and the visitors: name, kind, present, position
   (`x`, `y`, `z`), heading `h`, gaze (`gy`, `gp`), posture (`pose`), asleep, held thing
   (`hold`), speaking now (`say`), gesture (`gest`) and what it is at (`at`), room
-  (`zone`), what a person is doing (`doing`), height and colour.
+  (`zone`), what a person is doing (`doing`), height and colour. A being in a body file
+  adds the skill under way (`skill`, `""` for none; `docs/body.md`), and a body with a
+  battery its charge (`bat`, whole percent; `docs/senses.md`).
 - `things`: kind, position, what it is on, who holds it (`by`), open, lit, full, hidden
   and colour. The realistic world adds a resting rotation (`q`).
 - `doors` (open, locked), `mirrors` (covered), `lights` (lamps and fires: on), and `media`
@@ -219,11 +228,15 @@ against the chain. The withdrawal report counts the files and bodies
 
 ## Limits
 
-- The 3D replay draws the house as drawn. A session recorded in a varied house (furniture
-  moved, other materials) shows the variation's name but not the variation.
+- The 3D replay draws the house the file names (the designed house, or an imported home
+  whose folder is on this machine) with the recorded variation applied (`docs/houses.md`:
+  furniture moved, doors, clutter), but in the materials as drawn. A session that spans a
+  new day's variation is drawn in its first. The browser replay draws each file's own
+  plan. A varied house starts a new snapshot file each time it is varied anew.
 - `t` is wall-clock time. A world running faster than real time plays back at the speed
   it was lived.
-- A session still open when the life stops has its last segment sealed by `close()`. It
-  has no `replay` row until `seal_index`.
+- A session still open when the life stops has its last segment sealed by `close()`; the
+  life gives it its `replay` row then. Outside a life, a writer's files have no row until
+  `seal_index`.
 - A file cut short by a crash still reads up to its last complete member. It has no `end`
   line and no index entry.
