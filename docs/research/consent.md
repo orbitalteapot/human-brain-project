@@ -1,6 +1,6 @@
 # Taking part: what is recorded, and your rights
 
-Version 1, December 2026. Read this before your first visit. The owner records which
+Version 2, December 2026. Read this before your first visit. The owner records which
 version you read and what you agreed to (`python -m brain.research.participants add`).
 
 ## What this is
@@ -95,6 +95,17 @@ record. Where something else quoted you or named you, for example the entity say
 marked withdrawn, so the record still shows that someone withdrew. It is never reused.
 The owner gets a report, with numbers only, of what was removed from each store.
 
+**One thing about your name is kept: a salted fingerprint of it.** It is there so that
+nobody can take part under your name after you withdrew, you included, without consenting
+again: a session or a visit under that name is turned away, saying that the person of that
+name withdrew. The fingerprint is a one-way digest of your name, made with a random value
+kept on the owner's machine. It cannot be turned back into your name, and nothing beside it
+says who you were, your pseudonym or when you withdrew. Two limits: someone who can read
+the participants registry and guesses your name can check the guess; and if you are the
+only person who ever withdrew, the single withdrawn entry makes it plain that the
+fingerprint is yours. If you want to take part again, you consent again. You are registered
+anew with a new pseudonym, never your old one, and the fingerprint is removed.
+
 ### What being forgotten cannot do
 
 Please read this part carefully. These limits are real.
@@ -144,6 +155,13 @@ client), and **no new research session starts until after its next night**. Othe
 signs, such as falling health or high disturbance, raise an alert only. When the owner or
 the alert says stop, you stop.
 
+## Changes from version 1
+
+Version 2 adds one thing: after you withdraw, a salted fingerprint of your name is kept
+(above, "What being forgotten does"). If you agreed to version 1, you are asked to read
+this version and agree again before your next session. Your pseudonym, and what you agreed
+may be recorded, stay as they were unless you change them.
+
 ## Your agreement
 
 | | |
@@ -155,7 +173,7 @@ the alert says stop, you stop.
 | May be recorded: face (face views) | yes / no |
 | May be recorded: movement and actions in the world | yes / no |
 | Date | |
-| Consent text version | 1 |
+| Consent text version | 2 |
 | Pseudonym given (filled in by the owner) | |
 | Your signature | |
 | The owner's signature | |

@@ -243,8 +243,8 @@ def test_a_participant_who_withdrew_is_refused_and_a_stranger_noted(tmp_path, ca
 
     root = tmp_path / "research"
     registry = Registry.at(root)
-    registry.add("Anna", "researcher", text_version="1")
-    registry.add("Bo", "researcher", text_version="1")
+    registry.add("Anna", "researcher", text_version="2")
+    registry.add("Bo", "researcher", text_version="2")
     registry.withdraw("Bo")
     registry.save()
     capture = _life(root)
@@ -283,7 +283,7 @@ def test_one_who_withdrew_is_refused_by_name_until_they_consent_again(tmp_path, 
 
     root = tmp_path / "research"
     common = ["--root", str(root), "--visitors-file", str(tmp_path / "visitors.json")]
-    assert participants(common + ["add", "Quinlan", "--role", "researcher", "--consent-version", "1"]) == 0
+    assert participants(common + ["add", "Quinlan", "--role", "researcher", "--consent-version", "2"]) == 0
     registry = Registry.at(root)
     registry.withdraw("Quinlan")
     registry.save()
@@ -312,7 +312,7 @@ def test_one_who_withdrew_is_refused_by_name_until_they_consent_again(tmp_path, 
     assert Registry.at(root).allows("Quinlan")[1].startswith("Quinlan withdrew")    # no enrolment either
 
     # They come back only by consenting again: a new pseudonym, and the name is theirs again.
-    assert participants(common + ["add", "Quinlan", "--role", "researcher", "--consent-version", "1"]) == 0
+    assert participants(common + ["add", "Quinlan", "--role", "researcher", "--consent-version", "2"]) == 0
     assert "new registration with a new pseudonym" in capsys.readouterr().out
     registry = Registry.at(root)
     assert registry.find("Quinlan")[1]["pseudonym"] == "R02" and "withdrawn_names" not in registry.data
@@ -337,10 +337,10 @@ def test_one_of_the_house_is_not_taken_for_a_registered_person(tmp_path):
     house is refused until they are registered as such."""
     root = tmp_path / "research"
     registry = Registry.at(root)
-    registry.add("Nell", "researcher", text_version="1")
+    registry.add("Nell", "researcher", text_version="2")
     registry.add("Mara", "household")
-    registry.add("Sam", "guest", text_version="1")
-    registry.add("Quinlan", "researcher", text_version="1")
+    registry.add("Sam", "guest", text_version="2")
+    registry.add("Quinlan", "researcher", text_version="2")
     registry.withdraw("Quinlan")
     registry.save()
     with ResearchRecord(root, provenance_of={}) as record:

@@ -59,7 +59,7 @@ def test_the_visitors_file_is_written_beside_the_registry_by_default(tmp_path, c
 
     root = _shared(tmp_path / "research")
     with _umask(0o002):
-        assert main(["--root", str(root), "add", "Anna", "--role", "researcher", "--consent-version", "1"]) == 0
+        assert main(["--root", str(root), "add", "Anna", "--role", "researcher", "--consent-version", "2"]) == 0
     visitors = root / "visitors.json"
     out = capsys.readouterr().out
     assert str(visitors) in out and "world/visitors.json there" in out
@@ -79,7 +79,7 @@ def test_the_registry_and_the_visitors_file_change_together_or_not_at_all(tmp_pa
     from brain.research import participants as p
 
     root = tmp_path / "research"
-    assert p.main(["--root", str(root), "add", "Anna", "--role", "researcher", "--consent-version", "1"]) == 0
+    assert p.main(["--root", str(root), "add", "Anna", "--role", "researcher", "--consent-version", "2"]) == 0
     registry_before = (root / "participants.json").read_bytes()
     visitors_before = (root / "visitors.json").read_bytes()
     token_before = (root / "join" / "R01.token").read_bytes()
@@ -89,7 +89,7 @@ def test_the_registry_and_the_visitors_file_change_together_or_not_at_all(tmp_pa
     blocked = tmp_path / "not-a-folder"
     blocked.write_text("")
     assert p.main(["--root", str(root), "--visitors-file", str(blocked / "visitors.json"), "add", "Ben",
-                   "--role", "researcher", "--consent-version", "1"]) == 1
+                   "--role", "researcher", "--consent-version", "2"]) == 1
     assert "nothing changed" in capsys.readouterr().out
     assert (root / "participants.json").read_bytes() == registry_before
     assert not (root / "join" / "R02.token").exists()
@@ -107,7 +107,7 @@ def test_the_registry_and_the_visitors_file_change_together_or_not_at_all(tmp_pa
     assert p.main(["--root", str(root), "token", "R01"]) == 1
     assert (root / "visitors.json").read_bytes() == visitors_before
     assert (root / "join" / "R01.token").read_bytes() == token_before
-    assert p.main(["--root", str(root), "add", "Ben", "--role", "guest", "--consent-version", "1"]) == 1
+    assert p.main(["--root", str(root), "add", "Ben", "--role", "guest", "--consent-version", "2"]) == 1
     assert (root / "visitors.json").read_bytes() == visitors_before
     assert not (root / "join" / "G01.token").exists()
     assert (root / "participants.json").read_bytes() == registry_before
@@ -122,7 +122,7 @@ def test_join_tokens_stay_the_record_accounts_alone(tmp_path):
 
     root = _shared(tmp_path / "research")
     registry = Registry.at(root)
-    registry.add("Anna", "researcher", text_version="1")
+    registry.add("Anna", "researcher", text_version="2")
     with _umask(0):
         _, path = issue_join_token(registry, "Anna", root)
         registry.save()
@@ -452,7 +452,7 @@ def test_a_forks_record_is_deposited_through_the_writer_and_its_copy_freed(tmp_p
     source = _small_source(tmp_path / "life")
     record = _shared(tmp_path / "research")
     registry = Registry.at(record)
-    registry.add("Anna", "researcher", text_version="1")
+    registry.add("Anna", "researcher", text_version="2")
     registry.save()
     experiments = tmp_path / "life" / "experiments"                       # the life's account's
     writer, sock = _writer_at(tmp_path, record)

@@ -353,7 +353,7 @@ text and what they agreed may be recorded.
 
 ```bash
 sudo -u hbp-record /srv/hbp/code/.venv/bin/python -m brain.research.participants --root /srv/hbp/research \
-    add Anna --role researcher --consent-version 1 --date 2027-01-05 --recorded words,voice,face,movement
+    add Anna --role researcher --consent-version 2 --date 2027-01-05 --recorded words,voice,face,movement
 ```
 
 - The name is the name they will visit under (`--name` in the visit client). It is
@@ -523,6 +523,19 @@ they read and sign the consent text again, and you register them as anyone new
 (`participants add NAME --role researcher --consent-version N`). They get a new pseudonym
 and a new join token; the old pseudonym stays with what was forgotten and is never given
 back. Copy the visitors file to the world PC again.
+
+### When the consent text changes
+
+When `docs/research/consent.md` gets a new version (version 2, December 2026, says that a
+salted digest of a withdrawn person's name is kept), everyone who agreed to an older one
+reads it and agrees again before their next session; until then a session that names them
+is refused, saying why, and `participants list` marks their consent `(old)`. Record it, as
+the record's account, keeping their pseudonym and token:
+
+```bash
+sudo -u hbp-record /srv/hbp/code/.venv/bin/python -m brain.research.participants --root /srv/hbp/research \
+    consent R01 --consent-version 2
+```
 
 A withdrawal made before names were kept this way left no digest: their name would be
 taken for a stranger's. Add it, as the record's account, and copy the visitors file:

@@ -11,7 +11,7 @@ Researchers visit the entity in its house and analyse the record afterwards
 | File | What it is |
 |---|---|
 | `brain/research/participants.py` | the registry `research/participants.json`, and the command line `python -m brain.research.participants add\|list\|show\|withdraw\|refuse` |
-| `docs/research/consent.md` | the consent text participants read (version 1) |
+| `docs/research/consent.md` | the consent text participants read (version 2) |
 | `brain/research/governance.py` | forgetting a person across every store, and checking it |
 | `brain/research/welfare.py` | the welfare rules, attached to the record as a listener; `python -m brain.research.welfare defaults\|alerts\|replay` |
 | `scripts/enrol_owner.py --role researcher` | a researcher's voice and look, enrolled into the people memory |
@@ -22,8 +22,8 @@ Researchers visit the entity in its house and analyse the record afterwards
 person, keyed by their name as the world knows them (a visitor's `--name`).
 
 ```
-python -m brain.research.participants add Anna --role researcher --consent-version 1
-python -m brain.research.participants add Teo-visitor --role guest --consent-version 1 --recorded words,movement
+python -m brain.research.participants add Anna --role researcher --consent-version 2
+python -m brain.research.participants add Teo-visitor --role guest --consent-version 2 --recorded words,movement
 python -m brain.research.participants add Mara --role household
 python -m brain.research.participants list
 python -m brain.research.participants show R01 --holdings   # what is kept about her, per store
@@ -42,7 +42,7 @@ python -m brain.research.participants show R01 --holdings   # what is kept about
   voice (signature and voice print) and by name from their first visit:
 
   ```
-  python -m brain.research.participants add Anna --role researcher --consent-version 1 \
+  python -m brain.research.participants add Anna --role researcher --consent-version 2 \
       -- --voice anna.wav --encode-on-coordinator
   ```
 
@@ -113,7 +113,18 @@ is not one.
   cannot reach.
 
 Its version is `CONSENT_VERSION` in `participants.py` (a test keeps the two in step). If the
-text changes, raise both, and new consents record the new version.
+text changes, raise both. New consents record the new version (`participants add` takes
+only the current one). A researcher or guest who agreed to an older version takes part
+again only once they have read the new one and agreed: until then a session that names
+them is refused, saying so, and `participants list` marks their consent `(old)`. The owner
+records it, keeping their entry and pseudonym, with
+
+```bash
+python -m brain.research.participants consent R01 --consent-version 2   # --recorded as before
+```
+
+The consent before is kept in their entry's `consent_history`. Version 2 (December 2026)
+added that a salted digest of a withdrawn person's name is kept (decision 10, below).
 
 The owner has decided two of the three blanks: data is kept **for the life of the
 project** (withdrawal possible at any time), and **researchers follow the household's
@@ -513,9 +524,9 @@ These changes are additive and reported:
    protocol run with neither `--fork` nor `--live` runs on a fork.
 8. **Stopping the household's runner before a withdrawal**, so their memories are not
    written back. The household pass on the world PC refuses while it runs (above).
-10. **Open: whether the consent text says that a digest of a withdrawn person's name is
-    kept.** Since `docs/soak.md` J, withdrawing keeps a salted digest of their name
-    ("Someone who withdrew", above), so they are not taken in again as a stranger.
-    `consent.md` version 1 says their name is removed. Saying it there changes the text,
-    so its version is raised with `CONSENT_VERSION` (above, "Consent"). The owner
-    decides.
+10. **The consent text says that a salted digest of a withdrawn person's name is kept**
+    (decided). Since `docs/soak.md` J, withdrawing keeps one ("Someone who withdrew",
+    above), so they are not taken in again as a stranger. `consent.md` version 1 said
+    their name is removed; the owner chose to say so in the text, which is now version 2
+    (`CONSENT_VERSION`), and to ask everyone who agreed to version 1 to read it and agree
+    again before their next session (above, "Consent").

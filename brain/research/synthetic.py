@@ -30,10 +30,10 @@ REGISTRY = {
     "version": 1,
     "people": {
         "Anna": {"pseudonym": "R01", "role": "researcher",
-                 "consent": {"date": "2027-01-04", "text_version": "1",
+                 "consent": {"date": "2027-01-04", "text_version": "2",
                              "recorded": ["words", "voice", "face", "movement"]}, "withdrawn": None},
         "Ben": {"pseudonym": "G01", "role": "guest",
-                "consent": {"date": "2027-01-05", "text_version": "1", "recorded": ["words", "movement"]},
+                "consent": {"date": "2027-01-05", "text_version": "2", "recorded": ["words", "movement"]},
                 "withdrawn": None},
         "Owner": {"pseudonym": "O01", "role": "owner", "consent": None, "withdrawn": None},
         "Mara": {"pseudonym": "H01", "role": "household", "consent": None, "withdrawn": None},
