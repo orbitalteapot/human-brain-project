@@ -175,7 +175,8 @@ watching."). Two things guard against that:
   Below 0.5 the line is *unsure*: your talk log says
   `(voice, confidence 0.42: unsure)`, the session report says `speech 0.42, unsure`, and
   the entity hears the line marked unclear and a little quieter. It still hears it: an
-  unsure line is never dropped once the host passed it.
+  unsure line is never dropped once the host passed it. If it answers, it answers
+  "(unclear) your words", so it may ask you again; and an unsure line never names it.
 
 The confidence says how sure the recogniser was, not that the words are right. A sure
 line can still be a mishearing, and an unsure one can be exactly what you said. When it

@@ -996,21 +996,27 @@ class Living:
             said = self.addressee.choose(obs, spoken, name=self.identity.name, owner=self.owner,
                                          participants=self._session_participants())
             if said is not None:
-                # >>> life: only its owner names it; it keeps the name it is given
-                given = self.identity.hear(said.text, said.speaker, self.owner)
+                # A line the speech host was unsure of (brain/embodiment/senses.py ``unsure``)
+                # is answered as heard: unclear, so it can ask again; and it never names it.
+                from brain.embodiment.senses import unsure
+
+                clear = not unsure(said)
+                words = said.text if clear else f"(unclear) {said.text}"
+                # >>> life: only its owner names it, in words it heard clearly; it keeps the name
+                given = self.identity.hear(said.text, said.speaker, self.owner) if clear else None
                 if given:
                     self.named(given, said.speaker)
                 # <<< life
                 if self.mind is not None:
                     self._world_turn = True             # research: recorded below, not as the page's
                     try:
-                        result = self.mind.turn(said.text, said.speaker or "someone")
+                        result = self.mind.turn(words, said.speaker or "someone")
                     finally:
                         self._world_turn = False
                     self._learn_from_turns()
                     self._bound_pending()
                 else:
-                    result = session.respond(said.text, said.speaker or "someone")
+                    result = session.respond(words, said.speaker or "someone")
                 reply = result["reply"]
                 self.replies.append((obs.tick, said.text, said.speaker, reply))
             else:

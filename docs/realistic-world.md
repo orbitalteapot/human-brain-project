@@ -225,7 +225,8 @@ the world as `Heard(source="speech", confidence=...)`: how sure the host was, 0.
 formula is in `world/asr_host.py`; clear speech should score about 0.6 to 0.9, an
 estimate). Typed lines are `source="typed"`, the household's `household`, a film's or a
 scripted line `world`. The being hears a line below 0.5 marked unclear and quieter
-(`brain/embodiment/senses.py`), never dropped; the visit client's talk log shows
+(`brain/embodiment/senses.py`), never dropped; answering, its mind gets
+"(unclear) ..." and such a line never names it (`live_in_world.py`); the visit client's talk log shows
 `(voice, confidence 0.42: unsure)`; the research record keeps both fields
 (`docs/research/capture.md`). Another OpenAI-compatible server's `verbose_json` has no
 `confidence`: its lines are speech with none. A line the host was sure of can still be
