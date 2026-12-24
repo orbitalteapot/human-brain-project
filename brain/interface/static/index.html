@@ -52,6 +52,15 @@
 </style>
 </head>
 <body>
+<!-- The owner's page token (brain/interface/server.py): asked for here, kept in this tab only. -->
+<div id="token-gate" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.75);align-items:center;justify-content:center;z-index:99">
+  <form id="token-form" style="background:#161b22;color:#e6edf3;border:1px solid #30363d;border-radius:8px;padding:18px;max-width:420px;font:14px system-ui,sans-serif">
+    <p id="token-why" style="margin:0 0 8px">This page needs the owner's page token.</p>
+    <p style="margin:0 0 10px;color:#8b949e;font-size:12px">It is in research/.page-token on the life's machine, readable only by its owner. It is kept in this tab only, never in the address.</p>
+    <input id="token-input" type="password" autocomplete="off" aria-label="The owner's page token" style="width:100%;padding:6px">
+    <button style="margin-top:8px">Open</button>
+  </form>
+</div>
 <header>
   <h1>🧠 Human Brain Project</h1>
   <span id="age"></span>
@@ -121,6 +130,37 @@
 </div>
 
 <script>
+// The owner's page token: sent as a header on every request, in the socket's first message.
+const PAGE_TOKEN = 'hbp-page-token';
+const pageToken = () => sessionStorage.getItem(PAGE_TOKEN) || '';
+function askToken(why) {
+  const gate = document.getElementById('token-gate');
+  if (why) document.getElementById('token-why').textContent = why;
+  gate.style.display = 'flex';
+  document.getElementById('token-input').focus();
+  return new Promise(resolve => {
+    document.getElementById('token-form').onsubmit = e => {
+      e.preventDefault();
+      const input = document.getElementById('token-input');
+      sessionStorage.setItem(PAGE_TOKEN, input.value.trim());
+      input.value = '';
+      gate.style.display = 'none';
+      resolve();
+    };
+  });
+}
+let asking = null;
+async function api(path, options = {}) {
+  const headers = Object.assign({}, options.headers || {}, { Authorization: 'Bearer ' + pageToken() });
+  const res = await fetch(path, Object.assign({}, options, { headers, cache: 'no-store' }));
+  if (res.status === 401 && !asking) {
+    sessionStorage.removeItem(PAGE_TOKEN);
+    asking = askToken("The token was refused: give the owner's page token.").then(() => location.reload());
+  }
+  return res;
+}
+const tokenReady = pageToken() ? Promise.resolve() : askToken();
+
 const $ = id => document.getElementById(id);
 const log = $('chatlog');
 let socket, audioCtx, micStream, processor, camStream, sending = false;
@@ -213,12 +253,21 @@ function sendFrame() {
 
 // ---------------------------------------------------------------- transport
 function connect() {
-  socket = new WebSocket(`ws://${location.host}/live`);
-  socket.onopen = () => { $('status').textContent = 'connected'; sendFrame(); refresh(); };
-  socket.onclose = () => { $('status').textContent = 'disconnected — retrying'; setTimeout(connect, 2000); };
+  socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/live`);
+  socket.onopen = () => {
+    socket.send(JSON.stringify({ type: 'auth', token: pageToken() }));      // first, always
+    $('status').textContent = 'connected'; sendFrame(); refresh();
+  };
+  socket.onclose = () => {
+    $('status').textContent = 'disconnected — retrying';
+    if (!pageToken()) askToken("The token was refused: give the owner's page token.").then(connect);
+    else setTimeout(connect, 2000);
+  };
   socket.onmessage = e => {
     const msg = JSON.parse(e.data);
-    if (msg.type === 'heard') {
+    if (msg.type === 'error' && /token/.test(msg.error || '')) {
+      sessionStorage.removeItem(PAGE_TOKEN);
+    } else if (msg.type === 'heard') {
       if (msg.text) addTurn('heard (' + (msg.backend || '?') + ')', msg.text, 'heard');
       if (msg.learned && msg.learned !== msg.text)
         addTurn('its own ear', msg.learned || '(nothing yet)', 'heard');
@@ -272,7 +321,7 @@ window.addEventListener('mouseup', stopTalk);
 window.addEventListener('touchend', stopTalk);
 
 $('recall').onclick = async () => {
-  const data = await (await fetch('/api/memory?top_k=6')).json();
+  const data = await (await api('/api/memory?top_k=6')).json();
   // What it remembers is what people said to it: text nodes only, never markup.
   const box = $('memories');
   box.replaceChildren();
@@ -287,10 +336,11 @@ $('recall').onclick = async () => {
 };
 
 (async () => {
+  await tokenReady;
   // A sense it was made without has no device here: no camera without sight, no
   // microphone without hearing, and nothing is asked of the browser for it.
   let made = ['text', 'hearing', 'vision'];
-  try { made = (await (await fetch('/api/state')).json()).modalities || made; } catch (err) {}
+  try { made = (await (await api('/api/state')).json()).modalities || made; } catch (err) {}
   const absent = [['vision', ['cam', 'camera'], 'sight'], ['hearing', ['mic', 'microphone'], 'hearing']]
     .filter(([sense]) => !made.includes(sense));
   for (const [, ids] of absent)

@@ -28,6 +28,15 @@ LIVING_KINDS = {"record.open", "life.start", "heard", "said", "action", "world",
                 "life.stop"}
 
 
+def _owner(app, **options):
+    """The life's page as its owner uses it: with the page token (brain/interface/server.py)."""
+    from fastapi.testclient import TestClient
+
+    from brain.interface.server import bearer
+
+    return TestClient(app, headers=bearer(app), **options)
+
+
 def _args(tmp_path: Path, **changes) -> SimpleNamespace:
     args = SimpleNamespace(
         world="fake", checkpoint=tmp_path / "brain.pt", state=tmp_path / "world.state",
@@ -231,7 +240,10 @@ def test_the_research_api_needs_the_token_and_the_home_network(tmp_path):
     assert home.post("/api/research/sessions", headers=auth, json={"protocol": "x"}).status_code == 400
     assert home.post("/api/research/sessions", headers=auth,
                      json={"title": "x", "meta": [1]}).status_code == 400
-    assert home.post("/api/research/markers", headers=auth, content=b"[1]",).status_code == 400
+    assert home.post("/api/research/markers", headers={**auth, "content-type": "application/json"},
+                     content=b"[1]",).status_code == 400
+    # A body that is not declared JSON never reaches the API (a cross-site form could send it).
+    assert home.post("/api/research/markers", headers=auth, content=b"[1]",).status_code == 415
     assert home.post("/api/research/sessions/s-nope/end", headers=auth, json={}).status_code == 404
 
     ended = home.post(f"/api/research/sessions/{sid}/end", headers=auth,
@@ -260,7 +272,7 @@ def test_a_turn_taken_on_the_page_is_recorded_and_not_learned_from_in_a_quiet_se
     living = _living(tmp_path, monkeypatch, world=lambda: FakeWorld(seed=4, chatter=0.0))
     app = create_app(session=living.session, mode="live", mind=living.mind,
                      checkpoint=living.args.checkpoint, research=living.research, learn_every=1)
-    page = TestClient(app, client=("127.0.0.1", 50000))
+    page = _owner(app, client=("127.0.0.1", 50000))
     first = page.post("/api/say", json={"text": "hello from the page"}).json()
     assert "policy_update" in first                       # learning: trained as usual
     quiet = living.research.begin("watching it", learn=False)

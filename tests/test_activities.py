@@ -408,7 +408,10 @@ def _serving(world):
     with sockets.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
-    server = uvicorn.Server(uvicorn.Config(create_app(world, "lockstep"), host="127.0.0.1", port=port,
+    from test_world_server import ADMIN, BEING
+
+    server = uvicorn.Server(uvicorn.Config(create_app(world, "lockstep", admin_token=ADMIN, being_token=BEING),
+                                           host="127.0.0.1", port=port,
                                            log_level="warning"))
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
@@ -426,16 +429,18 @@ def _serving(world):
 def test_over_the_socket_frames_follow_and_the_owner_has_the_remote(library):
     from websockets.sync.client import connect
 
+    from test_world_server import ADMIN, BEING
+
     from world.client import RemoteWorld
 
     world = _house(library)
     with _serving(world) as port:
-        remote = RemoteWorld(f"ws://127.0.0.1:{port}/ws", media_size=64)
+        remote = RemoteWorld(f"ws://127.0.0.1:{port}/ws", media_size=64, token=BEING)
         remote.join("Ada")
         world.place_agent("Ada", *SOFA_FRONT)
         remote.act("Ada", Action(verb="sit", target="sofa"))
         with connect(f"ws://127.0.0.1:{port}/ws") as owner:
-            owner.send(json.dumps({"type": "join", "name": "Owner", "kind": "visitor"}))
+            owner.send(json.dumps({"type": "join", "name": "Owner", "kind": "visitor", "token": ADMIN}))
             assert json.loads(owner.recv(timeout=10))["type"] == "joined"
             owner.send(json.dumps({"type": "catalogue"}))
             owner.send(json.dumps({"type": "screen", "op": "play", "item": _film(library)}))
@@ -449,9 +454,9 @@ def test_over_the_socket_frames_follow_and_the_owner_has_the_remote(library):
         obs = remote.act("Ada", Action())
         screen = _screen(obs)
         assert screen.frame_size == 64 and screen.frame == library.frame(screen.item, screen.position, 64).tobytes()
-        old = RemoteWorld(f"ws://127.0.0.1:{port}/ws")                       # a client from before API 2 ...
+        old = RemoteWorld(f"ws://127.0.0.1:{port}/ws", token=BEING)          # a client from before API 2 ...
         with connect(f"ws://127.0.0.1:{port}/ws") as plain:
-            plain.send(json.dumps({"type": "join", "name": "Kit", "kind": "being"}))
+            plain.send(json.dumps({"type": "join", "name": "Kit", "kind": "being", "token": BEING}))
             message = json.loads(plain.recv(timeout=10))
             assert message["type"] == "observation" and message["frames"] == 0   # ... gets no bytes it did not ask for
         import urllib.request
@@ -572,13 +577,14 @@ def test_the_owners_page_has_the_remote(library):
     import os
     import subprocess
 
-    from test_world_server import ROOT, _node
+    from test_world_server import ADMIN, ROOT, _node
 
     node_path = _node()
     world = _house(library)
     with _serving(world) as port:                                    # no being: it ticks in real time
         out = subprocess.run(["node", str(ROOT / "tests" / "world_tv.js"), f"http://127.0.0.1:{port}"],
-                             capture_output=True, text=True, timeout=120, env=dict(os.environ, NODE_PATH=node_path))
+                             capture_output=True, text=True, timeout=120,
+                             env=dict(os.environ, NODE_PATH=node_path, WORLD_JOIN_TOKEN=ADMIN))
     assert out.returncode == 0, out.stderr[-2000:]
     report = json.loads(out.stdout.strip().splitlines()[-1])
     assert report["errors"] == []

@@ -5,8 +5,9 @@ record keeps their words, their voice prints and views of their faces. This revi
 the services they and the being reach, and the way the record is kept, written and
 forgotten, and tests each finding. It was made on the branch that carries the research
 record, before the research API (`brain/research/service.py`,
-`client.py`, and its routes in `brain/interface/server.py`) was merged; what to check there
-once it is merged is at the end.
+`client.py`, and its routes in `brain/interface/server.py`) was merged. What to check there
+once it is merged is at the end, with the status of each item. H5, M10, L2 and that
+checklist were fixed afterwards: "Fixed after the merge" says how.
 
 **How to read it.** Each finding has a severity (high, medium, low), where it is, how to
 reproduce it, and its status: *fixed* (in this branch, with a test in
@@ -27,20 +28,20 @@ may change its unprotected code and write helper tools (`docs/self-change.md`).
 | H2 | high | Self-change gate: a path git quotes (`"world/\303\251.py"`) passed the protected-path check | fixed |
 | H3 | high | Containment: host `/dev/shm` writable, `/run` sockets (session bus, user systemd) and host processes visible, only `/` read-only | fixed |
 | H4 | high | Forgetting unpickled any small file beside the checkpoint that held the person's name: a file the being's code wrote ran as the owner | fixed |
-| H5 | high | Realistic world (`net_server.gd`): anyone who reaches the port joins as any name — takes over the being's body, or speaks as a researcher into the record; any web page can open the socket | for the Godot owner |
+| H5 | high | Realistic world (`net_server.gd`): anyone who reaches the port joins as any name — takes over the being's body, or speaks as a researcher into the record; any web page can open the socket | fixed (after the merge) |
 | H6 | high | Life page: remembered words (what visitors said) shown with `innerHTML` — a visitor's typed markup runs as script in the page that approves the being's tools | fixed |
 | M1 | medium | ASR host: a WAV at an odd rate (96001 Hz) made the resampler ask for ~12 GB; any visitor chooses the rate; any web page can post it | fixed |
 | M2 | medium | ASR host: decoded before the length check; uploads at once unbounded | fixed |
-| M3 | medium | ASR host, library, reference world: no defence against cross-site requests or DNS rebinding | fixed (Godot: H5) |
+| M3 | medium | ASR host, library, reference world: no defence against cross-site requests or DNS rebinding | fixed (Godot: H5, fixed) |
 | M4 | medium | `home_network`: Python's `is_private` counts documentation, benchmarking, reserved and IPv6 transition ranges (a fake-IP proxy's 198.18/15 makes every name "home"); the name was checked, then resolved again to connect | fixed |
 | M5 | medium | Library: the sound route took any rate (a billion Hz: gigabytes) | fixed |
 | M6 | medium | Reference world server: no home-network check at all; WebSocket hijacking from any page | fixed |
 | M7 | medium | Self-change: `conftest.py` below `tests/self/`, the owner's toolchain (requirements, `.gitmodules`, coding-assistant instruction files, ...), submodules and `scripts/enrol_owner.py` were open to it | fixed |
 | M8 | medium | The record's hash chain has no key: whoever can write the folder can rewrite and recompute all of it | mitigated: a separate writer process (the life cannot write the folder) and daily anchors on another machine (a rewrite by anyone is caught) |
 | M9 | medium | The record's folder and files were made with the default umask (0755/0644): other accounts could read people's words | fixed |
-| M10 | medium | Life page (`brain/interface/server.py`): no token or Host check; `/api/pipeline?path=` reads any JSON file (the participants registry: real names) | for the merge |
+| M10 | medium | Life page (`brain/interface/server.py`): no token or Host check; `/api/pipeline?path=` reads any JSON file (the participants registry: real names) | fixed (after the merge) |
 | L1 | low | `owner_token` followed symbolic links and reused a token file others could read | fixed |
-| L2 | low | Godot admin token compared with `!=` | accepted |
+| L2 | low | Godot admin token compared with `!=` | fixed (SHA-256 of both sides) |
 | L3 | low | Tokens can be given on command lines (`--admin-token`, `--token`): visible in `ps` | accepted; use the token files |
 | L4 | low | CSV exports: a cell that starts with `=`, `+`, `-` or `@` is a formula to a spreadsheet | accepted (words verbatim) |
 | L5 | low | Forgotten words can survive outside the record: old disk blocks, snapshots, backups, finished exports | accepted; recommendations |
@@ -209,10 +210,11 @@ this way). Anything else is left and reported by the scan, as non-torch files al
 were. Governance's rewritten files are also written owner-only, never through a link.
 **Test:** `tests/test_security_research.py::test_forgetting_never_unpickles_what_it_finds`.
 
-### H5. The realistic world: anyone can join as anyone (for the Godot owner)
+### H5. The realistic world: anyone can join as anyone (fixed after the merge)
 
 **Where:** `world/realistic/scripts/net_server.gd` (`_poll`, `_handle` → `"join"`), the world
-researchers visit. Not changed here: the Godot scripts were being changed elsewhere.
+researchers visit. Not changed in the first pass, because the Godot scripts were being changed
+elsewhere. Fixed afterwards, as described under "Fix" below.
 
 * There is no check of the peer's address (the server binds `*`), no `Origin` check, and no
   credential to join. A client that reaches port 8800 can join with `"kind": "being"` and
@@ -227,12 +229,73 @@ researchers visit. Not changed here: the Godot scripts were being changed elsewh
 * Each connection gets a 4 MB inbound and a 16 MB outbound buffer and the number of
   connections is not bounded: a few hundred connections exhaust memory.
 
-**Recommendations:** refuse peers off the home network (`StreamPeerTCP.get_connected_host()`
-against `Minds.home_address`); refuse any handshake with an `Origin` other than none (the
-visit client is Godot, which sends none); require a credential to join as the being (a
-token file only the life reads) and, in research mode, for visitors (the research token,
-or a per-visit code the research API issues, bound to the participant's name); cap the
-number of sessions.
+**Fix (after the merge).** Both worlds now take the same rules (`world/join_tokens.py` for the
+reference world, `world/realistic/scripts/net_join.gd` for the realistic one):
+
+* **The door** (`world/realistic/scripts/net_gate.gd`). Godot's `WebSocketPeer` does not
+  show a server the handshake's headers, so the door reads the HTTP upgrade request
+  itself, before any WebSocket exists:
+  * the peer's own socket address must be a home address (`Minds.home_address`, the
+    ranges of `home_network.py`);
+  * the request must be a WebSocket upgrade of at most 8 KB, sent within 5 s;
+  * a browser's handshake (one with an `Origin`) must come from the server's own origin
+    (`Origin` = `http://<Host>`) under a home-network name (`trusted_host`'s rules; Godot
+    cannot ask for its own host name, so `HBP_HOME_NAMES` lists dotted names);
+  * at most `--max-sessions` (32) sessions, and at most 16 handshakes being read.
+  Anything else is answered 403, 400 or 503 and closed. A connection let in is handed,
+  with the bytes that followed its request, to Godot's own `WebSocketPeer` over a private
+  loopback connection. That connection is on 127.0.0.1, at a port the system chose, and is
+  taken only from the door's own end. The door then carries the bytes both ways (with
+  backpressure), so Godot's WebSocket code is unchanged.
+* **The being** joins with the **being token** (a separate token, made owner-only at the
+  first start: `world/realistic/.being-token`, `world/.being-token`; the life keeps a copy,
+  `--being-token-file`) or with the admin token. Decision: a separate token, so the life
+  can live without holding the admin token (the H1 recommendation of an account of its
+  own). The being token allows no admin message and no hosting, and it never takes, by
+  join or by rename, a name the visitors file lists or a guest's ("guest 3"). So the
+  being's code cannot speak in a researcher's name. The admin token still opens everything:
+  `people_host`, the protocols, `household_control` and the owner's tools work as before.
+* **A named visitor** joins only with their own **join token**.
+  `python -m brain.research.participants add` issues one (`research/join/<pseudonym>.token`,
+  0600). The registry keeps its SHA-256, and so does the **visitors file**
+  (`world/visitors.json`, names and digests only, owner-only, rewritten on every add,
+  reissue and withdrawal), which the owner copies to the world PC. The world reads the
+  file again when it changes. A registered name is refused without its token, with
+  another person's token, or with the being token. **Anyone else** joins only if the owner
+  started the world with `--allow-guests` (off by default), as "guest 1", "guest 2", ...
+  The `joined` reply says which.
+* A join is checked before anything happens, so a refused join takes no one over. No
+  connection takes a body of another kind (a visitor as the being, or the being as a
+  visitor), even with the admin token.
+* Each session has a message budget: 250 a second (500 at once) for visitors and unknown
+  connections (the visit client sends about 70 a second while its owner talks), 2000 for
+  the being, a host or the owner. A visitor's sound is limited to 128 KB a second. A
+  connection is closed after five refused tokens.
+* Visitor sound is taken at 8-48 kHz only, before a WAV is built. Admin tokens are
+  compared as SHA-256 digests of both sides (L2). `_owner_token` refuses a symbolic link.
+* The visit client sends its join token (`--join-token-file`, only in the `join`). The
+  owner on the world PC joins with the admin token file. The reference world's page asks
+  for a join token and keeps it in the tab. `system_check.py` checks a running world
+  (`world joins`): a being without the life's token is refused, a registered researcher's
+  name is refused without their token, and another origin is refused.
+
+**Tests:** `tests/test_security_join.py`:
+
+* the rules on both worlds (the being without, with a wrong, with the being and with the
+  admin token; a researcher without, with a wrong, with another's and with their own
+  token; guests only with `--allow-guests`; renames into a visitor's name; kind changes;
+  a refused join taking no one over);
+* the door's checks as functions (Godot: peers off the home network, origins);
+* a live Godot world: another origin refused with 403, its own origin accepted, plain
+  HTTP refused, a guesser and a flood closed, the session cap, audio rates;
+* a token file that is a link stops the world from starting;
+* the Godot visit client joining with its token and refused without it;
+* the participants command issuing, reissuing and withdrawing tokens.
+
+Not testable here: a real socket from a peer off the home network (the check is tested
+as a function). The Godot world reads the visitors file through `FileAccess`. It refuses a
+link, but cannot check the file's owner or refuse a link that appears between its check
+and the read.
 
 ### H6. A visitor's words became script in the owner's page (fixed)
 
@@ -354,8 +417,9 @@ anyone's name. **Fix:** every HTTP request and socket must come from a home addr
 a trusted `Host`, and — if a browser's — come from the world's own page (`Origin` equal to
 `Host`). **Test:** `tests/test_security_network.py::test_the_reference_world_answers_the_home_network_and_its_own_page_only`.
 
-Accepted: on the home network, joining still needs no credential (as in H5); the reference
-world is the owner's, not the research world.
+At first accepted: on the home network, joining still needed no credential (as in H5).
+Fixed after the merge with H5's rules (`world/join_tokens.py`): the being token, join
+tokens and guests, the same as the realistic world.
 
 ### M7. More of the owner's ground open to self-change (fixed)
 
@@ -414,9 +478,10 @@ files 0644 (the usual umask): another account on the Spark could read every day 
 never through a symbolic link; governance's rewrites likewise. **Test:**
 `tests/test_security_research.py::test_the_record_is_its_owners_only`.
 
-### M10. The life's page: no token, and a route that reads any JSON file (for the merge)
+### M10. The life's page: no token, and a route that reads any JSON file (fixed after the merge)
 
-**Where:** `brain/interface/server.py` (being changed by the research API merge).
+**Where:** `brain/interface/server.py` (being changed by the research API merge at first;
+fixed afterwards).
 
 * `GET /api/pipeline?path=<any path>` returns any JSON file the process can read, e.g.
   `research/participants.json` (real names, consent records), `research/sessions/*.json`.
@@ -431,6 +496,37 @@ never through a symbolic link; governance's rewrites likewise. **Test:**
   simple cross-site POST does not get through today; that is FastAPI's behaviour, not a
   check of this app's).
 
+**Fix (after the merge).** A middleware in front of every route:
+
+* the socket's own address must be on the home network, `Host` must be a trusted
+  home-network name, and a browser's `Origin` must be the page's own;
+* every route but the two static pages (`/`, `/mind`: HTML with no data, only a form that
+  asks for the token) needs `Authorization: Bearer` with the **owner's page token**,
+  compared with `secrets.compare_digest`. The token is `research/.page-token`, made
+  owner-only through `owner_token` beside the research token, and never in a URL;
+* the research API keeps its own token: a researcher's research token does not open the
+  page, and the page token does not open the research API;
+* every `POST` must be `application/json` with a length of at most 1 MB (415, 411, 413
+  otherwise);
+* every response gets `no-store`, `nosniff`, `no-referrer` and `X-Frame-Options: DENY`
+  (the page that approves tools cannot be framed).
+
+`/api/pipeline` reads only the state file the app was given (`pipeline_state`, by default
+`checkpoints/pipeline.state.json`) and ignores any `path`. The socket (`/live`) checks
+address, `Host` and `Origin` before `accept()`. It then wants the page token in the first
+message (`{"type": "auth", "token"}`; a program may send `Authorization` instead) within
+10 s. Its frames are at most 8 MB (`ws_max_size` too). Camera frames are at most 1920×1080
+and must match their size, and sound is 8-48 kHz and at most 10 s; all of this is checked
+before decoding. The pages keep the token in `sessionStorage`. The dashboard reads
+`/events` with `fetch`, since an `EventSource` cannot send the token. Record text is
+written with `textContent` (H6), and the dashboard's markup holds only the trainer's
+metric names. `brain/interface/server.py` and `brain/interface/static/` are now in
+self-change's protected set: the being could otherwise open the page that approves its
+own tools. **Tests:** `tests/test_security_pages.py` (every route without the token, home
+network and `Host`, `/api/pipeline` with other paths, JSON/origin/size, the socket's
+origin, token and frame checks, no token in a URL, the scripts valid), and
+`tests/test_pipeline.py`.
+
 See the merge checklist below.
 
 ---
@@ -444,10 +540,9 @@ was reused as it was. Now a link or a file of another user is refused, a readabl
 made 0600, and a new one is written 0600 without following links. The research page reads
 `research/.token` through it. **Tests:** `tests/test_security_research.py` (token tests).
 
-**L2. Godot admin token compared with `!=` (accepted).** `net_server.gd` `_host` and
-`_admin`. Messages are processed once per physics frame; nanosecond differences in a string
-comparison are lost in that, and in the network. If the file is touched anyway, compare
-`token.sha256_text()` on both sides (a one-line change at each of the two checks).
+**L2. Godot admin token compared with `!=` (fixed after the merge).** `net_server.gd` `_host` and
+`_admin` now compare SHA-256 digests of both sides (`net_join.gd` `is_admin`), as the join
+tokens are compared.
 
 **L3. Tokens on command lines (accepted).** `--admin-token` (Godot, `world/server.py`,
 `system_check.py`) and `people_host --token` put the token in the process list (`ps`, and
@@ -529,52 +624,84 @@ can keep a CPU busy; cache by time as well as by size if the record grows large.
 
 ## For the research API merge (`service.py`, `client.py`, `brain/interface/server.py`)
 
-Check, once merged:
+Check, once merged. The status of each item, as checked after the merge, is in brackets.
 
 1. **Every route that reads or changes anything needs the research token**, compared with
    `secrets.compare_digest`, from the `Authorization` header only (never a query string:
-   URLs land in logs and history). Only a page with no data may be open.
+   URLs land in logs and history). Only a page with no data may be open. [Done: the
+   research API (`hmac.compare_digest`) and, with the owner's page token, every other
+   route; `/` and `/mind` hold no data.]
 2. **Home-network check** with `world.home_network.private_address` on the client's socket
-   address, and **`trusted_host`** on `Host` for anything served without a token.
+   address, and **`trusted_host`** on `Host` for anything served without a token. [Done:
+   on every route and the socket, the research API included.]
 3. **Remove `/api/pipeline?path=`** or fix the path to `checkpoints/pipeline.state.json`
    (M10). No route may take a file path from a request; session ids through the same regex
-   as `page.py`.
+   as `page.py`. [Done: the one file. Session ids reach the record's own lookup, which
+   raises for an unknown id.]
 4. **State-changing routes** (begin/end a session, markers, notes, scenarios, welfare
    overrides, tool approval, `/api/control`, `/api/settings`, `/api/name`): require
    `Content-Type: application/json` (forces a CORS preflight), refuse a foreign `Origin`
-   (`world.home_network.same_origin`), and the token.
+   (`world.home_network.same_origin`), and the token. [Done for every `POST`.]
 5. **WebSockets** (`/live`, any live research feed): token in the first message (browsers
-   cannot set headers on a WebSocket), `Origin` checked before `accept()`.
+   cannot set headers on a WebSocket), `Origin` checked before `accept()`. [Done.]
 6. **Body sizes:** a limit on JSON bodies and on any upload (frames on `/live` are
-   base64 — bound `width × height` before decoding).
+   base64 — bound `width × height` before decoding). [Done: 1 MB bodies, 8 MB frames,
+   1920×1080 pixels, 10 s of sound at 8-48 kHz.]
 7. **Escaping:** researcher notes, marker labels, transcripts and names reach pages — use
    `textContent` (as `page.py` does) and `_charts.esc` in server-made HTML; no `innerHTML`
    with record text (H6; `tests/test_security_pages.py` checks the life's pages — add any
    new page to its list). The reference world's page (`world/static/index.html`) passes
-   every text through an `esc` helper before `innerHTML`: keep it so.
+   every text through an `esc` helper before `innerHTML`: keep it so. [Checked: the
+   life's pages use `textContent` for record text; the dashboard's markup holds metric
+   names only.]
 8. **Identified data:** names only where the owner's setting allows (all researchers, by
    decision) and only with the token; exports say IDENTIFIED in their manifest as now.
+   [Unchanged; only with a token.]
 9. **Welfare:** a researcher's session end and the welfare monitor's "end the session"
    must not be suppressible from the API without the owner's token, and every override is
-   a row in the record.
+   a row in the record. [As built: lifting the pause is answered on the life's own
+   machine only, and is a row.]
 10. **The token file:** read through `brain.research.page.research_token` /
-    `world.hosting.owner_token` (0600, no links) — not a new reader.
+    `world.hosting.owner_token` (0600, no links) — not a new reader. [Done: the life's
+    tokens through `owner_token`; a client's copy (research, join, being tokens) through
+    `owner_token(create=False)`, the same checks without ever writing.]
 11. **Rate limits / concurrency** on exports and reports (each loads the record into
-    memory).
+    memory). [Open: the research page (`page.py`) still has no limit of its own; a token
+    holder can keep a CPU busy (L10).]
 12. **The client** (`client.py`): talks only to home addresses through
     `world.home_network.opener()` (no proxies, no redirects, pinned addresses), and stores
-    the token in a 0600 file, never in a URL or a log.
+    the token in a 0600 file, never in a URL or a log. [Done: `opener()`, the token read
+    through `owner_token(create=False)`, header only.]
 
 ## For the Godot world (`net_server.gd` and friends)
 
 H5 (peer address, `Origin`, credentials to join as the being or as a researcher, a cap on
 sessions), L2 (hash both sides of the admin token comparison), and: validate the visitor's
 audio `rate` (8–48 kHz) before building the WAV; `_owner_token` should refuse a symbolic
-link (Godot's `FileAccess` follows links).
+link (Godot's `FileAccess` follows links). [All done after the merge. See H5. The changes
+to `net_server.gd` are confined to these:
+* the header comment;
+* the door (`_poll` takes connections through `net_gate.gd` and pumps each session's
+  bytes; `start` opens the loopback);
+* `join` (through `net_join.gd`, a kind check, then the takeover as before) and its reply
+  (`name`, `guest`);
+* `rename` (no visitor's name);
+* `audio` (8–48 kHz);
+* `_binary` (a byte budget);
+* `_host` and `_admin` (digests, refusals counted);
+* `_owner_token` (no links);
+* the per-session budget (`_spend`) and the new session fields;
+* `start` (the being token, the visitors file, `--allow-guests`, `--max-sessions`).
+`main.gd` passes the four new options.]
 
 ---
 
 ## Tests
+
+After the merge: `tests/test_security_join.py` (H5, the reference world's joins, the
+participants command), additions to `tests/test_security_pages.py` (M10, the research
+API checklist), `tests/godot_join_checks.gd` (the door's and the rules' checks, run by
+Godot); existing tests now join with their tokens.
 
 New: `tests/test_security_network.py`, `tests/test_security_asr.py`,
 `tests/test_security_research.py`, `tests/test_security_reports.py`,

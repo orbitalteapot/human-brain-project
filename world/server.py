@@ -87,6 +87,15 @@ here, DNS rebinding), and a browser's socket must come from this server's own pa
 open in a browser on the home network could join as the being, or as a visitor speaking
 in anyone's name.
 
+**Who joins as whom** (``world/join_tokens.py``, the same rules as the realistic world's):
+the being joins with the being token (``--being-token-file``, default ``world/.being-token``,
+made owner-only at the first start; the life keeps a copy) or the admin token; a visitor
+whose name is in the visitors file (``--visitors-file``, default ``world/visitors.json``,
+written by ``python -m brain.research.participants``) joins only with their own join token
+(``"token"`` in the join); anyone else only as "guest N", and only with ``--allow-guests``.
+The ``joined`` reply carries the name joined as. At most ``--max-sessions`` sockets at once
+(32), each with a message budget; a socket that sends too many refused tokens is closed.
+
 Household modes for experiments (``world/household_control.py``,
 ``docs/research/household.md``), on any connection, with the admin token::
 
@@ -113,7 +122,12 @@ from fastapi.responses import HTMLResponse, JSONResponse
 
 from .api import TICK_SECONDS, VERBS, Action
 from .home_network import private_address, same_origin, trusted_host
+from .join_tokens import (MAX_FAILURES, MAX_SESSIONS, TRUSTED_BUDGET, VISITOR_BUDGET, Budget, JoinRules,
+                          VISITORS_FILE, refusal as join_refusal)
 from .world import World
+
+#: The longest text frame a socket may send (every message here is small JSON).
+MAX_MESSAGE = 256 * 1024
 
 
 def refusal(client: Optional[str], headers) -> Optional[str]:
@@ -246,9 +260,14 @@ class Hub:
 
 
 def create_app(world: Optional[World] = None, pace: str = "realtime", speed: float = 1.0,
-               admin_token: Optional[str] = None) -> FastAPI:
-    """``admin_token``: what a person-runner must show to host people (a random one,
-    in ``app.state.admin_token``, if not given)."""
+               admin_token: Optional[str] = None, being_token: Optional[str] = None,
+               visitors_file: Optional[Path] = None, allow_guests: bool = False,
+               max_sessions: int = MAX_SESSIONS) -> FastAPI:
+    """``admin_token``: what a person-runner must show to host people, and the owner for
+    anything (a random one, in ``app.state.admin_token``, if not given); ``being_token``:
+    what the being joins with (random, in ``app.state.being_token``, if not given);
+    ``visitors_file``: who may join under their own name (``world/join_tokens.py``; none:
+    nobody but the owner); ``allow_guests``: unknown visitors join as "guest N"."""
     world = world or World(clock="real")
     hub = Hub(world, pace, speed)
 
@@ -272,6 +291,10 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
     app.state.world = world
     app.state.hub = hub
     app.state.admin_token = admin_token or secrets.token_hex(24)
+    app.state.being_token = being_token or secrets.token_hex(24)
+    rules = JoinRules(app.state.admin_token, app.state.being_token, visitors_file, allow_guests)
+    app.state.join_rules = rules
+    app.state.connections = 0
     activities = getattr(world, "activities", None)
     if activities is not None and activities.library is not None:
         from .library import router as library_router
@@ -281,9 +304,9 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
         """One admin request (the realistic world's extensions), with the admin token."""
         kind_of = str(message.get("type"))
         reply: Dict[str, Any] = {"type": kind_of, "id": message.get("id")}
-        if kind_of != "hello" and not secrets.compare_digest(
-                str(message.get("token") or "").encode(), app.state.admin_token.encode()):
-            return {"type": "error", "id": message.get("id"), "error": "this world wants an admin token"}
+        if kind_of != "hello" and not rules.is_admin(str(message.get("token") or "")):
+            return {"type": "error", "id": message.get("id"), "error": "this world wants an admin token",
+                    "refused": "token"}
         from . import live_scenarios
         try:
             async with hub.lock:
@@ -416,16 +439,61 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
         if refusal(ws.client.host if ws.client else None, ws.headers) is not None:
             await ws.close(code=1008)                  # before accepting: the handshake is refused
             return
-        await ws.accept()
+        if app.state.connections >= max_sessions:
+            await ws.close(code=1013)                  # try again later: the world is full
+            return
+        app.state.connections += 1
+        try:
+            await ws.accept()
+            await serve_socket(ws)
+        finally:
+            app.state.connections -= 1
+
+    async def serve_socket(ws: WebSocket) -> None:
         name: Optional[str] = None
         kind = "being"
+        budget = Budget(*VISITOR_BUDGET)
+        failures = 0
+        admitted_as_owner = False
         try:
             while True:
-                message = json.loads(await ws.receive_text())
+                raw = await ws.receive_text()
+                if len(raw) > MAX_MESSAGE:
+                    await ws.close(code=1009)          # too big: every message here is small
+                    return
+                if not budget.spend():
+                    await ws.close(code=1008, reason="too many messages")
+                    return
+                if failures >= MAX_FAILURES:
+                    await ws.close(code=1008, reason="too many refused tokens")
+                    return
+                message = json.loads(raw)
+                if not isinstance(message, dict):
+                    await ws.send_text(json.dumps({"type": "error", "error": "not a JSON object"}))
+                    continue
                 kind_of = message.get("type")
+                if rules.is_admin(str(message.get("token") or "")):
+                    budget = Budget(*TRUSTED_BUDGET)          # the owner's connection: not budgeted as a visitor's
                 if kind_of == "join":
-                    name = str(message["name"])[:40]
-                    kind = message.get("kind", "being")
+                    wanted = str(message.get("name") or "")[:40]
+                    asked = str(message.get("kind") or "being")
+                    admission = rules.admit(asked, wanted, str(message.get("token") or ""))
+                    if not admission.ok:
+                        failures += admission.about_token
+                        await ws.send_text(json.dumps(join_refusal(admission)))
+                        continue
+                    joining = admission.name
+                    if joining in world.names and world.agent(joining).kind not in (asked, "person"):
+                        await ws.send_text(json.dumps({"type": "error", "error":
+                                                       f"{joining} is a {world.agent(joining).kind} here, not a {asked}"}))
+                        continue
+                    if name is not None and name != joining:
+                        await ws.send_text(json.dumps({"type": "error", "error": "this connection has joined already"}))
+                        continue
+                    name, kind = joining, asked
+                    admitted_as_owner = admission.admin
+                    if kind == "being":
+                        budget = Budget(*TRUSTED_BUDGET)
                     async with hub.lock:
                         try:
                             world.join(name, kind, unnamed=bool(message.get("unnamed")) and kind == "being",
@@ -454,18 +522,21 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
                         else:
                             hub.visitors[name] = {"socket": ws, "forward": 0.0, "strafe": 0.0, "turn": 0.0,
                                                   "say": [], "verb": None}
-                            await ws.send_text(json.dumps({"type": "joined", "id": world.names[name],
-                                                           "map": world.place.to_dict()}))
+                            await ws.send_text(json.dumps({"type": "joined", "id": world.names[name], "name": name,
+                                                           "guest": admission.guest, "map": world.place.to_dict()}))
                 elif kind_of == "household_mode":
                     # Household modes for experiments (world/household_control.py): the owner's only.
                     from .household_control import admin_reply
                     async with hub.lock:
                         reply = admin_reply(world, message, app.state.admin_token)
+                    failures += reply.get("type") == "error" and not rules.is_admin(str(message.get("token") or ""))
                     await ws.send_text(json.dumps(reply, default=str))
                 elif kind_of == "host":
                     # A person-runner takes one of the people (world/hosting.py). Only the owner may.
-                    if not secrets.compare_digest(str(message.get("token") or "").encode(), app.state.admin_token.encode()):
-                        await ws.send_text(json.dumps({"type": "error", "error": "hosting people wants the admin token"}))
+                    if not rules.is_admin(str(message.get("token") or "")):
+                        failures += 1
+                        await ws.send_text(json.dumps({"type": "error", "error": "hosting people wants the admin token",
+                                                       "refused": "token"}))
                         continue
                     from .hosting import HostChannel
                     who = str(message.get("name", ""))[:40]
@@ -485,7 +556,9 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
                         name, kind = who, "host"
                         await ws.send_text(json.dumps(channel.hello()))
                 elif kind_of in ADMIN and "id" in message:
-                    await ws.send_text(json.dumps(await admin(message), default=str))
+                    reply = await admin(message)
+                    failures += reply.get("refused") == "token"
+                    await ws.send_text(json.dumps(reply, default=str))
                 elif name is None:
                     await ws.send_text(json.dumps({"type": "error", "error": "join first"}))
                 elif kind == "host" and kind_of in ("goal", "say", "release"):
@@ -537,6 +610,10 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
                 elif kind_of == "rename" and name in hub.beings:
                     # The being was given a name: it is that from now on (and joins as it).
                     new = str(message.get("name", "")).strip()[:40]
+                    if rules.taken(new) and not admitted_as_owner:
+                        await ws.send_text(json.dumps({"type": "error",
+                                                       "error": f"{new} is a visitor's name: the being cannot take it"}))
+                        continue
                     try:
                         async with hub.lock:
                             world.rename(name, new)
@@ -607,6 +684,16 @@ def main() -> None:
     parser.add_argument("--snapshots-rate", type=float, default=5.0, help="snapshot frames per second of world time")
     parser.add_argument("--snapshots-when", choices=("always", "session"), default="always",
                         help="always, or only between the admin messages snapshots begin/end (a life's sessions)")
+    parser.add_argument("--being-token-file", default=str(Path(__file__).with_name(".being-token")),
+                        help="the being's token: what the life joins with (made, readable only by you, "
+                             "if there is none; give the life a copy: --being-token-file)")
+    parser.add_argument("--visitors-file", default=str(VISITORS_FILE),
+                        help="who may join under their own name, with their join token (written by "
+                             "python -m brain.research.participants; default %(default)s)")
+    parser.add_argument("--allow-guests", action="store_true",
+                        help="let visitors without a join token in, as 'guest 1', 'guest 2', ...")
+    parser.add_argument("--max-sessions", type=int, default=MAX_SESSIONS,
+                        help="sockets served at once (default %(default)s)")
     args = parser.parse_args()
     # The people's minds: each person's own model ("mind" in the household file), else
     # --llm for everyone without one, else templates (world/people_minds.py).
@@ -638,9 +725,15 @@ def main() -> None:
     token = args.admin_token or owner_token(args.admin_token_file)
     if not args.admin_token:
         print(f"Admin token (hosting people): {args.admin_token_file} (readable only by you)")
+    being = owner_token(args.being_token_file)
+    print(f"Being token (the life joins with it): {args.being_token_file} (readable only by you)")
+    print(f"Visitors join with their join token ({args.visitors_file}); guests "
+          + ("may join as 'guest N'" if args.allow_guests else "are not let in (--allow-guests)"))
     print(f"The world is at http://{args.host}:{args.port}/  (beings: ws://{args.host}:{args.port}/ws)")
-    uvicorn.run(create_app(world, args.pace, args.speed, admin_token=token), host=args.host, port=args.port,
-                log_level="warning")
+    uvicorn.run(create_app(world, args.pace, args.speed, admin_token=token, being_token=being,
+                           visitors_file=Path(args.visitors_file), allow_guests=args.allow_guests,
+                           max_sessions=args.max_sessions),
+                host=args.host, port=args.port, log_level="warning", ws_max_size=MAX_MESSAGE)
     if snapshots is not None:
         snapshots.close()
 

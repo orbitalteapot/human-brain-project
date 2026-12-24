@@ -461,14 +461,14 @@ def test_a_being_joins_the_served_world_in_the_body_it_asks_for():
     pytest.importorskip("uvicorn")
     sys.path.insert(0, str(Path(__file__).parent))
     try:
-        from test_world_server import serving
+        from test_world_server import BEING, serving
     finally:
         sys.path.pop(0)
     from world.client import RemoteWorld
 
     world = World(people=False, start="10:00")
     with serving(world, pace="lockstep") as port:
-        client = RemoteWorld(f"ws://127.0.0.1:{port}/ws", body="optimus_like")
+        client = RemoteWorld(f"ws://127.0.0.1:{port}/ws", body="optimus_like", token=BEING)
         obs = client.join("R")
         assert obs.body.hands == [None, None]
         assert world.agent("R").spec.name == "optimus_like" and world.agent("R").height == pytest.approx(1.73)

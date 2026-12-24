@@ -122,24 +122,57 @@ server makes a random token at its first start, keeps it in
 and prints where it is; it reuses it on every start, and deleting the file makes a new
 one. Python on the world PC finds it by itself. Copy it to the Spark as
 `~/.config/hbp/world-admin-token` (`chmod 600`); the life reads it with
-`--admin-token-file` (or `$WORLD_ADMIN_TOKEN`). A being and the visit client never need
-it. `system_check.py` checks that the world refuses admin messages without it, that the
-life's token opens it, and that the file is owner-only. Open TCP 8800 in its firewall
-for the Spark and your own PCs. The being's
+`--admin-token-file` (or `$WORLD_ADMIN_TOKEN`). `system_check.py` checks that the world
+refuses admin messages without it, that the life's token opens it, and that the file is
+owner-only.
+
+**Who may join, and as whom** (`docs/research/visiting.md`, "Join tokens";
+`docs/security-review.md` H5). The world lets in only peers on the home network, and
+a browser page only if it comes from the world's own address. It refuses anyone joining
+as the being without the life's token, and anyone joining under a researcher's name
+without that person's join token:
+
+- **The being token.** The world makes it at its first start, as it makes the admin token
+  (`world/realistic/.being-token`, owner-only; `--being-token-file PATH` elsewhere). It lets
+  the life join as the being and do nothing else: no admin message, and no visitor's name.
+  Copy it to the Spark as `~/.config/hbp/world-being-token` (`chmod 600`). The life reads it
+  with `--being-token-file` (or `$WORLD_BEING_TOKEN`). The admin token opens the being's
+  join too. A life that also has `--admin-token-file` (the default `life.env`) joins with
+  that. Give it the being token alone if it should not hold the admin token (`docs/security-review.md` H1).
+- **The visitors file.** `world/visitors.json` lists who may join under their own name:
+  names and the SHA-256 of each person's join token. `python -m brain.research.participants`
+  writes it on the Spark whenever someone is added, given a new token or withdraws. Copy
+  it here, to `world/visitors.json`
+  (`scp spark:human-brain-project/world/visitors.json world/`), as you copy the tokens the
+  other way. The world reads it again when it changes (`--visitors-file PATH` elsewhere).
+- **Guests.** Unregistered visitors are refused unless the world is started with
+  `--allow-guests`. They then join as "guest 1", "guest 2", ... whatever name they give.
+- **Limits.** At most `--max-sessions` (32) connections at once. Each connection has a
+  message budget, and a connection that sends five refused tokens is closed.
+
+Open TCP 8800 in its firewall for the Spark and your own PCs. The being's
 eyes need a display: run it in your desktop session, or with a dummy HDMI plug; on Linux
 `deploy/systemd/hbp-world.service` starts it at login. Then:
 
 ```bash
 python system_check.py --role world --world ws://127.0.0.1:8800 --admin-token-file world/realistic/.admin-token \
+    --being-token-file world/realistic/.being-token \
     --asr http://gpu-pc:8300/v1                           # once the ASR host runs (step 2)
 ```
 
 It says whether the world was started with `--asr` and kept the address (`world asr`),
-and, with `--asr`, that the ASR host answers from this PC (`asr host`).
+and, with `--asr`, that the ASR host answers from this PC (`asr host`). It also checks
+`world joins`: a being without the life's token is refused, a researcher's name from
+the visitors file is refused without its join token, and a page from another origin is
+refused. If guests are let in, it says so.
 
-To visit from any PC: `$GODOT --path world/realistic -- --visit worldpc:8800 --name Owner
---mic --tts` (`--xr-mode on ... --vr` for a headset). **Owner** is the name the life
-listens to for naming it (`--owner` on the Spark); keep it yours.
+To visit on the world PC: `$GODOT --path world/realistic -- --visit 127.0.0.1:8800 --name Owner
+--mic --tts` (`--xr-mode on ... --vr` for a headset). It joins with the world's admin
+token file, the owner's. From any other PC, add yourself to the research registry once
+(`python -m brain.research.participants add Owner --role owner` on the Spark). Copy the
+visitors file to the world PC and your join token (`research/join/O01.token`) to your
+PC, then add `--join-token-file ~/hbp/O01.token`. **Owner** is the name the life listens
+to for naming it (`--owner` on the Spark); keep it yours.
 
 ### 2. The GPU PC: feature host, teacher host and ASR host
 
@@ -240,6 +273,21 @@ python run_life.py --world ws://worldpc:8800 --checkpoint checkpoints/life.pt \
     --owner Owner --admin-token-file ~/.config/hbp/world-admin-token
 ```
 
+With only the being token (no `--admin-token-file`), add `--being-token-file
+~/.config/hbp/world-being-token` to `LIFE_ARGS`.
+
+**The life's page** (`--port 8080`: `/`, `/mind`, the dashboard, the research API) answers
+the home network only, and only under a home-network name. An address, a single-label or
+`.local` name works, or a name listed in `HBP_HOME_NAMES` on the Spark. Every route but
+the two static pages wants the owner's **page token**, `research/.page-token`. The life
+makes it owner-only at its first start, beside the research token. Under the life's own
+account (step 5), `accounts.sh` writes it twice: the life's copy, and yours in
+`~/.config/hbp/page-token`. The page asks for it once per browser tab and keeps it in
+that tab only. The research API keeps its own
+token (`research/.token`). A researcher's token does not open the owner's page, and the
+page token does not open the research API. Check it from your PC:
+`python system_check.py --role spark --life http://spark:8080 --page-token-file <a copy>`.
+
 (Without systemd: `deploy/cron/hbp.cron`.) **Its night is inside the life**: at 01:00 it
 goes to bed in the dark house, sleeps, and the night runs — the day's diary written, the
 day relived, then consolidate, practice, connect, tune, improve (its weakest measured
@@ -286,8 +334,10 @@ sudo systemctl enable --now hbp-record.service hbp-coordinator.service hbp-life.
 `accounts.sh` (idempotent; `--dry-run` says what it would do) makes the accounts and the
 group, the folders and their owners, the life's clone of `/srv/hbp/code`, copies
 `--from`'s checkpoints, workspace, corpora and record into the empty new places, gives the
-life one copy of the research token and the record another (the same token), copies your
-`~/.config/hbp/world-admin-token` for the life's own use, makes the anchor key and prints
+life one copy of the research token and the record another (the same token), does the same
+for the owner's page token (the life's copy in its `research/.page-token`, yours in
+`~/.config/hbp/page-token`), copies your `~/.config/hbp/world-admin-token` (and
+`world-being-token`, if you keep one there) for the life's own use, makes the anchor key and prints
 the line for the other machine, and installs the system units
 (`deploy/systemd/system/`). `--devices FILE` gives the life its own device registry (the
 GPU PC's hosts, aux phones; or pair them again as `hbp-life`). Log out and in once: you
@@ -343,8 +393,8 @@ In this order:
 
 1. Every machine: clone, Python 3.13 venv, `pip install -r requirements.txt`.
 2. World PC: `get_godot.py`, `fetch_assets.py`, start the world server with `--asr
-   http://gpu-pc:8300/v1`; it prints where its admin token is
-   (`world/realistic/.admin-token`); copy that file to the Spark (`chmod 600`).
+   http://gpu-pc:8300/v1`; it prints where its admin and being tokens are
+   (`world/realistic/.admin-token`, `.being-token`); copy them to the Spark (`chmod 600`).
 3. Phones / small PCs: `llama-server --host 0.0.0.0` (or Ollama); fill each person's
    `mind` in `world/household.json` on the world PC; restart the world server and read who
    talks through which model; start `python -m world.people_host` beside it.
@@ -369,7 +419,13 @@ In this order:
    `sudo deploy/accounts.sh --owner $USER --install-units`, then the system units instead
    of your user units; `system_check.py --role spark` checks the accounts, the writer and
    the newest anchor.
-9. Open `http://spark:8080/mind` — its body, needs, regions and thoughts, live.
+9. Open `http://spark:8080/mind` — its body, needs, regions and thoughts, live. It asks
+   for the owner's page token: paste the contents of `research/.page-token` on the Spark
+   (`~/.config/hbp/page-token` once the life has its own account).
+   Researchers: on the Spark, `python -m brain.research.participants add NAME --role
+   researcher --consent-version 1` for each. Give them their join token file
+   (`research/join/R0n.token`) and a copy of `research/.token`. Copy `world/visitors.json`
+   to the world PC (`docs/research/visiting.md`).
 10. When the log says it lives in real time (`living in real time (2 accelerated day(s)
     behind it)`), visit it: `$GODOT --path world/realistic -- --visit worldpc:8800 --name
     Owner --mic --tts`. Walk up to it and say hello. Give it a name: "your name is …".

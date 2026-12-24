@@ -150,7 +150,7 @@ def test_the_reference_world_answers_the_home_network_and_its_own_page_only(monk
     from world.world import World
 
     monkeypatch.delenv("HBP_HOME_NAMES", raising=False)
-    app = create_app(World(seed=0, start="12:00", people=False))
+    app = create_app(World(seed=0, start="12:00", people=False), admin_token="o" * 48)
     home = TestClient(app, client=("192.168.1.20", 4000), base_url="http://192.168.1.10:8800")
     assert home.get("/api/map").status_code == 200
     assert TestClient(app, client=("8.8.8.8", 4000)).get("/api/map").status_code == 403
@@ -170,7 +170,7 @@ def test_the_reference_world_answers_the_home_network_and_its_own_page_only(monk
     # names the server "testserver" in a socket's Host, whatever the base URL.)
     for headers in ({"Origin": "http://testserver"}, {}):
         with home.websocket_connect("/ws", headers=headers) as ws:
-            ws.send_json({"type": "join", "name": "Visitor", "kind": "visitor"})
+            ws.send_json({"type": "join", "name": "Visitor", "kind": "visitor", "token": "o" * 48})
             assert ws.receive_json()["type"] == "joined"
             ws.send_json({"type": "leave"})
 

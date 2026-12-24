@@ -425,6 +425,11 @@ class Living:
 
             self.world.admin_token = admin_token_from(getattr(args, "admin_token_file", None),
                                                       token=getattr(args, "admin_token", "") or "")
+        if getattr(args, "being_token_file", None) is not None:          # its key to the world
+            if hasattr(self.world, "being_token_file"):
+                self.world.being_token_file = args.being_token_file
+            elif hasattr(self.world, "token_file"):
+                self.world.token_file = args.being_token_file
         # A world served elsewhere paces the ticks itself (act waits for its step).
         self.paced = args.world not in ("fake", "inprocess")
         # The body it lives in (--body; docs/body-change.md): a world that cannot move that
@@ -1196,6 +1201,11 @@ def build_parser() -> argparse.ArgumentParser:
                              "PC's own world/realistic/.admin-token, when it runs there)")
     parser.add_argument("--admin-token-file", type=Path, default=None,
                         help="an owner-only file holding the world's admin token")
+    parser.add_argument("--being-token-file", type=Path, default=None,
+                        help="an owner-only copy of the world's being token, what it joins the world "
+                             "with (world/realistic/.being-token or world/.being-token on the world PC; "
+                             "default $WORLD_BEING_TOKEN, else the admin token, else this PC's own "
+                             "worlds' being tokens)")
     parser.add_argument("--corpora", type=Path, default=Path("corpora"))
     parser.add_argument("--journal", type=Path, default=Path("corpora/text/learned/journal.txt"))
     parser.add_argument("--workspace", type=Path, default=Path("workspace"))

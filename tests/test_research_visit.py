@@ -270,9 +270,19 @@ def world(tmp_path_factory):
     """The realistic world, headless, for the visit clients to join."""
     port = _free_port()
     folder = tmp_path_factory.mktemp("research-visit")
+    # The researchers who visit, each with a join token of their own (world/join_tokens.py):
+    # the visitors file holds only the digests; each visit client is given its own file.
+    from world.join_tokens import digest, write_visitors
+
+    joins = {name: f"join-{name.lower()}-" + "0123456789abcdef" * 2 for name in RESEARCHERS}
+    write_visitors(folder / "visitors.json", {name: {"sha256": digest(token)} for name, token in joins.items()})
+    for name, token in joins.items():
+        (folder / f"{name}.join").write_text(token + "\n")
+        (folder / f"{name}.join").chmod(0o600)
     server = Godot(["--server", "--clock", "sim", "--start", "09:00", "--port", str(port), "--no-people",
                     "--quality", "low", "--placeholders", "--quit-after", "900",
-                    "--admin-token-file", str(folder / "admin.token")], folder / "world.log")
+                    "--admin-token-file", str(folder / "admin.token"), "--being-token-file", str(folder / "being.token"),
+                    "--visitors-file", str(folder / "visitors.json")], folder / "world.log")
 
     def listening() -> bool:
         try:
@@ -298,9 +308,14 @@ def api():
     stand_in.close()
 
 
+#: Who visits in these tests (each has a join token: the world fixture).
+RESEARCHERS = ("Anna", "Ben", "Cleo", "Dara", "Eve", "Fay")
+
+
 def visit(world, name: str, *args, log: str, render: bool = False) -> Godot:
     return Godot(["--visit", f"127.0.0.1:{world.port}", "--name", name, "--quality", "low", "--placeholders",
-                  "--quit-after", "120", *args], world.folder / log, render=render)
+                  "--join-token-file", str(world.folder / f"{name}.join"), "--quit-after", "120", *args],
+                 world.folder / log, render=render)
 
 
 def token_file(world, token: str = TOKEN) -> str:

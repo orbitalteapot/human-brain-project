@@ -4,7 +4,11 @@ Every call needs ``Authorization: Bearer <token>`` (the token in ``research/.tok
 made at the life's first start, owner-only) and must come from the home network
 (``world/home_network.py``: private, loopback, link-local and the owner's overlay
 addresses). The address checked is the connection's own, never a header a client could
-write. A caller off the home network is refused before its token is even looked at.
+write. A caller off the home network, or one that names this machine by an internet name
+(``trusted_host``: DNS rebinding), is refused before its token is even looked at. The token
+is compared with ``hmac.compare_digest`` and taken from the header only, never a URL. A body
+is at most ``MAX_BODY`` bytes of JSON (the page server also refuses anything that changes
+state unless it is ``application/json`` from its own origin: ``brain/interface/server.py``).
 
 ``mount(app, capture)`` adds the routes; ``brain/interface/server.py`` does that when the
 life gives it its ``Capture``.
@@ -25,13 +29,15 @@ from starlette.concurrency import run_in_threadpool
 
 import ipaddress
 
-from world.home_network import private_address
+from world.home_network import private_address, trusted_host
 
 from .capture import public, research_token, token_matches
 from .record import ParticipantRefused, ResearchPaused
 from .rows import RowRefused, accept
 
 PREFIX = "/api/research"
+#: The largest body a research call may send.
+MAX_BODY = 1 << 20
 
 
 def refusal(request: Request, token: str) -> Optional[JSONResponse]:
@@ -41,6 +47,9 @@ def refusal(request: Request, token: str) -> Optional[JSONResponse]:
     if not private_address(host):
         return JSONResponse({"error": "the research API answers the home network only"},
                             status_code=403)
+    if not trusted_host(request.headers.get("host")):
+        return JSONResponse({"error": "the research API answers home-network names only (an address, "
+                                      "a local name, or one in HBP_HOME_NAMES)"}, status_code=403)
     scheme, _, given = request.headers.get("authorization", "").partition(" ")
     if scheme.lower() != "bearer" or not token_matches(given.strip(), token):
         return JSONResponse({"error": "a research token is needed (Authorization: Bearer ...)"},
@@ -49,6 +58,9 @@ def refusal(request: Request, token: str) -> Optional[JSONResponse]:
 
 
 async def _body(request: Request) -> Dict[str, Any]:
+    size = request.headers.get("content-length", "")
+    if not size.isdigit() or int(size) > MAX_BODY:
+        raise _Bad(f"send a JSON body of at most {MAX_BODY} bytes, with its length")
     try:
         body = await request.json()
     except ValueError:

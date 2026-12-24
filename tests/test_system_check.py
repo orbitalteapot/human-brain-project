@@ -32,13 +32,17 @@ def _states(checklist: Checklist) -> dict:
 
 
 def test_the_world_server_is_checked_by_its_protocol():
-    from test_world_server import serving
+    from test_world_server import ADMIN, serving
 
     with serving(World(seed=0, start="09:00"), pace="lockstep") as port:
         checklist = Checklist()
-        check_world(checklist, f"127.0.0.1:{port}")
+        check_world(checklist, f"127.0.0.1:{port}", admin_token=ADMIN)
+        keyless = Checklist()
+        check_world(keyless, f"127.0.0.1:{port}", admin_token="not-the-token")
     check = checklist.checks[-1]
     assert check.state == OK and "joined, acted one tick and left" in check.detail
+    # Without the life's token it cannot join, and the fix says which token to copy.
+    assert keyless.checks[-1].state == FAIL and "being token" in keyless.checks[-1].fix
     dead = Checklist()
     check_world(dead, f"ws://127.0.0.1:{_dead_port()}", timeout=2.0)
     assert dead.checks[-1].state == FAIL and "godot --path world/realistic" in dead.checks[-1].fix
@@ -55,7 +59,7 @@ def test_the_godot_world_and_its_view():
     server = GodotWorld(extra=["--admin-token", "secret-token"])
     try:
         checklist = Checklist()
-        check_world(checklist, server.url, sees=True)
+        check_world(checklist, server.url, sees=True, admin_token="secret-token")
         system_check.check_admin(checklist, server.url, "secret-token")
         wrong = Checklist()
         system_check.check_admin(wrong, server.url, "not-it")
@@ -167,13 +171,19 @@ def test_the_night_schedule_disk_memory_python_and_containment(tmp_path):
 
 
 def test_it_prints_a_green_red_list_and_fails_on_red(tmp_path, capsys):
-    from test_world_server import serving
+    from test_world_server import BEING, serving
 
+    being = tmp_path / "being-token"
+    being.write_text(BEING + "\n")
+    being.chmod(0o600)
     with serving(World(seed=0, start="09:00"), pace="lockstep") as port:
         code = system_check.main(["--role", "world", "--world", f"127.0.0.1:{port}",
+                                  "--being-token-file", str(being), "--visitors-file", str(tmp_path / "none.json"),
                                   "--no-color"])
     out = capsys.readouterr().out
     assert "[ OK ] world server" in out and "System check — world" in out
+    assert "[ OK ] world joins" in out and "a being without the life's token" in out
+    assert "[ OK ] being token file" in out
     assert code in (0, 1)                       # Godot/assets may be absent on this machine
     if "[FAIL]" in out:
         assert code == 1 and "fix:" in out

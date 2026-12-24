@@ -411,7 +411,7 @@ def test_the_reference_server_plays_scenarios_for_its_admin_only():
     while not server.started:
         time.sleep(0.02)
     url = f"ws://127.0.0.1:{port}/ws"
-    being = RealisticWorld(url, timeout=30)
+    being = RealisticWorld(url, timeout=30, admin_token="secret")
     admin = RealisticWorld(url, admin_token="secret", timeout=30)
     try:
         being.join("Ada")
@@ -425,7 +425,7 @@ def test_the_reference_server_plays_scenarios_for_its_admin_only():
                 break
         result = admin.scenario_result()
         assert result["done"] and result["answers"]["Ilse: What is in the box?"].lower().startswith("tea")
-        with Visitor(url, name="Anna") as anna:
+        with Visitor(url, name="Anna", token="secret") as anna:
             x, y, _ = being.act("Ada", Action()).body.position
             assert admin.place("Anna", x + 0.8, y, 3.1) and admin.say_as("Anna", "hello there")
             assert not admin.say_as("Nobody", "hello")
@@ -999,7 +999,7 @@ def test_a_live_protocol_runs_through_the_research_api_and_the_world(life, tmp_p
         living = live_in_world.Living(args, live_in_world.embodied_config(args), torch.device("cpu"))
         alive = threading.Thread(target=living.run, daemon=True)
         alive.start()
-        anna = Visitor(url, name="Anna")
+        anna = Visitor(url, name="Anna", token="world-secret")
         admin = RealisticWorld(url, admin_token="world-secret", timeout=60)
         try:
             x, y, _ = world.agent(living.being.name).x, world.agent(living.being.name).y, 0

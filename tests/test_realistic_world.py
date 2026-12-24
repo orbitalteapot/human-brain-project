@@ -360,6 +360,16 @@ class GodotWorld:
         self.token_file = Path(os.environ.get("TMPDIR", "/tmp")) / f"godot-world-{self.port}.token"
         if self.token_file.exists():
             self.token_file.unlink()
+        # The being's token and the visitors file of this world alone (not the checkout's).
+        self.being_token_file = self.token_file.with_name(f"godot-world-{self.port}.being-token")
+        self.visitors_file = self.token_file.with_name(f"godot-world-{self.port}.visitors.json")
+        for stale in (self.being_token_file, self.visitors_file):
+            if stale.exists():
+                stale.unlink()
+        if "--being-token-file" not in extra:
+            extra += ["--being-token-file", str(self.being_token_file)]
+        if "--visitors-file" not in extra:
+            extra += ["--visitors-file", str(self.visitors_file)]
         command = [GODOT, "--path", str(PROJECT)]
         if render:
             command = ["xvfb-run", "-a", "-s", "-screen 0 1280x720x24"] + command + ["--rendering-driver", "opengl3"]
@@ -398,8 +408,9 @@ class GodotWorld:
         return self.log.read()
 
     def close(self) -> None:
-        if self.token_file.exists():
-            self.token_file.unlink()
+        for made in (self.token_file, self.being_token_file, self.visitors_file):
+            if made.exists():
+                made.unlink()
         import signal
 
         def signal_group(sig) -> None:
@@ -436,7 +447,7 @@ def test_godot_plain_protocol_round_trip(godot_world):
     """The reference protocol, byte for byte as world.client.RemoteWorld speaks it."""
     from websockets.sync.client import connect
     with connect(godot_world.url, max_size=None) as ws:
-        ws.send(json.dumps({"type": "join", "name": "Plain", "kind": "being", "view": 0}))
+        ws.send(json.dumps({"type": "join", "name": "Plain", "kind": "being", "view": 0, "token": godot_world.token}))
         message = json.loads(ws.recv(timeout=30))
         assert message["type"] == "observation" and message["view"] is False
         obs = Observation.from_dict(message["observation"])     # the contract's own parser, unfiltered

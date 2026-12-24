@@ -58,6 +58,24 @@
 #             normal|quiet|elsewhere|away, "people": [...]|"all", "room", "immediate", "by"}
 #             <- {"type": "household_mode", "id", "ok": true, "event", "household": status};
 #             no "mode": the status only. "hello" and "household" carry it as "household_modes".
+#
+# Who gets in, and as whom (docs/security-review.md H5; world/join_tokens.py is the reference
+# world's copy of the same rules):
+#   * the door (net_gate.gd): peers on the home network only; a browser's handshake (it has
+#     an Origin) only from the server's own origin and a home-network name; at most
+#     --max-sessions (32) sessions;
+#   * joins (net_join.gd): the being with the being token (--being-token-file, default
+#     world/realistic/.being-token, made owner-only at the first start; the life keeps a copy)
+#     or the admin token; a visitor whose name the visitors file lists (--visitors-file,
+#     default world/visitors.json, written by python -m brain.research.participants) only with
+#     their join token ("token" in the join); anyone else only with --allow-guests, as
+#     "guest N". A refused join changes nothing: {"type": "error", "error", "refused": "token"};
+#     "joined" carries the name joined as ("name") and "guest". A being never takes a visitor's
+#     or a guest's name (join or rename);
+#   * every session has a message budget (a visitor's or an unknown connection's 250 a second,
+#     a being's, a host's or the owner's 2000), a visitor's sound one of bytes (128 KB a second,
+#     rates 8-48 kHz only), and is closed after 5 refused tokens. Admin tokens are compared as
+#     SHA-256 digests of both sides.
 extends Node
 
 const C = preload("res://scripts/consts.gd")
@@ -65,6 +83,10 @@ const Scenarios = preload("res://scripts/scenarios.gd")
 const People = preload("res://scripts/people.gd")
 const Minds = preload("res://scripts/minds.gd")
 const House = preload("res://scripts/house.gd")
+const NetGate = preload("res://scripts/net_gate.gd")
+const NetJoin = preload("res://scripts/net_join.gd")
+const MAX_FAILURES := 5
+const MAX_SESSIONS := 32
 
 var world
 var server = TCPServer.new()
@@ -81,6 +103,9 @@ var _capture_queue: Array = []
 var _status: Label
 var runner = null
 var ticks = 0
+var gate = NetGate.new()
+var join = NetJoin.new()
+var max_sessions := MAX_SESSIONS
 
 
 class Session:
@@ -103,6 +128,14 @@ class Session:
 	var expect_audio = false
 	var every = 5                   # a host: ticks between perceptions
 	var last_perceived = -1000000
+	var door = null                 # net_gate.gd's Door: the peer's socket, pumped
+	var peer = ""
+	var trusted = false             # the being, a host or the owner: the larger budget
+	var admin = false               # joined with the admin token
+	var allowance = 500.0
+	var sound_allowance = 512.0 * 1024.0
+	var at = 0
+	var failures = 0
 
 
 func start(the_world, options: Dictionary) -> bool:
@@ -120,6 +153,25 @@ func start(the_world, options: Dictionary) -> bool:
 		if admin_token == "":
 			return false
 		print("Admin token (scenarios, time, placing, the remote, snapshots): %s (readable only by you; --admin-token sets one)" % admin_token_file)
+	var being_token_file = str(options.get("being_token_file", ""))
+	if being_token_file == "":
+		being_token_file = ProjectSettings.globalize_path("res://.being-token")
+	var being_token = _owner_token(being_token_file)
+	if being_token == "":
+		return false
+	var visitors_file = str(options.get("visitors_file", ""))
+	if visitors_file == "":
+		visitors_file = ProjectSettings.globalize_path("res://").path_join("../visitors.json").simplify_path()
+	join.setup(admin_token, being_token, visitors_file, bool(options.get("allow_guests", false)))
+	max_sessions = clampi(int(options.get("max_sessions", MAX_SESSIONS)), 1, 1024)
+	print("Being token (the life joins with it): %s (readable only by you; give the life a copy)" % being_token_file)
+	var known: int = join.visitors().size()
+	print("Visitors join with their join token (%s: %d known%s); guests %s" % [visitors_file, known,
+		"" if join.problem == "" else ", " + join.problem,
+		"may join as 'guest N'" if join.allow_guests else "are not let in (--allow-guests)"])
+	if not gate.start():
+		push_error("cannot open the door's loopback")
+		return false
 	asr_url = str(options.get("asr", "")).trim_suffix("/")
 	if asr_url != "" and not (asr_url.begins_with("http") and Minds.home_network(asr_url)):
 		print("No ASR: %s is not on the home network (the world never reaches the internet); visitors' voices are heard as sound only" % asr_url)
@@ -151,6 +203,11 @@ static func _owner_token(path: String) -> String:
 	# one, else a new random one written there. The file is made readable and writable by
 	# its owner only (0600) before the token goes into it.
 	var token := ""
+	if NetJoin.is_link(path):
+		# FileAccess follows links: whoever planted one would choose the token, or have it
+		# written over a file of theirs.
+		push_error("%s is a symbolic link: the token file must be a file of its own" % path)
+		return ""
 	if FileAccess.file_exists(path):
 		token = FileAccess.get_file_as_string(path).strip_edges()
 	var fresh := token.length() < 32
@@ -353,22 +410,35 @@ func _on_frame_drawn() -> void:
 # --------------------------------------------------------------- receiving --
 func _poll() -> void:
 	while server.is_connection_available():
-		var tcp = server.take_connection()
+		gate.knock(server.take_connection(), sessions.size() < max_sessions)    # net_gate.gd
+	for door in gate.poll():
 		var s = Session.new()
 		s.ws = WebSocketPeer.new()
 		s.ws.inbound_buffer_size = 4 * 1024 * 1024
 		s.ws.outbound_buffer_size = 16 * 1024 * 1024
 		s.ws.max_queued_packets = 4096
-		s.ws.accept_stream(tcp)
+		s.door = door
+		s.peer = door.peer
+		s.at = Time.get_ticks_msec()
+		if s.ws.accept_stream(door.inside) != OK:
+			door.shut()
+			continue
 		sessions.append(s)
 	var gone = []
 	for s in sessions:
+		s.door.pump_in()
 		s.ws.poll()
 		var st: int = s.ws.get_ready_state()
 		# Read what arrived even if the peer has closed since (a "leave" then a close).
 		if st != WebSocketPeer.STATE_CONNECTING:
 			while s.ws.get_available_packet_count() > 0:
 				var packet: PackedByteArray = s.ws.get_packet()
+				if not _spend(s, 1.0 if s.ws.was_string_packet() else 0.1):
+					s.ws.close(1008, "too many messages")
+					break
+				if s.failures >= MAX_FAILURES:
+					s.ws.close(1008, "too many refused tokens")
+					break
 				if s.ws.was_string_packet():
 					var parsed = JSON.parse_string(packet.get_string_from_utf8())
 					if typeof(parsed) == TYPE_DICTIONARY:
@@ -377,9 +447,11 @@ func _poll() -> void:
 						_send_text(s, {"type": "error", "error": "not a JSON object"})
 				else:
 					_binary(s, packet)
+		s.door.pump_out()
 		if st == WebSocketPeer.STATE_CLOSED:
 			gone.append(s)
 	for s in gone:
+		s.door.shut()
 		sessions.erase(s)
 		if s.kind == "visitor" and s.name != "":
 			world.leave(s.name)              # a visitor's avatar leaves with them
@@ -392,10 +464,26 @@ func _handle(s, m: Dictionary) -> void:
 	var t = str(m.get("type", ""))
 	match t:
 		"join":
-			var name_ = str(m.get("name", "")).left(40)
 			var kind = str(m.get("kind", "being"))
-			if name_ == "":
+			if str(m.get("name", "")).strip_edges() == "":
 				_send_text(s, {"type": "error", "error": "a body needs a name"})
+				return
+			# Who may join as whom (net_join.gd): refused, nothing changes, nobody is taken over.
+			var verdict: Dictionary = join.admit(kind, str(m.get("name", "")), str(m.get("token", "")) if m.get("token", null) != null else "")
+			if verdict.has("error"):
+				var refusal = {"type": "error", "error": verdict["error"]}
+				if bool(verdict.get("token", true)):
+					refusal["refused"] = "token"
+					s.failures += 1
+				_send_text(s, refusal)
+				return
+			var name_: String = str(verdict["name"])
+			var existing = world.agent(name_)
+			if existing != null and str(existing.kind) != kind and str(existing.kind) != "person":
+				_send_text(s, {"type": "error", "error": "%s is a %s here, not a %s" % [name_, existing.kind, kind]})
+				return
+			if s.name != "" and s.name != name_:
+				_send_text(s, {"type": "error", "error": "this connection has joined already"})
 				return
 			for other in sessions:
 				if other != s and other.name == name_ and other.ws.get_ready_state() == WebSocketPeer.STATE_OPEN:
@@ -409,6 +497,8 @@ func _handle(s, m: Dictionary) -> void:
 				return
 			s.name = name_
 			s.kind = kind
+			s.admin = bool(verdict.get("admin", false))
+			s.trusted = s.trusted or kind == "being" or s.admin
 			s.view = size if kind == "being" else 0
 			s.audio = bool(m.get("audio", false))
 			s.media = int(m.get("media", 0)) if m.get("media", 0) != null and kind == "being" else 0
@@ -423,7 +513,8 @@ func _handle(s, m: Dictionary) -> void:
 					runner.joined(world, name_)
 				_send_observation(s)
 			else:
-				_send_text(s, {"type": "joined", "id": world.agent(name_).id, "map": {"world": "realistic",
+				_send_text(s, {"type": "joined", "id": world.agent(name_).id, "name": name_,
+					"guest": bool(verdict.get("guest", false)), "map": {"world": "realistic",
 					"bounds": world.layout.bounds, "house": House.for_visitor(world)}, "tick_seconds": C.TICK_SECONDS,
 					"library": world.activities.library.url if world.activities != null else ""})
 		"act":
@@ -446,6 +537,9 @@ func _handle(s, m: Dictionary) -> void:
 				_send_text(s, {"type": "error", "error": "join first"})
 				return
 			var new_name = str(m.get("name", "")).strip_edges().left(40)
+			if join.taken(new_name) and not s.admin:
+				_send_text(s, {"type": "error", "error": "%s is a visitor's name: the being cannot take it" % new_name})
+				return
 			var refused: String = world.rename(s.name, new_name)
 			if refused != "":
 				_send_text(s, {"type": "error", "error": refused})
@@ -487,7 +581,14 @@ func _handle(s, m: Dictionary) -> void:
 				world.place_visitor(s.name, float(m.get("x", 0.0)), float(m.get("y", 0.0)),
 					float(m.get("heading", 0.0)), float(m.get("pitch", 0.0)))
 		"audio":
-			s.audio_rate = int(m.get("rate", 16000))
+			var rate := int(m.get("rate", 16000)) if typeof(m.get("rate", 16000)) in [TYPE_INT, TYPE_FLOAT] else 0
+			if rate < 8000 or rate > 48000:
+				s.expect_audio = false
+				_send_text(s, {"type": "error", "error": "sound is taken at 8 to 48 kHz"})
+				return
+			if s.audio_buffer.size() > 0 and rate != s.audio_rate:
+				s.audio_buffer = PackedByteArray()   # one utterance, one rate
+			s.audio_rate = rate
 			s.expect_audio = true
 		"audio_end":
 			if s.kind == "visitor" and s.audio_buffer.size() > 0:
@@ -536,10 +637,35 @@ func _host_message(s, t: String, m: Dictionary) -> void:
 		_send_text(s, {"type": "released", "name": who})
 
 
+func _spend(s, cost: float, sound: bool = false) -> bool:
+	# A session's budget: messages (a visitor's or an unknown connection's 250 a second, up to
+	# 500 at once: the visit client sends ~70 a second while its owner talks; the being's, a
+	# host's or the owner's 2000, up to 4000; a binary frame costs a tenth), or a visitor's
+	# sound in bytes (128 KB a second, up to 512 KB at once).
+	var now := Time.get_ticks_msec()
+	var seconds := float(now - s.at) * 0.001
+	s.at = now
+	var rate := 2000.0 if s.trusted else 250.0
+	var burst := 4000.0 if s.trusted else 500.0
+	s.allowance = minf(burst, s.allowance + seconds * rate)
+	s.sound_allowance = minf(512.0 * 1024.0, s.sound_allowance + seconds * 128.0 * 1024.0)
+	if sound:
+		if s.sound_allowance < cost:
+			return false
+		s.sound_allowance -= cost
+		return true
+	if s.allowance < cost:
+		return false
+	s.allowance -= cost
+	return true
+
+
 func _binary(s, packet: PackedByteArray) -> void:
 	if s.kind != "visitor" or not s.expect_audio:
 		return
 	s.expect_audio = false
+	if not _spend(s, float(packet.size()), true):
+		return                               # more sound than a voice makes: dropped
 	s.audio_buffer.append_array(packet)
 	if s.audio_buffer.size() > 16000 * 2 * 60:
 		s.audio_buffer = s.audio_buffer.slice(s.audio_buffer.size() - 16000 * 2 * 60)
@@ -549,9 +675,11 @@ func _binary(s, packet: PackedByteArray) -> void:
 # ------------------------------------------------------------------ hosting --
 func _host(s, m: Dictionary) -> void:
 	# A person-runner takes one of the people: the owner's admin token only.
-	if admin_token == "" or str(m.get("token", "")) != admin_token:
-		_send_text(s, {"type": "error", "error": "hosting people wants the admin token"})
+	if not join.is_admin(str(m.get("token", ""))):
+		s.failures += 1
+		_send_text(s, {"type": "error", "error": "hosting people wants the admin token", "refused": "token"})
 		return
+	s.trusted = true
 	var who = str(m.get("name", "")).left(40)
 	var a = world.agent(who)
 	if a == null or a.kind != "person" or a.controller == null:
@@ -601,11 +729,15 @@ func _release(who: String) -> void:
 # ------------------------------------------------------------------- admin --
 func _admin(s, t: String, m: Dictionary) -> void:
 	var reply = {"type": t, "id": m.get("id", null)}
-	if t != "hello" and (admin_token == "" or str(m.get("token", "")) != admin_token):
+	if t != "hello" and not join.is_admin(str(m.get("token", ""))):
+		s.failures += 1
 		reply["type"] = "error"
 		reply["error"] = "this world wants an admin token"
+		reply["refused"] = "token"
 		_send_text(s, reply)
 		return
+	if t != "hello":
+		s.trusted = true
 	match t:
 		"hello":
 			reply["world"] = "realistic"
