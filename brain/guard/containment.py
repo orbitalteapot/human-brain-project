@@ -12,10 +12,20 @@ using the kernel's namespaces (``unshare``):
   the repository, checkpoints, the life recording — are covered by empty in-memory
   filesystems. The Python installation is put back read-only, so the interpreter and
   its packages still work even when they live under your home.
-* **Nothing is writable but its box** and a private, size-limited ``/tmp``. The rest of
-  the filesystem is mounted read-only.
+* **Nothing is writable but its box** and a private, size-limited ``/tmp`` and
+  ``/dev/shm``. The rest of the filesystem is mounted read-only — every mount, not only
+  ``/``: a separate ``/var``, ``/srv``, ``/data`` or a NAS mount would otherwise stay
+  writable. The repository this code is in is hidden as well, wherever it lives (the
+  research record, the tokens and the checkpoints are in it).
+* **No doors out**: ``/run`` (and ``/var/run``) is covered. Unix sockets are files, and a
+  network namespace does not close them: the session bus and the systemd user manager in
+  ``/run/user/<uid>`` would start a command outside the box, and docker's socket is root.
+  The host's shared memory is not visible either: a private IPC namespace and its own
+  ``/dev/shm``.
 * **No network**: an empty network namespace, with only a loopback that is down.
-* **Its own process tree**: a PID namespace, killed as a whole when the call ends.
+* **Its own process tree**: a PID namespace with its own ``/proc`` (the machine's
+  processes and their command lines are not visible), killed as a whole when the call
+  ends.
 
 What it does not do: it is not a virtual machine. Code that exploits a kernel bug can
 still escape, and devices under ``/dev`` (a GPU) stay usable. It is the standard
@@ -79,6 +89,22 @@ done <<EOF
 $KEEP
 EOF
 mount -o remount,bind,ro / || exit 94
+# Every other mount read-only as well (all but the kernel's own and the staging area).
+while read -r _ _ _ _ m _; do
+  m=$(printf '%b' "$m")
+  case "$m" in
+    /|/proc|/proc/*|/sys|/sys/*|/dev|/dev/*|/mnt|/mnt/*) continue ;;
+  esac
+  mount -o remount,bind,ro "$m" 2>/dev/null || true
+done < /proc/self/mountinfo
+# Its own shared memory; nothing of /run (the session bus, the user's systemd, docker's
+# socket: unix sockets are files, and no network namespace closes them).
+if [ -d /dev/shm ]; then mount -t tmpfs -o "size=$TMP_SIZE,mode=1777" none /dev/shm || exit 101; fi
+for r in /run /var/run; do
+  if [ -d "$r" ] && [ ! -L "$r" ]; then
+    mount -n -t tmpfs -o size=1m,mode=0755 none "$r" && mount -n -o remount,bind,ro "$r" || exit 102
+  fi
+done
 while IFS= read -r h; do
   [ -z "$h" ] && continue
   if [ -d "$h" ]; then mount -t tmpfs -o size=1m,mode=0755 none "$h" || exit 95; fi
@@ -105,6 +131,9 @@ $HIDE
 EOF
 mount -o remount,ro /mnt || exit 98
 mount -t tmpfs -o "size=$TMP_SIZE,mode=1777" none /tmp || exit 99
+# Its own /proc: the machine's processes (their command lines, which can hold a token
+# given as an argument) are not its to see.
+mount -t proc -o nosuid,nodev,noexec proc /proc || exit 103
 export HOME=/mnt/box TMPDIR=/tmp
 cd /mnt/box || exit 100
 exec "$@"
@@ -125,6 +154,17 @@ except OSError:
     pass
 try:
     socket.create_connection(("1.1.1.1", 53), 1); failures.append("opened a network connection")
+except OSError:
+    pass
+try:
+    open(sys.argv[3], "w").write("x")      # inside its own /dev/shm: must not appear outside
+except OSError:
+    pass
+if sum(name.isdigit() for name in os.listdir("/proc")) > 16:
+    failures.append("saw the machine's processes")
+try:
+    if set(os.listdir(sys.argv[4])) - {"mount"}:     # mount(8)'s own bookkeeping aside
+        failures.append("saw the runtime folder")
 except OSError:
     pass
 try:
@@ -157,8 +197,12 @@ def python_paths() -> List[Path]:
     return kept
 
 
+#: The repository this code is in: hidden from contained code wherever it lives.
+REPOSITORY = Path(__file__).resolve().parents[2]
+
+
 def default_hidden() -> List[Path]:
-    return [Path(p) for p in {str(Path.home()), "/root", "/home"} if Path(p).exists()]
+    return [Path(p) for p in {str(Path.home()), "/root", "/home", str(REPOSITORY)} if Path(p).exists()]
 
 
 def command(argv: Sequence[str], box: Path, hide: Sequence[Path] = (),
@@ -171,7 +215,7 @@ def command(argv: Sequence[str], box: Path, hide: Sequence[Path] = (),
     keep = [str(p) for p in python_paths()]
     hidden = [str(Path(p).resolve()) for p in list(default_hidden()) + list(hide) if Path(p).exists()]
     unshare = shutil.which("unshare") or "unshare"
-    flags = ["--user", "--map-root-user", "--mount", "--net", "--pid", "--fork", "--kill-child"]
+    flags = ["--user", "--map-root-user", "--mount", "--net", "--ipc", "--pid", "--fork", "--kill-child"]
     return ([unshare, *flags, "sh", "-c", PRELUDE, "contain", str(Path(box).resolve()), tmp_size,
              str(len(keep)), *keep, str(len(hidden)), *hidden,
              str(len(writable)), *[str(Path(w).resolve()) for w in writable], *argv])
@@ -222,8 +266,17 @@ def available() -> Tuple[bool, str]:
         outside = scratch / "outside.txt"
         box = scratch / "box"
         box.mkdir()
-        result = run([sys.executable, "-I", "-c", PROBE, str(secret_dir / "key"), str(outside)],
-                     box, hide=[secret_dir], timeout=60, tmp_size="16m")
+        shared = Path("/dev/shm") / f"{scratch.name}-shm"
+        runtime = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
+        if not runtime.is_dir():
+            runtime = Path("/run")
+        try:
+            result = run([sys.executable, "-I", "-c", PROBE, str(secret_dir / "key"), str(outside),
+                          str(shared), str(runtime)],
+                         box, hide=[secret_dir], timeout=60, tmp_size="16m")
+            leaked = shared.exists()
+        finally:
+            shared.unlink(missing_ok=True)
         if result.returncode != 0:
             return False, f"namespaces are not allowed here ({(result.stderr or '').strip()[-200:]})"
         verdict = result.stdout.strip().splitlines()[-1] if result.stdout.strip() else ""
@@ -231,4 +284,7 @@ def available() -> Tuple[bool, str]:
             return False, f"containment did not hold: {verdict or 'no answer from the probe'}"
         if outside.exists() or not (box / "probe-ok").exists():
             return False, "containment did not hold: the filesystem view was wrong"
-        return True, "held: hidden files unreadable, nothing writable outside its box, no network"
+        if leaked:
+            return False, "containment did not hold: it wrote to the machine's shared memory"
+        return True, ("held: hidden files unreadable, nothing writable outside its box, no shared "
+                      "memory or runtime sockets, no network")

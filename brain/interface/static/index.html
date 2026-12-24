@@ -273,9 +273,17 @@ window.addEventListener('touchend', stopTalk);
 
 $('recall').onclick = async () => {
   const data = await (await fetch('/api/memory?top_k=6')).json();
-  $('memories').innerHTML = (data.episodes || []).length
-    ? data.episodes.map(e => `• "${e.text || '(wordless)'}" <i>(age ${(e.age_years||0).toFixed(2)}y)</i>`).join('<br>')
-    : 'nothing stored yet';
+  // What it remembers is what people said to it: text nodes only, never markup.
+  const box = $('memories');
+  box.replaceChildren();
+  const episodes = data.episodes || [];
+  if (!episodes.length) { box.textContent = 'nothing stored yet'; return; }
+  episodes.forEach((e, i) => {
+    if (i) box.append(document.createElement('br'));
+    const age = document.createElement('i');
+    age.textContent = `(age ${(Number(e.age_years) || 0).toFixed(2)}y)`;
+    box.append(`• "${e.text || '(wordless)'}" `, age);
+  });
 };
 
 (async () => {
