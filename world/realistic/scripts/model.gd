@@ -108,6 +108,7 @@ class Agent:
 	var touch_place = ""          # where on its own body a hand is (animation)
 	var lookalike_of = ""         # a person made to look like this agent
 	var pose_speed = 0.0          # a visitor's walking speed, from its client's poses
+	var senses = null              # API 3: sensors.gd Senses (its sensors and their state)
 
 	func base_z() -> float:
 		return seat_z

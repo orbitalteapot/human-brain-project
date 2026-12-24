@@ -14,6 +14,10 @@ A being (``world.client.RemoteWorld``)::
     <- {"type": "observation", ...}        after the tick that applied the action
     -> {"type": "leave"}
 
+API 3 (a robot's senses): a being that joins with ``"depth": true`` is given a depth
+image aligned with its view, one binary frame right after the view (the observation says
+``"depth": true``); ``"sensors"`` names its body's sensors (``world/sensors.py``).
+
 API 2 (activities): a being that joins with ``"media": <size>`` is given the film frames
 of a screen it watches at that size; each follows the observation (after the view) as
 one binary frame per ``Media`` with a ``frame_size``, in order, and the message says
@@ -104,10 +108,18 @@ class Hub:
             frames = []
             for m in obs.media:                     # a client that did not ask gets no bytes
                 m.frame, m.frame_size = None, 0
-        await socket.send_text(json.dumps({"type": "observation", "observation": obs.to_dict(),
-                                           "view": obs.view is not None, "frames": len(frames)}))
+        depth = obs.depth if self.beings.get(name, {}).get("depth") else None   # API 3
+        message = {"type": "observation", "observation": obs.to_dict(), "view": obs.view is not None,
+                   "frames": len(frames)}
+        if depth is not None:
+            message["depth"] = True
+        else:
+            message["observation"]["depth_size"] = 0
+        await socket.send_text(json.dumps(message))
         if obs.view is not None:
             await socket.send_bytes(obs.view)
+        if depth is not None:
+            await socket.send_bytes(depth)
         for frame in frames:
             await socket.send_bytes(frame)
 
@@ -237,8 +249,16 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
                             media = int(message.get("media") or 0)
                             if hasattr(world, "set_media"):
                                 world.set_media(name, media)
+                            # API 3: the body's sensors, and depth beside the view.
+                            if message.get("sensors") and hasattr(world, "set_sensors"):
+                                try:
+                                    world.set_sensors(name, message["sensors"])
+                                except (ValueError, TypeError) as error:
+                                    await ws.send_text(json.dumps({"type": "error", "error": str(error)}))
+                            if message.get("depth") and hasattr(world, "set_depth"):
+                                world.set_depth(name, True)
                             hub.beings[name] = {"socket": ws, "action": None, "waiting": False,
-                                                "media": media > 0}
+                                                "media": media > 0, "depth": bool(message.get("depth"))}
                             await hub.observation(name, ws)
                         else:
                             hub.visitors[name] = {"socket": ws, "forward": 0.0, "strafe": 0.0, "turn": 0.0,

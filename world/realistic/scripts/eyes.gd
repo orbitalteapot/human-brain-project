@@ -2,20 +2,46 @@
 # read back as RGB bytes, with its own reflection in every mirror (a planar reflection
 # camera per mirror, so a being sees its own body move in the glass). The same mirror
 # views also serve the owner's camera in the visit client.
+#
+# API 3 (a robot's senses, scripts/sensors.gd): with a real camera (configure), the
+# pinhole render is wider than the view and goes through shaders/camera.gdshader in a 2D
+# viewport (lens, exposure, noise, motion blur, white balance; auto-exposure and white
+# balance adapt here, from each captured frame); with depth, a second camera at the same
+# pose renders the same view, a screen quad turns its depth buffer into the sensor's
+# reading (shaders/depth.gdshader) and shaders/depth_pack.gdshader writes it through the
+# same lens as uint16 millimetres, two pixels per texel, ready for the wire.
 extends Node
 
 const C = preload("res://scripts/consts.gd")
 const SHADER = preload("res://shaders/mirror.gdshader")
+const Sensors = preload("res://scripts/sensors.gd")
+const CAMERA_SHADER = preload("res://shaders/camera.gdshader")
+const DEPTH_SHADER = preload("res://shaders/depth.gdshader")
+const PACK_SHADER = preload("res://shaders/depth_pack.gdshader")
+const V_DEPTH := 20                # the depth quad's visual layer: only depth cameras see it
 
 var viewport: SubViewport
 var cam: Camera3D
 var slot = 0
 var size = 224
 var mirror_views: Array = []
+# API 3
+var senses = null                  # sensors.gd Senses of the body these eyes belong to
+var lens: Dictionary = {}
+var post: SubViewport = null       # the camera model's output (null: the render is the view)
+var post_mat: ShaderMaterial = null
+var depth_post: SubViewport = null # the packed depth (null: no depth)
+var depth_vp: SubViewport = null
+var depth_cam: Camera3D = null
+var depth_mat: ShaderMaterial = null
+var pack_mat: ShaderMaterial = null
+var depth_env: Environment = null
+var world = null
+var frame_count = 0
 
 
 static func eye_mask(slot_: int) -> int:
-	var mask = 0xFFFFF
+	var mask = 0xFFFFF & ~C.bit(V_DEPTH)
 	mask &= ~C.bit(C.V_HEAD_BASE + slot_)
 	for k in C.MAX_VIEW_SLOTS:
 		if k != slot_:
@@ -24,7 +50,7 @@ static func eye_mask(slot_: int) -> int:
 
 
 static func reflection_mask() -> int:
-	var mask = 0xFFFFF & ~C.bit(C.V_MIRROR_WALL)
+	var mask = 0xFFFFF & ~C.bit(C.V_MIRROR_WALL) & ~C.bit(V_DEPTH)
 	for k in C.MAX_VIEW_SLOTS:
 		mask &= ~C.bit(C.V_MIRROR_BASE + k)
 	return mask
@@ -57,16 +83,24 @@ func setup(slot_: int, size_: int, builder, reflection_env: Environment) -> void
 
 func aim(xform: Transform3D) -> void:
 	cam.global_transform = xform
+	if depth_cam != null:
+		depth_cam.global_transform = xform
 
 
 func request() -> void:
 	for mv in mirror_views:
 		mv.sync()
 	viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
+	if post != null:
+		post.render_target_update_mode = SubViewport.UPDATE_ONCE
+	if depth_post != null:
+		_depth_uniforms()
+		depth_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+		depth_post.render_target_update_mode = SubViewport.UPDATE_ONCE
 
 
 func capture() -> PackedByteArray:
-	var tex = viewport.get_texture()
+	var tex = (post if post != null else viewport).get_texture()
 	if tex == null:
 		return PackedByteArray()
 	var img = tex.get_image()
@@ -75,7 +109,301 @@ func capture() -> PackedByteArray:
 	if img.get_width() != size or img.get_height() != size:
 		img.resize(size, size, Image.INTERPOLATE_BILINEAR)
 	img.convert(Image.FORMAT_RGB8)
+	if post != null:
+		_adapt(img)
 	return img.get_data()
+
+
+# ----------------------------------------------------------------- API 3: sensors --
+func configure(senses_, world_) -> void:
+	# Build (or take down) the camera model and the depth sensor for these sensors.
+	senses = senses_
+	world = world_
+	var s: Dictionary = senses.spec if senses != null else Sensors.spec(null)
+	var cam_spec: Dictionary = s.get("camera", {})
+	var ideal_camera = senses == null or senses.ideal() or Sensors.camera_ideal(cam_spec)
+	lens = Sensors.lens(cam_spec if not ideal_camera else {"hfov_deg": rad_to_deg(C.FIELD_OF_VIEW), "width": 1, "height": 1}, size)
+	var render_size: int = int(lens["render_size"])
+	viewport.size = Vector2i(render_size, render_size)
+	cam.fov = rad_to_deg(float(lens["render_fov"]))
+	for mv in mirror_views:
+		mv.viewport.size = Vector2i(render_size, render_size)
+	if ideal_camera:
+		_drop_post()
+	else:
+		_build_post(cam_spec)
+	var wants_depth = senses != null and senses.depth and str(s.get("depth", {}).get("mode", "ideal")) != "none"
+	if wants_depth:
+		_build_depth(s, render_size)
+	else:
+		_drop_depth()
+
+
+func _build_post(cam_spec: Dictionary) -> void:
+	if post == null:
+		post = SubViewport.new()
+		post.name = "camera"
+		post.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		post.disable_3d = true
+		add_child(post)
+		var rect = ColorRect.new()
+		rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+		post_mat = ShaderMaterial.new()
+		post_mat.shader = CAMERA_SHADER
+		rect.material = post_mat
+		post.add_child(rect)
+		viewport.reparent(post)            # a child viewport is drawn before its parent
+		cam.attributes = CameraAttributesPractical.new()   # its own exposure, not the engine's
+	post.size = Vector2i(size, size)
+	(post.get_child(0) as ColorRect).size = Vector2(size, size)
+	post_mat.set_shader_parameter("raw", viewport.get_texture())
+	for k in ["k1", "k2", "edge_d", "render_extent"]:
+		post_mat.set_shader_parameter(k, float(lens[k] if lens.has(k) else 0.0))
+	post_mat.set_shader_parameter("vignetting", float(cam_spec.get("vignetting", 0.0)))
+	post_mat.set_shader_parameter("full_well", float(cam_spec.get("full_well_e", 0.0)))
+	post_mat.set_shader_parameter("read_noise", float(cam_spec.get("read_noise_e", 0.0)))
+	post_mat.set_shader_parameter("out_size", float(size))
+	_exposure_uniforms(Vector2.ZERO)
+
+
+func _drop_post() -> void:
+	if post == null:
+		return
+	viewport.reparent(self)
+	post.queue_free()
+	post = null
+	post_mat = null
+	cam.attributes = null
+
+
+func _build_depth(s: Dictionary, render_size: int) -> void:
+	var d: Dictionary = s.get("depth", {})
+	if depth_post == null:
+		depth_post = SubViewport.new()
+		depth_post.name = "depth"
+		depth_post.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		depth_post.disable_3d = true
+		depth_post.transparent_bg = true
+		add_child(depth_post)
+		var rect = ColorRect.new()
+		pack_mat = ShaderMaterial.new()
+		pack_mat.shader = PACK_SHADER
+		rect.material = pack_mat
+		depth_post.add_child(rect)
+		depth_vp = SubViewport.new()
+		depth_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		depth_vp.msaa_3d = Viewport.MSAA_DISABLED
+		depth_vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
+		depth_vp.use_taa = false
+		depth_vp.use_debanding = false
+		depth_vp.positional_shadow_atlas_size = 512
+		depth_post.add_child(depth_vp)       # drawn before the packing reads it
+		depth_cam = Camera3D.new()
+		depth_cam.near = cam.near
+		depth_cam.far = cam.far
+		depth_cam.cull_mask = eye_mask(slot) | C.bit(V_DEPTH)
+		depth_cam.attributes = CameraAttributesPractical.new()
+		depth_env = Environment.new()
+		depth_env.background_mode = Environment.BG_COLOR
+		depth_env.background_color = Color(0, 0, 0)
+		depth_env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+		depth_env.ambient_light_color = Color(1, 1, 1)
+		depth_env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
+		depth_env.tonemap_exposure = 1.0
+		depth_cam.environment = depth_env
+		depth_vp.add_child(depth_cam)
+		depth_cam.current = true
+		var quad = MeshInstance3D.new()
+		var mesh = QuadMesh.new()
+		mesh.size = Vector2(2, 2)
+		quad.mesh = mesh
+		depth_mat = ShaderMaterial.new()
+		depth_mat.shader = DEPTH_SHADER
+		quad.material_override = depth_mat
+		quad.layers = C.bit(V_DEPTH)
+		quad.extra_cull_margin = 16384.0
+		quad.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		quad.position = Vector3(0, 0, -1.0)
+		depth_cam.add_child(quad)
+	var half = int(ceil(size / 2.0))
+	depth_post.size = Vector2i(half, size)
+	(depth_post.get_child(0) as ColorRect).size = Vector2(half, size)
+	depth_vp.size = Vector2i(render_size, render_size)
+	depth_cam.fov = cam.fov
+	depth_cam.global_transform = cam.global_transform
+	pack_mat.set_shader_parameter("code", depth_vp.get_texture())
+	for k in ["k1", "k2", "edge_d", "render_extent"]:
+		pack_mat.set_shader_parameter(k, float(lens[k]))
+	pack_mat.set_shader_parameter("out_size", float(size))
+	var cam_spec: Dictionary = s.get("camera", {})
+	depth_mat.set_shader_parameter("mode", Sensors.depth_mode(str(d.get("mode", "ideal"))))
+	for k in ["min_m", "max_m", "sigma_m", "sigma_rel", "sigma_quad", "disparity_sigma_px", "edge_threshold",
+			"edge_holes", "dark_threshold", "dark_holes", "shiny_holes", "transparent_holes", "texture_threshold",
+			"texture_holes", "dropout"]:
+		depth_mat.set_shader_parameter(k, float(d.get(k, 0.0)))
+	# Stereo matching works at the sensor's own resolution, not the view's.
+	depth_mat.set_shader_parameter("focal_px", float(cam_spec.get("width", size)) / 2.0
+		/ tan(deg_to_rad(float(cam_spec.get("hfov_deg", 90.0))) / 2.0))
+	depth_mat.set_shader_parameter("baseline_m", float(cam_spec.get("stereo_baseline_m", 0.0)))
+	var panes = []
+	if world != null:
+		for wid in world.layout.windows:
+			var w: Dictionary = world.layout.windows[wid]
+			if panes.size() < 32:
+				panes.append(Vector4(w["a"].x, w["a"].y, w["b"].x, w["b"].y))
+		depth_mat.set_shader_parameter("glass_band", Vector2(world.layout.window_sill, world.layout.window_top))
+	while panes.size() < 32:
+		panes.append(Vector4.ZERO)
+	depth_mat.set_shader_parameter("glass", panes)
+	depth_mat.set_shader_parameter("glass_count", mini(world.layout.windows.size(), 32) if world != null else 0)
+
+
+func _drop_depth() -> void:
+	if depth_post == null:
+		return
+	depth_post.queue_free()
+	depth_post = null
+	depth_vp = null
+	depth_cam = null
+	depth_mat = null
+	pack_mat = null
+	depth_env = null
+
+
+func _depth_uniforms() -> void:
+	# What changes from frame to frame: the noise, which mirrors are uncovered, the light.
+	frame_count += 1
+	depth_mat.set_shader_parameter("seed", float(frame_count % 9973) + float(slot) * 0.37)
+	var found = []
+	var bands = []
+	if world != null:
+		for mid in world.mirrors:
+			var m: Dictionary = world.mirrors[mid]
+			if bool(m.get("covered", false)) or found.size() >= 8:
+				continue
+			found.append(Vector4(m["a"].x, m["a"].y, m["b"].x, m["b"].y))
+			bands.append(Vector2(float(m["z0"]), float(m["z1"])))
+		if world.sky != null and world.sky.env != null:
+			depth_env.ambient_light_energy = world.sky.env.ambient_light_energy
+	var count = found.size()
+	while found.size() < 8:
+		found.append(Vector4.ZERO)
+		bands.append(Vector2.ZERO)
+	depth_mat.set_shader_parameter("mirrors", found)
+	depth_mat.set_shader_parameter("mirror_band", bands)
+	depth_mat.set_shader_parameter("mirror_count", count)
+
+
+func capture_depth() -> PackedByteArray:
+	# size x size little-endian uint16 millimetres (0 = no reading), row-major, top first.
+	if depth_post == null:
+		return PackedByteArray()
+	if not _calibrated:
+		_calibrate()
+	var tex = depth_post.get_texture()
+	if tex == null:
+		return PackedByteArray()
+	var img = tex.get_image()
+	if img == null or img.is_empty():
+		return PackedByteArray()
+	img.convert(Image.FORMAT_RGBA8)
+	var data = img.get_data()
+	if size % 2 == 0:
+		return data
+	var out = PackedByteArray()                # an odd width: drop each row's padding pixel
+	var row_bytes = img.get_width() * 4
+	for r in size:
+		out.append_array(data.slice(r * row_bytes, r * row_bytes + size * 2))
+	return out
+
+
+var _calibrated = false
+
+
+func _calibrate() -> void:
+	# Once: does this renderer turn the depth quad's output into sRGB on the way out? A
+	# reading's B code is 0.7; converted once more it reads 0.854. Pre-compensate if so.
+	var img = depth_vp.get_texture().get_image() if depth_vp != null else null
+	if img == null or img.is_empty():
+		return
+	for y in range(0, img.get_height(), maxi(1, img.get_height() / 16)):
+		for x in range(0, img.get_width(), maxi(1, img.get_width() / 16)):
+			var b = img.get_pixel(x, y).b
+			if b > 0.2:
+				depth_mat.set_shader_parameter("encode_linear", b > 0.78)
+				_calibrated = true
+				return
+
+
+func sense(tick: int, yaw: float, pitch: float) -> void:
+	# Before a frame: the head's turn since the last one smears it (motion blur).
+	if post == null or senses == null:
+		return
+	var rates = Vector2.ZERO
+	if senses.last_tick >= 0 and tick > senses.last_tick:
+		var dt = (tick - senses.last_tick) * C.TICK_SECONDS
+		rates = Vector2(C.wrap(yaw - senses.last_turn.x) / dt, (pitch - senses.last_turn.y) / dt)
+	senses.last_turn = Vector2(yaw, pitch)
+	senses.last_tick = tick
+	_exposure_uniforms(rates)
+
+
+func _exposure_split() -> Array:
+	var c: Dictionary = senses.spec.get("camera", {})
+	var want = senses.exposure * float(c.get("exposure_ref_s", 0.01))
+	var t = clampf(want, float(c.get("exposure_min_s", 1e-4)), float(c.get("exposure_max_s", 0.033)))
+	return [t, maxf(want / t, 1.0)]
+
+
+func _exposure_uniforms(rates: Vector2) -> void:
+	if post_mat == null or senses == null:
+		return
+	var c: Dictionary = senses.spec.get("camera", {})
+	var split = _exposure_split()
+	post_mat.set_shader_parameter("exposure", senses.exposure)
+	post_mat.set_shader_parameter("gain", split[1])
+	var b = Vector3(senses.balance.x * exp(senses.drift.x), senses.balance.y, senses.balance.z * exp(senses.drift.z))
+	post_mat.set_shader_parameter("balance", b)
+	var blur = Vector2.ZERO
+	if bool(c.get("motion_blur", false)):
+		blur = Vector2(absf(rates.x), absf(rates.y)) * float(split[0]) * float(lens["focal"])
+	post_mat.set_shader_parameter("blur", blur)
+	frame_count += 1
+	post_mat.set_shader_parameter("seed", float(frame_count % 9973) + float(slot) * 0.53)
+
+
+func _adapt(img: Image) -> void:
+	# Auto-exposure and white balance follow what this frame looked like, with their lag.
+	var c: Dictionary = senses.spec.get("camera", {})
+	var small = img.duplicate()
+	small.resize(8, 8, Image.INTERPOLATE_BILINEAR)
+	var mean = 0.0
+	var lin = Vector3.ZERO
+	for y in 8:
+		for x in 8:
+			var px = small.get_pixel(x, y)
+			mean += px.r * 0.2126 + px.g * 0.7152 + px.b * 0.0722
+			lin += Vector3(pow(px.r, 2.2), pow(px.g, 2.2), pow(px.b, 2.2))
+	mean /= 64.0
+	lin /= 64.0
+	var dt = C.TICK_SECONDS
+	var tau = float(c.get("ae_time_constant_s", 0.0))
+	if tau > 0.0:
+		var step = 1.0 - exp(-dt / tau)
+		var lo = float(c.get("exposure_min_s", 1e-4)) / float(c.get("exposure_ref_s", 0.01))
+		var hi = float(c.get("exposure_max_s", 0.033)) / float(c.get("exposure_ref_s", 0.01)) * float(c.get("max_gain", 1.0))
+		senses.exposure = clampf(senses.exposure * pow(float(c.get("ae_target", 0.45)) / maxf(mean, 1e-3), step), lo, hi)
+	var tau_wb = float(c.get("awb_time_constant_s", 0.0))
+	if tau_wb > 0.0:
+		var raw = Vector3(lin.x / maxf(senses.balance.x, 1e-3), lin.y / maxf(senses.balance.y, 1e-3),
+			lin.z / maxf(senses.balance.z, 1e-3)) + Vector3.ONE * 1e-6
+		var target = Vector3(clampf(raw.y / raw.x, 0.5, 2.0), 1.0, clampf(raw.y / raw.z, 0.5, 2.0))
+		var step2 = 1.0 - exp(-dt / tau_wb)
+		senses.balance += (target - senses.balance) * step2
+		var drift = float(c.get("awb_drift", 0.0))
+		if drift > 0.0:
+			senses.drift = Vector3(clampf(senses.drift.x + senses.rng.randfn(0.0, drift * sqrt(dt)), -0.15, 0.15), 0.0,
+				clampf(senses.drift.z + senses.rng.randfn(0.0, drift * sqrt(dt)), -0.15, 0.15))
 
 
 class MirrorView:
@@ -121,7 +449,7 @@ class MirrorView:
 		mirror["surfaces"][slot_] = surface
 
 	static func Eyes_reflection_mask() -> int:
-		var mask = 0xFFFFF & ~(1 << 1)
+		var mask = 0xFFFFF & ~(1 << 1) & ~(1 << 19)       # not the mirror wall, not a depth quad
 		for k in 8:
 			mask &= ~(1 << (12 + k - 1))
 		return mask

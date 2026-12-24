@@ -7,7 +7,7 @@
 extends RefCounted
 
 const PROTOCOL := 1
-const API_VERSION := 2
+const API_VERSION := 3                  # 3: a robot's senses (scripts/sensors.gd); additive
 const TICK_SECONDS := 0.2
 const DEFAULT_PORT := 8800              # the reference world server's port
 const VERBS := ["none", "grab", "drop", "put", "open", "close", "eat", "drink", "sit", "lie",

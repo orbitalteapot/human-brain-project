@@ -37,7 +37,7 @@ from . import wiring
 
 #: The ``world`` keys the brain perceives (the rest are for learning).
 INPUTS = ("words", "names", "features", "types", "mask", "body", "efference",
-          "interoception", "needs")
+          "interoception", "needs", "depth")            # depth: API 3, a depth sense only
 #: How much learning progress on an action's consequences adds to the reward.
 CURIOSITY = 1.0
 

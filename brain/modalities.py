@@ -43,6 +43,9 @@ from .config import MODALITIES, parse_modalities
 SENSES = ("hearing", "vision")
 #: Each sense's region in the brain.
 REGION = {"vision": "visual_cortex", "hearing": "auditory_cortex"}
+#: A body's senses that live inside another region (API 3): what is built for each.
+PART = {"depth": "the scene cortex's depth encoder"}
+PART_REGION = {"depth": "scene_cortex"}
 #: Each sense in the words the self uses for it.
 WORD = {"vision": "sight", "hearing": "hearing"}
 VERB = {"vision": "see", "hearing": "hear"}
@@ -67,6 +70,12 @@ def embodied(cfg) -> bool:
     scene cortex, and a motor cortex that acts (``brain/embodiment/``). Not a sense
     here: no feature host, no region-parallel placement, no loader of its own."""
     return "scene" in present(cfg)
+
+
+def has_depth(cfg) -> bool:
+    """Whether ``cfg``'s body has a depth sense (API 3): a depth encoder in its scene
+    cortex, and things' distances read from the depth image (``brain/embodiment/``)."""
+    return "depth" in present(cfg)
 # <<< embodiment
 
 
@@ -181,14 +190,15 @@ def change_modalities(payload: dict, cfg, model_keys: Iterable[str],
     fresh = sorted(keys - set(model))
     gained = [m for m in now if m not in was]
     lost = [m for m in was if m not in now]
-    regions = set(REGION.values())
+    regions = set(REGION.values()) | {PART_REGION[m] for m in gained if m in PART_REGION}
     core_new = sorted(r for r in _regions_of(fresh) if r not in regions)
     lines = [f"This brain was made with {text(was)}; it is loaded with {text(now)}."]
     if gained:
         lines.append(
             f"It GAINS {text(gained)}: "
             + "; ".join(f"the {REGION[m].replace('_', ' ')} is built fresh and starts "
-                        f"untrained" for m in gained if m in REGION)
+                        f"untrained" if m in REGION else f"{PART[m]} is built fresh and starts "
+                        f"untrained" for m in gained if m in REGION or m in PART)
             + (f", and what {text(gained)} brings into the core is new too "
                f"({', '.join(core_new)})" if core_new else "")
             + f" ({len(fresh)} tensors in all).")

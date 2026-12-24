@@ -11,6 +11,7 @@
 #   --library URL (the owner's library service: python -m world.library serve) --quit-after SECONDS
 #   --household PATH (the household file; default world/household.json, which the reference world
 #   reads too: the people, and each person's model, "mind" — the one place it is configured)
+#   --sensors ideal|current|optimus_like (API 3: the sensors every being has unless its join says)
 extends Node3D
 
 const C = preload("res://scripts/consts.gd")
@@ -75,6 +76,7 @@ func _ready() -> void:
 		"smooth": args.has("local"),
 		"library": str(args.get("library", "")),
 		"household": str(args.get("household", "")),
+		"sensors": str(args.get("sensors", "")),      # API 3: every being's sensors (scripts/sensors.gd)
 	}
 	if args.has("assets"):
 		opts["assets_dir"] = str(args["assets"])
