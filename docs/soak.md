@@ -233,7 +233,8 @@ dropped, the newest is held in memory, and the rest is read from disk when asked
 * `Mind.decisions` (`Decisions`): `len` counts every choice and positions count from its
   first, so `decisions[start:]` (`InstrumentAudit`) and `decisions[-12:]` (`/mind`) read as they
   did. The newest 1,024 are in memory (~2.4 KB each: ~2.5 MB, flat); each decision is appended,
-  as it is made, to `<checkpoint>.mind.decisions.jsonl` beside `mind.pt` (~1.15 KB a row), cut
+  as it is made, to `<checkpoint>.mind.decisions.log` (JSON lines) beside `mind.pt` (~1.15 KB a
+  row; not `.jsonl`, so a fork copies it with the rest of the Mind, not leaving it out as a log), cut
   back to the newest 20,000 (`MAX_DECISIONS`) once it holds twice that. Iterating gives those
   20,000, read from the file: what `mind.pt` always kept, so what the battery reads on a fork,
   `/aware`, `instrument_value` and the night's status give the same results as before. `mind.pt`
@@ -543,7 +544,7 @@ moment vectors and the episodic rings do (scaled below).
 | lifelog | 10-160 B a tick | 4-60 MB | 1.5-21 GB | its embedder is 128 wide on any brain |
 | moment vectors (`memory/episodes/d2560`) | 0.02-0.37 moments a tick | 7k-132k moments: 35 MB-0.7 GB | 13-245 GB | 5 KB each at width 2,560; the index is `rows.i64` (8 B each), nothing per moment in memory (8) |
 | logs beside the checkpoint (`*.jsonl`) | 47-436 B a tick | 17-157 MB | 6-57 GB | a file a day, earlier days in `<checkpoint>.logs/` (8); not copied into forks (D, fixed) |
-| `Mind.decisions` | 0.01-0.21 a tick | 4k-76k | | in memory the newest 1,024 (~2.5 MB, flat); the newest 20,000 in `.mind.decisions.jsonl` (23-46 MB: cut back at twice that); every one in the decision log (8) |
+| `Mind.decisions` | 0.01-0.21 a tick | 4k-76k | | in memory the newest 1,024 (~2.5 MB, flat); the newest 20,000 in `.mind.decisions.log` (23-46 MB: cut back at twice that); every one in the decision log (8) |
 | transcript (`memory/episodes/transcripts`) | 0.02-0.29 turns a tick | 6k-106k turns: 1-14 MB | 0.3-5 GB | ~130 B a turn, appended at a save (8); in memory whole, ~300 B a turn: 2-32 MB a day, until a restart (open) |
 | episodic ring (`world.episodes`) | 0.008-0.07 episodes a tick | 3k-25k | full (1M) in 40 days to a year | then 5.4 GB a file at every save; two files (fix 1, F) |
 | checkpoint generations | 3 kept | | | 3 x (31-73 GB) with optimizer state |

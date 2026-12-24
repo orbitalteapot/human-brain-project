@@ -357,8 +357,8 @@ class Decisions:
     decision log beside the checkpoint (``<checkpoint>.decisions.jsonl`` and its kept
     days, ``brain/agency/logs.py``), which holds every choice, ``report`` included.
 
-    Once the Mind has a home (``attach``: ``<checkpoint>.mind.decisions.jsonl``, beside
-    ``mind.pt``), each decision is appended to that file as it is made and only the newest
+    Once the Mind has a home (``attach``: ``<checkpoint>.mind.decisions.log``, JSON lines
+    beside ``mind.pt``), each decision is appended to that file as it is made and only the newest
     ``hot`` are held in memory; the rest of the ``keep`` are read from the file when a
     measure asks for them (the battery, ``/aware``, the night's status). The file is cut
     back to the newest ``keep`` once it holds twice that. Without a home (a Mind made for a
@@ -1716,10 +1716,13 @@ class Mind:
 
 def decisions_path(mind_file) -> Path:
     """Where a Mind saved at ``mind_file`` (``<checkpoint>.mind.pt``) keeps its decisions:
-    ``<checkpoint>.mind.decisions.jsonl``."""
+    ``<checkpoint>.mind.decisions.log``, JSON lines. Not ``.jsonl``: a fork leaves the logs
+    beside the checkpoint out (``brain/research/fork.py``), and a fork's battery reads these.
+    It is appended in place, so a kept fork's runs copy it rather than share it by a link;
+    forgetting redacts it as text (``.log``)."""
     mind_file = Path(mind_file)
     stem = mind_file.name[:-3] if mind_file.name.endswith(".pt") else mind_file.name
-    return mind_file.with_name(stem + ".decisions.jsonl")
+    return mind_file.with_name(stem + ".decisions.log")
 
 
 def _thinking():

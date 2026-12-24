@@ -453,7 +453,8 @@ def test_the_logs_beside_the_checkpoint_are_kept_a_day_a_file(tmp_path):
     """``<checkpoint>.decisions.jsonl`` and the rest were one file each for the whole life,
     copied into every fork. A row appended on a later day moves the file aside whole, to
     ``<checkpoint>.logs/<kind>/<day>.jsonl``; ``load_records`` reads the days back in
-    order; a fork copies the files beside the checkpoint, not the folder of days."""
+    order. A fork leaves the logs and their days out, but copies the Mind's decisions,
+    which its battery reads."""
     import time as clock
 
     from brain.agency import logs
@@ -475,9 +476,13 @@ def test_the_logs_beside_the_checkpoint_are_kept_a_day_a_file(tmp_path):
     assert not path.exists()
     assert [row["n"] for row in load_records(path)] == [0, 1, 2, 3]
     logs.append(path, [{"n": 4}])
+    from brain.agency.mind import decisions_path
+
+    (tmp_path / "life.pt.mind.pt").write_bytes(b"policy")
+    decisions_path(tmp_path / "life.pt.mind.pt").write_text('{"n": 0}\n')
     copied = {to for _, to in Source.of(checkpoint, state=tmp_path / "world.state").files()}
-    assert "checkpoints/life.pt.decisions.jsonl" in copied
-    assert not [to for to in copied if ".logs" in to]
+    assert not [to for to in copied if ".logs" in to or to.endswith(".jsonl")]   # logs: a fork's nights only
+    assert f"checkpoints/{decisions_path(checkpoint.name + '.mind.pt').name}" in copied   # its battery reads them
 
 
 def test_log_rows_waiting_for_a_save_are_written_not_dropped(tmp_path, monkeypatch):

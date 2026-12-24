@@ -295,7 +295,7 @@ def checkpoint_files(folder: Path, name: str) -> Dict[str, int]:
             out["episodes"] += size
         elif ".state" in n:
             out["mind_state"] += size
-        elif n.endswith(".mind.pt") or n.endswith(".mind.decisions.jsonl"):
+        elif n.endswith(".mind.pt") or n.endswith(".mind.decisions.log"):
             out["mind"] += size
         elif n.endswith(".jsonl"):
             out["logs_jsonl"] += size
