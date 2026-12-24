@@ -72,7 +72,10 @@ The owner does this with you once, before your first visit.
    owner decides whether to change it for everyone.
 
 To see what is kept about you at any time, ask the owner (`participants show R01
---holdings`). To withdraw, tell the owner; you need not give a reason.
+--holdings`). To withdraw, tell the owner; you need not give a reason. After that, a
+session or a visit under your name is refused, saying you withdrew. To take part again,
+you consent again: you are registered anew, with a new pseudonym and a new join token.
+Your old pseudonym stays with what was forgotten and is never given back.
 
 ## 4. Your PC
 
@@ -510,8 +513,9 @@ notes that carry their name or pseudonym (consent.md, "What being forgotten cann
 | You see | It means | Do |
 |---|---|---|
 | `refused` when you join the house | wrong or missing join token, or a name other than the one it was issued for | check `--name` and `--join-token-file`; ask the owner for a new token |
+| `... withdrew from the research and was forgotten` | the name is one of someone who withdrew (a join or a session) | they take part again only by consenting again; the owner registers them anew |
 | `HTTP 401, the token was refused` | wrong research token | copy `research.token` again |
-| 403 | not on the home network, a name the page does not accept, or a participant who withdrew | use the Spark's address or short name |
+| 403 | not on the home network, a name the page does not accept, a participant who withdrew, or one of the household and a registered person under one name | use the Spark's address or short name; name the participants as the registry has them |
 | 423, `PAUSED` | a welfare rule ended a session; research waits for its next night | stop; tell the owner |
 | 404 on end | the session is not open (already ended) | `python -m brain.research sessions` on the Spark |
 | 409 from the research page | the chain does not verify | tell the owner at once |

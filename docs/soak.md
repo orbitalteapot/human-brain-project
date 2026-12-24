@@ -333,7 +333,7 @@ tick does not, so what it learns about when to think, ask or consult in conversa
 from the page (and the night's practice). Bounded now (6); whether to call it is the Mind's
 owner's decision.
 
-**J. One who withdrew is admitted again, as a stranger** (`brain/research/participants.py`,
+**J (fixed). One who withdrew is admitted again, as a stranger** (`brain/research/participants.py`,
 `record.check_participants`). Withdrawing re-keys their entry `[forgotten] R02`, so the
 registry no longer knows the name, and `begin` with them as a participant is accepted with a
 note ("Quinlan is not in the participants registry ... taking part without a pseudonym or a
@@ -342,6 +342,19 @@ researcher --consent-version 1`, `participants withdraw Quinlan --yes ...`, then
 `POST /api/research/sessions {"title": "x", "participants": [{"name": "Quinlan"}]}` answers 200.
 Suggested: keep a keyed digest of each withdrawn name (an HMAC with a secret kept beside the
 registry, not the name) and refuse a `begin` that matches one.
+*Fixed:* withdrawing keeps a salted digest of the name in the registry (`withdrawn_names`,
+apart from the `[forgotten]` entry: no pseudonym, no date beside it) and in the visitors file.
+A session naming them is refused (403, saying they withdrew; `Registry.check`, through
+`record.check_participants`), and so is a visitor's join under the name, in both worlds
+(`world/join_tokens.py`, `net_join.gd`). They come back only by consenting again
+(`participants add`): a new pseudonym, never the old one, and the digest goes. The salt is in
+the files, not in a secret apart: the world PC must test names too, and the visitors file is
+read where the registry is. One of the household under a registered person's name, or the
+other way round, is refused too. `participants refuse NAME` adds the digest for a withdrawal
+made before. Docs: `docs/research/governance.md`, "Someone who withdrew". Tests:
+`tests/test_research_join.py` (`test_one_who_withdrew_is_refused_by_name_until_they_consent_again`,
+`test_one_of_the_house_is_not_taken_for_a_registered_person`), `tests/test_security_join.py`
+(`test_a_join_under_the_name_of_one_who_withdrew_is_refused_saying_so`).
 
 **K. A session nobody ends stays open for ever** (`brain/research/record.py`, `service.py`). The
 soak's first version left the session that admitted the withdrawn researcher open: from then on

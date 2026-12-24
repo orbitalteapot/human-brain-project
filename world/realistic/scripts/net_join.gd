@@ -9,10 +9,17 @@
 #     SHA-256 of each person's join token; re-read when it changes) joins only with that
 #     person's join token; the admin token joins under any name (the owner);
 #   * as anyone else: only with --allow-guests, as "guest 1", "guest 2", ...
+#   * never, as a visitor, under the name of someone who withdrew: the visitors file keeps a
+#     salted digest of each such name ("withdrawn": {"salt", "names"}; name_digest, as
+#     world/join_tokens.py computes it), and the refusal says they withdrew, whatever the
+#     token; a name the file lists as a visitor again (they consented again) joins as before.
 # Tokens are compared as SHA-256 digests of both sides.
 extends RefCounted
 
 const GUEST := "guest "
+# A visitor's join under the name of someone who withdrew is refused with this
+# (world/join_tokens.py, WITHDREW).
+const WITHDREW := "%s withdrew from the research and was forgotten: they visit again only after consenting again, with the new join token that gives them (and the visitors file copied to the world PC again)"
 
 var admin_digest := ""
 var being_digest := ""
@@ -21,6 +28,8 @@ var allow_guests := false
 var guests := 0
 var problem := ""                       # why the visitors file cannot be used, if so
 var _table: Dictionary = {}             # lower-case name -> [name, sha256]
+var _withdrawn_salt := ""               # the names of people who withdrew: their digests' salt
+var _withdrawn: Dictionary = {}         # digest -> true
 var _stamp := -2
 
 
@@ -32,6 +41,15 @@ static func digest(token: String) -> String:
 static func same(token: String, stored: String) -> bool:
 	var d := digest(token)
 	return d != "" and stored != "" and d == stored
+
+
+# A name as the visitors file keeps the names of people who withdrew: SHA-256 of
+# "salt:name", the name stripped and lower-cased (world/join_tokens.py, name_digest).
+static func name_digest(name_: String, salt: String) -> String:
+	var folded := name_.strip_edges().to_lower()
+	if folded == "" or salt == "":
+		return ""
+	return (salt + ":" + folded).sha256_text()
 
 
 static func is_guest_name(name_: String) -> bool:
@@ -81,6 +99,8 @@ func visitors() -> Dictionary:
 		return _table
 	_stamp = stamp
 	_table = {}
+	_withdrawn_salt = ""
+	_withdrawn = {}
 	problem = ""
 	if link:
 		problem = "%s is a symbolic link: not trusted" % visitors_file
@@ -97,7 +117,22 @@ func visitors() -> Dictionary:
 		var sha := str(entry.get("sha256", "")).strip_edges().to_lower() if typeof(entry) == TYPE_DICTIONARY else ""
 		if str(name_).strip_edges() != "" and sha.length() == 64 and sha.is_valid_hex_number():
 			_table[str(name_).strip_edges().to_lower()] = [str(name_).strip_edges(), sha]
+	var gone = parsed.get("withdrawn", {})
+	if typeof(gone) == TYPE_DICTIONARY and typeof(gone.get("names", [])) == TYPE_ARRAY:
+		_withdrawn_salt = str(gone.get("salt", "")).strip_edges()
+		for d in gone.get("names", []):
+			var low := str(d).strip_edges().to_lower()
+			if low.length() == 64 and low.is_valid_hex_number():
+				_withdrawn[low] = true
 	return _table
+
+
+func withdrew(name_: String) -> bool:
+	# The name of someone who withdrew, and not listed as a visitor again.
+	if visitors().has(name_.strip_edges().to_lower()):
+		return false
+	var d := name_digest(name_, _withdrawn_salt)
+	return d != "" and _withdrawn.has(d)
 
 
 func registered(name_: String) -> bool:
@@ -124,6 +159,8 @@ func admit(kind: String, name_: String, token: String) -> Dictionary:
 		return {"name": wanted, "admin": admin, "guest": false}
 	if kind != "visitor":
 		return {"error": "a body joins as a 'being' or a 'visitor'", "token": false}
+	if wanted != "" and withdrew(wanted):
+		return {"error": WITHDREW % wanted, "token": false}
 	if admin:
 		return {"name": wanted, "admin": true, "guest": false} if wanted != "" else {"error": "a body needs a name", "token": false}
 	var known = visitors().get(wanted.to_lower(), null) if wanted != "" else null

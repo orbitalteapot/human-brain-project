@@ -262,7 +262,10 @@ protocol's rows, through `brain.research.rows.accept`), `GET /api/research/alert
   nothing is paused), writes a `welfare.resume` row. The pause is read from the record, so
   a restart keeps it (`record.py`).
 * **Participants** are checked against `research/participants.json` when it exists: one
-  who withdrew is refused (403, by pseudonym); a name the registry does not have may take
+  who withdrew is refused (403), by pseudonym or by the salted digest the registry keeps
+  of their name, and the answer says they withdrew and come back only by consenting
+  again; so is one of the household named by a registered person's name, or the other
+  way round (`governance.md`, "Participants"). A name the registry does not have may take
   part, with a `note` row in the session saying so.
 * `GET /api/research/alerts?n=20`: `{"alerts": the welfare monitor's newest alerts,
   "paused": the pause or null}`.
@@ -390,4 +393,6 @@ anchors, the accounts script and the system units.
 takes a protocol's rows and only those; sustained pain ends the session with reason
 `welfare` and a live protocol waiting in it stops at once; sessions then answer 423 until
 the next night's report or the owner's `resume`, through a restart and from the command
-line; a withdrawn participant is refused and an unknown one noted.
+line; a withdrawn participant is refused and an unknown one noted; one who withdrew is
+refused by name (the registry keeps only a salted digest of it) until they consent again,
+under a new pseudonym; one of the household is not taken for a registered person.

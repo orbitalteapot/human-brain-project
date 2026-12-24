@@ -181,7 +181,10 @@ chance anywhere: the same moments give the same choices.
 - **Participants.** `Living._session_participants()` reads the names of the open
   sessions' participants from the life's research record when it has one
   (`ResearchRecord.open_sessions`), the household's role excepted; without a record, no
-  one is a participant.
+  one is a participant. A session cannot name one of the household by a registered
+  person's name, nor a visitor by the name of one of the household: it is refused
+  (`governance.md`, "Participants"), so a person of the house is never taken for a
+  researcher here, nor the other way round.
 - **Weights.** `Weights` in the module; a life's are `living.addressee.weights`, and
   `Weights.from_dict({...})` makes a set from a settings file (the defaults, with the
   named ones changed). `living.addressee.explain()` gives the last moment's lines with

@@ -195,8 +195,13 @@ How a join token gets from the owner to the world and the visit client:
 **A new token.** `python -m brain.research.participants token R01` issues a new token and
 rewrites the visitors file. The old token stops working once the new file is on the
 world PC. **Withdrawing** (`participants withdraw R01`) deletes the token file and the
-digest, and takes the name out of the visitors file. Copy the file to the world PC again
-so the name leaves the world PC too. `participants visitors` rewrites the file on its own.
+digest, and takes the name out of the visitors file, which keeps instead a salted digest
+of it (`"withdrawn": {"salt", "names"}`; never the name). Copy the file to the world PC
+again so the name leaves the world PC too. From then on a visitor's join under that name
+is refused, with any token (the owner's too) and with guests let in, and the refusal says
+they withdrew. They come back only by consenting again: a new registration, a new
+pseudonym and a new token, and the digest leaves the file (`governance.md`, "Someone who
+withdrew"). `participants visitors` rewrites the file on its own.
 
 **Guests.** A guest of the record (someone who consented, role `guest`) is a registered
 person and joins with their own token. `--allow-guests` is for unregistered visitors. They
