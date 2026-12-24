@@ -28,7 +28,8 @@
 #                       clone with this .venv's python, which it cannot change.
 #   /srv/hbp/research   the record: hbp-record:hbp-research, folders 2750, files 0640.
 #   /etc/hbp            life.env (root:hbp-life 0640: the life reads its settings and cannot
-#                       change them), record.env (the owner's account, where anchors go),
+#                       change them), record.env (root:hbp-research 0640: the owner's account,
+#                       where anchors go),
 #                       welfare.toml (the welfare rules the writer runs), web-gateway.toml
 #                       (root:hbp-web 0640), web-blocklist.txt and web-names.txt (the owner's
 #                       own blocklist and names to strip; root-owned, the gateway reads them).
@@ -292,10 +293,13 @@ fi
 if [ ! -e "$ETC/record.env" ]; then
     if [ "$DRY" = 1 ]; then say "+ write $ETC/record.env (HBP_OWNER=$OWNER)"; else
         sed "s/^HBP_OWNER=.*/HBP_OWNER=$OWNER/" "$HERE/systemd/system/record.env.example" > "$ETC/record.env"
-        chmod 0644 "$ETC/record.env"
     fi
     say "wrote $ETC/record.env: set ANCHOR_TARGETS (where the daily anchor goes)"
 fi
+# Systemd reads it as root; you (in hbp-research) may read it; the life's account may not, even
+# outside its units (where InaccessiblePaths hides it): where the anchors go is not its to know.
+run chown root:hbp-research "$ETC/record.env"
+run chmod 0640 "$ETC/record.env"
 if [ ! -e "$ETC/welfare.toml" ] && [ -e "$RECORD/welfare.toml" ]; then
     run install -o root -g root -m 0644 "$RECORD/welfare.toml" "$ETC/welfare.toml"
 fi

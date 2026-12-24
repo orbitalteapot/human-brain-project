@@ -131,3 +131,34 @@ def test_the_pause_names_the_owners_commands_that_lift_it():
     message = _pause({"seq": 3, "t": 0.0, "data": {"rule": "pain", "sessions": ["s"]}})["message"]
     assert "python -m brain.research.recorder resume --reason TEXT" in message
     assert "python -m brain.research resume --life http://127.0.0.1:8080 --reason TEXT" in message
+
+
+def test_an_account_the_gateway_refuses_is_told_so_not_a_broken_pipe(tmp_path):
+    # A third account asking the web gateway saw "the web gateway stopped answering
+    # (BrokenPipeError ...)": the gateway sends its refusal and closes before the client's
+    # hello is written. The client now reads the refusal that is waiting.
+    import os
+
+    import pytest
+
+    from world.web_gateway import Gateway, GatewayRefused, GatewayServer, WebClient
+
+    path = tmp_path / "w.sock"
+    if len(os.fsencode(str(path))) > 100:
+        pytest.skip("the temporary folder's path is too long for a Unix socket")
+    gateway = Gateway({"searxng": "", "ports": None}, log=lambda text: None)
+    server = GatewayServer(gateway, path, life_uids=[os.getuid() + 4321], log=lambda text: None).start()
+    try:
+        for _ in range(30):                                     # the race: either order of events
+            with pytest.raises(GatewayRefused, match="may not use the web gateway"):
+                WebClient(path, timeout=5).call("search", query="rain")
+    finally:
+        server.stop()
+
+
+def test_record_env_is_not_the_lifes_to_read_by_its_mode(tmp_path):
+    # It was 0644: only the life's units' InaccessiblePaths kept it from the life's account.
+    out = _dry_accounts(tmp_path)
+    assert "+ chown root:hbp-research /etc/hbp/record.env" in out
+    assert "+ chmod 0640 /etc/hbp/record.env" in out
+    assert 'chmod 0644 "$ETC/record.env"' not in (REPO / "deploy" / "accounts.sh").read_text()

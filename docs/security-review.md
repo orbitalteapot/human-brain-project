@@ -96,7 +96,7 @@ and `brain/research/anchor.py` (`docs/setup.md`, step 5):
   record's account's home and `/etc/hbp/record.env` inaccessible, and home addresses only
   (`IPAddressDeny=any` with the private ranges allowed). Its settings (`/etc/hbp/life.env`)
   are root's, readable by it. It gets its own copy of what it legitimately uses: the
-  world's admin token, the research API's token, and (if the owner gives one) a device
+  world's being token (never its admin token: H5), the research API's token, and (if the owner gives one) a device
   registry of the devices that serve it. It runs the owner's `.venv`, which it cannot
   change (no `.pth` of its own in the interpreter that the writer runs).
 * **The record is written by `hbp-record`** (`recorder.py`), which owns `/srv/hbp/research`
@@ -116,7 +116,7 @@ and `brain/research/anchor.py` (`docs/setup.md`, step 5):
   refuses any other account, and the newest anchor is under 26 hours old.
 
 What remains: the being's code still runs uncontained *inside the life's account* — it can
-do anything `hbp-life` can (its own files, the world's admin token, the home network, its
+do anything `hbp-life` can (its own files, the world's being token, the home network, its
 devices; a `night` report row it writes lifts the welfare pause early, since the writer
 cannot know the night happened). Recommendation 4 below stands, and matters more now:
 whoever loads the life's files runs what the life wrote. So forgetting, which spans both

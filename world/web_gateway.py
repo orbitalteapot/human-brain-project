@@ -1179,12 +1179,22 @@ class WebClient:
             except OSError as error:
                 raise GatewayError(f"the web gateway at {self.socket_path} did not answer ({error})") from None
             for request in ({"op": "hello"}, {"op": op, **arguments}):
+                unsent: Optional[OSError] = None
                 try:
                     send_message(conn, request, timeout=self.timeout)
+                except OSError as error:
+                    # A refused account's refusal is sent before the gateway closes: it may be
+                    # waiting to be read though our request could no longer be written.
+                    unsent = error
+                try:
                     reply = receive_message(conn, 32 << 20, timeout=self.timeout)
                 except OSError as error:
+                    error = unsent or error
                     raise GatewayError(f"the web gateway stopped answering ({type(error).__name__}: "
                                        f"{error})") from None
+                if unsent is not None and not (isinstance(reply, dict) and not reply.get("ok")):
+                    raise GatewayError(f"the web gateway stopped answering ({type(unsent).__name__}: "
+                                       f"{unsent})")
                 if not isinstance(reply, dict):
                     raise GatewayError("the web gateway closed the connection")
                 if not reply.get("ok"):
