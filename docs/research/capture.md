@@ -240,8 +240,9 @@ protocol's rows, through `brain.research.rows.accept`), `GET /api/research/alert
 * **The token** is `research/.token`: made at the life's first start, owner-only (0600;
   made owner-only again if someone loosened it), and reused after
   (`world.hosting.owner_token`, as the owner's other token files). Give each researcher a
-  copy, owner-only on their PC too (`scp spark:hbp/research/.token ~/.hbp/research-token
-  && chmod 600 ~/.hbp/research-token`). `talk.py` makes none: it serves no API.
+  copy, owner-only on their PC too (`scp spark:human-brain-project/research/.token
+  ~/hbp/research.token && chmod 600 ~/hbp/research.token`; under the life's own account
+  the record's copy is `/srv/hbp/research/.token`). `talk.py` makes none: it serves no API.
 * **Every call** needs `Authorization: Bearer <token>` (compared in constant time); 401
   without it.
 * **The home network only** (`world/home_network.py`: private, loopback, link-local and
@@ -266,7 +267,8 @@ protocol's rows, through `brain.research.rows.accept`), `GET /api/research/alert
 * `GET /api/research/alerts?n=20`: `{"alerts": the welfare monitor's newest alerts,
   "paused": the pause or null}`.
 * `POST /api/research/rows` takes only `scenario`, `measure`, `protocol.step`,
-  `perturbation` and `experiment` (`rows.py`); any other kind is 400.
+  `perturbation`, `experiment`, `household`, `prereg` and `coding` (`rows.py`); any other
+  kind is 400.
 * Rows come back without their salts (the salts never leave the record: they are what
   makes forgotten words unrecoverable). `state` is the newest `state` row, or `{}`.
 * Beginning or ending a session takes the life's lock, so what may be learned from

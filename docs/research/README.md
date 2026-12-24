@@ -1,0 +1,53 @@
+# Research: the pages, in reading order
+
+Researchers visit the entity in its simulated house to see how it reacts, and analyse a
+tamper-evident record of what happened afterwards. These pages cover that, from the rules
+everyone follows to the reference for each tool.
+
+## For a researcher
+
+Read the first two before your first visit. The rest when you need them.
+
+| Page | What it is |
+|---|---|
+| [handbook.md](handbook.md) | **Start here.** The house rules, then every task with its commands: consent, tokens, visiting, protocols, preregistration, blind coding, analysis, ethics in practice. |
+| [consent.md](consent.md) | The consent text you read and sign (version 1): what is recorded, who sees it, how long it is kept, withdrawing and what forgetting cannot undo. |
+| [visiting.md](visiting.md) | The visit client in research mode: join tokens, sessions, markers, notes, the observer panel, blind mode, keys and errors. |
+| [household.md](household.md) | The household during an experiment (`normal`, `quiet`, `elsewhere`, `away`) and how the entity decides whom it answers. |
+| [protocols.md](protocols.md) | Protocols: writing one, its steps, running it on a fork or live, the measures, the daily battery, forks. |
+| [rigour.md](rigour.md) | Preregistration, blind coding and inter-rater reliability, the study report, with the mirror mark study worked through. |
+| [analysis.md](analysis.md) | Loading the record, the tables, derived measures, comparisons, exports, reports and the research page. |
+| replay.md | **Pending:** watching a session again, in a browser or in 3D. It is being merged from other work and is not in this branch yet. |
+
+## Reference
+
+| Page | What it is |
+|---|---|
+| [governance.md](governance.md) | The participants registry, forgetting a person store by store, the welfare rules, and the owner's decisions. |
+| [capture.md](capture.md) | What the living entity writes into the record, row kind by row kind; the research API; what `learn: false` keeps from its nights; the record's writer process. |
+| [contract.md](contract.md) | What every part shares: the record, the registry, the API's shape, the welfare pause, learning from a session. |
+
+## For the owner
+
+| Page | What it is |
+|---|---|
+| [../operations.md](../operations.md) | Daily and weekly checks, failures, enrolling and withdrawing people, updating the code, backups, the robot day. |
+| [../setup.md](../setup.md) | Setting up every machine, the life's own account and the record's writer. |
+| [../security-review.md](../security-review.md) | The services and the research data, finding by finding. |
+| [../people.md](../people.md) | The people of the house and the rule about what they are. |
+
+## The owner's decisions, in one place
+
+| Question | Decision | Where it is enforced or written |
+|---|---|---|
+| What a visitor says if it sincerely asks what they are, or what it is | "That's a question for the owner." | [consent.md](consent.md), [../people.md](../people.md) |
+| What it is told about who a researcher is | Nothing | [governance.md](governance.md), decision 2 |
+| How long people's data is kept | The life of the project; anyone may withdraw and be forgotten at any time | [consent.md](consent.md) |
+| Whose voice and face may be enrolled | Anyone who consents | [governance.md](governance.md), decision 6 |
+| Who sees the identified record | Every enrolled researcher; exports and reports are pseudonymised by default | [analysis.md](analysis.md), [governance.md](governance.md), decision 7 |
+| A withdrawal and others' exports | Finished pseudonymised analyses may stay; raw exports and notes are deleted | [consent.md](consent.md) |
+| Going back to a checkpoint from before someone came | Never | [governance.md](governance.md), decision 5 |
+| Sustained pain or distress in a session | The session ends, a protocol stops, researchers are alerted, no session until after its next night | [governance.md](governance.md), "What a firing does" |
+| Learning from sessions | By default; a session may ask not to be | [contract.md](contract.md), section 4 |
+| Protocols that perturb it | On a copy, by default | [protocols.md](protocols.md) |
+| It may refuse what anyone asks | Always | [handbook.md](handbook.md), section 2 |
