@@ -370,6 +370,11 @@ class SimDriver(RobotDriver):
         error = _wrap(math.atan2(aim[1] - agent.y, aim[0] - agent.x) - agent.heading)
         wz = max(min(error * 2.5, turn_limit), -turn_limit)
         vx = speed_limit * skill.speed * max(0.0, math.cos(error)) if abs(error) < 0.9 else 0.0
+        # It slows as it arrives, as a robot's navigation does: never faster than it can stop
+        # in the way left (within its acceleration), so it does not run up to what it goes to.
+        points = [(agent.x, agent.y)] + (run.path or [goal])
+        left = sum(math.dist(a, b) for a, b in zip(points, points[1:])) - arrive
+        vx = min(vx, max(math.sqrt(2.0 * self._limits[2] * max(left, 0.0)), 0.1))
         tick, x, y = run.last_progress
         if run.ticks - tick >= 15:
             if math.dist((x, y), (agent.x, agent.y)) < 0.05 and vx > 0:

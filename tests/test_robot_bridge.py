@@ -571,8 +571,13 @@ def test_the_ros2_skeleton_loads_without_ros2_and_says_what_it_needs():
 def test_sim_to_real_flags_a_gap(tmp_path):
     from world.robot import sim2real
 
-    scripts = [s for s in sim2real.load_scripts() if s["name"] == "walk-the-hall"]
-    rows = sim2real.run(REPO / "world/robot/sim.toml", scripts, runs=1, log=quiet)
+    scripts = [s for s in sim2real.load_scripts() if s["name"] in ("walk-the-hall", "fetch-cup")]
+    every = sim2real.run(REPO / "world/robot/sim.toml", scripts, runs=1, log=quiet)
+    fetch = sim2real.statistics_of(every)["fetch-cup"]                # the body file's times, and
+    assert all(fetch[f"{skill}_success"] == 1.0 for skill in ("look_at", "walk_to", "grasp", "turn", "release"))
+    assert fetch["grasp_seconds"] == pytest.approx(2.0) and fetch["release_seconds"] == pytest.approx(0.6)
+    assert fetch["safety_per_min"] == 0.0                              # it slows as it arrives at the counter
+    rows = [r for r in every if r["script"] == "walk-the-hall"]
     sim = sim2real.statistics_of(rows)["walk-the-hall"]
     assert sim["turn_success"] == 1.0 and 0.2 < sim["walk_speed_mean"] <= 0.6
     real = tmp_path / "real"

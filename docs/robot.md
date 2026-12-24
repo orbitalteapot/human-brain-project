@@ -178,8 +178,10 @@ channel replaces the old one, which ends `cancelled`.
   hold still while the hands work. What the wrist feels is the world's own mass of the
   thing (`world/bodies/objects.json`). Its battery is the file's (capacity, and the draw
   of standing, walking, working with its hands, sitting, resting); it charges while it
-  rests (`charge_hours`, the dock's figure). Velocities have a time-to-live, and it has
-  its own deadman. Motor heat, injectable faults, an e-stop and a resume button. People
+  rests (`charge_hours`, the dock's figure). `walk_to` slows as it arrives (never faster
+  than it can stop in the way left, as a robot's navigation does, so the safety layer's
+  look-ahead does not stop it short of a counter by a wall). Velocities have a
+  time-to-live, and it has its own deadman. Motor heat, injectable faults, an e-stop and a resume button. People
   all round are read from the world. It is conservative: it sees through walls. The
   owner's safety limits stay the owner's and may be stricter than the body (the safety
   file's 0.6 m/s binds a body that could walk faster). Another robot is another body
