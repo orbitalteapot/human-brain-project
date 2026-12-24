@@ -210,3 +210,24 @@ def test_the_command_line_verifies_and_lists(tmp_path, capsys):
     assert main(["--root", str(tmp_path), "sessions"]) == 0
     out = capsys.readouterr().out
     assert "intact" in out and "Visit" in out and "Anna" in out
+
+
+def test_listeners_see_each_row_and_a_failing_one_is_dropped(tmp_path):
+    seen = []
+    with _record(tmp_path, Clock()) as record:
+        def alarm(row):                                       # writes rows of its own
+            seen.append(row["kind"])
+            if row["kind"] == "state" and row["data"].get("pain", 0) > 0.8:
+                record.event("welfare", {"channel": "pain", "value": row["data"]["pain"]})
+
+        def broken(row):
+            raise ValueError("bad rule")
+
+        record.listeners += [alarm, broken]
+        record.event("state", {"pain": 0.9})
+        record.event("state", {"pain": 0.1})
+        assert record.listeners == [alarm]
+    kinds = [r["kind"] for r in rec.rows(tmp_path)]
+    assert kinds == ["day.begin", "record.open", "state", "welfare", "note", "state"]
+    assert seen == ["state", "welfare", "state"]
+    assert rec.verify(tmp_path).ok

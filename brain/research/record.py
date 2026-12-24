@@ -284,6 +284,9 @@ class ResearchRecord:
         self.open_sessions: Dict[str, Dict[str, Any]] = {
             info["id"]: info for info in list_sessions(self.root) if not info.get("ended")}
         self.closed = False
+        #: Called with each row just written (welfare rules, live views). A listener may
+        #: write rows itself; one that raises is dropped, with a ``note`` saying so.
+        self.listeners: List[Callable[[Dict[str, Any]], None]] = []
         self.event("record.open", {"pid": os.getpid(), "host": socket.gethostname(),
                                    "provenance": provenance_of if provenance_of is not None
                                    else provenance()})
@@ -352,7 +355,20 @@ class ResearchRecord:
                 raise RuntimeError("the research record is closed")
             when = float(self.clock() if t is None else t)
             self._file_for(utc_day(when))
-            return self._append(kind, data, who, tick, when)
+            row = self._append(kind, data, who, tick, when)
+            for listener in list(self.listeners):
+                if listener not in self.listeners:          # dropped while this row was out
+                    continue
+                try:
+                    listener(row)
+                except Exception as error:  # noqa: BLE001 — a listener never costs a row
+                    if listener not in self.listeners:
+                        continue
+                    self.listeners.remove(listener)
+                    self._append("note", {"text": f"listener {getattr(listener, '__name__', listener)!s} "
+                                                  f"dropped: {type(error).__name__}: {error}"},
+                                 "", None, None)
+            return row
 
     def mark(self, label: str, note: str = "", who: str = "") -> Dict[str, Any]:
         return self.event("marker", {"label": label, "note": note}, who=who)
