@@ -144,8 +144,10 @@ run install -d -o hbp-life -g hbp-life -m 0750 "$LIFE_HOME"
 run install -d -o root -g root -m 0755 "$ETC"
 
 # The life's own clone of the code: it may change it (self-change commits here); the
-# owner's checkout stays the owner's. Updated by the owner with:
-#   sudo -u hbp-life git -C $LIFE_REPO -c safe.directory=$CODE pull
+# owner's checkout stays the owner's. Updated by the owner with (a merge commit once the life
+# has commits of its own, so git needs a name for it):
+#   sudo -u hbp-life git -C $LIFE_REPO -c safe.directory=$CODE \
+#       -c user.name=Owner -c user.email=owner@localhost pull --no-rebase --no-edit
 if [ ! -d "$LIFE_REPO/.git" ]; then
     as hbp-life git -c safe.directory="$CODE" clone --quiet --no-local "$CODE" "$LIFE_REPO"
 fi
