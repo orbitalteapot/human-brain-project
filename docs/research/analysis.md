@@ -38,6 +38,8 @@ data = an.load("research")                                  # everything
 data = an.load("research", session="s-20270105-140200-a1b2")  # one session (or a list)
 data = an.load("research", start="2027-01-05T14:00Z", end="2027-01-05T15:00Z")
 data = an.load("research", kinds=["state", "marker"])       # only some row kinds
+data = an.load("research", min_confidence=0.5)               # without speech the ASR host was unsure of
+data = an.load("research", sources=["typed", "speech"])      # only the lines visitors typed or spoke
 print(data.verdict.describe())                               # intact: 51234 rows, head 3f9a...
 ```
 
@@ -51,7 +53,15 @@ the break on have `verified=False`. Exports and reports say so in red.
   earlier (`python -m brain.research head`).
 - A last line the life is still writing is not a break (`an.check`). The verdict covers
   the rows before that line.
-- `data.subset(session=..., start=..., end=...)` narrows data you have already loaded.
+- `data.subset(session=..., start=..., end=..., sources=..., min_confidence=...)` narrows
+  data you have already loaded.
+- `sources` and `min_confidence` touch heard lines only, in `utterances` and `events`
+  (`an.heard_kept` says which). `sources` keeps the lines from those sources: `typed`,
+  `speech`, `household`, `world`, and `""` for a row that names none (a row written
+  before heard rows had a source, or the page's line). `min_confidence` drops speech
+  the ASR host recognised with a confidence below it. A line without a confidence (typed,
+  an old row, an ASR server that gave none) is never dropped for its confidence: nothing
+  says it was unsure. The filters are kept in `data.filters` and the export's manifest.
 - `data.people()` lists everyone the data names as a person.
 
 Times can be given as Unix seconds, ISO text or datetimes. Text without a timezone is
@@ -73,7 +83,7 @@ Every table except `sessions` has these columns:
 | Table | One row per | Main columns |
 |---|---|---|
 | `events` | record row | `kind`, `who`, `tick`, `forgotten` (personal fields erased on request). Each data field is a `data.<key>` column: a flat value as it is, a nested one as JSON. |
-| `utterances` | `heard` or `said` row | `kind` (heard/said), `speaker` (a person, `entity`, or a film character), `to`, `text`, `media` (a film's line), `said_as` (reply/speech/thought), `distance`, `loudness` |
+| `utterances` | `heard` or `said` row | `kind` (heard/said), `speaker` (a person, `entity`, or a film character), `to`, `text`, `media` (a film's line), `said_as` (reply/speech/thought), `distance`, `loudness`, `source` (a heard line's: typed, speech, household, world; `""` when the row names none), `confidence` (a heard speech line's: how sure the ASR host was; a reply's: the Mind's own) |
 | `actions` | `action` row | `who`, `verb`, `target`, `move`, `turn`, `guided`, `behaviour` (the verb; `move`/`turn` when it only moved or turned; `none`) |
 | `states` | `state` row | `valence`, `arousal`, `confidence`, `disturbance`, `asleep`, `place`, `posture`, `holding`, `needs.*`, `interoception.*`, `policy.*`, `regions.*` |
 | `markers` | `marker` row | `who`, `label`, `note` |
@@ -217,7 +227,8 @@ independent. Two choices help:
 ## Exports
 
 ```bash
-python -m brain.research.export OUT_DIR --root research [--session ID] [--start ...] [--end ...]
+python -m brain.research.export OUT_DIR --root research [--session ID] [--start ...] [--end ...] \
+    [--source typed --source speech] [--min-confidence 0.5]
 ```
 
 In Python: `export.export(data, out)` writes the folder and `export.export_zip(data)`
@@ -271,7 +282,10 @@ The **session report** contains:
 - Participants, with their lines, exchanges and latencies.
 - A timeline: people's words coloured by speaker, films, its words and thoughts,
   actions, scenarios and welfare rules. The markers are numbered dashed lines.
-- The transcript, with the markers between the lines.
+- The transcript, with the markers between the lines. Its last column says how each
+  heard line came: `typed`, `speech 0.83` (recognised from a voice, with the ASR host's
+  confidence; `, unsure` below 0.5), `household` or `world`. The timeline's tips say the
+  same.
 - State traces: affect, confidence and disturbance, needs and interoception, each on its
   own scale, with the markers.
 - The state around the markers: one line per marker label, with the spread when a label
@@ -340,7 +354,7 @@ Access rules:
 | `GET /api/sessions` | the sessions (pseudonymised) |
 | `GET /api/sessions/<id>/report` | the session report |
 | `GET /api/development/report` | the development report |
-| `GET /api/export.zip?session=&start=&end=` | the export as a zip |
+| `GET /api/export.zip?session=&start=&end=&min_confidence=` | the export as a zip (`min_confidence`: without the speech the ASR host was unsure of) |
 
 ## What these tools do not do
 

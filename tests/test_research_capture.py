@@ -153,6 +153,36 @@ def test_a_films_lines_are_recorded_as_media(tmp_path, monkeypatch):
     assert answered & {row["seq"] for row in owner}
 
 
+def test_heard_rows_keep_where_the_words_came_from_and_how_sure(tmp_path, monkeypatch):
+    """A line recognised from a voice is recorded with ``source`` and ``confidence``, a
+    typed one with its source, and a line whose world says neither exactly as before."""
+    class Visit(FakeWorld):
+        def act(self, name, action):
+            obs = super().act(name, action)
+            if obs.tick % 3 == 0:
+                obs.heard += [Heard("Owner", "is the kettle on?", distance=1.0, source="speech", confidence=0.3124),
+                              Heard("Owner", "hello there", distance=1.0, source="typed"),
+                              Heard("Mara", "tea, anyone?", distance=2.0)]
+            return obs
+
+    living = _living(tmp_path, monkeypatch, world=lambda: Visit(seed=4, chatter=0.0))
+    living.run(ticks=8)
+    living.close()
+    root = tmp_path / "research"
+    assert verify(root).ok
+    data = {row["data"]["text"]: row["data"] for row in rows(root, kinds=["heard"])}
+    assert (data["is the kettle on?"]["source"], data["is the kettle on?"]["confidence"]) == ("speech", 0.312)
+    assert data["hello there"]["source"] == "typed" and "confidence" not in data["hello there"]
+    assert not {"source", "confidence"} & set(data["tea, anyone?"])
+    # Outside the world: the caller says what it knows (talk.py: typed); the page does not.
+    capture = open_capture(tmp_path / "words", token=False)
+    capture.words("typed words", speaker="Anna", via="terminal", source="typed")
+    capture.words("from the page", speaker="Anna", via="page")
+    capture.close()
+    words = [row["data"] for row in rows(tmp_path / "words", kinds=["heard"])]
+    assert [w.get("source") for w in words] == ["typed", None]
+
+
 def test_a_life_refuses_to_start_on_a_record_another_process_writes(tmp_path, monkeypatch):
     holder = open_capture(tmp_path / "research")
     try:
@@ -714,6 +744,7 @@ def test_a_conversation_in_talk_writes_the_record(tmp_path, monkeypatch, capsys)
     heard = [row for row in rows(root, kinds=["heard"])]
     assert [row["data"]["text"] for row in heard] == ["hello there", "what is a river?"]
     assert all(row["who"] == "Anna" and row["data"]["via"] == "terminal" for row in heard)
+    assert all(row["data"]["source"] == "typed" and "confidence" not in row["data"] for row in heard)
     replies = [row for row in rows(root, kinds=["said"]) if row["data"]["kind"] == "reply"]
     assert len(replies) == 2 and replies[0]["data"]["to"] == "Anna"
     assert replies[0]["data"]["answers"] == heard[0]["seq"]
