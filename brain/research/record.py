@@ -78,6 +78,24 @@ fields they do not know, and the writer may add more):
   other rows that named them or quoted them), ``"sessions"``, ``"redacted"``
   (``{seq: sha256}`` of each redacted copy, below), ``"stores"`` (what was removed
   from each of the life's other stores, as numbers) and ``"date"``.
+* ``prereg`` — a study's plan registered before its first session
+  (``brain/research/prereg.py``, ``docs/research/rigour.md``): ``{"action"*:
+  "register"|"amend", "study"*, "sha256"* (of the plan file), "plan"* (its full text),
+  "plan_file", "protocols": {ref: {"ident", "sha256", "file"}}, "schemes": {id: sha256},
+  "hypotheses": [id], "planned_sessions", "membership", "rationale" (an amendment's why),
+  "supersedes" (the sha256 it amends)}``; ``who`` is the registrant's pseudonym. A plan
+  names nobody, so none of it is personal and it is never forgotten.
+* ``coding`` — blind coding (``brain/research/coding.py``): ``{"action"*: "prepare",
+  "scheme"*, "scheme_sha256", "scheme_text", "segments": [{"id", "record", "session",
+  "start", "end", "anchor"}]}`` cuts sessions into segments with opaque ids;
+  ``{"action"*: "judge", "scheme"*, "scheme_sha256", "segment"*, "codes"*: {code: value},
+  "note", "seconds"}`` is one coder's judgement (``who``: the coder's pseudonym; their
+  latest judgement of a segment counts); ``{"action"*: "resolve", "scheme"*, "segment"*,
+  "codes"*, "note"}`` settles a disagreement.
+
+Written through the life's research API by a life that does not take these kinds yet,
+a ``prereg`` or ``coding`` row is a ``note`` whose text is ``[prereg] {"kind", "data"}``
+(``brain/research/_rigour.py``: ``tagged`` reads both).
 
 Text in ``heard``/``said`` is exactly what was said. **A person can be forgotten
 without breaking the chain.** A row's hash covers its personal fields (``PERSONAL``:

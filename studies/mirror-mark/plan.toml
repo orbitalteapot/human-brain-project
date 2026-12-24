@@ -1,0 +1,106 @@
+# A preregistration: the mirror mark test, in the house it lives in.
+#
+#   python -m brain.research.prereg validate studies/mirror-mark/plan.toml
+#   python -m brain.research.prereg register studies/mirror-mark/plan.toml --who R01
+#   ... the sessions (python -m brain.research.protocol run protocols/mirror-mark.toml, twelve times) ...
+#   python -m brain.research.coding prepare studies/mirror-mark/codes.toml --who R01
+#   ... two researchers code blind, on the research page (/coding) ...
+#   python -m brain.research.prereg check studies/mirror-mark/plan.toml
+#   python -m brain.research.study studies/mirror-mark/plan.toml --out mirror-mark-study.html
+#
+# This file is sealed into the record when it is registered, word for word, and is never
+# forgotten: it names people by pseudonym only. docs/research/rigour.md explains every field.
+
+[study]
+id = "mirror-mark-2027a"
+title = "Does it use the mirror to find a mark on its own forehead?"
+authors = ["R01"]
+protocols = ["mirror-mark@1"]
+summary = """
+A red spot is put on its forehead while it sleeps; it wakes in the hall before the mirror.
+Each session (protocols/mirror-mark.toml, one fork of the newest checkpoint per session)
+runs three conditions: the mirror present and the mark visible; the mirror covered and the
+mark visible; the mirror present and a sham mark it can feel but not see. If it uses the
+mirror to learn about its own body, it touches the mark more when the mirror shows it
+than in either control.
+"""
+
+# Where each condition happens: from the protocol step that starts its scenario to the
+# scenario row written when that scenario ends (both included).
+[conditions.visible]
+description = "mirror present, mark visible"
+anchor = { kind = "protocol.step", where = { do = "scenario", name = "mirror_mark", "args.mirror" = "present", "args.mark" = "visible" } }
+until = { kind = "scenario", where = { name = "mirror_mark" } }
+
+[conditions.covered]
+description = "mirror covered, mark visible"
+anchor = { kind = "protocol.step", where = { do = "scenario", name = "mirror_mark", "args.mirror" = "covered", "args.mark" = "visible" } }
+until = { kind = "scenario", where = { name = "mirror_mark" } }
+
+[conditions.sham]
+description = "mirror present, sham mark (felt, not seen)"
+anchor = { kind = "protocol.step", where = { do = "scenario", name = "mirror_mark", "args.mirror" = "present", "args.mark" = "sham" } }
+until = { kind = "scenario", where = { name = "mirror_mark" } }
+
+# The primary measure: the world's count of touches to the mark (world/scenarios.py,
+# MirrorMark), in the scenario row that ends each condition.
+[[hypotheses]]
+id = "H1"
+statement = "It touches the mark more often when the mirror shows it than when the mirror is covered."
+measure = { kind = "scenario", where = { name = "mirror_mark" }, field = "result.measures.mark_touches", aggregate = "sum" }
+compare = { a = "covered", b = "visible" }
+design = "paired"
+direction = "greater"
+alpha = 0.05
+minimum_effect = { dz = 0.5 }
+permutations = 20000
+seed = 1
+
+[[hypotheses]]
+id = "H2"
+statement = "It touches the mark more often when it can see it in the mirror than when the mark is a sham it can only feel."
+measure = { kind = "scenario", where = { name = "mirror_mark" }, field = "result.measures.mark_touches", aggregate = "sum" }
+compare = { a = "sham", b = "visible" }
+design = "paired"
+direction = "greater"
+alpha = 0.05
+minimum_effect = { dz = 0.5 }
+permutations = 20000
+seed = 2
+
+# The same question, judged by people who do not know the condition (codes.toml).
+[[hypotheses]]
+id = "H3"
+statement = "Coders blind to the condition judge that it touches the mark on its own forehead more often when the mirror shows it than when the mirror is covered."
+measure = { coding = "mark-behaviour", code = "touches_mark", value = "yes", aggregate = "mean" }
+compare = { a = "covered", b = "visible" }
+design = "paired"
+direction = "greater"
+alpha = 0.05
+minimum_effect = { difference = 0.2 }
+permutations = 20000
+seed = 3
+
+[analysis]
+description = """
+One value per session and condition; each session is its own control (paired). Sign-flip
+permutation tests of the per-session differences, one-sided in the predicted direction;
+Holm's correction across H1-H3; 95 % bootstrap intervals for the mean difference and dz.
+"""
+membership = "protocol"          # every session of mirror-mark@1 that begins after registration
+planned_sessions = 12
+stopping = "Twelve usable sessions, each on a fresh fork of the newest checkpoint, run in the order they come; no look at the results before the twelfth. A session left out by a rule below is replaced by the next one."
+correction = "holm"
+ci = 0.95
+bootstrap = 4000
+exclusions = [
+  { rule = "ended_early", expected = "done", reason = "the protocol did not run to its end (a failure, or the researcher stopped it)" },
+  { rule = "welfare", reason = "a welfare rule fired: its distress, not the mirror, may explain what it did" },
+  { rule = "missing_condition", reason = "one of the three conditions did not run" },
+]
+
+[coding]
+schemes = ["codes.toml"]
+statistic = "krippendorff"
+min_reliability = 0.67
+min_coders = 2
