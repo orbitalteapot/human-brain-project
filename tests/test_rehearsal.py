@@ -263,3 +263,32 @@ def test_a_night_with_nothing_to_hold_back_removes_an_earlier_nights_copy(tmp_pa
         _unlearned_ticks=0)
     assert live_in_world.Living._night_begins(living) == state
     assert not copy.exists() and nights
+
+
+def test_the_withdrawals_check_reads_the_registry_where_join_is_not_its_to_see(tmp_path, monkeypatch):
+    # As the owner after a withdrawal: "withdrawals: PermissionError: ... join/R01.token" (join/ is
+    # the record account's alone), a red check for a finished withdrawal.
+    import json
+    from pathlib import Path as P
+
+    import system_check as sc
+    from brain.research.record import ResearchRecord
+
+    root = tmp_path / "research"
+    with ResearchRecord(root) as record:
+        record.event("forget", {"pseudonym": "R01", "rows": 0, "fields": 0, "sessions": 0, "redacted": 0,
+                                "date": "2026-12-24", "stores": {}})
+    (root / "participants.json").write_text(json.dumps({"version": 1, "people": {
+        "[forgotten] R01": {"pseudonym": "R01", "role": "researcher", "withdrawn": "2026-12-24"}}}))
+    real_exists = P.exists
+
+    def exists(self, *args, **kwargs):
+        if "join" in self.parts:
+            raise PermissionError(13, "Permission denied", str(self))
+        return real_exists(self, *args, **kwargs)
+
+    monkeypatch.setattr(P, "exists", exists)
+    checklist = sc.Checklist()
+    sc.check_withdrawals(checklist, root, visitors_file=tmp_path / "none.json", experiments=tmp_path / "none")
+    (check,) = checklist.checks
+    assert check.state == sc.OK, check.detail

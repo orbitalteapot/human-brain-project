@@ -1017,8 +1017,17 @@ def check_withdrawals(checklist: Checklist, record_root: Path, checkpoint: Optio
     withdrawn = sorted(str(e.get("pseudonym")) for e in registry.people.values() if e.get("withdrawn"))
     problems += [f"{p} is marked withdrawn, but no forget row says they were forgotten"
                  for p in withdrawn if p not in forgotten]
+
+    def token_left(pseudonym: str) -> bool:
+        try:
+            return join_token_path(root, pseudonym).exists()
+        except PermissionError:
+            # join/ is the record account's alone (0700): as you, the registry says instead,
+            # which keeps a token's digest exactly as long as the token (participants.py).
+            return any(e.get("pseudonym") == pseudonym and e.get("join") for e in registry.people.values())
+
     problems += [f"{p}'s join token is still there ({join_token_path(root, p)})"
-                 for p in withdrawn if join_token_path(root, p).exists()]
+                 for p in withdrawn if token_left(p)]
     if visitors_file is None:
         from world.join_tokens import VISITORS_FILE as visitors_file
     visitors = Path(visitors_file)
