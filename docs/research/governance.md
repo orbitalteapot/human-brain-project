@@ -125,7 +125,7 @@ not where someone else said the same thing.
 | Entity store (`*.entities`) | The entity named for them: name, contexts and every stored face view. |
 | The household's memories (`world/.people`) | Their lines removed, their entry removed, and their name and words taken out of the rest. |
 | The journal (`corpora/text/learned/journal.txt`) | Redacted. The consolidation marker's offset is moved to match. |
-| Every other file in `research/` or beside the checkpoint | Text and JSON files are redacted. Small torch files (up to 2 GB, such as the Mind's `.mind.pt`) are redacted through `torch.load`. Anything else that holds them is reported. |
+| Every other file in `research/`, beside the checkpoint, or in a `--sweep FOLDER` (such as `workspace/`) | Text and JSON files are redacted. Small torch files (up to 2 GB, such as the Mind's `.mind.pt`) are redacted through `torch.load`. Anything else that holds them (code, binary files) is reported, for the owner to edit: a name replaced inside code could break it. |
 | **The registry** | `withdrawn` is set to the date and the entry is re-keyed `[forgotten] R01`. Their name is kept nowhere, and their pseudonym stays taken. |
 
 **Then it checks**:

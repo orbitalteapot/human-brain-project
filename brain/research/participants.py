@@ -248,7 +248,8 @@ def _stores(args):
 
     return Stores(record=args.root, checkpoint=Path(args.checkpoint) if args.checkpoint else None,
                   household=Path(args.household_memory) if args.household_memory else None,
-                  journal=Path(args.journal) if args.journal else None)
+                  journal=Path(args.journal) if args.journal else None,
+                  sweep=[Path(f) for f in getattr(args, "sweep", []) if f])
 
 
 def _store_arguments(parser: argparse.ArgumentParser) -> None:
@@ -261,6 +262,9 @@ def _store_arguments(parser: argparse.ArgumentParser) -> None:
                              "default %(default)s)")
     parser.add_argument("--journal", default="corpora/text/learned/journal.txt",
                         help="the journal its nights learn from ('' for none; default %(default)s)")
+    parser.add_argument("--sweep", action="append", default=[], metavar="FOLDER",
+                        help="another folder to clean and scan, such as workspace/ or exports kept "
+                             "elsewhere (repeatable)")
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:

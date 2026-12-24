@@ -365,7 +365,7 @@ def test_the_command_line_withdraws_with_a_dry_run_first(life, capsys):
     assert parts.main(base + ["--yes"]) == 3                        # already withdrawn
     assert "was forgotten then" in capsys.readouterr().out
     assert parts._stores(parts.argparse.Namespace(root=stores.record, checkpoint="",
-                                                  household_memory="", journal="")).scanned() == \
+                                                  household_memory="", journal="", sweep=[])).scanned() == \
         [stores.record], "'' means none, not the current folder"
 
 
@@ -431,8 +431,16 @@ def test_someone_never_registered_is_forgotten_under_a_new_pseudonym(life):
         clock.tick()
         record.event("heard", {"text": "I just walked in from the street outside", "speaker": "Quintus"},
                      who="Quintus")
+    workspace = stores.record.parent / "workspace"
+    workspace.mkdir()
+    (workspace / "visits.txt").write_text("Quintus came by\n")
+    (workspace / "greeter.py").write_text('GREETING = "hello Quintus"\n')      # a tool it wrote
+    stores.sweep = (workspace,)
     report = gov.forget_person("Quintus", stores, log=lambda line: None)
-    assert report.pseudonym == "G01" and report.role == "guest" and report.complete
+    assert report.pseudonym == "G01" and report.role == "guest"
+    assert (workspace / "visits.txt").read_text() == "[forgotten] came by\n"
+    assert not report.complete and report.residue == [f"{workspace / 'greeter.py'} (their name)"], \
+        "code is not rewritten: it is reported, for the owner to edit"
     assert report.stores["record"]["rows_erased"] == 1
     registry = parts.Registry.at(stores.record)
     assert registry.people["[forgotten] G01"]["consent"] is None and NAME in registry.people
