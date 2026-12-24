@@ -40,7 +40,6 @@ from __future__ import annotations
 import datetime as dt
 import json
 import math
-import re
 from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple, Union
@@ -77,37 +76,10 @@ class BrokenRecord(RuntimeError):
 
 # ------------------------------------------------------------------ the chain
 def check(root: PathLike = DEFAULT_ROOT, anchor: Optional[str] = None) -> Verdict:
-    """``record.verify``, except that a last line the life is still writing (the newest
-    day file's final line, not yet ended by a newline) is not a break: the verdict covers
-    the rows before it, as ``record.rows`` reads them."""
-    verdict = verify(root, anchor=anchor)
-    if verdict.ok:
-        return verdict
-    found = re.match(r"(\S+\.jsonl) line (\d+) is unfinished$", verdict.problem)
-    files = day_files(root)
-    if not found or not files or files[-1].name != found.group(1):
-        return verdict
-    with files[-1].open("r", encoding="utf-8") as handle:
-        lines = sum(1 for _ in handle)
-    if lines != int(found.group(2)):
-        return verdict
-    if anchor is not None and not _anchor_in(files, anchor, verdict.rows):
-        return Verdict(False, verdict.rows, verdict.head,
-                       f"the anchor {anchor[:16]} is no longer in the chain")
-    return Verdict(True, verdict.rows, verdict.head)
-
-
-def _anchor_in(files: Sequence[Path], anchor: str, rows: int) -> bool:
-    needle, seen = f'"hash":"{anchor}"', 0
-    for path in files:
-        with path.open("r", encoding="utf-8") as handle:
-            for line in handle:
-                if seen >= rows:
-                    return False
-                if needle in line:
-                    return True
-                seen += 1
-    return False
+    """``record.verify`` as for a record being written: a last line the life is still
+    writing (the newest day file's final line, not yet ended by a newline) is not a
+    break; the verdict covers the rows before it, as ``record.rows`` reads them."""
+    return verify(root, anchor=anchor, live=True)
 
 
 def head(root: PathLike = DEFAULT_ROOT) -> Dict[str, Any]:
@@ -698,7 +670,15 @@ def _bounds(session_rows: List[Dict[str, Any]], infos: Dict[str, Dict[str, Any]]
     still open when another one ends is not ended by it)."""
     begins: Dict[str, Dict[str, Any]] = {}
     ends: Dict[str, Dict[str, Any]] = {}
-    for row in session_rows:
+    for row in session_rows:                       # rows that name their session: settled
+        named = (row.get("data") or {}).get("id")
+        if named and row.get("kind") == "session.begin":
+            begins.setdefault(named, row)
+        elif named and row.get("kind") == "session.end":
+            ends.setdefault(named, row)
+    for row in session_rows:                       # records written before rows named it
+        if (row.get("data") or {}).get("id"):
+            continue
         value = row.get("session")
         for sid in (value if isinstance(value, list) else [value]):
             if not sid:
