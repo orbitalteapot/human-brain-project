@@ -1,4 +1,5 @@
-"""``python -m brain.research verify|sessions|head [--root research]``."""
+"""``python -m brain.research verify|sessions|head [--root research]``; and a researcher's
+``begin|end|mark|note|state [--life URL --token-file PATH]`` (``client.py``)."""
 
 from __future__ import annotations
 
@@ -7,6 +8,7 @@ import json
 import sys
 from pathlib import Path
 
+from .client import COMMANDS as RESEARCHER, add_commands, run_command
 from .record import DEFAULT_ROOT, list_sessions, verify
 
 
@@ -18,7 +20,10 @@ def main(argv=None) -> int:
     check.add_argument("--anchor", default=None, help="a head hash copied earlier")
     sub.add_parser("sessions", help="list research sessions")
     sub.add_parser("head", help="the last row's seq and hash, to copy as an anchor")
+    add_commands(sub)                       # begin|end|mark|note|state (client.py)
     args = parser.parse_args(argv)
+    if args.command in RESEARCHER:
+        return run_command(args)
 
     if args.command == "verify":
         verdict = verify(args.root, anchor=args.anchor)

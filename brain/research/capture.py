@@ -1,0 +1,615 @@
+"""Capture: what the living process writes into the research record, as it lives.
+
+The life (``live_in_world.py``, and so ``run_life.py``) and a conversation at the
+terminal (``talk.py``) open the record (``record.py``) when they start and write into it
+what they already compute: what it heard and said, what it did, what happened to it, its
+inside sampled through the day, its nights, its changes to itself and the tools it wrote
+or used. Nothing here runs the brain: every value is read from what the tick or the turn
+computed anyway (the one exception is the region activity, read by forward hooks that
+only measure on a sampled tick). ``docs/research/capture.md`` says what each row holds.
+
+Recording never stops the life: a row that cannot be written is reported, counted and
+skipped (``Capture.failures``). Starting is the other way round: a life that cannot open
+its record refuses to start (``open_capture``), because a research life that silently
+records nothing is worse than one that does not run.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import hmac
+import json
+import math
+import os
+import secrets
+import stat
+import threading
+import time
+from pathlib import Path
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
+
+from .record import ResearchRecord, list_sessions, provenance
+
+#: Where the record lives unless told otherwise: ``research/`` beside the checkpoints'
+#: folder (``checkpoints/life.pt`` -> ``research/``), as ``docs/setup.md`` runs the life.
+RESEARCH_DIR = "research"
+#: The research API's token, in the record's folder, owner-only.
+TOKEN_FILE = ".token"
+#: State rows per second of real time, by default.
+STATE_HZ = 1.0
+#: What a journal kept aside while learning is off is called: beside the journal, and
+#: not a text file, so neither the night nor a full training run ever reads it.
+HELD_SUFFIX = ".unlearned"
+
+
+# ------------------------------------------------------------------ options
+def add_arguments(parser) -> None:
+    """``--research-root``, ``--research-state-hz``, ``--no-research``."""
+    group = parser.add_argument_group("research record (docs/research/capture.md)")
+    group.add_argument("--research-root", type=Path, default=None,
+                       help="the research record's folder (default: research/ beside the "
+                            "checkpoints' folder)")
+    group.add_argument("--research-state-hz", type=float, default=STATE_HZ,
+                       help="its inside sampled into the record this many times a second "
+                            f"(default {STATE_HZ:g}; 0: never)")
+    group.add_argument("--no-research", action="store_true",
+                       help="write no research record")
+
+
+def default_root(checkpoint) -> Path:
+    """``research/`` beside the folder the checkpoint is in."""
+    return Path(checkpoint).resolve().parent.parent / RESEARCH_DIR
+
+
+def research_root(args) -> Optional[Path]:
+    """Where this run records, or None. Options built by hand (tests, scripts) without
+    ``research_root`` record nothing; the command line records by default."""
+    if getattr(args, "no_research", False) or not hasattr(args, "research_root"):
+        return None
+    root = getattr(args, "research_root", None)
+    return Path(root) if root else default_root(args.checkpoint)
+
+
+def held_journal(journal) -> Path:
+    """Where journal lines go while learning is off: ``journal.txt.unlearned``."""
+    journal = Path(journal)
+    return journal.with_name(journal.name + HELD_SUFFIX)
+
+
+# ------------------------------------------------------------------ the token
+def research_token(root, create: bool = True) -> str:
+    """The research API's token: ``<root>/.token``, made at the first start (owner-only,
+    0600) and reused after. A token file others could read is made owner-only again."""
+    path = Path(root) / TOKEN_FILE
+    if not path.exists():
+        if not create:
+            raise FileNotFoundError(f"no research token at {path}")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            pass                                   # made by someone else just now
+        else:
+            with os.fdopen(descriptor, "w") as handle:
+                handle.write(secrets.token_urlsafe(32) + "\n")
+    mode = stat.S_IMODE(path.stat().st_mode)
+    if mode & 0o077:
+        os.chmod(path, 0o600)
+    token = path.read_text(encoding="utf-8").strip()
+    if not token:
+        raise ValueError(f"the research token at {path} is empty")
+    return token
+
+
+def token_matches(given: str, token: str) -> bool:
+    return bool(token) and hmac.compare_digest(given.encode("utf-8"), token.encode("utf-8"))
+
+
+# ------------------------------------------------------------------ plain values
+def _num(value: Any, digits: int = 4) -> Optional[float]:
+    try:
+        value = float(value)
+    except (TypeError, ValueError):
+        return None
+    return round(value, digits) if math.isfinite(value) else None
+
+
+def plain(value: Any) -> Any:
+    """A measure's result as JSON can hold it: dataclasses as dicts, the rest as the
+    record makes it (numbers and tensors plain, anything else as text)."""
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        return plain(dataclasses.asdict(value))
+    if isinstance(value, dict):
+        return {str(k): plain(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple, set)):
+        return [plain(v) for v in value]
+    return value
+
+
+def numbers(value: Any) -> Any:
+    """Only the numbers (and true/false) of a nested result: what a measure found,
+    without any words it quotes (those go in a row's ``text``, which can be forgotten)."""
+    value = plain(value)
+    if isinstance(value, (bool, int)) or value is None:
+        return value
+    if isinstance(value, float):
+        return _num(value, 6)
+    if isinstance(value, dict):
+        kept = {k: numbers(v) for k, v in value.items()}
+        return {k: v for k, v in kept.items() if v is not None and v != {} and v != []}
+    if isinstance(value, list):
+        kept = [numbers(v) for v in value]
+        return [v for v in kept if v is not None and v != {} and v != []]
+    if hasattr(value, "tolist"):
+        return numbers(value.tolist())
+    return None
+
+
+def public(row: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """A row as the API answers it: without its salts (they are what keeps a forgotten
+    person's words unrecoverable, so they never leave the record)."""
+    if not row:
+        return {}
+    return {k: v for k, v in row.items() if k != "salt"}
+
+
+def inner_state(session) -> Dict[str, Any]:
+    """Its inside as the self last measured it (``self_system.observe``): valence,
+    arousal, confidence, disturbance and every interoceptive channel. Empty before it
+    has perceived anything."""
+    observation = getattr(session, "self_observation", None)
+    if not observation:
+        return {}
+    state = observation.get("state") if isinstance(observation, dict) else None
+    if state is None:
+        return {}
+    from ..selfhood.interoception import CHANNELS
+
+    out: Dict[str, Any] = {name: _num(getattr(state, name, None))
+                           for name in ("valence", "arousal", "confidence", "disturbance")}
+    out["interoception"] = {name: _num(getattr(state, name, None)) for name in CHANNELS
+                            if hasattr(state, name)}
+    return out
+
+
+def mind_policy(mind) -> Dict[str, Optional[float]]:
+    """The self's policy over what to do (attend, recall, consult, think, ask, report...)
+    at its last choice — the answer included, which ``Mind.decisions`` leaves out — as
+    the Mind's decision log holds it. Empty before it has chosen anything."""
+    if mind is None:
+        return {}
+    logged = (getattr(mind, "_unwritten", None) or {}).get("decisions") or []
+    if logged:
+        chosen = logged[-1].get("probabilities") or {}
+    elif getattr(mind, "decisions", None):
+        chosen = mind.decisions[-1].probabilities or {}
+    else:
+        chosen = {}
+    return {str(k): _num(v) for k, v in dict(chosen).items()}
+
+
+# ------------------------------------------------------------------ regions
+class RegionSampler:
+    """Each region's activity on a sampled tick: the mean absolute value of what the
+    region and its direct parts output during that tick's forward passes (raw, not
+    normalised as the ``/mind`` page draws it). The hooks measure only while armed, so
+    the ticks between samples pay one Python call per module and nothing else."""
+
+    def __init__(self, model):
+        from ..instrumentation import _mean_abs
+        from ..interface.mindview import regions_of
+
+        self._mean_abs = _mean_abs
+        self.armed = False
+        self.values: Dict[str, float] = {}
+        self._handles = []
+        for name in regions_of(model):
+            module = getattr(model, name, None)
+            if module is None or not hasattr(module, "register_forward_hook"):
+                continue
+            for part in [module, *module.children()]:
+                self._handles.append(part.register_forward_hook(self._hook(name)))
+
+    def _hook(self, name: str):
+        def hook(_module, _inputs, output) -> None:
+            if self.armed:
+                value = self._mean_abs(output)
+                if value == value:
+                    self.values[name] = value
+        return hook
+
+    def arm(self) -> None:
+        self.values = {}
+        self.armed = True
+
+    def take(self) -> Dict[str, Optional[float]]:
+        self.armed = False
+        values, self.values = self.values, {}
+        return {name: _num(value) for name, value in sorted(values.items())}
+
+    def remove(self) -> None:
+        for handle in self._handles:
+            handle.remove()
+        self._handles.clear()
+
+
+# ------------------------------------------------------------------ tools on disk
+def tool_inventory(workspace) -> Dict[str, Dict[str, Any]]:
+    """The helpers it wrote, as the toolbox keeps them on disk (``tools/approved.json``
+    and ``tools/pending/``): name -> approved, by whom, and the source's hash."""
+    directory = Path(workspace) / "tools"
+    out: Dict[str, Dict[str, Any]] = {}
+    try:
+        manifest = json.loads((directory / "approved.json").read_text())
+    except (OSError, ValueError):
+        manifest = {}
+    if isinstance(manifest, dict):
+        for name, entry in manifest.items():
+            if isinstance(entry, dict):
+                out[str(name)] = {"approved": True, "approved_by": entry.get("approved_by", "owner"),
+                                  "sha256": entry.get("sha256", "")}
+    pending = directory / "pending"
+    if pending.is_dir():
+        for path in sorted(pending.glob("*.py")):
+            if path.stem not in out:
+                import hashlib
+
+                out[path.stem] = {"approved": False, "approved_by": "",
+                                  "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+    return out
+
+
+# ------------------------------------------------------------------ the writer
+class Capture:
+    """The record as the living process writes it. ``record``: an open
+    ``ResearchRecord``. ``lock``: the life's lock, held while a session begins or ends,
+    so the switch of what may be learned from falls between two ticks and two turns.
+    ``on_learning``: called (under that lock) with whether learning is on, after a
+    session began or ended."""
+
+    def __init__(self, record: ResearchRecord, state_hz: float = STATE_HZ,
+                 log: Callable[[str], None] = print, clock: Callable[[], float] = time.monotonic,
+                 owns_record: bool = True):
+        self.record = record
+        self.period = (1.0 / state_hz) if state_hz and state_hz > 0 else math.inf
+        self.log, self.clock = log, clock
+        self.owns_record = owns_record
+        self.lock: Optional[threading.RLock] = None
+        self.on_learning: List[Callable[[bool], None]] = []
+        self.sampler: Optional[RegionSampler] = None
+        self.newest_state: Optional[Dict[str, Any]] = None
+        self.failures = 0
+        self._next_state = -math.inf
+        self._warned_at = -math.inf
+        self._media: Tuple = ()
+        self.closed = False
+
+    @property
+    def root(self) -> Path:
+        return self.record.root
+
+    # -------------------------------------------------------------- writing
+    def write(self, kind: str, data: Optional[Dict[str, Any]] = None, who: str = "",
+              tick: Optional[int] = None) -> Optional[Dict[str, Any]]:
+        """Append a row; a row that cannot be written is reported and skipped."""
+        try:
+            return self.record.event(kind, data, who=who, tick=tick)
+        except Exception as error:  # noqa: BLE001 — recording never stops the life
+            self.failures += 1
+            now = time.monotonic()
+            if now - self._warned_at > 60.0:
+                self._warned_at = now
+                self.log(f"[research] a {kind} row was not written ({self.failures} so far): "
+                         f"{type(error).__name__}: {error}")
+            return None
+
+    def life_start(self, checkpoint=None, **data) -> Optional[Dict[str, Any]]:
+        data["provenance"] = provenance(checkpoint=checkpoint)
+        return self.write("life.start", data)
+
+    def life_stop(self, **data) -> Optional[Dict[str, Any]]:
+        data.setdefault("failures", self.failures)
+        return self.write("life.stop", data)
+
+    # ---------------------------------------------------- what it lived
+    def heard(self, heard, tick: Optional[int] = None, **extra) -> Optional[Dict[str, Any]]:
+        """A ``world.api.Heard``: its words, who, from how far and how loud, and whether
+        it was a film's line (``media``) rather than someone in the room."""
+        from world.api import MEDIA_SPEAKERS
+
+        media = heard.speaker in MEDIA_SPEAKERS
+        data = {"text": heard.text, "speaker": heard.speaker, "media": media,
+                "distance": _num(heard.distance, 3), "loudness": _num(heard.loudness, 3),
+                "bearing": _num(heard.bearing, 3), **extra}
+        return self.write("heard", data, who="" if media else (heard.speaker or ""), tick=tick)
+
+    def words(self, text: str, speaker: str = "", tick: Optional[int] = None,
+              **extra) -> Optional[Dict[str, Any]]:
+        """Words that reached it outside the world (a typed turn, the page)."""
+        return self.write("heard", {"text": text, "speaker": speaker, "media": False, **extra},
+                          who=speaker or "", tick=tick)
+
+    def said(self, text: str, kind: str = "speech", to: Optional[str] = None,
+             tick: Optional[int] = None, **extra) -> Optional[Dict[str, Any]]:
+        data = {"text": text, "kind": kind, **extra}
+        if to:
+            data["to"] = to
+        return self.write("said", data, who="entity", tick=tick)
+
+    def turn(self, result: Dict[str, Any], to: str = "", tick: Optional[int] = None,
+             answers: Optional[int] = None, **extra) -> None:
+        """A turn the Mind took (``Mind.turn``'s result): each thought it had while
+        deciding (kind ``thought``), its own words when a borrowed voice then worded the
+        reply differently (kind ``draft``), and the reply (kind ``reply``) with how it
+        decided: the actions it took, with their probabilities and its confidence."""
+        for step in result.get("deliberation") or []:
+            if step.get("thought"):
+                self.said(step["thought"], kind="thought", tick=tick)
+        reply = result.get("reply") or ""
+        draft = (result.get("draft") or "").strip()
+        if draft and draft != reply.strip():
+            self.said(draft, kind="draft", tick=tick)
+        steps = [{k: v for k, v in step.items() if k in ("action", "p", "confidence")}
+                 for step in result.get("deliberation") or []]
+        data: Dict[str, Any] = {**extra}
+        if steps:
+            data["deliberation"] = steps
+        if result.get("confidence") is not None:
+            data["confidence"] = _num(result.get("confidence"))
+        if answers is not None:
+            data["answers"] = answers
+        self.said(reply, kind="reply", to=to, tick=tick, **data)
+
+    def action(self, sent, guided: bool = False, tick: Optional[int] = None,
+               own=None, **extra) -> Optional[Dict[str, Any]]:
+        """A ``world.api.Action`` sent: the verb and what it was for, how it moved and
+        turned, where it looked, and whether a hand other than its own chose it."""
+        data = {"verb": sent.verb, "target": sent.target,
+                "move": [_num(sent.forward, 3), _num(sent.strafe, 3)],
+                "turn": _num(sent.turn, 3),
+                "look": [_num(v, 3) for v in (tuple(sent.look) + (0.0, 0.0))[:2]],
+                "guided": bool(guided), **extra}
+        if guided and own is not None:
+            data["own"] = {"verb": own.verb, "target": own.target}
+        return self.write("action", data, who="entity", tick=tick)
+
+    def world(self, obs, tick: Optional[int] = None) -> None:
+        """What happened in the world this tick: its events, and what it is watching,
+        reading or listening to when that changes."""
+        for event in getattr(obs, "events", None) or []:
+            self.write("world", {"text": str(event), "kind": "event"}, tick=tick)
+        media = tuple((m.source, m.title or m.item) for m in getattr(obs, "media", None) or [])
+        if media != self._media:
+            self._media = media
+            text = "; ".join(f"{source}: {title}" for source, title in media) or "nothing"
+            self.write("world", {"text": text, "kind": "media",
+                                 "media": [{"source": s, "title": t} for s, t in media]},
+                       tick=tick)
+
+    # ------------------------------------------------------------- its inside
+    def state_due(self, arm: bool = True) -> bool:
+        """Whether this tick is sampled (at most ``state_hz`` times a second); if it is,
+        the region hooks are armed for it (``arm``: not when the brain will not run)."""
+        now = self.clock()
+        if now < self._next_state:
+            return False
+        self._next_state = now + self.period if math.isfinite(self.period) else math.inf
+        if self.sampler is not None and arm:
+            self.sampler.arm()
+        return True
+
+    def state(self, data: Dict[str, Any], tick: Optional[int] = None) -> Optional[Dict[str, Any]]:
+        """A ``state`` row; the regions measured since ``state_due`` armed the hooks are
+        added (none when nothing ran the brain, as while it sleeps)."""
+        if self.sampler is not None and self.sampler.armed:
+            regions = self.sampler.take()
+            if regions:
+                data = {**data, "regions": regions}
+        row = self.write("state", data, who="entity", tick=tick)
+        if row is not None:
+            self.newest_state = row
+        return row
+
+    def watch_model(self, model) -> None:
+        """Region activity for the state rows, from forward hooks on ``model``."""
+        if self.sampler is None:
+            self.sampler = RegionSampler(model)
+
+    # ------------------------------------------------------------- sessions
+    def learning(self) -> bool:
+        return self.record.learning()
+
+    def _locked(self):
+        import contextlib
+
+        return self.lock if self.lock is not None else contextlib.nullcontext()
+
+    def _changed(self) -> None:
+        learning = self.record.learning()
+        for callback in list(self.on_learning):
+            try:
+                callback(learning)
+            except Exception as error:  # noqa: BLE001
+                self.log(f"[research] {getattr(callback, '__name__', callback)} failed: {error}")
+
+    def begin(self, title: str, protocol: str = "", participants: Sequence[Dict[str, str]] = (),
+              learn: bool = True, notes: str = "", live: bool = True, who: str = "",
+              meta: Optional[Dict[str, Any]] = None) -> str:
+        with self._locked():
+            sid = self.record.begin(title, protocol=protocol, participants=participants,
+                                    learn=learn, notes=notes, live=live, who=who, meta=meta)
+            self._changed()
+        return sid
+
+    def end(self, sid: str, reason: str = "", who: str = "") -> Dict[str, Any]:
+        with self._locked():
+            info = self.record.end(sid, reason=reason, who=who)
+            self._changed()
+        return info
+
+    def mark(self, label: str, note: str = "", who: str = "") -> Optional[Dict[str, Any]]:
+        return self.record.mark(label, note=note, who=who)
+
+    def note(self, text: str, who: str = "") -> Optional[Dict[str, Any]]:
+        return self.record.note(text, who=who)
+
+    def sessions(self) -> List[Dict[str, Any]]:
+        return list_sessions(self.root)
+
+    def head(self) -> Dict[str, Any]:
+        record = self.record
+        with record._lock:
+            return {"seq": record.seq - 1, "hash": record.prev, "day": record._day,
+                    "t": time.time()}
+
+    def unlearned_spans(self, now: Optional[float] = None) -> List[Tuple[float, float]]:
+        """The times (Unix seconds) sessions that asked not to be learned from were open;
+        an open one runs to ``now``."""
+        now = time.time() if now is None else now
+        spans = []
+        for info in self.sessions():
+            if info.get("learn", True) is False and info.get("started") is not None:
+                end = info.get("ended")
+                spans.append((float(info["started"]), float(end) if end is not None else now))
+        return spans
+
+    # ------------------------------------------------------------- nights, measures
+    def night(self, phase: str, **data) -> Optional[Dict[str, Any]]:
+        return self.write("night", {"phase": phase, **data}, who="entity")
+
+    def measure(self, name: str, result: Any = None, version: str = "", fork=None,
+                lines: Optional[Sequence[str]] = None, **extra) -> Optional[Dict[str, Any]]:
+        """A ``measure`` row: ``result`` keeps only the numbers of what was found;
+        ``lines``, what it printed, go in ``text`` (they can quote people, so they are
+        sealed and can be forgotten like any words)."""
+        data = {"name": name, "result": numbers(result) if result is not None else {}, **extra}
+        if lines is not None:
+            data["text"] = "\n".join(str(line) for line in lines)
+        if version:
+            data["version"] = version
+        if fork is not None:
+            data["fork"] = fork
+        return self.write("measure", data, who="entity")
+
+    # ------------------------------------------------------------- the gate, its tools
+    def watch_gate(self, gate) -> None:
+        """A ``selfchange`` row for every decision the self-change gate records: its id,
+        status, the files, the reason, the gate's detail and the commit. The gate itself
+        is not touched (it is protected); its record keeper is observed on this one
+        instance."""
+        if gate is None or getattr(gate, "_research_watched", False):
+            return
+        save = gate._save
+
+        def saved(change) -> None:
+            save(change)
+            self.write("selfchange", {"id": change.id, "status": change.status,
+                                      "files": list(change.files), "reason": change.reason,
+                                      "detail": change.detail, "commit": change.commit},
+                       who="entity")
+        gate._save = saved
+        gate._research_watched = True
+
+    def watch_toolbox(self, box) -> None:
+        """``tool`` rows for what happens to its helpers by day: written (``propose``),
+        approved (by its owner or, where allowed, itself), rejected, and every call."""
+        if box is None or getattr(box, "_research_watched", False):
+            return
+        call, propose, approve = box.call, box.propose, box.approve
+        self_approve, reject = box.self_approve, box.reject
+        inside = threading.local()
+
+        def called(name, /, **arguments):
+            result = call(name, **arguments)
+            tool = box.tools.get(name) if isinstance(name, str) else None
+            self.write("tool", {"name": str(name), "event": "used", "ok": bool(result.ok),
+                                "seconds": _num(result.seconds, 3),
+                                "timed_out": bool(result.timed_out),
+                                "error": (result.error or "")[:300],
+                                "approved_by": getattr(tool, "approved_by", "")},
+                       who="entity")
+            return result
+
+        def proposed(name, description, source, /, **parameters):
+            tool = propose(name, description, source, **parameters)
+            self.write("tool", {"name": str(name), "event": "written", "ok": True,
+                                "approved_by": "", "parameters": sorted(parameters)},
+                       who="entity")
+            return tool
+
+        def approved(name, *, needs_network: bool = False):
+            tool = approve(name, needs_network=needs_network)
+            if not getattr(inside, "self", False):
+                self.write("tool", {"name": str(name), "event": "approved", "ok": True,
+                                    "approved_by": tool.approved_by,
+                                    "network": bool(needs_network)}, who="")
+            return tool
+
+        def self_approved(name):
+            inside.self = True
+            try:
+                tool = self_approve(name)
+            finally:
+                inside.self = False
+            self.write("tool", {"name": str(name), "event": "approved", "ok": True,
+                                "approved_by": "self", "network": False}, who="entity")
+            return tool
+
+        def rejected(name):
+            reject(name)
+            self.write("tool", {"name": str(name), "event": "rejected", "ok": True,
+                                "approved_by": ""}, who="")
+
+        box.call, box.propose, box.approve = called, proposed, approved
+        box.self_approve, box.reject = self_approved, rejected
+        box._research_watched = True
+
+    def tools_changed(self, before: Dict[str, Dict[str, Any]],
+                      after: Dict[str, Dict[str, Any]], when: str = "night") -> int:
+        """``tool`` rows for helpers written or approved between two inventories (the
+        night's improve phase uses a toolbox of its own, seen only on disk)."""
+        count = 0
+        for name, now in sorted(after.items()):
+            was = before.get(name)
+            if was is not None and was == now:
+                continue
+            event = ("written" if was is None and not now["approved"] else
+                     "approved" if now["approved"] and (was is None or not was["approved"]) else
+                     "rewritten")
+            self.write("tool", {"name": name, "event": event, "ok": True,
+                                "approved_by": now.get("approved_by", ""), "when": when},
+                       who="entity")
+            count += 1
+        return count
+
+    # ------------------------------------------------------------- closing
+    def flush(self) -> None:
+        """Every row written so far on disk now (the record otherwise syncs every 50
+        rows or 2 seconds), for a reader that needs the newest."""
+        record = self.record
+        with record._lock:
+            if not record.closed:
+                record._sync(force=True)
+
+    def close(self) -> None:
+        if self.closed:
+            return
+        self.closed = True
+        if self.sampler is not None:
+            self.sampler.remove()
+        if self.owns_record:
+            self.record.close()
+
+
+def open_capture(root, state_hz: float = STATE_HZ, log: Callable[[str], None] = print,
+                 token: bool = True) -> Capture:
+    """Open the record at ``root`` for writing (``RecordLocked`` if another process
+    writes it) and, for a life, make its API token if there is none yet."""
+    record = ResearchRecord(root)
+    if token:
+        research_token(root)
+    return Capture(record, state_hz=state_hz, log=log)
+
+
+def spans_contain(spans: Iterable[Tuple[float, float]], t: float) -> bool:
+    return any(start <= t <= end for start, end in spans)
