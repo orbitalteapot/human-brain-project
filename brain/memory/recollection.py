@@ -31,6 +31,7 @@ library. ``tests/test_life_memory.py`` checks that with sockets forbidden.
 from __future__ import annotations
 
 import datetime as dt
+import os
 import re
 import time
 import uuid
@@ -211,6 +212,30 @@ class EpisodeVectors:
         self.slot[row] = self.count
         self.count += 1
         self._cache[row] = vector.astype(np.float32)
+
+    def forget(self, rows: Sequence[int]) -> int:
+        """Remove the vectors of these lifelog rows (forgetting a person on their
+        request, ``brain/research/governance.py``): each one is zeroed where it lies and
+        its row id becomes -1, in place, so the others stay where they are. Returns how
+        many were removed."""
+        slots = sorted(self.slot[int(r)] for r in set(int(r) for r in rows) if int(r) in self.slot)
+        if not slots:
+            return 0
+        zero = np.zeros(self.dim, dtype=np.float16).tobytes()
+        with open(self._vectors, "r+b") as vectors, open(self._rows, "r+b") as ids:
+            for slot in slots:
+                vectors.seek(2 * self.dim * slot)
+                vectors.write(zero)
+                ids.seek(8 * slot)
+                ids.write(np.int64(-1).tobytes())
+            vectors.flush()
+            ids.flush()
+            os.fsync(vectors.fileno())
+            os.fsync(ids.fileno())
+        for row in [r for r, s in self.slot.items() if s in set(slots)]:
+            del self.slot[row]
+            self._cache.pop(row, None)
+        return len(slots)
 
     def get(self, row: int) -> Optional[np.ndarray]:
         if row in self._cache:

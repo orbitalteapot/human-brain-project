@@ -22,6 +22,11 @@ and every index are *derived* from the rows: ``reembed`` and ``rebuild`` regener
 them, which is how the meaning space can change (a better embedder, later) without
 losing a word.
 
+One exception to "never rewritten": a person who withdraws from research is forgotten
+(``redact``, run by ``brain/research/governance.py`` while nothing lives): their words
+and name are replaced in place, the rows keep their ids and times, and the vectors and
+indexes are derived again so that nothing finds them.
+
 Durability: a row is written to ``rows.jsonl`` first, then its vector and time, and its
 end offset last; the end offset is the commit. On open, every file is cut back to the
 last committed row, so a crash mid-write loses at most the row being written. One
@@ -39,9 +44,38 @@ import math
 import os
 import re
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Sequence, Tuple, Union
+from typing import Callable, Dict, Iterable, Iterator, List, Optional, Sequence, Tuple, Union
 
 import numpy as np
+
+#: A redaction's new files, written beside the old ones, and the mark that they are
+#: complete (``LifeLog.redact``).
+REDACTED = ".redacted"
+REDACT_READY = "redact.ready"
+
+
+def _sync_directory(path: Path) -> None:
+    """Make renames in ``path`` durable."""
+    try:
+        handle = os.open(path, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(handle)
+    except OSError:
+        pass
+    finally:
+        os.close(handle)
+
+
+def _atomic_text(path: Path, text: str) -> None:
+    temporary = path.with_name(path.name + ".tmp")
+    with open(temporary, "w", encoding="utf-8") as handle:
+        handle.write(text)
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(temporary, path)
+    _sync_directory(path.parent)
 
 #: Words too common to find anything by. They still count, lightly, towards meaning.
 STOPWORDS = frozenset("""
@@ -243,13 +277,28 @@ class LifeLog:
                 self._handles[name] = open(self._paths[name], "ab")
         self._reader = os.open(self._paths["rows.jsonl"], os.O_RDONLY)
         self._open_index()
+        if self._pending_redaction is not None:
+            self._finish_redaction(self._pending_redaction)
 
     # ------------------------------------------------------------ recovery
     def _sizes(self) -> Dict[str, int]:
         return {name: self._paths[name].stat().st_size for name in self.FILES}
 
     def _recover(self) -> None:
-        """Cut every file back to the last committed row (the end offset is the commit)."""
+        """Cut every file back to the last committed row (the end offset is the commit).
+        A redaction (``redact``) that stopped after its new files were complete is
+        finished; one that stopped before leaves the old files as they were."""
+        self._pending_redaction: Optional[List[int]] = None
+        ready = self.root / REDACT_READY
+        if self.writable and ready.exists():
+            for name in ("rows.jsonl", "ends.u64"):
+                swap = self.root / (name + REDACTED)
+                if swap.exists():
+                    os.replace(swap, self._paths[name])
+            self._pending_redaction = [int(i) for i in json.loads(ready.read_text())["changed"]]
+        elif self.writable:
+            for name in ("rows.jsonl", "ends.u64"):
+                (self.root / (name + REDACTED)).unlink(missing_ok=True)
         sizes = self._sizes()
         count = min(sizes["ends.u64"] // 8, sizes["times.f64"] // 8,
                     sizes["vectors.f16"] // (2 * self.dim))
@@ -451,8 +500,8 @@ class LifeLog:
 
         if terms is None:
             hashes, owners = [], []
-            for local in range(self.block):
-                for term in row_terms(self.row(start + local)):
+            for local, row in enumerate(self._rows_on_disk(start, self.block)):
+                for term in row_terms(row):
                     hashes.append(term_hash(term))
                     owners.append(local)
             hashes = np.asarray(hashes, dtype=np.uint64)
@@ -480,6 +529,22 @@ class LifeLog:
             handle.write(np.concatenate([perm, offsets]).astype(np.uint32).tobytes())
         self.sealed = b + 1
         self._map_sealed()
+
+    def _rows_on_disk(self, start: int, count: int) -> List[Dict[str, object]]:
+        """Rows ``start .. start + count``, read straight from the files (the offsets in
+        ``ends.u64``, not the maps in memory, which ``rebuild`` is redrawing while it
+        seals: reading through them there found the wrong rows)."""
+        first = max(start - 1, 0)
+        ends = np.fromfile(self._paths["ends.u64"], dtype=np.uint64, count=start + count - first,
+                           offset=8 * first).astype(np.int64)
+        begin = int(ends[0]) if start else 0
+        ends = ends[1:] if start else ends
+        data = os.pread(self._reader, int(ends[-1]) - begin, begin)
+        rows, at = [], 0
+        for end in ends.tolist():
+            rows.append(json.loads(data[at:end - begin].decode("utf-8")))
+            at = end - begin
+        return rows
 
     def flush(self, sync: bool = False) -> None:
         for handle in self._handles.values():
@@ -521,6 +586,13 @@ class LifeLog:
         row = json.loads(data.decode("utf-8"))
         row["id"] = int(i)
         return row
+
+    def iter_rows(self, block: int = 4096) -> Iterator[Dict[str, object]]:
+        """Every row in order, with its id, read from the files a block at a time."""
+        for start in range(0, self.count, block):
+            for local, row in enumerate(self._rows_on_disk(start, min(block, self.count - start))):
+                row["id"] = start + local
+                yield row
 
     def rows(self, ids: Iterable[int]) -> List[Dict[str, object]]:
         return [self.row(int(i)) for i in ids]
@@ -702,6 +774,81 @@ class LifeLog:
         self.meta["embedder"] = getattr(embedder, "name", "custom")
         (self.root / "meta.json").write_text(json.dumps(self.meta, indent=1))
         self.rebuild()
+
+    def redact(self, change: Callable[[Dict[str, object]], Optional[Dict[str, object]]]) -> List[int]:
+        """Rewrite rows, to forget a person — the one exception to "never rewritten".
+        ``change(row)`` gets each row (without its id) and returns the row to keep in its
+        place, or None to leave it as it is. A changed row keeps its id and its time; its
+        meaning vector is computed again from its new text, and every index is rebuilt,
+        so words that are gone cannot be found by word or by meaning. Returns the ids
+        changed.
+
+        Crash-safe: the new rows file and its offsets are written beside the old ones;
+        ``redact.ready`` (the ids changed) marks them complete; then they are swapped
+        in, the vectors redone and the indexes rebuilt, and the mark removed. A log
+        opened with the mark present finishes the job; without it, the old files stand."""
+        if not self.writable:
+            raise RuntimeError("this lifelog is open read-only")
+        self.flush(sync=True)
+        swap_rows, swap_ends = self.root / ("rows.jsonl" + REDACTED), self.root / ("ends.u64" + REDACTED)
+        ends = np.zeros(self.count, dtype=np.uint64)
+        changed: List[int] = []
+        offset, block = 0, 4096
+        with open(swap_rows, "wb") as out:
+            for start in range(0, self.count, block):
+                for local, row in enumerate(self._rows_on_disk(start, min(block, self.count - start))):
+                    new = change(dict(row))
+                    if new is not None and new != row:
+                        new = {k: v for k, v in new.items() if k != "id"}
+                        new["t"] = row.get("t", new.get("t"))
+                        changed.append(start + local)
+                        row = new
+                    line = (json.dumps(row, ensure_ascii=False, separators=(",", ":"), default=str)
+                            + "\n").encode("utf-8")
+                    out.write(line)
+                    offset += len(line)
+                    ends[start + local] = offset
+            out.flush()
+            os.fsync(out.fileno())
+        if not changed:
+            swap_rows.unlink()
+            return []
+        with open(swap_ends, "wb") as out:
+            out.write(ends.tobytes())
+            out.flush()
+            os.fsync(out.fileno())
+        _atomic_text(self.root / REDACT_READY, json.dumps({"changed": changed}))
+        for name in ("rows.jsonl", "ends.u64"):
+            self._handles[name].close()
+        os.close(self._reader)
+        os.replace(swap_rows, self._paths["rows.jsonl"])
+        os.replace(swap_ends, self._paths["ends.u64"])
+        _sync_directory(self.root)
+        for name in ("rows.jsonl", "ends.u64"):
+            self._handles[name] = open(self._paths[name], "ab")
+        self._reader = os.open(self._paths["rows.jsonl"], os.O_RDONLY)
+        self._map_sealed()
+        self._load_tail()
+        self._finish_redaction(changed)
+        return changed
+
+    def _finish_redaction(self, changed: Sequence[int]) -> None:
+        """The second half of ``redact``: the changed rows' vectors, every index, then
+        the mark that said the job was not done."""
+        if changed and self.count:
+            vectors = np.memmap(self._paths["vectors.f16"], dtype=np.float16, mode="r+",
+                                shape=(self.count, self.dim))
+            ids = sorted(i for i in set(int(i) for i in changed) if 0 <= i < self.count)
+            for start in range(0, len(ids), 4096):
+                chunk = ids[start:start + 4096]
+                texts = [row_text(row) for row in (self._rows_on_disk(i, 1)[0] for i in chunk)]
+                vectors[chunk] = self.embedder.batch(texts).astype(np.float16)
+            vectors.flush()
+            del vectors
+        self.rebuild()
+        self.flush(sync=True)
+        (self.root / REDACT_READY).unlink(missing_ok=True)
+        _sync_directory(self.root)
 
     def rebuild(self) -> None:
         """Re-derive every index from the rows and vectors (new coarse lists too)."""

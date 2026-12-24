@@ -19,7 +19,7 @@ import json
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional, Union
+from typing import Callable, Dict, List, Optional, Union
 
 import torch
 
@@ -192,6 +192,30 @@ class EpisodicStore:
         self.episodes = episodes
         self.count, self.pointer = len(survivors), len(survivors) % self.capacity
         return dropped
+
+    def forget(self, drop: Callable[[Episode], bool]) -> int:
+        """Remove every episode ``drop`` chooses — its text, its vector and its visual
+        signature — and close the gaps (for forgetting a person on their request,
+        ``brain/research/governance.py``). The rest keep their order in time. Returns
+        how many were removed."""
+        stored = [e for e in self.episodes if e is not None]
+        survivors = [e for e in stored if not drop(e)]
+        if len(survivors) == len(stored):
+            return 0
+        vectors = torch.zeros_like(self.vectors)
+        visual = torch.zeros_like(self.visual)
+        has_visual = torch.zeros_like(self.has_visual)
+        episodes: List[Optional[Episode]] = [None] * self.capacity
+        for position, episode in enumerate(sorted(survivors, key=lambda e: e.timestamp)):
+            vectors[position] = self.vectors[episode.index]
+            visual[position] = self.visual[episode.index]
+            has_visual[position] = self.has_visual[episode.index]
+            episode.index = position
+            episodes[position] = episode
+        self.vectors, self.visual, self.has_visual = vectors, visual, has_visual
+        self.episodes = episodes
+        self.count, self.pointer = len(survivors), len(survivors) % self.capacity
+        return len(stored) - len(survivors)
 
     # ------------------------------------------------------------- persistence
     def save(self, path: Union[str, Path]) -> None:

@@ -1,0 +1,144 @@
+# Taking part: what is recorded, and your rights
+
+Version 1, December 2026. Read this before your first visit. The owner records which
+version you read and what you agreed to (`python -m brain.research.participants add`).
+
+## What this is
+
+This is a research project. A developmental artificial brain lives with a body in a
+simulated house. It learns from what happens to it, by day and at night. You visit it in
+that world, through an avatar, to see how it reacts to you. Afterwards the researchers
+analyse the record of what happened.
+
+The other people in the house (Mara, Teo, Ilse, Nell) are small AI models playing a
+role. They are not people.
+
+## What is recorded
+
+Tick what you agree to on the last page. Anything you do not tick is not recorded about
+you, or you cannot take part in that way.
+
+- **Your words.** Everything you say to it or near it, typed or spoken, is kept word for
+  word in its memory and in the research record. It is not summarised: if you say a phone
+  number, the number is kept. Please do not tell it anything you do not want kept.
+- **Your voice.** This applies only if you speak through a microphone. Your voice is used
+  to recognise you. It is turned into a *voice signature*, a few dozen numbers about pitch
+  and timbre, and a *voice print*, 512 numbers from a speaker-recognition model. Both are
+  kept. They are **biometric data**: they can identify you. The sound recording itself is
+  not kept in its memory.
+- **Your face and how you look.** If a camera sees you, views of your face are kept as
+  numbers so that it can recognise you, together with how your avatar looks in the world.
+  Face views are **biometric data**.
+- **Your movement and actions in the world.** Where your avatar goes, what you do, and
+  what you give it or show it.
+- **Around you.** The record also keeps what it says and does, its inner state while you
+  are there, when each session starts and ends, and the researchers' markers and notes.
+  Those notes may describe you.
+
+What you tell it about yourself ("my sister is called Ilse") is kept as something you
+said about yourself. It will remember you from one visit to the next. That is the point.
+It may also mention you, or what you said, to other researchers and to the household.
+
+## Where it is kept
+
+Only on the owner's own machines at home, on the home network. Nothing is uploaded or
+sent to the internet, and no cloud service is used. The household's models also run on
+the owner's own devices.
+
+## Who sees it
+
+- The **owner** sees everything.
+- The **researchers** in this project see the record and the analyses. Exports used for
+  analysis replace names with pseudonyms. You will be **R01**, **G01** or similar, and
+  that pseudonym is never given to anyone else. Your words stay word for word in exports.
+  Only your name is replaced.
+- The **entity** remembers you, and may talk about you.
+- Nobody outside the project sees it unless you agree separately.
+
+## How long
+
+For as long as the project runs and the owner keeps the entity living, unless you
+withdraw. **Retention (the owner fills this in before anyone signs):** \_\_\_\_\_\_\_\_\_\_\_\_\_\_\_
+
+## Your rights
+
+- You may **stop a session** at any time, for any reason.
+- You may **ask what is kept about you.** The owner can show you how much of you is in
+  each store (`participants show <pseudonym> --holdings`).
+- You may **withdraw** at any time, without giving a reason, and **be forgotten**.
+
+### What being forgotten does
+
+When you withdraw, the owner stops the entity and runs the forgetting
+(`participants withdraw`). It removes your words, your name, your voice prints and
+voice signatures, your face views, how your avatar looks, and what you told it about
+yourself. These are removed from every store the entity keeps (its long memory, its
+people memory, its diary, its conversations, its episodic memory) and from the research
+record. Where something else quoted you or named you, for example the entity saying
+"hello" with your name, your part is replaced by "[forgotten]". Your pseudonym is kept and
+marked withdrawn, so the record still shows that someone withdrew. It is never reused.
+The owner gets a report, with numbers only, of what was removed from each store.
+
+### What being forgotten cannot do
+
+Please read this part carefully. These limits are real.
+
+- **What it has already learned from you stays.** Each night the entity learns from its
+  day: the numbers that make up its brain (its *weights*) change a little. Whatever it
+  learned from you is mixed into those numbers along with everything else, and it
+  **cannot be picked out and removed**. Forgetting removes your words, name, voice
+  prints and face views from every store and record. It does not remove what learning
+  has already absorbed. The only way to undo that would be to return the entity to a
+  version from before it met you. That would also erase everything it has learned since,
+  from everyone. That is the owner's decision and is not promised.
+- **That a session happened stays.** The time, the entity's own reactions and inner
+  state, and measurements such as how far away a voice was all stay, without your name
+  or words.
+- **Some short words cannot be traced to you.** Something short you said that others
+  also say ("yes", "hello there") is removed where you said it, but not where someone
+  else said the same. Words the world did not attribute to you cannot be found as yours.
+- **Copies already made stay.** Analyses or exports given to researchers before you
+  withdrew, backups, and researchers' own notes are outside the stores the forgetting
+  reaches. The owner will ask researchers to delete exports and notes that carry your
+  pseudonym. **(The owner confirms this, or writes what happens instead):**
+  \_\_\_\_\_\_\_\_\_\_\_\_\_\_\_
+- **It takes a pause.** Forgetting runs while the entity is stopped, so it happens at
+  the next pause the owner makes, not mid-conversation.
+
+## What you may say about what you are, and what it is (the owner fills this in)
+
+The entity may ask you sincerely what you are, or what it is. The owner decides how it
+learns the nature of its world. The current rule for the household is this: if the
+entity sincerely asks what they are, they do not claim to be human and do not reveal that
+they are models. They say **"That's a question for the owner."** (`docs/people.md`).
+
+**For researchers and guests, the owner's rule is (tick one and fill in):**
+
+- [ ] The same as the household: do not claim to be human or say what you are. Answer
+  "That's a question for the owner."
+- [ ] You may say: \_\_\_\_\_\_\_\_\_\_\_\_\_\_\_
+
+**If it asks what it is, you may say:** \_\_\_\_\_\_\_\_\_\_\_\_\_\_\_
+(If this is left blank: "That's a question for the owner.")
+
+## Its welfare
+
+The record watches the entity's inner state. If it shows sustained pain, distress or
+falling health, an alert is raised, and the session may be ended for that reason
+(`docs/research/governance.md`). When the owner or the alert says stop, you stop.
+
+## Your agreement
+
+| | |
+|---|---|
+| Your name (as the world will know you) | |
+| Role (researcher or guest) | |
+| May be recorded: words | yes / no |
+| May be recorded: voice (voice signature and voice print) | yes / no |
+| May be recorded: face (face views) | yes / no |
+| May be recorded: movement and actions in the world | yes / no |
+| Date | |
+| Consent text version | 1 |
+| Pseudonym given (filled in by the owner) | |
+| Your signature | |
+| The owner's signature | |
