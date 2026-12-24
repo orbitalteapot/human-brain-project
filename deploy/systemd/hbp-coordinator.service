@@ -7,6 +7,7 @@ Wants=network-online.target
 [Service]
 Type=simple
 WorkingDirectory=%h/human-brain-project
+Environment=PYTHONUNBUFFERED=1
 ExecStart=%h/human-brain-project/.venv/bin/python -m brain.distributed coordinator
 Restart=always
 RestartSec=15

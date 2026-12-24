@@ -15,6 +15,7 @@ EnvironmentFile=/etc/hbp/life.env
 Environment=HBP_RECORD_SOCKET=/run/hbp-record/record.sock HOME=/srv/hbp/life
 Environment=OMP_NUM_THREADS=4 MKL_NUM_THREADS=4
 WorkingDirectory=/srv/hbp/life/human-brain-project
+Environment=PYTHONUNBUFFERED=1
 ExecStart=/srv/hbp/code/.venv/bin/python -m brain.research.protocol battery --checkpoint ${CHECKPOINT} --corpora ${CORPORA} --device cpu --threads 4 --until 00:30 $BATTERY_ARGS
 Nice=19
 CPUWeight=1

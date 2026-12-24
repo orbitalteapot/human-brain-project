@@ -12,8 +12,9 @@ What it checks (each only where the role needs it):
 * **the world server** — its protocol: a probe body joins (as an unnamed being), acts one
   tick and leaves; the realistic world's admin ``hello`` (engine, pace, rendering); the
   rendered view arrives when the brain sees; the world is on the home network; its
-  **admin token** is required (admin messages without it are refused), the life's token
-  opens it, and the token file is owner-only;
+  **admin token** is required (admin messages without it are refused), the owner's copy
+  opens it, and the token file is owner-only (the life is never given it: it joins with
+  its being token);
 * **feature hosts** — with borrowed senses, an enrolled host serves each frozen encoder
   (listened for on the feature port), or the owner chose ``--encode-on-coordinator``;
 * **the teacher host** and **aux brains** — from the device coordinator's last status;
@@ -143,7 +144,7 @@ def check_token_file(checklist: Checklist, path: Optional[Path], name: str = "ad
 
 def check_admin(checklist: Checklist, url: str, token: str, timeout: float = 10.0) -> None:
     """The realistic world wants its admin token (scenarios, marks, placing bodies), and the
-    life's token is the one it wants."""
+    owner's copy (``--admin-token-file``) is the one it wants. The life never holds it."""
     from world.realistic_client import RealisticWorld, WorldError
 
     bare = RealisticWorld(url, timeout=min(timeout, 3.0), reconnect=False, admin_token="")
@@ -159,9 +160,9 @@ def check_admin(checklist: Checklist, url: str, token: str, timeout: float = 10.
             bare.snapshot()
             checklist.add("admin token", FAIL, "the world accepts admin messages without a token",
                           "Start the world as it is (it makes its admin token at its first "
-                          "start, in world/realistic/.admin-token) or with --admin-token TOKEN, "
-                          "and give the life the same (--admin-token-file, or "
-                          "$WORLD_ADMIN_TOKEN).")
+                          "start, in world/realistic/.admin-token) or with --admin-token TOKEN; "
+                          "copy it to the Spark for your own tools (~/.config/hbp/world-admin-token), "
+                          "never to the life.")
             return
         except WorldError:
             pass
@@ -169,17 +170,17 @@ def check_admin(checklist: Checklist, url: str, token: str, timeout: float = 10.
         bare.close()
     if not token:
         checklist.add("admin token", WARN, "the world wants a token; this check was given none",
-                      "Pass --admin-token-file (or $WORLD_ADMIN_TOKEN) to check the life's "
-                      "token against the world's.")
+                      "Pass --admin-token-file (or $WORLD_ADMIN_TOKEN) to check your copy of "
+                      "the world's admin token against the world.")
         return
     keyed = RealisticWorld(url, timeout=timeout, reconnect=False, admin_token=token)
     try:
         keyed.snapshot()
-        checklist.add("admin token", OK, "set on the world, and the life's token opens it")
+        checklist.add("admin token", OK, "set on the world, and the token given here opens it")
     except WorldError as error:
-        checklist.add("admin token", FAIL, f"the world refused the life's token: {error}",
-                      "Copy the world's token file to the Spark (owner-only) and point "
-                      "--admin-token-file at it.")
+        checklist.add("admin token", FAIL, f"the world refused the admin token given here: {error}",
+                      "Copy the world's world/realistic/.admin-token to ~/.config/hbp/world-admin-token "
+                      "on the Spark (chmod 600) and point --admin-token-file at it.")
     finally:
         keyed.close()
 

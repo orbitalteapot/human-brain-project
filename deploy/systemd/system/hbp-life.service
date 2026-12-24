@@ -23,6 +23,7 @@ UMask=0077
 EnvironmentFile=/etc/hbp/life.env
 Environment=HBP_RECORD_SOCKET=/run/hbp-record/record.sock HBP_WEB_SOCKET=/run/hbp-web/web.sock HOME=/srv/hbp/life
 WorkingDirectory=/srv/hbp/life/human-brain-project
+Environment=PYTHONUNBUFFERED=1
 ExecStart=/srv/hbp/code/.venv/bin/python run_life.py --world ${WORLD} --checkpoint ${CHECKPOINT} $LIFE_ARGS
 # A stop saves it (Living.save on SIGINT); a crash restarts it and it takes its body back.
 KillSignal=SIGINT

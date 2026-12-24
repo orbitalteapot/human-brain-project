@@ -13,6 +13,7 @@ Type=oneshot
 WorkingDirectory=%h/human-brain-project
 EnvironmentFile=%h/.config/hbp/life.env
 Environment=OMP_NUM_THREADS=4 MKL_NUM_THREADS=4
+Environment=PYTHONUNBUFFERED=1
 ExecStart=%h/human-brain-project/.venv/bin/python -m brain.research.protocol battery --checkpoint ${CHECKPOINT} --corpora ${CORPORA} --device cpu --threads 4 --until 00:30 $BATTERY_ARGS
 Nice=19
 CPUWeight=1

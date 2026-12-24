@@ -8,5 +8,6 @@ Type=oneshot
 WorkingDirectory=%h/human-brain-project
 EnvironmentFile=%h/.config/hbp/life.env
 ExecCondition=/bin/sh -c '! systemctl --user is-active --quiet hbp-life.service'
+Environment=PYTHONUNBUFFERED=1
 ExecStart=%h/human-brain-project/.venv/bin/python night.py $NIGHT_ARGS
 TimeoutStartSec=5h

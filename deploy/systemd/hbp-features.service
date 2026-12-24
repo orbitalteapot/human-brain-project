@@ -10,6 +10,7 @@ Wants=network-online.target
 Type=simple
 WorkingDirectory=%h/human-brain-project
 EnvironmentFile=%h/.config/hbp/host.env
+Environment=PYTHONUNBUFFERED=1
 ExecStart=%h/human-brain-project/.venv/bin/python -m brain.regionparallel host --join ${JOIN_CODE} --media ${MEDIA} --device cuda
 Restart=always
 RestartSec=30

@@ -19,6 +19,7 @@ Group=hbp-web
 UMask=0027
 Environment=PYTHONDONTWRITEBYTECODE=1 HOME=/var/lib/hbp-web
 WorkingDirectory=/srv/hbp/code
+Environment=PYTHONUNBUFFERED=1
 ExecStart=/srv/hbp/code/.venv/bin/python -m world.web_gateway serve --config /etc/hbp/web-gateway.toml
 RuntimeDirectory=hbp-web
 RuntimeDirectoryMode=0755

@@ -129,8 +129,8 @@ and prints where it is; it reuses it on every start, and deleting the file makes
 one. Python on the world PC finds it by itself. Copy it to the Spark as
 `~/.config/hbp/world-admin-token` (`chmod 600`) for your own tools there (`system_check`,
 live protocols: `--admin-token-file`, or `$WORLD_ADMIN_TOKEN`). The life is never given it.
-`system_check.py` checks that the world refuses admin messages without it, that the life's
-token opens it, and that the file is owner-only.
+`system_check.py` checks that the world refuses admin messages without it, that your copy
+opens it, and that the file is owner-only.
 
 **Who may join, and as whom** (`docs/research/visiting.md`, "Join tokens";
 `docs/security-review.md` H5). The world lets in only peers on the home network, and
@@ -281,12 +281,15 @@ which runs, with your `life.env`:
 
 ```bash
 python run_life.py --world ws://worldpc:8800 --checkpoint checkpoints/life.pt \
-    --preset spark-donor --modalities text,hearing,scene --corpora corpora --port 8080 \
-    --owner Owner --being-token-file ~/.config/hbp/world-being-token
+    --preset spark-donor --modalities text,hearing,scene --corpora corpora --host 0.0.0.0 \
+    --port 8080 --owner Owner --being-token-file ~/.config/hbp/world-being-token
 ```
 
 **The life's page** (`--port 8080`: `/`, `/mind`, the dashboard, the research API) answers
-the home network only, and only under a home-network name. An address, a single-label or
+the home network only, and only under a home-network name. It listens on every address
+of the Spark with `--host 0.0.0.0`, as the `life.env` examples say (without it, only on
+`127.0.0.1`: researchers' PCs, the visit client's `--research` and your browser elsewhere
+cannot reach it); any other peer is refused by the page itself. An address, a single-label or
 `.local` name works, or a name listed in `HBP_HOME_NAMES` on the Spark. Every route but
 the two static pages wants the owner's **page token**, `research/.page-token`. The life
 makes it owner-only at its first start, beside the research token. Under the life's own

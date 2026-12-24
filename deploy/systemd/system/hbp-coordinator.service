@@ -16,6 +16,7 @@ Group=hbp-life
 UMask=0077
 Environment=HOME=/srv/hbp/life
 WorkingDirectory=/srv/hbp/life/human-brain-project
+Environment=PYTHONUNBUFFERED=1
 ExecStart=/srv/hbp/code/.venv/bin/python -m brain.distributed coordinator
 Restart=always
 RestartSec=15

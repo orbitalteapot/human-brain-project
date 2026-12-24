@@ -17,6 +17,7 @@ UMask=0077
 CacheDirectory=hbp-page
 Environment=PYTHONDONTWRITEBYTECODE=1 HOME=/var/cache/hbp-page MPLCONFIGDIR=/var/cache/hbp-page
 WorkingDirectory=/srv/hbp/code
+Environment=PYTHONUNBUFFERED=1
 ExecStart=/srv/hbp/code/.venv/bin/python -m brain.research.page --root /srv/hbp/research --port 8090 --allow-identified --token-file /srv/hbp/research/.token
 Restart=always
 RestartSec=60
