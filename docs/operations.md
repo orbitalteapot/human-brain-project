@@ -608,9 +608,49 @@ still in it, words, name, voice prints and all. So:
   the backup. Your decision for withdrawals is that its life only moves forward; a
   restore after losing the disk is a separate decision, and yours to make.
 - **A restored record is shorter than its newest anchors.** `anchor check` then reports
-  "rows were removed" and `push` refuses every day. There is no tool yet to start the
-  anchors again after a restore; keep the old anchor logs as they are, as the history,
-  and write in the record what happened.
+  "rows were removed" and `push` refuses every day, until you re-baseline (below).
+
+### Anchoring again after a restore
+
+The daily anchors stop after a restore, on purpose: from the anchors' side a restore looks
+exactly like someone deleting history. Re-baselining is your explicit statement, in every
+anchor log, that history was restored to a given row and why. Do it before the writer and
+the life start on the restored copy, so the record's newest row is the backup's last:
+
+```bash
+sudo systemctl stop hbp-life hbp-record                  # if they are running
+# restore /srv/hbp/ from the backup, then: sudo deploy/accounts.sh --owner $USER
+sudo -u hbp-record env HOME=/srv/hbp/record /srv/hbp/code/.venv/bin/python -m brain.research.anchor check \
+    --root /srv/hbp/research --key /srv/hbp/record/.ssh/hbp-anchor --ssh hbp-anchor@<anchor machine>
+sudo -u hbp-record env HOME=/srv/hbp/record /srv/hbp/code/.venv/bin/python -m brain.research.anchor rebase \
+    --root /srv/hbp/research --key /srv/hbp/record/.ssh/hbp-anchor --ssh hbp-anchor@<anchor machine> \
+    --reason "the Spark's disk failed on 2 March; restored the backup of 1 March"
+sudo systemctl start hbp-record hbp-life
+```
+
+Use the same `--ssh`/`--to` places as `ANCHOR_TARGETS` in `/etc/hbp/record.env`. It asks
+you to type the row number; `--yes` skips that. Before it writes anything it checks that:
+
+- every place that keeps the anchors answers (the line must be in every log);
+- the restored chain is whole, and passes through every anchor up to that row: it vouches
+  only for history the anchors already saw (a backup that was changed is refused);
+- no anchor after that row still holds (the backup is not newer than the row it names).
+
+Then it appends one re-baseline line to the other machine's log and the local copy:
+`{"day", "hash" (row N's), "rebase" (your reason), "seq": N, "t"}`. The reason is kept in
+plain ASCII, at most 200 characters, quotes turned into apostrophes. From then on `check`
+says `re-baselined on <day>: history was restored to row N (<reason>)`, the anchors of the
+lost rows are retired (they stay in the logs, as the history), every earlier anchor must
+still hold, and the next day's `push` goes on as usual. If a place did not take the line
+(`NOT on ...`), run the same command again: it finishes what is missing.
+
+- **The life wrote before you re-baselined**: give the backup's last row with `--seq N`
+  (`check` says which anchors still hold; the newest of them is at or before N).
+- **The other machine's `anchor-append.sh`** must be the current one (it takes the
+  re-baseline line): copy `deploy/anchor-append.sh` there again (setup.md, step 5).
+- Write what happened in the record too, as a note, once the writer runs:
+  `HBP_RECORD_SOCKET=/run/hbp-record/record.sock .venv/bin/python -m brain.research note "restored
+  from the backup of 1 March; re-baselined the anchors"`.
 
 ## 10. The robot day
 

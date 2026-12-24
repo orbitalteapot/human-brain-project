@@ -30,4 +30,4 @@ and M8): system units instead of the user units above, everything under `/srv/hb
 | `systemd/system/hbp-research-page.service` | DGX Spark | the research page as an account of its own (`DynamicUser`) in `hbp-research`: reads the record and its token, writes nothing |
 | `systemd/system/hbp-anchor.service` + `.timer` | DGX Spark | each day at 06:10, as `hbp-record`: `python -m brain.research.anchor push` (`ANCHOR_TARGETS` in `/etc/hbp/record.env`) |
 | `systemd/system/life.env.example`, `record.env.example` | DGX Spark | `/etc/hbp/life.env` (root:hbp-life 0640) and `/etc/hbp/record.env` |
-| `anchor-append.sh`, `anchor-authorized_keys.example` | the anchors' other machine | the one command the Spark's anchor key may run: append one anchor line, or read the log |
+| `anchor-append.sh`, `anchor-authorized_keys.example` | the anchors' other machine | the one command the Spark's anchor key may run: append one anchor line (or a re-baseline, after the owner restored the record: `python -m brain.research.anchor rebase`), or read the log |

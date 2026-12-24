@@ -173,3 +173,172 @@ def test_join_tokens_stay_the_record_accounts_alone(tmp_path):
         assert checklist.checks[0].state == sc.FAIL and "join tokens" in checklist.checks[0].detail
     finally:
         sc.RECORD_ACCOUNT = old
+
+
+# ------------------------------------------------------------------ a record restored from a backup
+T0 = 1_800_000_000.0
+
+
+class Clock:
+    def __init__(self, start: float = T0):
+        self.now = start
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def _live(root: Path, clock: Clock, notes: int) -> None:
+    from brain.research.record import ResearchRecord
+
+    with ResearchRecord(root, clock=clock, provenance_of={}) as record:
+        for i in range(notes):
+            record.note(f"note {i}", who="Anna")
+            clock.now += 3600.0
+
+
+def _forced_command(log: Path):
+    """ssh as the other machine runs it: only deploy/anchor-append.sh."""
+    script = REPO / "deploy" / "anchor-append.sh"
+
+    def run(command, input=None, capture_output=True, text=True, timeout=None):
+        env = {**os.environ, "SSH_ORIGINAL_COMMAND": command[-1], "HBP_ANCHOR_LOG": str(log)}
+        return subprocess.run(["sh", str(script)], input=input, capture_output=True, text=True,
+                              timeout=timeout, env=env)
+    return run
+
+
+class _Flaky:
+    """A place that refuses the next append once."""
+
+    def __init__(self, inner):
+        self.inner, self.fail = inner, False
+        self.name = inner.name
+
+    def read(self):
+        return self.inner.read()
+
+    def append(self, line):
+        if self.fail:
+            self.fail = False
+            raise OSError("the NAS is asleep")
+        self.inner.append(line)
+
+
+def test_a_record_restored_from_a_backup_is_anchored_again_after_an_explicit_rebase(tmp_path, monkeypatch):
+    import shutil
+
+    from brain.research import anchor as anchors
+    from brain.research.record import verify
+
+    if not shutil.which("flock"):
+        pytest.skip("flock (util-linux) is needed by the forced command")
+    clock = Clock()
+    root = tmp_path / "record"
+    _live(root, clock, 3)
+    nas = tmp_path / "nas" / "anchors.jsonl"
+    nas.parent.mkdir()
+    folder = _Flaky(anchors.Folder(tmp_path / "share"))
+    targets = [folder, anchors.SSH("hbp-anchor@nas", run=_forced_command(nas))]
+    local = root / "anchors.jsonl"
+    assert anchors.push(root, local, targets, clock=clock)[0] == 0
+    first = anchors.parse(local.read_text())[0][0]
+    backup = tmp_path / "backup"
+    shutil.copytree(root, backup)                                    # the night's backup
+    _live(root, clock, 3)
+    clock.now += 86400
+    assert anchors.push(root, local, targets, clock=clock)[0] == 0
+    second = anchors.parse(local.read_text())[0][-1]
+    assert second["seq"] > first["seq"]
+
+    # The disk fails; the backup comes back (its own copy of the local anchors, one short).
+    shutil.rmtree(root)
+    shutil.copytree(backup, root)
+    status, said = anchors.check(root, local, targets, now=clock.now)
+    assert status == 2 and "rows were removed" in "\n".join(said)
+    assert anchors.push(root, local, targets, clock=clock)[0] == 2
+
+    # Refused: no reason; a row that is not there; a row before what the backup holds.
+    assert anchors.rebase(root, local, targets, "  ", clock=clock)[0] == 1
+    assert anchors.rebase(root, local, targets, "restored", seq=second["seq"], clock=clock)[0] == 1
+    status, said = anchors.rebase(root, local, targets, "restored", seq=first["seq"] - 1, clock=clock)
+    assert status == 1 and f"--seq {first['seq']} or later" in said[-1], said
+    # A "backup" that is not the anchored history is never vouched for.
+    tampered = tmp_path / "tampered"
+    shutil.copytree(root, tampered)
+    day = sorted((tampered / "days").glob("*.jsonl"))[0]
+    rows = [json.loads(line) for line in day.read_text().splitlines()]
+    from brain.research.record import row_hash
+
+    prev, changed = None, False
+    for row in rows:
+        if row["kind"] == "note" and not changed:
+            row["data"]["text"], changed = "something else", True
+        if prev is not None:
+            row["prev"] = prev
+        row["hash"] = row_hash(row)
+        prev = row["hash"]
+    day.write_text("".join(json.dumps(r, separators=(",", ":")) + "\n" for r in rows))
+    assert changed and verify(tampered).ok
+    status, said = anchors.rebase(tampered, None, targets, "restored", clock=clock)
+    assert status == 2 and "not the history the anchors saw" in said[-1], said
+    # Every machine must answer.
+    gone = anchors.Folder(tmp_path / "share")
+    status, said = anchors.rebase(root, local, [*targets, anchors.SSH("x@nowhere", run=lambda *a, **k:
+                                  subprocess.CompletedProcess(a, 255, "", "unreachable"))], "restored", clock=clock)
+    assert status == 1 and "every machine" in said[-1]
+    assert "rebase" not in local.read_text() and "rebase" not in gone.read()
+
+    # The owner's rebase, one place asleep: said where it is missing; run again, it finishes.
+    clock.now += 3600
+    folder.fail = True
+    reason = 'Disk failed on 2 March; restored the "night" backup — Ünïcode dropped'
+    status, said = anchors.rebase(root, local, targets, reason, clock=clock)
+    assert status == 1 and any(line.startswith("NOT on") for line in said), said
+    assert anchors.rebase(root, local, targets, reason, clock=clock)[0] == 0
+    for text in (local.read_text(), nas.read_text(), gone.read()):
+        line = [l for l in text.splitlines() if '"rebase"' in l]
+        assert len(line) == 1 and anchors.LINE.match(line[0])
+        kept = json.loads(line[0])
+        assert kept["seq"] == anchors.newest_row(root)["seq"] and "'night' backup" in kept["rebase"]
+        assert "\\u" not in line[0] and len(kept["rebase"]) <= 200
+    assert len(nas.read_text().splitlines()) == 3                     # the old anchors stay as they were
+    status, said = anchors.check(root, local, targets, now=clock.now)
+    text = "\n".join(said)
+    assert status == 0 and "re-baselined" in text and "1 earlier anchor(s) beyond it retired" in text, text
+    assert anchors.rebase(root, local, targets, reason, clock=clock)[0] == 1     # nothing left to do
+
+    # The daily anchors go on, over the new history.
+    _live(root, clock, 4)
+    clock.now += 86400
+    assert anchors.push(root, local, targets, clock=clock)[0] == 0
+    status, said = anchors.check(root, local, targets, now=clock.now)
+    assert status == 0, said
+    # A rewrite after the re-baseline is caught as before.
+    _rewrite_note(root, anchors.newest_row(root)["seq"] - 1)
+    assert anchors.check(root, local, targets, now=clock.now)[0] == 2
+
+    # The command line: the record's own account only, an explicit reason, a confirmation.
+    monkeypatch.setattr(anchors.os, "getuid", lambda: os.stat(root / "days").st_uid + 1)
+    assert anchors.main(["rebase", "--root", str(root), "--to", str(tmp_path / "share"), "--reason", "x",
+                         "--yes"]) == 1
+    monkeypatch.undo()
+    assert anchors.main(["rebase", "--root", str(root), "--to", str(tmp_path / "share"), "--yes"]) == 1
+
+
+def _rewrite_note(root: Path, seq: int) -> None:
+    from brain.research.record import row_hash
+
+    prev = None
+    for path in sorted((root / "days").glob("*.jsonl")):
+        out = []
+        for line in path.read_text().splitlines():
+            row = json.loads(line)
+            if row["seq"] == seq:
+                row["data"]["text"] = "changed"
+            if prev is not None:
+                row["prev"] = prev
+            if row["seq"] >= seq:
+                row["hash"] = row_hash(row)
+            prev = row["hash"]
+            out.append(json.dumps(row, ensure_ascii=False, separators=(",", ":")))
+        path.write_text("\n".join(out) + "\n")
