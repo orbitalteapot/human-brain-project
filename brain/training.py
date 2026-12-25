@@ -65,6 +65,18 @@ from .optim import build_optimizer, parameter_groups
 from .schedule import warmup_cosine
 
 
+def _all_training(model: torch.nn.Module) -> bool:
+    """Whether every module of ``model`` is in training mode (what ``model.train()`` would
+    leave it in): a plain walk of the module tree, without ``modules()``' names and memo."""
+    stack = [model]
+    while stack:
+        module = stack.pop()
+        if not module.training:
+            return False
+        stack.extend(child for child in module._modules.values() if child is not None)
+    return True
+
+
 def experience_seconds(source: str, batch: Dict[str, object], cfg: Config) -> float:
     """How much lived time one batch represents, whatever corpus it came from.
 
@@ -545,7 +557,10 @@ class LifespanTrainer:
         }.get(source)
         if handler is None:
             raise ValueError(f"no training step for corpus {source!r}")
-        self.model.train()
+        # Into training mode, where any part is not in it already (nearly always every part
+        # is, step after step: setting it again walked the whole brain for nothing).
+        if not _all_training(self.model):
+            self.model.train()
         if source == "media" and self.media_rows is not None:
             metrics = self._in_parts(handler, batch)
         else:

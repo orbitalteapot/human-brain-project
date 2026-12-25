@@ -115,8 +115,25 @@ def load_locale(path: Union[str, Path, None] = None) -> Locale:
     """The locale in ``path`` (default ``world/locale.json``); Oslo, Norway if there is no
     file. A file that cannot be read is an error, not a quiet default."""
     path = Path(path) if path is not None else LOCALE_FILE
-    if not path.exists():
+    try:
+        seen = path.stat()
+    except (FileNotFoundError, NotADirectoryError):
         return Locale()
+    # Read again only when the file changed (the night's clock asks every tick).
+    key = (str(path), seen.st_mtime_ns, seen.st_size, seen.st_ino)
+    kept = _LOADED.get(str(path))
+    if kept is not None and kept[0] == key:
+        return kept[1]
+    locale = _read_locale(path)
+    _LOADED[str(path)] = (key, locale)
+    return locale
+
+
+#: The locales read, by path: (the file's stat when read, the locale).
+_LOADED: Dict[str, Tuple[Tuple[str, int, int, int], "Locale"]] = {}
+
+
+def _read_locale(path: Path) -> Locale:
     data = json.loads(path.read_text())
     known = {f: data[f] for f in Locale.__dataclass_fields__ if f in data}
     for name in ("latitude", "longitude"):

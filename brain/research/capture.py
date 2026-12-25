@@ -270,8 +270,9 @@ def mind_policy(mind) -> Dict[str, Optional[float]]:
 class RegionSampler:
     """Each region's activity on a sampled tick: the mean absolute value of what the
     region and its direct parts output during that tick's forward passes (raw, not
-    normalised as the ``/mind`` page draws it). The hooks measure only while armed, so
-    the ticks between samples pay one Python call per module and nothing else."""
+    normalised as the ``/mind`` page draws it). The hooks are on only while armed (the
+    parts are those the regions had when the sampler was made), so the ticks between
+    samples run the brain as if nothing watched it."""
 
     def __init__(self, model):
         from ..instrumentation import _mean_abs
@@ -281,12 +282,17 @@ class RegionSampler:
         self.armed = False
         self.values: Dict[str, float] = {}
         self._handles = []
+        self._parts = []
         for name in regions_of(model):
             module = getattr(model, name, None)
             if module is None or not hasattr(module, "register_forward_hook"):
                 continue
             for part in [module, *module.children()]:
-                self._handles.append(part.register_forward_hook(self._hook(name)))
+                self._parts.append((name, part))
+
+    def _attach(self) -> None:
+        if not self._handles:
+            self._handles = [part.register_forward_hook(self._hook(name)) for name, part in self._parts]
 
     def _hook(self, name: str):
         def hook(_module, _inputs, output) -> None:
@@ -299,16 +305,22 @@ class RegionSampler:
     def arm(self) -> None:
         self.values = {}
         self.armed = True
+        self._attach()
 
     def take(self) -> Dict[str, Optional[float]]:
         self.armed = False
+        self._detach()
         values, self.values = self.values, {}
         return {name: _num(value) for name, value in sorted(values.items())}
 
-    def remove(self) -> None:
+    def _detach(self) -> None:
         for handle in self._handles:
             handle.remove()
-        self._handles.clear()
+        self._handles = []
+
+    def remove(self) -> None:
+        self._detach()
+        self._parts = []
 
 
 # ------------------------------------------------------------------ tools on disk

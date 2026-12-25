@@ -27,7 +27,7 @@ import math
 import random
 from collections import deque
 from dataclasses import dataclass, field
-from typing import Callable, Deque, Dict, Iterable, List, Optional, Tuple
+from typing import Callable, Deque, Dict, List, Optional, Tuple
 
 import numpy as np
 
@@ -37,7 +37,7 @@ from .being import Look, load_look
 from .being import shown as shown_look
 from .bodies import BodySpec, load_body, object_info
 from .body import FACE_PLACES, Mark, Needs
-from .geometry import Blockers, Occluders, point_rect_distance, point_segment_distance, reflect_heading, wrap
+from .geometry import TAU, Blockers, Occluders, point_rect_distance, point_segment_distance, reflect_heading, wrap
 from .place import DOOR_HEIGHT, SWITCH_HEIGHT, Door, Furniture, Light, Mirror, Place, ThingSpec, default_place
 
 # --- the senses -------------------------------------------------------------------
@@ -405,6 +405,9 @@ class World(WorldClient):
             self._tag_kind[furn.id] = furn.kind
         self.occluders = Occluders(segments, boxes, tags, box_tags)
         self.blockers = Blockers(movers, rects)
+        # Each piece's first two boxes, what a ray to it (or to what is in it) may pass through.
+        self._box_pairs: Dict[str, Tuple[int, int]] = {
+            fid: tuple((index + [-1, -1])[:2]) for fid, index in self._box_index.items()}
         for door in self.place.doors:
             self._set_door(door, door.open)
 
@@ -1851,50 +1854,77 @@ class World(WorldClient):
 
     # ------------------------------------------------------------------ senses --
     def light_at(self, x: float, y: float, z: float = 1.0) -> float:
+        return self._light_with(self._light_sources(), x, y)
+
+    def _light_sources(self):
+        """What lights the house now besides the sun, gathered once for many points (a
+        look's every candidate): (sun, lit things as (x, y, brightness, their room), the lit
+        rooms' lamps as (room, x, y, brightness), lit fires as (x, y, their room))."""
+        zone_at = self.place.zone_at
+        things = []
+        for thing in self.things.values():
+            if thing.light > 0 and thing.lit:
+                tx, ty, _ = self.thing_position(thing)
+                things.append((tx, ty, thing.light, zone_at(tx, ty)))
+        lamps = [(light.room, light.at[0], light.at[1], light.light)
+                 for light in self.lights.values() if light.lit]
+        fires = []
+        for furn in self.furniture.values():
+            if furn.fire and furn.lit:
+                cx, cy = furn.center
+                fires.append((cx, cy, zone_at(cx, cy)))
+        return self.sun(), things, lamps, fires
+
+    def _light_with(self, sources, x: float, y: float) -> float:
+        """``light_at`` from sources gathered by ``_light_sources`` (the same sums, in the
+        same order)."""
+        sun, things, lamps, fires = sources
         zone_name = self.place.zone_at(x, y)
         zone = self.place.zone(zone_name)
-        sun = self.sun()
         if zone is None:
             level = 0.06 + 0.94 * sun
         elif zone.indoor:
             level = zone.daylight * sun
         else:
             level = 0.06 + 0.94 * sun
-        for thing in self.things.values():
-            if thing.light > 0 and thing.lit:
-                tx, ty, tz = self.thing_position(thing)
-                distance = math.hypot(tx - x, ty - y)
-                if self.place.zone_at(tx, ty) == zone_name or distance < 1.5:
-                    level += thing.light * max(0.0, 1.0 - distance / LIGHT_REACH)
-        for light in self.lights.values():          # a room's lamp lights its own room
-            if light.lit and light.room == zone_name:
-                distance = math.hypot(light.at[0] - x, light.at[1] - y)
-                level += light.light * max(0.0, 1.0 - distance / LIGHT_REACH)
-        for furn in self.furniture.values():
-            if furn.fire and furn.lit:
-                cx, cy = furn.center
-                distance = math.hypot(cx - x, cy - y)
-                if self.place.zone_at(cx, cy) == zone_name or distance < 1.5:
-                    level += 0.6 * max(0.0, 1.0 - distance / 5.0)
+        hypot = math.hypot
+        for tx, ty, brightness, room in things:
+            distance = hypot(tx - x, ty - y)
+            if room == zone_name or distance < 1.5:
+                level += brightness * max(0.0, 1.0 - distance / LIGHT_REACH)
+        for room, lx, ly, brightness in lamps:          # a room's lamp lights its own room
+            if room == zone_name:
+                distance = hypot(lx - x, ly - y)
+                level += brightness * max(0.0, 1.0 - distance / LIGHT_REACH)
+        for cx, cy, room in fires:
+            distance = hypot(cx - x, cy - y)
+            if room == zone_name or distance < 1.5:
+                level += 0.6 * max(0.0, 1.0 - distance / 5.0)
         return level
 
     def _facing(self, heading: float, x: float, y: float, ex: float, ey: float) -> float:
         """How a body at (x, y) facing ``heading`` is turned from an eye: 0 = facing it."""
         return wrap(heading - math.atan2(ey - y, ex - x))
 
-    def _targets(self, observer: Agent) -> List[dict]:
-        """Everything that could be seen: one dict per thing, with the points to aim at."""
+    def _targets(self, observer: Agent) -> List[tuple]:
+        """Everything that could be seen, with the points to aim at: one tuple per thing,
+        ``(id, kind, obj, points, size, color, state, ignore, glow, agent, flat)`` (``state``
+        None for a body; ``flat`` the door, window or mirror whose point is pulled towards
+        the eye)."""
         targets = []
-        for thing in self.things.values():
+        append = targets.append
+        activities = self.activities
+        furniture, things, pairs = self.furniture, self.things, self._box_pairs
+        for thing in things.values():
             if self.shut_away(thing):
                 continue
             x, y, z = self.thing_position(thing)
             state: Dict[str, object] = {}
-            inside = None if thing.held_by else self.furniture.get(thing.on)
+            inside = None if thing.held_by else furniture.get(thing.on)
             inside = inside if inside is not None and inside.opens else None
             if thing.held_by:
                 state["held_by"] = thing.held_by
-            elif thing.on in self.things or inside is not None:
+            elif thing.on in things or inside is not None:
                 state["in"] = thing.on
             elif thing.on:
                 state["on"] = thing.on
@@ -1904,54 +1934,44 @@ class World(WorldClient):
                 state["lit"] = thing.lit
             if thing.kind == "cup":
                 state["full"] = thing.full
-            if self.activities is not None:
-                state.update(self.activities.thing_state(thing))
-            ignore = (self._box_index[inside.id] + [-1, -1])[:2] if inside is not None else [-1, -1]
-            targets.append(dict(id=thing.id, kind=thing.kind, obj=thing, points=[(x, y, z + thing.size / 2.0)],
-                                size=thing.size, color=thing.color, state=state, ignore=tuple(ignore),
-                                glow=thing.light > 0 and thing.lit, agent=None))
-        for furn in self.furniture.values():
-            cx, cy = furn.center
-            boxes = (self._box_index[furn.id] + [-1, -1])[:2]
+            if activities is not None:
+                state.update(activities.thing_state(thing))
+            append((thing.id, thing.kind, thing, [(x, y, z + thing.size / 2.0)], thing.size, thing.color,
+                    state, pairs[inside.id] if inside is not None else (-1, -1),
+                    thing.light > 0 and thing.lit, None, None))
+        for furn in furniture.values():
+            top, (cx, cy), size = furn._extent()
             state = {"lit": furn.lit} if furn.fire else {}
             if furn.opens:
                 state["open"] = furn.open
             glow = furn.fire and furn.lit
-            if self.activities is not None:
-                state.update(self.activities.furniture_state(furn))
-                glow = glow or self.activities.glows(furn)
-            targets.append(dict(id=furn.id, kind=furn.kind, obj=furn,
-                                points=[(cx, cy, furn.top * 0.9), (cx, cy, furn.top * 0.5)],
-                                size=furn.size, color=furn.color, state=state,
-                                ignore=tuple(boxes), glow=glow, agent=None))
+            if activities is not None:
+                state.update(activities.furniture_state(furn))
+                glow = glow or activities.glows(furn)
+            append((furn.id, furn.kind, furn, [(cx, cy, top * 0.9), (cx, cy, top * 0.5)], size, furn.color,
+                    state, pairs[furn.id], glow, None, None))
         for door in self.doors.values():
             mx, my = self._mid(door)
-            targets.append(dict(id=door.id, kind="door", obj=door, points=[(mx, my, 1.0)], size=2.1,
-                                color=door.color, state={"open": door.open}, ignore=(-1, -1), glow=False,
-                                agent=None, flat=door))
+            append((door.id, "door", door, [(mx, my, 1.0)], 2.1, door.color, {"open": door.open},
+                    (-1, -1), False, None, door))
         for window in self.windows.values():
             mx, my = self._mid(window)
-            targets.append(dict(id=window.id, kind="window", obj=window, points=[(mx, my, 1.5)], size=2.0,
-                                color=(0.7, 0.85, 0.95), state={}, ignore=(-1, -1), glow=False, agent=None,
-                                flat=window))
+            append((window.id, "window", window, [(mx, my, 1.5)], 2.0, (0.7, 0.85, 0.95), {},
+                    (-1, -1), False, None, window))
         for mirror in self.mirrors.values():
             mx, my = self._mid(mirror)
-            targets.append(dict(id=mirror.id, kind="mirror", obj=mirror, points=[(mx, my, 0.5 * (mirror.z0 + mirror.z1))],
-                                size=mirror.z1 - mirror.z0, color=(0.8, 0.85, 0.9),
-                                state={"covered": mirror.covered}, ignore=(-1, -1), glow=False, agent=None,
-                                flat=mirror))
+            append((mirror.id, "mirror", mirror, [(mx, my, 0.5 * (mirror.z0 + mirror.z1))],
+                    mirror.z1 - mirror.z0, (0.8, 0.85, 0.9), {"covered": mirror.covered},
+                    (-1, -1), False, None, mirror))
         for light in self.lights.values():          # a room's lamp, and its switch by the way in
-            targets.append(dict(id=light.id, kind=light.kind, obj=light,
-                                points=[(light.at[0], light.at[1], light.z),
-                                        (light.switch[0], light.switch[1], SWITCH_HEIGHT)],
-                                size=0.4, color=light.color, state={"lit": light.lit}, ignore=(-1, -1),
-                                glow=light.lit, agent=None))
+            append((light.id, light.kind, light,
+                    [(light.at[0], light.at[1], light.z), (light.switch[0], light.switch[1], SWITCH_HEIGHT)],
+                    0.4, light.color, {"lit": light.lit}, (-1, -1), light.lit, None, None))
         for other in self.agents.values():
             if not other.present:
                 continue
-            targets.append(dict(id=other.id, kind="person", obj=other, points=other.points(),
-                                size=other.height, color=other.color, state=None, ignore=(-1, -1),
-                                glow=False, agent=other))
+            append((other.id, "person", other, other.points(), other.height, other.color, None,
+                    (-1, -1), False, other, None))
         return targets
 
     def _person_state(self, other: Agent, facing: float) -> Dict[str, object]:
@@ -2007,47 +2027,47 @@ class World(WorldClient):
             return []
         vfov = fov if vfov is None else vfov
         ex, ey, ez = observer.x, observer.y, observer.eye_z
+        eye = (ex, ey, ez)
         yaw = observer.heading + observer.gaze_yaw
         pitch = observer.gaze_pitch
         half_h, half_v = fov / 2.0, vfov / 2.0
         targets = self._targets(observer)
-        rays_s, rays_t, rays_ignore, owners = [], [], [], []
+        rays_s, rays_t, rays_ignore = [], [], []
         candidates = []                       # (target, point index, reflection info)
+        atan2, hypot, sqrt, pi = math.atan2, math.hypot, math.sqrt, math.pi
 
-        def in_view(px: float, py: float, pz: float):
-            dx, dy, dz = px - ex, py - ey, pz - ez
-            horizontal = math.hypot(dx, dy)
-            distance = math.sqrt(horizontal * horizontal + dz * dz)
-            if distance > MAX_SIGHT or distance < 1e-6:
-                return None
-            bearing = wrap(math.atan2(dy, dx) - yaw)
-            elevation = math.atan2(dz, horizontal) - pitch
-            if abs(bearing) > half_h or abs(elevation) > half_v:
-                return None
-            return bearing, elevation, distance
-
-        def push(start, end, ignore) -> int:
-            rays_s.append(start)
-            rays_t.append(end)
-            rays_ignore.append(ignore)
-            return len(rays_s) - 1
-
+        # Whether a point is in view, inlined below as it was written here as ``in_view``
+        # (called for every point of every target, every look): its distance, then its
+        # bearing (wrapped as ``geometry.wrap``) and elevation against the field of view.
+        # With a field narrower than a half-turn, a point plainly behind the eye (beyond
+        # the plane through it across its gaze, by more than any rounding) is out of view
+        # however it is measured, and is passed over first.
+        ahead_x, ahead_y = math.cos(yaw), math.sin(yaw)
+        behind = half_h < pi / 2.0 - 1e-3
         for target in targets:
-            if target["agent"] is observer:
+            if target[9] is observer:
                 continue
-            flat = target.get("flat")
-            for point in target["points"]:
+            flat, ignore = target[10], target[7]
+            for point in target[3]:
                 px, py, pz = point
                 if flat is not None:          # pull a flat thing's point towards the eye
-                    d = math.hypot(ex - px, ey - py) or 1.0
+                    d = hypot(ex - px, ey - py) or 1.0
                     px, py = px + 0.05 * (ex - px) / d, py + 0.05 * (ey - py) / d
-                geometry = in_view(px, py, pz)
-                if geometry is None:
+                dx, dy, dz = px - ex, py - ey, pz - ez
+                if behind and dx * ahead_x + dy * ahead_y < -1e-6:
                     continue
-                ray = push((ex, ey, ez), (px, py, pz), target["ignore"])
-                candidates.append((target, geometry, [ray], None))
-                if len(target["points"]) == 1:
-                    break
+                horizontal = hypot(dx, dy)
+                distance = sqrt(horizontal * horizontal + dz * dz)
+                if distance > MAX_SIGHT or distance < 1e-6:
+                    continue
+                bearing = (atan2(dy, dx) - yaw + pi) % TAU - pi
+                elevation = atan2(dz, horizontal) - pitch
+                if abs(bearing) > half_h or abs(elevation) > half_v:
+                    continue
+                rays_s.append(eye)
+                rays_t.append((px, py, pz))
+                rays_ignore.append(ignore)
+                candidates.append((target, (bearing, elevation, distance), (len(rays_s) - 1,), None))
         if mirrors:
             for mirror in self.mirrors.values():
                 if mirror.covered:
@@ -2059,9 +2079,10 @@ class World(WorldClient):
                     continue
                 length2 = (bx - ax) ** 2 + (by - ay) ** 2
                 for target in targets:
-                    if target["obj"] is mirror:
+                    if target[2] is mirror:
                         continue
-                    for point in target["points"]:
+                    points = target[3]
+                    for point in points:
                         px, py, pz = point
                         side_t = (px - ax) * nx + (py - ay) * ny
                         if side_t <= 0.01:
@@ -2072,35 +2093,49 @@ class World(WorldClient):
                         u = ((hx - ax) * (bx - ax) + (hy - ay) * (by - ay)) / length2
                         if not (0.0 <= u <= 1.0 and mirror.z0 <= hz <= mirror.z1):
                             continue
-                        geometry = in_view(vx, vy, pz)
-                        if geometry is None:
+                        dx, dy, dz = vx - ex, vy - ey, pz - ez
+                        horizontal = hypot(dx, dy)
+                        distance = sqrt(horizontal * horizontal + dz * dz)
+                        if distance > MAX_SIGHT or distance < 1e-6:
+                            continue
+                        bearing = (atan2(dy, dx) - yaw + pi) % TAU - pi
+                        elevation = atan2(dz, horizontal) - pitch
+                        if abs(bearing) > half_h or abs(elevation) > half_v:
                             continue
                         hx2, hy2 = hx + 0.01 * nx, hy + 0.01 * ny
-                        r1 = push((ex, ey, ez), (hx2, hy2, hz), (-1, -1))
-                        r2 = push((hx2, hy2, hz), (px, py, pz), target["ignore"])
-                        candidates.append((target, geometry, [r1, r2], mirror))
-                        if len(target["points"]) == 1:
+                        rays_s.append(eye)
+                        rays_t.append((hx2, hy2, hz))
+                        rays_ignore.append((-1, -1))
+                        rays_s.append((hx2, hy2, hz))
+                        rays_t.append((px, py, pz))
+                        rays_ignore.append(target[7])
+                        count = len(rays_s)
+                        candidates.append((target, (bearing, elevation, distance), (count - 2, count - 1), mirror))
+                        if len(points) == 1:
                             break
         if not rays_s:
             return []
-        blocked = self.occluders.blocked(np.array(rays_s), np.array(rays_t), np.array(rays_ignore))
+        blocked = self.occluders.blocked(np.array(rays_s), np.array(rays_t), np.array(rays_ignore)).tolist()
+        sources = None                        # what lights the house, gathered once if needed
         seen: Dict[Tuple[str, bool], Seen] = {}
         for target, geometry, rays, mirror in candidates:
-            if any(blocked[r] for r in rays):
+            if blocked[rays[0]] or (len(rays) > 1 and blocked[rays[1]]):
                 continue
+            target_id, kind, obj, _, size, color, state, _, glow, other, _ = target
             px, py, pz = rays_t[rays[-1]]
-            if not target["glow"] and self.light_at(px, py, pz) < MIN_LIGHT:
-                continue
+            if not glow:
+                if sources is None:
+                    sources = self._light_sources()
+                if self._light_with(sources, px, py) < MIN_LIGHT:
+                    continue
             bearing, elevation, distance = geometry
             reflection = mirror is not None
-            key = (target["id"], reflection)
+            key = (target_id, reflection)
             if key in seen:
                 continue
-            seen_id = target["id"]
+            seen_id = target_id
             name = ""
             marks: List[str] = []
-            state = target["state"]
-            other = target["agent"]
             if other is not None:
                 if reflection:
                     (ax, ay), (bx, by) = mirror.a, mirror.b
@@ -2117,19 +2152,18 @@ class World(WorldClient):
                     name = other.name
             else:
                 state = dict(state)
-                obj = target["obj"]
-                if target["kind"] == "box" or getattr(obj, "label", ""):
+                if kind == "box" or getattr(obj, "label", ""):
                     if distance <= LABEL_SIGHT and obj.label:
                         state["label"] = obj.label
                 if getattr(obj, "title", "") and distance <= TITLE_SIGHT:
                     state["title"] = obj.title
             if reflection and not self.reveal_reflections:
-                seen_id = self._alias(mirror.id, target["id"])
+                seen_id = self._alias(mirror.id, target_id)
                 for key_name in ("held_by", "in", "on", "gesture_at"):
                     if key_name in state and isinstance(state[key_name], str):
                         state[key_name] = self._alias(mirror.id, state[key_name])
-            seen[key] = Seen(seen_id, target["kind"], name, _r(bearing), _r(elevation), _r(distance),
-                             _r(target["size"]), tuple(target["color"]), state,
+            seen[key] = Seen(seen_id, kind, name, _r(bearing), _r(elevation), _r(distance),
+                             _r(size), tuple(color), state,
                              reflection and self.reveal_reflections, marks)
         return sorted(seen.values(), key=lambda s: (s.distance, s.id))
 

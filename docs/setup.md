@@ -416,7 +416,38 @@ a CPU, and the first real days on the Spark will replace them.
 beings at once in copies of the reference house, one in a kitchen that resets so it can
 learn to eat; a caregiver's hand guides it at first and fades by the end of day 2; each
 day ends with a compressed night. On the Spark an accelerated step is estimated at
-5–10 s, so the two days take about one to two hours.
+5–10 s, so the two days (400 steps and two 10-minute nights) take about an hour to an hour
+and a half. That is an estimate scaled from this repository's machine: there the fast
+reference house now ticks 1.6–1.9 times as fast, but a step is mostly the brain's own
+training, so the tiny brain's accelerated step got only about 3% faster (0.144 to 0.140 s,
+paired measurements on a shared 4-core CPU), and with a brain thousands of times larger on
+the Spark's GPU the house's share is smaller still. Measure the Spark itself with
+`python scripts/bench.py --preset spark-donor --device cuda accelerated` (or run everything
+on the tiny brain with `python scripts/bench.py`).
+
+**What the speed-ups gave, measured** (`scripts/bench.py`, the tiny brain on this
+repository's 4-core CPU, shared with other work: process time, the best of many runs, the
+old code and the new run alternately so both saw the same load; the Godot rows are wall
+time, across a socket):
+
+| | before | now |
+|---|---|---|
+| the reference world, one being and the household (07:00 / 16:30 / a winter afternoon) | 2,200 / 1,850 / 1,700 ticks/s | 4,100 / 3,000 / 2,700 ticks/s |
+| the reference world with a 224×224 view | 7.4–9.3 ms a tick | 3.8–3.9 ms a tick |
+| a life's tick end to end (senses, brain, Mind, research record; in-process house) | 12.3 ms | 11.0 ms |
+| an accelerated step (four beings, three ticks each) | 0.144 s | 0.140 s |
+| a night's text step (consolidate, tune, the connect round's steps) | 6.1 ms | 5.5 ms |
+| a night's step on a lived stretch (relive) | 115 ms | 113 ms |
+| the Godot world under `--pace lockstep`, headless, a being acting at once | 30 ticks/s (33 ms an act) | 180 ticks/s (5.5 ms an act) |
+| a tiny life over the network in Godot (lockstep, headless, no Mind) | 19–20 ticks/s | 35–43 ticks/s |
+
+A night's phases have budgets, so a faster step is more steps in a phase, not a shorter
+night. A night compressed into 3 minutes after 600 lived ticks (`python scripts/bench.py
+night`), the old and the new code side by side on this machine: diary 0.1–0.3 s, relive (49
+stretches) 15–17 s, consolidate and practice their budgets (27 and 34 s; about 1,400 text
+steps in consolidate's), connect 8–9 s, tune (100 steps) 2–3 s, improve 28–29 s against a
+20-second budget. With other work on the machine the phases' times moved more between runs
+than between the two versions; the steps above, measured in pairs, are the comparison.
 
 **Day 2: it moves into the realistic world, and you can talk to it.** It sleeps every
 night; it walks, looks, touches and picks things up (expect wandering more than errands);

@@ -246,8 +246,10 @@ def _dice(seed: int, day: dt.date, key: str) -> float:
     return fmix(fnv(f"{int(seed)}|{day.isoformat()}|{key}")) / 4294967296.0
 
 
+@lru_cache(maxsize=64)
 def shower(seed: int, day: dt.date) -> Optional[float]:
-    """When the day's shower begins (wall hours), or None for a dry day."""
+    """When the day's shower begins (wall hours), or None for a dry day (the same for the
+    same seed and day: kept, as it is asked for every tick)."""
     if _dice(seed, day, "rain") >= SHOWER_CHANCE:
         return None
     return SHOWER_FROM + SHOWER_SPAN * _dice(seed, day, "rain/start")

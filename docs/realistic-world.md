@@ -501,9 +501,20 @@ observation after the world's step, including the render):
 
 | | ticks/s | per tick | world | brain |
 |---|---|---|---|---|
-| headless (no view) | 17.1 | 58 ms | 16 ms | 43 ms |
+| headless (no view) | 35–43 (was 17–20) | 23–28 ms (was 50–58) | 6 ms (was 16–26) | 17–22 ms |
 | rendered 64×64 view, Xvfb + llvmpipe (software GL) | 2.7 | 376 ms | 261 ms | 115 ms |
 | rendered 224×224 view (a brain seeing at 224), Xvfb + llvmpipe | 1.6 | 642 ms | 484 ms | 158 ms |
+
+Under lockstep the world used to wait for its physics frames (60 a second): the observation
+left at the next frame's poll and the being's answer was read at the one after, so a tick
+took at least two frames whatever the brain did. Now the observation is flushed as soon as
+it is built, and the world ticks as soon as every connected being has acted, from its idle
+loop too; things are put down asleep under lockstep, so no step waits on physics. The
+world's own step and the observations cost under 2 ms; with a client that answers at once
+it does about 180 ticks a second, from 30 (`python scripts/bench.py godot`; `--timing N`
+makes the world print what its ticks cost). The headless row was measured again so (two
+runs each, the old and the new code alternately on a shared machine); the rendered rows are
+the earlier measurement, the render being most of them.
 
 The rendered rows are CPU software rendering sharing four cores with the brain (which is
 why the brain's own time rises too); on the world PC's GPU a 224×224 view takes a few

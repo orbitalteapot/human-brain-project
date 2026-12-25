@@ -453,14 +453,44 @@ def stack(moments: Sequence[Moment], tokenizer, cfg) -> Dict[str, torch.Tensor]:
     features = torch.zeros(batch, count, len(FEATURES))
     types = torch.zeros(batch, count, dtype=torch.long)
     mask = torch.zeros(batch, count, dtype=torch.bool)
+    # Gathered, then written in one go per tensor (it was a write per token and field). A
+    # word's tokens are the same every time it comes, so each is encoded once per call.
+    encoded: Dict[str, torch.Tensor] = {}
+
+    def coded(text) -> torch.Tensor:
+        text = str(text)
+        found = encoded.get(text)
+        if found is None:
+            found = encoded[text] = _words(tokenizer, text, width)
+        return found
+
+    word_rows: List[torch.Tensor] = []
+    word_at: Tuple[List[int], List[int]] = ([], [])
+    name_rows: List[torch.Tensor] = []
+    name_at: Tuple[List[int], List[int]] = ([], [])
+    feature_rows: List[List[float]] = []
+    kinds: List[int] = []
+    at: Tuple[List[int], List[int]] = ([], [])
     for row, moment in enumerate(moments):
         for index, token in enumerate(moment.tokens[:count]):
-            words[row, index] = _words(tokenizer, token.kind, width)
+            word_rows.append(coded(token.kind))
+            word_at[0].append(row)
+            word_at[1].append(index)
             if token.name:
-                names[row, index] = _words(tokenizer, token.name, width)
-            features[row, index] = torch.tensor(token.features[: len(FEATURES)])
-            types[row, index] = TYPES.index(token.type)
-            mask[row, index] = True
+                name_rows.append(coded(token.name))
+                name_at[0].append(row)
+                name_at[1].append(index)
+            feature_rows.append(list(token.features[: len(FEATURES)]))
+            kinds.append(TYPES.index(token.type))
+            at[0].append(row)
+            at[1].append(index)
+    if word_rows:
+        words[word_at] = torch.stack(word_rows)
+        features[at] = torch.tensor(feature_rows)
+        types[at] = torch.tensor(kinds, dtype=torch.long)
+        mask[at] = True
+    if name_rows:
+        names[name_at] = torch.stack(name_rows)
     out = {
         "words": words, "names": names, "features": features, "types": types, "mask": mask,
         "body": torch.tensor([m.body for m in moments], dtype=torch.float32),
@@ -475,21 +505,6 @@ def stack(moments: Sequence[Moment], tokenizer, cfg) -> Dict[str, torch.Tensor]:
         # API 3: the depth encoder's input (a brain made without depth gets no such key).
         side = int(getattr(cfg, "depth_size", 32))
         out["depth"] = torch.stack([depth_input(m.observation, side) for m in moments])
-    return out
-
-
-def view_frames(observations: Sequence[Observation], history: Sequence[Sequence[torch.Tensor]],
-                cfg) -> torch.Tensor:
-    """``[B, video_frames, 3, H, W]`` from each being's recent ``view`` bytes (``history``
-    holds earlier frames, newest last); black where a world renders nothing."""
-    import torch.nn.functional as F
-
-    size, frames = cfg.image_size, cfg.video_frames
-    out = torch.zeros(len(observations), frames, 3, size, size)
-    for row, (obs, past) in enumerate(zip(observations, history)):
-        recent = list(past)[-frames:]
-        for index, frame in enumerate(recent):
-            out[row, frames - len(recent) + index] = frame
     return out
 
 
