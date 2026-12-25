@@ -278,13 +278,18 @@ did not count. <b>Demo data</b>: milestones planted on known days in a made-up l
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/where-it-runs-dark.svg">
-  <img alt="Where it runs: on the DGX Spark, the containers life, writer, page, record-jobs and the gateway with SearXNG, behind the door (nginx); on the world PC, world (Godot), people and library; on the GPU PC, features (DINOv2-B, Whisper's encoder), teacher (Qwen3.5-9B) and asr; an anchors' machine with an append-only log; phones running the people's small models as apps; you with a browser and the visit client. Only the gateway reaches the internet." src="docs/img/where-it-runs-light.svg" width="100%">
+  <img alt="Where it runs: on the DGX Spark (128 GB), the containers life (the brain, 8 billion parameters with spark-max), writer, page, record-jobs and the gateway with SearXNG, behind the door (nginx); on the world PC (a 16 GB GPU), world (Godot), asr (Whisper large-v3), people and library; on the GPU PC (32 GB), features (DINOv2-L, Whisper's encoder) and teacher (Qwen3.5-27B in 4-bit); an anchors' machine with an append-only log; phones running the people's small models as apps; you with a browser and the visit client. Only the gateway reaches the internet." src="docs/img/where-it-runs-light.svg" width="100%">
 </picture>
 
 One life across your machines, all on the home network: the brain on a **DGX Spark**,
 the realistic house on a **world PC**, its senses' frozen encoders and its teacher on a
 **GPU PC**, the people's small models on **phones**, and the record's daily anchors on
-**another machine**. Nothing reaches the internet but the being's own computer on the
+**another machine**. The Spark holds only what is trained, so the brain gets all of it:
+with a 32 GB GPU PC for the teacher and the senses and a 16 GB one as the world PC,
+`--preset spark-max` is an 8-billion-parameter brain, twice `spark-donor`, the largest
+whose day and night fit the Spark's 128 GB with its headroom
+([docs/hardware.md](docs/hardware.md): computed and measured parts, and what nothing here
+could measure). Nothing reaches the internet but the being's own computer on the
 study desk, and only through its read-only web gateway. Its infancy runs on the Spark in
 the fast reference house; `tests/test_life_in_godot.py` runs a life end to end in the
 Godot world. Machine by machine, with the first-day checklist:

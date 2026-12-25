@@ -1,15 +1,15 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="960" height="700" viewBox="0 0 960 700" role="img" aria-labelledby="t d"><title id="t">Where it runs</title><desc id="d">Diagram of the machines on the home network, each running containers set up with ./hbp. The DGX Spark runs life (the brain, its body and nights, on the GPU), writer (the research record's only writer, with no network), page (the research page), record-jobs (the daily anchor) and gateway with SearXNG (its computer's read-only web, the only containers that reach the internet); door (nginx) is the only way in from the home network, and the life's way out to its world. The world PC runs world (Godot: the house and the being's eyes), people (the person-runner) and library. The GPU PC runs features (DINOv2-B, Whisper's encoder), teacher (Qwen3.5-9B) and asr. The anchors' machine keeps an append-only log of the record's anchors. Phones run the people's small models as apps. You visit with a browser and the Godot visit client.</desc><style>text{font-family:-apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;}</style>
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="700" viewBox="0 0 960 700" role="img" aria-labelledby="t d"><title id="t">Where it runs</title><desc id="d">Diagram of the machines on the home network, each running containers set up with ./hbp. The DGX Spark, 128 GB, runs life (the brain, 8 billion parameters with spark-max, its body and nights, on the GPU), writer (the research record's only writer, with no network), page (the research page), record-jobs (the daily anchor) and gateway with SearXNG (its computer's read-only web, the only containers that reach the internet); door (nginx) is the only way in from the home network, and the life's way out to its world. The world PC, a 16 GB GPU PC, runs world (Godot: the house and the being's eyes), asr (visitors' speech, Whisper large-v3), people (the person-runner) and library. The GPU PC, a 32 GB card, runs features (DINOv2-L, Whisper's encoder) and teacher (Qwen3.5-27B in 4-bit). The anchors' machine keeps an append-only log of the record's anchors. Phones run the people's small models as apps. You visit with a browser and the Godot visit client.</desc><style>text{font-family:-apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;}</style>
 <defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#818b98"/></marker><pattern id="asleep" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#ffffff"/><line x1="0" y1="0" x2="0" y2="6" stroke="#818b98" stroke-width="2"/></pattern></defs>
 <rect x="0.5" y="0.5" width="959" height="699" rx="14" fill="#f6f8fa" stroke="#d1d9e0" stroke-width="1"/>
 <text x="32" y="46" font-size="24" font-weight="700" fill="#1f2328" text-anchor="start">Where it runs</text>
 <text x="32" y="72" font-size="14" fill="#59636e" text-anchor="start">Every part a container on your home network (./hbp and Docker Compose); only its computer's gateway reaches the internet.</text>
 <rect x="24" y="100" width="516" height="282" rx="12" fill="#ffffff" stroke="#d1d9e0" stroke-width="1.2"/>
-<text x="40" y="130" font-size="17" font-weight="700" fill="#1f2328" text-anchor="start">DGX Spark</text>
+<text x="40" y="130" font-size="17" font-weight="700" fill="#1f2328" text-anchor="start">DGX Spark, 128 GB</text>
 <text x="438" y="130" font-size="13" fill="#59636e" text-anchor="end">./hbp setup spark</text>
 <rect x="40" y="146" width="398" height="38" rx="8" fill="#f6f8fa" stroke="#d1d9e0" stroke-width="1"/>
 <rect x="41" y="154" width="4" height="22" rx="2" fill="#257de0"/>
 <text x="54" y="170" font-size="14" font-weight="650" fill="#1f2328" text-anchor="start">life</text>
-<text x="152" y="170" font-size="13" fill="#59636e" text-anchor="start">the brain, its body, its nights (GPU)</text>
+<text x="152" y="170" font-size="13" fill="#59636e" text-anchor="start">the brain (8B: spark-max), its nights</text>
 <rect x="40" y="192" width="398" height="38" rx="8" fill="#f6f8fa" stroke="#d1d9e0" stroke-width="1"/>
 <rect x="41" y="200" width="4" height="22" rx="2" fill="#ee7fac"/>
 <text x="54" y="216" font-size="14" font-weight="650" fill="#1f2328" text-anchor="start">writer</text>
@@ -34,36 +34,36 @@
 <text x="489" y="242" font-size="12" fill="#59636e" text-anchor="middle">its way</text>
 <text x="489" y="258" font-size="12" fill="#59636e" text-anchor="middle">out to</text>
 <text x="489" y="274" font-size="12" fill="#59636e" text-anchor="middle">its world</text>
-<rect x="564" y="100" width="372" height="190" rx="12" fill="#ffffff" stroke="#d1d9e0" stroke-width="1.2"/>
-<text x="580" y="130" font-size="17" font-weight="700" fill="#1f2328" text-anchor="start">World PC</text>
-<text x="920" y="130" font-size="13" fill="#59636e" text-anchor="end">./hbp setup world</text>
+<rect x="564" y="100" width="372" height="236" rx="12" fill="#ffffff" stroke="#d1d9e0" stroke-width="1.2"/>
+<text x="580" y="130" font-size="17" font-weight="700" fill="#1f2328" text-anchor="start">World PC, 16 GB</text>
+<text x="920" y="130" font-size="13" fill="#59636e" text-anchor="end">setup world gpu --card 16gb</text>
 <rect x="580" y="146" width="340" height="38" rx="8" fill="#f6f8fa" stroke="#d1d9e0" stroke-width="1"/>
 <rect x="581" y="154" width="4" height="22" rx="2" fill="#f2a600"/>
 <text x="594" y="170" font-size="14" font-weight="650" fill="#1f2328" text-anchor="start">world</text>
 <text x="692" y="170" font-size="13" fill="#59636e" text-anchor="start">the house, in Godot (GPU)</text>
 <rect x="580" y="192" width="340" height="38" rx="8" fill="#f6f8fa" stroke="#d1d9e0" stroke-width="1"/>
 <rect x="581" y="200" width="4" height="22" rx="2" fill="#00b894"/>
-<text x="594" y="216" font-size="14" font-weight="650" fill="#1f2328" text-anchor="start">people</text>
-<text x="692" y="216" font-size="13" fill="#59636e" text-anchor="start">the person-runner</text>
+<text x="594" y="216" font-size="14" font-weight="650" fill="#1f2328" text-anchor="start">asr</text>
+<text x="692" y="216" font-size="13" fill="#59636e" text-anchor="start">visitors' speech: Whisper large-v3</text>
 <rect x="580" y="238" width="340" height="38" rx="8" fill="#f6f8fa" stroke="#d1d9e0" stroke-width="1"/>
-<rect x="581" y="246" width="4" height="22" rx="2" fill="#f2a600"/>
-<text x="594" y="262" font-size="14" font-weight="650" fill="#1f2328" text-anchor="start">library</text>
-<text x="692" y="262" font-size="13" fill="#59636e" text-anchor="start">films, books and music</text>
-<rect x="564" y="308" width="372" height="190" rx="12" fill="#ffffff" stroke="#d1d9e0" stroke-width="1.2"/>
-<text x="580" y="338" font-size="17" font-weight="700" fill="#1f2328" text-anchor="start">GPU PC</text>
-<text x="920" y="338" font-size="13" fill="#59636e" text-anchor="end">./hbp setup gpu</text>
-<rect x="580" y="354" width="340" height="38" rx="8" fill="#f6f8fa" stroke="#d1d9e0" stroke-width="1"/>
-<rect x="581" y="362" width="4" height="22" rx="2" fill="#00b894"/>
-<text x="594" y="378" font-size="14" font-weight="650" fill="#1f2328" text-anchor="start">features</text>
-<text x="692" y="378" font-size="13" fill="#59636e" text-anchor="start">DINOv2-B, Whisper's encoder</text>
+<rect x="581" y="246" width="4" height="22" rx="2" fill="#00b894"/>
+<text x="594" y="262" font-size="14" font-weight="650" fill="#1f2328" text-anchor="start">people</text>
+<text x="692" y="262" font-size="13" fill="#59636e" text-anchor="start">the person-runner</text>
+<rect x="580" y="284" width="340" height="38" rx="8" fill="#f6f8fa" stroke="#d1d9e0" stroke-width="1"/>
+<rect x="581" y="292" width="4" height="22" rx="2" fill="#f2a600"/>
+<text x="594" y="308" font-size="14" font-weight="650" fill="#1f2328" text-anchor="start">library</text>
+<text x="692" y="308" font-size="13" fill="#59636e" text-anchor="start">films, books and music</text>
+<rect x="564" y="354" width="372" height="144" rx="12" fill="#ffffff" stroke="#d1d9e0" stroke-width="1.2"/>
+<text x="580" y="384" font-size="17" font-weight="700" fill="#1f2328" text-anchor="start">GPU PC, 32 GB</text>
+<text x="920" y="384" font-size="13" fill="#59636e" text-anchor="end">setup gpu --card 32gb</text>
 <rect x="580" y="400" width="340" height="38" rx="8" fill="#f6f8fa" stroke="#d1d9e0" stroke-width="1"/>
 <rect x="581" y="408" width="4" height="22" rx="2" fill="#00b894"/>
-<text x="594" y="424" font-size="14" font-weight="650" fill="#1f2328" text-anchor="start">teacher</text>
-<text x="692" y="424" font-size="13" fill="#59636e" text-anchor="start">Qwen3.5-9B, in 4-bit</text>
+<text x="594" y="424" font-size="14" font-weight="650" fill="#1f2328" text-anchor="start">features</text>
+<text x="692" y="424" font-size="13" fill="#59636e" text-anchor="start">DINOv2-L, Whisper's encoder</text>
 <rect x="580" y="446" width="340" height="38" rx="8" fill="#f6f8fa" stroke="#d1d9e0" stroke-width="1"/>
 <rect x="581" y="454" width="4" height="22" rx="2" fill="#00b894"/>
-<text x="594" y="470" font-size="14" font-weight="650" fill="#1f2328" text-anchor="start">asr</text>
-<text x="692" y="470" font-size="13" fill="#59636e" text-anchor="start">visitors' speech into words</text>
+<text x="594" y="470" font-size="14" font-weight="650" fill="#1f2328" text-anchor="start">teacher</text>
+<text x="692" y="470" font-size="13" fill="#59636e" text-anchor="start">Qwen3.5-27B, in 4-bit</text>
 <rect x="24" y="428" width="170" height="96" rx="10" fill="#ffffff" stroke="#d1d9e0" stroke-width="1" stroke-dasharray="5 4"/>
 <rect x="25" y="438" width="4" height="76" rx="2" fill="#ec4647"/>
 <text x="38" y="452" font-size="15" font-weight="650" fill="#1f2328" text-anchor="start">The internet</text>
@@ -95,10 +95,8 @@
 <line x1="524" y1="186" x2="562" y2="186" stroke="#818b98" stroke-width="1.5" marker-end="url(#arrow)"/>
 <line x1="562" y1="206" x2="526" y2="206" stroke="#818b98" stroke-width="1.5" marker-end="url(#arrow)"/>
 <text x="543" y="178" font-size="12" fill="#59636e" text-anchor="middle">ws</text>
-<line x1="562" y1="378" x2="526" y2="378" stroke="#818b98" stroke-width="1.5" marker-end="url(#arrow)"/>
-<text x="543" y="370" font-size="12" fill="#59636e" text-anchor="middle">TLS</text>
-<line x1="880" y1="290" x2="880" y2="306" stroke="#818b98" stroke-width="1.5" marker-end="url(#arrow)"/>
-<text x="888" y="303" font-size="12" fill="#59636e" text-anchor="start">speech</text>
+<line x1="562" y1="424" x2="526" y2="424" stroke="#818b98" stroke-width="1.5" marker-end="url(#arrow)"/>
+<text x="543" y="416" font-size="12" fill="#59636e" text-anchor="middle">TLS</text>
 <path d="M936,170 L948,170 L948,512 L654,512 L654,522" fill="none" stroke="#818b98" stroke-width="1.5" marker-end="url(#arrow)" stroke-linejoin="round" stroke-linecap="round"/>
 <text x="940" y="506" font-size="12" fill="#59636e" text-anchor="end">the people's minds</text>
 <path d="M470,366 L470,414 L283,414 L283,426" fill="none" stroke="#818b98" stroke-width="1.5" marker-end="url(#arrow)" stroke-linejoin="round" stroke-linecap="round"/>
@@ -106,7 +104,7 @@
 <line x1="508" y1="426" x2="508" y2="368" stroke="#818b98" stroke-width="1.5" marker-end="url(#arrow)"/>
 <path d="M110,368 L110,426" fill="none" stroke="#818b98" stroke-width="1.5" marker-end="url(#arrow)" stroke-linejoin="round" stroke-linecap="round"/>
 <text x="32" y="650" font-size="13" fill="#59636e" text-anchor="start">The life reaches its world, and the anchors' machine, only through the door; the GPU PC's hosts join it over TLS with a</text>
-<text x="32" y="670" font-size="13" fill="#59636e" text-anchor="start">pre-shared key; the world PC sends visitors' speech to the ASR host and asks the people's models on the phones.</text>
+<text x="32" y="670" font-size="13" fill="#59636e" text-anchor="start">pre-shared key; the world PC hears visitors through its own ASR host and asks the people's models on the phones.</text>
 <text x="32" y="690" font-size="13" fill="#59636e" text-anchor="start">Dashed: not a container. The names are deploy/compose.yaml's services.</text>
 <rect x="24" y="546" width="12" height="12" rx="3" fill="#257de0"/>
 <text x="42" y="556" font-size="13" fill="#59636e" text-anchor="start">the being</text>

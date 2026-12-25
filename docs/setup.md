@@ -3,7 +3,10 @@
 One life: a developmental brain on the **DGX Spark** that lives, with a body, in a
 realistic house served by the **world PC**, sees through frozen encoders on a **GPU PC**,
 learns language from a teacher on that GPU PC, sleeps 01:00–05:00 every night, and that
-you visit as a person in its world. The people of the house (Marit, Tobias, Ingrid and Nora,
+you visit as a person in its world. With a **32 GB and a 16 GB GPU PC** the Spark holds the
+largest brain that fits it (`--preset spark-max`): the 32 GB PC serves the teacher and the
+senses, the 16 GB PC is the world PC and recognises visitors' speech
+([hardware.md](hardware.md) has every part's memory). The people of the house (Marit, Tobias, Ingrid and Nora,
 the housemate who lives there) talk through small models on **phones or small PCs**.
 Everything stays on your home network: **the being's world never reaches the internet**
 (only you, at set-up, download software, weights and assets). The one door is the being's
@@ -46,6 +49,8 @@ and piece of furniture is a CC0 scan.*
 | **DGX Spark** (`spark`; arm64, DGX OS: Docker and the NVIDIA Container Toolkit are there) | `life` (the brain, on the GPU: its infancy, then real time; its night 01:00–05:00 inside it; the daily battery at 05:30 beside it), `coordinator` (the enrolled devices), `writer` (the research record's only writer, no network), `page` (the research page), `door` (the way in from the home network, and the life's one way out, to its world), `web-net` + `gateway` + `searxng` (its computer's read-only web gateway and the house's own search), `web-names` (the names the gateway strips), `record-jobs` (the daily anchor at 06:10, the record's whole walk on Sundays) | |
 | **World PC** (`world`; amd64, an NVIDIA GPU) | `world` (the Godot world server; it renders the being's eyes on the GPU), `people` (the person-runner, `--people`), `library` (your films, books and music, `--library DIR`) | the **visit client** you visit with (Godot's window, microphone, a VR headset): a desktop program, as before, started by `./hbp visit` on whichever PC you visit from |
 | **GPU PC** (`gpu`; amd64, a 12 GB card; may be the world PC) | `features` (DINOv2-B, Whisper turbo's encoder), `teacher` (Qwen3.5-9B in 4-bit), `asr` (visitors' speech into words) | |
+| **The 32 GB GPU PC** (`gpu --card 32gb`; with `spark-max`) | `features` (DINOv2-L, Whisper turbo's encoder, the speaker model), `teacher` (Qwen3.5-27B in 4-bit): ~27 GB of 32, estimated | |
+| **The 16 GB GPU PC** as the world PC (`world gpu --card 16gb`) | `world` (Godot, the being's eyes), `asr` (Whisper large-v3, the full model), `people`, `library`: ~11 GB of 16, estimated | the visit client, as on any world PC |
 | **The anchors' other machine** (`anchors`; anything with Docker: a NAS, the GPU PC) | `anchors` (an sshd whose one key, the Spark's, may only append an anchor line or read the log) | |
 | **One GPU machine for everything** (`all`) | everything of the Spark, the world PC and the GPU PC, wired together on the machine | |
 | **Phones / small PCs** | | the people's small models: **apps**, not containers (Termux's `llama-server` on Android). A PC may run Ollama, natively or as its own container (`docker run -d -p 11434:11434 ollama/ollama`) |
@@ -64,8 +69,9 @@ and piece of furniture is a CC0 scan.*
         │ ws :8800                     │ TLS-PSK :47476           │ TLS-PSK :47475
  ┌──────┴───────── world PC ──────┐ ┌──┴──────── GPU PC ─────────┴──────────────┐
  │ world (Godot; Xvfb + VirtualGL │ │ features, teacher, asr :8300              │
- │ on the GPU): :8800             │ │ (a 12 GB card holds all three)            │
- │ people, library                │◀┤                                           │
+ │ on the GPU): :8800             │ │ (one 12 GB PC: all three; spark-max: a    │
+ │ people, library                │◀┤  32 GB PC features + teacher, and asr on  │
+ │ (+ asr on a 16 GB world PC)    │ │  the 16 GB world PC)                      │
  └──────┬─────────────────────────┘ └───────────────────────────────────────────┘
         │ HTTP :8080 / :11434 (OpenAI-compatible)
  ┌──────┴──────── phones / small PCs ───────────────────────────────────────────┐
@@ -307,6 +313,27 @@ itself). Guests only with `--world-args --allow-guests`.
 ./hbp up
 ```
 
+**Two GPU PCs, a 32 GB and a 16 GB card** (`--preset spark-max` on the Spark, the largest
+brain that fits it: [hardware.md](hardware.md)). `--card` says which plan a PC follows
+(`brain/machines.py`), and so which hosts it runs and which models it fetches:
+
+```bash
+# the 32 GB PC: the teacher (Qwen3.5-27B in 4-bit) and the frozen senses (DINOv2-L,
+# Whisper's encoder, the speaker model)
+./hbp setup gpu --card 32gb --join <CODE>
+./hbp fetch && ./hbp up
+# the 16 GB PC: the world PC, and the speech recogniser beside it (Whisper large-v3)
+./hbp setup world gpu --card 16gb
+./hbp fetch && ./hbp up
+```
+
+`--hosts features,teacher,asr` overrides a card's hosts, `--serves PRESET` the Spark preset
+whose senses and teacher it fetches. `./hbp check` on each says whether what it runs fits
+its card (by the plan's estimates against the card `nvidia-smi` reports), and on the Spark
+whether the preset fits it day and night. The 27B teacher, DINOv2-L, Whisper large-v3 and
+Qwen3.5-4B-Base could not be confirmed on Hugging Face from where this was written: `./hbp
+fetch` says so plainly if a name is not there.
+
 The ASR host answers the home network on port 8300 (Whisper large-v3-turbo, fp16; it
 never writes audio or words to disk). No host downloads a model: `./hbp fetch` is the one
 download, into the models volume, which every container that uses it mounts read-only.
@@ -368,7 +395,9 @@ In this order:
    (`~/.config/hbp/visitors.json`) to the world PC's `~/.config/hbp/` and run `./hbp visitors
    --install` there.
 4. **GPU PC**: `./hbp pair gpu-pc` on the Spark, then `./hbp setup gpu --join <CODE>`,
-   `./hbp fetch`, `./hbp up` there.
+   `./hbp fetch`, `./hbp up` there. With two GPU PCs (`spark-max`): `--card 32gb` on the 32
+   GB PC; the 16 GB PC is the world PC, set up in step 1 as `./hbp setup world gpu --card
+   16gb`.
 5. **Anchors' machine**: `./hbp setup anchors --key '...'`, `./hbp up`; on the Spark
    `./hbp setup spark --anchors <that machine>` (if not given), `./hbp up`.
 6. **Every machine**: `./hbp check` until it is green (the boundaries from the host, then
@@ -412,7 +441,14 @@ a CPU, and the first real days on the Spark will replace them.
 beings at once in copies of the reference house, one in a kitchen that resets so it can
 learn to eat; a caregiver's hand guides it at first and fades by the end of day 2; each
 day ends with a compressed night. On the Spark an accelerated step is estimated at
-5–10 s, so the two days take about one to two hours.
+5–10 s with `spark-donor`, so the two days take about one to two hours. With `spark-max`
+a step is about 2.1 times the arithmetic (counted from its regions' parameters and
+tokens: ~0.70 PFLOP for its 4 beings x 16 windows with the backward pass and the
+recompute, against ~0.33 for `spark-donor`), so an estimated 15–30 s with the beings'
+moments at the 30–60 TFLOP/s the Spark may sustain in bf16, and the two days about **two
+to three and a half hours** (400 learning steps and two compressed nights). Its
+undo snapshots go to disk, a few seconds each. All estimates: nothing has run on the
+Spark, and its first day's log prints the real seconds per step.
 
 **Day 2: it moves into the realistic world, and you can talk to it.** It sleeps every
 night; it walks, looks, touches and picks things up (expect wandering more than errands);
@@ -425,7 +461,9 @@ coherent self.
 
 **After day 2**, every night consolidates what it was told, practises checkable questions,
 forms connections where the day's evidence says they help, and tunes itself, each change
-measured and kept or undone before 05:00. The embodied measures (`/embodied`) and the
+measured and kept or undone before 05:00. The window is fixed, so a larger brain takes
+fewer steps in it: `spark-max` about 2.1 times fewer than `spark-donor`, each on twice the
+parameters. The embodied measures (`/embodied`) and the
 awareness battery (`/aware`) say, against their controls, whether self-awareness is
 appearing; expect them to fail early on.
 

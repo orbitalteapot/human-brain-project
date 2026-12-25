@@ -423,22 +423,22 @@ def growing_up(theme: str) -> str:
 #: The machines and their containers (deploy/compose.yaml's services, ./hbp setup ROLE).
 #: A container is (name, hue, what it does). The door is drawn on the Spark's edge.
 MACHINES = {
-    "spark": ("DGX Spark", "./hbp setup spark", [
-        ("life", "blue", "the brain, its body, its nights (GPU)"),
+    "spark": ("DGX Spark, 128 GB", "./hbp setup spark", [
+        ("life", "blue", "the brain (8B: spark-max), its nights"),
         ("writer", "magenta", "the record's only writer; no network"),
         ("page", "magenta", "the research page and its API"),
         ("record-jobs", "magenta", "anchors the record, daily at 06:10"),
         ("gateway", "red", "+ searxng: its computer's web, read-only"),
     ]),
-    "world": ("World PC", "./hbp setup world", [
+    "world": ("World PC, 16 GB", "setup world gpu --card 16gb", [
         ("world", "yellow", "the house, in Godot (GPU)"),
+        ("asr", "aqua", "visitors' speech: Whisper large-v3"),
         ("people", "aqua", "the person-runner"),
         ("library", "yellow", "films, books and music"),
     ]),
-    "gpu": ("GPU PC", "./hbp setup gpu", [
-        ("features", "aqua", "DINOv2-B, Whisper's encoder"),
-        ("teacher", "aqua", "Qwen3.5-9B, in 4-bit"),
-        ("asr", "aqua", "visitors' speech into words"),
+    "gpu": ("GPU PC, 32 GB", "setup gpu --card 32gb", [
+        ("features", "aqua", "DINOv2-L, Whisper's encoder"),
+        ("teacher", "aqua", "Qwen3.5-27B, in 4-bit"),
     ]),
 }
 
@@ -446,12 +446,13 @@ MACHINES = {
 def where_it_runs(theme: str) -> str:
     s = Svg(960, 700, theme, "Where it runs",
             "Diagram of the machines on the home network, each running containers set up with ./hbp. The DGX "
-            "Spark runs life (the brain, its body and nights, on the GPU), writer (the research record's only "
+            "Spark, 128 GB, runs life (the brain, 8 billion parameters with spark-max, its body and nights, on the GPU), writer (the research record's only "
             "writer, with no network), page (the research page), record-jobs (the daily anchor) and gateway with "
             "SearXNG (its computer's read-only web, the only containers that reach the internet); door (nginx) is "
-            "the only way in from the home network, and the life's way out to its world. The world PC runs world "
-            "(Godot: the house and the being's eyes), people (the person-runner) and library. The GPU PC runs "
-            "features (DINOv2-B, Whisper's encoder), teacher (Qwen3.5-9B) and asr. The anchors' machine keeps an "
+            "the only way in from the home network, and the life's way out to its world. The world PC, a 16 GB GPU "
+            "PC, runs world (Godot: the house and the being's eyes), asr (visitors' speech, Whisper large-v3), "
+            "people (the person-runner) and library. The GPU PC, a 32 GB card, runs features (DINOv2-L, Whisper's "
+            "encoder) and teacher (Qwen3.5-27B in 4-bit). The anchors' machine keeps an "
             "append-only log of the record's anchors. Phones run the people's small models as apps. You visit with "
             "a browser and the Godot visit client.")
     s.card()
@@ -495,8 +496,6 @@ def where_it_runs(theme: str) -> str:
     gy = 100 + hw + 18 + 70
     s.line(562, gy, 526, gy, arrow=True)
     s.text(543, gy - 8, "TLS", size=12, fill=s["ink2"], anchor="middle")
-    s.line(880, 100 + hw, 880, 100 + hw + 16, arrow=True)
-    s.text(888, 100 + hw + 13, "speech", size=12, fill=s["ink2"])
     s.path(f"M936,170 L948,170 L948,{ry - 12} L654,{ry - 12} L654,{ry - 2}", arrow=True)
     s.text(940, ry - 18, "the people's minds", size=12, fill=s["ink2"], anchor="end")
     s.path(f"M470,{dy + dh} L470,{by - 14} L283,{by - 14} L283,{by - 2}", arrow=True)
@@ -507,7 +506,7 @@ def where_it_runs(theme: str) -> str:
     fy = ry + 126
     s.text(32, fy, "The life reaches its world, and the anchors' machine, only through the door; the GPU PC's hosts join it over TLS with a",
            size=13, fill=s["ink2"])
-    s.text(32, fy + 20, "pre-shared key; the world PC sends visitors' speech to the ASR host and asks the people's models on the phones.",
+    s.text(32, fy + 20, "pre-shared key; the world PC hears visitors through its own ASR host and asks the people's models on the phones.",
            size=13, fill=s["ink2"])
     s.text(32, fy + 40, "Dashed: not a container. The names are deploy/compose.yaml's services.", size=13, fill=s["ink2"])
     s.legend(24, by + 128, [("blue", "the being")], gap=0)
