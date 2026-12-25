@@ -149,13 +149,13 @@ def test_a_slow_phase_does_not_push_the_night_past_its_end():
     """A phase that ignores its budget (a survey that ran whole: 69 minutes against a night
     of 0.2) is left behind when the night has to end; nothing starts after it, nothing of
     the night is kept, and the night ends before its window closes."""
-    clock = Running(dt.datetime(2026, 3, 1, 4, 30), 400.0)   # 30 minutes of night: 4.5 s here
+    clock = Running(dt.datetime(2026, 3, 1, 4, 30), 300.0)   # 30 minutes of night: 6 s here
     release = threading.Event()
     ran = []
 
     def stuck(minutes):
         ran.append(minutes)
-        release.wait(10)                                       # far past its 3 minutes
+        release.wait(15)                                       # far past its 3 minutes
         return {"summary": "done at last", "kept": True}
 
     phases = {n: (lambda minutes, n=n: ran.append(n) or {"summary": f"{n} done", "kept": True})
@@ -166,7 +166,7 @@ def test_a_slow_phase_does_not_push_the_night_past_its_end():
     elapsed = time.monotonic() - started
     try:
         assert clock() < dt.datetime(2026, 3, 1, 5, 0), clock()      # before the window closes
-        assert elapsed < 4.5, elapsed
+        assert elapsed < 6.0, elapsed
         assert len(ran) == 1                                          # nothing started after it
         assert report.abandoned == "consolidate" and not report.changed
         assert report.cut_short == ["consolidate"]
@@ -260,10 +260,10 @@ def test_relive_says_how_much_of_the_day_it_could_relive():
 
     class Trainer:
         def step(self, kind, batch):
-            time.sleep(0.05)
+            time.sleep(0.1)
             return {"loss": 1.0}
 
-    out = relive_phase(Trainer(), Day(), rows=1)(0.12 / 60.0)
+    out = relive_phase(Trainer(), Day(), rows=1)(0.35 / 60.0)
     assert out["kept"] and out["cut_short"].startswith("relived ") and "of 8 stretches" in out["cut_short"]
     out = relive_phase(Trainer(), Day(), rows=1)(1.0)
     assert out["kept"] and "cut_short" not in out
