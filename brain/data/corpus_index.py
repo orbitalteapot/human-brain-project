@@ -194,20 +194,6 @@ def build(
     return index
 
 
-def load_or_build(root: Union[str, Path], rebuild: bool = False) -> CorpusIndex:
-    """The cached index, rebuilt if the file count no longer matches."""
-    root = Path(root)
-    path = index_path(root)
-    if not rebuild and path.exists():
-        try:
-            index = CorpusIndex.load(path)
-        except (ValueError, OSError):
-            index = None
-        if index is not None and len(index.entries) == len(walk(root)):
-            return index
-    return build(root, existing=None)
-
-
 def cached_paths(root: Union[str, Path]) -> Optional[List[Path]]:
     """File list from the cache, or None if there is no usable cache.
 

@@ -210,9 +210,6 @@ class Connectome(nn.Module):
     def sources_used(self) -> Set[str]:
         return {unkey(name)[0] for name in self.pathways if name not in self._silent}
 
-    def targets_fed(self) -> Set[str]:
-        return {unkey(name)[1] for name in self.pathways if name not in self._silent}
-
     @contextlib.contextmanager
     def silenced(self, names: Iterable[str]) -> Iterator[None]:
         """These pathways carry nothing while inside — the lesion that measures what
