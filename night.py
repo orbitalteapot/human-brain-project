@@ -22,7 +22,10 @@ after the day's **diary** entry is written from its life memory (``brain/memory/
 
 Each phase is measured and kept or undone on its own; the window's last 15 minutes are
 kept for measuring and saving, so it is finished before the window closes whenever it
-started. A night outside the window does nothing (use ``--wait`` to wait for it).
+started. A phase still running when half of those minutes are left is left behind: the
+night ends on time, saves nothing (what that phase was changing may be half changed), says
+so and exits 1, without waiting for it. A night outside the window does nothing (use
+``--wait`` to wait for it).
 
 Run it from cron or a systemd timer (docs/night.md):
 
@@ -41,6 +44,7 @@ os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 
 import argparse
 import sys
+import threading
 from pathlib import Path
 from typing import Optional, Sequence
 
@@ -168,9 +172,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 checkpoint=str(args.checkpoint))
     try:
         report = run_night(phases, window)
+        print(report.describe())
+        if report.abandoned:
+            # The night ended on time without that phase, which may still be changing the
+            # brain, its autobiography and the tuner: none of them is saved tonight.
+            print(f"Nothing of tonight is saved: {report.abandoned} was still running when the night "
+                  f"had to end (it is left behind, and stops as this process ends).")
+            return 1
         remember_night(trainer.self_model, report,
                        age_years=float(getattr(trainer, "age_years", 0.0) or 0.0))
-        print(report.describe())
         if report.changed:
             saved = trainer.save(args.checkpoint)
             if not saved.get("saved"):
@@ -188,4 +198,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    code = main()
+    if any(t.name.startswith("night-") and t.is_alive() for t in threading.enumerate()):
+        # A phase left behind still runs in its thread: the night ends now, not when it does.
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os._exit(code)
+    sys.exit(code)

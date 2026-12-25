@@ -10,6 +10,12 @@ same training step accelerated life uses (``LifespanTrainer.step("world", ...)``
 moments with memory carried, every objective, and its actions scored by what followed.
 When the night is done (or the window closes) it wakes (``verb="wake"``) and gets up.
 
+**It wakes on time.** ``run_night`` leaves behind a phase still running near the window's
+end; should the night still not be over when the window closes (its phases being made, a
+morning that does not end), the body wakes all the same, a ``grace`` of real seconds
+later at most, and what the night does after that is not taken (``Night.late``: its report
+says the night was left behind, and the life keeps the brain it has).
+
 The world keeps going while it sleeps; its body is sent nothing but rest.
 """
 
@@ -23,8 +29,8 @@ from typing import Callable, Dict, Optional, Sequence, Tuple
 
 from world.api import Action, Observation
 
-from ..agency.night import (DEFAULT_PHASES, NightReport, Phase, Window, house_clock, later_by,
-                             minutes_between, run_night)
+from ..agency.night import (DEFAULT_PHASES, GRACE_SECONDS, NightReport, Phase, Window, house_clock,
+                             later_by, minutes_between, run_night)
 from . import caregiver
 
 #: The night with a world: the day relived first, then the phases every night has.
@@ -84,11 +90,15 @@ class Bedtime:
 
 
 def relive_phase(trainer, recorder, rows: int = 4) -> Phase:
-    """Replay the day's recorded stretches through the world step, within the budget."""
+    """Replay the day's recorded stretches through the world step, within the budget. A
+    day longer than the budget is relived as far as it goes, and the report says how far
+    (``cut_short``): the rest is let go with the day."""
 
     def run(minutes: float) -> Dict[str, object]:
         deadline = time.monotonic() + minutes * 60.0
         steps, ticks, losses = 0, len(recorder), []
+        kept = len(getattr(recorder, "stretches", []) or [])
+        planned = kept // max(1, min(rows, kept)) if kept else 0      # recorder.batches' count
         for batch in recorder.batches(rows=rows):
             if time.monotonic() > deadline:
                 break
@@ -97,9 +107,17 @@ def relive_phase(trainer, recorder, rows: int = 4) -> Phase:
             steps += 1
         recorder.clear()
         if not steps:
+            if planned:
+                return {"summary": f"no time to relive the day ({planned} stretches let go)",
+                        "kept": False, "cut_short": f"relived none of {planned} stretches of the day"}
             return {"summary": "nothing lived today to relive", "kept": False}
-        return {"summary": f"relived {ticks} ticks of the day in {steps} stretches "
-                           f"(loss {losses[0]:.3f} -> {losses[-1]:.3f})", "kept": True}
+        out = {"summary": f"relived {ticks} ticks of the day in {steps} stretches "
+                          f"(loss {losses[0]:.3f} -> {losses[-1]:.3f})", "kept": True}
+        if steps < planned:
+            out["cut_short"] = f"relived {steps} of {planned} stretches of the day before its time ran out"
+            out["summary"] = (f"relived {steps} of {planned} stretches of the day ({ticks} ticks lived) "
+                              f"before its time ran out (loss {losses[0]:.3f} -> {losses[-1]:.3f})")
+        return out
 
     return run
 
@@ -129,22 +147,32 @@ class Night:
     what to send; ``asleep`` is whether the brain is busy with the night.
 
     ``compress_to`` (minutes, 0: off): the night's phases run in that much real time,
-    each with its share (``compressed``) — for accelerated days and tests."""
+    each with its share (``compressed``) — for accelerated days and tests.
+
+    ``grace`` (real seconds): how long past the window's close (on the night's clock) a
+    night still running is waited for before the body wakes without it (``late``)."""
 
     def __init__(self, window: Window, phases: Callable[[], Dict[str, Phase]],
                  clock: Callable[[], dt.datetime] = house_clock,
                  order: Sequence[Tuple[str, float]] = EMBODIED_PHASES, margin: float = 15.0,
                  log: Callable[[str], None] = print,
                  after: Optional[Callable[[NightReport], None]] = None,
-                 compress_to: float = 0.0):
+                 compress_to: float = 0.0, grace: float = GRACE_SECONDS):
         self.window, self.phases, self.clock = window, phases, clock
         self.order, self.margin, self.log, self.after = order, margin, log, after
         self.compress_to = float(compress_to or 0.0)
+        self.grace = float(grace)
         self.bedtime = Bedtime()
         self.state = "awake"                  # awake | bedtime | sleeping | waking
         self.thread: Optional[threading.Thread] = None
         self.report: Optional[NightReport] = None
         self.slept_on: Optional[dt.date] = None
+        #: The night's own clock (compressed or not) and when its window closes on it.
+        self.night_clock: Callable[[], dt.datetime] = clock
+        self.closes_at: Optional[dt.datetime] = None
+        self._overdue_since: Optional[float] = None
+        #: The body woke with the night still running: what it does after is not taken.
+        self.late = False
 
     def due(self) -> bool:
         now = self.clock()
@@ -167,7 +195,13 @@ class Night:
             return self.bedtime.action(obs)
         if self.state == "sleeping":
             if self.thread is not None and self.thread.is_alive():
-                return Action()                       # the body rests; the brain is busy
+                if not self.overdue():
+                    return Action()                   # the body rests; the brain is busy
+                # The window has closed and the night is still running: it wakes on time
+                # all the same, and the night, when it ends, is not taken.
+                self.late = True
+                self.log("[night] the window closed with the night still running: it wakes now, "
+                         "and what the night does after this is not taken")
             self.state = "waking"
             return Action(verb="wake")
         if self.state == "waking":
@@ -182,19 +216,41 @@ class Night:
     def asleep(self) -> bool:
         return self.state == "sleeping"
 
+    def overdue(self) -> bool:
+        """Whether the night's window has closed, on the night's own clock, and ``grace``
+        real seconds have passed since it was first seen closed."""
+        if self.closes_at is None or self.night_clock() < self.closes_at:
+            return False
+        if self._overdue_since is None:
+            self._overdue_since = time.monotonic()
+        return time.monotonic() - self._overdue_since >= self.grace
+
     def _begin(self) -> None:
-        self.slept_on = self.window.closes(self.clock()).date()
+        start = self.clock()
+        self.slept_on = self.window.closes(start).date()
+        self.late, self._overdue_since, self.report = False, None, None
+        self.night_clock, self.closes_at = self.clock, self.window.closes(start)
 
         def night() -> None:
             try:
                 phases, clock = self.phases(), self.clock
                 if self.compress_to > 0:
-                    phases, clock = compressed(phases, self.window, self.clock(), self.compress_to)
-                self.report = run_night(phases, self.window, order=self.order,
-                                        margin=self.margin, clock=clock, log=self.log)
-                self.log(self.report.describe())
+                    begun = self.clock()              # compressed from when its phases are ready
+                    phases, clock = compressed(phases, self.window, begun, self.compress_to)
+                    self.night_clock, self.closes_at = clock, self.window.closes(begun)
+                    self._overdue_since = None
+                report = run_night(phases, self.window, order=self.order, margin=self.margin,
+                                   clock=clock, log=self.log, grace=self.grace)
+                if self.late:                         # it woke without this night
+                    report.abandoned = report.abandoned or "the night"
+                    report.changed = False
+                if self.thread is not threading.current_thread():
+                    self.log("[night] a night left behind ended after the next one began: not taken")
+                    return
+                self.report = report
+                self.log(report.describe())
                 if self.after is not None:
-                    self.after(self.report)
+                    self.after(report)
             except Exception as error:  # noqa: BLE001 — a bad night does not cost the morning
                 self.log(f"[night] failed: {type(error).__name__}: {error}")
 

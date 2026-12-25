@@ -31,6 +31,9 @@ Roles:
   the preset the Spark runs (``--preset spark-max``: DINOv2-L) and the recogniser
   ``--asr`` (default Whisper large-v3-turbo).
 * ``all``: everything, for a single machine that serves everything.
+
+A role whose preset needs no model (``--role spark --preset cpu``: no teacher, no donor)
+says there is nothing to fetch and succeeds, so ``./hbp fetch`` works on any preset.
 """
 
 from __future__ import annotations
@@ -122,6 +125,18 @@ def plan(role, preset: Optional[str] = None, teacher: Optional[str] = None,
     return wanted
 
 
+def nothing_to_fetch(roles, preset: Optional[str] = None) -> str:
+    """Why the role(s) need no model with this preset, in a sentence."""
+    from brain.teachers import choose_teacher, describe
+
+    roles = [roles] if isinstance(roles, str) else list(roles or [])
+    asked = " ".join(f"--role {role}" for role in roles) + (f" --preset {preset}" if preset else "")
+    why = [describe(choose_teacher(preset or "spark", "auto"))]
+    if not donor_model(preset):
+        why.append("it inherits no language from a donor")
+    return f"Nothing to fetch for {asked}: {'; '.join(why)}. This machine needs no model."
+
+
 def check(name: str, what: str) -> str:
     """Load ``name`` back from the cache with the hub offline; say what it is."""
     from brain import hub
@@ -192,7 +207,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
               if not (what == TOKENIZER and name in whole)              # with a whole model
               and not ((name, what) in seen or seen.add((name, what)))]
     if not wanted:
-        parser.error("give --role, model names, or --tokenizer NAME")
+        if not args.role:
+            parser.error("give --role, model names, or --tokenizer NAME")
+        # A role whose preset needs no model (``--role spark --preset cpu``: no teacher, no
+        # donor) is done, not a mistake: ``./hbp fetch`` asks every Spark for its models.
+        print(nothing_to_fetch(args.role, args.preset))
+        return 0
     if args.list:
         for name, what, why in wanted:
             print(f"{name:40s} {what:9s} {why}")

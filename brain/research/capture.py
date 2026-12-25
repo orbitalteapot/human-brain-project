@@ -9,7 +9,10 @@ computed anyway (the one exception is the region activity, read by forward hooks
 only measure on a sampled tick). ``docs/research/capture.md`` says what each row holds.
 
 Recording never stops the life: a row that cannot be written is reported, counted and
-skipped (``Capture.failures``). Starting is the other way round: a life that cannot open
+skipped (``Capture.failures``; ``Capture.lost`` by kind). It is said in the log at least
+once a minute for each kind of row, so a lost ``night`` row is never hidden behind the
+``state`` rows lost beside it, with what the writer said (whether it may have been
+written: ``recorder.RemoteRecord``). Starting is the other way round: a life that cannot open
 its record refuses to start (``open_capture``), because a research life that silently
 records nothing is worse than one that does not run.
 
@@ -369,11 +372,13 @@ class Capture:
         self.sampler: Optional[RegionSampler] = None
         self.newest_state: Optional[Dict[str, Any]] = None
         self.failures = 0
+        #: Rows not written, by kind (``failures`` is their sum).
+        self.lost: Dict[str, int] = {}
         #: The welfare monitor watching this record (``brain/research/welfare.py``), when
         #: the life attached one: the research API reads its newest alerts.
         self.welfare = None
         self._next_state = -math.inf
-        self._warned_at = -math.inf
+        self._warned_at: Dict[str, float] = {}           # kind -> when its loss was last said
         self._media: Tuple = ()
         self.closed = False
 
@@ -384,15 +389,18 @@ class Capture:
     # -------------------------------------------------------------- writing
     def write(self, kind: str, data: Optional[Dict[str, Any]] = None, who: str = "",
               tick: Optional[int] = None) -> Optional[Dict[str, Any]]:
-        """Append a row; a row that cannot be written is reported and skipped."""
+        """Append a row; a row that cannot be written is reported and skipped: said in the
+        log at least once a minute for each kind, and counted (``failures``, ``lost``)."""
         try:
             return self.record.event(kind, data, who=who, tick=tick)
         except Exception as error:  # noqa: BLE001 — recording never stops the life
             self.failures += 1
+            self.lost[kind] = self.lost.get(kind, 0) + 1
             now = time.monotonic()
-            if now - self._warned_at > 60.0:
-                self._warned_at = now
-                self.log(f"[research] a {kind} row was not written ({self.failures} so far): "
+            if now - self._warned_at.get(kind, -math.inf) > 60.0:
+                self._warned_at[kind] = now
+                self.log(f"[research] a {kind} row was not written ({self.lost[kind]} {kind} "
+                         f"row{'s' if self.lost[kind] != 1 else ''} so far, {self.failures} in all): "
                          f"{type(error).__name__}: {error}")
             return None
 
@@ -402,6 +410,8 @@ class Capture:
 
     def life_stop(self, **data) -> Optional[Dict[str, Any]]:
         data.setdefault("failures", self.failures)
+        if self.lost:
+            data.setdefault("lost", dict(self.lost))
         return self.write("life.stop", data)
 
     # ---------------------------------------------------- what it lived

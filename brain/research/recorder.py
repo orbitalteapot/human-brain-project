@@ -93,11 +93,28 @@ life needs to stay current without a call of its own: ``{"seq"`` (the next row's
 ``"prev"`` (the last row's hash), ``"day"``, ``"paused"`` (the welfare pause or null),
 ``"open"`` (the open sessions, id -> info), ``"learning"}``.
 
-Operations: ``hello {"provenance"}``; ``event {"kind", "data", "who", "tick"}`` (the
-writer's clock gives ``t``); ``begin {"title", "protocol", "participants", "learn",
+**Never a row twice.** The writer answers a request only after its rows are written (to
+the day file, synced with the rest within ``sync_seconds``), so a connection that breaks
+between the request and the answer leaves the client not knowing whether its row was
+written. ``event``, ``mark`` and ``note`` therefore carry an id (``"request"``: 32
+hexadecimal digits, random, one per request), which the writer keeps in the row it writes
+(``record.py``: outside the hash, as the salts are) and checks: the same id again is
+answered with the row already written (``"again": true``), never written a second time. It
+remembers the last ``ANSWERED_KEPT`` answers, and as it starts reads the ids back from the
+end of the record, so a retry after a writer died mid-request and was started again finds
+its row too; a row lost with a writer killed before it reached the file is lost with its
+id, and the retry writes it once. ``RemoteRecord`` sends a request again once, after
+connecting again: always when the writer cannot have read it (the connection was already
+closed as it was sent: EPIPE, ECONNRESET, or end of file before the request went, as when
+the writer closed a connection idle for ``IDLE_SECONDS``), and after an answer that never
+came only for a request with an id. Any other failure raises (``RecorderUnavailable``,
+saying whether the row may have been written).
+
+Operations: ``hello {"provenance"}``; ``event {"kind", "data", "who", "tick", "request"}``
+(the writer's clock gives ``t``); ``begin {"title", "protocol", "participants", "learn",
 "notes", "live", "who", "meta"}``; ``end {"id", "reason", "who"}``; ``mark {"label",
-"note", "who"}``; ``note {"text", "who"}``; ``resume {"reason", "who"}`` and ``forget``
-(above) are the owner's;
+"note", "who", "request"}``; ``note {"text", "who", "request"}``; ``resume {"reason",
+"who"}`` and ``forget`` (above) are the owner's;
 ``learning``; ``sessions``; ``alerts {"n"}``; ``head``; ``flush``; ``view``. The first
 write of each connection is preceded by a ``record.open`` row naming the peer (its pid and
 uid from the socket, the provenance it reported, ``"via": "recorder"``).
@@ -140,6 +157,7 @@ import struct
 import sys
 import threading
 import time
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple, Union
@@ -178,6 +196,14 @@ ADMIN_CLIENTS = 4
 RESERVED = frozenset({"record.open", "day.begin", "session.begin", "session.end", "welfare",
                       RESUME, LIFTED, "forget", "record.verified"})
 WRITES = frozenset({"event", "begin", "end", "mark", "note", "resume", "replay"})
+#: Writes that carry an id the writer checks (``"request"``), so one sent again after a
+#: broken connection is answered with the row it wrote, never written twice.
+ANSWERED_OPS = frozenset({"event", "mark", "note"})
+#: The answers the writer remembers by id: the newest this many, within this many bytes of
+#: rows; as it starts it reads back the ids of the newest this many rows of the record.
+ANSWERED_KEPT = 1024
+ANSWERED_BYTES = 16 << 20
+_REQUEST_ID = re.compile(r"[0-9a-f]{32}")
 ADMIN = frozenset({"resume", "forget"})
 _HEADER = struct.Struct(">I")
 
@@ -193,6 +219,14 @@ class RecorderRefused(PermissionError):
 
 class RecorderProtocolError(RuntimeError):
     """A message that is not the protocol (too large, not JSON, out of order)."""
+
+
+class _Unsent(RecorderUnavailable):
+    """The connection was closed before the request went: the writer read none of it."""
+
+
+class _Unanswered(RecorderUnavailable):
+    """The request went and no answer came: the writer may or may not have written it."""
 
 
 RECORDER_ERRORS = (RecorderUnavailable, RecorderRefused, RecorderProtocolError)
@@ -305,6 +339,62 @@ def public(row: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     return {k: v for k, v in row.items() if k != "salt"}
 
 
+def request_id(op: str, request: Dict[str, Any]) -> Optional[str]:
+    """The id a request carries for the writer to check (``ANSWERED_OPS``), or None."""
+    rid = request.get("request")
+    if rid is None or op not in ANSWERED_OPS:
+        return None
+    if not isinstance(rid, str) or not _REQUEST_ID.fullmatch(rid):
+        raise ValueError('"request" is an id of 32 hexadecimal digits')
+    return rid
+
+
+def last_rows(path: Path, count: int, budget: int = 8 << 20) -> List[Dict[str, Any]]:
+    """At most ``count`` whole rows from the end of a day file, oldest first, reading at
+    most ``budget`` bytes of it (a line being written, or cut by a crash, is not a row)."""
+    if count <= 0:
+        return []
+    try:
+        with path.open("rb") as handle:
+            size = handle.seek(0, os.SEEK_END)
+            start = max(size - budget, 0)
+            handle.seek(start)
+            data = handle.read()
+    except OSError:
+        return []
+    lines = data.split(b"\n")[:-1]           # after the last newline: nothing, or a row unfinished
+    if start > 0:
+        lines = lines[1:]                     # begun mid-row
+    found = []
+    for raw in lines[-count:]:
+        try:
+            row = json.loads(raw)
+        except ValueError:
+            continue
+        if isinstance(row, dict):
+            found.append(row)
+    return found
+
+
+def _closed_by_writer(conn: socket.socket) -> bool:
+    """Whether the writer has closed ``conn`` (or left something on it no request asked
+    for): looked at without waiting, before a request is sent on it."""
+    timeout = conn.gettimeout()
+    try:
+        conn.setblocking(False)
+        conn.recv(1, socket.MSG_PEEK)
+    except (BlockingIOError, InterruptedError):
+        return False                          # open, and nothing waiting: as it should be
+    except OSError:
+        return True                           # reset
+    finally:
+        try:
+            conn.settimeout(timeout)
+        except OSError:
+            pass
+    return True                               # b"": closed; anything else: out of step
+
+
 def account_ids(names: Iterable[Union[str, int]]) -> List[int]:
     """uids for account names or numbers (``hbp-life``, ``1001``)."""
     import pwd
@@ -408,6 +498,11 @@ class Recorder:
             self.record.close()
             raise
         self._op_rows: Optional[List[Dict[str, Any]]] = None
+        #: Answers to requests that carried an id (``ANSWERED_OPS``): id -> {"result", "rows",
+        #: "size"}, oldest first, so one sent again is answered and not written twice.
+        self._answered: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()
+        self._answered_bytes = 0
+        self._recall_answers()
         #: World snapshot files the life is sending (``_op_replay``): file -> bytes so far.
         self._uploads: Dict[str, int] = {}
         #: While a person is being forgotten: {"pseudonym", "redactor" (their names), "until"}.
@@ -452,6 +547,33 @@ class Recorder:
                                  f"{verdict.problem[:500]}")
             except Exception as error:  # noqa: BLE001 — the log has said it
                 self.log(f"[recorder] that could not be said in the record: {error}")
+
+    # -------------------------------------------------------------- never a row twice
+    def _recall_answers(self, count: int = ANSWERED_KEPT) -> None:
+        """The ids of the requests the newest rows answered, read back from the end of the
+        record: a writer before this one may have written a row and stopped before its
+        answer left, and the client sends that request again to this one."""
+        found: List[Dict[str, Any]] = []
+        for path in sorted((self.root / "days").glob("*.jsonl"), reverse=True)[:2]:
+            tail = last_rows(path, count)
+            count -= len(tail)
+            found = [row for row in tail if isinstance(row.get("request"), str)] + found
+            if count <= 0:
+                break
+        for row in found:
+            self._remember(row["request"], public(row), [public(row)])
+
+    def _remember(self, rid: str, result: Any, rows: List[Dict[str, Any]]) -> None:
+        old = self._answered.pop(rid, None)
+        if old is not None:
+            self._answered_bytes -= old["size"]
+        size = len(json.dumps([result, rows], default=str))
+        self._answered[rid] = {"result": result, "rows": rows, "size": size}
+        self._answered_bytes += size
+        while self._answered and (len(self._answered) > ANSWERED_KEPT
+                                  or self._answered_bytes > ANSWERED_BYTES):
+            _, dropped = self._answered.popitem(last=False)
+            self._answered_bytes -= dropped["size"]
 
     # -------------------------------------------------------------- serving
     def bind(self) -> "Recorder":
@@ -632,6 +754,7 @@ class Recorder:
         record = self.record
         with record._lock:
             self._op_rows = []
+            rid, again = None, None
             try:
                 if op in ADMIN and peer.role != "admin":
                     how = ("python -m brain.research.participants withdraw" if op == "forget"
@@ -642,16 +765,24 @@ class Recorder:
                     raise _Refused("the record's writer is stopping")
                 if op in WRITES:
                     self._refuse_forgotten(request)
-                writes = op in WRITES or (op == "forget" and request.get("step") == "record"
-                                          and request.get("dry_run") is not True)
-                if writes and not peer.opened:
-                    record.event("record.open", {"pid": peer.pid, "uid": peer.uid,
-                                                 "host": socket.gethostname(), "via": "recorder",
-                                                 "role": peer.role, "provenance": peer.provenance,
-                                                 "paused": record.paused})
-                    peer.opened = True
-                result = handler(peer, request)
-                reply: Dict[str, Any] = {"ok": True, "result": result}
+                rid = request_id(op, request)
+                again = self._answered.get(rid) if rid is not None else None
+                if again is not None:
+                    # Sent again (its connection broke before the answer): answered with the
+                    # row it wrote, never written twice.
+                    self._answered.move_to_end(rid)
+                    reply: Dict[str, Any] = {"ok": True, "result": again["result"], "again": True}
+                else:
+                    writes = op in WRITES or (op == "forget" and request.get("step") == "record"
+                                              and request.get("dry_run") is not True)
+                    if writes and not peer.opened:
+                        record.event("record.open", {"pid": peer.pid, "uid": peer.uid,
+                                                     "host": socket.gethostname(), "via": "recorder",
+                                                     "role": peer.role, "provenance": peer.provenance,
+                                                     "paused": record.paused})
+                        peer.opened = True
+                    result = handler(peer, request)
+                    reply = {"ok": True, "result": result}
             except ResearchPaused as error:
                 reply = {"ok": False, "error": {"type": "ResearchPaused", "message": str(error),
                                                 "pause": error.pause}}
@@ -671,7 +802,12 @@ class Recorder:
                                                 "message": f"{type(error).__name__}: {error}"}}
             finally:
                 rows, self._op_rows = self._op_rows or [], None
-            reply["rows"] = [public(row) for row in sorted(rows, key=lambda r: r["seq"])]
+            if again is not None:
+                reply["rows"] = list(again["rows"])
+            else:
+                reply["rows"] = [public(row) for row in sorted(rows, key=lambda r: r["seq"])]
+                if rid is not None and reply["ok"]:
+                    self._remember(rid, reply["result"], reply["rows"])
             reply["view"] = self.view()
         return reply
 
@@ -696,7 +832,8 @@ class Recorder:
         tick = request.get("tick")
         if tick is not None and (isinstance(tick, bool) or not isinstance(tick, int)):
             raise ValueError('"tick" must be a whole number or null')
-        return public(self.record.event(kind, data or {}, who=_text(request, "who", limit=200), tick=tick))
+        return public(self.record.event(kind, data or {}, who=_text(request, "who", limit=200), tick=tick,
+                                        request=request_id("event", request)))
 
     def _op_begin(self, peer: Peer, request: Dict[str, Any]) -> str:
         people = request.get("participants") or []
@@ -717,10 +854,11 @@ class Recorder:
 
     def _op_mark(self, peer: Peer, request: Dict[str, Any]) -> Dict[str, Any]:
         return public(self.record.mark(_text(request, "label", required=True), note=_text(request, "note"),
-                                       who=_text(request, "who", 200)))
+                                       who=_text(request, "who", 200), request=request_id("mark", request)))
 
     def _op_note(self, peer: Peer, request: Dict[str, Any]) -> Dict[str, Any]:
-        return public(self.record.note(_text(request, "text", required=True), who=_text(request, "who", 200)))
+        return public(self.record.note(_text(request, "text", required=True), who=_text(request, "who", 200),
+                                       request=request_id("note", request)))
 
     def _op_resume(self, peer: Peer, request: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         return public(self.record.resume(_text(request, "reason"), who=_text(request, "who", 200)))
@@ -752,7 +890,7 @@ class Recorder:
         if time.monotonic() > held["until"]:
             self._forgetting = None
             return
-        if held["redactor"].mentions({k: v for k, v in request.items() if k != "op"}):
+        if held["redactor"].mentions({k: v for k, v in request.items() if k not in ("op", "request")}):
             raise _Refused(f"{held['pseudonym']} is being forgotten: rows that name them are refused "
                            f"until it is done")
 
@@ -804,6 +942,10 @@ class Recorder:
                 finally:
                     if not dry:
                         self._forgetting = None
+                        # The answers it remembers hold rows as they were written: none of
+                        # them may outlive the forgetting.
+                        self._answered.clear()
+                        self._answered_bytes = 0
                 self.log(f"[recorder] forgetting {plan.pseudonym}: the record pass {result.status}")
                 return result.as_dict()
         except gov.AlreadyWithdrawn as error:
@@ -1054,9 +1196,15 @@ class RemoteRecord:
     ``root``: what this process calls its research folder (the life keeps its API token
     there); default the record's folder as the writer names it. ``listeners`` run here on
     every row this process's requests wrote, the writer's consequences included (a
-    welfare row, the sessions it ended). A broken connection fails the request it broke
-    (``RecorderUnavailable``; never retried, so no row is written twice) and the next
-    request connects again."""
+    welfare row, the sessions it ended).
+
+    A connection the writer closed (it closes one idle for ``IDLE_SECONDS``) is opened
+    again and the request sent on the new one, once, when the writer cannot have read it:
+    the connection was found closed before the request went, or sending it failed (EPIPE,
+    ECONNRESET). A request that went and got no answer is sent again only if it carries an
+    id the writer checks (``event``, ``mark``, ``note``: ``ANSWERED_OPS``), so its row is
+    never written twice. Anything else raises ``RecorderUnavailable``, saying whether the
+    row may have been written, and the next request connects again."""
 
     remote = True
 
@@ -1108,31 +1256,40 @@ class RemoteRecord:
         self._sock = None
 
     def _exchange(self, request: Dict[str, Any]) -> Any:
+        """One request on the open connection, and its answer. A broken connection raises
+        ``_Unsent`` (the writer read none of the request) or ``_Unanswered`` (it went, and
+        no answer came), both ``RecorderUnavailable``."""
         conn = self._sock
         try:
+            send_message(conn, request, timeout=self.timeout)
+        except OSError as unsent:
+            # The writer may refuse at the door (an account it does not serve, too many at
+            # once, a busy machine) and close before our request is sent: its refusal is
+            # already waiting to be read, so read it rather than report the writer as gone.
             try:
-                send_message(conn, request, timeout=self.timeout)
-            except OSError as unsent:
-                # The writer may refuse at the door (an account it does not serve, too many
-                # at once, a busy machine) and close before our request is sent: its
-                # refusal is already waiting to be read, so read it rather than report the
-                # writer as gone.
                 reply = receive_message(conn, self.max_reply, timeout=min(self.timeout, 2.0))
-                if not isinstance(reply, dict) or reply.get("ok", True):
-                    raise unsent
-            else:
+            except (OSError, RecorderProtocolError):
+                reply = None
+            if not isinstance(reply, dict) or reply.get("ok", True):
+                self._drop()
+                # Not all of it went (EPIPE, ECONNRESET, a send that timed out): the writer
+                # reads a request whole before it acts on it, so it did nothing with this one.
+                raise _Unsent(f"the record's writer at {self.socket_path} had closed the connection "
+                              f"({type(unsent).__name__}: {unsent})") from None
+        else:
+            try:
                 reply = receive_message(conn, self.max_reply, timeout=self.timeout)
-        except RecorderProtocolError:
-            self._drop()
-            raise
-        except OSError as error:
-            self._drop()
-            raise RecorderUnavailable(f"the record's writer at {self.socket_path} stopped answering "
-                                      f"({type(error).__name__}: {error}); the next request connects "
-                                      f"again") from None
-        if reply is None:
-            self._drop()
-            raise RecorderUnavailable(f"the record's writer at {self.socket_path} closed the connection")
+            except RecorderProtocolError:
+                self._drop()
+                raise
+            except OSError as error:
+                self._drop()
+                raise _Unanswered(f"the record's writer at {self.socket_path} stopped answering "
+                                  f"({type(error).__name__}: {error})") from None
+            if reply is None:
+                self._drop()
+                raise _Unanswered(f"the record's writer at {self.socket_path} closed the connection "
+                                  f"before it answered")
         if not isinstance(reply, dict):
             self._drop()
             raise RecorderProtocolError("the writer's reply is not an object")
@@ -1181,13 +1338,50 @@ class RemoteRecord:
                     pass
 
     def call(self, op: str, **arguments) -> Any:
-        """One request to the writer; its result, or the writer's refusal raised."""
+        """One request to the writer; its result, or the writer's refusal raised. A write
+        the writer checks (``ANSWERED_OPS``) carries a new random id."""
         with self._lock:
             if self.closed:
                 raise RuntimeError("the research record is closed")
+            request = {"op": op, **arguments}
+            if op in ANSWERED_OPS:
+                request["request"] = secrets.token_hex(16)
+            return self._send(request)
+
+    def _send(self, request: Dict[str, Any]) -> Any:
+        """``request`` on the connection, opened (again) if the writer closed it; sent a
+        second time, on a new connection, only where that cannot write a row twice."""
+        what = f"{request['op']}{' ' + str(request['kind']) if request.get('kind') else ''}"
+        went = False                           # an earlier attempt went, and no answer came
+        for attempt in (1, 2):
+            if self._sock is not None and _closed_by_writer(self._sock):
+                self._drop()                   # closed while idle: nothing of this request went
             if self._sock is None:
-                self._connect()
-            return self._exchange({"op": op, **arguments})
+                try:
+                    self._connect()
+                except RecorderUnavailable as failure:
+                    if went:
+                        raise RecorderUnavailable(
+                            f"{failure}; the {what} request went before and no answer came: it may "
+                            f"or may not have been written (sent again it is written once)") from None
+                    raise
+            try:
+                return self._exchange(request)
+            except _Unsent as failure:
+                if attempt == 2:
+                    raise RecorderUnavailable(
+                        f"{failure}; the {what} request did not go the second time" +
+                        (": the first went and no answer came, so it may or may not have been written"
+                         if went else ", nor the first: not written")) from None
+            except _Unanswered as failure:
+                if "request" not in request:
+                    raise RecorderUnavailable(f"{failure}; the {what} request may or may not have been "
+                                              f"carried out, so it is not sent again") from None
+                if attempt == 2:
+                    raise RecorderUnavailable(f"{failure}; the {what} request may or may not have been "
+                                              f"written") from None
+                went = True
+        raise AssertionError("unreachable")
 
     # -------------------------------------------------------------- ResearchRecord's interface
     def event(self, kind: str, data: Optional[Dict[str, Any]] = None, who: str = "",

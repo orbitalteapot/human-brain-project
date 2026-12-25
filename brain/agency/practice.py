@@ -1493,14 +1493,21 @@ def practice_night(trainer, journal, corpus, episodic=None, self_model=None, *,
         # <<< think
         rng.shuffle(texts)
         left = (deadline - time.monotonic()) / 60.0
-        with tempfile.TemporaryDirectory(prefix="practice-") as directory:
-            material_file = Path(directory) / "practice.txt"
-            material_file.write_text(pack(texts, cfg), encoding="utf-8")
-            learned = sleep(trainer, material_file, ordinary, None, SelfModel(),
-                            minutes=max(left * 0.8, 0.0), max_steps=max_steps, since=0,
-                            batch_size=batch_size, journal_share=config.journal_share,
-                            max_forgetting=max_forgetting, eval_windows=eval_windows,
-                            seed=seed, log=log)
+        if left * 0.8 * 60.0 < 1.0 and max_steps is None:
+            # Its time went on the session: learning (and sleep's measuring before and
+            # after, whatever the brain's size) would only run past it.
+            learned = {"slept": False, "kept": False, "reason": "no time was left to learn from it"}
+            report["cut_short"] = (f"it practised {len(outcomes)} items and had no time left to "
+                                   f"learn from them")
+        else:
+            with tempfile.TemporaryDirectory(prefix="practice-") as directory:
+                material_file = Path(directory) / "practice.txt"
+                material_file.write_text(pack(texts, cfg), encoding="utf-8")
+                learned = sleep(trainer, material_file, ordinary, None, SelfModel(),
+                                minutes=max(left * 0.8, 0.0), max_steps=max_steps, since=0,
+                                batch_size=batch_size, journal_share=config.journal_share,
+                                max_forgetting=max_forgetting, eval_windows=eval_windows,
+                                seed=seed, log=log)
     report.update({k: v for k, v in learned.items()
                    if k in ("slept", "steps", "learned", "forgetting", "journal_loss_before",
                             "journal_loss_after", "corpus_loss_before", "corpus_loss_after",
@@ -1552,8 +1559,11 @@ def practice_phase(trainer, journal, corpus, episodic=None, self_model=None, **o
     def run(minutes: float) -> Dict[str, object]:
         report = practice_night(trainer, journal, corpus, episodic, self_model,
                                 minutes=minutes, **options)
-        return {"summary": describe_night(report), "kept": bool(report.get("kept")),
-                "report": {k: v for k, v in report.items() if isinstance(v, (int, float, str, bool))}}
+        result = {"summary": describe_night(report), "kept": bool(report.get("kept")),
+                  "report": {k: v for k, v in report.items() if isinstance(v, (int, float, str, bool))}}
+        if report.get("cut_short"):
+            result["cut_short"] = str(report["cut_short"])        # brain/agency/night.py says so
+        return result
     return run
 
 

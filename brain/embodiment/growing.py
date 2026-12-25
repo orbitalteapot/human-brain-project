@@ -238,14 +238,16 @@ def night_phases(trainer, checkpoint: Path, corpora: Path, journal: Path, tuner,
 
 def compressed_night(trainer, phases: Dict[str, object], minutes: float, window=None,
                      log: Callable[[str], None] = print):
-    """An accelerated day's night: every phase with its share, in ``minutes``."""
+    """An accelerated day's night: every phase with its share, in ``minutes``. The next
+    accelerated day trains this trainer at once, so a phase still running at the night's
+    end is waited for, never left behind (``abandon=False``); no phase starts after it."""
     from ..agency.night import DEFAULT_PHASES, Window, remember_night, run_night
     from .night import compressed
 
     window = window or Window()
     start = dt.datetime.combine(dt.date.today(), window._times()[0])
     scaled, clock = compressed(phases, window, start, minutes)
-    report = run_night(scaled, window, order=DEFAULT_PHASES, clock=clock, log=log)
+    report = run_night(scaled, window, order=DEFAULT_PHASES, clock=clock, log=log, abandon=False)
     remember_night(trainer.self_model, report,
                    age_years=float(getattr(trainer.curriculum, "age_years", 0.0) or 0.0))
     return report
