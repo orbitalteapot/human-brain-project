@@ -143,6 +143,15 @@ The being is not given a belief about where it lives. It hears it, as it hears e
 a line like "You live here with us in Oslo, Norway." reaches its life memory from the
 world's observations (`LifeMemory.observe`, every tick of its life), is kept verbatim across
 restarts, and is what it recalls when asked "Where do I live?" (`tests/test_life_memory.py`).
+"Where am I from?" and "Where are we?" are made only of words too common to search by, and
+"What is this place?" shares none with the answer. What they share is their form: the
+lifelog indexes a statement of where someone lives or what they are called by its form
+("you live ...", "we are from ...", "your name is ..."; `STATEMENT_FORMS` in
+`brain/memory/lifelog.py`), and recall answers a question of that form with those
+statements, the ones about whom it asks first (`QUESTION_FORMS` in
+`brain/memory/recollection.py`). Ingrid's "I live just down the road" is her home, not its.
+An unrelated question does not bring them up. A lifelog written before the forms were
+indexed gets them the first time it is opened for writing.
 At night its day is relived with the words it heard (the `relive` phase,
 `brain/embodiment/night.py`), and practice checks what it was told: a question it asked the people it lives with and
 their answer is one of its `told` facts, put to it as they would ask it ("Where do you

@@ -9,8 +9,10 @@ four ways so that any row can be found again in milliseconds:
 * by **time**: rows are appended in time order, so a time window is a binary search on
   ``times.f64`` (memory-mapped);
 * by **word** and by **field** (who said it, who was there, where, what thing, what
-  kind of row): an inverted index, built per sealed block of ``block`` rows and kept as
-  three ``.npy`` arrays per block (term hashes, posting starts, postings), memory-mapped;
+  kind of row), and by the **form** of a statement made only of common words ("you are
+  from here", "your name is ..."; ``STATEMENT_FORMS``): an inverted index, built per
+  sealed block of ``block`` rows and kept as three ``.npy`` arrays per block (term
+  hashes, posting starts, postings), memory-mapped;
 * by **meaning**: one vector per row in ``vectors.f16`` (memory-mapped), searched
   through a coarse inverted-file index (k-means lists; per sealed block, the rows sorted
   by list) — or exactly, over a time window or a field's postings when those are small;
@@ -101,6 +103,41 @@ def words(text: str) -> List[str]:
 
 def content_words(text: str) -> List[str]:
     return [w for w in words(text) if w not in STOPWORDS]
+
+
+#: Statements whose telling words are all common ones, so no word of theirs finds them:
+#: "you are from here", "we live here", "your name is ...". A row that says one (a
+#: statement, not a question) is indexed as ``form:<name>`` beside its words, so a
+#: question of the same form finds it ("Where am I from?": ``recollection.QUESTION_FORMS``).
+#: How people say things, like any child learns it; nothing in them says where it lives.
+STATEMENT_FORMS: Dict[str, "re.Pattern[str]"] = {
+    "home": re.compile(
+        r"\b(?:you|we|i|they|he|she)(?:'re|'m| are| am| is| were| was)?\s+(?:all\s+)?"
+        r"(?:live|lives|living|from|come from|comes from|came from|born|grew up)\b"
+        r"|\bthis is (?:our|your|my) (?:home|house|country|town|city)\b|\bwelcome (?:home|to)\b"),
+    "name": re.compile(
+        r"\b(?:your|my|his|her|our|their) name(?:'s| is)\b"
+        r"|\b(?:you|i|we|they|he|she)(?:'re|'m| are| am| is)? called\b|\bcall (?:you|me|him|her)\b"),
+}
+#: The kinds of row a statement form is read from: words people said, what an instrument
+#: told it, and its own words (a film's lines and its own notes are not statements to it).
+FORM_KINDS = ("heard", "told", "said")
+#: What the word index holds; a log indexed by an earlier version is indexed again once.
+TERMS_VERSION = 2                       # 2: statement forms
+
+
+def statement_forms(text: str) -> List[str]:
+    """The forms (``STATEMENT_FORMS``) that ``text`` states; a sentence that asks states
+    nothing ("Where do you live?" is not "you live")."""
+    found: List[str] = []
+    lowered = str(text or "").lower().replace("\u2019", "'")
+    for sentence in re.split(r"(?<=[.!?])\s+", lowered):
+        if not sentence.strip() or sentence.rstrip().endswith("?"):
+            continue
+        for name, pattern in STATEMENT_FORMS.items():
+            if name not in found and pattern.search(sentence):
+                found.append(name)
+    return found
 
 
 def term_hash(term: str) -> int:
@@ -195,6 +232,8 @@ def row_terms(row: Dict[str, object]) -> List[str]:
             terms.add(f"{key}:{str(value).lower()}")
     for pid in row.get("with", ()) or ():
         terms.add(f"with:{str(pid).lower()}")
+    if kind in FORM_KINDS:
+        terms.update(f"form:{form}" for form in statement_forms(str(row.get("text", "") or "")))
     return sorted(terms)
 
 
@@ -243,7 +282,7 @@ class LifeLog:
             dim, block, lists = int(meta["dim"]), int(meta["block"]), int(meta["lists"])
         else:
             meta = {"version": self.VERSION, "dim": int(dim), "block": int(block),
-                    "lists": int(lists),
+                    "lists": int(lists), "terms": TERMS_VERSION,
                     "embedder": getattr(embedder, "name", HashEmbedder.name)}
             if writable:
                 meta_path.write_text(json.dumps(meta, indent=1))
@@ -279,6 +318,8 @@ class LifeLog:
         self._open_index()
         if self._pending_redaction is not None:
             self._finish_redaction(self._pending_redaction)
+        if self.writable and int(self.meta.get("terms", 1)) < TERMS_VERSION:
+            self._reindex_terms()
 
     # ------------------------------------------------------------ recovery
     def _sizes(self) -> Dict[str, int]:
@@ -499,21 +540,12 @@ class LifeLog:
         offsets = np.searchsorted(assign[perm], np.arange(self.lists + 1)).astype(np.uint32)
 
         if terms is None:
-            hashes, owners = [], []
-            for local, row in enumerate(self._rows_on_disk(start, self.block)):
-                for term in row_terms(row):
-                    hashes.append(term_hash(term))
-                    owners.append(local)
-            hashes = np.asarray(hashes, dtype=np.uint64)
-            owners = np.asarray(owners, dtype=np.uint32)
+            hashes, owners = self._block_terms(start)
         else:
             counts = np.fromiter((len(t) for t in terms), dtype=np.int64, count=len(terms))
             hashes = (np.concatenate([np.asarray(t, dtype=np.uint64) for t in terms])
                       if len(terms) else np.zeros(0, np.uint64))
             owners = np.repeat(np.arange(len(terms), dtype=np.uint32), counts)
-        order = np.lexsort((owners, hashes))
-        hashes, owners = hashes[order], owners[order]
-        keys, starts = np.unique(hashes, return_index=True)
         ordered = data[perm.astype(np.int64)]
         scales = np.maximum(np.abs(ordered).max(axis=1), 1e-9) / 127.0
         codes = np.clip(np.rint(ordered / scales[:, None]), -127, 127).astype(np.int8)
@@ -521,14 +553,50 @@ class LifeLog:
             handle.write(codes.tobytes())
         with open(self._paths["ivf.scales.f32"], "ab") as handle:
             handle.write(scales.astype(np.float32).tobytes())
-        stem = self.root / "terms" / f"b{b:08d}"
-        np.save(f"{stem}.keys.npy", keys)
-        np.save(f"{stem}.starts.npy", np.append(starts, len(hashes)).astype(np.uint64))
-        np.save(f"{stem}.post.npy", owners)
+        self._save_terms(b, hashes, owners)
         with open(self._paths["ivf.blocks.u32"], "ab") as handle:   # the block's commit
             handle.write(np.concatenate([perm, offsets]).astype(np.uint32).tobytes())
         self.sealed = b + 1
         self._map_sealed()
+
+    def _block_terms(self, start: int) -> Tuple[np.ndarray, np.ndarray]:
+        """Every term of the block starting at row ``start``: (term hashes, local rows)."""
+        hashes, owners = [], []
+        for local, row in enumerate(self._rows_on_disk(start, self.block)):
+            for term in row_terms(row):
+                hashes.append(term_hash(term))
+                owners.append(local)
+        return np.asarray(hashes, dtype=np.uint64), np.asarray(owners, dtype=np.uint32)
+
+    def _save_terms(self, b: int, hashes: np.ndarray, owners: np.ndarray) -> None:
+        """Block ``b``'s word postings, sorted by term: three arrays, each written whole
+        beside the old one and then put in its place."""
+        order = np.lexsort((owners, hashes))
+        hashes, owners = hashes[order], owners[order]
+        keys, starts = np.unique(hashes, return_index=True)
+        stem = self.root / "terms" / f"b{b:08d}"
+        for part, array in (("keys", keys),
+                            ("starts", np.append(starts, len(hashes)).astype(np.uint64)),
+                            ("post", owners)):
+            temporary = Path(f"{stem}.{part}.npy.tmp")
+            with open(temporary, "wb") as handle:
+                np.save(handle, array)
+            os.replace(temporary, f"{stem}.{part}.npy")
+
+    def _reindex_terms(self) -> None:
+        """Index every sealed block's words again, as ``row_terms`` reads rows now (a
+        log written before statement forms were indexed: ``TERMS_VERSION``). Only the
+        word postings change; the rows, their vectors and the coarse lists do not. Once
+        per log, when it is opened for writing."""
+        if self.sealed:
+            print(f"[lifelog] indexing {self.sealed} sealed block(s) of {self.root} again "
+                  f"(word index version {self.meta.get('terms', 1)} -> {TERMS_VERSION}).")
+        for b in range(self.sealed):
+            self._save_terms(b, *self._block_terms(b * self.block))
+        self._map_sealed()
+        self._load_tail()
+        self.meta["terms"] = TERMS_VERSION
+        _atomic_text(self.root / "meta.json", json.dumps(self.meta, indent=1))
 
     def _rows_on_disk(self, start: int, count: int) -> List[Dict[str, object]]:
         """Rows ``start .. start + count``, read straight from the files (the offsets in
@@ -866,6 +934,9 @@ class LifeLog:
         while self.sealed < self.count // self.block:
             self._seal(self.sealed)
         self._load_tail()
+        if int(self.meta.get("terms", 1)) != TERMS_VERSION:
+            self.meta["terms"] = TERMS_VERSION
+            _atomic_text(self.root / "meta.json", json.dumps(self.meta, indent=1))
 
     def disk_bytes(self) -> int:
         return sum(p.stat().st_size for p in self.root.rglob("*") if p.is_file())
