@@ -11,11 +11,18 @@ two tools more, and only then:
 * ``open_page(link)`` — a page: a number from its screen (a search result, or a link
   ``[n]`` in a page it is reading), or an address.
 
-What comes back is put on its screen with its next action (``Action.page``,
-``take_page``): it reads it there like a book, a screenful at a time, and it enters its
+**It goes on living while it waits.** A look-up is asked of the gateway on a thread of its
+own, so the world's tick never waits for the internet (the gateway may take 20 s): the
+tool's answer to the Mind is at once and short — that its computer is looking it up. What
+comes back arrives later: on the life's next tick (``observe``, ``collect``) its ``web``
+row is written and the page is put on its screen with its next action (``Action.page``,
+``take_page``); the world says "your computer shows ..." and its next observation carries
+the screen. It reads it there like a book, a screenful at a time, and it enters its
 perception the way reading does (``brain/embodiment/activities.py``) and its life memory
-as something it read (``brain/memory/recollection.py``). The tool's own answer to the
-Mind is short — what came up, and that it is on the screen.
+as something it read (``brain/memory/recollection.py``). A refusal comes back the same way,
+as a short page that says why. One look-up at a time: asked for another meanwhile, its
+computer is still busy. An answer that comes back after it left its desk, or after a
+protocol switched its connection off, is recorded and not shown (``shown`` in its row).
 
 **Who decides.** A look-up is the Mind's ``use_tool``, chosen by its policy like any
 other action (``brain/agency/mind.py``): in a conversation (someone asked it something),
@@ -25,11 +32,13 @@ voice's, which proposes the call from the catalogue; with no voice it is what it
 asked, or what it wonders about (``wondering``): the least familiar words of what it
 heard and read lately (curiosity), else the goal it is pursuing (its want).
 
-**The record.** Every look-up is a ``web`` row (``brain/research/record.py``): ``op``,
-``query`` as it asked it (sealed: it may name someone), ``url``, ``title``, ``chars`` and
-the text's ``sha256``, ``results``, ``refused`` and ``reason``, ``sanitised`` and
-``removed`` (how many names, emails and phone numbers the gateway took out before it left
-the house). The text itself is not in the record; it is in its life memory.
+**The record.** Every look-up is a ``web`` row (``brain/research/record.py``), written on
+the life's thread when its answer is taken in: ``op``, ``query`` as it asked it (sealed: it
+may name someone), ``url``, ``title``, ``chars`` and the text's ``sha256``, ``results``,
+``refused`` and ``reason``, ``sanitised`` and ``removed`` (how many names, emails and phone
+numbers the gateway took out before it left the house), ``shown`` (whether it reached its
+screen) and ``seconds`` (how long the gateway took). The text itself is not in the record;
+it is in its life memory.
 
 **Switching it off.** A research protocol may switch the connection off for its session
 (``do = "computer"``, ``on = false``: ``brain/research/protocol.py``). The step's row is
@@ -43,6 +52,7 @@ gateway's to decide, and the gateway is not its to change.
 from __future__ import annotations
 
 import re
+import threading
 import time
 from collections import Counter, deque
 from typing import Any, Callable, Deque, Dict, List, Optional
@@ -88,6 +98,11 @@ class Computer:
         self.vocabulary: Counter = Counter()  # how often it has met each word
         self._recent: Deque[str] = deque(maxlen=400)
         self._last_browse = float("-inf")
+        #: The look-up under way (asked of the gateway, not yet taken in), or None.
+        self.waiting: Optional[Dict[str, Any]] = None
+        self._answered: List[Dict[str, Any]] = []     # back from the gateway, not yet taken in
+        self._thread: Optional[threading.Thread] = None
+        self._lock = threading.Lock()
 
     # -------------------------------------------------------------- wiring
     def attach(self, mind) -> "Computer":
@@ -135,8 +150,9 @@ class Computer:
 
     # -------------------------------------------------------------- perceiving
     def observe(self, obs) -> None:
-        """Each observation: whether it is at its open computer, how far it has read, and
-        the words it met (what it may wonder about)."""
+        """Each observation: whether it is at its open computer, how far it has read, the
+        words it met (what it may wonder about), and what its look-up brought back since
+        (``collect``)."""
         self.tick = getattr(obs, "tick", None)
         screen = next((m for m in getattr(obs, "media", []) or [] if m.source == "computer"), None)
         at = screen is not None
@@ -153,6 +169,7 @@ class Computer:
         for heard in getattr(obs, "heard", []) or []:
             if heard.text and not heard.own:
                 self._meet(heard.text)
+        self.collect()
 
     def _meet(self, text: str) -> None:
         words = re.findall(r"[a-z][a-z'-]{2,}", str(text).lower())
@@ -180,28 +197,13 @@ class Computer:
             return "you are not at your computer: sit at the study desk and open it"
         if not query:
             return "there is nothing to look up"
-        result = self._ask("search", query=query)
-        if result.get("refused"):
-            return f"your computer could not search: {result.get('reason')}"
-        results = result.get("results") or []
-        lines = [f"Search: {result.get('query') or query}", ""]
-        for item in results:
-            lines += [f"{item['n']}. {item.get('title') or item.get('url')}",
-                      *( [f"   {item['snippet']}"] if item.get("snippet") else []), f"   {item.get('url')}", ""]
-        if not results:
-            lines.append("Nothing was found.")
-        else:
-            lines.append("(open_page with a number to read one)")
-        self._show({"title": f"Search: {result.get('query') or query}", "text": "\n".join(lines).strip(),
-                    "url": ""}, "results", [str(item.get("url")) for item in results])
-        if not results:
-            return f"nothing came up for {result.get('query') or query!r}"
-        titles = "; ".join(f"{item['n']}. {item.get('title') or item.get('url')}" for item in results[:5])
-        return f"{len(results)} results on your screen: {titles}"
+        return self._busy() or self._ask("search", query)
 
     def open_page(self, link: str) -> str:
         if not self.at:
             return "you are not at your computer: sit at the study desk and open it"
+        if self._busy():
+            return self._busy()
         text = str(link or "").strip().strip("[]")
         if text.isdigit():
             number = int(text)
@@ -214,38 +216,37 @@ class Computer:
             url = text
         if not url:
             return "there is no address to open"
-        result = self._ask("open", url=url)
-        if result.get("refused"):
-            return f"your computer could not open it: {result.get('reason')}"
-        links = result.get("links") or []
-        body = str(result.get("text") or "")
-        if links:
-            body += "\n\nLinks:\n" + "\n".join(f"[{l['n']}] {l.get('text') or ''} {l.get('url')}".strip()
-                                             for l in links[:60])
-        title = str(result.get("title") or result.get("url") or "")
-        self._show({"title": title, "text": body, "url": str(result.get("url") or url)}, "page",
-                   [str(l.get("url")) for l in links])
-        cut = " (cut short: it was long)" if result.get("truncated") else ""
-        first = " ".join(str(result.get("text") or "").split())[:400]
-        return f"{title} is on your screen{cut}: {first}"
+        return self._ask("open", url)
 
     def direct(self, mind, heard: str) -> str:
         """``use_tool`` with no voice to propose a call: it looks up what it was asked, or
         what it wonders about; with a results page read through and nothing asked, it
-        opens the next result it has not opened."""
+        opens the next result it has not opened. Scored (``using_tools``) when the answer
+        comes back: whether the gateway brought something or refused."""
         asked = " ".join(str(heard or "").split())
         if not asked and self.kind == "results":
             unopened = [n for n in range(1, len(self.links) + 1) if n not in self.opened]
             if unopened:
-                answer = self.open_page(str(unopened[0]))
-                mind._record("using_tools", 0.0 if answer.startswith("your computer could not") else 1.0)
+                answer = self._for(mind, lambda: self.open_page(str(unopened[0])))
                 return f"[open_page] {answer}"
         query = asked or self.wondering(mind)
         if not query:
             return "[look_up] it wonders about nothing yet"
-        answer = self.look_up(query)
-        mind._record("using_tools", 0.0 if answer.startswith(("your computer could not", "you are not")) else 1.0)
-        return f"[look_up] {answer}"
+        return f"[look_up] {self._for(mind, lambda: self.look_up(query))}"
+
+    def _for(self, mind, ask: Callable[[], str]) -> str:
+        """A look-up its Mind chose with no voice: scored now when it could not even be
+        asked, else when its answer comes back (``collect``)."""
+        before = self.waiting
+        answer = ask()
+        if self.waiting is not None and self.waiting is not before:
+            self.waiting["by"] = mind                     # scored when it comes back
+        elif answer.startswith(("your computer could not", "you are not", "your computer is still busy",
+                                "there is no")):
+            mind._record("using_tools", 0.0)
+        else:
+            mind._record("using_tools", 1.0)
+        return answer
 
     # -------------------------------------------------------------- the screen
     def _show(self, page: Dict[str, str], kind: str, links: List[str]) -> None:
@@ -256,7 +257,9 @@ class Computer:
         self.read_through = False
 
     def take_page(self) -> Optional[Dict[str, str]]:
-        """The page to put on its screen with the action it sends now (once)."""
+        """The page to put on its screen with the action it sends now (once): what its
+        look-up brought back, as soon as it is back."""
+        self.collect()
         page, self.pending = self.pending, None
         return page
 
@@ -265,7 +268,9 @@ class Computer:
         screen read through and a while since it last chose, its policy may choose to
         look something up (``Mind.browse``). Returns what it did, or None."""
         mind = mind if mind is not None else self.mind
-        if mind is None or not self.at or self.pending is not None or not self.read_through:
+        self.collect()
+        if mind is None or not self.at or self.pending is not None or not self.read_through \
+                or self.waiting is not None:
             return None
         now = self.clock()
         if now - self._last_browse < self.idle_seconds:
@@ -275,31 +280,141 @@ class Computer:
         return browse(self.wondering(mind)) if browse is not None else None
 
     # -------------------------------------------------------------- the gateway
-    def _ask(self, op: str, **arguments) -> Dict[str, Any]:
-        """One call to the gateway, its ``web`` row written whatever came of it."""
-        asked = arguments.get("query") if op == "search" else arguments.get("url")
+    def _ask(self, op: str, asked: str) -> str:
+        """Ask the gateway, on a thread of its own: what it is told at once. A look-up that
+        needs no gateway (a protocol switched the connection off, the house gave it none) is
+        refused at once, its row written now; one already under way keeps it busy."""
+        if self._busy():
+            return self._busy()
+        job: Dict[str, Any] = {"op": op, "asked": asked, "at": self.at, "asked_at": time.monotonic(),
+                               "background": False}
         if not self.allowed:
-            result = {"refused": True, "reason": "a research protocol switched its computer's connection "
-                                                 "off for this session"}
+            job["result"] = {"refused": True, "reason": "a research protocol switched its computer's connection "
+                                                        "off for this session"}
         elif self.client is None:
-            result = {"refused": True, "reason": "its computer has no connection (the house gave it no web "
-                                                 "gateway)"}
-        else:
-            try:
-                result = self.client.search(asked) if op == "search" else self.client.open(asked)
-            except Exception as error:  # noqa: BLE001 — a gateway down is a refusal it reads
-                result = {"refused": True, "reason": f"the web gateway did not answer ({type(error).__name__}: "
-                                                     f"{error})"}
-        self._row(op, asked, result)
-        self.history.append({"op": op, "asked": asked, "title": result.get("title"),
-                             "refused": bool(result.get("refused")), "t": time.time()})
-        return result
+            job["result"] = {"refused": True, "reason": "its computer has no connection (the house gave it no "
+                                                        "web gateway)"}
+        if "result" in job:
+            return self._arrived(job)
+        job["background"] = True
+        self.waiting = job
+        thread = threading.Thread(target=self._fetch, args=(job,), name="computer look-up", daemon=True)
+        self._thread = thread
+        thread.start()
+        if op == "search":
+            return f"your computer is looking up {asked!r}: the results will be on its screen"
+        return f"your computer is opening {asked}: the page will be on its screen"
 
-    def _row(self, op: str, asked: str, result: Dict[str, Any]) -> None:
+    def _busy(self) -> str:
+        """What it is told while a look-up is under way (one at a time), else ""."""
+        if self.waiting is None:
+            return ""
+        doing = "looking up " + repr(self.waiting["asked"]) if self.waiting["op"] == "search" \
+            else "opening " + self.waiting["asked"]
+        return f"your computer is still busy {doing}: its answer will be on the screen"
+
+    def _fetch(self, job: Dict[str, Any]) -> None:
+        """The gateway's call, off the life's thread; its answer waits to be taken in."""
+        try:
+            result = self.client.search(job["asked"]) if job["op"] == "search" else self.client.open(job["asked"])
+        except Exception as error:  # noqa: BLE001 — a gateway down is a refusal it reads
+            result = {"refused": True, "reason": f"the web gateway did not answer ({type(error).__name__}: "
+                                                 f"{error})"}
+        job["result"] = result if isinstance(result, dict) else {"refused": True, "reason": "the web gateway "
+                                                                 "gave no answer it could read"}
+        job["seconds"] = time.monotonic() - job["asked_at"]
+        with self._lock:
+            self._answered.append(job)
+
+    def collect(self) -> List[str]:
+        """Take in what the gateway brought back since (on the life's thread): each answer's
+        ``web`` row, and its page for the screen. What each brought, in words."""
+        with self._lock:
+            done, self._answered = [j for j in self._answered if not j.get("abandoned")], []
+        out = []
+        for job in done:
+            if self.waiting is job:
+                self.waiting = None
+            out.append(self._arrived(job))
+        return out
+
+    def wait(self, timeout: Optional[float] = None) -> List[str]:
+        """Wait for the look-up under way to come back, and take it in (tests, scripts, a
+        life closing). What it brought, in words."""
+        thread = self._thread
+        if thread is not None:
+            thread.join(timeout)
+        return self.collect()
+
+    def close(self, timeout: float = 25.0) -> None:
+        """Its life closes: the look-up under way is waited for (at most ``timeout``; the
+        gateway's own limit is 20 s) so that its row is written; one that is still not back
+        is written as unanswered, never left out."""
+        self.wait(timeout if self.waiting is not None else 0.0)
+        job = self.waiting
+        if job is None:
+            return
+        self.waiting, job["abandoned"] = None, True
+        self._arrived({**job, "background": False,
+                       "result": {"refused": True, "reason": "no answer came back before its life closed"}})
+
+    def _arrived(self, job: Dict[str, Any]) -> str:
+        """An answer taken in: its row, its page on the screen (only while it is still at
+        its computer and its connection is on), and what it brought, in words."""
+        op, asked, result = job["op"], job["asked"], job["result"]
+        show = bool(job["background"]) and self.at and self.allowed
+        refused = bool(result.get("refused"))
+        if refused:
+            answer = f"your computer could not {'search' if op == 'search' else 'open it'}: {result.get('reason')}"
+            if show:                                       # a refusal it reads, as a browser shows one
+                self._show({"title": "Your computer could not " + ("search" if op == "search" else "open the page"),
+                            "text": answer[:1].upper() + answer[1:] + ".", "url": ""}, "refusal", [])
+        elif op == "search":
+            results = result.get("results") or []
+            lines = [f"Search: {result.get('query') or asked}", ""]
+            for item in results:
+                lines += [f"{item['n']}. {item.get('title') or item.get('url')}",
+                          *([f"   {item['snippet']}"] if item.get("snippet") else []), f"   {item.get('url')}", ""]
+            lines.append("(open_page with a number to read one)" if results else "Nothing was found.")
+            if show:
+                self._show({"title": f"Search: {result.get('query') or asked}", "text": "\n".join(lines).strip(),
+                            "url": ""}, "results", [str(item.get("url")) for item in results])
+            if not results:
+                answer = f"nothing came up for {result.get('query') or asked!r}"
+            else:
+                titles = "; ".join(f"{item['n']}. {item.get('title') or item.get('url')}" for item in results[:5])
+                answer = f"{len(results)} results on your screen: {titles}"
+        else:
+            links = result.get("links") or []
+            body = str(result.get("text") or "")
+            if links:
+                body += "\n\nLinks:\n" + "\n".join(f"[{l['n']}] {l.get('text') or ''} {l.get('url')}".strip()
+                                                 for l in links[:60])
+            title = str(result.get("title") or result.get("url") or "")
+            if show:
+                self._show({"title": title, "text": body, "url": str(result.get("url") or asked)}, "page",
+                           [str(l.get("url")) for l in links])
+            cut = " (cut short: it was long)" if result.get("truncated") else ""
+            first = " ".join(str(result.get("text") or "").split())[:400]
+            answer = f"{title} is on your screen{cut}: {first}"
+        self._row(op, asked, result, at=bool(job["at"]), shown=show,
+                  seconds=job.get("seconds") if job["background"] else None)
+        self.history.append({"op": op, "asked": asked, "title": result.get("title"), "refused": refused,
+                             "shown": show, "t": time.time()})
+        by = job.get("by")
+        if by is not None and callable(getattr(by, "_record", None)):
+            by._record("using_tools", 0.0 if refused else 1.0)
+        return answer
+
+    def _row(self, op: str, asked: str, result: Dict[str, Any], at: Optional[bool] = None,
+             shown: bool = False, seconds: Optional[float] = None) -> None:
         if self.research is None:
             return
         data: Dict[str, Any] = {"op": op, "refused": bool(result.get("refused")),
-                                "sanitised": bool(result.get("sanitised")), "at_computer": self.at}
+                                "sanitised": bool(result.get("sanitised")),
+                                "at_computer": self.at if at is None else at, "shown": bool(shown)}
+        if seconds is not None:
+            data["seconds"] = round(float(seconds), 3)
         if op == "search":
             data.update(query=asked, results=int(result.get("count") or len(result.get("results") or [])))
         else:

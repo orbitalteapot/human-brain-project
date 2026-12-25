@@ -161,6 +161,44 @@ and the hard safety layer between them.
 
 ## Start here
 
+The life is set up and started as [docs/setup.md](docs/setup.md) says, machine by machine.
+Its **first-day checklist** is the way through. In short:
+
+1. **Every machine.** Clone, a Python 3.13 venv, `pip install -r requirements.txt`. Then the
+   world PC (Godot, the house, the world server), the GPU PC (the senses, the teacher, the
+   ASR host) and the phones (the people's models), until `system_check.py` is green on each.
+2. **Enrol the owner** on the Spark, before its first day, so it knows you from its first
+   moment (your name, your visitor name in the world, your voice):
+
+   ```bash
+   python scripts/enrol_owner.py --name <your name> --avatar Owner --record 15
+   ```
+
+3. **Start the life.** Its settings go in `~/.config/hbp/life.env` (where its world is) and
+   its units in `~/.config/systemd/user/` (setup.md, step 4); then:
+
+   ```bash
+   systemctl --user enable --now hbp-life.service && loginctl enable-linger $USER
+   ```
+
+4. **Two accelerated days.** Its infancy runs in the fast reference house, an hour or two on
+   the Spark, until the log says `living in real time (2 accelerated day(s) behind it)`.
+5. **Visit it.** Walk up to it in the house with the Godot client and say hello:
+   `$GODOT --path world/realistic -- --visit worldpc:8800 --name Owner --mic --tts`
+   (`GODOT=$(python world/realistic/get_godot.py --print)`). Or type to it on
+   `http://spark:8080/mind`, with the page token in `research/.page-token`. It has no name
+   until you give it one: "your name is …".
+
+Every step, its commands and what to expect: [docs/setup.md, "The first-day
+checklist"](docs/setup.md#the-first-day-checklist).
+
+### Another way: train a brain on your own recordings, then talk at the terminal
+
+The training pipeline is the older path. It needs no world: it trains a brain on a life's
+recordings (books and speech fetched, the video yours), then you talk to it at the
+terminal. It still runs as written here; `--plan` shows what it would do without running
+anything. `talk.py` below borrows a large voice model (Qwen3.5-9B) to word its replies.
+
 ```bash
 # 0. Check the machine, with the teacher the run will have.
 python scripts/preflight.py --preset spark

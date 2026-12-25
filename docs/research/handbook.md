@@ -158,13 +158,13 @@ Every line the entity hears says where its words came from (`source`):
 
 | `source` | The words came from |
 |---|---|
-| `typed` | a person typing (the visit client's Enter, `talk.py`) |
-| `speech` | a person's voice, turned into words by the speech host (Whisper) |
+| `typed` | a person typing (the visit client's Enter, `talk.py`, the life's page) |
+| `speech` | a person's voice, turned into words by the speech host (Whisper), the life's page's microphone, or a robot body's recogniser |
 | `household` | the household's people |
 | `world` | the world itself: a film or the radio, a protocol's scripted line, another being |
 
-A row with no `source` was written before lines had one, or came through the life's page
-(where its typed line and its microphone are not told apart).
+A row with no `source` was written before lines had one. A line heard by the life's page's
+microphone also says which ear heard it (`ear`: `whisper` or `learned`).
 
 Speech recognition can invent words from silence or room noise ("Thank you for
 watching."). Two things guard against that:
@@ -588,7 +588,7 @@ notes that carry their name or pseudonym (consent.md, "What being forgotten cann
 | 409 from the research page | the chain does not verify | tell the owner at once |
 | `STALE` on the panel | no new sample for 10 s: the life stopped or is stuck | tell the owner |
 | `cannot connect` | the life or the page is not running | tell the owner |
-| `the call could not be made (error 25)` in the visit client | Godot's web client takes no host name shorter than four letters (`--research http://dgx:8080`) | give the Spark's address, or a longer name |
+| `cannot resolve dgx` in the visit client | a short name (`--research http://dgx:8080`) is resolved by the visit client itself, and this PC does not know it | give the Spark's address, or a name this PC resolves |
 
 ## Quick reference
 

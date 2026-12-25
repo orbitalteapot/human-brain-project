@@ -1175,12 +1175,13 @@ class Living:
 
     def _page_turn(self, args, kwargs, result) -> None:
         """A turn taken outside the world (the page's ``/api/say`` or its microphone): the
-        words that reached it and its answer, marked ``via: page``."""
+        words that reached it and its answer, marked ``via: page``, and how the words came
+        as the page says (``source``: ``typed``, or ``speech`` with the ear's ``confidence``)."""
         heard = args[0] if args else kwargs.get("heard", "")
         speaker = args[1] if len(args) > 1 else kwargs.get("speaker", "you")
-        from brain.research.capture import mind_policy
+        from brain.research.capture import mind_policy, reached
 
-        row = self.research.words(str(heard), speaker=str(speaker or ""), via="page")
+        row = self.research.words(str(heard), speaker=str(speaker or ""), via="page", **reached())
         self.research.turn(result, to=str(speaker or ""), via="page", policy=mind_policy(self.mind),
                            answers=row["seq"] if row is not None else None)
 
@@ -1425,6 +1426,9 @@ class Living:
                     life.close()
                 except Exception as error:  # noqa: BLE001 — closing never stops the stop
                     print(f"[life] its memory did not close cleanly: {type(error).__name__}: {error}")
+            computer = getattr(self, "computer", None)      # computer: a look-up under way keeps its row
+            if computer is not None:
+                computer.close()
             if self.research is not None and not self._stopped:        # research
                 self._stopped = True
                 self.research.life_stop(reason=reason, ticks=self.timing["ticks"],

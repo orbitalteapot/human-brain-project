@@ -25,6 +25,7 @@ and M8): system units instead of the user units above, everything under `/srv/hb
 |---|---|---|
 | `accounts.sh` | DGX Spark (`sudo`, once; idempotent; `--dry-run`) | makes `hbp-life` (the life), `hbp-record` (the record's writer), `hbp-web` (its computer's web gateway) and the group `hbp-research` (the record's readers: you, the page); the folders and who owns them; the life's own clone of the code; one research token, two copies; the life's copy of the world's being token (never the admin token: an earlier copy is taken back); the record's modes (`record-modes.sh`); the anchor key; `/etc/hbp/life.env` and `record.env`; `--install-units` |
 | `record-modes.sh` | DGX Spark (`accounts.sh` runs it as `hbp-record`) | the record's folders 2750 and files 0640, but `join/` 0700 and the visitors' join tokens 0600 |
+| `as_life.py` | DGX Spark (as you; it asks sudo) | runs a command as `hbp-life` inside its service's sandbox: a transient unit (`systemd-run --uid --pipe --wait`) with every setting of `hbp-life.service` but how it starts, read from the unit each time. Every command you run as the life goes through it (forks, live protocols with measures, `fork deposit`, git in its clone, the life pass of a withdrawal). Without systemd it refuses; `--no-sandbox` runs it through `sudo -u` as before, said and logged (`docs/operations.md`, "Three shorthands") |
 | `systemd/system/hbp-record.service` | DGX Spark | `python -m brain.research.recorder`: the only writer of `/srv/hbp/research`, as `hbp-record`, no network; lets `hbp-life` write and you `resume`; the welfare rules |
 | `systemd/system/hbp-life.service` | DGX Spark | the life as `hbp-life`: its own clone, writes the record through the writer's socket, cannot see `/home`, the record or the anchor key; home addresses only |
 | `systemd/system/hbp-night.service` + `.timer`, `hbp-battery.service` + `.timer`, `hbp-coordinator.service` | DGX Spark | as the user units, as `hbp-life` (the coordinator with the life's own device registry) |
@@ -44,7 +45,9 @@ brain.research.participants --root /srv/hbp/research withdraw R01 --socket
 running (without the socket it refuses: it would count the record as a reader and look for
 the life's stores in the wrong place). The record's part runs inside the writer (its `forget`
 operation, which only `HBP_OWNER` may ask for). The life's part runs as `hbp-life` through
-`sudo -u hbp-life`, so your account needs sudo for that one command. The life pass reads
+`deploy/as_life.py`, inside the life's service's sandbox (it loads the life's pickles), so
+your account needs sudo for that one command; where systemd does not run, add
+`--no-sandbox`. The life pass reads
 `/etc/hbp/life.env` (it is `root:hbp-life 0640`, so only the life's account and root can)
 to find the checkpoint and the corpora, in `/srv/hbp/life/human-brain-project`. Nothing is
 lent, and `accounts.sh` need not run afterwards.

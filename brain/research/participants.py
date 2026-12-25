@@ -41,8 +41,9 @@ new registration to it. ``refuse NAME`` keeps the digest for someone forgotten b
 names were kept this way. It needs the life to be stopped. With
 a record's writer (``--socket``, or ``$HBP_RECORD_SOCKET``: the life under its own account,
 ``deploy/accounts.sh``) it runs in two passes, each by the account that owns what it
-changes: the life's stores as ``--life-account`` (through ``sudo -u hbp-life``; relative
-store paths are in ``--life-dir``), then the record inside its writer, which lets only the
+changes: the life's stores as ``--life-account`` (through ``deploy/as_life.py``, in the life's
+service's sandbox; ``--no-sandbox`` where systemd does not run; relative store paths are in
+``--life-dir``), then the record inside its writer, which lets only the
 owner's account ask. Without one, both run here, as before.
 
 **Join tokens** (``world/join_tokens.py``, ``docs/research/visiting.md``): adding someone who
@@ -684,7 +685,8 @@ def _withdraw_between_accounts(args, socket: str, who: str, dry_run: bool, log=p
     in the writer at ``socket``."""
     from .governance import LifeRunner, withdraw_split
 
-    runner = LifeRunner(_life_paths(args), account=args.life_account)
+    runner = LifeRunner(_life_paths(args), account=args.life_account,
+                        sandbox=not getattr(args, "no_sandbox", False))
     return withdraw_split(who, socket, runner, also=getattr(args, "also", []), role=getattr(args, "role", "guest"),
                           case_sensitive=True if getattr(args, "case_sensitive", False) else None,
                           dry_run=dry_run, log=log)
@@ -716,7 +718,10 @@ def _store_arguments(parser: argparse.ArgumentParser) -> None:
                              "two passes, the record's inside the writer and the life's as --life-account")
     parser.add_argument("--life-account", default="hbp-life",
                         help="between two accounts: the life's account, which the life pass runs as "
-                             "(through sudo -u; default %(default)s)")
+                             "(through deploy/as_life.py, in its service's sandbox; default %(default)s)")
+    parser.add_argument("--no-sandbox", action="store_true",
+                        help="between two accounts, where systemd does not run: the life pass through "
+                             "sudo -u, without the life's sandbox (said and logged by deploy/as_life.py)")
     parser.add_argument("--life-dir", type=Path, default=Path("/srv/hbp/life/human-brain-project"),
                         help="between two accounts: the life's checkout, where relative --checkpoint, "
                              "--household-memory, --journal and --sweep are (default %(default)s)")

@@ -89,13 +89,15 @@ class BrokenRecord(RuntimeError):
 
 
 # ------------------------------------------------------------------ the chain
-def check(root: PathLike = DEFAULT_ROOT, anchor: Optional[str] = None, full: bool = False) -> Verdict:
+def check(root: PathLike = DEFAULT_ROOT, anchor: Optional[str] = None, full: bool = False,
+          cache=None) -> Verdict:
     """``record.verify`` as for a record being written: a last line the life is still
     writing (the newest day file's final line, not yet ended by a newline) is not a
     break; the verdict covers the rows before it, as ``record.rows`` reads them. Closed
     days the anchored verified prefix vouches for are confirmed by their digest
-    (``incremental``); ``full``: every row is walked."""
-    return verify(root, anchor=anchor, live=True, incremental=not full)
+    (``incremental``); ``full``: every row is walked. ``cache``: those digests kept
+    between checks, by each file's identity (``verified.DigestCache``)."""
+    return verify(root, anchor=anchor, live=True, incremental=not full, cache=cache)
 
 
 def head(root: PathLike = DEFAULT_ROOT) -> Dict[str, Any]:

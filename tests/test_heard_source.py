@@ -123,3 +123,85 @@ def test_a_line_it_was_unsure_of_is_answered_as_unclear_and_never_names_it(tmp_p
     name = clear.identity.name
     clear.close()
     assert name == "Wren"
+
+
+# ------------------------------------------------------------------ a robot body --
+def test_the_robots_recognised_words_are_speech():
+    """Words the robot's own recogniser gives (ROS 2 ``speech/text``) and words the bridge's
+    transcriber makes of its microphones' sound are someone's voice recognised: ``speech``,
+    how sure not known. A source the transcriber gave is kept."""
+    import dataclasses
+    import math
+    import threading
+    from types import SimpleNamespace
+
+    from world.robot import Perception, RobotWorld, SafetyConfig, SafetyLayer, StandInDetector, ros2_driver
+    from world.robot.driver import AudioChunk
+    from world.robot.sim_driver import SimDriver
+
+    ros = ros2_driver.Ros2Driver.__new__(ros2_driver.Ros2Driver)      # no ROS 2 here: its subscriber alone
+    ros._lock, ros._words = threading.RLock(), []
+    ros._heard_text(SimpleNamespace(data="is the kettle on"))
+    assert [(h.text, h.source, h.confidence) for h in ros._words] == [("is the kettle on", "speech", None)]
+
+    body = SimDriver(world=World(seed=1, start="10:00", sensors="ideal"), at=(8.5, 6.9, math.pi / 2),
+                     body="optimus_like")
+    config = SafetyConfig.load()
+    config.heartbeat = 5.0
+    lines = [Heard("", "hello robot"), Heard("", "typed somewhere", source="typed")]
+    bridge = RobotWorld(body, SafetyLayer(body, config, log=lambda *_: None), Perception(StandInDetector()),
+                        transcriber=lambda pcm, rate: [dataclasses.replace(h) for h in lines],
+                        log=lambda *_: None)
+    bridge.join("kit")
+    try:
+        sense = body.sense
+
+        def raw_sound():                       # a body that gives its microphones' sound alone
+            sensing = sense()
+            sensing.audio = AudioChunk(pcm=bytes(320), rate=16000)
+            return sensing
+
+        body.sense = raw_sound
+        obs = bridge.act("kit", Action())
+        heard = {h.text: h for h in obs.heard}
+        assert (heard["hello robot"].source, heard["hello robot"].confidence) == ("speech", None)
+        assert heard["typed somewhere"].source == "typed"
+    finally:
+        bridge.leave("kit")
+
+
+# ------------------------------------------------------------------ a fork's rows --
+def test_a_forks_heard_rows_say_where_the_words_came_from(tmp_path):
+    """A forked life with no record of its own hands what it heard to the runner
+    (``targets.ForkLife``, ``on_row``) as the life's capture writes it: ``source`` and
+    ``confidence`` included, and a film's line with no one's name."""
+    from collections import deque
+    from types import SimpleNamespace
+
+    from brain.research.capture import open_capture
+    from brain.research.record import rows
+    from brain.research.targets import ForkLife
+
+    lines = [Heard("Anna", "is the kettle on?", distance=1.0, source="speech", confidence=0.42137),
+             Heard("Marit", "tea, anyone?", distance=2.0, source="household"),
+             Heard("film", "we were never here", source="world"),
+             Heard("Bo", "an old world's line")]
+    got = []
+    fork = ForkLife.__new__(ForkLife)                    # its tick alone: no life is built
+    fork.living = SimpleNamespace(being=SimpleNamespace(observation=_obs(*lines)), tick=lambda: None,
+                                  replies=[], session=SimpleNamespace())
+    fork.on_row = lambda kind, data, who="", tick=None: got.append((kind, data, who))
+    fork.captures, fork.ticks, fork.replies_seen = False, 0, 0
+    fork.disturbance, fork.perturbation = deque(maxlen=8), None
+    fork.tick()
+    capture = open_capture(tmp_path / "life", token=False)
+    for heard in lines:
+        capture.heard(heard, tick=1)
+    capture.close()
+    life = [(row["kind"], row["data"], row["who"]) for row in rows(tmp_path / "life", kinds=["heard"])]
+    assert got == life
+    data = {data["text"]: data for _, data, _ in got}
+    assert (data["is the kettle on?"]["source"], data["is the kettle on?"]["confidence"]) == ("speech", 0.421)
+    assert data["tea, anyone?"]["source"] == "household" and data["we were never here"]["source"] == "world"
+    assert not {"source", "confidence"} & set(data["an old world's line"])
+    assert [who for _, _, who in got] == ["Anna", "Marit", "", "Bo"]

@@ -25,8 +25,8 @@ Every tick (``TICK_SECONDS``):
    refusal and stop of the safety layer, in words.
 
 The brain does not change. What is different from the reference world it must learn:
-skills take time and fail, it walks slower, it cannot eat or drink (it charges while it
-rests), and "lying down" is the humanoid's resting posture (seated on its dock or a
+skills take time and fail, it walks slower, it cannot eat or drink (it charges at its
+charger, its dock), and "lying down" is the humanoid's resting posture (seated on its dock or a
 bed's edge, motors relaxed) — the contract's ``lying``.
 
 ``RobotWorld.from_config(path)`` builds one from a driver configuration (``sim.toml``,
@@ -36,6 +36,13 @@ to keep a trace of every tick for the sim-to-real checks (``sim2real.py``).
 A tick on which the safety layer refused a command or clipped its velocity says so
 (``Observation.limited``): what the body did is not what the brain sent, and the
 embodiment objective masks that tick out of the efference loss.
+
+**Its computer** (``computer.py``, ``docs/computer.md``) is handled as the worlds handle it:
+sitting at its desk, ``open`` (or ``touch``) on a computer it sees switches the screen on,
+the page its look-up brought back (``Action.page``) goes on it, and the observation
+carries the screen (``Media(source="computer")``), turning at reading pace; standing up
+closes it. Nothing moves for it, and the page reaches a real screen at the desk only when
+the configuration names one (``[computer] screen``).
 """
 
 from __future__ import annotations
@@ -54,6 +61,7 @@ from ..api import TICK_SECONDS, Action, Body, Contact, Heard, Observation, Sound
 from ..body import Needs
 from ..sensors import Feeling, depth_for_view, part_of, sensor_spec
 from ..world import BACK_SPEED, STRAFE_SPEED, TURN_RATE, WALK_SPEED
+from .computer import VERBS as COMPUTER_VERBS, DeskComputer
 from .driver import RobotDriver, Sensing, Skill, SkillResult, Target, describe_skill
 from .perception import PEOPLE, Perception, Tracker, load_detector, square_view
 from .safety import SafetyConfig, SafetyLayer, check_protected
@@ -74,7 +82,7 @@ VERB_SKILL: Dict[str, Union[str, Tuple[str, str]]] = {
 }
 #: Verbs this kind of body does not do, and what the being is told.
 NOT_THIS_BODY = {
-    "eat": "this body does not eat; it charges while it rests",
+    "eat": "this body does not eat; it charges at its charger",
     "drink": "this body does not drink",
     "play": "this body does not play games yet",
 }
@@ -110,13 +118,15 @@ class RobotWorld(WorldClient):
     ``sensors``: the body's sensors (``world/sensors.py``: a name, a section, a spec), what
     its readings are felt by (default: its body file's, ``body``); ``body``: the body it is
     (``world/bodies``: a name or a ``BodySpec``; default the driver's, ``body_spec`` or the
-    simulated robot's ``body``)."""
+    simulated robot's ``body``); ``screen``: the real screen at its desk, which shows what
+    its computer shows (``computer.py``; default none: only the being reads it)."""
 
     def __init__(self, driver: RobotDriver, safety: Union[SafetyLayer, SafetyConfig, None] = None,
                  perception: Optional[Perception] = None, view_size: int = 0, audio: bool = False,
                  record=None, trace: Union[PathLike, "TraceWriter", None] = None,
                  transcriber: Optional[Callable[[bytes, int], List[Heard]]] = None,
-                 log: Callable[[str], None] = print, depth: bool = False, sensors=None, body=None):
+                 log: Callable[[str], None] = print, depth: bool = False, sensors=None, body=None,
+                 screen=None):
         self.driver = driver
         if body is None:                              # the driver's body file, if it has one
             body = getattr(driver, "body_spec", None)
@@ -169,6 +179,8 @@ class RobotWorld(WorldClient):
         self._posture = "standing"
         self._battery_told = False
         self.last_observation: Optional[Observation] = None
+        #: Its computer at the desk: the screen its look-ups go on (computer.py).
+        self.computer = DeskComputer(screen, log=log)
 
     # ------------------------------------------------------------------ building
     @classmethod
@@ -247,9 +259,16 @@ class RobotWorld(WorldClient):
             body = str(described["name"])
         if sensors is None and described.get("sensors"):
             sensors = described["sensors"]
+        desk = config.get("computer", {})
+        screen = None
+        if desk.get("screen"):                        # the real screen at its desk
+            module, _, name = str(desk["screen"]).partition(":")
+            if not name:
+                raise ValueError(f"[computer] screen is 'package.module:Class', not {desk['screen']!r}")
+            screen = getattr(importlib.import_module(module), name)(**dict(desk.get("options", {})))
         return cls(driver, SafetyLayer(driver, safety_config, record=record, log=log), perception,
                    view_size=view_size, audio=audio, record=record, trace=trace, log=log,
-                   depth=depth, sensors=sensors, body=body)
+                   depth=depth, sensors=sensors, body=body, screen=screen)
 
     def attach_record(self, record) -> None:
         """The life's research record (or its capture): the safety layer writes to it."""
@@ -291,6 +310,10 @@ class RobotWorld(WorldClient):
         self.sent.append((self.tick, action, skills))
         for skill in skills:
             self._submit(skill)
+        if action.page is not None:                   # its look-up's page, on its computer's screen
+            told = self.computer.show(action.page)
+            if told:
+                self._events.append(told)
         # A simulated body steps its world one tick (and keeps real time itself, if asked
         # to); a real one: the rest of the tick passes.
         self.safety.wait(TICK_SECONDS if self.driver.simulated
@@ -300,6 +323,7 @@ class RobotWorld(WorldClient):
         sensing = self.safety.sense()
         self._take(sensing)
         results = self.safety.poll()
+        self._computer_tick(sensing)
         obs = self._observe(sensing, results)
         self.safety.beat()
         return obs
@@ -308,6 +332,7 @@ class RobotWorld(WorldClient):
         if not self.joined:
             return
         self.joined = False
+        self.computer.close()
         try:
             self.safety.close()
         finally:
@@ -356,6 +381,12 @@ class RobotWorld(WorldClient):
         elif verb == "wake":
             verb = "none"
         target = self.target(action.target)
+        if verb in COMPUTER_VERBS and target is not None and target.kind == "computer":
+            # Its computer: the bridge's screen, as the worlds' (nothing moves for it).
+            posture = {"resting": "lying"}.get(sensing.posture, sensing.posture) if sensing else self._posture
+            pose = (sensing.pose.x, sensing.pose.y) if sensing is not None else (0.0, 0.0)
+            self._events.append(self.computer.use(verb, target, posture, pose))
+            verb = "none"
         verb_skill = self._verb_skill(verb, target)
         base_busy = self._running.get("base") is not None and self._running["base"].name != "walk"
         arm_busy = self._running.get("arm") is not None and self._running["arm"].name in (
@@ -474,6 +505,8 @@ class RobotWorld(WorldClient):
         if not words and audio.pcm and self.transcriber is not None:
             try:
                 words = list(self.transcriber(audio.pcm, audio.rate))
+                for heard in words:                   # recognised from its microphones: speech
+                    heard.source = heard.source or "speech"
             except Exception as error:  # noqa: BLE001 — a deaf tick, not a dead body
                 self.log(f"[robot] transcription failed: {type(error).__name__}: {error}")
         self._heard.extend(words)
@@ -517,11 +550,18 @@ class RobotWorld(WorldClient):
         obs = Observation(agent=self.name or "", tick=self.tick, clock=round(float(clock), 4),
                           day=int(day or 1), seen=seen, heard=heard, sounds=sounds, body=body,
                           events=events, view=view, view_size=self.view_size if view is not None else 0,
+                          media=self.computer.media(),
                           depth=depth, depth_size=self.view_size if depth is not None else 0, camera=camera,
                           limited=self._limited)
         if self.trace is not None:
             self.trace.write(self, sensing, obs, results)
         return obs
+
+    def _computer_tick(self, sensing: Sensing) -> None:
+        """A tick of its computer: it closes when the body stands, sleeps or moves away;
+        its pages turn at reading pace."""
+        posture = {"resting": "lying"}.get(sensing.posture, sensing.posture)
+        self._events.extend(self.computer.live(posture, self._asleep, (sensing.pose.x, sensing.pose.y)))
 
     def _result_event(self, result: SkillResult) -> str:
         skill = self._skills.get(result.id)
@@ -564,7 +604,7 @@ class RobotWorld(WorldClient):
             self._holding, self._held_kind = None, ""
         low = sensing.battery < 0.2 and not sensing.charging
         if low and not self._battery_told:
-            out.append("your battery is low; rest to charge it")
+            out.append("your battery is low; charge it at your charger")
         self._battery_told = low
         return out
 
@@ -689,6 +729,7 @@ class RobotWorld(WorldClient):
         sensing = self.safety.sense()
         self._take(sensing)
         results = self.safety.poll()
+        self._computer_tick(sensing)
         self.last_observation = self._observe(sensing, results)
         return results
 

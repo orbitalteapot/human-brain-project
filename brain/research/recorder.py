@@ -97,8 +97,9 @@ id, "info", "summary"}``, then each file of the record (``"step": "file", "path"
 "research/days/<day>.jsonl" | "research/sessions/<id>.json" | "research/head.json" |
 "research/alerts.jsonl", "offset", "data"`` (base64)), then ``"step": "end"``. The writer
 keeps it in ``<root>/experiments/<id>/`` (shared with the readers' group as the record is)
-only if its chain is whole and continues what it kept there before, and writes an
-``experiment.deposit`` row naming its head; ``"step": "abort"`` drops what was sent. The
+only if its chain is whole and continues what it kept there before, and only while all it
+keeps of forks stays under a cap (``--deposits-max``, ``$HBP_DEPOSITS_MAX``: 32 GiB), and
+writes an ``experiment.deposit`` row naming its head; ``"step": "abort"`` drops what was sent. The
 life's account and the owner's may deposit; nothing else of the record is reachable so.
 
 ``RemoteRecord`` is the life's side: the same interface as ``ResearchRecord`` for what
@@ -189,10 +190,30 @@ RESERVED = RESERVED | {DEPOSIT_KIND}
 #: The most a deposit may bring, and how long an unfinished one is kept (seconds).
 DEPOSIT_MAX_BYTES = 8 << 30
 DEPOSIT_IDLE = 3600.0
+#: The most every fork's record on the research side may hold together, kept and being
+#: sent: the life's account may deposit as often as it likes, onto the record's own disk.
+#: ``--deposits-max`` or ``$HBP_DEPOSITS_MAX`` (``/etc/hbp/record.env``): bytes, or 32G, 500M.
+DEPOSITS_MAX_BYTES = 32 << 30
+DEPOSITS_ENV = "HBP_DEPOSITS_MAX"
 #: What a deposit may hold, and an experiment's id (``fork.Experiment.create``).
 _DEPOSIT_PATH = re.compile(r"^research/(days/\d{4}-\d{2}-\d{2}\.jsonl|sessions/[A-Za-z0-9][A-Za-z0-9._-]{0,119}\.json"
                            r"|head\.json|alerts\.jsonl)$")
 _EXPERIMENT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$")
+
+
+def parse_size(text: Union[str, int]) -> int:
+    """``32G``, ``500M``, ``4096`` (bytes; K, M, G, T are powers of 1024): more than 0."""
+    found = re.fullmatch(r"\s*(\d+)\s*([KMGT]?)i?B?\s*", str(text), re.IGNORECASE)
+    if not found or int(found.group(1)) <= 0:
+        raise ValueError(f"{text!r} is not a size (bytes, or with K, M, G or T: 32G)")
+    return int(found.group(1)) << (10 * " KMGT".index((found.group(2) or " ").upper()))
+
+
+def _size(count: int) -> str:
+    for unit, shift in (("GiB", 30), ("MiB", 20), ("KiB", 10)):
+        if count >= 1 << shift:
+            return f"{count / (1 << shift):.1f} {unit}"
+    return f"{count} bytes"
 
 
 class _Refused(Exception):
@@ -341,8 +362,9 @@ class Recorder:
                  idle_seconds: float = IDLE_SECONDS, io_seconds: float = IO_SECONDS,
                  max_request: int = MAX_REQUEST, socket_mode: int = 0o666,
                  credentials: Callable[[socket.socket], Tuple[int, int, int]] = peer_credentials,
-                 check_chain: bool = True):
+                 check_chain: bool = True, deposits_max: int = DEPOSITS_MAX_BYTES):
         self.root = Path(root)
+        self.deposits_max = int(deposits_max)
         self.socket_path = Path(socket_path)
         if len(os.fsencode(str(self.socket_path))) > 107:
             raise ValueError(f"{self.socket_path} is too long for a Unix socket (107 bytes at most)")
@@ -878,9 +900,35 @@ class Recorder:
         staging = private_folder(incoming / f"{ident}.{secrets.token_hex(6)}")
         _write_file(staging / "experiment.json", json.dumps({**parts["info"], "id": ident}, indent=1))
         _write_file(staging / "summary.json", json.dumps({**parts["summary"], "id": ident}, indent=1))
+        kept = self._deposits_kept(leaving_out=ident)
+        if kept >= self.deposits_max:
+            shutil.rmtree(staging, ignore_errors=True)
+            raise ValueError(self._over_cap(kept))
         self._deposits[id(peer)] = {"peer": peer, "id": ident, "staging": staging, "bytes": 0, "files": {},
-                                    "t": now}
+                                    "t": now, "kept": kept}
         return {"experiment": ident}
+
+    def _deposits_kept(self, leaving_out: str = "") -> int:
+        """The bytes of the forks' records kept on the research side, but the one a deposit
+        of ``leaving_out`` replaces (a later run, or the redacted copy a withdrawal sends)."""
+        total = 0
+        for folder in (self.root / "experiments").glob("*"):
+            if folder.name in (".incoming", leaving_out) or folder.is_symlink() or not folder.is_dir():
+                continue
+            for path in folder.rglob("*"):
+                try:
+                    info = path.lstat()
+                except OSError:
+                    continue
+                if stat.S_ISREG(info.st_mode):
+                    total += info.st_size
+        return total
+
+    def _over_cap(self, total: int) -> str:
+        return (f"the forks' records on the research side would hold {_size(total)}, more than the "
+                f"{_size(self.deposits_max)} they may ({DEPOSITS_ENV} in /etc/hbp/record.env, or "
+                f"--deposits-max): not kept. The owner frees room (experiments it no longer needs in "
+                f"{self.root / 'experiments'}) or raises the cap and restarts the writer")
 
     def _deposit_file(self, peer: Peer, request: Dict[str, Any]) -> Dict[str, Any]:
         entry = self._deposit_of(peer)
@@ -898,6 +946,10 @@ class Recorder:
         if entry["bytes"] > DEPOSIT_MAX_BYTES:
             self._deposit_drop(peer)
             raise ValueError(f"a deposit brings at most {DEPOSIT_MAX_BYTES >> 30} GiB: dropped")
+        total = entry["kept"] + sum(e["bytes"] for e in list(self._deposits.values()))
+        if total > self.deposits_max:
+            self._deposit_drop(peer)
+            raise ValueError(self._over_cap(total))
         target = entry["staging"] / name
         private_folder(target.parent)
         fd = os.open(target, os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0),
@@ -922,6 +974,10 @@ class Recorder:
         home = self.root / "experiments" / entry["id"]
         before_rows = 0
         with self._deposit_lock:
+            total = self._deposits_kept(leaving_out=entry["id"]) + entry["bytes"]
+            if total > self.deposits_max:          # what others kept while this one was sent
+                self._deposit_drop(peer)
+                raise ValueError(self._over_cap(total))
             kept = home / "research"
             if (kept / "days").is_dir():
                 before = verify(kept)
@@ -1211,7 +1267,8 @@ def _serve(args) -> int:
 
     try:
         recorder = Recorder(args.root, args.socket, life, admin, welfare=not args.no_welfare,
-                            welfare_config=args.welfare_config, socket_mode=int(args.socket_mode, 8))
+                            welfare_config=args.welfare_config, socket_mode=int(args.socket_mode, 8),
+                            deposits_max=parse_size(args.deposits_max) if args.deposits_max else DEPOSITS_MAX_BYTES)
     except (ValueError, OSError, RecordLocked) as error:     # a welfare.toml mistake is a ValueError
         print(f"The record's writer did not start: {error}", file=sys.stderr)
         return 1
@@ -1298,6 +1355,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                             help="the welfare rules (default <root>/welfare.toml, else the defaults)")
         parser.add_argument("--no-welfare", action="store_true",
                             help="attach no welfare rules (a life refuses such a writer)")
+        parser.add_argument("--deposits-max", default=os.environ.get(DEPOSITS_ENV) or None,
+                            help="the most forks' records on the research side may hold together (32G, "
+                                 f"500M; default ${DEPOSITS_ENV}, else {DEPOSITS_MAX_BYTES >> 30}G): a "
+                                 "deposit past it is refused")
         parser.add_argument("--socket-mode", default="666",
                             help="the socket's mode, octal (default 666: anyone may connect; the "
                                  "peer's account decides)")

@@ -102,6 +102,42 @@ def test_the_brains_table_agrees_with_the_worlds_body_files():
         own = bodies._from_figures(name, figures)
         for (key, a), (_, b) in zip(spec.figures, own.figures):
             assert a == pytest.approx(b, abs=1e-3), (name, key)
+        assert spec.senses == own.senses, name                     # read from the file's sensors
+
+
+def test_the_senses_come_from_the_body_file_not_its_kind(tmp_path):
+    """A body file's sensors decide what the brain is told it senses. Another robot's file
+    with no depth camera and no microphones is still a robot, but it neither senses depth
+    nor hears; a human-shaped body given a hobby robot's sensors (``current``: a depth
+    module and a battery) senses both. A body without depth does not ask its world for
+    depth."""
+    pytest.importorskip("world.bodies", reason="the world's body files (world/bodies.py)")
+    import json
+    from pathlib import Path
+
+    folder = Path(__file__).resolve().parents[1] / "world" / "bodies"
+
+    def body_file(base: str, name: str, sensors: dict) -> str:
+        data = json.loads((folder / f"{base}.json").read_text())
+        data.update(name=name, sensors=sensors)
+        path = tmp_path / f"{name}.json"
+        path.write_text(json.dumps(data))
+        return str(path)
+
+    plain = body_file(ROBOT, "plain_robot", {"base": "optimus_like", "depth": {"mode": "none"},
+                                             "hearing": {"microphones": 0}})
+    robot = bodies.load(plain)
+    assert robot.robot and robot.senses == ("vision", "touch", "battery", "temperature")
+    assert robot.vector()[-len(bodies.SENSES):] == [1.0, 0.0, 0.0, 1.0, 1.0, 1.0]
+    sensing = bodies.load(body_file("human_adult", "sensing_human", {"base": "current"}))
+    assert not sensing.robot and sensing.senses == bodies.SENSES
+    assert bodies.load(ROBOT).senses == bodies.SENSES and bodies.load("human_adult").senses == bodies.HUMAN.senses
+    assert "senses lost: depth, hearing" in bodies.load(ROBOT).differences(robot)
+
+    for body, depth in ((ROBOT, True), (plain, False)):
+        room = FakeWorld(seed=0)
+        BodiedWorld(room, body).join("Ada")
+        assert room.depth is depth, body
 
 
 def test_a_brain_made_before_the_descriptor_acts_exactly_as_it_did():

@@ -48,9 +48,12 @@ SystemCallArchitectures=native
 CapabilityBoundingSet=
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 # The public internet only: a second wall behind its own checks (it refuses these itself).
-# The one home address it needs is the resolver: systemd-resolved's stub (127.0.0.53). If
-# your names are resolved elsewhere (the router), or SearXNG runs on another home PC, allow
-# that one address in a drop-in (sudo systemctl edit hbp-web-gateway: IPAddressAllow=...).
+# The one home address it needs is the resolver: systemd-resolved's stub (127.0.0.53).
+# Without systemd-resolved, set resolver in /etc/hbp/web-gateway.toml (public DNS servers
+# need nothing here), or allow your resolver's address (the router), or SearXNG's on another
+# home PC, in a drop-in (sudo systemctl edit hbp-web-gateway: IPAddressAllow=...);
+# `python -m world.web_gateway resolver` says which. world/web_gateway.py's UNIT_DENIED is
+# this list: change both together.
 IPAddressDeny=0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.168.0.0/16 198.18.0.0/15 224.0.0.0/4 240.0.0.0/4 ::1/128 fc00::/7 fe80::/10 ff00::/8
 IPAddressAllow=127.0.0.53/32
 

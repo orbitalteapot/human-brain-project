@@ -74,7 +74,8 @@ Where they run (``withdraw``):
   writer (``recorder.py``, the owner-only ``forget`` operation) to plan and later to do
   the record pass inside its own process, under the record's lock; between the two it
   runs the life pass as ``hbp-life`` (``python -m brain.research.governance life ...``,
-  through ``sudo -u hbp-life``) while the life is stopped. From the plan to the end of
+  through ``deploy/as_life.py``: inside the life's service's sandbox, since it loads what the
+  life wrote) while the life is stopped. From the plan to the end of
   the record pass the writer refuses new rows that name the person.
 
 **Pickles are loaded only by the account that wrote them.** The Mind's state, the
@@ -107,6 +108,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set,
 from .participants import Registry, forget_join_tokens, today_utc
 from .record import (DEFAULT_ROOT, FORGOTTEN, WHO, RecordLocked, ResearchRecord, day_files, erase, file_mode,
                      personal_keys, row_hash, rows, verify)
+from .verified import walk as walk_routinely
 
 PathLike = Union[str, Path]
 
@@ -481,18 +483,29 @@ class RedactionVerdict:
     ok: bool
     copies: int
     problem: str = ""
+    how: str = ""                      # how the rows were read (``verified.read_indexed``)
 
     def describe(self) -> str:
         return (f"ok: {self.copies} rows with redacted copies, each as its forget row committed"
-                if self.ok else f"BROKEN: {self.problem}")
+                + (f" ({self.how})" if self.how else "") if self.ok else f"BROKEN: {self.problem}")
 
 
-def verify_redactions(root: PathLike = DEFAULT_ROOT) -> RedactionVerdict:
+def verify_redactions(root: PathLike = DEFAULT_ROOT, walked=None) -> RedactionVerdict:
     """Every redacted copy in the record matches the digest the latest ``forget`` row
-    naming its row committed to, and every committed copy is there."""
+    naming its row committed to, and every committed copy is there.
+
+    Only the forget rows and the rows holding a redacted copy are read, the routine way
+    (``verified.read_indexed``): in each closed day the anchored verified prefix vouches for,
+    where its entry says they are; elsewhere, as a routine check walks them. A redacted copy
+    changed, added or removed in a closed day changes the day's digest, so that day is read
+    row by row again; when the chain does not verify, every row is read, as before.
+    ``walked``: a routine check of ``root`` already made (``verified.walk``), to read by."""
+    from .verified import read_indexed
+
+    found = read_indexed(root, walked)
     committed: Dict[int, str] = {}
     present: Dict[int, str] = {}
-    for row in rows(root):
+    for row in found.rows:
         if row.get("kind") == "forget":
             for seq, digest in ((row.get("data") or {}).get("redacted") or {}).items():
                 committed[int(seq)] = digest
@@ -500,13 +513,14 @@ def verify_redactions(root: PathLike = DEFAULT_ROOT) -> RedactionVerdict:
             present[int(row["seq"])] = redaction_digest(row["redacted"])
     for seq, digest in present.items():
         if seq not in committed:
-            return RedactionVerdict(False, len(present), f"row {seq} has a redacted copy no forget row made")
+            return RedactionVerdict(False, len(present), f"row {seq} has a redacted copy no forget row made",
+                                    found.how)
         if committed[seq] != digest:
-            return RedactionVerdict(False, len(present), f"row {seq}'s redacted copy was changed")
+            return RedactionVerdict(False, len(present), f"row {seq}'s redacted copy was changed", found.how)
     missing = sorted(set(committed) - set(present))
     if missing:
-        return RedactionVerdict(False, len(present), f"row {missing[0]}'s redacted copy is gone")
-    return RedactionVerdict(True, len(present))
+        return RedactionVerdict(False, len(present), f"row {missing[0]}'s redacted copy is gone", found.how)
+    return RedactionVerdict(True, len(present), how=found.how)
 
 
 # ------------------------------------------------------------------ where things are
@@ -1859,11 +1873,13 @@ def _forks(stores: Stores, plan: Plan, person: _Person, dry_run: bool, rewrite_l
         held = add({"other_files": others}) or held
         summary["experiments"] += held
         if not dry_run and (research / "days").is_dir():
-            verdict = verify(research, incremental=True)
+            walked = walk_routinely(research)
+            verdict = walked.as_verdict()
+            redactions = verify_redactions(research, walked) if verdict.ok else None
             if not verdict.ok:
                 broken.append(f"{experiment.name}: {verdict.describe()}")
-            elif not verify_redactions(research).ok:
-                broken.append(f"{experiment.name}: {verify_redactions(research).problem}")
+            elif not redactions.ok:
+                broken.append(f"{experiment.name}: {redactions.problem}")
     check = (f"BROKEN: {'; '.join(broken[:3])}" if broken else
              f"counted: {len(experiments)} experiment(s) in {stores.experiments}" if dry_run else
              f"ok: {len(experiments)} experiment(s) in {stores.experiments}; every fork record's chain and "
@@ -2188,9 +2204,10 @@ def record_pass(writer: Optional[ResearchRecord], plan: Plan, *, root: Optional[
             raise
         return result
     writer._sync(force=True)
-    chain = verify(root, incremental=True)          # the days it rewrote are walked again
+    walked = walk_routinely(root)                   # the days it rewrote are walked again
+    chain = walked.as_verdict()
     result.checks["chain"] = ("ok: " if chain.ok else "") + chain.describe()
-    result.checks["redactions"] = verify_redactions(root).describe()
+    result.checks["redactions"] = verify_redactions(root, walked).describe()
     deposited = deposited_records(root)
     if deposited:
         broken = [f"{r.parent.name}: {v.describe()}" for r in deposited for v in [verify(r)] if not v.ok]
@@ -2278,21 +2295,25 @@ WRITER_REPLY = 512 << 20
 class LifeRunner:
     """Runs the life pass as the life's account: ``python -m brain.research.governance
     life STEP`` from this code's checkout (which the life cannot change), with the plan on
-    its standard input, through ``sudo -u ACCOUNT`` unless this process is that account
-    already. Its log lines go to this terminal (its standard error); its one answer, a
-    JSON line, comes back on its standard output. ``paths``: where the life's stores are
-    (``LifePaths``: by default, as the life's own settings name them)."""
+    its standard input, through ``deploy/as_life.py`` unless this process is that account
+    already: in a transient unit with the life's service's sandbox (it unpickles what the
+    life's code wrote, so it gets no more than the life has: no internet, no home folders).
+    ``sandbox=False`` (``withdraw --no-sandbox``, where systemd does not run): through
+    ``sudo -u`` as before, which the wrapper says and logs. Its log lines go to this
+    terminal (its standard error); its one answer, a JSON line, comes back on its standard
+    output. ``paths``: where the life's stores are (``LifePaths``: by default, as the life's
+    own settings name them)."""
 
     def __init__(self, paths: Optional["LifePaths"] = None, account: str = LIFE_ACCOUNT,
                  python: str = sys.executable, code: Optional[PathLike] = None, home: Optional[str] = None,
-                 household_quiet: float = HOUSEHOLD_QUIET, sudo: str = "sudo"):
+                 household_quiet: float = HOUSEHOLD_QUIET, sandbox: bool = True):
         self.paths = paths if paths is not None else LifePaths(life_dir=LIFE_DIR, life_env=LIFE_ENV)
         self.account = account
         self.python = python
         self.code = Path(code) if code is not None else Path(__file__).resolve().parents[2]
         self.home = home
         self.household_quiet = household_quiet
-        self.sudo = sudo
+        self.sandbox = sandbox
 
     def _is_me(self) -> bool:
         import pwd
@@ -2315,7 +2336,10 @@ class LifeRunner:
         except KeyError:
             raise LifePassFailed(f"there is no account {self.account} to run the life pass as "
                                  f"(--life-account)") from None
-        return [self.sudo, "-u", self.account, "--", "env", f"HOME={home}", "PYTHONDONTWRITEBYTECODE=1", *args]
+        # In this checkout (--cwd), so that -m imports this code, never the life's clone.
+        wrapper = [self.python, str(self.code / "deploy" / "as_life.py"), "--account", self.account,
+                   "--cwd", str(self.code), *([] if self.sandbox else ["--no-sandbox"])]
+        return [*wrapper, "--", "env", f"HOME={home}", "PYTHONDONTWRITEBYTECODE=1", *args]
 
     def execute(self, command: List[str], payload: str) -> Tuple[int, str]:
         """Run ``command`` with ``payload`` on its standard input: (exit code, its output)."""
@@ -2334,7 +2358,8 @@ class LifeRunner:
             answer = json.loads(lines[-1])
         except (IndexError, ValueError):
             raise LifePassFailed(f"the life pass ended ({code}) without an answer"
-                                 + (" (sudo refused?)" if command[0] == self.sudo else "")) from None
+                                 + (" (refused by deploy/as_life.py or sudo? its reason is above)"
+                                    if "deploy/as_life.py" in " ".join(command[:2]) else "")) from None
         if answer.get("ok"):
             return answer.get("result") or {}
         error = answer.get("error") or {}

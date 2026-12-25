@@ -31,11 +31,15 @@ descriptor entry        from ``world.bodies``       scaled by (the human body re
 ======================  ==========================  =====================================
 
 **Senses.** A body file's ``sensors`` section (``world/sensors.py``) describes its
-hardware; the senses the brain is told of are read from a ``senses`` field when a body
-file has one, and otherwise follow its kind: a human body
-sees (a camera without depth), hears, feels touch and its own warmth; a robot like the
-one its owner expects (the owner's choice: camera with depth, microphones and a
-speaker, touch and bumps, battery and temperature) has all six.
+hardware, and the senses the brain is told of are read from it (``senses_of``), so the
+file decides, not the body's kind: every body sees, feels touch and the warmth around it;
+it hears when it has microphones, senses depth when it has a depth sensor (``active`` or
+``stereo``; the ideal set's exact depth buffer is the world's, not a sense), and senses a
+battery when the file gives it one. ``human_adult`` (ideal sensors) sees, hears, feels
+touch and its own warmth; ``optimus_like`` (the owner's choice: camera with depth,
+microphones and a speaker, touch and bumps, battery and temperature) has all six. Only
+without the world's files (``KNOWN``) or the sensors to read do the senses follow the
+kind (``DEFAULT_SENSES``).
 
 **Interoception.** The brain's world-body channels (``energy``, ``rest``, ``warmth``,
 ``pain``, ``health``, ``brain/selfhood/interoception.py``) keep their names in every
@@ -101,7 +105,7 @@ FEEDS: Dict[str, Dict[str, str]] = {
 #: meaning each takes over (``change_body`` copies the learned columns across).
 ALIASES: Dict[str, str] = {"battery": "energy", "battery_charge": "energy",
                            "temperature": "warmth", "body_temperature": "warmth"}
-#: What each kind of body senses when its file does not say.
+#: What each kind of body senses when there is no body file's sensors to read.
 DEFAULT_SENSES: Dict[str, Tuple[str, ...]] = {
     "human": ("vision", "hearing", "touch", "temperature"),
     "robot": ("vision", "depth", "hearing", "touch", "battery", "temperature"),
@@ -115,7 +119,7 @@ KNOWN: Dict[str, Dict[str, object]] = {
         "height": 1.7, "eye_height": 1.6, "reach": 1.1, "walk_speed": 1.4, "back_speed": 0.7,
         "strafe_speed": 0.8, "turn_rate": 2.0, "gaze_yaw_limit": 1.4, "gaze_pitch_limit": 1.2,
         "hands": 1, "mass": 70.0, "hand_payload": 25.0, "skill_seconds": 0.0, "grasp": 1.0,
-        "battery": False,
+        "battery": False, "senses": ("vision", "hearing", "touch", "temperature"),
     },
     "optimus_like": {
         "title": "a humanoid robot body like Tesla's Optimus", "kind": "humanoid robot",
@@ -125,12 +129,38 @@ KNOWN: Dict[str, Dict[str, object]] = {
         "hands": 2, "mass": 63.0, "hand_payload": 9.0,
         # the mean of its 21 timed skills (grab 2 s, put 1.5, ... get_up 8; go/stop excluded)
         "skill_seconds": 51.8 / 21, "grasp": 0.85, "battery": True,
+        "senses": ("vision", "depth", "hearing", "touch", "battery", "temperature"),
     },
 }
 
 
 def _robot(kind: str, look: str) -> bool:
     return look == "robot" or "robot" in kind.lower()
+
+
+def senses_of(sensors) -> Tuple[str, ...]:
+    """The senses a body's sensors give it (a ``world.sensors.SensorSpec``, or anything
+    with its parts), in ``SENSES`` order: what its body file's ``sensors`` section says,
+    so another robot's file with no depth camera, or no microphones, tells the brain so.
+
+    Every body sees (a camera with pixels), feels touch (contacts are reported whatever
+    the touch model) and the warmth around it. It hears with microphones (none: deaf);
+    it senses depth with a depth sensor (``active``, ``stereo``, or ``ideal`` in a
+    sensor set of its own; the ideal set's exact depth buffer is the world's, given to a
+    body that asks for it, not a sense the body has); it senses a battery when it has one
+    (its body file's, or its sensors')."""
+    camera = getattr(sensors, "camera", None)
+    depth = str(getattr(getattr(sensors, "depth", None), "mode", "none") or "none")
+    ideal = bool(getattr(sensors, "ideal", False))
+    has = {
+        "vision": camera is None or (int(getattr(camera, "width", 1)) > 0 and int(getattr(camera, "height", 1)) > 0),
+        "depth": depth in ("active", "stereo") or (depth == "ideal" and not ideal),
+        "hearing": int(getattr(getattr(sensors, "hearing", None), "microphones", 1) or 0) > 0,
+        "touch": True,
+        "battery": float(getattr(getattr(sensors, "battery", None), "capacity_wh", 0.0) or 0.0) > 0.0,
+        "temperature": True,
+    }
+    return tuple(s for s in SENSES if has[s])
 
 
 @dataclass(frozen=True)
@@ -239,11 +269,14 @@ def from_spec(spec) -> BodyDescriptor:
     grasp = getattr(spec, "grasp", None) or {}
     data = {f: getattr(spec, f) for f in FIGURES if f not in ("skill_seconds", "grasp",
                                                               "battery", "robot")}
+    senses = getattr(spec, "senses", None)
+    if not senses and callable(getattr(spec, "sensor_spec", None)):
+        senses = senses_of(spec.sensor_spec())         # the body file's sensors decide
     data.update(skill_seconds=sum(timed) / len(timed) if timed else 0.0,
                 grasp=float(dict(grasp).get("default", 1.0)),
                 battery=bool(getattr(spec, "battery", None)),
                 kind=getattr(spec, "kind", "human"), look=getattr(spec, "look", "human"),
-                senses=getattr(spec, "senses", None))
+                senses=senses)
     name = str(spec.name)
     data["title"] = KNOWN.get(name, {}).get("title") or str(getattr(spec, "title", "") or name)
     return _from_figures(name, data)
