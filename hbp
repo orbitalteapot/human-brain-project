@@ -92,7 +92,12 @@ def defaults() -> dict:
         "bind": "0.0.0.0",
         "spark": {"address": "", "world": "", "anchors": "", "preset": "spark-donor",
                   "modalities": "text,hearing,scene", "life_args": "", "home_names": "",
-                  "self_change_sandbox": True, "battery": True},
+                  "self_change_sandbox": True, "battery": True,
+                  # The life's GPU: through CDI where Docker and the toolkit have it (gpu_cdi, the
+                  # default), else NVIDIA's runtime hook; what setup found and why (life_gpu, _why).
+                  "gpu_cdi": True, "life_gpu": "", "life_gpu_why": "", "cdi_dir": "",
+                  # The gate container's limits (deploy/compose.yaml, service gate).
+                  "gate_memory": "16g", "gate_cpus": "4"},
         "world": {"kind": "godot", "render": "", "asr": "", "library": "", "people": False, "display": "",
                   "args": ""},
         "gpu": {"features_join": "", "teacher_join": "", "teacher_args": "", "asr_args": "", "device": "",
@@ -321,6 +326,9 @@ def compose_env(cfg: dict, home: Path, docker_nets: Iterable[str] = ()) -> Dict[
         "HBP_BIND": cfg.get("bind") or "0.0.0.0",
         "HBP_DOOR_HEALTH": DOOR_HEALTH,
         "HBP_ANCHOR_RELAY": ANCHOR_RELAY,
+        "HBP_LIFE_CDI_DEVICE": CDI_DEVICE,
+        "HBP_GATE_MEMORY": cfg["spark"].get("gate_memory") or "16g",
+        "HBP_GATE_CPUS": cfg["spark"].get("gate_cpus") or "4",
     }
 
 
@@ -538,6 +546,8 @@ def compose_files(cfg: dict) -> List[Path]:
     files = [COMPOSE]
     if variant(cfg) == "gpu":
         files.append(DEPLOY / "compose.gpu.yaml")
+        if "spark" in roles_of(cfg):
+            files.append(DEPLOY / ("compose.life-cdi.yaml" if life_gpu(cfg) == "cdi" else "compose.life-gpu.yaml"))
     if single(cfg):
         files.append(DEPLOY / "compose.all.yaml")
     if cfg["world"].get("display") and "world" in roles_of(cfg):
@@ -632,7 +642,145 @@ def say_sandbox(cfg: dict) -> None:
     print("The self-change gate's sandbox: on. The life's container runs with Docker's default seccomp "
           "profile plus what the sandbox needs (deploy/container/seccomp-life.json)"
           + (f" and AppArmor {APPARMOR_NAME} (deploy/container/apparmor-hbp-life)." if apparmor_enabled()
-             else "; this machine has no AppArmor, so hbp-life is skipped (Docker ignores it here)."))
+             else "; this machine has no AppArmor, so hbp-life is skipped (Docker ignores it here).")
+          + " Where the life's own sandbox does not hold, the gate container (no GPU, no network, the same "
+            "profiles) runs the gate's contained work.")
+
+
+# ------------------------------------------------------------------ the life's GPU: CDI
+#: The life's GPU through the Container Device Interface, with nothing under /proc
+#: (deploy/container/cdi.py): its copy of NVIDIA's spec, its root-owned copy of cdi.py, and the
+#: unit that writes the spec again at every boot.
+CDI_SOURCE = DEPLOY / "container" / "cdi.py"
+CDI_UNIT_SOURCE = DEPLOY / "container" / "hbp-cdi.service"
+CDI_LIB = Path("/usr/local/lib/hbp/cdi.py")
+CDI_UNIT = Path("/etc/systemd/system/hbp-cdi.service")
+CDI_DEVICE = "hbp.local/gpu=all"
+CDI_SPEC = "hbp-life.json"
+#: Where systemd says it runs (hbp-cdi.service is installed only there).
+SYSTEMD = Path("/run/systemd/system")
+
+
+def _cdi_module():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("hbp_cdi", str(CDI_SOURCE))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def life_gpu(cfg: dict) -> str:
+    """How the life gets the GPU: "cdi" or "runtime" (NVIDIA's hook); "" without one."""
+    if variant(cfg) != "gpu" or "spark" not in roles_of(cfg):
+        return ""
+    return "cdi" if cfg["spark"].get("life_gpu") == "cdi" and cfg["spark"].get("gpu_cdi", True) else "runtime"
+
+
+def cdi_support(docker: Docker) -> Tuple[Optional[Path], str]:
+    """The folder Docker reads CDI specs from (where the life's goes), or None and why not."""
+    ctk = shutil.which("nvidia-ctk")
+    if ctk is None:
+        return None, "the NVIDIA Container Toolkit's nvidia-ctk is not installed"
+    if subprocess.run([ctk, "cdi", "generate", "--help"], capture_output=True).returncode != 0:
+        return None, "this nvidia-ctk cannot generate a CDI spec (the NVIDIA Container Toolkit 1.12 or newer can)"
+    text = docker.output(["docker", "info", "--format", "{{json .CDISpecDirs}}"], check=False).strip()
+    try:
+        dirs = json.loads(text) if text else None
+    except ValueError:
+        dirs = None
+    if dirs is None:
+        return None, "this Docker does not say where it reads CDI specs (Docker 25 and newer do)"
+    if not dirs:
+        return None, ('Docker\'s CDI is off: add "features": {"cdi": true} to /etc/docker/daemon.json and restart '
+                      "Docker (newer releases have it on)")
+    return Path("/etc/cdi" if "/etc/cdi" in dirs else dirs[0]), ""
+
+
+def cdi_current(cfg: dict) -> bool:
+    """The life's spec is there, every file it names is too, and the root-owned copies are this
+    checkout's: nothing to do as root."""
+    folder = Path(cfg["spark"].get("cdi_dir") or "/etc/cdi")
+    try:
+        spec = json.loads((folder / CDI_SPEC).read_text())
+        same = CDI_LIB.read_bytes() == CDI_SOURCE.read_bytes()
+    except (OSError, ValueError):
+        return False
+    return same and not _cdi_module().missing(spec) and spec.get("kind") == CDI_DEVICE.split("=")[0]
+
+
+def install_cdi(folder: Path, docker: Docker, interactive: bool) -> Tuple[bool, str, List[str]]:
+    """As root (sudo when ./hbp is not): cdi.py to /usr/local/lib/hbp, NVIDIA's spec and the
+    life's copy into ``folder``, and hbp-cdi.service (where systemd runs) to write them again at
+    every boot. Returns (written, why not, what was left out of the life's copy)."""
+    unit = CDI_UNIT_SOURCE.read_text().replace("/etc/cdi/", f"{folder}/")
+    with tempfile.TemporaryDirectory(prefix="hbp-cdi-") as scratch:
+        unit_file = Path(scratch) / "hbp-cdi.service"
+        unit_file.write_text(unit)
+        os.chmod(scratch, 0o755)
+        os.chmod(unit_file, 0o644)
+        q = shlex.quote
+        script = (f"set -e; install -D -m 0644 {q(str(CDI_SOURCE))} {q(str(CDI_LIB))}; "
+                  f"python3 -I {q(str(CDI_LIB))} write --out {q(str(folder / CDI_SPEC))} "
+                  f"--nvidia {q(str(folder / 'nvidia.yaml'))}")
+        if SYSTEMD.is_dir():
+            script += (f"; install -D -m 0644 {q(str(unit_file))} {q(str(CDI_UNIT))}; systemctl daemon-reload; "
+                       "systemctl enable hbp-cdi.service >/dev/null 2>&1 || echo 'NOTE: hbp-cdi.service could not be "
+                       "enabled: after a driver update, run ./hbp up (it writes the GPU spec again)' >&2")
+        command = ["sh", "-c", script]
+        if os.geteuid() != 0:
+            if shutil.which("sudo") is None:
+                return False, "./hbp is not root and there is no sudo", []
+            command = ["sudo", *([] if interactive else ["-n"]), *command]
+            if interactive and not docker.dry:
+                print("Writing the life's GPU spec (CDI) as root (sudo may ask for your password):")
+        done = docker.run(command, check=False, capture=True)
+    said: Dict[str, object] = {}
+    for line in (done.stdout or "").splitlines()[::-1]:
+        if line.startswith("{"):
+            try:
+                said = json.loads(line)
+            except ValueError:
+                pass
+            break
+    if done.returncode != 0 or said.get("error"):
+        why = str(said.get("error") or (done.stderr or done.stdout or "").strip()[-300:] or f"exit {done.returncode}")
+        return False, why, []
+    return True, "", [str(r) for r in said.get("removed") or []]
+
+
+def ensure_cdi(cfg: dict, docker: Docker, interactive: bool) -> Optional[str]:
+    """How the life gets its GPU (a GPU machine with the life): through CDI with its own copy of
+    NVIDIA's spec, nothing under /proc, where Docker and the toolkit have CDI; else NVIDIA's
+    runtime hook, whose mount over /proc/driver/nvidia sends the gate's contained runs to the
+    gate container. Records the choice and why in the settings; returns a note, or None."""
+    if variant(cfg) != "gpu" or "spark" not in roles_of(cfg):
+        return None
+    spark = cfg["spark"]
+    before = (spark.get("life_gpu"), spark.get("life_gpu_why"), spark.get("cdi_dir"))
+    note: Optional[str] = None
+    if not spark.get("gpu_cdi", True):
+        spark["life_gpu"], spark["life_gpu_why"] = "runtime", "NVIDIA's runtime hook, as you set it (--no-gpu-cdi)"
+    else:
+        folder, why = cdi_support(docker)
+        if folder is not None and not (spark.get("life_gpu") == "cdi" and spark.get("cdi_dir") == str(folder)
+                                       and cdi_current(cfg)):
+            written, why, removed = install_cdi(folder, docker, interactive)
+            if written:
+                spark["life_gpu"], spark["cdi_dir"] = "cdi", str(folder)
+                spark["life_gpu_why"] = (f"CDI ({CDI_DEVICE}, {folder / CDI_SPEC}): NVIDIA's spec "
+                                         + (f"without {'; '.join(removed)}" if removed else
+                                            "(it mounts nothing under /proc)"))
+                print(f"The life's GPU: {spark['life_gpu_why']}; hbp-cdi.service writes it again at every boot.")
+        if folder is None or why:
+            spark["life_gpu"] = "runtime"
+            spark["life_gpu_why"] = f"NVIDIA's runtime hook, not CDI: {why}"
+            note = (f"the life's GPU comes through NVIDIA's runtime hook, not CDI ({why}). Its mount over "
+                    "/proc/driver/nvidia keeps the life's own sandbox from a /proc of its own; the gate container "
+                    "runs the gate's contained work instead (./hbp check says which is in use).")
+    if (spark.get("life_gpu"), spark.get("life_gpu_why"), spark.get("cdi_dir")) != before:
+        save(cfg)
+    return note
 
 
 def role_profiles(cfg: dict) -> List[str]:
@@ -640,6 +788,8 @@ def role_profiles(cfg: dict) -> List[str]:
     roles = roles_of(cfg)
     if "spark" in roles:
         out.append("spark")
+        if sandbox_on(cfg):
+            out.append("gate")
     if "world" in roles:
         out.append("world")
         if cfg["world"].get("people"):
@@ -817,6 +967,8 @@ def cmd_setup(args) -> int:
             spark["life_args"] = args.life_args
         if args.self_change_sandbox is not None:
             spark["self_change_sandbox"] = args.self_change_sandbox
+        if args.gpu_cdi is not None:
+            spark["gpu_cdi"] = args.gpu_cdi
         if args.no_battery:
             spark["battery"] = False
         if args.home_names is not None:
@@ -869,6 +1021,10 @@ def cmd_setup(args) -> int:
     problem = ensure_apparmor(cfg, docker, interactive=tty() and not yes)
     if problem:
         print(f"NOTE: {problem}", file=sys.stderr)
+    note = ensure_cdi(cfg, docker, interactive=tty() and not yes)
+    if note:
+        print(f"NOTE: {note}", file=sys.stderr)
+    render(cfg, home, docker_subnets(docker))
     if not args.no_build:
         build(cfg, docker, every + (["anchors"] if "anchors" in roles else []), dirty=args.dirty,
               ca_file=args.ca_file)
@@ -923,6 +1079,9 @@ def cmd_up(args) -> int:
     problem = ensure_apparmor(cfg, docker, interactive=tty())
     if problem:
         raise SystemExit(f"Not starting: {problem}")
+    note = ensure_cdi(cfg, docker, interactive=tty())                 # the life's GPU spec, if it changed
+    if note:
+        print(f"NOTE: {note}", file=sys.stderr)
     provision(cfg, home, docker)
     docker.run([*compose(cfg, home, role_profiles(cfg)), "up", "-d", "--remove-orphans",
                 *(["--wait"] if args.wait else [])])
@@ -1241,6 +1400,9 @@ def cmd_update(args) -> int:
     problem = ensure_apparmor(cfg, docker, interactive=tty())          # the new commit's profile, if it changed
     if problem:
         raise SystemExit(f"Not updating the life: {problem}")
+    note = ensure_cdi(cfg, docker, interactive=tty())                 # the new commit's cdi.py, if it changed
+    if note:
+        print(f"NOTE: {note}", file=sys.stderr)
     if "spark" in roles_of(cfg):
         docker.run([*compose(cfg, home, role_profiles(cfg)), "stop", "coordinator", "life"], check=False)
         print("What it changed in itself (its newest commits):")
@@ -1377,9 +1539,10 @@ def check_spark(cfg: dict, home: Path, docker: Docker, report: Report) -> None:
         mounts = mounts_of(life)
         bad = [d for d, (name, _) in mounts.items() if name.endswith(("_record", "_record-home", "_web-state",
                                                                       "_web-config", "_search-sock"))]
-        writable_sockets = [d for d in ("/run/hbp-record", "/run/hbp-web") if mounts.get(d, ("", False))[1]]
+        writable_sockets = [d for d in ("/run/hbp-record", "/run/hbp-web", "/run/hbp-gate") if mounts.get(d, ("", False))[1]]
         report.add("life's mounts", not bad and not writable_sockets,
-                   "its own volume, the models, and the writer's and gateway's sockets read-only"
+                   "its own volume, the models, the gate container's stage, and the writer's, gateway's and gate "
+                   "container's sockets read-only"
                    if not bad and not writable_sockets else f"it mounts {bad + writable_sockets}")
         host = life["HostConfig"]
         hardened = "ALL" in (host.get("CapDrop") or []) and any("no-new-privileges" in o for o in host.get("SecurityOpt") or []) \
@@ -1387,6 +1550,7 @@ def check_spark(cfg: dict, home: Path, docker: Docker, report: Report) -> None:
         report.add("life's container", bool(hardened), "no capabilities, no-new-privileges, read-only root"
                    if hardened else f"cap_drop {host.get('CapDrop')}, {host.get('SecurityOpt')}, read-only {host.get('ReadonlyRootfs')}")
         check_life_profiles(cfg, life, report)
+        check_life_gpu(cfg, life, report)
         if life["State"]["Running"]:
             out = exec_in(cfg, home, docker, "life", ["python", "-c", PROBE_INTERNET]).stdout.strip()
             report.add("life: the internet", out.startswith("refused"), out or "no answer")
@@ -1403,6 +1567,7 @@ def check_spark(cfg: dict, home: Path, docker: Docker, report: Report) -> None:
             out = exec_in(cfg, home, docker, "life", ["sh", "-c", "touch /opt/hbp/code/x 2>&1 || echo refused"]).stdout
             report.add("life: the image's code", "refused" in out, "read-only to it (it changes only its own clone)")
             check_life_sandbox(cfg, home, docker, report)
+    check_gate(cfg, home, docker, report)
     writer = inspect(docker, cfg, home, "writer")
     if writer:
         report.add("writer's network", writer["HostConfig"].get("NetworkMode") == "none", writer["HostConfig"].get("NetworkMode"))
@@ -1484,28 +1649,132 @@ def check_life_profiles(cfg: dict, life: dict, report: Report) -> None:
         report.add("life's /proc", False, f"Docker's masks lifted, and the life does not run under {APPARMOR_NAME}")
 
 
-def check_life_sandbox(cfg: dict, home: Path, docker: Docker, report: Report) -> None:
-    """In the running life: the gate's probe of its sandbox, and what must stay refused."""
-    done = exec_in(cfg, home, docker, "life", ["sh", "-c", "cd /opt/hbp/code && exec python -m brain.guard.containment --json"])
+def check_life_gpu(cfg: dict, life: dict, report: Report) -> None:
+    """How the life has its GPU: through CDI (its own spec, nothing under its /proc, every file
+    the spec names still there), or NVIDIA's runtime hook (and so the gate container)."""
+    how = life_gpu(cfg)
+    if not how:
+        return
+    requests = life["HostConfig"].get("DeviceRequests") or []
+    asked = [i for r in requests if r.get("Driver") == "cdi" for i in (r.get("DeviceIDs") or [])]
+    why = cfg["spark"].get("life_gpu_why") or ""
+    if how == "cdi":
+        spec_path = Path(cfg["spark"].get("cdi_dir") or "/etc/cdi") / CDI_SPEC
+        try:
+            gone = _cdi_module().missing(json.loads(spec_path.read_text()))
+        except (OSError, ValueError) as error:
+            gone = [f"{spec_path} ({error})"]
+        if CDI_DEVICE not in asked:
+            report.add("life's GPU", False, f"its container does not ask for {CDI_DEVICE}: ./hbp up")
+        elif gone:
+            report.add("life's GPU", False, f"{spec_path} names {len(gone)} host file(s) that are gone "
+                                            f"({', '.join(gone[:3])}): a driver update? sudo systemctl start hbp-cdi, "
+                                            "or ./hbp up, writes it again")
+        else:
+            report.add("life's GPU", True, why)
+    else:
+        report.add("life's GPU", None, f"{why or 'NVIDIA runtime hook'}. Its mount over /proc/driver/nvidia keeps "
+                                       "the life's own sandbox from a /proc of its own: the gate container runs the "
+                                       "gate's contained work")
+
+
+def _last_json(done: subprocess.CompletedProcess) -> dict:
     try:
-        verdict = json.loads(done.stdout.strip().splitlines()[-1])
+        value = json.loads([line for line in (done.stdout or "").splitlines() if line.startswith("{")][-1])
+        return value if isinstance(value, dict) else {}
     except (ValueError, IndexError):
-        verdict = {"held": False, "why": (done.stderr or done.stdout or "no answer").strip()[-200:]}
+        return {}
+
+
+def check_life_sandbox(cfg: dict, home: Path, docker: Docker, report: Report) -> None:
+    """In the running life: the gate's probe of its sandbox, where its changes are tested (here,
+    or in the gate container), and what must stay refused."""
+    done = exec_in(cfg, home, docker, "life", ["sh", "-c", "cd /opt/hbp/code && exec python -m brain.guard.containment --json"])
+    verdict = _last_json(done) or {"held": False, "why": (done.stderr or done.stdout or "no answer").strip()[-200:]}
     held, why = bool(verdict.get("held")), str(verdict.get("why") or "")
+    where = str(verdict.get("where") or "")
     if sandbox_on(cfg):
-        report.add("life: the gate's sandbox", held, "holds: a change to its code that passes is kept by itself (auto)"
-                   if held else f"does NOT hold ({why[:160]}): every change waits for you (propose)")
+        if held:
+            report.add("life: the gate's sandbox", True, "holds in the life's own container")
+        else:
+            report.add("life: the gate's sandbox", None if where else False,
+                       f"does NOT hold in the life's own container ({why[:200]})")
+        if where == "here":
+            report.add("self-change: where it is tested", True, "in the life's own container: a change to its code "
+                       "that passes is kept by itself (auto)")
+        elif where:
+            report.add("self-change: where it is tested", True, "in the gate container (the life's own sandbox does "
+                       "not hold; the gate container's does): a change to its code that passes is kept by itself "
+                       "(auto); its helpers wait for you")
+        else:
+            report.add("self-change: where it is tested", False, f"nowhere ({str(verdict.get('where_why') or why)[:240]}): "
+                       "every change waits for you (propose)")
     else:
         report.add("life: the gate's sandbox", None, "off (--no-self-change-sandbox): every change waits for you")
     done = exec_in(cfg, home, docker, "life", ["python", "/opt/hbp/code/deploy/container/refused.py", "--json"])
-    try:
-        refused = json.loads(done.stdout.strip().splitlines()[-1])
-    except (ValueError, IndexError):
-        refused = {"refused_all": False, "results": {"refused.py": (done.stderr or "no answer").strip()[-120:]}}
+    refused = _last_json(done) or {"refused_all": False,
+                                   "results": {"refused.py": (done.stderr or "no answer").strip()[-120:]}}
     through = [name for name, answer in (refused.get("results") or {}).items() if not str(answer).startswith("refused")]
     report.add("life: what Docker's default refuses", bool(refused.get("refused_all")) and not through,
                "keyctl, bpf, kexec_load, init_module, mounting outside a user namespace and the rest: refused"
                if refused.get("refused_all") and not through else f"NOT refused: {', '.join(through)}")
+
+
+GATE_UID = 10005
+
+
+def check_gate(cfg: dict, home: Path, docker: Docker, report: Report) -> None:
+    """The gate container (with the gate's sandbox on): its boundaries (its own account, no
+    network, no GPU, of the life's only the stage read-only and its socket, limits, the life's
+    profiles), its own probe, what Docker's default refuses, and who may ask it."""
+    if not sandbox_on(cfg):
+        return
+    gate = inspect(docker, cfg, home, "gate")
+    if not gate or not gate["State"]["Running"]:
+        report.add("gate container", False, "not running: ./hbp up")
+        return
+    host = gate["HostConfig"]
+    mounts = mounts_of(gate)
+    named = {d: (name.rsplit("_", 1)[-1], rw) for d, (name, rw) in mounts.items()}
+    problems = []
+    if gate["Config"].get("User") != f"{GATE_UID}:{GATE_UID}":
+        problems.append(f"runs as {gate['Config'].get('User')}")
+    if host.get("NetworkMode") != "none":
+        problems.append(f"network {host.get('NetworkMode')}")
+    if host.get("DeviceRequests") or host.get("Devices"):
+        problems.append("it has devices (a GPU?)")
+    if named != {"/srv/hbp/gate-stage": ("gate-stage", False), "/run/hbp-gate": ("gate-sock", True)}:
+        problems.append(f"mounts {sorted(mounts)}")
+    if "ALL" not in (host.get("CapDrop") or []) or not host.get("ReadonlyRootfs") \
+            or not any("no-new-privileges" in o for o in host.get("SecurityOpt") or []):
+        problems.append("capabilities, no-new-privileges or its read-only root")
+    if not (host.get("Memory") and host.get("NanoCpus") and host.get("PidsLimit")):
+        problems.append("no memory, CPU or process limit")
+    if seccomp_of(gate) != json.loads(SECCOMP_LIFE.read_text()):
+        problems.append("not the life's seccomp profile")
+    if apparmor_enabled() and gate.get("AppArmorProfile") != APPARMOR_NAME:
+        problems.append(f"AppArmor {gate.get('AppArmorProfile') or 'none'}, not {APPARMOR_NAME}")
+    report.add("gate container", not problems,
+               f"its own account ({GATE_UID}), no network, no GPU, the stage read-only and its socket, memory "
+               f"{host.get('Memory', 0) >> 30} GiB, {host.get('NanoCpus', 0) / 1e9:g} CPUs, the life's profiles"
+               if not problems else "; ".join(problems))
+    verdict = _last_json(exec_in(cfg, home, docker, "gate", ["python", "-m", "brain.guard.containment", "--json"]))
+    report.add("gate: its sandbox", bool(verdict.get("held")),
+               "holds (nothing over its /proc)" if verdict.get("held") else f"does NOT hold ({str(verdict.get('why'))[:200]})")
+    refused = _last_json(exec_in(cfg, home, docker, "gate", ["python", "/opt/hbp/code/deploy/container/refused.py", "--json"]))
+    through = [n for n, a in (refused.get("results") or {}).items() if not str(a).startswith("refused")]
+    report.add("gate: what Docker's default refuses", bool(refused.get("refused_all")) and not through,
+               "refused" if refused.get("refused_all") and not through else f"NOT refused: {', '.join(through) or 'no answer'}")
+    # Who may ask: the life is answered; another account (the gate's own) is refused by the
+    # socket's peer credentials before a byte is read.
+    ask = ["python", "-m", "brain.guard.sidecar", "probe", "--socket", "/run/hbp-gate/gate.sock"]
+    life_said = _last_json(exec_in(cfg, home, docker, "life", ask)) if running(cfg, home, docker, "life") else {}
+    other = _last_json(exec_in(cfg, home, docker, "gate", ask))
+    answered = "held" in life_said and "not answer" not in str(life_said.get("why"))
+    refused_other = "may not ask" in str(other.get("why"))
+    report.add("gate: who may ask", answered and refused_other,
+               "the life's account is answered; another account is refused (SO_PEERCRED)"
+               if answered and refused_other else f"the life: {life_said or 'no answer'}; another: {other or 'no answer'}")
 
 
 def http_status(url: str, headers: Optional[Dict[str, str]] = None) -> Optional[int]:
@@ -1609,6 +1878,11 @@ def parser() -> argparse.ArgumentParser:
                    help="spark: the self-change gate's own sandbox in the life's container (on by default: "
                         "deploy/compose.selfchange.yaml says what it allows); --no-self-change-sandbox: "
                         "every change to its code waits for you")
+    s.add_argument("--gpu-cdi", action=argparse.BooleanOptionalAction, default=None,
+                   help="spark: the life's GPU through CDI, with nothing under its /proc (on by default where "
+                        "Docker and the NVIDIA Container Toolkit have CDI; ./hbp writes the spec as root); "
+                        "--no-gpu-cdi: NVIDIA's runtime hook (the gate container then runs the gate's "
+                        "contained work)")
     s.add_argument("--no-battery", action="store_true", help="spark: no daily battery")
     s.add_argument("--home-names", default=None, help="spark: longer names the pages answer under (spark.home.example)")
     s.add_argument("--being-token-file", default="", help="spark: the world PC's world-being-token, copied here")

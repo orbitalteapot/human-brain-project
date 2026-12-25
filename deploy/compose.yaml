@@ -148,6 +148,44 @@ services:
       timeout: 10s
       start_period: 60s
 
+  gate:
+    # The gate container: the self-change gate's contained runs, where the life's own sandbox
+    # does not hold (NVIDIA's runtime hook mounts over part of the life's /proc):
+    # brain/guard/sidecar.py. ./hbp starts it with the gate's sandbox (compose.selfchange.yaml
+    # gives it the life's own seccomp and AppArmor profiles). Its own account, no network, no
+    # GPU, no record and no token; of the life's, only what the life stages for it (read-only)
+    # and its socket, which answers the life's account alone (SO_PEERCRED). Each job runs on a
+    # private copy in its own space here, contained, with a time limit and its output capped;
+    # memory, CPUs and processes are limited.
+    <<: *service
+    profiles: [gate]
+    user: "10005:10005"
+    command: ["gate"]
+    network_mode: none
+    environment:
+      TZ: Europe/Oslo
+      HOME: /srv/hbp/gate/work
+      HBP_GATE_LIFE_UID: "10001"
+      HBP_GATE_MAX_SECONDS: ${HBP_GATE_MAX_SECONDS:-7200}
+    tmpfs:
+      - /tmp:size=1g
+      - /srv/hbp/gate/work:size=${HBP_GATE_WORK:-6g},uid=10005,gid=10005,mode=0700
+    volumes:
+      - gate-stage:/srv/hbp/gate-stage:ro
+      - gate-sock:/run/hbp-gate
+    mem_limit: ${HBP_GATE_MEMORY:-16g}
+    memswap_limit: ${HBP_GATE_MEMORY:-16g}
+    cpus: ${HBP_GATE_CPUS:-4}
+    pids_limit: ${HBP_GATE_PIDS:-2048}
+    ulimits:
+      core: {soft: 0, hard: 0}
+      nofile: {soft: 8192, hard: 8192}
+    healthcheck:
+      test: ["CMD", "python", "/opt/hbp/code/deploy/container/health.py", "socket", "/run/hbp-gate/gate.sock"]
+      interval: 60s
+      timeout: 10s
+      start_period: 2m
+
   page:
     <<: *service
     profiles: [spark]
@@ -595,6 +633,8 @@ networks:
 
 volumes:
   life-home:
+  gate-stage:
+  gate-sock:
   record:
   record-home:
   record-sock:
