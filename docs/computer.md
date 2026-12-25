@@ -48,15 +48,26 @@ What the owner decided:
    what it wonders about: the least familiar words of what it heard and read lately
    (curiosity), else the goal it is pursuing (its want). Alone with a results page and no
    voice, it opens the next result it has not opened.
-3. **The gateway does the look-up** (`world/web_gateway.py`), under its own rules (below).
-4. **The answer goes on its screen.** The life sends the page with its next action
+3. **The gateway does the look-up** (`world/web_gateway.py`), under its own rules (below),
+   while the being goes on living. The look-up is asked on a thread of its own, so the
+   world's tick never waits for the internet (a page may take the gateway 20 s): the tool
+   answers the Mind at once ("your computer is looking up 'how clouds form': the results
+   will be on its screen"), and the being keeps seeing, hearing, moving and talking. One
+   look-up at a time: asked for another meanwhile, "your computer is still busy".
+4. **The answer goes on its screen**, on the first tick after it comes back: its `web` row is
+   written then (on the life's thread), and the life sends the page with its next action
    (`Action.page`: title, text, address); the world puts it on the screen of the computer
    it sits at, if that one is open. It reads it there like a book — a screenful (900
    characters) at a time, turning at reading pace, the same way a book's page reaches its
    senses ("page: ..." a few words a tick, `brain/embodiment/activities.py`) — and it is
    kept in its life memory as something it read (`brain/memory/recollection.py`), so it
    remembers it. The owner, visitors and replay see the same screen (the realistic world
-   draws the page on the monitor; both worlds' snapshots carry it).
+   draws the page on the monitor; both worlds' snapshots carry it). The world says so ("your
+   computer shows ..."): the answer arrives as that event and in the observation after it.
+   A refusal arrives the same way, as a short page that says why. An answer that comes back
+   after it left the desk, or after a protocol switched its connection off, is recorded and
+   not shown; a life that closes with a look-up under way waits for it (at most 25 s) and
+   otherwise writes its row as unanswered.
 
 The world never reaches the internet: it shows what the life gives it.
 
@@ -148,7 +159,8 @@ Every look-up is a `web` row in the record (`brain/research/record.py`):
 | `chars`, `sha256` | how much text it read, and the SHA-256 of that text |
 | `refused`, `reason` | whether the gateway refused, and why |
 | `sanitised`, `removed` | whether names, emails or phone numbers were taken out before it left the house, and how many of each |
-| `truncated`, `at_computer` | the page was cut at the limit; it was at its computer |
+| `truncated`, `at_computer` | the page was cut at the limit; it was at its computer when it asked |
+| `shown`, `seconds` | whether the answer reached its screen (not after it left the desk or the connection was switched off); how long the gateway took |
 
 The text itself is not in the record: it is in the being's life memory (what it read),
 and the `sha256` lets anyone check a copy they fetch later against what it read. Reading
@@ -245,7 +257,10 @@ every other private address still refused): reading pages, refusals of every pri
 range and of a name resolving into the house, a redirect into the home network, size and
 time limits, no cookies, the blocklist, robots.txt, safe search sent to SearXNG, the
 sanitiser, a third account refused at the socket, the being using its computer in the
-reference world, its `web` rows sealed and forgettable, the protocol step, the protected
+reference world, a slow gateway that never holds up its world's tick (the answer arriving
+later, its row then, not shown once it left the desk, written as unanswered when its life
+closes first), the robot bridge's computer (`tests/test_robot_bridge.py`), its `web` rows
+sealed and forgettable, the protocol step, the protected
 paths, the system check, and the Godot computer's screen (its text and, rendered, its
 light). **Not tested here**: SearXNG itself, `install.sh` and the units on a real machine
 (no internet in this development environment): check them with `system_check.py` once

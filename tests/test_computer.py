@@ -519,9 +519,11 @@ def test_the_being_uses_its_computer_in_the_reference_world(servers, tmp_path):
     computer.observe(obs)
     assert computer.at and {"look_up", "open_page"} <= set(mind.toolbox.tools)
 
-    # A look-up (the toolbox's, as the Mind's use_tool calls it): the results on its screen.
+    # A look-up (the toolbox's, as the Mind's use_tool calls it): asked at once, the results
+    # on its screen once they are back.
     answer = mind.toolbox.call("look_up", query="how do clouds float")
-    assert answer.ok and "2 results on your screen" in str(answer.value)
+    assert answer.ok and "is looking up 'how do clouds float'" in str(answer.value)
+    assert "2 results on your screen" in computer.wait()[0]
     page = computer.take_page()
     assert page["title"].startswith("Search: how do clouds float") and computer.take_page() is None
     obs = world.act("Kit", Action(page=page))
@@ -530,7 +532,8 @@ def test_the_being_uses_its_computer_in_the_reference_world(servers, tmp_path):
 
     # It opens the first result: the page, a screenful at a time, read like a book.
     answer = mind.toolbox.call("open_page", link="1")
-    assert answer.ok and "Clouds & Rain is on your screen" in str(answer.value)
+    assert answer.ok and "is opening" in str(answer.value)
+    assert "Clouds & Rain is on your screen" in computer.wait()[0]
     obs = world.act("Kit", Action(page=computer.take_page()))
     shown = next(m for m in obs.media if m.source == "computer")
     assert shown.title == "Clouds & Rain" and shown.url == _url(servers, "/page") and shown.item == shown.url
@@ -546,10 +549,13 @@ def test_the_being_uses_its_computer_in_the_reference_world(servers, tmp_path):
 
     Recording(record, log=lambda text: None, owns_record=False).world(obs, tick=obs.tick)
 
-    # A link on the page, by its number; then a refusal, said and recorded.
-    assert "is on your screen" in str(mind.toolbox.call("open_page", link="[2]").value)
-    refused = mind.toolbox.call("open_page", link=f"http://192.168.1.1:{servers.web}/")
-    assert "could not open it" in str(refused.value)
+    # A link on the page, by its number; then a refusal, said, put on its screen and recorded.
+    mind.toolbox.call("open_page", link="[2]")
+    assert "is on your screen" in computer.wait()[0]
+    mind.toolbox.call("open_page", link=f"http://192.168.1.1:{servers.web}/")
+    assert "could not open it" in computer.wait()[0]
+    refusal = computer.take_page()
+    assert refusal["title"] == "Your computer could not open the page" and "public web only" in refusal["text"]
 
     # Leaving the desk closes the computer, and its tools go with it.
     obs = world.act("Kit", Action(verb="stand"))
@@ -573,9 +579,100 @@ def test_the_being_uses_its_computer_in_the_reference_world(servers, tmp_path):
     assert first["data"]["chars"] > 0 and len(first["data"]["sha256"]) == 64 and "text" not in first["data"]
     assert {"url", "title"} <= set(first["salt"])
     assert web[3]["data"]["refused"] is True and "public web only" in web[3]["data"]["reason"]
+    assert all(r["data"]["shown"] is True and r["data"]["seconds"] >= 0.0 for r in web)
     seen = [r for r in rows(tmp_path / "research") if r["kind"] == "world" and r["data"].get("kind") == "media"]
     assert seen[-1]["data"]["media"] == [{"source": "computer"}]       # a page's title only in sealed text
     assert seen[-1]["data"]["text"] == "computer: Clouds & Rain" and "text" in seen[-1]["salt"]
+
+
+def test_a_look_up_never_holds_up_its_life(tmp_path):
+    """The gateway may take 20 s, and its life does not wait for it: the look-up is asked on
+    a thread of its own, the tool answers at once, and the world goes on ticking. The answer
+    arrives later, as an event and on its screen in a later observation, its ``web`` row
+    written then on the life's thread, sealed as ever. Asked again meanwhile, its computer is
+    busy; an answer that comes back after it left the desk is recorded, not shown."""
+    from brain.agency.computer import Computer
+    from brain.agency.tools import ToolBox
+    from brain.research.record import ResearchRecord, rows, verify
+    from world import World
+
+    gate = threading.Event()
+
+    class Slow:                                       # a gateway that holds its answer back
+        asked = []
+
+        def search(self, query):
+            self.asked.append(query)
+            gate.wait(30.0)
+            return {"query": "someone weather", "count": 1, "sanitised": True, "removed": {"names": 1},
+                    "results": [{"n": 1, "title": "Weather", "url": "https://example.org/weather", "snippet": "rain"}]}
+
+        def open(self, url):
+            self.asked.append(url)
+            gate.wait(30.0)
+            return {"url": url, "title": "Weather", "text": "rain later", "chars": 10, "sha256": "0" * 64}
+
+    world = World(seed=0, people=False)
+    _desk(world)
+    world.act("Kit", Action(verb="sit", target="desk"))
+    obs = world.act("Kit", Action(verb="open", target="computer"))
+    record = ResearchRecord(tmp_path / "research")
+    computer = Computer(Slow(), research=Capture(record), log=lambda text: None)
+    mind = SimpleNamespace(toolbox=ToolBox(workspace=tmp_path / "ws"), computer=None, goal=None, pursuing=False)
+    computer.attach(mind)
+    computer.observe(obs)
+    assert computer.at
+
+    began = time.monotonic()
+    answer = mind.toolbox.call("look_up", query="Anna weather")
+    assert time.monotonic() - began < 1.0                            # asked, not waited for
+    assert answer.ok and "is looking up 'Anna weather'" in str(answer.value) and computer.waiting is not None
+    assert "still busy looking up 'Anna weather'" in computer.look_up("snow")
+    began = time.monotonic()
+    for _ in range(25):                                              # five seconds of its life go on
+        obs = world.act("Kit", Action(page=computer.take_page(), turn=0.0))
+        computer.observe(obs)
+    assert time.monotonic() - began < 5.0 and computer.waiting is not None and Slow.asked == ["Anna weather"]
+    assert next(m for m in obs.media if m.source == "computer").item == ""      # the screen still waits
+    assert not [r for r in rows(tmp_path / "research") if r["kind"] == "web"]
+
+    gate.set()                                                       # the answer comes back
+    computer._thread.join(5.0)
+    obs = world.act("Kit", Action(page=computer.take_page()))
+    assert "your computer shows Search: someone weather" in obs.events
+    assert next(m for m in obs.media if m.source == "computer").title == "Search: someone weather"
+    assert computer.waiting is None
+
+    gate.clear()                                                     # one more, and it leaves the desk
+    assert "is opening" in computer.open_page("1")
+    obs = world.act("Kit", Action(verb="stand"))
+    computer.observe(obs)
+    assert not computer.at
+    gate.set()
+    computer.wait(5.0)
+    assert computer.take_page() is None                              # nothing for a screen it left
+    record.close()
+    assert verify(tmp_path / "research").ok
+    web = [r for r in rows(tmp_path / "research") if r["kind"] == "web"]
+    assert [(r["data"]["op"], r["data"]["shown"]) for r in web] == [("search", True), ("open", False)]
+    assert web[0]["data"]["query"] == "Anna weather" and "query" in web[0]["salt"]          # sealed
+    assert web[0]["data"]["sanitised"] is True and web[0]["data"]["removed"] == {"names": 1}
+    assert web[0]["data"]["seconds"] > 0.0 and web[0]["data"]["at_computer"] is True
+    assert web[1]["data"]["url"] == "https://example.org/weather" and "url" in web[1]["salt"]
+
+    # A life that closes with a look-up under way still writes its row: unanswered.
+    record = ResearchRecord(tmp_path / "closing")
+    gate.clear()
+    computer = Computer(Slow(), research=Capture(record), log=lambda text: None)
+    computer.at = True
+    computer.look_up("hail")
+    computer.close(timeout=0.2)
+    gate.set()
+    computer._thread.join(5.0)
+    assert computer.collect() == [] and computer.waiting is None   # its late answer is not taken in twice
+    record.close()
+    web = [r["data"] for r in rows(tmp_path / "closing") if r["kind"] == "web"]
+    assert len(web) == 1 and web[0]["refused"] is True and "before its life closed" in web[0]["reason"]
 
 
 def test_web_rows_can_be_forgotten_without_breaking_the_chain(tmp_path):
@@ -591,6 +688,7 @@ def test_web_rows_can_be_forgotten_without_breaking_the_chain(tmp_path):
     computer = Computer(Fake(), research=Capture(record), log=lambda text: None)
     computer.at = True
     computer.look_up("Anna birthday")
+    computer.wait()
     record._sync(force=True)
     row = [r for r in rows(tmp_path / "research") if r["kind"] == "web"][0]
     assert row["data"]["query"] == "Anna birthday" and row["data"]["sanitised"] is True
@@ -626,6 +724,7 @@ def test_a_protocol_step_switches_the_connection_off_for_its_session(tmp_path):
     record.end(sid, "done")                                         # the session's end switches it back on
     assert computer.allowed is True
     computer.look_up("rain")
+    computer.wait()
     assert Fake.asked == ["rain"]
     record.close()
     web = [r["data"] for r in rows(tmp_path / "research") if r["kind"] == "web"]
@@ -669,14 +768,17 @@ def test_the_mind_looks_things_up_at_its_computer(servers, tmp_path):
     assert dict(zip(ACTIONS, mind._feasible()))["use_tool"] is True
     assert "stratosphere" in computer.wondering(mind)               # curiosity: the unfamiliar words
     detail = mind._act("use_tool", "clouds", [], [])                 # no voice: it looks up what it was asked
-    assert detail.startswith("[look_up] 2 results on your screen") and computer.pending is not None
+    assert detail.startswith("[look_up] your computer is looking up 'clouds'")
+    assert computer.wait()[0].startswith("2 results on your screen") and computer.pending is not None
     computer.take_page()
 
     real = mind.decide
     mind.decide = lambda: {**real(), "action": "use_tool", "index": ACTIONS.index("use_tool")}
     before = len(mind.decisions)
     detail = mind.browse("")                                        # alone at it: the next result, opened
-    assert detail.startswith("[open_page]") and "Clouds & Rain" in detail
+    assert detail.startswith("[open_page] your computer is opening") and detail.endswith("/page: the page will "
+                                                                                         "be on its screen")
+    assert "Clouds & Rain" in computer.wait()[0]
     assert len(mind.decisions) == before + 1 and mind.decisions[-1].action == "use_tool"
     computer.observe(SimpleNamespace(tick=2, media=[], heard=[]))
     assert mind.browse("rain") is None and dict(zip(ACTIONS, mind._feasible()))["use_tool"] is False

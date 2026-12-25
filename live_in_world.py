@@ -1425,6 +1425,9 @@ class Living:
                     life.close()
                 except Exception as error:  # noqa: BLE001 — closing never stops the stop
                     print(f"[life] its memory did not close cleanly: {type(error).__name__}: {error}")
+            computer = getattr(self, "computer", None)      # computer: a look-up under way keeps its row
+            if computer is not None:
+                computer.close()
             if self.research is not None and not self._stopped:        # research
                 self._stopped = True
                 self.research.life_stop(reason=reason, ticks=self.timing["ticks"],
