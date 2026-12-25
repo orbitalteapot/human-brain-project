@@ -80,6 +80,7 @@ from dataclasses import dataclass, field
 from typing import Deque, Dict, List, Optional, Tuple
 
 from .api import TICK_SECONDS, Heard, Media, Sound
+from .geometry import wrap as _wrap
 
 SCREEN_RANGE = 7.0          # metres from the screen a film can be watched from
 SHARE_RANGE = 3.0           # others watching within this of a watcher are watching with it
@@ -132,10 +133,6 @@ Within a minute it will have changed shape. Nothing in the sky stays as it is, a
 is most of what there is to learn about clouds."""
 
 BUILTIN_BOOKS = {"book": NOTES_ON_CLOUDS}
-
-
-def _wrap(angle: float) -> float:
-    return (angle + math.pi) % (2.0 * math.pi) - math.pi
 
 
 def _noise(kind: str, x: float, y: float, loudness: float, source: str = ""):

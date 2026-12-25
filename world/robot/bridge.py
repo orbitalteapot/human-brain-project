@@ -59,6 +59,7 @@ from typing import Any, Callable, Deque, Dict, List, Optional, Tuple, Union
 
 from ..api import TICK_SECONDS, Action, Body, Contact, Heard, Observation, Sound, WorldClient
 from ..body import Needs
+from ..geometry import wrap as _wrap
 from ..sensors import Feeling, depth_for_view, part_of, sensor_spec
 from ..world import BACK_SPEED, STRAFE_SPEED, TURN_RATE, WALK_SPEED
 from .computer import VERBS as COMPUTER_VERBS, DeskComputer
@@ -815,10 +816,6 @@ def _merge(base: Dict[str, Any], extra: Dict[str, Any]) -> Dict[str, Any]:
     for key, value in extra.items():
         out[key] = _merge(out[key], value) if isinstance(value, dict) and isinstance(out.get(key), dict) else value
     return out
-
-
-def _wrap(angle: float) -> float:
-    return (angle + math.pi) % (2.0 * math.pi) - math.pi
 
 
 def _tid(skill: Skill) -> Optional[str]:

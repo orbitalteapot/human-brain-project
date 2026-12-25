@@ -61,7 +61,7 @@ import random
 import re
 import time
 from dataclasses import asdict, dataclass, field
-from typing import Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 #: Who asks: requests of each kind, and the world verb and effort each implies.
 PHYSICAL: Dict[str, Tuple[str, float]] = {

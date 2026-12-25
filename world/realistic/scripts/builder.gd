@@ -557,7 +557,7 @@ func rebuild_furniture(id: String, furn: Dictionary, delta: Vector2 = Vector2.ZE
 
 func restyle(the_layout) -> void:
 	# The day's materials: every surface drawn with its role's material again (the role may
-	# be drawn with another fetched material today, and shaded), each room's floor its own.
+	# be drawn with another material today, and shaded), each room's floor its own.
 	for n in root.find_children("*", "MeshInstance3D", true, false):
 		var mi: MeshInstance3D = n
 		if mi.has_meta("floor_of"):
@@ -882,7 +882,7 @@ func set_season(view: Dictionary) -> void:
 			_snow_ground.visible = cover > 0.0
 			mat.alpha_scissor_threshold = clampf(1.0 - cover, 0.02, 0.98)
 		else:
-			_snow_ground.visible = cover >= 0.5          # a fetched snow texture: lying or not
+			_snow_ground.visible = cover >= 0.5          # the owner's snow texture: lying or not
 	for slab in _snow_roof:
 		slab.visible = cover > 0.3
 	for fall in _snowfall:
@@ -920,7 +920,7 @@ static func _leaves_of(date: String) -> String:
 func _dress_tree(tree: Node3D, leaves: String, cover: float) -> void:
 	var crown := tree.find_children("leaves*", "MeshInstance3D", true, false)
 	if crown.is_empty():
-		# A fetched model: frosted white under snow (it keeps its leaves).
+		# The owner's model: frosted white under snow (it keeps its leaves).
 		var frost: StandardMaterial3D = null
 		if cover > 0.3:
 			frost = assets.plain(Color(0.95, 0.96, 1.0, 0.45), 0.9)

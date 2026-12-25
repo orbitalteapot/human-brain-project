@@ -46,10 +46,11 @@ being> I didn't know, so I asked. Oslo.
 > [!IMPORTANT]
 > **Where this stands.** Everything here runs end to end on a *tiny* brain on a 4-core
 > CPU, and nothing has run on the real hardware yet: the turn above shows the format, not
-> the output of a trained brain. The pictures of the house are the **placeholder house**
-> (Godot on a CPU, without the downloaded assets). Numbers called *measured* come from
-> tiny brains in this repository; anything about the life on the DGX Spark is a
-> prediction. [What to expect, honestly](#what-to-expect-honestly) says which is which.
+> the output of a trained brain. The pictures show the house as the project draws it,
+> rendered by Godot's full renderer on a CPU here, not yet on the world PC's GPU. Numbers
+> called *measured* come from tiny brains in this repository; anything about the life on
+> the DGX Spark is a prediction. [What to expect, honestly](#what-to-expect-honestly) says
+> which is which.
 
 ## Meet it
 
@@ -58,7 +59,7 @@ being> I didn't know, so I asked. Oslo.
 </p>
 <p align="center"><sub><i>A winter evening, a little before six: the being (blond, in blue) at home with
 Ingrid, Marit, Tobias and Nora, as the owner sees it through the Godot visit client. The
-log shows them speaking, by name. Placeholder house, rendered on a CPU;
+log shows them speaking, by name. Rendered by Godot's full renderer (on a CPU here);
 <code>python scripts/screenshots.py --scene household</code>.</i></sub></p>
 
 <table>
@@ -196,7 +197,7 @@ when the mirror is covered or the mark cannot be seen?
 </tr>
 </table>
 
-<sub><i>Placeholder house, rendered on a CPU (<code>python scripts/screenshots.py --scene mirror</code>).
+<sub><i>Rendered by Godot's full renderer (on a CPU here; <code>python scripts/screenshots.py --scene mirror</code>).
 The test's scorer passes a scripted oracle in the realistic world; a newborn brain does not
 pass it.</i></sub>
 
@@ -214,10 +215,12 @@ Its choices are still near uniform and its own words still noise; the page shows
 
 ## Its home
 
-The house in Oslo through its year, as Godot draws it today: the **placeholder house**,
-rendered on a CPU without the downloaded assets. On the world PC, `fetch_assets.py`
-replaces every surface and piece of furniture with CC0 scans
-([docs/houses.md](docs/houses.md); `python scripts/house_pictures.py` makes these again).
+The house in Oslo through its year, as the project draws it: painted panelling, pine
+floorboards, red cladding and snow, rendered by Godot's full renderer (global illumination,
+ambient occlusion, soft shadows), on a CPU here ([docs/houses.md](docs/houses.md);
+`python scripts/house_pictures.py` makes these again). Nothing in it comes from elsewhere;
+textures, models or figures of your own can take a surface's or a piece's place
+([your own files](docs/realistic-world.md#your-own-files)).
 
 <table>
 <tr>

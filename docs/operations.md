@@ -192,8 +192,9 @@ refused".
 .venv/bin/python -m brain.research.welfare --root /srv/hbp/research alerts -n 20
 ```
 
-Read every alert. A pause from a welfare rule lifts by itself after its next night's
-report; section 5 says when and how to lift one sooner.
+Read every alert. A pause from a welfare rule lifts by itself after its next night: when
+the night's first report reaches the record's writer between 01:00 and 05:00 by the writer's
+own clock (a `welfare.lifted` row says so). Section 5 says when and how to lift one sooner.
 
 **6. What it changed in itself.**
 
@@ -385,7 +386,13 @@ longer name has to be listed in `HBP_HOME_NAMES` in `/etc/hbp/life.env`.
 When a welfare rule ends sessions (sustained pain: 0.6 or more for 30 s; distress:
 valence -0.6 or lower with arousal 0.7 or higher for 60 s), any protocol in progress
 stops, researchers see the alert, and **no research session may begin until after the
-entity's next night**. The pause is kept in the record and survives restarts. Other
+entity's next night**. The pause is kept in the record and survives restarts. Its next
+night is judged by the record's writer, by its own clock: the night's first report arriving
+between 01:00 and 05:00 in the house's time lifts it (a `welfare.lifted` row); a report at
+any other hour lifts nothing, and the writer notes so. If you run the life with another
+`--window`, give the writer the same one (`HBP_NIGHT_WINDOW` in its settings, or
+`--night-window`); a night that runs outside it (a shrunk window for a test, accelerated
+days) leaves the pause for you to lift. Other
 rules (falling health, high disturbance, a session getting steadily worse) only alert.
 Whether an alert should also wake you, or stop the life, is still your open decision
 ([research/governance.md](research/governance.md), decision 4).

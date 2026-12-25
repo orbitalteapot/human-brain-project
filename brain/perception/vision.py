@@ -21,7 +21,7 @@ projector downstream does not care which produced them.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Optional, Protocol
+from typing import Protocol
 
 import torch
 import torch.nn as nn

@@ -284,7 +284,8 @@ def open_research(args, log: Callable[[str], None] = print):
     hz = float(getattr(args, "research_state_hz", 1.0) or 0.0)
     socket = getattr(args, "research_socket", None)          # the record's writer process
     try:
-        capture = open_capture(root, state_hz=hz, log=log, welfare=True, socket=socket)
+        capture = open_capture(root, state_hz=hz, log=log, welfare=True, socket=socket,
+                               night=getattr(args, "window", None))
     except RecordLocked as error:
         raise SystemExit(f"Not living: {error}. One process writes the research record; stop "
                          f"the other, or pass --research-root (or --no-research).") from error

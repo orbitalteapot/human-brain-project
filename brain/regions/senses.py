@@ -7,7 +7,8 @@ sense and the core is built here, and nothing else does.
 
 **Vision** hands the core
 
-* ``latent``        ``[B, D]``      the window's scene summary (audio-visual alignment)
+* ``latent``        ``[B, D]``      the window's scene summary (audio-visual alignment;
+                                    without hearing, the frames' scenes averaged)
 * ``slots_last``    ``[B, K, D]``   the object slots of the window's last frame (the
                                     workspace, slot dynamics)
 * ``slots_mean``    ``[B, K, D]``   each slot averaged over the window's frames (word-

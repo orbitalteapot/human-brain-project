@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
-import json
 import sys
 from pathlib import Path
 
@@ -46,7 +45,6 @@ def main() -> None:
     for name, _ in OWNERSHIP:
         parser.add_argument(f"--{name}", type=Path, default=Path(f"checkpoints/{name}.pt"))
     parser.add_argument("--out", type=Path, default=Path("checkpoints/brain.pt"))
-    parser.add_argument("--set", action="append", metavar="field=value")
     args = parser.parse_args()
 
     sources = [(name, getattr(args, name)) for name, _ in OWNERSHIP]

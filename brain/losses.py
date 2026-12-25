@@ -223,13 +223,6 @@ def language_production_loss(
     )
 
 
-def language_model_loss(logits: torch.Tensor, tokens: torch.Tensor) -> torch.Tensor:
-    """Plain next-byte cross-entropy over contiguous prose — reading for its own sake."""
-    return F.cross_entropy(
-        logits[:, :-1].reshape(-1, logits.shape[-1]).float(), tokens[:, 1:].reshape(-1)
-    )
-
-
 def bits_per_byte(loss: torch.Tensor) -> torch.Tensor:
     """Convert a natural-log cross-entropy to bits/byte, the comparable reading metric."""
     return loss / torch.log(torch.tensor(2.0, device=loss.device))

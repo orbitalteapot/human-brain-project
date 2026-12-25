@@ -241,14 +241,19 @@ def test_without_a_host_and_without_the_flag_nothing_frozen_is_built_here(video_
 
     import argparse
 
+    from brain.regionparallel.server import DEFAULT_REGION_PORT
+
     monkeypatch.setenv("BRAIN_DEVICES", str(tmp_path / "devices.json"))
     parser = add_feature_arguments(argparse.ArgumentParser())
     assert parser.parse_args([]).encode_on_coordinator is False       # off by default
     cfg = borrowed()
     before = frozen.constructed()
-    source, server = start_features(parser.parse_args(["--feature-wait", "0"]), cfg,
+    # A free port (0), never the feature port's default: whatever else holds 47476 (a
+    # training run, another test run on the machine) must not fail this.
+    source, server = start_features(parser.parse_args(["--feature-wait", "0", "--feature-port", "0"]), cfg,
                                     torch.device("cpu"), video_file, log=lambda _: None)
     try:
+        assert server.address[1] not in (0, DEFAULT_REGION_PORT)
         assert isinstance(source, HostFeatures) and source.pool.local_device is None
         assert source.pool.missing() == ["vision", "hearing"]
         trainer = trainer_for(cfg, source)

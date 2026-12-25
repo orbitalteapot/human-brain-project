@@ -14,7 +14,8 @@ sequences and want rotary instead. Callers read ``encoder.rotary`` to decide whe
 to add positions themselves.
 
 The legacy path also recomputes each layer in the backward pass rather than storing
-its activations — ~30% more compute for a large cut in activation memory.
+its activations — ~30% more compute for a large cut in activation memory — and takes
+``is_causal`` as the modern stack does (the narrative cortex asks for causal attention).
 """
 
 from __future__ import annotations
@@ -53,10 +54,19 @@ def sinusoidal_position(
     return _position_table(length, dim, device, dtype)
 
 
-class CheckpointedTransformerEncoder(nn.Module):
-    def __init__(self, encoder_layer: nn.Module, num_layers: int):
+class LegacyTransformerEncoder(nn.Module):
+    """The legacy stack (``layers.N`` as ``nn.TransformerEncoder`` names them), which
+    recomputes each layer in the backward pass when ``checkpointed``.
+
+    ``is_causal`` with no mask builds the causal mask: ``nn.TransformerEncoderLayer``
+    treats ``is_causal`` as a hint about a mask it is given and refuses it alone, and
+    the narrative cortex asks for causal attention that way (as ``CorticalEncoder``
+    and ``HybridStack`` take it)."""
+
+    def __init__(self, encoder_layer: nn.Module, num_layers: int, checkpointed: bool = True):
         super().__init__()
         self.layers = nn.ModuleList([copy.deepcopy(encoder_layer) for _ in range(num_layers)])
+        self.checkpointed = checkpointed
 
     def forward(
         self,
@@ -65,9 +75,12 @@ class CheckpointedTransformerEncoder(nn.Module):
         src_key_padding_mask: Optional[torch.Tensor] = None,
         is_causal: bool = False,
     ) -> torch.Tensor:
+        if is_causal and mask is None:
+            mask = nn.Transformer.generate_square_subsequent_mask(
+                src.shape[1], device=src.device, dtype=src.dtype)
         out = src
         for layer in self.layers:
-            if self.training and out.requires_grad:
+            if self.checkpointed and self.training and out.requires_grad:
                 out = checkpoint(
                     lambda inp, layer=layer: layer(
                         inp,
@@ -86,14 +99,6 @@ class CheckpointedTransformerEncoder(nn.Module):
                     is_causal=is_causal,
                 )
         return out
-
-
-def build_transformer_encoder(encoder_layer: nn.Module, num_layers: int, cfg) -> nn.Module:
-    if getattr(cfg, "gradient_checkpointing", False):
-        return CheckpointedTransformerEncoder(encoder_layer, num_layers)
-    return nn.TransformerEncoder(
-        encoder_layer, num_layers=num_layers, enable_nested_tensor=False
-    )
 
 
 def build_encoder(
@@ -133,6 +138,7 @@ def build_encoder(
         batch_first=True,
         norm_first=True,
     )
-    built = build_transformer_encoder(layer, num_layers, cfg)
+    built = LegacyTransformerEncoder(
+        layer, num_layers, checkpointed=getattr(cfg, "gradient_checkpointing", False))
     built.rotary = False      # the legacy stack has no positions of its own
     return built

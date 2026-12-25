@@ -37,8 +37,8 @@ import torch
 from world.api import TICK_SECONDS, VERBS, Action, Observation, WorldClient
 
 from . import activities, caregiver
-from .senses import (EFFERENCE, LOCOMOTION, MAX_LOOK, Moment, Perceiver, body_change, change,
-                     drive, efference, frame_of, stack)
+from .senses import (LOCOMOTION, MAX_LOOK, Moment, Perceiver, body_change, change, drive,
+                     efference, frame_of, stack)
 
 #: Reward scales.
 HOMEOSTASIS = 3.0

@@ -51,7 +51,7 @@ motor cortex, forward model and self read; the body's own mapping is re-learned 
 babbling and self-observation, and agency and body ownership — which drop with the move
 — are measured coming back ([docs/body-change.md](body-change.md)).
 
-![The owner's view in the realistic world (placeholder geometry)](life-owner-view.png)
+![The owner's view in the realistic world: the house as the project draws it, rendered by Godot's full renderer (on a CPU here)](life-owner-view.png)
 
 **Research.** Researchers visit it in the house and analyse a tamper-evident record of
 everything it lived (`docs/research/`: the record, capture, protocols, analysis,

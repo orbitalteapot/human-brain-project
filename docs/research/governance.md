@@ -440,12 +440,24 @@ line, so worse-then-better is not "steadily worse".
      session ended, writes `{"do": "stopped", "reason": "welfare"}` and asks nothing more;
    - **no new research session may begin until after the entity's next night**: the API
      answers 423 with the reason in words, and `ResearchRecord.begin` refuses the same
-     way (`ResearchPaused`). The pause is read from the record: a `welfare` row that ended
-     sessions, later than the newest night `report` row. It survives restarts. The next
-     night's report lifts it; the owner can lift it sooner, on the life's machine, with
+     way (`ResearchPaused`). The pause is read from the record, from rows only the writer
+     writes: a `welfare` row that ended sessions, unless a `welfare.lifted` or
+     `welfare.resume` row came after it. It survives restarts.
+   - **the next night lifts it, by the writer's clock.** The night's `report` row is the
+     life's own, so it lifts nothing by being there: the record's writer judges it as it
+     arrives, by its own clock on the house's wall clock (Europe/Oslo, `world/locale.json`).
+     Only the first report of a night that arrives inside the night (01:00-05:00, or the
+     window the writer is given: `--night-window`, `$HBP_NIGHT_WINDOW`), after the welfare
+     row, lifts the pause; the writer then writes a `welfare.lifted` row (`{"by": "night",
+     "night", "report", "at", "zone", "window", "paused_by", "rule"}`). A report at another
+     hour, or a second one the same night, is kept as a plain row, and the writer adds a
+     `note` saying it lifted nothing, and why. A time in the row itself is never read: the
+     writer gives every row its time (`docs/security-review.md`, H1). A night run outside
+     the window (accelerated days, a shrunk window for a test) does not lift it.
+   - **the owner can lift it sooner**, on the life's machine, with
      `python -m brain.research.recorder resume --reason TEXT` where the record has its own
      writer, else `python -m brain.research resume --life http://127.0.0.1:8080 --reason
-     TEXT`; either writes a `welfare.resume` row with the reason.
+     TEXT`; either writes a `welfare.resume` row with the reason. Only the owner can.
 
 A rule that raises an error is noted in the record once and stops. The other rules keep
 watching, and the listener is never dropped.

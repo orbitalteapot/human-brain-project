@@ -1,7 +1,8 @@
 # Pictures of the designed house as a Norwegian house, in summer and winter: a world with a
 # date, rendered from cameras placed in it. scripts/house_pictures.py runs it (under Xvfb
-# with the opengl3 driver where there is no display) and puts the chosen ones in docs/.
-#   godot --path world/realistic --rendering-driver opengl3 --script THIS -- OUTDIR [names]
+# where there is no display; Vulkan, Godot's full renderer, where it works) and puts the
+# chosen ones in docs/. THIS is the script's absolute path:
+#   godot --path world/realistic --rendering-driver vulkan --script THIS -- OUTDIR [quality=high] [names]
 # Each shot: the date and hour, the weather's seed (a snow shower on 22 January with seed 2),
 # the fire lit or not, the rooms' lamps lit, and where the camera stands and looks (plan
 # metres, height).
@@ -31,10 +32,10 @@ func _initialize() -> void:
 	_main()
 
 
-func _options(shot: Dictionary) -> Dictionary:
+func _options(shot: Dictionary, quality: String) -> Dictionary:
 	return {"clock": "sim", "start": shot["start"], "day": 1, "date": shot["date"], "speed": 1.0,
 		"seed": int(shot.get("seed", 0)), "people": false, "weather": bool(shot.get("weather", false)),
-		"reveal_reflections": true, "quality": "medium", "placeholders": true, "no_view": true, "sun": "auto",
+		"reveal_reflections": true, "quality": quality, "placeholders": true, "no_view": true, "sun": "auto",
 		"mind": "template", "mind_model": "local", "mind_key_env": "", "lockstep": true, "smooth": false,
 		"library": "", "household": "", "body": "", "sensors": "", "home": "", "vary": false, "vary_seed": 0,
 		"vary_level": 0.5, "vary_every": "day"}
@@ -44,7 +45,13 @@ func _main() -> void:
 	await process_frame
 	var argv := OS.get_cmdline_user_args()
 	var out := argv[0]
-	var only := argv.slice(1)
+	var only := []
+	var quality := "high"                       # the world's own default (main.gd)
+	for word in argv.slice(1):
+		if word.begins_with("quality="):
+			quality = word.trim_prefix("quality=")
+		else:
+			only.append(word)
 	DisplayServer.window_set_size(Vector2i(1280, 720))
 	for shot in SHOTS:
 		if not only.is_empty() and not only.has(shot["name"]):
@@ -52,7 +59,7 @@ func _main() -> void:
 		var world = WorldScript.new()
 		root.add_child(world)
 		world.lockstep = true
-		world.setup(_options(shot))
+		world.setup(_options(shot, quality))
 		if bool(shot.get("fire", false)):
 			world.set_fire(true)
 		for id in shot.get("lights", []):        # the rooms' lamps lit (a winter evening)
