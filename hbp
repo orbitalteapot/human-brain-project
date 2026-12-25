@@ -2013,8 +2013,10 @@ def code_writer_lines(cfg: dict, home: Path, docker: Docker) -> List[str]:
         status = _last_json(exec_in(cfg, home, docker, "code-writer", ["python", "-m", "world.code_writer", "status",
                                                                         "--config", "/etc/hbp/code-writer.toml"]))
         budget, used = status.get("budget") or {}, status.get("tonight") or {}
+        if not used.get("requests") and (status.get("last") or {}).get("night"):
+            used = status["last"]                  # by day: the newest night that used it
         if status:
-            return ["", f"Code writer ({status.get('model')}), the night of {status.get('night')}: "
+            return ["", f"Code writer ({status.get('model')}), the night of {used.get('night') or status.get('night')}: "
                         f"{used.get('requests', 0)} of {budget.get('requests')} requests, {used.get('input_tokens', 0):,} of "
                         f"{budget.get('input_tokens', 0):,} input tokens ({used.get('cache_read_input_tokens', 0):,} read from "
                         f"the cache), {used.get('output_tokens', 0):,} of {budget.get('output_tokens', 0):,} output tokens"]

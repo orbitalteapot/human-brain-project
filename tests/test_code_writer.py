@@ -352,6 +352,9 @@ def test_the_relay_refuses_by_day_and_nothing_leaves(rig, tmp_path):
     status = one.client.status()
     assert status["open"] is False and status["night"] is None and status["configured"]
     assert "closed by day" in one.client.unavailable()
+    assert code_relay.status_lines(status) == [
+        "Code writer: closed by day (open 01:00-05:00 Europe/Oslo); no night has used it yet: 0 of 5 requests, 0 of "
+        "250,000 input tokens (0 read from the cache), 0 of 60,000 output tokens"]
     found = one.rows()
     assert [r["data"]["code"] for r in found] == ["day", "day"] and "exchange" not in found[0]["data"]
 
@@ -419,6 +422,8 @@ def test_the_budget_stops_the_night_on_both_machines(rig):
     fourth = _write(one.client)
     assert fourth["refused"] and fourth["code"] == "budget" and "3 of 3 requests" in fourth["reason"]
     assert len(call.seen) == 3
+    assert code_relay.status_lines(one.relay.status())[0].startswith(
+        "Code writer: tonight (2027-01-15): 3 of 3 requests")          # a refused one is not counted
     # The gateway's machine keeps the same budget by its own night: three requests there too.
     assert one.writer.ledger.tonight(one.writer.night())["requests"] == 3
     # Output: 60,000 a night, the most one answer may be what is left.

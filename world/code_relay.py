@@ -343,6 +343,7 @@ class CodeRelay:
                 "configured": bool(there.get("configured")), "reachable": bool(there.get("reachable")),
                 "why": there.get("why") or "", "model": there.get("model") or "", "budget": asdict(budget),
                 "prices": there.get("prices") or {}, "tonight": self.ledger.tonight(key) if night else {},
+                "last": self.ledger.latest(),
                 "there": {"night": there.get("night"), "tonight": there.get("tonight")}}
 
     def write(self, op: str, request: Dict[str, Any]) -> Dict[str, Any]:
@@ -689,15 +690,17 @@ def status_lines(status: Dict[str, Any]) -> List[str]:
         return [f"Code writer: not reachable ({status.get('why')})"]
     if not status.get("configured"):
         return [f"Code writer: not configured on the gateway PC ({status.get('why')})"]
-    budget, used = status.get("budget") or {}, status.get("tonight") or {}
-    there = (status.get("there") or {}).get("tonight") or {}
-    when = f"tonight ({status['night']})" if status.get("open") else f"closed by day (open {status.get('window')})"
-    shown = used if status.get("open") else there
-    return [f"Code writer: {when}; " + (
+    budget = status.get("budget") or {}
+    if status.get("open"):
+        when, shown = f"tonight ({status['night']})", status.get("tonight") or {}
+    else:
+        shown = status.get("last") or {}
+        when = f"closed by day (open {status.get('window')}); " + (
+            f"its last night ({shown['night']})" if shown.get("night") else "no night has used it yet")
+    return [f"Code writer: {when}: " + (
         f"{shown.get('requests', 0)} of {budget.get('requests')} requests, {shown.get('input_tokens', 0):,} of "
         f"{budget.get('input_tokens', 0):,} input tokens ({shown.get('cache_read_input_tokens', 0):,} read from the "
-        f"cache), {shown.get('output_tokens', 0):,} of {budget.get('output_tokens', 0):,} output tokens"
-        + ("" if status.get("open") else " (its last night, as the gateway PC counts it)"))]
+        f"cache), {shown.get('output_tokens', 0):,} of {budget.get('output_tokens', 0):,} output tokens")]
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:

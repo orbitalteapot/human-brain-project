@@ -460,6 +460,14 @@ class Ledger:
         with self._lock:
             return dict(self._nights.get(night) or self._empty())
 
+    def latest(self) -> Dict[str, Any]:
+        """The newest night it kept, with its use (``{}`` when none)."""
+        with self._lock:
+            if not self._nights:
+                return {}
+            night = max(self._nights)
+            return {"night": night, **self._nights[night]}
+
     def _save(self) -> None:
         if self.path is None:
             return
@@ -616,6 +624,7 @@ class CodeWriter:
         problem = self.unconfigured()
         return {"protocol": PROTOCOL, "configured": not problem, "why": problem, "model": self.model,
                 "budget": asdict(self.budget), "night": night, "tonight": self.ledger.tonight(night),
+                "last": self.ledger.latest(),
                 "prices": {"input": float(self.config["price_in"]), "output": float(self.config["price_out"])},
                 "effort": self.config["effort"], "fallbacks": bool(self.config["fallbacks"])}
 
