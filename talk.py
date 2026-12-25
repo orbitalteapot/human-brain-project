@@ -248,8 +248,10 @@ def main(argv=None, read=input) -> None:
         mind.tuner.memory_budget_bytes = args.memory_budget_gb * 1e9
     held, why = containment.available()
     if args.self_change == "auto" or toolbox.self_approval:
+        where = containment.choose() if not held else containment.Where(containment.HERE, why)
         print(f"Containment {'holds' if held else 'does NOT hold'}: {why}"
-              + ("" if held else " — its changes and helpers will wait for you."))
+              + ("" if held else " — its changes are tested in the gate container; its helpers will wait for you."
+                 if where.place == containment.GATE else " — its changes and helpers will wait for you."))
     if research is not None:                        # research
         research.watch_model(brain)
         research.watch_toolbox(toolbox)

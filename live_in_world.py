@@ -318,9 +318,10 @@ def self_change_mode(args) -> str:
 
 
 def say_self_change(args, log: Callable[[str], None] = print) -> str:
-    """At the start, the gate's own probe of its sandbox (``containment.available()``, the
-    answer every later change is weighed with): what becomes of a change to its code and of
-    a helper it approves itself, and why. Returns the mode the gate will act in."""
+    """At the start, the gate's own probe of its sandbox (``containment.choose()``, the answer
+    every later change is weighed with): where a change to its code is tested (here, or in the
+    gate container beside the life), what becomes of it and of a helper it approves itself,
+    and why. Returns the mode the gate will act in."""
     from brain.guard import containment
 
     mode = self_change_mode(args)
@@ -328,14 +329,21 @@ def say_self_change(args, log: Callable[[str], None] = print) -> str:
     if mode != "auto" and not approval:
         log(f"[self-change] {mode}, as the owner set it; its helpers wait for the owner too")
         return mode
-    held, why = containment.available()
-    if held:
-        log(f"[self-change] containment holds ({why}): "
+    where = containment.choose()
+    if where.place == containment.HERE:
+        log(f"[self-change] containment holds ({where.why}): "
             + ("a change to its code that passes the whole suite, run contained, is kept (auto)"
                if mode == "auto" else f"changes to its code: {mode}, as the owner set it")
             + ("; its helpers run contained" if approval else ""))
         return mode
-    log(f"[self-change] containment does NOT hold here ({why}): a change to its code waits for "
+    if where.place == containment.GATE:
+        log(f"[self-change] containment holds in the gate container, not here ({where.why}): "
+            + ("a change to its code that passes the whole suite, run contained there, is kept (auto)"
+               if mode == "auto" else f"changes to its code: {mode}, as the owner set it")
+            + ("; a helper it writes waits for the owner (helpers run only in its own containment)"
+               if approval else ""))
+        return mode
+    log(f"[self-change] containment does NOT hold here ({where.why}): a change to its code waits for "
         f"the owner (propose, not {mode})" + (" and so does a helper it writes" if approval else "")
         + " (docs/self-change.md)")
     return "propose" if mode == "auto" else mode

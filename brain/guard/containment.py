@@ -40,6 +40,13 @@ container, Docker's default seccomp and AppArmor profiles refuse them, and the l
 container has its own for this: deploy/container/README.md), the probe fails and the
 callers fall back to asking a person — autonomy is only granted where containment
 actually holds. ``python -m brain.guard.containment`` runs the probe and says why.
+
+**Where it runs** (``choose()``): here, where this probe holds; else, in the containers, in
+the gate container beside the life (``sidecar.py``: no GPU, no network, nothing mounted over
+its ``/proc``, the same profiles), where that one answers and its own probe holds; else
+nowhere, and the self-change gate asks a person. A GPU driver's hook that mounts over part of
+the life's ``/proc`` (NVIDIA's legacy hook mounts ``/proc/driver/nvidia``) is what makes the
+second place needed. A contained run's output is capped (its end is kept).
 """
 
 from __future__ import annotations
@@ -47,10 +54,12 @@ from __future__ import annotations
 import functools
 import os
 import shutil
+import signal
 import site
 import subprocess
 import sys
 import tempfile
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
@@ -227,8 +236,16 @@ def python_paths() -> List[Path]:
 REPOSITORY = Path(__file__).resolve().parents[2]
 
 
+#: Where the life stages runs for the gate container (deploy/compose.selfchange.yaml): its own
+#: copies of its code, hidden from a box made here as well.
+STAGE_ENV = "HBP_GATE_STAGE"
+
+
 def default_hidden() -> List[Path]:
-    return [Path(p) for p in {str(Path.home()), "/root", "/home", str(REPOSITORY)} if Path(p).exists()]
+    paths = {str(Path.home()), "/root", "/home", str(REPOSITORY)}
+    if os.environ.get(STAGE_ENV):
+        paths.add(os.environ[STAGE_ENV])
+    return [Path(p) for p in paths if Path(p).exists()]
 
 
 def command(argv: Sequence[str], box: Path, hide: Sequence[Path] = (),
@@ -252,23 +269,87 @@ def inside(index: int) -> str:
     return f"/mnt/w/{index}"
 
 
+#: The most of a contained run's output kept, per stream: its end, where a test run says how
+#: it went. Code that prints without end cannot fill the memory of whoever ran it.
+OUTPUT_LIMIT = 1 << 20
+
+
+def _drain(stream, limit: int, into: List[Tuple[bytes, int]]) -> None:
+    """Read ``stream`` to its end, keeping at most its last ``limit`` bytes."""
+    kept = bytearray()
+    total = 0
+    while True:
+        chunk = stream.read(1 << 16)
+        if not chunk:
+            break
+        total += len(chunk)
+        kept += chunk
+        if len(kept) > limit:
+            del kept[:len(kept) - limit]
+    into.append((bytes(kept), total))
+
+
+def _feed(stream, data: bytes) -> None:
+    try:
+        stream.write(data)
+    except (BrokenPipeError, OSError):
+        pass
+    finally:
+        try:
+            stream.close()
+        except OSError:
+            pass
+
+
+def _text(drained: List[Tuple[bytes, int]]) -> str:
+    if not drained:
+        return ""
+    kept, total = drained[0]
+    text = kept.decode("utf-8", "replace")
+    if total > len(kept):
+        text = f"[... the first {total - len(kept)} bytes are not kept ...]\n" + text
+    return text
+
+
 def run(argv: Sequence[str], box: Path, hide: Sequence[Path] = (), timeout: float = 600.0,
         env: Optional[Dict[str, str]] = None, input: Optional[str] = None,
-        tmp_size: str = "1g") -> Contained:
-    """Run ``argv`` contained. The environment is only what is passed, plus PATH."""
+        tmp_size: str = "1g", output_limit: int = OUTPUT_LIMIT) -> Contained:
+    """Run ``argv`` contained. The environment is only what is passed, plus PATH. Of each of
+    its output streams the last ``output_limit`` bytes are kept."""
     box = Path(box)
     box.mkdir(parents=True, exist_ok=True)
     clean = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "LANG": "C.UTF-8"}
     clean.update(env or {})
+    process = subprocess.Popen(command(argv, box, hide, tmp_size), env=clean, start_new_session=True,
+                               stdin=subprocess.PIPE if input is not None else subprocess.DEVNULL,
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    out: List[Tuple[bytes, int]] = []
+    err: List[Tuple[bytes, int]] = []
+    threads = [threading.Thread(target=_drain, args=(process.stdout, output_limit, out), daemon=True),
+               threading.Thread(target=_drain, args=(process.stderr, output_limit, err), daemon=True)]
+    if input is not None:
+        threads.append(threading.Thread(target=_feed, args=(process.stdin, input.encode("utf-8")), daemon=True))
+    for thread in threads:
+        thread.start()
+    timed_out = False
     try:
-        done = subprocess.run(command(argv, box, hide, tmp_size), input=input, env=clean,
-                              capture_output=True, text=True, timeout=timeout,
-                              start_new_session=True)
-        return Contained(done.returncode, done.stdout, done.stderr)
-    except subprocess.TimeoutExpired as expired:
-        return Contained(-9, (expired.stdout or b"").decode("utf-8", "replace")
-                         if isinstance(expired.stdout, bytes) else (expired.stdout or ""),
-                         "timed out", timed_out=True)
+        process.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+    finally:
+        if process.poll() is None:
+            # Its whole process group; unshare's --kill-child takes the box's PID namespace
+            # (and everything in it) with it.
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except OSError:
+                process.kill()
+            process.wait()
+    for thread in threads:
+        thread.join(timeout=30)
+    if timed_out:
+        return Contained(-9, _text(out), "timed out", timed_out=True)
+    return Contained(process.returncode, _text(out), _text(err))
 
 
 def mounts_over_proc(mountinfo: str = "/proc/self/mountinfo") -> List[str]:
@@ -343,22 +424,111 @@ def available() -> Tuple[bool, str]:
                       "memory or runtime sockets, no network, no capabilities")
 
 
+# ------------------------------------------------------------------ where it runs
+HERE, GATE = "here", "gate container"
+
+
+@dataclass(frozen=True)
+class Where:
+    """Where contained work runs: ``HERE``, in the ``GATE`` container, or nowhere (``""``),
+    and why."""
+    place: str
+    why: str
+
+    def __bool__(self) -> bool:
+        return bool(self.place)
+
+
+class Unavailable(RuntimeError):
+    """Containment holds nowhere it could run, or the place chosen could not take the run."""
+
+
+def _where(why: str, gate: Optional[Tuple[bool, str]]) -> Where:
+    """Where, when this place's own probe did not hold (``why``), from the gate container's
+    answer (None: there is none here)."""
+    if gate is None:
+        return Where("", why)
+    if gate[0]:
+        return Where(GATE, f"its own containment does not hold here ({why}); the gate container's does "
+                           f"({gate[1]})")
+    return Where("", f"{why}; and the gate container: {gate[1]}")
+
+
+def _gate_answer() -> Optional[Tuple[bool, str]]:
+    from . import sidecar
+
+    gate = sidecar.Sidecar.from_environment()
+    return None if gate is None else gate.probe()
+
+
+def choose() -> Where:
+    """Here, where this probe holds; else the gate container, where it answers and its own
+    probe holds (it is asked each time: it may have started since); else nowhere."""
+    held, why = available()
+    if held:
+        return Where(HERE, why)
+    return _where(why, _gate_answer())
+
+
+def run_in(where: Where, argv: Sequence[str], box: Path, hide: Sequence[Path] = (), timeout: float = 600.0,
+           env: Optional[Dict[str, str]] = None, tmp_size: str = "1g") -> Contained:
+    """``run`` where ``choose()`` said: here, or in the gate container (a copy of ``box``,
+    which it hides its own things from; ``hide`` names this machine's, which are not there).
+    ``Unavailable`` when neither."""
+    if where.place == HERE:
+        return run(argv, box, hide=hide, timeout=timeout, env=env, tmp_size=tmp_size)
+    if where.place == GATE:
+        from . import sidecar
+
+        gate = sidecar.Sidecar.from_environment()
+        if gate is None:
+            raise Unavailable("the gate container is not configured here")
+        try:
+            return gate.run(argv, box, env=env, timeout=timeout, tmp_size=tmp_size)
+        except sidecar.SidecarError as error:
+            raise Unavailable(str(error)) from None
+    raise Unavailable(where.why or "containment does not hold here")
+
+
+def report() -> Dict[str, object]:
+    """What the probe found, for ``./hbp check`` and the life's start: this place's own probe,
+    what covers ``/proc`` here, and where contained work runs (with the gate container's own
+    answer when it was asked)."""
+    held, why = available()
+    out: Dict[str, object] = {"held": held, "why": why, "over_proc": mounts_over_proc()}
+    if held:
+        out.update(where=HERE, where_why=why)
+        return out
+    gate = _gate_answer()
+    if gate is not None:
+        out["gate"] = {"held": gate[0], "why": gate[1]}
+    where = _where(why, gate)
+    out.update(where=where.place, where_why=where.why)
+    return out
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
-    """``python -m brain.guard.containment``: probe it here and say so (``./hbp check`` runs
-    this in the life's container). Exit status 0 when it holds."""
+    """``python -m brain.guard.containment``: probe it here and say so, and where contained
+    work runs (``./hbp check`` runs this in the life's container). Exit status 0 when it runs
+    somewhere: here, or in the gate container."""
     import argparse
 
     parser = argparse.ArgumentParser(prog="python -m brain.guard.containment", description=main.__doc__)
-    parser.add_argument("--json", action="store_true", help="one line of JSON: {held, why}")
+    parser.add_argument("--json", action="store_true",
+                        help="one line of JSON: {held, why, over_proc, where, where_why, gate}")
     args = parser.parse_args(argv)
-    held, why = available()
+    found = report()
     if args.json:
         import json
 
-        print(json.dumps({"held": held, "why": why}))
+        print(json.dumps(found))
     else:
-        print(f"containment {'holds' if held else 'does NOT hold'}: {why}")
-    return 0 if held else 1
+        print(f"containment {'holds' if found['held'] else 'does NOT hold'} here: {found['why']}")
+        gate = found.get("gate")
+        if isinstance(gate, dict):
+            print(f"the gate container's {'holds' if gate['held'] else 'does NOT hold'}: {gate['why']}")
+        print(f"contained work runs: {found['where'] or 'nowhere (a person is asked)'}")
+    return 0 if found["where"] else 1
 
 
 if __name__ == "__main__":
