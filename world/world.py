@@ -318,7 +318,8 @@ class World(WorldClient):
         self._sim_first_date = (dt.date.fromisoformat(date) if isinstance(date, str) else date) \
             if clock == "sim" else None
         self.tick = 0
-        self.place = place or default_place()
+        # Its own copy of the house: worlds built from one Place do not share its doors.
+        self.place = place.own() if place is not None else default_place()
         self.eyes = eyes
         self.view_size = view_size
         self.reveal_reflections = reveal_reflections

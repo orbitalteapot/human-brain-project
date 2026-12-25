@@ -25,9 +25,10 @@ is drawn from a copy of it, so the being's view and the owner's map cannot disag
 
 from __future__ import annotations
 
+import copy
 import json
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -184,6 +185,15 @@ class Place:
     name: str = "designed"
     spots: Dict[str, object] = field(default_factory=dict)
     info: Dict[str, object] = field(default_factory=dict)
+
+    def own(self) -> "Place":
+        """A copy for one world. Its doors, mirrors, furniture, rooms and notes are its own, so
+        what one world opens, locks, covers, lights or moves is not carried into the next world
+        built from the same Place. The walls, the paths and the things' specs are only read,
+        and are shared."""
+        return replace(self, doors=[replace(d) for d in self.doors], mirrors=[replace(m) for m in self.mirrors],
+                       furniture=[copy.deepcopy(f) for f in self.furniture], zones=[replace(z) for z in self.zones],
+                       spots=dict(self.spots), info=copy.deepcopy(self.info))
 
     def zone_at(self, x: float, y: float) -> str:
         for zone in self.zones:

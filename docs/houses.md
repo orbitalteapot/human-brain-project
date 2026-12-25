@@ -353,7 +353,9 @@ without it the house is drawn from its description).
 little, so it does not learn one picture of its real home either.
 
 In Python: `world.place.load_place("flat")` (or `world.homes.place_for("flat", vary=...)`)
-and `World(place=..., people=False)`.
+and `World(place=..., people=False)`. Each world takes its own copy of the place's doors,
+mirrors, furniture and rooms (`Place.own`), so one loaded home can build many worlds: a door
+opened or locked in one is shut and unlocked, as built, in the next.
 
 ## Moving in
 
