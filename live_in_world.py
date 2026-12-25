@@ -1581,10 +1581,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     living = Living(args, cfg, device)
     if args.port:
         from brain.interface import create_app, serve
+        from brain.interface.server import PAGE_TOKEN_NAME, page_token
+        from brain.research.record import DEFAULT_ROOT
 
+        # The owner's page token, as run_life.py's: research/.page-token beside the record
+        # (without it the page would ask for a token nobody was given).
+        root = getattr(living.research, "root", None) or DEFAULT_ROOT
         app = create_app(session=living.session, mode="live", mind=living.mind,
                          checkpoint=args.checkpoint, research=living.research,  # research
-                         learn_every=args.learn_every)
+                         learn_every=args.learn_every, page_token=page_token(root))
+        print(f"The owner's page token: {Path(root) / PAGE_TOKEN_NAME} (readable only by you)")
         threading.Thread(target=serve, args=(app, args.host, args.port), daemon=True).start()
 
     def typed() -> None:
