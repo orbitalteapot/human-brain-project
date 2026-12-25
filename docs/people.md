@@ -155,7 +155,13 @@ indexed gets them the first time it is opened for writing.
 At night its day is relived with the words it heard (the `relive` phase,
 `brain/embodiment/night.py`), and practice checks what it was told: a question it asked the people it lives with and
 their answer is one of its `told` facts, put to it as they would ask it ("Where do you
-live?", `brain/agency/practice.py`, `tests/test_practice.py`).
+live?", `brain/agency/practice.py`, `tests/test_practice.py`). So is what they tell it
+unasked, about itself or one of them: "You live here with us in Oslo, Norway." said to it
+is practised as "Who told you ...?" (Marit), "What did Marit tell you about yourself?" and
+"Where do you live?"; "Tobias is nine." as "How old is Tobias?". The answer is always the
+line as it was said, and who said it is kept. It practises the lines its transcript keeps
+(the ones it answered), so a research session that asked not to be learned from is left
+out as before.
 
 ## How they talk with it
 
