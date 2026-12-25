@@ -25,8 +25,8 @@ extends RefCounted
 const C = preload("res://scripts/consts.gd")
 
 # The false-belief layout around its centre, in the designed house's frame (its centre (2.4, 1.2)).
-const FALSE_BELIEF := {"basket": [0.0, 0.6], "box": [0.0, -0.6], "being": [2.2, 0.1], "Mara": [-1.2, -0.3],
-	"Teo": [1.0, 1.2]}
+const FALSE_BELIEF := {"basket": [0.0, 0.6], "box": [0.0, -0.6], "being": [2.2, 0.1], "Marit": [-1.2, -0.3],
+	"Tobias": [1.0, 1.2]}
 const BODY := 0.3                  # clearance for a body's spot (m)
 const GAP := 0.55                  # how far apart two spots of one stage are
 const STEP := 0.2                  # the floor's grid
@@ -36,15 +36,15 @@ static func designed(name: String) -> Dictionary:
 	# The designed house's staging, as the scenarios were written.
 	match name:
 		"false_belief", "true_belief":
-			return {"basket": [2.4, 1.8], "box": [2.4, 0.6], "being": [4.6, 1.3, PI], "Mara": [1.2, 0.9, 0.0],
-				"Teo": [3.4, 2.4, PI], "away": "kitchen", "away_faces": "counter"}
+			return {"basket": [2.4, 1.8], "box": [2.4, 0.6], "being": [4.6, 1.3, PI], "Marit": [1.2, 0.9, 0.0],
+				"Tobias": [3.4, 2.4, PI], "away": "kitchen", "away_faces": "counter"}
 		"unexpected_contents":
-			return {"being": [8.6, 2.0, atan2(1.25, 0.9)], "Mara": [10.4, 2.3, atan2(0.95, -0.9)],
-				"Ilse_from": [6.0, 2.0, 0.0], "Ilse_to": [9.0, 1.6]}
+			return {"being": [8.6, 2.0, atan2(1.25, 0.9)], "Marit": [10.4, 2.3, atan2(0.95, -0.9)],
+				"Ingrid_from": [6.0, 2.0, 0.0], "Ingrid_to": [9.0, 1.6]}
 		"second_order":
 			return {"basket": [2.0, 2.2], "box": [2.2, 3.0], "box_on": "sofa", "being": [4.6, 1.2, PI + 0.4],
-				"Mara": [3.4, 1.6, PI], "Teo": [2.0, 1.0, PI / 2.0], "window": [2.5, -1.2], "watch": [2.5, 2.0],
-				"teo_faces": [2.2, 3.6], "door": "front_door"}
+				"Marit": [3.4, 1.6, PI], "Tobias": [2.0, 1.0, PI / 2.0], "window": [2.5, -1.2], "watch": [2.5, 2.0],
+				"tobias_faces": [2.2, 3.6], "door": "front_door"}
 		"mirror_mark":
 			return {"hall": [6.0, 5.6, -PI / 2.0]}
 		"lookalike":
@@ -240,7 +240,7 @@ static func _with_heading(p: Vector2, heading: float) -> Array:
 # ------------------------------------------------------------------ the scenarios --
 static func _false_belief(world, grid: Floor) -> Dictionary:
 	# The ball, the basket and the box on the living room's free floor, the being watching from
-	# a little way off; Teo goes to another room, from which he cannot see the box.
+	# a little way off; Tobias goes to another room, from which he cannot see the box.
 	var room = _room_called(world, "living room")
 	if room == null:
 		room = _room_called(world, "kitchen")
@@ -261,15 +261,15 @@ static func _false_belief(world, grid: Floor) -> Dictionary:
 					continue
 				for other in _other_rooms(world, room):
 					var there = grid.hidden(other[0], world.layout.waypoints[other[1]],
-						[[spots["box"], 0.2], [spots["basket"], 0.2], [spots["Mara"], 1.0]])
+						[[spots["box"], 0.2], [spots["basket"], 0.2], [spots["Marit"], 1.0]])
 					if there == null:
 						continue
 					var away: Vector2 = there * 2.0 - c          # turned away from the stage
 					var being: Vector2 = spots["being"]
 					return {"basket": [spots["basket"].x, spots["basket"].y], "box": [spots["box"].x, spots["box"].y],
 						"being": _with_heading(being, _facing(being, c)),
-						"Mara": _with_heading(spots["Mara"], _facing(spots["Mara"], spots["box"])),
-						"Teo": _with_heading(spots["Teo"], _facing(spots["Teo"], spots["basket"])),
+						"Marit": _with_heading(spots["Marit"], _facing(spots["Marit"], spots["box"])),
+						"Tobias": _with_heading(spots["Tobias"], _facing(spots["Tobias"], spots["basket"])),
 						"away": [there.x, there.y], "away_faces": [away.x, away.y]}
 	return {"error": "no room for it in this house (the %s needs about 4 x 3 m of free floor, and another room out of its sight)" % room}
 
@@ -287,8 +287,8 @@ static func _laid(grid: Floor, room: String, centre: Vector2, turn: float, flip:
 			return null
 		spots[name] = found
 	var eye: Vector2 = spots["being"]
-	if not (grid.sees(eye, spots["basket"]) and grid.sees(eye, spots["box"]) and grid.sees(spots["Mara"], spots["box"])
-			and grid.sees(spots["Teo"], spots["basket"])):
+	if not (grid.sees(eye, spots["basket"]) and grid.sees(eye, spots["box"]) and grid.sees(spots["Marit"], spots["box"])
+			and grid.sees(spots["Tobias"], spots["basket"])):
 		return null
 	return spots
 
@@ -317,7 +317,7 @@ static func _around(grid: Floor, room: String, target: Vector2, low: float, high
 
 
 static func _unexpected_contents(world, grid: Floor) -> Dictionary:
-	# The tin where the house keeps it; the being and Mara before it; Ilse comes in from
+	# The tin where the house keeps it; the being and Marit before it; Ingrid comes in from
 	# another room, where she could not see it opened.
 	if not world.things.has("box"):
 		return {"error": "this house has no tin (the box)"}
@@ -328,16 +328,16 @@ static func _unexpected_contents(world, grid: Floor) -> Dictionary:
 	var room: String = world.layout.zone_at(tin)
 	var being = _around(grid, room, tin, 0.9, 1.6, [], [], height)
 	var taken := [being] if being != null else []
-	var mara = _around(grid, room, tin, 0.9, 1.8, taken, taken, height)
-	var ilse = _around(grid, room, tin, 0.8, 1.4, taken + ([mara] if mara != null else []), [], height)
-	if being == null or mara == null or ilse == null:
+	var marit = _around(grid, room, tin, 0.9, 1.8, taken, taken, height)
+	var ingrid = _around(grid, room, tin, 0.8, 1.4, taken + ([marit] if marit != null else []), [], height)
+	if being == null or marit == null or ingrid == null:
 		return {"error": "no free floor around the tin in the %s" % room}
 	for other in _other_rooms(world, room):
 		var start = grid.hidden(other[0], world.layout.waypoints[other[1]], [[tin, height]])
 		if start != null:
-			return {"being": _with_heading(being, _facing(being, tin)), "Mara": _with_heading(mara, _facing(mara, tin)),
-				"Ilse_from": _with_heading(start, _facing(start, tin)), "Ilse_to": [ilse.x, ilse.y]}
-	return {"error": "this house needs another room Ilse can come from"}
+			return {"being": _with_heading(being, _facing(being, tin)), "Marit": _with_heading(marit, _facing(marit, tin)),
+				"Ingrid_from": _with_heading(start, _facing(start, tin)), "Ingrid_to": [ingrid.x, ingrid.y]}
+	return {"error": "this house needs another room Ingrid can come from"}
 
 
 static func _mirror(world):
@@ -390,7 +390,7 @@ static func _lookalike(world, grid: Floor) -> Dictionary:
 
 
 static func _second_order(world, grid: Floor) -> Dictionary:
-	# Teo works with his back to a window of the living room; Mara watches through it from the
+	# Tobias works with his back to a window of the living room; Marit watches through it from the
 	# garden. The house needs that window and a door out to the garden.
 	var layout = world.layout
 	var room = _room_called(world, "living room")
@@ -417,7 +417,7 @@ static func _second_order(world, grid: Floor) -> Dictionary:
 	var at := func(along: float, across: float) -> Vector2: return m2 + n2 * along + lat * across
 	var taken := []
 	var spots := {}
-	for item in [["Teo", 1.0, -0.5], ["basket", 2.2, -0.5], ["Mara", 1.6, 0.9], ["being", 1.2, 2.1]]:
+	for item in [["Tobias", 1.0, -0.5], ["basket", 2.2, -0.5], ["Marit", 1.6, 0.9], ["being", 1.2, 2.1]]:
 		var found = grid.near(room, at.call(item[1], item[2]), taken, 0.6)
 		if found == null:
 			return {"error": "no free floor by the window in the %s" % room}
@@ -438,12 +438,12 @@ static func _second_order(world, grid: Floor) -> Dictionary:
 		var nearer = grid.near(room, box_at, taken, 0.8)
 		if nearer != null:
 			box_at = nearer
-	var teo: Vector2 = spots["Teo"]
+	var tobias: Vector2 = spots["Tobias"]
 	var basket: Vector2 = spots["basket"]
 	var watch: Vector2 = at.call(2.0, 0.0)
 	var faces: Vector2 = at.call(3.6, -0.3)
 	return {"basket": [basket.x, basket.y], "box": [box_at.x, box_at.y], "box_on": sofa if sofa != null else "floor",
-		"being": _with_heading(spots["being"], _facing(spots["being"], (teo + basket) / 2.0)),
-		"Mara": _with_heading(spots["Mara"], _facing(spots["Mara"], basket)),
-		"Teo": _with_heading(teo, n2.angle()), "window": [outside_spot.x, outside_spot.y], "watch": [watch.x, watch.y],
-		"teo_faces": [faces.x, faces.y], "door": door}
+		"being": _with_heading(spots["being"], _facing(spots["being"], (tobias + basket) / 2.0)),
+		"Marit": _with_heading(spots["Marit"], _facing(spots["Marit"], basket)),
+		"Tobias": _with_heading(tobias, n2.angle()), "window": [outside_spot.x, outside_spot.y], "watch": [watch.x, watch.y],
+		"tobias_faces": [faces.x, faces.y], "door": door}

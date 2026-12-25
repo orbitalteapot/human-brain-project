@@ -43,6 +43,7 @@ Read the first two before your first visit. The rest when you need them.
 |---|---|---|
 | What a visitor says if it sincerely asks what they are, or what it is | "That's a question for the owner." | [consent.md](consent.md), [../people.md](../people.md) |
 | What it is told about who a researcher is | Nothing | [governance.md](governance.md), decision 2 |
+| Where it lives, and in what language | Norway (Oslo unless the owner sets another place); the household is Norwegian and speaks English with it, and it learns where it lives from what it is told | [../people.md](../people.md), "Their days in Norway" |
 | How long people's data is kept | The life of the project; anyone may withdraw and be forgotten at any time | [consent.md](consent.md) |
 | Whose voice and face may be enrolled | Anyone who consents | [governance.md](governance.md), decision 6 |
 | Who sees the identified record | Every enrolled researcher; exports and reports are pseudonymised by default | [analysis.md](analysis.md), [governance.md](governance.md), decision 7 |

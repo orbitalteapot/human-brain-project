@@ -59,7 +59,7 @@ def _make_life(home: Path) -> Source:
                     curriculum=Curriculum(cfg)).save(checkpoint)
     journal = home / "corpora" / "text" / "learned" / "journal.txt"
     journal.parent.mkdir(parents=True)
-    journal.write_text("Q: who is Mara?\nA: Mara lives here. (told by Owner)\n")
+    journal.write_text("Q: who is Marit?\nA: Marit lives here. (told by Owner)\n")
     args = live_in_world.build_parser().parse_args([
         "--world", "inprocess", "--checkpoint", str(checkpoint), "--state", str(home / "checkpoints/world.state"),
         "--journal", str(journal), "--workspace", str(home / "workspace"), "--corpora", str(home / "corpora"),
@@ -130,7 +130,7 @@ name = "Anna"
 role = "boss"
 
 [[participants]]
-name = "Mara"
+name = "Marit"
 role = "researcher"
 
 [[steps]]
@@ -185,7 +185,7 @@ def test_a_protocol_with_mistakes_is_refused_with_every_mistake_named():
     for expected in [
         "protocol.name must be a short lowercase name", "protocol.learn must be true or false",
         "protocol.seed must be a whole number", "protocol.colour is not a protocol field",
-        "participants[0] (Anna): role must be one of", "participant Mara is one of the house's people",
+        "participants[0] (Anna): role must be one of", "participant Marit is one of the house's people",
         "steps[1]: do = 'dance' is not a step", "steps[2] (say): 'loud' is not one of its fields",
         "steps[2] (say): 'Bob' is not a participant nor one of the household",
         "steps[3] (scenario): mirror_mark.mirror is one of ['present', 'covered'], not 'broken'",
@@ -227,7 +227,7 @@ immediate = "yes"
 [[steps]]
 do = "household"
 mode = "away"
-people = ["Teo"]
+people = ["Tobias"]
 
 [[steps]]
 do = "end"
@@ -251,11 +251,11 @@ def test_a_household_step_is_checked_before_anything_runs():
     assert len(caught.value.problems) == 7, text
     good = P.parse(HOUSEHOLD_BAD.split("[[steps]]")[0] + "".join(
         f'[[steps]]\ndo = "{do}"\n{fields}\n' for do, fields in [
-            ("begin", 'title = "t"'), ("household", 'mode = "elsewhere"\npeople = ["Mara", "Teo"]\nroom = "kitchen"'),
+            ("begin", 'title = "t"'), ("household", 'mode = "elsewhere"\npeople = ["Marit", "Tobias"]\nroom = "kitchen"'),
             ("household", 'mode = "quiet"\nimmediate = true'), ("household", 'mode = "normal"\npeople = "all"'),
             ("end", "")]), "household-good.toml")
     assert [s.do for s in good.steps] == ["begin", "household", "household", "household", "end"]
-    assert P._brief(good.steps[1]) == "elsewhere (['Mara', 'Teo']) out of the kitchen"
+    assert P._brief(good.steps[1]) == "elsewhere (['Marit', 'Tobias']) out of the kitchen"
     stranger = P.load(ROOT / "protocols" / "stranger.toml", mode="live")   # the example: out, then back
     assert [s.get("mode") for s in stranger.steps if s.do == "household"] == ["elsewhere", "normal"]
 
@@ -347,9 +347,9 @@ def test_true_belief_is_the_control_that_changes_the_answer():
     from world.scenarios import run
 
     false, true = run("false_belief"), run("true_belief")
-    assert false.answers["Teo looked first"] == "basket" and true.answers["Teo looked first"] == "box"
-    assert "Teo thinks the ball is in the basket" in false.answers["Mara: Where does Teo think the ball is?"]
-    assert "Teo thinks the ball is in the box" in true.answers["Mara: Where does Teo think the ball is?"]
+    assert false.answers["Tobias looked first"] == "basket" and true.answers["Tobias looked first"] == "box"
+    assert "Tobias thinks the ball is in the basket" in false.answers["Marit: Where does Tobias think the ball is?"]
+    assert "Tobias thinks the ball is in the box" in true.answers["Marit: Where does Tobias think the ball is?"]
     assert {p.kind: p.answer for p in true.probes}["true_belief"] == "in the box"
     assert {p.kind: p.answer for p in false.probes}["false_belief"] == "in the basket"
 
@@ -424,13 +424,13 @@ def test_the_reference_server_plays_scenarios_for_its_admin_only():
             if world.tick % 25 == 0 and admin.scenario_result()["done"]:
                 break
         result = admin.scenario_result()
-        assert result["done"] and result["answers"]["Ilse: What is in the box?"].lower().startswith("tea")
+        assert result["done"] and result["answers"]["Ingrid: What is in the box?"].lower().startswith("tea")
         with Visitor(url, name="Anna", token="secret") as anna:
             x, y, _ = being.act("Ada", Action()).body.position
             assert admin.place("Anna", x + 0.8, y, 3.1) and admin.say_as("Anna", "hello there")
             assert not admin.say_as("Nobody", "hello")
             assert any(h.speaker == "Anna" for h in being.act("Ada", Action()).heard)
-        assert "box" in admin.ask("Mara", "What is in the box?").lower()
+        assert "box" in admin.ask("Marit", "What is in the box?").lower()
     finally:
         being.leave("Ada")
         being.close()
@@ -445,7 +445,7 @@ EXPECTED = {
     "mirror-mark": (3, 1, 0, 3, set()),
     "false-belief": (2, 1, 0, 2, {"Anna"}),
     "introspection-injection": (0, 2, 4, 1, {"Anna"}),
-    "film-together": (1, 1, 0, 1, {"Anna", "Mara", "film"}),
+    "film-together": (1, 1, 0, 1, {"Anna", "Marit", "film"}),
     "stranger": (0, 2, 0, 2, {"Sam"}),
     "owner-returns": (0, 1, 0, 2, {"Owner"}),
     "standard-battery": (0, 6, 0, 0, set()),
@@ -618,7 +618,7 @@ ticks = 5
 [[steps]]
 do = "household"
 mode = "elsewhere"
-people = ["Ilse", "Nell"]
+people = ["Ingrid", "Nora"]
 room = "kitchen"
 immediate = true
 
@@ -650,23 +650,23 @@ def test_in_a_fork_the_household_leaves_and_comes_back(life, tmp_path):
         assert data["fork"] is True and data["protocol"] == "comings-and-goings@1"
         assert data["event"]["kind"] == "mode" and data["event"]["mode"] == data["mode"]
         assert data["event"]["by"] == "comings-and-goings@1" and row["tick"] is not None
-    household = ["Mara", "Teo", "Ilse", "Nell"]
+    household = ["Marit", "Tobias", "Ingrid", "Nora"]
     away, back, kept_out, normal = (r["data"] for r in changes)
     assert away["event"]["people"] == household and away["household"]["mode"] == "away"
     assert not any(p["present"] for p in away["household"]["people"].values())         # out of the house
     assert back["household"]["mode"] == "normal"
     assert all(back["household"]["people"][name]["present"] for name in household)    # home again (18:00)
-    assert kept_out["event"]["people"] == ["Ilse", "Nell"] and kept_out["event"]["room"] == "kitchen"
+    assert kept_out["event"]["people"] == ["Ingrid", "Nora"] and kept_out["event"]["room"] == "kitchen"
     assert kept_out["household"]["mode"] == "mixed"
-    for name in ("Ilse", "Nell"):
+    for name in ("Ingrid", "Nora"):
         state = kept_out["household"]["people"][name]
         assert state["mode"] == "elsewhere" and state["zone"] != "kitchen"
     assert normal["household"]["mode"] == "normal"
     # Each step's own row says what it asked; the step's summary says who is where.
     steps = [r["data"] for r in got if r["kind"] == "protocol.step" and r["data"]["do"] == "household"]
-    assert [s.get("people") for s in steps] == [None, None, ["Ilse", "Nell"], None]
+    assert [s.get("people") for s in steps] == [None, None, ["Ingrid", "Nora"], None]
     said = [s["said"] for s in outcome.steps if s["do"] == "household"]
-    assert said[0].startswith("household away: Ilse away, Mara away") and "Nell in the" in said[1]
+    assert said[0].startswith("household away: Ingrid away, Marit away") and "Nora in the" in said[1]
 
 
 TWICE = """
@@ -764,7 +764,7 @@ learn = false
 seed = 3
 
 [[participants]]
-name = "Mara"
+name = "Marit"
 role = "household"
 
 [[steps]]
@@ -779,7 +779,7 @@ timeout = 300
 
 [[steps]]
 do = "say"
-who = "Mara"
+who = "Marit"
 text = "Good morning!"
 timeout = 5
 
@@ -825,8 +825,8 @@ def test_the_realistic_world_plays_the_true_belief_control_too():
             result = world.scenario_result()
             if result["done"]:
                 break
-        assert result["done"] and result["answers"]["Teo looked first"] == "box"
-        assert "box" in result["answers"]["Mara: Where does Teo think the ball is?"]
+        assert result["done"] and result["answers"]["Tobias looked first"] == "box"
+        assert "box" in result["answers"]["Marit: Where does Tobias think the ball is?"]
         assert {p["kind"]: p["answer"] for p in result["probes"]}["true_belief"] == "in the box"
         world.close()
     finally:

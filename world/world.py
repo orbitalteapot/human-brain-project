@@ -244,7 +244,7 @@ class World(WorldClient):
     clock: ``"sim"`` — time moves ``TICK_SECONDS`` per tick from ``start`` on ``day``;
         ``"real"`` — the time of day is the machine's local clock (``now`` overrides it),
         so night in the world is the being's real night.
-    people: the household (Mara, Teo, Ilse and Nell, the housemate) with their
+    people: the household (Marit, Tobias, Ingrid and Nora, the housemate) with their
         routines; ``False`` for an empty house; or a list of ``people.Character``.
     household: the household file (``world/household.json`` by default): role cards,
         routines, plans, the goals a hosted person may choose, and the rule about what

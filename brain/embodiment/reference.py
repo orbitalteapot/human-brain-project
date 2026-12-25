@@ -2,7 +2,7 @@
 
 The fast reference world is the canonical meaning of the contract: a house with a
 kitchen, a hall with a mirror, people with routines and beliefs. Its food does not grow
-back by itself (Mara restocks it each morning), so learning to eat needs a room that
+back by itself (Marit restocks it each morning), so learning to eat needs a room that
 resets: ``Feeding`` is the reference world's own kitchen, episode after episode. The
 mirror test is its own scenario (``world.scenarios.MirrorMark``: a mark put on while it
 sleeps; the mirror present or covered; the mark visible or a sham), with reflections

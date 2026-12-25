@@ -162,7 +162,7 @@ def test_heard_rows_keep_where_the_words_came_from_and_how_sure(tmp_path, monkey
             if obs.tick % 3 == 0:
                 obs.heard += [Heard("Owner", "is the kettle on?", distance=1.0, source="speech", confidence=0.3124),
                               Heard("Owner", "hello there", distance=1.0, source="typed"),
-                              Heard("Mara", "tea, anyone?", distance=2.0)]
+                              Heard("Marit", "tea, anyone?", distance=2.0)]
             return obs
 
     living = _living(tmp_path, monkeypatch, world=lambda: Visit(seed=4, chatter=0.0))

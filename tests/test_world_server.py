@@ -125,7 +125,7 @@ def test_the_map_and_state_are_served():
         page = httpx.get(f"http://127.0.0.1:{port}/").text
     assert {w["kind"] for w in plan["walls"]} == {"wall", "window", "fence"}
     assert plan["mirrors"][0]["id"] == "mirror"
-    assert {a["name"] for a in state["agents"]} == {"Mara", "Teo", "Ilse", "Nell"}
+    assert {a["name"] for a in state["agents"]} == {"Marit", "Tobias", "Ingrid", "Nora"}
     assert "<canvas" in page and "/ws" in page
     import re
     assert "<script src" not in page and "<link" not in page                          # works offline
@@ -180,7 +180,7 @@ def test_the_owner_visits_walks_and_is_heard(tmp_path):
 
 
 def test_the_world_runs_much_faster_than_real_time():
-    world = World(seed=0, start="16:35")                       # Mara, Teo and Ilse all at home
+    world = World(seed=0, start="16:35")                       # Marit, Tobias and Ingrid all at home
     world.join("Ada")
     world.place_agent("Ada", 3.6, 2.0, math.pi)
     world.run(5)

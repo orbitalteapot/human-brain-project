@@ -4,7 +4,10 @@ The **template mind** is deterministic and needs nothing. It greets, introduces 
 answers where things are **from the speaker's beliefs** (never the world's truth), says
 what it thinks is inside a box, says where *someone else* would think a thing is,
 tells the time, names what is pointed at, takes in what it is told, and keeps small talk
-going. It reads a name someone gives only from the clear forms (``introduced_name``).
+going. It says where they live (in Norway: "You live here with us in Oslo, Norway.") and,
+when the world keeps a date, what day it is and why, and the season's small talk
+(``world/household_days.py``). It reads a name someone gives only from the clear forms
+(``introduced_name``).
 Whether a person answers at all is not a mind's decision: ``world/conversation.py`` paces
 every mind here the same way.
 
@@ -30,6 +33,8 @@ import re
 import threading
 import urllib.request
 from typing import Callable, Dict, List, Optional
+
+from . import household_days
 
 SYNONYMS = {"tin": "box", "toy": "ball", "lantern": "lamp", "mug": "cup", "loaf": "bread",
             "fireplace": "hearth", "fire": "hearth", "tap": "sink"}
@@ -109,7 +114,7 @@ class TemplateMind:
         return None
 
     def place_words(self, person, belief) -> str:
-        """'on the sofa in the living room', 'in the basket', 'with Teo', ..."""
+        """'on the sofa in the living room', 'in the basket', 'with Tobias', ..."""
         world = person.world
         where = belief.where
         zone = belief.zone
@@ -164,16 +169,21 @@ class TemplateMind:
     # --------------------------------------------------------------- answers --
     def grounded(self, person, asker, text: str) -> Optional[str]:
         """Answers that must come from beliefs: where, what is inside, who, when; and
-        what they are, which is the owner's to answer."""
+        what they are, which is the owner's to answer. Where it lives, what day it is
+        (and why) and the season come from the world's locale and date, as the realistic
+        world's say them (``world/household_days.py``)."""
         nature = getattr(person.world, "nature", None)
         if nature is not None and nature.asks(text):
             return nature.deflection
+        told = household_days.answer(person.world, text)
+        if told is not None:
+            return told
         words = _words(text)
         joined = " ".join(words)
         me = person.agent
         world = person.world
         thing = self.thing_in(person, words)
-        # second order: "where does Teo think the ball is?", "where will Teo look for it?"
+        # second order: "where does Tobias think the ball is?", "where will Tobias look for it?"
         match = re.search(r"where (?:does|do|would|will) (\w+) (?:think|believe|look)", joined)
         if match and thing:
             other = self.agent_in(person, [match.group(1)])
@@ -307,7 +317,10 @@ class TemplateMind:
         if text.strip().endswith("?"):
             return "Hmm, I'm not sure."
         return person.rng.choice(["Mm-hm.", "I see.", "Oh, really?", "Is that so?", "Tell me more."]
-                                 + list(person.character.small_talk))
+                                 + list(person.character.small_talk)
+                                 + household_days.talk(getattr(world, "household", None) or {},
+                                                       household_days.date_of(world),
+                                                       household_days.locale_of(world)))
 
     @staticmethod
     def activity(person) -> str:
@@ -319,8 +332,8 @@ class TemplateMind:
         return {
             "read": "reading my book", "garden": "working in the garden", "lunch": "having lunch",
             "light_fire": "keeping the fire going", "evening": "tidying the kitchen",
-            "mara_morning": "putting the bread away", "teo_home": "playing with my ball",
-            "teo_living": "resting", "ilse_visit": "visiting", "ilse_afternoon": "having tea",
+            "marit_morning": "putting the bread away", "tobias_home": "playing with my ball",
+            "tobias_living": "resting", "ingrid_visit": "visiting", "ingrid_afternoon": "having coffee",
             "scripted": "busy", "idle": "nothing much",
         }.get(person.doing, "nothing much")
 
@@ -354,8 +367,9 @@ class LLMMind(TemplateMind):
                 beliefs.append(f"the {self.kind(person, thing_id)} is {self.place_words(person, belief)}")
         lines = [f"{s}: {t}" for _, s, t in list(world.transcript)[-8:]]
         rule = getattr(getattr(world, "nature", None), "rule", "")
+        today = household_days.context(household_days.date_of(world), household_days.locale_of(world))
         system = (
-            f"You are {person.agent.name}, a person in a small house with a garden. You are "
+            f"You are {person.agent.name}, a person in a small house with a garden. {today} You are "
             f"{self.activity(person)}. It is {self.time_words(world.clock)}. As far as you know: "
             + "; ".join(beliefs) + ". Answer in one or two short, warm, plain sentences. Never "
             "claim to know where something is beyond what you believe. " + rule)

@@ -237,7 +237,7 @@ def test_forgetting_reaches_the_nights_learnable_copy_of_the_mind_state(tmp_path
     folder.mkdir()
     state = MindState()
     state.transcript = [Turn(speaker="Anna", text="the mirror on the left is mine", timestamp=1.0),
-                        Turn(speaker="Mara", text="good morning", timestamp=2.0)]
+                        Turn(speaker="Marit", text="good morning", timestamp=2.0)]
     state.save(folder / "world.state.learnable")
     stores = Stores(record=None, checkpoint=folder / "life.pt")
     assert folder / "world.state.learnable" in _mind_states(stores)
@@ -245,7 +245,7 @@ def test_forgetting_reaches_the_nights_learnable_copy_of_the_mind_state(tmp_path
     person = _Person(key="Anna", pseudonym="R01", role="researcher", names={"Anna"}, pids=set(),
                      redactor=Redactor(["Anna"], ["the mirror on the left is mine"]))
     assert _transcripts(stores, person, dry_run=False)["turns_removed"] == 1
-    assert [t.speaker for t in MindState.load(folder / "world.state.learnable").transcript] == ["Mara"]
+    assert [t.speaker for t in MindState.load(folder / "world.state.learnable").transcript] == ["Marit"]
 
 
 def test_a_night_with_nothing_to_hold_back_removes_an_earlier_nights_copy(tmp_path):

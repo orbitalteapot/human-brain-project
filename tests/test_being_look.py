@@ -93,15 +93,15 @@ def test_the_being_is_seen_with_its_look_and_the_people_keep_theirs():
     assert me[0].color == (0.2, 0.45, 0.75)                             # its clothes, as before
     snap = {a["name"]: a for a in world.snapshot()["agents"]}
     assert snap["Ada"]["look"] == load_look().to_dict()
-    for person in ("Mara", "Teo", "Ilse", "Nell"):
+    for person in ("Marit", "Tobias", "Ingrid", "Nora"):
         assert "look" not in snap[person] and world.agent(person).look is None
     recorded = {b["name"]: b for b in state_of(world)["bodies"].values()}
-    assert recorded["Ada"]["look"] == load_look().to_dict() and "look" not in recorded["Mara"]
-    mara = world.agent("Mara")
-    world.place_agent("Mara", 6.0, 5.4, math.pi / 2)
+    assert recorded["Ada"]["look"] == load_look().to_dict() and "look" not in recorded["Marit"]
+    marit = world.agent("Marit")
+    world.place_agent("Marit", 6.0, 5.4, math.pi / 2)
     world.place_agent("Ada", 6.0, 4.2, math.pi / 2)
     seen = seen_people(world)
-    assert mara.id in seen and "look" not in seen[mara.id].state
+    assert marit.id in seen and "look" not in seen[marit.id].state
 
 
 def test_the_lookalike_copies_the_beings_look():
@@ -202,8 +202,8 @@ def _parity(out: dict, look: Look, being_file=None) -> None:
     _colors(out["Ada"], want)
     _colors(out["Lumen"], want)                                         # the look-alike: its look
     assert out["Lumen_look"] == want and out["Lumen"]["shirt"] == out["Ada"]["shirt"]
-    assert out["Mara"]["look"] == {}                                    # the household: their own
-    assert out["Mara"]["skin"] in [pytest.approx(s, abs=1e-6) for s in NAMED_SKINS]
+    assert out["Marit"]["look"] == {}                                    # the household: their own
+    assert out["Marit"]["skin"] in [pytest.approx(s, abs=1e-6) for s in NAMED_SKINS]
     for robot in (out["Robo"], out["Ada_robot"]):                       # a robot body: as it was
         for key, rgb in ROBOT.items():
             assert robot[key] == pytest.approx(rgb, abs=1e-6), key
@@ -223,7 +223,7 @@ def _parity(out: dict, look: Look, being_file=None) -> None:
         assert there[out["truth"][key]]["look"] == here[truth[key]].state["look"] == look.words(), key
     view = {a["name"]: a.get("look") for a in world.snapshot()["agents"]}
     recorded = {b["name"]: b.get("look") for b in state_of(world)["bodies"].values()}
-    for name in ("Ada", "Lumen", "Mara", "Teo", "Ilse", "Nell"):
+    for name in ("Ada", "Lumen", "Marit", "Tobias", "Ingrid", "Nora"):
         assert out["looks"]["view"][name] == view[name], name
         assert out["looks"]["recorded"][name] == recorded[name], name
     world.join("Robo", body="optimus_like")

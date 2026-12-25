@@ -57,7 +57,7 @@ card(420, 196, 270, 128, "The realistic world",
 card(705, 196, 270, 128, "Its body",
      ["walks, looks, grabs, eats, sleeps", "needs: energy, rest, warmth,", "pain, health"], "world")
 card(990, 196, 270, 128, "The people",
-     ["Mara, Teo and Ilse", "daily routines, their own beliefs", "they talk to it and to you"], "world")
+     ["Marit, Tobias and Ingrid", "daily routines, their own beliefs", "they talk to it and to you"], "world")
 card(420, 338, 400, 120, "Its eyes and ears",
      ["a 224-pixel camera in its head, 5 times a second",
       "what it hears, by distance, through walls"], "world")

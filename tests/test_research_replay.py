@@ -414,7 +414,7 @@ def test_godot_writes_snapshots_and_replays_them(tmp_path):
     assert segment.complete and segment.head["world"] == "realistic" and len(segment.states) >= 30
     assert segment.ticks == sorted(segment.ticks) and segment.plan["walls"] and segment.plan["doors"]
     names = {b["name"] for b in segment.states[-1]["bodies"].values()}
-    assert {"Mara", "Teo"} & names                         # the household
+    assert {"Marit", "Tobias"} & names                         # the household
     assert all(len(json.dumps(s)) > 200 for s in segment.states[:1])
     # the 3D replay: rebuild the house and play the frames for a few seconds
     replay = Godot(["--replay", str(folder), "--placeholders", "--quality", "low", "--speed", "4",

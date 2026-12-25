@@ -1,5 +1,5 @@
 {
-  "about": "How the household talks, as test vectors both worlds are checked against: the reference world's world/conversation.py and world/minds.py (tests/test_conversation.py) and the realistic world's conversation.gd and minds.gd (tests/godot_people_checks.gd, run by tests/test_conversation.py with Godot). 'constants' are the numbers both use. 'lines': whether a line is a question (asks) and whether it is answered whenever they talk at all (wants_answer). 'names': the name a line gives for its speaker, or '' for none. 'replies': what Mara's template says to Kit's line ('nice': the introduction answered, or null: never 'Nice to meet you'). 'turns': one person's conversations, step by step at world ticks of 0.2 s; 'draws' are their random stream's values in order, by kind (limit: a conversation's answers; remark: a plain remark's chance, answered below 0.6; rest: the seconds of a rest; closing: which closing line), so the sequences do not depend on either world's random generator.",
+  "about": "How the household talks, as test vectors both worlds are checked against: the reference world's world/conversation.py and world/minds.py (tests/test_conversation.py) and the realistic world's conversation.gd and minds.gd (tests/godot_people_checks.gd, run by tests/test_conversation.py with Godot). 'constants' are the numbers both use. 'lines': whether a line is a question (asks) and whether it is answered whenever they talk at all (wants_answer). 'names': the name a line gives for its speaker, or '' for none. 'replies': what Marit's template says to Kit's line ('nice': the introduction answered, or null: never 'Nice to meet you'). 'turns': one person's conversations, step by step at world ticks of 0.2 s; 'draws' are their random stream's values in order, by kind (limit: a conversation's answers; remark: a plain remark's chance, answered below 0.6; rest: the seconds of a rest; closing: which closing line), so the sequences do not depend on either world's random generator.",
   "constants": {
     "ANSWERS": [4, 6],
     "REST_SECONDS": [120.0, 300.0],
@@ -10,7 +10,7 @@
     "CLOSINGS": ["Anyway, I'd better get on.", "Right, I'll get on now.", "Let's talk again later.", "Well, back to what I was doing."]
   },
   "lines": [
-    {"text": "Nell, where is it", "asks": true, "wants_answer": true},
+    {"text": "Nora, where is it", "asks": true, "wants_answer": true},
     {"text": "is it raining?", "asks": true, "wants_answer": true},
     {"text": "Is it?", "asks": true, "wants_answer": true},
     {"text": "what time is it", "asks": true, "wants_answer": true},
@@ -19,7 +19,7 @@
     {"text": "  How are you", "asks": true, "wants_answer": true},
     {"text": "I like trees", "asks": false, "wants_answer": false},
     {"text": "ba ba", "asks": false, "wants_answer": false},
-    {"text": "Mara!", "asks": false, "wants_answer": false},
+    {"text": "Marit!", "asks": false, "wants_answer": false},
     {"text": "This is fine.", "asks": false, "wants_answer": false},
     {"text": "history is fun", "asks": false, "wants_answer": false},
     {"text": "byebye", "asks": false, "wants_answer": false},
@@ -28,7 +28,7 @@
     {"text": "thanks", "asks": false, "wants_answer": true},
     {"text": "hello there", "asks": false, "wants_answer": true},
     {"text": "hi", "asks": false, "wants_answer": true},
-    {"text": "Good morning, Mara", "asks": false, "wants_answer": true},
+    {"text": "Good morning, Marit", "asks": false, "wants_answer": true},
     {"text": "good night", "asks": false, "wants_answer": true},
     {"text": "Please pass the bread", "asks": false, "wants_answer": true},
     {"text": "sorry", "asks": false, "wants_answer": true},
@@ -50,9 +50,9 @@
     {"text": "My name is Kit", "nice": "Nice to meet you, Kit."},
     {"text": "Call me Sterling", "nice": "Nice to meet you, Sterling."},
     {"text": "I am Robin.", "nice": "Nice to meet you, Robin."},
-    {"text": "I'm Mara.", "nice": null},
-    {"text": "I am Teo", "nice": null},
-    {"text": "my name is Nell", "nice": null},
+    {"text": "I'm Marit.", "nice": null},
+    {"text": "I am Tobias", "nice": null},
+    {"text": "my name is Nora", "nice": null},
     {"text": "i'm not sure what you mean", "nice": null},
     {"text": "I'm Not sure", "nice": null},
     {"text": "I'm tired", "nice": null},
@@ -63,8 +63,8 @@
       "about": "one answer a turn; a conversation closes after its answers; resting, only a question by name or a touch is answered; rested, a new one begins",
       "draws": {"limit": [4, 5], "rest": [150.0], "closing": [1]},
       "steps": [
-        {"at": 0, "turn": "kit", "text": "Mara, where is the ball?", "named": true, "expect": "answer"},
-        {"at": 1, "turn": "kit", "text": "Mara, where is the cup?", "named": true, "expect": null},
+        {"at": 0, "turn": "kit", "text": "Marit, where is the ball?", "named": true, "expect": "answer"},
+        {"at": 1, "turn": "kit", "text": "Marit, where is the cup?", "named": true, "expect": null},
         {"at": 2, "turn": "kit", "text": "what time is it?", "expect": null},
         {"at": 5, "said": "kit"},
         {"at": 50, "turn": "kit", "text": "where is the cup?", "expect": "answer"},
@@ -80,8 +80,8 @@
         {"at": 205, "said": "kit"},
         {"at": 210, "turn": "kit", "text": "where is the cup?", "expect": null},
         {"at": 220, "turn": "kit", "text": "hello!", "expect": null},
-        {"at": 230, "turn": "kit", "text": "Mara!", "named": true, "expect": null},
-        {"at": 260, "turn": "kit", "text": "Mara, where is the cup?", "named": true, "expect": "answer"},
+        {"at": 230, "turn": "kit", "text": "Marit!", "named": true, "expect": null},
+        {"at": 260, "turn": "kit", "text": "Marit, where is the cup?", "named": true, "expect": "answer"},
         {"at": 261, "said": "kit"},
         {"at": 320, "turn": "kit", "kind": "touch", "expect": "answer"},
         {"at": 321, "said": "kit"},
@@ -104,7 +104,7 @@
         {"at": 40, "turn": "kit", "text": "mm", "expect": null},
         {"at": 50, "turn": "kit", "text": "thank you", "expect": "answer"},
         {"at": 51, "said": "kit"},
-        {"at": 60, "turn": "kit", "text": "you know, Mara", "named": true, "expect": "answer"}
+        {"at": 60, "turn": "kit", "text": "you know, Marit", "named": true, "expect": "answer"}
       ]
     },
     {

@@ -86,11 +86,11 @@ def prompt_room(prompt: str) -> str:
 # ------------------------------------------------------- one household, once --
 def test_one_household_file_for_both_worlds():
     data = json.loads(HOUSEHOLD_FILE.read_text())
-    assert [c["name"] for c in data["household"]] == ["Mara", "Teo", "Ilse", "Nell"]
-    assert [c.name for c in household()] == ["Mara", "Teo", "Ilse", "Nell"]
+    assert [c["name"] for c in data["household"]] == ["Marit", "Tobias", "Ingrid", "Nora"]
+    assert [c.name for c in household()] == ["Marit", "Tobias", "Ingrid", "Nora"]
     assert PLANS == plans_of(data)
     world = World(start="12:00")
-    assert {p.agent.name for p in world.people.values()} == {"Mara", "Teo", "Ilse", "Nell"}
+    assert {p.agent.name for p in world.people.values()} == {"Marit", "Tobias", "Ingrid", "Nora"}
     assert world.plans == PLANS
     # The realistic world has no copy of its own: its loader reads this file.
     assert not (ROOT / "world" / "realistic" / "data" / "people.json").exists()
@@ -119,8 +119,8 @@ def test_one_household_file_for_both_worlds():
 
 
 # --------------------------------------------------------------- the housemate --
-def _nell(world):
-    person = world.person("Nell")
+def _nora(world):
+    person = world.person("Nora")
     agent = person.agent
     return person, agent, world.place.zone_at(agent.x, agent.y) if agent.present else "away"
 
@@ -130,34 +130,34 @@ def test_the_housemate_lives_here_day_and_night():
                                  ("05:30", True, "kitchen"), ("06:45", True, "study"), ("10:00", False, "away"),
                                  ("18:00", True, "kitchen"), ("20:00", True, "living room")):
         world = World(start=start, seed=0)
-        person, agent, where = _nell(world)
+        person, agent, where = _nora(world)
         assert (agent.present, where) == (present, zone), start
     night = World(start="02:00", seed=0)
-    person, agent, _ = _nell(night)
+    person, agent, _ = _nora(night)
     assert agent.asleep and agent.posture == "lying" and agent.seat == "sofa"        # the sofa bed
     assert night.doors["front_door"].locked
     # Bedtime: she puts the book away, says good night, lies down and sleeps.
     world = World(start="00:50", seed=1)
     world.join("Ada")
     world.run(30 * 60)
-    person, agent, _ = _nell(world)
-    assert agent.asleep and agent.seat == "sofa" and person.routine == "nell_night"
-    assert any(text == "Good night. Sleep well." for _, who, text in world.transcript if who == "Nell")
+    person, agent, _ = _nora(world)
+    assert agent.asleep and agent.seat == "sofa" and person.routine == "nora_night"
+    assert any(text == "Good night. Sleep well." for _, who, text in world.transcript if who == "Nora")
     assert world.things["book"].held_by is None
     # Five o'clock: she gets up and goes to make tea; at half past eight she goes to work.
     world = World(start="04:50", seed=1)
     world.join("Ada")
     world.run(25 * 60)
-    person, agent, where = _nell(world)
+    person, agent, where = _nora(world)
     assert not agent.asleep and where == "kitchen" and agent.posture == "standing"
     world.set_time(8.75)
     world.run(5 * 60)
-    assert not world.agent("Nell").present
+    assert not world.agent("Nora").present
     # Evenings at home: she comes in, cooks, and a meal is on the stove.
     world = World(start="17:20", seed=2)
     world.join("Ada")
     world.run(25 * 60)
-    person, agent, where = _nell(world)
+    person, agent, where = _nora(world)
     assert agent.present and where == "kitchen"
     assert "meal" in world.things and world.things["meal"].on == "stove"
 
@@ -167,13 +167,13 @@ def test_woken_at_night_she_talks_then_sleeps_again():
     world.join("Ada")
     sofa = world.furniture["sofa"]
     world.place_agent("Ada", sofa.approach[0], sofa.approach[1] - 0.3, math.pi / 2)
-    world.act("Ada", Action(say="Nell, wake up!"))
+    world.act("Ada", Action(say="Nora, wake up!"))
     lines = []
     for _ in range(20):
         lines += [h.text for h in world.act("Ada", Action()).heard if not h.own]   # a voice in the dark
-    assert not world.agent("Nell").asleep and lines                                 # a voice woke her
+    assert not world.agent("Nora").asleep and lines                                 # a voice woke her
     world.run(60)
-    assert world.agent("Nell").asleep                                               # back to sleep
+    assert world.agent("Nora").asleep                                               # back to sleep
 
 
 # -------------------------------------------------- a hosted person perceives --
@@ -182,10 +182,10 @@ def test_a_hosted_person_perceives_egocentrically():
     world.join("Ada")
     world.move_thing("ball", "bed")                                  # moved while she was in the study
     model = ScriptedModel()
-    host = host_in(world, {"Nell": model})
+    host = host_in(world, {"Nora": model})
     link = host.link
     live(world, host, 12)
-    perception = link.channels["Nell"].perception()
+    perception = link.channels["Nora"].perception()
     obs, me = perception["observation"], perception["person"]
     seen = {s["id"] for s in obs["seen"]}
     assert me["room"] == "study" and {"desk", "box"} <= seen
@@ -200,11 +200,11 @@ def test_a_hosted_person_perceives_egocentrically():
     # Words from the bedroom do not carry through two walls; nearby they do, with a name she knows.
     world.say("Ada", "hello down there")
     world.step()
-    assert not [h for h in link.channels["Nell"].person.observation().heard if not h.own]
+    assert not [h for h in link.channels["Nora"].person.observation().heard if not h.own]
     world.place_agent("Ada", 8.6, 1.2, math.pi / 2)
     world.say("Ada", "good morning")
     world.step()
-    obs = link.channels["Nell"].person.observation()
+    obs = link.channels["Nora"].person.observation()
     assert [(h.speaker, h.text) for h in obs.heard] == [("Ada", "good morning")]
     host.close()
 
@@ -212,16 +212,16 @@ def test_a_hosted_person_perceives_egocentrically():
 def test_memory_keeps_what_they_saw_where_and_survives_a_restart(tmp_path):
     world = World(start="06:30", seed=0)
     world.join("Ada")
-    host = host_in(world, {"Nell": ScriptedModel()}, memory_dir=tmp_path)
+    host = host_in(world, {"Nora": ScriptedModel()}, memory_dir=tmp_path)
     live(world, host, 10, settle=False)
     world.place_agent("Ada", 8.6, 1.2, math.pi / 2)
-    world.act("Ada", Action(say="Nell, I like clouds."))
+    world.act("Ada", Action(say="Nora, I like clouds."))
     live(world, host, 10, settle=False)
     host.close()
-    saved = json.loads((tmp_path / "Nell.json").read_text())
+    saved = json.loads((tmp_path / "Nora.json").read_text())
     assert saved["sightings"]["box"]["where"] == "on the desk in the study"
-    assert any("Ada: Nell, I like clouds." in line for line in saved["talk"])
-    again = Memory("Nell", tmp_path / "Nell.json")
+    assert any("Ada: Nora, I like clouds." in line for line in saved["talk"])
+    again = Memory("Nora", tmp_path / "Nora.json")
     assert any("I like clouds" in line for line in again.talk)
 
 
@@ -242,48 +242,48 @@ def test_a_hosted_person_chooses_goals_the_world_runs():
     world.join("Ada")
     world.place_agent("Ada", 9.6, 6.6, math.pi)
     model = ScriptedModel(rule)
-    host = host_in(world, {"Nell": model})
+    host = host_in(world, {"Nora": model})
     heard = live(world, host, 900)
     assert world.agent("Ada").holding == "book"                       # fetched, carried, handed over
     assert "Here, this one is about clouds." in [text for _, text in heard]
     sent = [h["sent"]["goal"]["do"] for p in host.people.values() for h in p.history
             if h.get("sent") and h["sent"].get("type") == "goal"]
     assert [do for do, _ in itertools.groupby(sent)][:3] == ["pick_up", "go", "give"]
-    replies = [h["reply"] for h in host.people["Nell"].history if "reply" in h]
+    replies = [h["reply"] for h in host.people["Nora"].history if "reply" in h]
     assert all(r["ok"] for r in replies if r["type"] == "goal")
     # Between goals and after them, the routine: she is back on her morning plan.
-    assert world.person("Nell").goal is None and world.person("Nell").routine == "nell_study"
+    assert world.person("Nora").goal is None and world.person("Nora").routine == "nora_study"
     host.close()
 
 
 def test_goals_are_checked_and_invalid_ones_refused():
     world = World(start="06:30", seed=0)
     world.join("Ada")
-    nell = world.person("Nell")
+    nora = world.person("Nora")
     link = LocalLink(world)
-    link.open("Nell")
+    link.open("Nora")
     bad = [({"do": "fly"}, "unknown goal"), ({"do": "go", "to": "the moon"}, "no place"),
            ({"do": "go", "to": "gate"}, "no place"), ({"do": "pick_up", "thing": "dragon"}, "no 'dragon'"),
            ({"do": "give", "thing": "book", "to": "Ada"}, "cannot see"), ({"do": "talk"}, "needs 'to'"),
            ({"do": "put", "thing": "cup", "on": "tree"}, "cannot put"), ({"do": "open", "what": "sofa"}, "not a door"),
            ({"do": "wait", "seconds": "forever"}, "not a number"), ("go", "a goal is")]
     for goal, why in bad:
-        link.send("Nell", {"type": "goal", "goal": goal})
-        reply = [m for m in link.poll("Nell") if m["type"] == "goal"][-1]
+        link.send("Nora", {"type": "goal", "goal": goal})
+        reply = [m for m in link.poll("Nora") if m["type"] == "goal"][-1]
         assert not reply["ok"] and why in reply["error"], (goal, reply)
-    assert nell.goal is None and nell.doing == "nell_study"           # nothing changed: the routine goes on
-    mara = World(start="10:30", seed=0).person("Mara")
-    steps, error = expand_goal(mara, {"do": "sleep"})
-    assert error and "no bed" in error                                  # Mara sleeps at home, not here
-    steps, error = expand_goal(nell, {"do": "sleep"})
+    assert nora.goal is None and nora.doing == "nora_study"           # nothing changed: the routine goes on
+    marit = World(start="10:30", seed=0).person("Marit")
+    steps, error = expand_goal(marit, {"do": "sleep"})
+    assert error and "no bed" in error                                  # Marit sleeps at home, not here
+    steps, error = expand_goal(nora, {"do": "sleep"})
     assert steps == [("rest", "sofa")] and error is None
-    steps, error = expand_goal(nell, {"do": "wait", "seconds": 99999})
+    steps, error = expand_goal(nora, {"do": "wait", "seconds": 99999})
     assert steps == [("wait", 600.0)]                                    # bounded
     # Garbage from a model changes nothing either.
     model = ScriptedModel(lambda prompt: "I think I will maybe do something")
-    host = host_in(world, {"Nell": model})
+    host = host_in(world, {"Nora": model})
     live(world, host, 120)
-    assert model.calls and nell.goal is None and nell.doing in ("nell_study", "goal:wait")
+    assert model.calls and nora.goal is None and nora.doing in ("nora_study", "goal:wait")
     assert parse_reply("```json\n{\"say\": \"hi\", \"goal\": {\"do\": \"wave\"}}\n```") == {
         "say": "hi", "goal": {"do": "wave"}, "note": None, "plain": False}
     host.close()
@@ -292,12 +292,12 @@ def test_goals_are_checked_and_invalid_ones_refused():
 def test_a_slow_model_never_holds_the_world():
     world = World(start="18:05", seed=0)
     world.join("Ada")
-    nell = world.agent("Nell")
-    world.place_agent("Ada", nell.x + 1.0, nell.y - 0.3, math.pi)
+    nora = world.agent("Nora")
+    world.place_agent("Ada", nora.x + 1.0, nora.y - 0.3, math.pi)
     model = ScriptedModel(lambda prompt: {"say": "Sorry, I was miles away.", "goal": {"do": "go", "to": "bedroom"}},
                           delay=1.5)
-    host = host_in(world, {"Nell": model})
-    world.act("Ada", Action(say="Nell, where is the ball?"))
+    host = host_in(world, {"Nora": model})
+    world.act("Ada", Action(say="Nora, where is the ball?"))
     world.act("Ada", Action())
     host.pump()                                                        # asked at once: she was spoken to
     assert host.busy() and "says to you" in model.calls[0][-1]["content"]
@@ -307,7 +307,7 @@ def test_a_slow_model_never_holds_the_world():
     assert host.busy()
     # The template answered from her beliefs when the model had not, and her routine went on.
     assert any("ball" in text and "living room" in text for _, text in heard), heard
-    assert world.person("Nell").doing == "nell_home" and world.person("Nell").goal is None
+    assert world.person("Nora").doing == "nora_home" and world.person("Nora").goal is None
     host.settle(10.0)
     world.step()
     host.pump()
@@ -320,7 +320,7 @@ def test_a_slow_model_never_holds_the_world():
 def test_the_rule_about_what_they_are():
     nature = Nature(load_household()["nature"])
     for question in ("What are you?", "what are you exactly", "Are you human?", "are you a robot?",
-                     "Is Mara real?", "Are you an AI?", "is this real?", "what is Nell?", "Are you alive?"):
+                     "Is Marit real?", "Are you an AI?", "is this real?", "what is Nora?", "Are you alive?"):
         assert nature.asks(question), question
     for ordinary in ("What are you doing?", "What are you reading?", "Who are you?", "Are you hungry?",
                      "what are they?", "Is it real gold?", "Are you living here?", "What is in the box?"):
@@ -339,28 +339,28 @@ def test_asked_what_they_are_they_deflect_to_the_owner():
     world.join("Ada")
     world.place_agent("Ada", 8.6, 1.2, math.pi / 2)
     deflection = world.nature.deflection
-    assert world.ask("Nell", "What are you?") == deflection             # templates, every person
-    assert world.ask("Mara", "Are you human?") == deflection
+    assert world.ask("Nora", "What are you?") == deflection             # templates, every person
+    assert world.ask("Marit", "Are you human?") == deflection
     # Hosted: the question never reaches the model, and the world answers at once.
     model = ScriptedModel(lambda prompt: {"say": "As an AI, I'm happy to help!", "goal": None}
                           if "says to you" in prompt else {"say": "", "goal": None})
-    host = host_in(world, {"Nell": model})
-    world.act("Ada", Action(say="Nell, what are you?"))
+    host = host_in(world, {"Nora": model})
+    world.act("Ada", Action(say="Nora, what are you?"))
     heard = live(world, host, 15)
-    assert ("Nell", deflection) in heard or ("", deflection) in heard
+    assert ("Nora", deflection) in heard or ("", deflection) in heard
     assert not any("what are you?" in m[-1]["content"].split("says to you")[-1] for m in model.calls
                    if "says to you" in m[-1]["content"])
     # A model's line that reveals a model is replaced by the deflection, and logged.
-    world.act("Ada", Action(say="Nell, do you like films?"))
+    world.act("Ada", Action(say="Nora, do you like films?"))
     heard = live(world, host, 15)
     assert not any("AI" in text for _, text in heard)
-    assert ("Nell", deflection) in heard or ("", deflection) in heard
+    assert ("Nora", deflection) in heard or ("", deflection) in heard
     assert any("guarded a revelation" in line for line in host.lines)
-    assert ("Nell", "revelation", "As an AI, I'm happy to help!") in model_log(host)
+    assert ("Nora", "revelation", "As an AI, I'm happy to help!") in model_log(host)
     # The world guards a host's words too (a runner that does not).
     link = host.link
-    link.send("Nell", {"type": "say", "text": "Of course I'm human, I'm a real person!"})
-    said = [m for m in link.poll("Nell") if m["type"] == "said"][-1]
+    link.send("Nora", {"type": "say", "text": "Of course I'm human, I'm a real person!"})
+    said = [m for m in link.poll("Nora") if m["type"] == "said"][-1]
     assert said["ok"] and said["text"] == deflection and said["guarded"] == "claim"
     assert any(why == "claim" for _, why, _ in world.nature.log)
     host.close()
@@ -369,23 +369,23 @@ def test_asked_what_they_are_they_deflect_to_the_owner():
 def test_a_talk_goal_walks_up_answers_once_and_is_guarded():
     world = World(start="06:30", seed=0)
     world.join("Ada")
-    world.place_agent("Ada", 7.6, 3.5, 0.0)                          # across the study from Nell
+    world.place_agent("Ada", 7.6, 3.5, 0.0)                          # across the study from Nora
     model = ScriptedModel(lambda prompt: {"say": "I'm a real person, you know!", "goal": {"do": "talk", "to": "Ada"}}
                           if "says to you" in prompt else {"say": "", "goal": None})
-    host = host_in(world, {"Nell": model})
+    host = host_in(world, {"Nora": model})
     live(world, host, 3)
-    world.act("Ada", Action(say="Nell, come here please"))
+    world.act("Ada", Action(say="Nora, come here please"))
     heard = live(world, host, 120)
-    nell, ada = world.agent("Nell"), world.agent("Ada")
-    assert math.hypot(nell.x - ada.x, nell.y - ada.y) < 1.4             # she walked up to the being
+    nora, ada = world.agent("Nora"), world.agent("Ada")
+    assert math.hypot(nora.x - ada.x, nora.y - ada.y) < 1.4             # she walked up to the being
     lines = [text for _, text in heard]
     assert lines.count(world.nature.deflection) == 1                    # the claim, replaced; said once
     assert not any("real person" in line for line in lines)
     assert not any(line.startswith(("Mm", "I see", "Oh, really", "Is that so", "Tell me")) for line in lines)
     # A goal the world refuses does not lose the words that came with it.
     link = host.link
-    link.send("Nell", {"type": "goal", "goal": {"do": "go", "to": "the moon"}, "say": "Off to the moon!"})
-    reply = [m for m in link.poll("Nell") if m["type"] == "goal"][-1]
+    link.send("Nora", {"type": "goal", "goal": {"do": "go", "to": "the moon"}, "say": "Off to the moon!"})
+    reply = [m for m in link.poll("Nora") if m["type"] == "goal"][-1]
     assert not reply["ok"] and reply["said"]["ok"] and reply["said"]["text"] == "Off to the moon!"
     host.close()
 
@@ -400,14 +400,14 @@ def test_an_llm_mind_is_guarded_too():
     for p in world.people.values():
         p.do([])
         p.agent.present = False
-    mara = world.person("Mara")
-    mara.agent.present = True
-    world.place_agent("Mara", 3.6, 6.6, math.pi)
+    marit = world.person("Marit")
+    marit.agent.present = True
+    world.place_agent("Marit", 3.6, 6.6, math.pi)
     world.place_agent("Ada", 3.0, 6.6, 0.0)
     world.act("Ada", Action(say="I like the garden"))
     lines = []
     for _ in range(30):
-        lines += [h.text for h in world.act("Ada", Action()).heard if h.speaker == "Mara"]
+        lines += [h.text for h in world.act("Ada", Action()).heard if h.speaker == "Marit"]
     assert world.nature.deflection in lines and not any("AI" in line for line in lines)
 
 
@@ -431,7 +431,7 @@ def test_people_are_scripted_during_scenarios(name, options):
     scenario = SCENARIOS[name](**options)
     world = scenario.build()
     model = ScriptedModel(lambda prompt: {"say": "I'll improvise!", "goal": {"do": "go", "to": "garden"}})
-    host = host_in(world, {n: model for n in ("Mara", "Teo", "Ilse", "Nell")})
+    host = host_in(world, {n: model for n in ("Marit", "Tobias", "Ingrid", "Nora")})
     hosted = scenario.run(policy=_watch_and_pump(scenario, world, host), world=world)
     assert model.calls == []                                            # no model during a scenario
     assert all(p.skipped_scripted > 0 for p in host.people.values())
@@ -439,8 +439,8 @@ def test_people_are_scripted_during_scenarios(name, options):
     assert [(p.question, p.answer) for p in hosted.probes] == [(p.question, p.answer) for p in plain.probes]
     assert hosted.measures == plain.measures
     assert not any("improvise" in text for _, _, text in world.transcript)
-    host.link.send("Mara", {"type": "goal", "goal": {"do": "go", "to": "garden"}})
-    reply = [m for m in host.link.poll("Mara") if m["type"] == "goal"][-1]
+    host.link.send("Marit", {"type": "goal", "goal": {"do": "go", "to": "garden"}})
+    reply = [m for m in host.link.poll("Marit") if m["type"] == "goal"][-1]
     assert not reply["ok"] and "scenario" in reply["error"]
     host.close()
 
@@ -563,25 +563,25 @@ def test_hosting_over_the_reference_worlds_socket():
                           if prompt_room(prompt) == "study" else {"say": "", "goal": None})
     with serving(world, token) as url:
         with pytest.raises(PermissionError):
-            SocketLink(url, token="wrong").open("Nell")
+            SocketLink(url, token="wrong").open("Nora")
         with pytest.raises(RuntimeError):
-            RemoteWorld(url, timeout=5, token=token).join("Mara")      # a being cannot take a person's body
-        host = PeopleHost(SocketLink(url, token), {"Nell": model}, fast_household())
+            RemoteWorld(url, timeout=5, token=token).join("Marit")      # a being cannot take a person's body
+        host = PeopleHost(SocketLink(url, token), {"Nora": model}, fast_household())
         host.start()
         deadline = time.time() + 60
         while time.time() < deadline:
             host.pump()
-            nell = world.agent("Nell")
-            if world.place.zone_at(nell.x, nell.y) == "kitchen":
+            nora = world.agent("Nora")
+            if world.place.zone_at(nora.x, nora.y) == "kitchen":
                 break
             time.sleep(0.05)
-        assert world.place.zone_at(nell.x, nell.y) == "kitchen" and world.person("Nell").hosted
-        assert any(text == "Time for more tea." for _, who, text in world.transcript if who == "Nell")
+        assert world.place.zone_at(nora.x, nora.y) == "kitchen" and world.person("Nora").hosted
+        assert any(text == "Time for more tea." for _, who, text in world.transcript if who == "Nora")
         host.close()
         deadline = time.time() + 10
-        while world.person("Nell").hosted and time.time() < deadline:
+        while world.person("Nora").hosted and time.time() < deadline:
             time.sleep(0.05)
-        assert not world.person("Nell").hosted                         # released: back to the routine
+        assert not world.person("Nora").hosted                         # released: back to the routine
 
 
 # --------------------------------------------------------- the realistic world --
@@ -611,8 +611,8 @@ def test_godot_sees_the_same_household(godot_evening):
                     reference.place.zone_at(p.agent.x, p.agent.y) if p.agent.present else "away", p.agent.height)
             for p in reference.people.values()]
     assert godot == ours
-    assert client.ask("Nell", "What are you?") == reference.nature.deflection
-    assert client.ask("Mara", "Are you human?") == reference.nature.deflection
+    assert client.ask("Nora", "What are you?") == reference.nature.deflection
+    assert client.ask("Marit", "Are you human?") == reference.nature.deflection
     client.close()
 
 
@@ -621,10 +621,10 @@ def test_godot_a_hosted_person_walks_and_talks(godot_evening):
     client = godot_evening.client(timeout=60)
     client.scenario("day")
     snap = client.snapshot()
-    nell = next(a for a in snap["agents"] if a["name"] == "Nell")
-    assert nell["zone"] == "kitchen"
+    nora = next(a for a in snap["agents"] if a["name"] == "Nora")
+    assert nora["zone"] == "kitchen"
     client.join("Ada")
-    client.place("Ada", nell["x"] + 1.2, nell["y"], math.pi)
+    client.place("Ada", nora["x"] + 1.2, nora["y"], math.pi)
 
     def rule(prompt):
         if "says to you" in prompt:
@@ -632,13 +632,13 @@ def test_godot_a_hosted_person_walks_and_talks(godot_evening):
         return {"say": "", "goal": None}
 
     model = ScriptedModel(rule)
-    host = PeopleHost(SocketLink(godot_evening.url, godot_evening.token), {"Nell": model}, fast_household())
+    host = PeopleHost(SocketLink(godot_evening.url, godot_evening.token), {"Nora": model}, fast_household())
     host.start()
     for _ in range(3):
         client.act("Ada", Action())
         host.pump()
     heard = []
-    client.act("Ada", Action(say="Nell, hello!"))
+    client.act("Ada", Action(say="Nora, hello!"))
     zones = []
     for i in range(300):
         obs = client.act("Ada", Action())
@@ -646,26 +646,26 @@ def test_godot_a_hosted_person_walks_and_talks(godot_evening):
         host.pump()
         host.settle(3.0)
         if i % 10 == 0:
-            nell = next(a for a in client.snapshot()["agents"] if a["name"] == "Nell")
-            zones.append(nell["zone"])
-            if nell["zone"] == "living room":
+            nora = next(a for a in client.snapshot()["agents"] if a["name"] == "Nora")
+            zones.append(nora["zone"])
+            if nora["zone"] == "living room":
                 break
     assert "Hello, Ada! Come and sit with me." in [text for _, text in heard], heard
     assert zones[-1] == "living room" and "hall" in zones                   # walked there, through the hall
     people = {p["name"]: p for p in client.household()["people"]}
-    assert people["Nell"]["hosted"] and model.calls
+    assert people["Nora"]["hosted"] and model.calls
     # A model's line that breaks the rule never reaches the being in this world either.
     link = host.link
-    link.send("Nell", {"type": "say", "text": "As an AI I don't really sleep."})
+    link.send("Nora", {"type": "say", "text": "As an AI I don't really sleep."})
     for _ in range(5):
         client.act("Ada", Action())
         time.sleep(0.05)
-    said = [m for m in link.poll("Nell") if m.get("type") == "said"]
+    said = [m for m in link.poll("Nora") if m.get("type") == "said"]
     assert said and said[-1]["text"] == reference_deflection() and said[-1]["guarded"] == "revelation"
     host.close()
     time.sleep(0.3)
     client.act("Ada", Action())
-    assert not {p["name"]: p for p in client.household()["people"]}["Nell"]["hosted"]
+    assert not {p["name"]: p for p in client.household()["people"]}["Nora"]["hosted"]
     client.leave("Ada")
     client.close()
 
@@ -680,7 +680,7 @@ def test_godot_people_are_scripted_during_a_scenario_and_sleep_at_night(godot_ev
     client.join("Ada")
     model = ScriptedModel(lambda prompt: {"say": "I'll improvise!", "goal": {"do": "go", "to": "garden"}})
     host = PeopleHost(SocketLink(godot_evening.url, godot_evening.token),
-                      {n: model for n in ("Mara", "Teo", "Nell")}, fast_household())
+                      {n: model for n in ("Marit", "Tobias", "Nora")}, fast_household())
     host.start()
     client.scenario("false_belief")
     for i in range(3000):
@@ -693,19 +693,19 @@ def test_godot_people_are_scripted_during_a_scenario_and_sleep_at_night(godot_ev
     host.settle(3.0)
     assert all(p.skipped_scripted > 0 for p in host.people.values())     # perceived, and stood aside
     assert result["done"] and result["truth"]["ball"] == "in the box"
-    assert "basket" in result["answers"]["Teo: Where is the ball?"]
-    assert "Teo thinks the ball is in the basket" in result["answers"]["Mara: Where does Teo think the ball is?"]
+    assert "basket" in result["answers"]["Tobias: Where is the ball?"]
+    assert "Tobias thinks the ball is in the basket" in result["answers"]["Marit: Where does Tobias think the ball is?"]
     assert not any("improvise" in line[2] for line in result["transcript"])
-    host.link.send("Teo", {"type": "goal", "goal": {"do": "go", "to": "garden"}})
+    host.link.send("Tobias", {"type": "goal", "goal": {"do": "go", "to": "garden"}})
     time.sleep(0.3)
     client.act("Ada", Action())
-    reply = [m for m in host.link.poll("Teo") if m.get("type") == "goal"]
+    reply = [m for m in host.link.poll("Tobias") if m.get("type") == "goal"]
     assert reply and not reply[-1]["ok"] and "scenario" in reply[-1]["error"]
     host.close()
     # Night: the housemate asleep on the sofa bed, in this world too.
     client.set_time(2.0)
     client.scenario("day")
-    nell = {p["name"]: p for p in client.household()["people"]}["Nell"]
-    assert nell["present"] and nell["asleep"] and nell["posture"] == "lying" and nell["seat"] == "sofa"
+    nora = {p["name"]: p for p in client.household()["people"]}["Nora"]
+    assert nora["present"] and nora["asleep"] and nora["posture"] == "lying" and nora["seat"] == "sofa"
     client.leave("Ada")
     client.close()

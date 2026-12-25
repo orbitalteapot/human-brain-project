@@ -104,7 +104,7 @@ The verbs are the contract's (`world/api.py` `VERBS`); API 3 adds two:
   path turns more than 0.5 rad. It stops 0.75 × its reach from the target and turns to
   face it. A closed door is on the way at a price: the walk goes up to it and stops ("you
   stopped: the door is closed") — the being has to open it. Someone in the way for more
-  than a second stops it ("you stopped: Mara is in the way"); when no way is left, "there
+  than a second stops it ("you stopped: Marit is in the way"); when no way is left, "there
   is no way there"; when only part of the way is, "you got as close as you could to the
   cup". The path is planned with the house's floor plan, as a robot's navigation plans
   with the map it built of its home.

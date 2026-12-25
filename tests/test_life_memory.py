@@ -67,31 +67,31 @@ def _obs(seen=(), heard=(), events=(), clock_hours=12.0):
 def test_a_voice_heard_once_is_recognised_at_the_second_meeting():
     rng, low, high = _speakers()
     memory = PeopleMemory()
-    first = memory.perceive({"voice": signature(voices.utterance(low, rng))}, name="Mara", when=0.0)
-    memory.perceive({"voice": signature(voices.utterance(low, rng))}, name="Mara", when=10.0)
-    other = memory.perceive({"voice": signature(voices.utterance(high, rng))}, name="Teo", when=20.0)
+    first = memory.perceive({"voice": signature(voices.utterance(low, rng))}, name="Marit", when=0.0)
+    memory.perceive({"voice": signature(voices.utterance(low, rng))}, name="Marit", when=10.0)
+    other = memory.perceive({"voice": signature(voices.utterance(high, rng))}, name="Tobias", when=20.0)
     assert first.new and other.new and first.person.pid != other.person.pid
 
     # The next day, by voice alone: no name, no training, just retrieval.
     again = memory.perceive({"voice": signature(voices.utterance(low, rng))}, when=86_400.0)
-    assert not again.new and again.person.pid == first.person.pid and again.person.name == "Mara"
+    assert not again.new and again.person.pid == first.person.pid and again.person.name == "Marit"
     assert again.person.meetings == 2
-    teo = memory.identify({"voice": signature(voices.utterance(high, rng))})
-    assert teo.person is not None and teo.person.name == "Teo"
+    tobias = memory.identify({"voice": signature(voices.utterance(high, rng))})
+    assert tobias.person is not None and tobias.person.name == "Tobias"
 
 
 def test_a_body_met_once_in_the_world_is_known_again_after_a_restart(tmp_path, clock):
-    mara = Seen(id="p1", kind="person", name="", distance=2.0, color=(0.33, 0.55, 0.36), size=1.68,
+    marit = Seen(id="p1", kind="person", name="", distance=2.0, color=(0.33, 0.55, 0.36), size=1.68,
                 state={"speaking": True})
     life = LifeMemory(tmp_path / "memory", clock=clock, block=256, lists=16)
-    life.observe(_obs([mara], [Heard(speaker="", text="Good morning! I'm Mara.")]))
-    record = life.people.by_name("Mara")
+    life.observe(_obs([marit], [Heard(speaker="", text="Good morning! I'm Marit.")]))
+    record = life.people.by_name("Marit")
     assert record is not None, "her introduction names the body that spoke"
     life.close()
 
     clock.t += 3 * 86_400                                # days later, a new run, a new id
     again = LifeMemory(tmp_path / "memory", clock=clock, block=256, lists=16)
-    seen = dataclasses.replace(mara, id="p7", state={})
+    seen = dataclasses.replace(marit, id="p7", state={})
     again.observe(_obs([seen]))
     assert set(again.present) == {record.pid}, "recognised by how she looks, in one meeting"
     assert again.people.people[record.pid].meetings == 2
@@ -99,16 +99,16 @@ def test_a_body_met_once_in_the_world_is_known_again_after_a_restart(tmp_path, c
 
 
 def test_introductions_relationships_and_facts_are_kept():
-    assert introduced_name("Hello, I'm Mara.") == "Mara"
+    assert introduced_name("Hello, I'm Marit.") == "Marit"
     assert introduced_name("I'm tired") == ""
-    assert ("sister", "Ilse") in relationships_in("My sister is called Ilse.")
-    assert ("brother", "Teo") in relationships_in("Teo is my brother.")
+    assert ("sister", "Ingrid") in relationships_in("My sister is called Ingrid.")
+    assert ("brother", "Tobias") in relationships_in("Tobias is my brother.")
     memory = PeopleMemory()
     pid = memory.perceive({}, name="Alex", when=0.0).person.pid
-    memory.heard(pid, "My sister is called Ilse. I like tea with honey. Do you?", when=1.0)
+    memory.heard(pid, "My sister is called Ingrid. I like tea with honey. Do you?", when=1.0)
     person = memory.people[pid]
-    assert person.relationships == {"sister": "Ilse"}
-    assert [f["text"] for f in person.facts] == ["My sister is called Ilse.", "I like tea with honey."]
+    assert person.relationships == {"sister": "Ingrid"}
+    assert [f["text"] for f in person.facts] == ["My sister is called Ingrid.", "I like tea with honey."]
 
 
 def test_two_records_of_one_person_merge_when_the_name_is_learned():
@@ -220,11 +220,11 @@ def test_time_place_and_person_queries(life, clock):
     alex = life.people.enrol_owner("Alex").pid
     life.heard("you", "I left my glasses on the piano.")                       # Tuesday 19:30
     clock.t += 3 * 3600
-    life.heard("Mara", "The soup needs more salt.")
+    life.heard("Marit", "The soup needs more salt.")
     clock.t = dt.datetime(2026, 1, 7, 9, 15).timestamp()                         # Wednesday morning
     life.observe(_obs([Seen(id="sink", kind="sink", distance=2.0),
                        Seen(id="cup", kind="cup", distance=1.0, state={"on": "counter"})]))
-    life.heard("Mara", "I'll be back on Friday.")
+    life.heard("Marit", "I'll be back on Friday.")
     life.heard("you", "Remember to water the ferns.")
     clock.t += 1800
     life.observe(_obs([Seen(id="sink", kind="sink", distance=2.0),
@@ -233,14 +233,46 @@ def test_time_place_and_person_queries(life, clock):
 
     tuesday = life.recall("What did Alex say on Tuesday evening?", k=3, asker=alex)
     assert [r["text"] for r in tuesday] == ["I left my glasses on the piano."]
-    in_kitchen = life.recall("What did Mara say in the kitchen?", k=3)
+    in_kitchen = life.recall("What did Marit say in the kitchen?", k=3)
     assert [r["text"] for r in in_kitchen] == ["I'll be back on Friday."]
     mine = life.recall("What did I say yesterday morning?", k=3, asker=alex)
     assert [r["text"] for r in mine] == ["Remember to water the ferns."]
     cup = life.recall("Where did I leave the cup?", k=1, asker=alex)
     assert cup[0]["where"] == "in the sink" and cup[0]["place"] == "kitchen"
     salt = life.recall("who said something about salt?", k=1)
-    assert salt[0]["name"] == "Mara" and salt[0]["text"] == "The soup needs more salt."
+    assert salt[0]["name"] == "Marit" and salt[0]["text"] == "The soup needs more salt."
+
+
+def test_where_it_lives_is_learned_from_what_it_is_told(tmp_path, clock):
+    """Nothing in the brain says where it lives (the house is in Norway: docs/people.md).
+    It asks in the house, Marit tells it, and the line reaches its life memory from the
+    world's observations as any other words do (``LifeMemory.observe``, every tick of its
+    life): kept verbatim across a restart, and what it recalls when asked."""
+    import math
+
+    from world import Action, World
+
+    clock.t = dt.datetime(2026, 12, 24, 9, 0).timestamp()
+    life = LifeMemory(tmp_path / "memory", clock=clock, block=256, lists=16)
+    assert life.recall("Where do I live?", k=3) == []          # nothing until it is told
+    world = World(seed=0, start="09:00", date="2026-12-24")
+    world.join("Kit")
+    heard = []
+    for i in range(400):
+        marit = world.person("Marit").agent
+        world.place_agent("Kit", marit.x + 0.8, marit.y, math.pi)
+        obs = world.act("Kit", Action(say="Where do I live?" if i == 150 else None))
+        clock.t += 0.2
+        life.observe(obs)
+        heard += [(h.speaker, h.text) for h in obs.heard if not h.own]
+    told = "You live here with us in Oslo, Norway."
+    assert ("Marit", told) in heard
+    life.close()
+    again = LifeMemory(tmp_path / "memory", clock=clock, block=256, lists=16)
+    for question in ("Where do I live?", "What country do I live in?", "What did Marit say about Norway?"):
+        found = again.recall(question, k=1)
+        assert found and found[0]["text"] == told and found[0]["name"] == "Marit", (question, found)
+    again.close()
 
 
 def test_time_words_become_windows():
@@ -303,10 +335,10 @@ def _a_day(life, clock):
     life.heard("you", "Good morning, I'm off to work.")
     clock.t += 4 * 3600                                  # the owner leaves; others come
     life.observe(_obs([Seen(id="sink", kind="sink", distance=2.0),
-                       Seen(id="p2", kind="person", name="Mara", distance=1.5, color=(0.3, 0.5, 0.3),
+                       Seen(id="p2", kind="person", name="Marit", distance=1.5, color=(0.3, 0.5, 0.3),
                             size=1.68, state={"speaking": True}),
                        Seen(id="cup", kind="cup", distance=1.0, state={"on": "table"})],
-                      [Heard(speaker="Mara", text="The tomatoes are coming along.")],
+                      [Heard(speaker="Marit", text="The tomatoes are coming along.")],
                       ["you picked up the cup"]))
     clock.t += 3 * 3600
     life.observe(_obs([Seen(id="tree", kind="tree", distance=3.0)], events=["you sat down on the bench"]))
@@ -317,29 +349,29 @@ def _a_day(life, clock):
 def test_the_diary_keeps_only_what_happened(tmp_path, life, clock):
     _a_day(life, clock)
     rows = [life.log.row(i) for i in range(len(life.log))]
-    assert verify("I talked with Mara in the kitchen.", rows)["supported"]
-    assert verify('Mara said: "The tomatoes are coming along."', rows)["supported"]
+    assert verify("I talked with Marit in the kitchen.", rows)["supported"]
+    assert verify('Marit said: "The tomatoes are coming along."', rows)["supported"]
     assert verify("I picked up the cup.", rows)["supported"]
-    assert not verify("I talked with Teo in the kitchen.", rows)["supported"]            # nobody
-    assert not verify("I talked with Mara in the garden.", rows)["supported"]            # not there
-    assert not verify('Mara said: "The roses are blooming."', rows)["supported"]         # not said
+    assert not verify("I talked with Tobias in the kitchen.", rows)["supported"]            # nobody
+    assert not verify("I talked with Marit in the garden.", rows)["supported"]            # not there
+    assert not verify('Marit said: "The roses are blooming."', rows)["supported"]         # not said
     assert not verify("I baked a cake.", rows)["supported"]                              # not done
     assert not verify("I picked up the cup in the evening.", rows)["supported"]          # not then
 
-    voice = lambda prompt: ("I talked with Mara in the kitchen. I baked a cake with Teo. "
-                            "Mara said: \"The tomatoes are coming along.\" I sat down on the bench.")
+    voice = lambda prompt: ("I talked with Marit in the kitchen. I baked a cake with Tobias. "
+                            "Marit said: \"The tomatoes are coming along.\" I sat down on the bench.")
     prefix = tmp_path / "brain.pt"
     entry = write_diary(life, prefix, day=dt.date(2026, 1, 6), voice=voice)
     assert entry["source"] == "voice"
-    assert "cake" not in entry["text"] and "I talked with Mara in the kitchen." in entry["text"]
-    assert [d["text"] for d in entry["dropped"]] == ["I baked a cake with Teo."]
+    assert "cake" not in entry["text"] and "I talked with Marit in the kitchen." in entry["text"]
+    assert [d["text"] for d in entry["dropped"]] == ["I baked a cake with Tobias."]
     assert all(s["rows"] for s in entry["sentences"]), "every sentence points at its rows"
     assert Path(str(prefix) + ".diary.jsonl").exists() and Path(str(prefix) + ".diary.md").exists()
     assert read_diary(prefix)[-1]["text"] == entry["text"]
 
     invented = write_diary(life, prefix, day=dt.date(2026, 1, 6), voice=lambda p: "I flew to the moon.")
     assert "moon" not in invented["text"] and invented["source"].startswith("plain")
-    assert "Mara" in invented["text"], "with nothing true written, the entry is the grounded claims"
+    assert "Marit" in invented["text"], "with nothing true written, the entry is the grounded claims"
 
 
 def test_since_your_last_visit_is_the_time_you_were_away(life, clock):
@@ -349,12 +381,12 @@ def test_since_your_last_visit_is_the_time_you_were_away(life, clock):
     back = dt.datetime(2026, 1, 6, 18, 0).timestamp()
     visit = since_last_visit(life, owner.pid)
     assert visit["span"] == (first_end, back)
-    assert "Mara" in visit["summary"] and "I picked up the cup." in visit["summary"]
+    assert "Marit" in visit["summary"] and "I picked up the cup." in visit["summary"]
     assert "off to work" not in visit["summary"] and "I'm home" not in visit["summary"]
 
     life.heard("you", "What did you do while I was gone?")
     lines = "\n".join(life.context_lines())
-    assert "since their last visit" in lines and "Mara" in lines
+    assert "since their last visit" in lines and "Marit" in lines
 
 
 def test_the_night_writes_the_diary_first_and_keeps_its_phases(tmp_path, life, clock):
@@ -388,8 +420,8 @@ def test_nothing_leaves_the_machine(tmp_path, clock, monkeypatch):
     life = LifeMemory(root, clock=clock, block=256, lists=16)
     life.people.enrol_owner("Alex", [(np.concatenate([voices.utterance(low, rng) for _ in range(3)]), 16_000)])
     life.heard("", "Hello!", waveform=voices.utterance(low, rng))
-    life.heard("Mara", "I'm Mara.")
-    life.recall("what did Mara say?")
+    life.heard("Marit", "I'm Marit.")
+    life.recall("what did Marit say?")
     write_diary(life, tmp_path / "brain.pt")
     life.close()
     attribution(objects=2, per_day=20, root=tmp_path / "battery")

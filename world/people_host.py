@@ -2,7 +2,7 @@
 
     python -m world.people_host --world ws://127.0.0.1:8800/ws                  # every person with a 'mind'
     python -m world.people_host --world ws://worldpc:8800/ws --mind http://192.168.1.40:8080/v1 \\
-        --model qwen2.5-1.5b-instruct --only Nell,Mara                         # a default endpoint for some
+        --model qwen2.5-1.5b-instruct --only Nora,Marit                         # a default endpoint for some
     python -m world.people_host --world ... --household world/household.json --memory world/.people
 
 Each person of the household (``world/household.json``) is driven by a small model — an
@@ -14,7 +14,9 @@ realistic world in Godot), over the hosting protocol in ``world/hosting.py``:
 * **Perceives egocentrically.** Every second or so of world time the world sends the
   person an ``Observation`` like the being's — what their eyes see now, what they heard,
   the sounds, their own events — and their own state: routine, goal, what was said to
-  them, and their beliefs (what *they* saw, did or were told; never the world's truth).
+  them, the day (the date, what the day is in Norway, the season, where they live:
+  ``world/household_days.py``), and their beliefs (what *they* saw, did or were told;
+  never the world's truth). Their role card says where they live too.
 * **Remembers.** ``Memory`` keeps what they saw where and when (worked out from their own
   pose, as anyone would), what was said, what happened, and notes the model writes. It is
   kept on disk (``--memory``), so they remember the being from one day to the next. False
@@ -458,6 +460,7 @@ class HostedPerson:
             f"It is {_clock_words(float(obs.get('clock', 0.0)))}, day {obs.get('day')}. You are in the "
             f"{person.get('room', 'house')}, {body.get('posture', 'standing')}"
             + (f", holding the {body.get('holding')}" if body.get("holding") else "") + ".",
+            *([str(person["today"]["words"])] if (person.get("today") or {}).get("words") else []),
             f"Your routine now: {hello.get('doings', {}).get(person.get('routine')) or person.get('routine')}."
             + (f" Your goal: {json.dumps(person['goal'])}." if person.get("goal") else ""),
             "You see: " + ("; ".join(seen) if seen else "nothing in particular") + ".",

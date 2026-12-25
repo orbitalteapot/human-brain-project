@@ -77,7 +77,7 @@ func _main() -> void:
 	var out := {"look": Being.look()}
 	world.join("Ada", "being", 0)
 	out["Ada"] = _figure(world.agent("Ada").body)
-	out["Mara"] = _figure(world.agent("Mara").body)
+	out["Marit"] = _figure(world.agent("Marit").body)
 	var r = Scenarios.start(world, "lookalike", {"being": "Ada", "minutes": 0.2, "marked": "none"})
 	if r is Dictionary:
 		out["error"] = r

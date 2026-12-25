@@ -1,6 +1,6 @@
 """The people's minds, configured in one place: each person's ``mind`` in ``world/household.json``.
 
-The people of the house (Mara, Teo, Ilse and Nell, the housemate) talk with templates
+The people of the house (Marit, Tobias, Ingrid and Nora, the housemate) talk with templates
 grounded in their own beliefs (``world/minds.py``, ``world/realistic/scripts/minds.gd``)
 unless a small language model is given to them. The owner's small models — llama.cpp's
 ``llama-server`` on a phone (Termux), Ollama or LM Studio on a PC — serve the
@@ -8,7 +8,7 @@ OpenAI-compatible API, and the household file (``world/household.json``, the one
 both worlds and the person-runner read) says which person talks through which, on their
 role card::
 
-    {"name": "Mara", ..., "mind": {"url": "http://192.168.1.31:8080/v1", "model": "qwen3-1.7b"}}
+    {"name": "Marit", ..., "mind": {"url": "http://192.168.1.31:8080/v1", "model": "qwen3-1.7b"}}
 
 ``url`` is the API's base (``.../v1``: ``/chat/completions`` and ``/models`` are under it);
 an empty ``mind`` means the world's own default (``--llm`` on the reference server,

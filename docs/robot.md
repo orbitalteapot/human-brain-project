@@ -271,7 +271,7 @@ the repository, owner-only. Overrides in a driver configuration are allowed for 
 | Carried weight | 2 kg | it stops and puts the thing down; no walking with more |
 | Keep-out zones | the kitchen hob, the fireplace (the reference house); stairs and the owner's areas in the real home | no walking in (checked 0.6 s ahead plus stopping distance, body radius plus margin); for most zones no reaching in either |
 | Boundary | the house and garden fence | no going past it |
-| Refusal list | no taking hold of, reaching for, touching or pushing people or animals; never hitting, pushing or throwing anything; nothing hot, sharp or live (stove, fire, knife, socket...); no cooking | "your body would not take hold of Mara: it does not take hold of people or animals" |
+| Refusal list | no taking hold of, reaching for, touching or pushing people or animals; never hitting, pushing or throwing anything; nothing hot, sharp or live (stove, fire, knife, socket...); no cooking | "your body would not take hold of Marit: it does not take hold of people or animals" |
 | Heartbeat | 0.6 s | no word from the brain: everything stops, here and on the robot's own deadman |
 | Emergency stop | latched | the hardware input or `press_estop` stops everything, refuses everything but words, and wins over every other rule; after release it waits for a person (the robot's resume button, or `reset`) |
 | Body | motors at 75 °C, battery below 5 %, any fault | it stops and holds still (or rests) until cooled, charged or cleared |

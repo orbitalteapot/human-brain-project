@@ -257,7 +257,7 @@ class Addressee:
     # ------------------------------------------------------------------ names --
     def _vocatives(self, text: str, speaker: str = "", extra: Iterable[str] = ()) -> Set[str]:
         """The names (lowercase) a line calls out to: alone at its start or end, or after
-        a greeting there ("hey Nova", "thank you, Mara")."""
+        a greeting there ("hey Nova", "thank you, Marit")."""
         clauses = [" ".join(c.split()) for c in _CLAUSES.split((text or "").lower())]
         clauses = [c for c in clauses if c]
         if not clauses:

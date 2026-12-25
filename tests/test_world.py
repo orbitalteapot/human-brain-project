@@ -68,7 +68,7 @@ def test_another_seed_lives_a_different_morning():
         arrived = None
         for _ in range(int(25 * 60 / TICK_SECONDS)):
             world.act("Ada", Action())
-            if world.agent("Mara").present and arrived is None:
+            if world.agent("Marit").present and arrived is None:
                 arrived = world.tick
         times.append(arrived)
     assert None not in times and times[0] != times[1]

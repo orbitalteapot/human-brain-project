@@ -58,7 +58,7 @@ class FakeWorld:
     def observation(self, name: str, events=()) -> dict:
         obs = Observation(agent=name, tick=self.tick, clock=9.5, day=1,
                           seen=[Seen("cup", "cup", "", 0.1, -0.2, 1.2, 0.1, (0.9, 0.9, 0.86), {"on": "counter"})],
-                          heard=[Heard("Mara", "Good morning!", 0.4, 2.0, 0.5)],
+                          heard=[Heard("Marit", "Good morning!", 0.4, 2.0, 0.5)],
                           body=Body(position=(1.0, 2.0, 0.0), holding=None), events=list(events), view_size=0)
         data = obs.to_dict()
         data["seen"][0]["new_field_from_a_newer_world"] = 1       # must be tolerated
@@ -148,7 +148,7 @@ def test_join_act_leave_round_trip(fake):
     obs = world.join("Ada")
     assert isinstance(obs, Observation) and obs.agent == "Ada"
     assert obs.seen[0].id == "cup" and obs.seen[0].state == {"on": "counter"}
-    assert obs.heard[0].speaker == "Mara" and obs.body.position == (1.0, 2.0, 0.0)
+    assert obs.heard[0].speaker == "Marit" and obs.body.position == (1.0, 2.0, 0.0)
     obs = world.act("Ada", Action(forward=1.0, verb="grab", target="cup", say="hello"))
     assert obs.events == ["you picked up the cup"] and obs.tick == 1
     name, action = fake.acts[0]
@@ -212,7 +212,7 @@ def test_admin_calls_use_their_own_connection(fake):
     world = RealisticWorld(fake.url, admin_token="", timeout=5)
     assert world.hello()["world"] == "fake"
     assert world.scenario("false_belief", fast=True) == {"name": "false_belief", "options": {"fast": True}}
-    assert world.ask("Mara", "Where is the ball?").endswith("basket.")
+    assert world.ask("Marit", "Where is the ball?").endswith("basket.")
     assert fake.joins == []                                     # no body was made for it
     world.close()
 
@@ -270,7 +270,7 @@ def test_people_data_is_consistent():
              "shut", "restock", "tidy", "put_away", "drop", "face", "verb", "look", "open", "close", "fidget",
              "screen", "rest", "give"}
     for person in people["household"]:
-        assert person["name"] in ("Mara", "Teo", "Ilse", "Nell")
+        assert person["name"] in ("Marit", "Tobias", "Ingrid", "Nora")
         hours = [h for h, _ in person["schedule"]]
         assert hours == sorted(hours)
         for _, plan in person["schedule"]:
@@ -305,13 +305,13 @@ def test_fetch_assets_registers_local_files(tmp_path):
     (tmp_path / "materials" / "grass" / "albedo.jpg").write_bytes(b"\xff\xd8\xff")
     (tmp_path / "materials" / "grass" / "normal.png").write_bytes(b"\x89PNG")
     (tmp_path / "humans").mkdir()
-    (tmp_path / "humans" / "Mara.glb").write_bytes(b"glTF")
+    (tmp_path / "humans" / "Marit.glb").write_bytes(b"glTF")
     (tmp_path / "humans" / "notes.txt").write_text("not a figure")
     assert fetch_assets.main(["--scan", "--dir", str(tmp_path)]) == 0
     manifest = json.loads((tmp_path / "manifest.json").read_text())
     assert manifest["materials"]["grass"]["albedo"] == "albedo.jpg"
     assert manifest["materials"]["grass"]["normal"] == "normal.png"
-    assert manifest["humans"]["Mara"]["file"] == "humans/Mara.glb"
+    assert manifest["humans"]["Marit"]["file"] == "humans/Marit.glb"
     assert (tmp_path / "LICENSES.md").exists()
 
 
@@ -516,9 +516,9 @@ def test_godot_false_belief_from_the_peoples_own_beliefs(godot_world):
             break
     assert result["done"]
     assert result["truth"]["ball"] == "in the box"
-    assert "basket" in result["answers"]["Teo: Where is the ball?"]
-    assert "box" in result["answers"]["Mara: Where is the ball?"]
-    assert "Teo thinks the ball is in the basket" in result["answers"]["Mara: Where does Teo think the ball is?"]
+    assert "basket" in result["answers"]["Tobias: Where is the ball?"]
+    assert "box" in result["answers"]["Marit: Where is the ball?"]
+    assert "Tobias thinks the ball is in the basket" in result["answers"]["Marit: Where does Tobias think the ball is?"]
     assert {p["kind"] for p in result["probes"]} == {"false_belief", "reality", "memory"}
     world.close()
 
@@ -530,13 +530,13 @@ def test_godot_a_person_answers_the_being_aloud(godot_world):
     world.scenario("unexpected_contents")
     world.place("Ada", 9.2, 2.0, 0.0)
     heard = []
-    world.act("Ada", Action(say="Mara, what is in the box?"))
+    world.act("Ada", Action(say="Marit, what is in the box?"))
     for _ in range(30):
-        heard += [h for h in world.act("Ada", Action()).heard if h.speaker == "Mara" and not h.own]
+        heard += [h for h in world.act("Ada", Action()).heard if h.speaker == "Marit" and not h.own]
         if any("box" in h.text for h in heard):
             break
     assert any("box" in h.text.lower() for h in heard), [h.text for h in heard]
-    assert world.ask("Ilse", "What is in the box?").lower().startswith("tea")
+    assert world.ask("Ingrid", "What is in the box?").lower().startswith("tea")
     world.close()
 
 

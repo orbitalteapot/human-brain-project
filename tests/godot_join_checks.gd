@@ -37,7 +37,7 @@ func _init() -> void:
 		["visitor", "Anna", ""], ["visitor", "Anna", "wrong"], ["visitor", "anna", "anna-" + "c".repeat(40)],
 		["visitor", "Anna", "ben-" + "d".repeat(40)], ["visitor", "Stranger", ""], ["visitor", "Stranger", "wrong"],
 		["visitor", "Owner", "admin-" + "a".repeat(40)], ["visitor", "Anna", "being-" + "b".repeat(40)],
-		["person", "Mara", "admin-" + "a".repeat(40)]]
+		["person", "Marit", "admin-" + "a".repeat(40)]]
 	var verdicts := []
 	for c in cases:
 		verdicts.append(join.admit(c[0], c[1], c[2]))

@@ -383,6 +383,32 @@ def test_metacognition_is_trained_against_correctness_and_guarded(night):
     assert P.train_metacognition(trainer, outcomes[:5])["meta_trained"] is False
 
 
+def test_what_it_asked_and_was_told_in_the_house_is_practised():
+    """A question it asked the people it lives with, and their answer, is something it was
+    told: practice can check it ("Where do you live?"), put to it as they would ask it. A
+    question about whom it asked is not (their answer is about them)."""
+    material = P.Material(
+        transcript=[("Marit", "Good morning! I'm Marit. God jul!"),
+                    ("being", "Where do I live?"),
+                    ("Marit", "You live here with us in Oslo, Norway."),
+                    ("being", "And where do you live?"),
+                    ("Marit", "Just down the road, by the school."),
+                    ("being", "thank you"),
+                    ("Tobias", "Do you want to play ball?")],
+        journal=[("What is a zebra?", "A zebra is a striped wild horse."),
+                 ("What is rain?", "Rain is water falling from clouds.")])
+    assert P.asked_and_told(material.transcript) == [("Where do you live?", "You live here with us in Oslo, Norway.")]
+    assert ("Where do you live?", "You live here with us in Oslo, Norway.") in material.facts()
+    rng = random.Random(0)
+    items = [P.told("question_to_answer", rng, material) for _ in range(30)]
+    asked = [i for i in items if i is not None and i.question == "Where do you live?"]
+    assert asked and asked[0].correct == "You live here with us in Oslo, Norway."
+    assert set(asked[0].options) - {asked[0].correct} <= {"A zebra is a striped wild horse.",
+                                                           "Rain is water falling from clouds."}
+    assert P._to_you("Was I born here?") == "Were you born here?"
+    assert P._to_you("What is my name?") == "What is your name?"
+
+
 def test_a_quizmaster_rewords_but_is_never_the_self(tiny):
     """Optional, and part of the practice world: its calls are on its own record."""
     voice = Voice("What is the name for a striped wild horse?")

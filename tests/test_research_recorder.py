@@ -86,7 +86,7 @@ def _script(record) -> dict:
     record.event("action", {"verb": "look", "target": "Anna", "move": [0.0, 0.0]}, who="entity", tick=4)
     record.event("state", {"valence": 0.1, "arousal": 0.2, "interoception": {"pain": 0.0}}, who="entity", tick=4)
     sid = record.begin("first visit", protocol="greeting@1",
-                       participants=[{"name": "Anna", "role": "researcher"}, {"name": "Teo", "role": "household"}],
+                       participants=[{"name": "Anna", "role": "researcher"}, {"name": "Tobias", "role": "household"}],
                        learn=False, notes="the TV was on", meta={"condition": "a"})
     out["open"] = sorted(info["title"] for info in record.open_sessions.values())
     out["learning"].append(record.learning())

@@ -25,7 +25,7 @@ version = "1"
 [life]
 # first_day = "2027-03-01"     # its first day, when the record starts later than its life
 # self_name = "Nova"           # its name, when life.start rows do not carry it
-# owner = "Mara"               # the owner's name, when participants.json has no role "owner"
+# owner = "Marit"               # the owner's name, when participants.json has no role "owner"
 
 [defaults]
 # event types: recurrence

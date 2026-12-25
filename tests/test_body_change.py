@@ -536,7 +536,7 @@ def test_the_command_line_keeps_its_name_its_memory_and_its_self(tmp_path, capsy
     memory = tmp_path / "memory"
     people = PeopleMemory(memory / "people")
     people.enrol_owner("Owner", appearance_vector=np.array([0.9, 0.1, 0.1, 0.85, 0.0]))
-    people.enrol("Ilse", appearance_vector=np.array([0.1, 0.2, 0.9, 0.80, 0.0]))
+    people.enrol("Ingrid", appearance_vector=np.array([0.1, 0.2, 0.9, 0.80, 0.0]))
     people.save()
     journal = tmp_path / "journal.txt"
     out = tmp_path / "robot" / "brain.pt"
