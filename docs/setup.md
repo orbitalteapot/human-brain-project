@@ -462,3 +462,13 @@ refused (`tests/test_hbp_visit.py`); its run in the containers
 models, AppArmor (`hbp-life` compiles with Ubuntu 24.04's parser; this machine's kernel
 has no AppArmor to load it into). The rehearsal of the accounts' setup, and what
 the containers' run found, is [rehearsal.md](rehearsal.md).
+
+**On GitHub** (`.github/workflows/ci.yml`), every push and pull request runs the test suite
+on Ubuntu 24.04 with Python 3.13 and PyTorch's CPU wheels: the files that need no Godot in
+four shards, balanced by how long each file took (`scripts/ci_shards.py`, its timings in
+`scripts/ci_durations.json`, refreshed from the shards' JUnit reports with `--update`), and
+the files that run the realistic world in a Godot job of three shards, with Godot 4.4.1 fetched
+by `world/realistic/get_godot.py` from Godot's own release (its SHA-512 checked) and a display
+from `xvfb-run`. The containers (`HBP_DOCKER_TESTS=1`) run there only when started by hand
+(Actions, CI, "Run workflow"). Run one shard here as CI does:
+`OMP_NUM_THREADS=1 python -m pytest $(python scripts/ci_shards.py --shard 1 --of 4)`.

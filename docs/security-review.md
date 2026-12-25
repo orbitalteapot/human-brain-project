@@ -1028,6 +1028,8 @@ was run.
 All pass, but one: `test_world_server.py::test_the_world_runs_much_faster_than_real_time`,
 a throughput benchmark (at least 1000 ticks a second), measured 591 on a shared machine
 with a load average of 9 to 12. It runs `World` alone, which this review did not change.
+It measured the wall clock, which counts the time a loaded machine takes the CPU away; it now
+measures the thread's CPU time (`cpu_seconds`), and passes there.
 
 H1 and M8, as the owner decided them: `tests/test_research_recorder.py` — the life's rows
 through the writer are the rows it would write itself; the writer's consequences (welfare
