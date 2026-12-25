@@ -32,8 +32,10 @@ work for which kind of weakness:
   scratch toolbox, and must pass tests of its own — the right answers to questions it
   practises — before it is measured. It is installed only if *using* it raised held-out
   accuracy beyond the control. It then appears in its tool catalogue and is used by day;
-* **code** — its voice writes a change to its own code for the target
-  (``Mind.write_change``) and the gate decides (the whole test suite, contained). A
+* **code** — a change to its own code for the target, written by the owner's code writer
+  where there is one (``code_writer``: the Claude model the owner chose, asked at night through
+  ``world/code_relay.py``), else by its voice (``Mind.write_change``), and the gate decides (the
+  whole test suite, contained). A
   change kept in ``auto`` mode runs from the next start, so its effect is measured the
   following night, against the same control, and a change that made things worse is
   undone with the gate's undo;
@@ -480,6 +482,7 @@ class Context:
     logs: Optional[Path] = None            # the checkpoint prefix its logs go beside
     log: Callable[[str], None] = lambda message: None
     state: Optional[Path] = None           # its mind state (a life memory lives beside it)
+    code_writer: object = None             # the owner's writer of its code changes (world/code_relay.py)
 
     @property
     def toolbox(self):
@@ -843,10 +846,11 @@ def install_helper(ctx: Context, improver: Improver, applied: Dict[str, object],
     return name
 
 
-def means_code(ctx: Context, improver: Improver, target: str, reason: str, deadline: float
-               ) -> Dict[str, object]:
+def means_code(ctx: Context, improver: Improver, target: str, reason: str, deadline: float,
+               measured: Optional[Dict[str, float]] = None) -> Dict[str, object]:
     gate, mind = ctx.gate, ctx.mind
-    if gate is None or mind.instruments.voice is None:
+    writer = _writer(ctx)
+    if gate is None or (mind.instruments.voice is None and writer is None):
         return {"ran": False, "detail": "no gate or no voice to write code with"}
     previous_timeout, propose = gate.timeout, gate.propose
 
@@ -859,7 +863,10 @@ def means_code(ctx: Context, improver: Improver, target: str, reason: str, deadl
     gate.propose = within_time
     mind.selfchange = gate
     try:
-        said = mind.write_change(f"I want to get better at {target}: {reason}")
+        if writer is not None:
+            said = _code_writer_change(ctx, writer, target, reason, deadline, measured)
+        else:
+            said = mind.write_change(f"I want to get better at {target}: {reason}")
     finally:
         gate.timeout = previous_timeout
         if vars(gate).get("propose") is within_time:
@@ -868,6 +875,34 @@ def means_code(ctx: Context, improver: Improver, target: str, reason: str, deadl
     if change is None:
         return {"ran": False, "detail": said}
     return {"ran": True, "detail": said, "change": change.id, "status": change.status}
+
+
+def _writer(ctx: Context):
+    """The owner's code writer, where the night has one that is set up (else its voice writes
+    its code changes, if it has one)."""
+    writer = getattr(ctx, "code_writer", None)
+    return writer if writer is not None and writer.present() else None
+
+
+def _code_writer_change(ctx: Context, writer, target: str, reason: str, deadline: float,
+                        measured: Optional[Dict[str, float]]) -> str:
+    """The change written by the owner's code writer (``world/code_relay.py``: only by night,
+    within the owner's budget, only code and its test results leaving the house), put to the
+    gate exactly as one its voice wrote."""
+    from world.code_relay import evidence, night_change
+
+    mind = ctx.mind
+    mind.last_change = None
+    why = f"I want to get better at {target}: {reason}"
+    said, change = night_change(writer, ctx.gate, why, evidence(measured, ctx.gate), deadline, log=ctx.log)
+    if change is not None:
+        mind.last_change = change
+        mind.self_model.remember_self(
+            kind="change", text=f"I had my code changed ({', '.join(change.files) or 'nothing'}) because {why[:120]}: "
+                                f"{change.status} — {change.detail[:120]}",
+            state=mind.state(), age_years=mind.session.state.age_years,
+            salience=0.8 if change.status == "applied" else 0.4)
+    return said
 
 
 # ------------------------------------------------------------------ the cycle
@@ -893,10 +928,12 @@ def feasibility(ctx: Context, improver: Improver, target: str, minutes_left: flo
     else:
         out["helper"] = ""
     out["tune"] = "" if core and ctx.tuner is not None else "no core or tuner here"
+    writer = _writer(ctx) if ctx.gate is not None else None
     if ctx.gate is None:
         out["code"] = "no gate to change its code through"
-    elif ctx.voice is None:
-        out["code"] = "no voice to write code with"
+    elif ctx.voice is None and writer is None:
+        given = getattr(ctx, "code_writer", None)
+        out["code"] = given.unavailable() if given is not None else "no voice to write code with"
     elif getattr(ctx.gate, "mode", "off") == "off":
         out["code"] = "the owner has switched self-change off"
     elif improver.awaiting:
@@ -904,7 +941,7 @@ def feasibility(ctx: Context, improver: Improver, target: str, minutes_left: flo
     elif minutes_left < ctx.config.min_code_minutes:
         out["code"] = f"less than {ctx.config.min_code_minutes:g} minutes for the whole test suite"
     else:
-        out["code"] = ""
+        out["code"] = writer.unavailable() if writer is not None else ""
     return {m: (why if m in allowed else "does not apply to this measure") for m, why in out.items()}
 
 
@@ -1127,7 +1164,7 @@ def cycle(ctx: Context, improver: Improver, minutes: float) -> Dict[str, object]
     elif means == "helper":
         applied = means_helper(ctx, improver, target.domain, means_deadline)
     else:
-        applied = means_code(ctx, improver, target.domain, reason, means_deadline)
+        applied = means_code(ctx, improver, target.domain, reason, means_deadline, report.get("measured"))
     report["detail"] = applied.get("detail", "")
     if applied.get("lived"):
         report["lived_accuracy"] = sum(r["correct"] for r in applied["lived"]) / len(applied["lived"])
@@ -1241,7 +1278,7 @@ def night_context(trainer, journal, corpus, episodic=None, self_model=None, *, c
                   state=None, workspace=Path("workspace"), voice=None, gate=None, tuner=None,
                   self_approval: bool = True, hidden: Sequence[Path] = (),
                   config: Optional[ImproveConfig] = None, seed: int = 0,
-                  log: Optional[Callable[[str], None]] = None):
+                  log: Optional[Callable[[str], None]] = None, code_writer=None):
     """The being as it is at night, assembled for a cycle: a session and a Mind on the
     trainer's brain, its own toolbox (with the helpers it wrote, restored), the
     material its questions are made from, and held-out text. The policy's precision and
@@ -1283,7 +1320,8 @@ def night_context(trainer, journal, corpus, episodic=None, self_model=None, *, c
                           journal=Path(journal) if journal else None, texts=texts, gate=gate,
                           tuner=tuner, config=config, seed=int(seed),
                           logs=Path(checkpoint) if checkpoint else None,
-                          log=log or (lambda message: None), state=Path(state) if state else None)
+                          log=log or (lambda message: None), state=Path(state) if state else None,
+                          code_writer=code_writer)
         finally:
             model.basal_ganglia.to(ganglia_dtype)
             model.train(was_training)
@@ -1293,11 +1331,13 @@ def improve_phase(trainer, journal, corpus, episodic=None, self_model=None, *, c
                   state=None, workspace=Path("workspace"), voice=None, gate=None, tuner=None,
                   self_approval: bool = True, hidden: Sequence[Path] = (),
                   config: Optional[ImproveConfig] = None, seed: Optional[int] = None,
-                  log: Optional[Callable[[str], None]] = None, **options):
+                  log: Optional[Callable[[str], None]] = None, code_writer=None, **options):
     """The night's ``improve`` phase (``brain/agency/night.py``): minutes -> report.
 
     ``voice``: a borrowed model its helpers and code changes may be written with (none:
-    it writes helpers from what it knows, and cannot change its code). ``gate``: the
+    it writes helpers from what it knows, and cannot change its code). ``code_writer``: the
+    owner's writer of its code changes (``world/code_relay.py``'s client), which writes them
+    in the voice's place. ``gate``: the
     owner's ``SelfChange``. ``self_approval`` and ``hidden`` are the owner's settings
     for helpers, as in ``talk.py``. Other keywords set :class:`ImproveConfig` fields.
     """
@@ -1313,7 +1353,7 @@ def improve_phase(trainer, journal, corpus, episodic=None, self_model=None, *, c
             with night_context(trainer, journal, corpus, episodic, self_model, checkpoint=checkpoint,
                                state=state, workspace=workspace, voice=voice, gate=gate, tuner=tuner,
                                self_approval=self_approval, hidden=hidden, config=config,
-                               seed=night_seed, log=log) as ctx:
+                               seed=night_seed, log=log, code_writer=code_writer) as ctx:
                 left = minutes - (time.monotonic() - started) / 60.0
                 report = cycle(ctx, improver, max(left, 0.0))
                 ctx.mind.write_logs(str(checkpoint))

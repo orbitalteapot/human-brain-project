@@ -97,6 +97,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                         help="a borrowed model it may write helpers and code changes with")
     parser.add_argument("--self-change", choices=["auto", "propose", "off"], default="auto")
     parser.add_argument("--self-approve-tools", choices=["on", "off"], default="on")
+    parser.add_argument("--code-writer", default=None, metavar="SOCKET",
+                        help="who writes its code changes: the code relay's socket (world/code_relay.py; the "
+                             "Claude model the owner chose, by night only); without it, --voice")
     # <<< improve
     from brain.regionparallel.lifecore import add_arguments as core_arguments
 
@@ -173,6 +176,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     from brain.agency.build import load_instrument
     from brain.agency.improve import improve_phase
     from brain.guard.selfchange import SelfChange
+    from world.code_relay import CodeWriterClient
 
     repo = Path(__file__).resolve().parent
     phases["improve"] = improve_phase(
@@ -182,7 +186,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         gate=SelfChange(repo, mode=args.self_change) if (repo / ".git").exists() else None,
         self_approval=args.self_approve_tools == "on",
         hidden=[p for p in (args.checkpoint.resolve().parent, args.corpora.resolve(), repo) if p.exists()],
-        log=print, **common)
+        log=print, code_writer=CodeWriterClient(args.code_writer) if args.code_writer else None, **common)
     # <<< improve
 
     if device.type == "cuda":

@@ -293,6 +293,21 @@ body, asleep, night, place, posture, holding): the brain is not running. In `tal
 `reason` **+** `detail`, `commit`. The gate is protected; it is not edited — the life
 observes its record keeper on the one instance it makes.
 
+**`code_writer`** — every exchange with the writer of its code changes
+(`world/code_relay.py`, [self-change.md](../self-change.md#who-writes-its-code-changes)), written
+by the code relay's account, which may write these rows and nothing else (the life may not
+write them): `op` (`choose`, `write`, or `check`, your key check), `night`, `refused`, `code`,
+`reason` (sealed), `by` (`relay`: refused on the Spark before anything left; `gateway PC`: asked;
+`owner`: your check), `paths` (the files sent), `answered` (the files that came back),
+`removed` (names, emails and phones stripped before it left, how many of each, never what),
+`model` (yours), `served_by`, `usage` (`input_tokens`, `output_tokens`,
+`cache_read_input_tokens`, `cache_creation_input_tokens`), `tonight` (the night's use after
+it), `stop_reason`, `category` (a declined answer's), `summary` (sealed), `seconds`, and
+`exchange` (sealed: `{"request": what left the house, "answer": the files that came back}`).
+A refusal on the Spark keeps no `exchange`; a day's refusals are capped at 50 rows. Every
+exchange is one row: the relay gives the life no answer whose row the writer did not take.
+The key is never in a row.
+
 **`tool`** — `name`, `ok`, `approved_by` **+** `event`: by day `used` (every call, with
 `seconds`, `timed_out`, `error`), `written`, `approved` (`approved_by` `owner` or `self`,
 `network`), `rejected`; at night, from what the toolbox saved (`when: "night"`): `written`,

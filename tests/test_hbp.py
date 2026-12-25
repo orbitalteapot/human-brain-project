@@ -1409,7 +1409,7 @@ def test_where_its_computers_gateway_runs_follows_the_roles():
     assert [hbp.gateway_mode(c) for c in (_cfg("all"), _cfg("spark", "gateway"), relay, remote, _cfg("spark"),
                                           _cfg("gpu"), _cfg("world", "gateway"))] == \
         ["local", "local", "relay", "remote", "", "", "remote"]
-    assert hbp.role_profiles(relay) == ["spark", "gate", "web-relay"]
+    assert hbp.role_profiles(relay) == ["spark", "gate", "web-relay", "code-relay"]     # code: docs/self-change.md
     assert hbp.role_profiles(remote) == ["gateway", "gpu"]
     assert hbp.role_profiles(_cfg("spark")) == ["spark", "gate"]                  # the Spark no longer runs it
     assert hbp.role_profiles(_cfg("gateway", gateway={"from": ["192.168.1.10"]})) == ["gateway"]
@@ -1439,7 +1439,9 @@ def test_the_life_reaches_the_gateway_pc_through_the_relay_and_the_door_alone():
     assert f"listen {life_gw}:47480" not in conf                         # never from the life's network
     upstreams = set(re.findall(r"proxy_pass (?:http://)?([^;]+);", conf))
     assert upstreams == {f"{life_ip}:8080", f"{page_ip}:8090", f"{life_ip}:47475", f"{life_ip}:47476",
-                         "worldpc:8800", "nas.lan:2222", "gpupc:47480"}  # the world PC, the anchors, the gateway PC
+                         "worldpc:8800", "nas.lan:2222", "gpupc:47480",  # the world PC, the anchors, the gateway PC
+                         "gpupc:47481"}                                  # and its code writer (docs/self-change.md)
+    assert f"listen {relay_gw}:47481; allow {nets['relay']}; deny all;" in conf
     assert hbp.gateway_target(_cfg("spark", spark={"gateway": "gpupc:5000"})) == "gpupc:5000"
     assert hbp.gateway_target(_cfg("spark", spark={"gateway": "fd00::5"})) == "[fd00::5]:47480"
     assert hbp.gateway_target(_cfg("spark", spark={"gateway": "[fd00::5]"})) == "[fd00::5]:47480"

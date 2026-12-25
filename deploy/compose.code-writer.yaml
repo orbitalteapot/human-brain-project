@@ -1,0 +1,16 @@
+# The gateway PC's code writer (./hbp setup gateway --code-writer-key-file PATH --code-writer-model
+# MODEL): the writer of its code changes answers the Spark's code relay over the home network
+# (world/code_writer.py, docs/self-change.md). ./hbp adds this file where the machine has the
+# gateway role, the code writer, and not the life.
+#
+# * One port more, published on IPv4 from the namespace the gateway, SearXNG and the code writer
+#   share (web-net). Its firewall (container/fence.py) lets the Spark's address alone reach it, as
+#   it does the gateway's port, and answers that connection only.
+# * The code writer closes any other address's connection before it reads a byte, then wants a
+#   TLS 1.3 handshake with the same pairing key as the gateway's (gateway.key), then its own
+#   operations: status, choose, write, check.
+services:
+  web-net:
+    environment:
+      HBP_FENCE_PORT: "${HBP_GATEWAY_PORT:-47480},${HBP_CODE_WRITER_PORT:-47481}"
+    ports: ["${HBP_BIND:-0.0.0.0}:${HBP_CODE_WRITER_PORT:-47481}:${HBP_CODE_WRITER_PORT:-47481}"]

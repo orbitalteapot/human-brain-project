@@ -35,7 +35,7 @@ import socket
 import subprocess
 import sys
 from pathlib import Path
-from typing import Sequence
+from typing import Sequence, Union
 
 #: What hbp-web-gateway.service denied (world/web_gateway.py UNIT_DENIED: a test keeps the
 #: three the same).
@@ -57,18 +57,21 @@ def spark_from(text: str = "") -> list:
     return out
 
 
-def ruleset(spark: Sequence = (), port: int = 0) -> str:
-    """The namespace's firewall; with ``spark`` and ``port`` (the gateway PC), the one way in."""
+def ruleset(spark: Sequence = (), port: Union[int, Sequence[int]] = 0) -> str:
+    """The namespace's firewall; with ``spark`` and ``port`` (the gateway PC), the one way in
+    (a port each for the gateway and, where there is one, the code writer)."""
     spark4 = sorted(str(a) for a in spark if a.version == 4)
     spark6 = sorted(str(a) for a in spark if a.version == 6)
     way_in, way_back = [], []
-    if port:
+    for one in ([port] if isinstance(port, int) else list(port)):
+        if not one:
+            continue
         for family, found in (("ip", spark4), ("ip6", spark6)):
             if found:
-                way_in.append(f"        {family} saddr {{ {', '.join(found)} }} tcp dport {port} accept")
-                way_back.append(f"        {family} daddr {{ {', '.join(found)} }} tcp sport {port} ct state established "
+                way_in.append(f"        {family} saddr {{ {', '.join(found)} }} tcp dport {one} accept")
+                way_back.append(f"        {family} daddr {{ {', '.join(found)} }} tcp sport {one} ct state established "
                                 "accept")
-        way_in.append(f"        tcp dport {port} counter drop")
+        way_in.append(f"        tcp dport {one} counter drop")
     return "\n".join((
         f"table inet {TABLE} {{",
         "    chain input {",
@@ -93,12 +96,19 @@ def ruleset(spark: Sequence = (), port: int = 0) -> str:
 
 def configured() -> str:
     """This namespace's rules, from its environment (the gateway PC's Spark and port, if any)."""
-    port = int(os.environ.get("HBP_FENCE_PORT") or 0)
+    ports = fence_ports()
     spark = spark_from()
-    if bool(port) != bool(spark):
+    if bool(ports) != bool(spark):
         raise SystemExit("[web-net] HBP_FENCE_FROM and HBP_FENCE_PORT go together (the Spark's address and the "
                          "gateway's port)")
-    return ruleset(spark, port)
+    return ruleset(spark, ports)
+
+
+def fence_ports(text: str = "") -> list:
+    """The ports the Spark may reach (``HBP_FENCE_PORT``: the gateway's, and the code writer's
+    where there is one, comma-separated)."""
+    given = text if text else os.environ.get("HBP_FENCE_PORT", "")
+    return [int(word) for word in given.replace(" ", ",").split(",") if word.strip() and int(word)]
 
 
 def apply() -> int:
@@ -114,7 +124,7 @@ def apply() -> int:
     spark = spark_from()
     print("[web-net] its computer's network: the public internet only (the house, the host and Docker's "
           "networks refused)" + (f"; the Spark ({', '.join(map(str, spark))}) alone may reach port "
-                                 f"{os.environ.get('HBP_FENCE_PORT')}" if spark else "")
+                                 f"{', '.join(map(str, fence_ports()))}" if spark else "")
           + "; holding the namespace", flush=True)
     def stop(*_):
         raise SystemExit(0)

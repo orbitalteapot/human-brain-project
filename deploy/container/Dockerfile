@@ -89,9 +89,11 @@ RUN --mount=type=secret,id=ca,required=false set -eu; \
 # Accounts: one per role, distinct ids, no logins. The record's readers are a group. The
 # owner's own tools run as the owner's own uid (./hbp passes it), in hbp-research. hbp-gate:
 # the gate container (the self-change gate's contained runs; brain/guard/sidecar.py).
+# hbp-code-relay and hbp-code-writer: the writer of its code changes and the Spark's way to it
+# (world/code_relay.py, world/code_writer.py).
 RUN set -eu; \
     groupadd --system --gid 10100 hbp-research; \
-    for spec in hbp-life:10001 hbp-web:10003 hbp-gate:10005 hbp-world:10010 hbp-host:10011 hbp-people:10012 hbp-library:10013; do \
+    for spec in hbp-life:10001 hbp-web:10003 hbp-gate:10005 hbp-code-relay:10006 hbp-code-writer:10007 hbp-world:10010 hbp-host:10011 hbp-people:10012 hbp-library:10013; do \
         name="${spec%%:*}"; id="${spec##*:}"; \
         groupadd --system --gid "$id" "$name"; \
         useradd --system --uid "$id" --gid "$id" --home-dir "/srv/hbp/${name#hbp-}" --no-create-home \
@@ -112,7 +114,10 @@ RUN set -eu; \
                 /var/lib/hbp-web:10003:10003:0750 /etc/hbp-web:0:10003:0750 /etc/hbp-searxng:0:977:0750 \
                 /run/hbp-web-names:10002:10003:0750 /run/hbp-searxng:977:977:0750 /srv/hbp/models:0:0:0755 \
                 /srv/hbp/host:10011:10011:0700 /srv/hbp/gate-stage:10001:10005:2750 /run/hbp-gate:10005:10005:0755 \
-                /srv/hbp/gate/work:10005:10005:0700; do \
+                /srv/hbp/gate/work:10005:10005:0700 /run/hbp-code:10006:10006:0755 \
+                /var/lib/hbp-code-relay:10006:10006:0750 /etc/hbp-code-relay:0:10006:0750 \
+                /var/lib/hbp-code-writer:10007:10007:0750 /etc/hbp-code-writer:0:10007:0750 \
+                /run/hbp-code-link:10007:10006:0750; do \
         set -- $(echo "$spec" | tr ':' ' '); \
         mkdir -p "$1"; chown "$2:$3" "$1"; chmod "$4" "$1"; \
     done

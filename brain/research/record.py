@@ -97,6 +97,16 @@ fields they do not know, and the writer may add more):
   what), ``"truncated"``, ``"at_computer"``, ``"shown"`` (it reached its screen),
   ``"seconds"`` (how long the gateway took)}``. The text itself is in its life memory, not
   here.
+* ``code_writer`` — an exchange with the writer of its code changes (``world/code_relay.py``,
+  ``docs/self-change.md``), written by the code relay's account alone: ``{"op": "choose"|"write"|
+  "check", "night", "refused": bool, "code", "reason"`` (sealed), ``"by"`` (who answered or refused:
+  ``relay``, ``gateway PC``, ``owner``), ``"paths"``, ``"answered"`` (the paths that came back),
+  ``"removed"`` (names, emails and phones stripped before it left, how many of each), ``"model"``,
+  ``"served_by"``, ``"usage"`` (``input_tokens``, ``output_tokens``, ``cache_read_input_tokens``,
+  ``cache_creation_input_tokens``), ``"tonight"`` (the night's use after it), ``"stop_reason"``,
+  ``"category"`` (a refusal's), ``"summary"`` (sealed), ``"seconds"``, ``"exchange"`` (sealed:
+  ``{"request": what left the house, "answer": the files that came back}``)}``. A refusal by the
+  relay keeps no exchange.
 * ``welfare`` — a welfare rule fired: ``{"channel", "value", "rule", "action"}``; and
   (governance, ``brain/research/welfare.py``) ``"threshold"``, ``"seconds"`` (how long
   it held), ``"sessions"`` (the research sessions open then; ended when ``action`` is
@@ -239,7 +249,8 @@ PERSONAL = ("text", "speaker", "to", "note", "label", "title", "notes", "partici
 MAY_NAME = ("reason", "summary", "approved_by", "args", "result", "with", "present",
             "people", "by", "about", "meta",
             "bonds",                       # friendship: its bonds, by the names it knows
-            "query", "url")                # computer: what it looked up, and where (``web``)
+            "query", "url",                # computer: what it looked up, and where (``web``)
+            "exchange")                    # what left for the writer of its code changes, and came back
 WHO = "@who"
 #: What a forgotten field reads as.
 FORGOTTEN = "[forgotten]"
