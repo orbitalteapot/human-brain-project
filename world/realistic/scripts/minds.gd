@@ -19,11 +19,14 @@
 # reveals a model is replaced by the deflection (people.gd: asks_nature, guard).
 # The fuller way to give each person a model is the person-runner (python -m world.people_host).
 # A name someone gives is read only from the clear forms (introduced_name), as world/minds.py
-# reads it. Whether a person answers at all is not a mind's decision: conversation.gd paces
-# every mind here the same way (people.gd), as world/conversation.py does the reference world's.
+# reads it. Where they live (Norway), what day it is and why, and the season's small talk come
+# from household_days.gd, as the reference world's world/household_days.py says them. Whether a
+# person answers at all is not a mind's decision: conversation.gd paces every mind here the same
+# way (people.gd), as world/conversation.py does the reference world's.
 extends Node
 
 const C = preload("res://scripts/consts.gd")
+const Days = preload("res://scripts/household_days.gd")
 
 # Words that follow "I'm", "call me" or "my name is" without being a name: "I'm not sure",
 # "I'm fine", "I'm back", "call me later". The soak heard "Nice to meet you, Not." 1,490 times
@@ -294,10 +297,13 @@ func grounded(person, _asker, question: String) -> String:
 	var People = load("res://scripts/people.gd")
 	if People.asks_nature(question):
 		return People.nature()["deflection"]
+	var told: String = Days.answer(world, question)   # where it lives, the day, the season
+	if told != "":
+		return told
 	var thing = _find_thing(world, w)
 	if w.has("where") and thing != "":
 		var kind: String = world.things[thing].kind if world.things.has(thing) else thing
-		# Second order: "where does Teo think the ball is?"
+		# Second order: "where does Tobias think the ball is?"
 		for other in world.agents.values():
 			if other.id == me.id:
 				continue
@@ -372,7 +378,7 @@ func chat(person, asker, question: String) -> String:
 				echo = true
 		if not echo:
 			return "Nice to meet you, %s." % given
-	var talk: Array = person.character.get("small_talk", [])
+	var talk: Array = person.character.get("small_talk", []) + Days.talk(Days.date_of(world))
 	if not talk.is_empty() and person.rng.randf() < 0.5:
 		return talk[person.rng.randi_range(0, talk.size() - 1)]
 	return ["Mm-hm.", "I see.", "Is that so?", "I'm not sure what you mean."][person.rng.randi_range(0, 3)]
@@ -404,7 +410,7 @@ func _facts(person) -> String:
 	var me = person.agent
 	var People = load("res://scripts/people.gd")
 	var lines = ["It is %s on day %d. You are in the %s." % [C.clock_words(world.clock()), world.day(),
-		world.layout.zone_at(Vector2(me.x, me.y))]]
+		world.layout.zone_at(Vector2(me.x, me.y))], Days.context(Days.date_of(world))]
 	for tid in person.beliefs:
 		var b: Dictionary = person.beliefs[tid]
 		var kind: String = world.things[tid].kind if world.things.has(tid) else tid

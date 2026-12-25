@@ -45,7 +45,7 @@ enough. It changes with every meeting.
 owner, "the one who made me", enrolled before birth by ``scripts/enrol_owner.py``),
 first met, last seen, meetings (a gap of ``MEETING_GAP`` seconds starts a new one),
 utterances, facts they told it about themselves (verbatim, with when), relationships
-("my sister Ilse"), and a vector in the brain's own memory space — the hippocampal
+("my sister Ingrid"), and a vector in the brain's own memory space — the hippocampal
 summary of moments with them — which is what reaches the workspace as their token.
 
 Errors are measured, not assumed (``brain/eval/memory.py``): hits after one meeting,
@@ -133,7 +133,7 @@ def appearance(seen) -> np.ndarray:
 
 
 def introduced_name(text: str) -> str:
-    """The name a speaker gives for themselves in ``text`` ("I'm Mara"), or ""."""
+    """The name a speaker gives for themselves in ``text`` ("I'm Marit"), or ""."""
     for match in INTRODUCTIONS.finditer(text):
         name = match.group(1).strip("'-")
         if name.lower() not in NOT_NAMES and name[:1].isupper():

@@ -20,7 +20,7 @@ fed from three places, each a one-line hook in the code that owns the moment:
 
 **Recall is hybrid** (``recall``): by meaning (the lifelog's embedding), by exact words
 and names, and by time, place and person parsed from the question — "what did Alex say
-on Tuesday evening", "what did Teo say about the ball", "where did I leave the cup" — so
+on Tuesday evening", "what did Tobias say about the ball", "where did I leave the cup" — so
 a name or a rare word is never lost to a fuzzy match, and "on Tuesday" is a filter, not
 a hope. What comes back is the rows themselves: the quote is exact.
 

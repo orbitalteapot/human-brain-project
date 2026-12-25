@@ -339,10 +339,10 @@ Reproduction:
 from world import World
 from world.api import Action
 w = World(seed=0, start="10:00"); w.join("Kit", "being"); w.step(50)
-mara = w.person("Mara").agent
+marit = w.person("Marit").agent
 heard, pending = [], True
 for tick in range(3000):                       # 10 minutes of world time
-    w.place_agent("Kit", mara.x + 0.8, mara.y, 3.14)
+    w.place_agent("Kit", marit.x + 0.8, marit.y, 3.14)
     obs = w.act("Kit", Action(say="i'm not sure what you mean" if pending else None))
     new = [h.text for h in obs.heard if h.text and not h.own]
     heard += new; pending = bool(new)

@@ -3,7 +3,7 @@
 One life: a developmental brain on the **DGX Spark** that lives, with a body, in a
 realistic house served by the **world PC**, sees through frozen encoders on a **GPU PC**,
 learns language from a teacher on that GPU PC, sleeps 01:00–05:00 every night, and that
-you visit as a person in its world. The people of the house (Mara, Teo, Ilse and Nell,
+you visit as a person in its world. The people of the house (Marit, Tobias, Ingrid and Nora,
 the housemate who lives there) talk
 through small models on **phones or small PCs**. Everything stays on your home network:
 **the being's world never reaches the internet** (only you, at set-up, download software,
@@ -16,7 +16,8 @@ step 6).
 
 *The owner's view (the Godot visit client, 1280×720), and below the being's own eyes at
 the same moment (512×512, what goes to DINOv2): it stands before the hall mirror, a red
-spot on its forehead. Rendered here with the **placeholder geometry** (no fetched assets,
+spot on its forehead, fair-skinned, blond and blue-eyed as the owner chose
+(`world/being.json`). Rendered here in the **placeholder house** (no fetched assets,
 Godot's OpenGL renderer on the CPU under Xvfb); on the world PC `fetch_assets.py` replaces
 every surface and piece of furniture with CC0 scans, and Forward+ adds global
 illumination. `python scripts/screenshots.py --out docs` makes both again.*
@@ -264,7 +265,7 @@ llama-server -m qwen3-1.7b-q4_k_m.gguf --host 0.0.0.0 --port 8080 -c 4096 -t 4
 ```
 
 or on a small PC, `ollama pull qwen3:1.7b && OLLAMA_HOST=0.0.0.0 ollama serve`. Put each
-address on that person's card in `world/household.json` on the world PC (`{"name": "Mara",
+address on that person's card in `world/household.json` on the world PC (`{"name": "Marit",
 ..., "mind": {"url": "http://192.168.1.31:8080/v1", "model": "qwen3-1.7b"}}`) and restart
 the world server; it prints who talks through which model. For people who also act on
 their own, start the person-runner on the world PC too: `python -m world.people_host

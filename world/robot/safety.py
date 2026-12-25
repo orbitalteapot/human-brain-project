@@ -34,7 +34,7 @@ says or writes changes what this layer allows: it reads only the owner's configu
   and holds still (or rests) until that has passed.
 
 **The being is told.** Every refusal and every stop becomes an event in its next
-observation, in words ("your body would not take hold of Mara: it does not take hold
+observation, in words ("your body would not take hold of Marit: it does not take hold
 of people"), so it can learn where the limits are. Each is also written to the
 research record when one is open: a ``safety`` row ``{"rule", "action", "skill",
 "target", "text", "repeats", "values"}`` (``action``: refused | stopped | slowed |

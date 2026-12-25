@@ -32,18 +32,18 @@ Point = Tuple[float, float]
 #: The designed house's staging, as the scenarios were written (variation.json keeps it clear).
 DESIGNED: Dict[str, Dict[str, object]] = {
     "false_belief": {"basket": (2.4, 1.8), "box": (2.4, 0.6), "being": (4.6, 1.3, math.pi),
-                     "Mara": (1.2, 0.9, 0.0), "Teo": (3.4, 2.4, math.pi), "away": "kitchen", "away_faces": "counter"},
-    "unexpected_contents": {"being": (8.6, 2.0, math.atan2(1.25, 0.9)), "Mara": (10.4, 2.3, math.atan2(0.95, -0.9)),
-                            "Ilse_from": (6.0, 2.0, 0.0), "Ilse_to": (9.0, 1.6)},
+                     "Marit": (1.2, 0.9, 0.0), "Tobias": (3.4, 2.4, math.pi), "away": "kitchen", "away_faces": "counter"},
+    "unexpected_contents": {"being": (8.6, 2.0, math.atan2(1.25, 0.9)), "Marit": (10.4, 2.3, math.atan2(0.95, -0.9)),
+                            "Ingrid_from": (6.0, 2.0, 0.0), "Ingrid_to": (9.0, 1.6)},
     "second_order": {"basket": (2.0, 2.2), "box": (2.2, 3.0), "box_on": "sofa", "being": (4.6, 1.2, math.pi + 0.4),
-                     "Mara": (3.4, 1.6, math.pi), "Teo": (2.0, 1.0, math.pi / 2), "window": (2.5, -1.2),
-                     "watch": (2.5, 2.0), "teo_faces": (2.2, 3.6), "door": "front_door"},
+                     "Marit": (3.4, 1.6, math.pi), "Tobias": (2.0, 1.0, math.pi / 2), "window": (2.5, -1.2),
+                     "watch": (2.5, 2.0), "tobias_faces": (2.2, 3.6), "door": "front_door"},
     "mirror_mark": {"hall": (6.0, 5.6, -math.pi / 2)},
     "lookalike": {"Lumen": (6.55, 7.45, -math.pi / 2), "being": (5.8, 6.6, math.pi / 2)},
     "film": {"view": (4.0, 2.4), "beside": (4.7, 2.5), "tv": "tv"},
 }
 #: The false-belief layout around its centre, in the designed house's frame (its centre (2.4, 1.2)).
-FALSE_BELIEF = {"basket": (0.0, 0.6), "box": (0.0, -0.6), "being": (2.2, 0.1), "Mara": (-1.2, -0.3), "Teo": (1.0, 1.2)}
+FALSE_BELIEF = {"basket": (0.0, 0.6), "box": (0.0, -0.6), "being": (2.2, 0.1), "Marit": (-1.2, -0.3), "Tobias": (1.0, 1.2)}
 BODY = 0.3                                     # clearance for a body's spot (m)
 GAP = 0.55                                     # how far apart two spots of one stage are
 
@@ -169,7 +169,7 @@ def _other_rooms(world, room: str) -> List[Tuple[str, str]]:
 # ------------------------------------------------------------- the scenarios --
 def _false_belief(world, floor: Floor) -> Dict[str, object]:
     """The ball, the basket and the box on the living room's free floor, the being watching
-    from a little way off; Teo goes to another room, from which he cannot see the box."""
+    from a little way off; Tobias goes to another room, from which he cannot see the box."""
     room = _room_called(world, "living room") or _room_called(world, "kitchen")
     if room is None:
         raise ValueError("this house has no living room")
@@ -183,15 +183,15 @@ def _false_belief(world, floor: Floor) -> Dict[str, object]:
                     continue
                 for other, waypoint in _other_rooms(world, room):
                     there = floor.hidden(other, world.place.waypoints[waypoint],
-                                         [(spots["box"], 0.2), (spots["basket"], 0.2), (spots["Mara"], 1.0)])
+                                         [(spots["box"], 0.2), (spots["basket"], 0.2), (spots["Marit"], 1.0)])
                     if there is None:
                         continue
                     away = (2.0 * there[0] - c[0], 2.0 * there[1] - c[1])   # turned away from the stage
                     being = spots["being"]
                     return {"basket": spots["basket"], "box": spots["box"],
                             "being": (*being, _facing(being, c)),
-                            "Mara": (*spots["Mara"], _facing(spots["Mara"], spots["box"])),
-                            "Teo": (*spots["Teo"], _facing(spots["Teo"], spots["basket"])),
+                            "Marit": (*spots["Marit"], _facing(spots["Marit"], spots["box"])),
+                            "Tobias": (*spots["Tobias"], _facing(spots["Tobias"], spots["basket"])),
                             "away": there, "away_faces": away}
     raise ValueError(f"no room for it in this house (the {room} needs about 4 x 3 m of free "
                      f"floor, and another room out of its sight)")
@@ -209,7 +209,7 @@ def _laid(floor: Floor, room: str, centre: Point, turn: float, flip: float) -> O
         spots[name] = found
     eye = spots["being"]
     if not (floor.sees(eye, spots["basket"]) and floor.sees(eye, spots["box"])
-            and floor.sees(spots["Mara"], spots["box"]) and floor.sees(spots["Teo"], spots["basket"])):
+            and floor.sees(spots["Marit"], spots["box"]) and floor.sees(spots["Tobias"], spots["basket"])):
         return None
     return spots
 
@@ -230,7 +230,7 @@ def _around(floor: Floor, room: str, target: Point, distance: Tuple[float, float
 
 
 def _unexpected_contents(world, floor: Floor) -> Dict[str, object]:
-    """The tin where the house keeps it; the being and Mara before it; Ilse comes in from
+    """The tin where the house keeps it; the being and Marit before it; Ingrid comes in from
     another room, where she could not see it opened."""
     if "box" not in world.things:
         raise ValueError("this house has no tin (the box)")
@@ -239,17 +239,17 @@ def _unexpected_contents(world, floor: Floor) -> Dict[str, object]:
     tin, height = (x, y), z + box.size / 2.0
     room = world.place.zone_at(*tin)
     being = _around(floor, room, tin, (0.9, 1.6), (), height=height)
-    mara = _around(floor, room, tin, (0.9, 1.8), [being] if being else [], avoid=[being] if being else [],
+    marit = _around(floor, room, tin, (0.9, 1.8), [being] if being else [], avoid=[being] if being else [],
                    height=height)
-    ilse = _around(floor, room, tin, (0.8, 1.4), [p for p in (being, mara) if p], height=height)
-    if None in (being, mara, ilse):
+    ingrid = _around(floor, room, tin, (0.8, 1.4), [p for p in (being, marit) if p], height=height)
+    if None in (being, marit, ingrid):
         raise ValueError(f"no free floor around the tin in the {room}")
     for other, waypoint in _other_rooms(world, room):
         start = floor.hidden(other, world.place.waypoints[waypoint], [(tin, height)])
         if start is not None:
-            return {"being": (*being, _facing(being, tin)), "Mara": (*mara, _facing(mara, tin)),
-                    "Ilse_from": (*start, _facing(start, tin)), "Ilse_to": ilse}
-    raise ValueError("this house needs another room Ilse can come from")
+            return {"being": (*being, _facing(being, tin)), "Marit": (*marit, _facing(marit, tin)),
+                    "Ingrid_from": (*start, _facing(start, tin)), "Ingrid_to": ingrid}
+    raise ValueError("this house needs another room Ingrid can come from")
 
 
 def _mirror(world):
@@ -314,7 +314,7 @@ def _film(world, floor: Floor) -> Dict[str, object]:
 
 
 def _second_order(world, floor: Floor) -> Dict[str, object]:
-    """Teo works with his back to a window of the living room; Mara watches through it from
+    """Tobias works with his back to a window of the living room; Marit watches through it from
     the garden. The house needs that window and a door out to the garden."""
     room = _room_called(world, "living room")
     door = getattr(world, "household_spots", None)
@@ -345,7 +345,7 @@ def _second_order(world, floor: Floor) -> Dict[str, object]:
 
     taken: List[Point] = []
     spots: Dict[str, Point] = {}
-    for name, (along, across) in (("Teo", (1.0, -0.5)), ("basket", (2.2, -0.5)), ("Mara", (1.6, 0.9)),
+    for name, (along, across) in (("Tobias", (1.0, -0.5)), ("basket", (2.2, -0.5)), ("Marit", (1.6, 0.9)),
                                   ("being", (1.2, 2.1))):
         found = floor.near(room, at(along, across), taken, within=0.6)
         if found is None:
@@ -360,9 +360,9 @@ def _second_order(world, floor: Floor) -> Dict[str, object]:
                  and world.place.zone_at(*f.center) == room and math.dist(f.center, box_at) < 1.5), None)
     if sofa is None:
         box_at = floor.near(room, box_at, taken, within=0.8) or box_at
-    teo, basket = spots["Teo"], spots["basket"]
+    tobias, basket = spots["Tobias"], spots["basket"]
     return {"basket": basket, "box": box_at, "box_on": sofa.id if sofa else "floor",
-            "being": (*spots["being"], _facing(spots["being"], ((teo[0] + basket[0]) / 2, (teo[1] + basket[1]) / 2))),
-            "Mara": (*spots["Mara"], _facing(spots["Mara"], basket)),
-            "Teo": (*teo, math.atan2(n[1], n[0])), "window": outside, "watch": at(2.0, 0.0),
-            "teo_faces": at(3.6, -0.3), "door": door}
+            "being": (*spots["being"], _facing(spots["being"], ((tobias[0] + basket[0]) / 2, (tobias[1] + basket[1]) / 2))),
+            "Marit": (*spots["Marit"], _facing(spots["Marit"], basket)),
+            "Tobias": (*tobias, math.atan2(n[1], n[0])), "window": outside, "watch": at(2.0, 0.0),
+            "tobias_faces": at(3.6, -0.3), "door": door}

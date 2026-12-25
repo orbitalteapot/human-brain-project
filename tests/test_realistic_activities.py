@@ -101,7 +101,7 @@ def test_admin_calls_need_the_token(godot_house):
             call()
     wrong = RealisticWorld(godot_house.url, admin_token="0" * 48, timeout=30)
     with pytest.raises(WorldError, match="admin token"):
-        wrong.place("Mara", 1.0, 1.0)
+        wrong.place("Marit", 1.0, 1.0)
     assert "agents" in godot_house.client(timeout=30).snapshot()
     stranger.close(), wrong.close()
 

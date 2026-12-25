@@ -1,7 +1,7 @@
 # Research: the household during an experiment, and whom the entity answers
 
-The entity lives with a household of small models playing people (Mara, Teo, Ilse and
-Nell, `docs/people.md`). In ordinary life they come and go, greet it, chat and put films
+The entity lives with a household of small models playing people (Marit, Tobias, Ingrid and
+Nora, `docs/people.md`). In ordinary life they come and go, greet it, chat and put films
 on. During a research session that is noise: two sessions of the same protocol would
 differ in who happened to be talking nearby. Two things keep a session controlled:
 
@@ -14,6 +14,13 @@ differ in who happened to be talking nearby. Two things keep a session controlle
 Both work the same in the reference world (`world/`) and the realistic world (Godot,
 `world/realistic/`).
 
+The house is in Norway, so on a day the year keeps there their day is that day's
+(Christmas Eve dinner together, the seventeenth of May, a public holiday: `docs/people.md`,
+"Their days in Norway"), and their first greeting carries it ("God jul!"). A mode works on
+those days as on any other. A world whose clock keeps no date (a fork of the reference
+world, unless given one) has none of this, so a protocol on a fork meets the same
+household whatever the date it runs on.
+
 ## Household modes
 
 | Mode | What the people do |
@@ -23,7 +30,7 @@ Both work the same in the reference world (`world/`) and the realistic world (Go
 | `elsewhere` | They **leave the session's room and keep out of it**: steps that would take them in are skipped, nothing is fetched from there, and a model playing them cannot send them in. Elsewhere in the house they carry on as usual. |
 | `away` | They **leave the house** (waking, putting down what they hold, walking out of the gate) and stay out. Their day goes on without them until the mode ends. |
 
-- **For everyone, or for some.** `people` names them (`["Mara", "Teo"]`); omitted or
+- **For everyone, or for some.** `people` names them (`["Marit", "Tobias"]`); omitted or
   `"all"` means everyone. The status is `"mixed"` when they differ.
 - **The session's room** (`elsewhere`) is `room` (`"living room"`, `"kitchen"`, ...; a
   waypoint or piece of furniture names the room it is in), or by default the room the
@@ -35,7 +42,7 @@ Both work the same in the reference world (`world/`) and the realistic world (Go
   who is speaking near the entity (within 6 m, or in its room): a reply that is due waits
   until the visitor has finished, and a moment more (5 ticks, 1 s).
 - **Back to normal.** People who were kept out pick up the part of their day they are in
-  from its start, without saying its lines again (Nell goes back to the stove; Mara does
+  from its start, without saying its lines again (Nora goes back to the stove; Marit does
   not announce the bread a second time).
 - **A scenario outranks a mode.** While a world scenario scripts the people
   (`world/scenarios.py`, `scenarios.gd`), they follow the script; the mode applies again
@@ -49,16 +56,16 @@ Both work the same in the reference world (`world/`) and the realistic world (Go
 
 The entity is never told the mode. It perceives what it would notice: people walking out,
 their steps and the door, and, in its observation's `events`, someone leaving the room it
-is in (`"Mara left the kitchen"`, `"someone left the kitchen"` when it does not know their
-name, `"Mara left"` at the gate) and someone coming back in after a mode ends (`"Nell came
+is in (`"Marit left the kitchen"`, `"someone left the kitchen"` when it does not know their
+name, `"Marit left"` at the gate) and someone coming back in after a mode ends (`"Nora came
 into the kitchen"`). Visitors get the same events.
 
 Every change is a **household event** the world keeps (the last 500) and reports:
 
 ```json
 {"tick": 1203, "clock": 18.07, "day": 1, "kind": "mode", "mode": "elsewhere",
- "people": ["Ilse", "Nell"], "room": "kitchen", "immediate": false, "by": "R03"}
-{"tick": 1215, "clock": 18.07, "day": 1, "kind": "moved", "person": "Nell",
+ "people": ["Ingrid", "Nora"], "room": "kitchen", "immediate": false, "by": "R03"}
+{"tick": 1215, "clock": 18.07, "day": 1, "kind": "moved", "person": "Nora",
  "from": "kitchen", "to": "hall", "mode": "elsewhere"}
 ```
 
@@ -81,7 +88,7 @@ The same message in both worlds, on any connection, with the world's **admin tok
 
 ```
 -> {"type": "household_mode", "id": 7, "token": T, "mode": "elsewhere",
-    "people": ["Mara", "Teo"], "room": "living room", "immediate": false, "by": "R03"}
+    "people": ["Marit", "Tobias"], "room": "living room", "immediate": false, "by": "R03"}
 <- {"type": "household_mode", "id": 7, "ok": true, "event": {...}, "household": {status}}
 
 -> {"type": "household_mode", "id": 8, "token": T}                  (no mode: the status)
@@ -100,7 +107,7 @@ from world.household_control import set_household, household_status
 
 set_household("ws://worldpc:8800", "quiet", token=T, by="R03")      # either world, over its socket
 set_household(realistic_world, "elsewhere", room="living room")     # a RealisticWorld (its token)
-set_household(world, "away", people=["Teo"], immediate=True)        # an in-process World
+set_household(world, "away", people=["Tobias"], immediate=True)        # an in-process World
 household_status("ws://worldpc:8800", token=T)
 ```
 
@@ -116,7 +123,7 @@ A protocol step (`brain/research/protocol.py`; `protocols.md`):
 [[steps]]
 do = "household"
 mode = "elsewhere"            # normal | quiet | elsewhere | away (required)
-people = ["Mara", "Teo"]      # default: everyone
+people = ["Marit", "Tobias"]      # default: everyone
 room = "living room"          # elsewhere only; default: the entity's room
 immediate = false             # default false: they walk
 ```
@@ -171,7 +178,7 @@ chance anywhere: the same moments give the same choices.
 
 - **One person speaking to it, as before.** A line with nothing against it scores about
   0 and is answered, whoever says it.
-- **No longer answered.** A line that calls someone else by name ("Teo, shall we play
+- **No longer answered.** A line that calls someone else by name ("Tobias, shall we play
   ball?"); a reply to someone else ("Yes! I'll get it." just after that); a line from
   someone far off with their back turned; a line from someone else cutting into a
   conversation it is having, unless they are close, face it or name it.

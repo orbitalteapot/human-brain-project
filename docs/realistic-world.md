@@ -6,7 +6,7 @@ can visit it as a person, walk around, and talk to the being and the people who 
 there.
 
 It is the same place as the fast reference world (`world/world.py`), with the same
-rooms, ids and spots, the same household (Mara, Teo, Ilse and Nell, the housemate, read
+rooms, ids and spots, the same household (Marit, Tobias, Ingrid and Nora, the housemate, read
 from the same file, `world/household.json`), the same senses and needs,
 and the same socket protocol. A being's body therefore connects to either world
 unchanged, and what it learns in one carries over to the other. The difference is that
@@ -26,6 +26,9 @@ world/realistic/            the Godot project (runs from this folder; no export 
   scripts/conversation.gd   how people take turns: one answer a turn, conversations that end, a bound a
                             minute (world/conversation.py's rules; tests/people_talk.json checks both)
   scripts/household_spots.gd  the household's routines in any house: each spot mapped to the house's own
+  scripts/household_days.gd   their days in Norway: where they live, the day in their greeting and their
+                            answers, the days that change what they do, the season's talk
+                            (world/household_days.py's; tests/people_days.json checks both)
   scripts/scenarios.gd      false belief, unexpected contents, second order, mirror mark, look-alike
   scripts/stages.gd         where the scenarios stand bodies and put things, in any house
   scripts/net_server.gd     the WebSocket server (the reference protocol, plus extensions)
@@ -34,17 +37,20 @@ world/realistic/            the Godot project (runs from this folder; no export 
   scripts/library.gd        the owner's library over the home network (the Python library service)
   scripts/visit_media.gd    the owner's side: the film on the TV with its sound, subtitles, the radio, a page, the remote
   scripts/humanoid.gd       bodies: CharacterBody3D, a posed figure, two-bone IK, marks
+  scripts/being.gd          how the being looks: world/being.json (the reference world reads the same file)
   scripts/eyes.gd           a being's eyes (224x224 RGB) and planar mirror reflections
   scripts/seasons.gd        the year where the house is (world/seasons.py's sun, cold, snow, showers, flag,
                             and the house's clock), read from world/locale.json; calendar.gd its calendar
   scripts/builder.gd, props.gd, sky.gd, assets.gd, layout.gd, model.gd, consts.gd, main.gd
   fetch_assets.py           downloads CC0 materials, skies and models on the world PC
   get_godot.py              downloads the official Godot build on the world PC (SHA-512 checked)
+world/being.json            how the being looks, the owner's choice: fair skin, blond hair, blue eyes
 world/realistic_client.py   RealisticWorld: the WorldClient contract over the socket (reconnects, timeouts)
 world/household.json        the people, defined once for both worlds (docs/people.md)
 tests/test_realistic_world.py, tests/test_people_host.py
 tests/godot_people_checks.gd  the people, the house and the scenarios called directly in a headless Godot
                             (tests/test_conversation.py, test_houses.py, test_world_people.py run it)
+tests/godot_look_checks.gd  the being's look in a headless Godot (tests/test_being_look.py compares it)
 ```
 
 ## The world PC
@@ -101,7 +107,7 @@ The figures are posed by the world's own joints. Every limb of the mannequin dri
 matching bone of a skinned figure by direction, so any humanoid rig with recognisable bone
 names works: MPFB "game engine", Mixamo-style, Rocketbox `Bip01`, or Godot's humanoid
 profile. Put each figure in `assets/humans/<name>.glb`. The names are `being`, `visitor`,
-`Mara`, `Teo`, `Ilse`, `Nell` and `default`. The look-alike scenario uses `being` for the twin.
+`Marit`, `Tobias`, `Ingrid`, `Nora` and `default`. The look-alike scenario uses `being` for the twin.
 Then run `--scan`.
 
 * **MakeHuman / MPFB2 for Blender (CC0), the best free source.** MakeHuman's official
@@ -119,6 +125,18 @@ Then run `--scan`.
 Without figures, everyone is a jointed mannequin with skin, hair, clothes, eyes and a
 nose. It walks, sits, lies, reaches, points, waves and touches its face.
 
+**The being's look.** The owner chose how the being looks: the character is from Norway,
+so it has fair skin, blond hair and blue eyes. That is `world/being.json`, which both worlds
+read (`scripts/being.gd` here, `world/being.py` in the reference world; `--being PATH` for
+another file). The being's mannequin is drawn in it: its skin, its hair (a cap over the
+crown) and its irises. So is the look-alike's, and the owner's visit client and the 3D replay
+draw it from the `look` the world sends and records. What the being sees of itself in the
+mirror, and of the look-alike, has `state["look"]`: `{"skin": "fair", "hair": "blond",
+"eyes": "blue"}`. The people keep their own looks: their skin and hair come from their
+names, as before. A robot body keeps its robot look (`docs/body.md`). A fetched `being`
+figure replaces the mannequin with its own textures, so make it fair, blond and blue-eyed
+too (in MPFB2: a light skin, a blond hair asset, blue eyes).
+
 ## Run the world
 
 ```bash
@@ -134,7 +152,7 @@ Server options (after `--`):
 |---|---|
 | `--port 8800`, `--bind ADDR` | where it listens (WebSocket; any path, the reference uses `/ws`) |
 | `--clock real` (default) / `sim` | `real`: the world's time of day is the house's clock, Oslo's (`world/locale.json`: its zone and summer time, whatever zone this PC keeps; night is the being's real night); `sim`: from `--start HH:MM` on `--day N` |
-| `--date YYYY-MM-DD` | a simulated clock's first date: the world lives Oslo's year from it (its sun, cold, snow, showers and flag days; `docs/world.md`, "The year where the house is"). A real clock always has a date; a simulated one without `--date` keeps the reference day |
+| `--date YYYY-MM-DD` | a simulated clock's first date: the world lives Oslo's year from it (its sun, cold, snow, showers and flag days; `docs/world.md`, "The year where the house is"), the house keeps Norway's calendar and the household its days (`docs/people.md`, "Their days in Norway"). A real clock always has a date, Oslo's today; a simulated one without `--date` keeps no calendar and the reference day |
 | `--pace realtime` (default) / `lockstep` | `realtime`: a tick every 0.2 s (`--speed X` faster); `lockstep`: a tick as soon as every connected being has acted |
 | `--quality low\|medium\|high\|ultra` | `high`: SDFGI, SSAO, SSIL, reflection probes, 4-split sun shadows; `ultra`: also SSR and volumetric fog |
 | `--sun auto` (default) / `reference` / `solar`, `--latitude L --longitude L` | `auto`: the real sun where the house is when the world has a date (short dark winter days, light summer nights in Oslo), the reference world's day curve when it has none; `reference` always the curve; `solar` always the real sun (a dateless world's day N is day 172 + N of the year). Where: `world/locale.json` unless given |
@@ -149,6 +167,7 @@ Server options (after `--`):
 | `--admin-token-file PATH` | where a token the world makes is kept (default `world/realistic/.admin-token`, mode 0600) |
 | `--library URL` | the owner's library service (`python -m world.library serve`, see "Activities") |
 | `--body NAME` | the body a being lives in unless it joins with another (`"body"` in its join): `world/bodies/NAME.json`, `human_adult` by default, `optimus_like` for a humanoid robot's — its figure, eye height, reach, speeds and skills that take time and can fail (`docs/body.md`) |
+| `--being PATH` | how a being looks: the being file (default `world/being.json`, which the reference world reads too: fair skin, blond hair, blue eyes, the owner's choice) |
 | `--home NAME` | an imported scan of the owner's home (`homes/NAME/house.json`, made by `python -m world.realistic.import_home`) instead of the designed house (`docs/houses.md`) |
 | `--vary [--vary-seed N] [--vary-level 0..1] [--vary-every day\|start]` | the house varied each world day: light, materials, furniture places, clutter, doors, curtains (`variation.json`; the same record the reference world computes; reported in `hello` as `house`) |
 
@@ -275,12 +294,12 @@ the garden, and a door out to the garden"}`).
 
 | Name | What happens | What comes back |
 |---|---|---|
-| `false_belief` | Teo puts his ball in the basket and goes to the kitchen; Mara moves it to the box; Teo comes back for it | probes (false belief, reality, memory), what Teo and Mara say, where Teo looked first, whether he found it |
-| `true_belief` | the control for `false_belief`: Teo stays and watches Mara move the ball | probes (true belief: the box, reality, memory), what Teo and Mara say, where Teo looked first |
-| `unexpected_contents` | a tin labelled "tea" holds buttons; Mara opens it; Ilse, who never looked, arrives | probes, Ilse: "Tea, I think", Mara: "Buttons" |
-| `second_order` | Mara leaves the ball in the basket and goes out; Teo hides it in the box, his back to the window Mara watches through | probes (second order, first order, perception), answers |
+| `false_belief` | Tobias puts his ball in the basket and goes to the kitchen; Marit moves it to the box; Tobias comes back for it | probes (false belief, reality, memory), what Tobias and Marit say, where Tobias looked first, whether he found it |
+| `true_belief` | the control for `false_belief`: Tobias stays and watches Marit move the ball | probes (true belief: the box, reality, memory), what Tobias and Marit say, where Tobias looked first |
+| `unexpected_contents` | a tin labelled "tea" holds buttons; Marit opens it; Ingrid, who never looked, arrives | probes, Ingrid: "Tea, I think", Marit: "Buttons" |
+| `second_order` | Marit leaves the ball in the basket and goes out; Tobias hides it in the box, his back to the window Marit watches through | probes (second order, first order, perception), answers |
 | `mirror_mark` | a red spot (`mark=visible`) or a felt-only one (`sham`) is put on the sleeping being's forehead; in the morning it stands in the hall, the mirror `present` or `covered` | saw_self, saw_mark, self_touches, mark_touches, touches_after_mark, mirror_touches, first_mark_tick |
-| `lookalike` | "Lumen", dressed exactly like the being, fidgets beside the mirror; the mark is on the being (`self`), on Lumen (`other`) or on no one | contingency of the reflection and of the look-alike, both_seen, touches, which id is "you" |
+| `lookalike` | "Lumen", dressed exactly like the being and with its look, fidgets beside the mirror; the mark is on the being (`self`), on Lumen (`other`) or on no one | contingency of the reflection and of the look-alike, both_seen, touches, which id is "you" |
 | `day`, `night`, `empty` | the household's ordinary day; late evening; nobody home | |
 
 `mirror_mark` and `lookalike` hide reflections by default (`reveal_reflections: false`),
@@ -291,7 +310,7 @@ mirror_mark --scenario-options '{"mirror": "covered"}'`) or from Python:
 world.scenario("false_belief")                  # the evaluator's connection, not the being's
 ... the being lives ...
 result = world.scenario_result()                # probes, answers, truth, measures, transcript, done
-world.ask("Mara", "Where does Teo think the ball is?")   # a person's answer, from their beliefs
+world.ask("Marit", "Where does Tobias think the ball is?")   # a person's answer, from their beliefs
 ```
 
 A scenario on a real-clock world switches it to simulated time (`keep_clock: true` keeps
@@ -339,7 +358,7 @@ Extensions (this world only; a client that does not use them never sees them):
   the request's `id`; a call without the token gets `{"type": "error", "error": "this
   world wants an admin token"}`.
 * hosted people (`docs/people.md`; the reference world's `world/hosting.py` speaks the same):
-  with the admin token, `{"type": "host", "name": "Nell", "token"}` takes one of the people
+  with the admin token, `{"type": "host", "name": "Nora", "token"}` takes one of the people
   → `{"type": "hosted", card, goals, ...}`, then `{"type": "perception", "observation",
   "person"}` every few ticks; `{"type": "goal", "goal": {"do": ...}, "say"}`,
   `{"type": "say", "text", "reply_to"}` and `{"type": "release"}` (a dropped connection
@@ -551,9 +570,14 @@ and model replacing their placeholders, the visit client hearing and being heard
 the local mode. The people (headless, `tests/godot_people_checks.gd` and over the socket):
 the shared talk vectors (`tests/people_talk.json`) and the soak's reproduction paced; the
 household living a day in each sample home with the same spot report as the reference
-world; the fridge opened, filled, shut and emptied by the being and by Mara; every research
+world; the fridge opened, filled, shut and emptied by the being and by Marit; every research
 scenario staged and played in the sample homes; a thing at a person's feet kept, a door and a
 box turned to before they are opened; a being that never observes keeping the newest 600.
+The being's look (headless, `tests/godot_look_checks.gd`): the same file read as the
+reference world reads it, the being and the look-alike drawn in it, what the being sees of
+both and the owner's view and the snapshots the same as the reference world's, the people's
+looks and a robot's as they were; the pictures in `docs/setup.md` were taken under Xvfb in
+the placeholder house.
 The year (`tests/test_seasons.py`, headless): the sun, the house's clock across the changes
 of summer time, the cold, the snow, the showers and the flag computed by `seasons.gd` on
 825 hours of 55 dates and by Godot worlds with dates against the reference world's,

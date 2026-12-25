@@ -39,7 +39,7 @@ def test_the_identity_is_kept_and_only_the_owner_names_it(tmp_path):
     identity = Identity.load(checkpoint)
     assert identity.name is None and identity.world_name == HANDLE and not identity.named
     assert "no name yet" in identity.describe()
-    assert identity.hear("your name is Bob", "Mara", owner="Owner") is None   # not the owner
+    assert identity.hear("your name is Bob", "Marit", owner="Owner") is None   # not the owner
     assert identity.hear("your name is Nova", "Owner", owner="Owner") == "Nova"
     identity.give("Nova", "Owner")
     assert identity.hear("your name is Nova", "Owner", owner="Owner") is None  # already
@@ -51,12 +51,12 @@ def test_the_identity_is_kept_and_only_the_owner_names_it(tmp_path):
 
 
 def _greeting(world: World, name: str) -> str:
-    """What Mara says on first seeing it today (she stands in the kitchen, facing it)."""
-    world.place_agent("Mara", 9.6, 4.5, 3.1416)
+    """What Marit says on first seeing it today (she stands in the kitchen, facing it)."""
+    world.place_agent("Marit", 9.6, 4.5, 3.1416)
     world.place_agent(name, 9.0, 4.4, 0.0)
     for _ in range(15):
         for heard in world.act(name, Action()).heard:
-            if heard.speaker == "Mara" and "morning" in heard.text.lower():
+            if heard.speaker == "Marit" and "morning" in heard.text.lower():
                 return heard.text
     return ""
 
@@ -65,22 +65,22 @@ def test_the_reference_world_greets_an_unnamed_being_without_a_name_then_with_it
     world = World(seed=1, start="10:00")
     world.join("newborn", unnamed=True)
     greeting = _greeting(world, "newborn")
-    assert greeting == "Good morning! I'm Mara."                   # no name to call it by
-    assert world.agent("newborn").id not in world.agent("Mara").known
+    assert greeting == "Good morning! I'm Marit."                   # no name to call it by
+    assert world.agent("newborn").id not in world.agent("Marit").known
     world.rename("newborn", "Nova")
     assert world.agent("Nova").name == "Nova" and "newborn" not in world.names
-    mara = world.agent("Mara")
-    assert world.agent("Nova").id in mara.known
-    assert world.ask("Mara", "Who is that?") is not None
+    marit = world.agent("Marit")
+    assert world.agent("Nova").id in marit.known
+    assert world.ask("Marit", "Who is that?") is not None
     with pytest.raises(ValueError):
-        world.rename("Nova", "Mara")                               # someone is called that
+        world.rename("Nova", "Marit")                               # someone is called that
     world.leave("Nova")
     world.join("Nova")
     assert world.agent("Nova").kind == "being"
     named = World(seed=1, start="10:00")
     named.join("newborn", unnamed=True)
     named.rename("newborn", "Nova")
-    assert _greeting(named, "Nova") == "Good morning, Nova! I'm Mara."   # the people use it
+    assert _greeting(named, "Nova") == "Good morning, Nova! I'm Marit."   # the people use it
 
 
 def test_a_being_is_named_over_the_socket():

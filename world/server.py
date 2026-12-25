@@ -2,6 +2,7 @@
 
     python -m world.server --port 8800                 # real clock, real time
     python -m world.server --clock sim --pace lockstep  # as fast as the beings act
+    python -m world.server --clock sim --date 2026-12-24 --start 16:00   # Christmas Eve in Norway
 
 One WebSocket endpoint, ``/ws``, for beings and visitors alike. JSON text frames, plus
 one binary frame with the view after an observation that has one.
@@ -50,7 +51,7 @@ A visitor (the owner's page)::
 
 People hosted by a person-runner (``python -m world.people_host``; ``world/hosting.py``)::
 
-    -> {"type": "host", "name": "Mara", "token": T}    the owner's admin token (--admin-token, or the
+    -> {"type": "host", "name": "Marit", "token": T}    the owner's admin token (--admin-token, or the
                                                        one written to --admin-token-file at start)
     <- {"type": "hosted", ...}   then {"type": "perception", ...} every few ticks
     -> {"type": "goal", "goal": {...}, "say": "..."} | {"type": "say", "text", "reply_to"} | {"type": "release"}
@@ -656,8 +657,11 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=8800)
     parser.add_argument("--clock", choices=("real", "sim"), default="real")
     parser.add_argument("--start", default="07:00", help="simulated start time (with --clock sim)")
-    parser.add_argument("--date", default=None, help="a simulated clock's first date, YYYY-MM-DD: the year where "
-                        "the house is, its sun, cold, snow and flag days (world/seasons.py; a real clock has one)")
+    parser.add_argument("--date", default=None,
+                        help="a simulated clock's first date, YYYY-MM-DD (with --clock sim): the year where the "
+                             "house is, its sun, cold, snow and flag days (world/seasons.py), and Norway's days "
+                             "for the household (world/household_days.py); none, and no calendar (a real clock "
+                             "always has one)")
     parser.add_argument("--pace", choices=("realtime", "lockstep"), default="realtime")
     parser.add_argument("--speed", type=float, default=1.0, help="realtime ticks run this many times faster")
     parser.add_argument("--seed", type=int, default=0)
@@ -674,6 +678,8 @@ def main() -> None:
     parser.add_argument("--household", default=None, help="the household file (default world/household.json)")
     parser.add_argument("--body", default=None, help="the body a being lives in unless it joins with another "
                         "(world/bodies/NAME.json: human_adult by default, optimus_like; docs/body.md)")
+    parser.add_argument("--being", default=None, help="how a being looks: the being file (default "
+                        "world/being.json; world/being.py)")
     parser.add_argument("--home", default=None, help="an imported home (homes/NAME or a path) instead of the "
                         "designed house (docs/houses.md)")
     parser.add_argument("--vary", action="store_true", help="the house varied (variation.json; docs/houses.md)")
@@ -715,7 +721,7 @@ def main() -> None:
     world = World(seed=args.seed, clock=args.clock, start=args.start, date=args.date,
                   people=not args.no_people and household_for(args.home),
                   weather=args.weather, reveal_reflections=not args.hide_reflections, mind=mind,
-                  library=library, household=args.household, body=args.body, place=place)
+                  library=library, household=args.household, body=args.body, place=place, look=args.being)
     snapshots = None
     if args.snapshots:
         from .snapshots import SnapshotWriter

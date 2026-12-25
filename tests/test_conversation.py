@@ -16,7 +16,7 @@ here, in the reference world (``world/conversation.py``, ``world/people.py``,
 * the realistic world (Godot: ``conversation.gd``, ``minds.gd``, ``people.gd``) does the same:
   both worlds run the one set of test vectors in ``tests/people_talk.json`` (the numbers,
   which lines are questions, the names read, the replies to a name given, and conversations
-  step by step with their random draws given), and a being that talks at Mara over the
+  step by step with their random draws given), and a being that talks at Marit over the
   realistic world's socket is answered a few times and the conversation closed.
 """
 
@@ -100,10 +100,10 @@ def _closing(text: str) -> bool:
     return any(text.endswith(line) for line in CLOSINGS)
 
 
-def _beside_mara(world: World, being: str = "Kit"):
-    mara = world.person("Mara").agent
-    world.place_agent(being, mara.x + 0.8, mara.y, math.pi)
-    return mara
+def _beside_marit(world: World, being: str = "Kit"):
+    marit = world.person("Marit").agent
+    world.place_agent(being, marit.x + 0.8, marit.y, math.pi)
+    return marit
 
 
 # ------------------------------------------------------------ the soak's finding A --
@@ -114,7 +114,7 @@ def test_the_soak_reproduction_is_answered_a_few_times_and_closed():
     w.step(50)
     heard, pending = [], True
     for _ in range(3000):                                   # 10 minutes of world time
-        _beside_mara(w)
+        _beside_marit(w)
         obs = w.act("Kit", Action(say="i'm not sure what you mean" if pending else None))
         new = [h.text for h in obs.heard if h.text and not h.own]
         heard += new
@@ -122,22 +122,22 @@ def test_the_soak_reproduction_is_answered_a_few_times_and_closed():
     assert "Nice to meet you, Not." not in heard
     assert len(heard) <= 2 * PER_MINUTE, heard
     assert any(_closing(line) for line in heard), heard   # she ended it herself
-    mara = w.person("Mara")
-    assert w.agent("Kit").id not in mara.conversing       # the conversation is over
-    assert mara.doing == mara.routine                      # and her day went on
+    marit = w.person("Marit")
+    assert w.agent("Kit").id not in marit.conversing       # the conversation is over
+    assert marit.doing == marit.routine                      # and her day went on
 
 
 def test_one_answer_a_turn():
     world = World(seed=0, start="10:00")
     world.join("Kit")
     world.step(60)                                          # her greeting, if any, first
-    _beside_mara(world)
+    _beside_marit(world)
     for _ in range(20):
         world.act("Kit", Action())
-    lines = ["Mara, where is the ball?", "Mara, where is the cup?", "Mara, what time is it?"]
+    lines = ["Marit, where is the ball?", "Marit, where is the cup?", "Marit, what time is it?"]
     heard = []
     for i in range(40):
-        _beside_mara(world)
+        _beside_marit(world)
         obs = world.act("Kit", Action(say=lines[i] if i < len(lines) else None))
         heard += [h.text for h in obs.heard if not h.own]
     assert len(heard) == 1, heard                           # three lines in one turn: one answer
@@ -148,16 +148,16 @@ def test_at_most_a_few_answers_a_minute_however_much_is_said():
     world = World(seed=0, start="10:00")
     world.join("Kit")
     world.step(50)
-    babble = ["ba ba", "where is the ball?", "Mara!", "i like trees", "hello", "what time is it?"]
+    babble = ["ba ba", "where is the ball?", "Marit!", "i like trees", "hello", "what time is it?"]
     said = []
     for i in range(6 * MINUTE):
-        _beside_mara(world)
+        _beside_marit(world)
         obs = world.act("Kit", Action(say=babble[i % len(babble)]))
         said += [obs.tick for h in obs.heard if h.text and not h.own]
     for start in said:                                      # any minute, wherever it starts
         assert sum(1 for t in said if start <= t < start + MINUTE) <= PER_MINUTE + 1   # + her greeting
     assert len(said) <= 6 * PER_MINUTE
-    counts = world.person("Mara").conversations.counts
+    counts = world.person("Marit").conversations.counts
     assert counts["closed"] >= 1 and counts["resting"] > 0 and counts["same_turn"] > 0
 
 
@@ -166,15 +166,15 @@ def test_the_housemate_talked_at_all_night_ends_it_and_sleeps_again():
     world.join("Ada")
     sofa = world.furniture["sofa"]
     world.place_agent("Ada", sofa.approach[0], sofa.approach[1] - 0.3, math.pi / 2)
-    world.act("Ada", Action(say="Nell, wake up!"))
+    world.act("Ada", Action(say="Nora, wake up!"))
     for _ in range(10):
         world.act("Ada", Action())
-    assert not world.agent("Nell").asleep
+    assert not world.agent("Nora").asleep
     world.place_agent("Ada", sofa.approach[0], sofa.approach[1] - 1.6, math.pi / 2)   # near, not loud
     asleep_at = None
     for i in range(4 * MINUTE):
-        obs = world.act("Ada", Action(say="Nell, I like the stars." if i % 15 == 0 else None))
-        if world.agent("Nell").asleep and asleep_at is None:
+        obs = world.act("Ada", Action(say="Nora, I like the stars." if i % 15 == 0 else None))
+        if world.agent("Nora").asleep and asleep_at is None:
             asleep_at = obs.tick
     assert asleep_at is not None, "she closed the conversation and went back to sleep"
 
@@ -193,10 +193,10 @@ def test_a_conversation_closes_and_they_rest_from_it_then_talk_again():
     assert 4 <= answers <= 6
     talk.said("kit")
     assert talk.turn(tick + 50, "kit", "where is the cup?") is None          # resting
-    assert talk.turn(tick + 60, "kit", "Mara, where is the cup?", named=True) == "answer"   # asked by name
+    assert talk.turn(tick + 60, "kit", "Marit, where is the cup?", named=True) == "answer"   # asked by name
     talk.said("kit")
     assert talk.turn(tick + 2000, "kit", "hello") == "answer"               # rested: a new one
-    assert asks("Nell, where is it") and asks("is it raining?") and not asks("I like trees")
+    assert asks("Nora, where is it") and asks("is it raining?") and not asks("I like trees")
     assert wants_answer("Thank you!") and wants_answer("hello there") and not wants_answer("ba ba")
 
 
@@ -206,8 +206,8 @@ def test_these_are_not_introductions(line):
     assert introduced_name(line) == "", line
     world = World(seed=0, start="10:00", people=True)
     world.join("Kit")
-    mara = world.person("Mara")
-    reply = TemplateMind().reply(mara, world.agent("Kit"), line) or ""
+    marit = world.person("Marit")
+    reply = TemplateMind().reply(marit, world.agent("Kit"), line) or ""
     assert not reply.startswith("Nice to meet you"), (line, reply)
 
 
@@ -219,10 +219,10 @@ def test_clear_introductions_are_read(line, name):
 def test_an_echo_of_someones_name_is_not_their_introduction():
     world = World(seed=0, start="10:00")
     world.join("Kit")
-    mara = world.person("Mara")
+    marit = world.person("Marit")
     kit = world.agent("Kit")
     for reply in VECTORS["replies"]:                        # the shared vectors (Godot runs them too)
-        said = TemplateMind().chat(mara, kit, reply["text"]) or ""
+        said = TemplateMind().chat(marit, kit, reply["text"]) or ""
         if reply["nice"]:
             assert said == reply["nice"], reply
         else:
@@ -260,14 +260,14 @@ def test_a_persons_own_model_is_paced_like_the_templates_and_its_words_kept():
     for p in world.people.values():
         p.do([])
         p.agent.present = False
-    mara = world.person("Mara")
-    mara.agent.present = True
-    world.place_agent("Mara", 3.6, 6.6, math.pi)
+    marit = world.person("Marit")
+    marit.agent.present = True
+    world.place_agent("Marit", 3.6, 6.6, math.pi)
     world.place_agent("Ada", 3.0, 6.6, 0.0)
     heard = []
     for i in range(3 * MINUTE):
         obs = world.act("Ada", Action(say="I like the garden" if i % 3 == 0 else None))
-        heard += [h.text for h in obs.heard if h.speaker == "Mara"]
+        heard += [h.text for h in obs.heard if h.speaker == "Marit"]
         if i % 25 == 0:
             time.sleep(0.01)                               # the model's thread answers
     assert "What a lovely thing to say." in heard             # what the model said is spoken
@@ -279,38 +279,38 @@ def test_a_persons_own_model_is_paced_like_the_templates_and_its_words_kept():
 def test_a_hosted_persons_model_gets_only_the_turns_and_its_own_lines_are_bounded():
     world = World(start="06:30", seed=0)
     world.join("Ada")
-    nell = world.person("Nell")
-    nell.host(True)
-    world.place_agent("Ada", nell.agent.x + 0.8, nell.agent.y, math.pi)
+    nora = world.person("Nora")
+    nora.host(True)
+    world.place_agent("Ada", nora.agent.x + 0.8, nora.agent.y, math.pi)
     turns, spoken = [], []
     for i in range(2 * MINUTE):
-        world.place_agent("Ada", nell.agent.x + 0.8, nell.agent.y, math.pi)
-        obs = world.act("Ada", Action(say="Nell, do you like tea?" if i % 4 == 0 else None))
+        world.place_agent("Ada", nora.agent.x + 0.8, nora.agent.y, math.pi)
+        obs = world.act("Ada", Action(say="Nora, do you like tea?" if i % 4 == 0 else None))
         spoken += [h.text for h in obs.heard if not h.own]
-        for said in nell.addressed:
+        for said in nora.addressed:
             if said["answered"] is None and said["id"] not in [t["id"] for t in turns]:
                 turns.append(said)
-                ok, line, _ = nell.host_say("I love tea, thank you.", reply_to=said["id"])
+                ok, line, _ = nora.host_say("I love tea, thank you.", reply_to=said["id"])
                 assert ok and line == "I love tea, thank you."
-        nell.addressed = []
+        nora.addressed = []
     assert 1 <= len(turns) <= 2 * PER_MINUTE, len(turns)       # 150 lines: the model asked a few times
     assert "I love tea, thank you." in spoken                  # its words, not the template's
     assert any(_closing(line) for line in spoken)
     # Its own unasked lines are bounded the same way.
     later = World(start="06:30", seed=0)
     later.join("Ada")
-    nell = later.person("Nell")
-    nell.host(True)
-    results = [nell.host_say(f"Line {k}.")[0] for k in range(PER_MINUTE + 3)]
+    nora = later.person("Nora")
+    nora.host(True)
+    results = [nora.host_say(f"Line {k}.")[0] for k in range(PER_MINUTE + 3)]
     assert results == [True] * PER_MINUTE + [False] * 3
-    assert "said enough" in nell.host_say("One more.")[1]
-    nell.host(False)
+    assert "said enough" in nora.host_say("One more.")[1]
+    nora.host(False)
 
 
 def test_measures_are_not_conversations():
     world = World(seed=0, start="10:00")
     world.join("Kit")
-    answers = [world.ask("Mara", "Where is the ball?") for _ in range(3 * PER_MINUTE)]
+    answers = [world.ask("Marit", "Where is the ball?") for _ in range(3 * PER_MINUTE)]
     assert all("ball" in a for a in answers)                   # World.ask is never paced
 
 
@@ -346,7 +346,7 @@ def _beside(world, being: str, person: str) -> None:
 @needs_godot
 def test_godot_people_talk_like_people_over_the_socket():
     """The soak's reproduction in the realistic world: a being saying "i'm not sure what you
-    mean" to Mara whenever she speaks is answered a few times, never "Nice to meet you, Not.",
+    mean" to Marit whenever she speaks is answered a few times, never "Nice to meet you, Not.",
     and she closes the conversation herself; a being saying something every tick is answered at
     most six times a minute."""
     server = GodotWorld(extra=["--start", "10:00"])
@@ -357,23 +357,23 @@ def test_godot_people_talk_like_people_over_the_socket():
         heard, pending = [], True
         for i in range(1500):                                          # 5 minutes of world time
             if i % 25 == 0:
-                _beside(world, "Kit", "Mara")
+                _beside(world, "Kit", "Marit")
             obs = world.act("Kit", Action(say="i'm not sure what you mean" if pending else None))
-            new = [h.text for h in obs.heard if h.text and not h.own and h.speaker == "Mara"]
+            new = [h.text for h in obs.heard if h.text and not h.own and h.speaker == "Marit"]
             heard += new
             pending = bool(new)
         assert heard and "Nice to meet you, Not." not in heard, heard
         assert len(heard) <= 2 * PER_MINUTE, heard
         assert any(_closing(line) for line in heard), heard               # she ended it herself
         people = {p["name"]: p for p in world.household()["people"]}
-        assert people["Mara"]["doing"] == people["Mara"]["routine"]       # and her day went on
+        assert people["Marit"]["doing"] == people["Marit"]["routine"]       # and her day went on
         # Babble every tick: at most six answers in any minute.
         said = []
         for i in range(3 * MINUTE):
             if i % 25 == 0:
-                _beside(world, "Kit", "Mara")
-            obs = world.act("Kit", Action(say=["ba ba", "where is the ball?", "Mara!", "hello"][i % 4]))
-            said += [obs.tick for h in obs.heard if h.text and not h.own and h.speaker == "Mara"]
+                _beside(world, "Kit", "Marit")
+            obs = world.act("Kit", Action(say=["ba ba", "where is the ball?", "Marit!", "hello"][i % 4]))
+            said += [obs.tick for h in obs.heard if h.text and not h.own and h.speaker == "Marit"]
         for start in said:
             assert sum(1 for t in said if start <= t < start + MINUTE) <= PER_MINUTE, said
         world.close()

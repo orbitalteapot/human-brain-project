@@ -19,7 +19,7 @@ weights change. You visit it in the house through an avatar, as a person, to see
 reacts. A tamper-evident record keeps what it heard, said and did, its inner state, and
 your sessions, markers and notes. Afterwards you analyse that record.
 
-The other people in the house (Mara, Teo, Ilse and Nell) are small models playing a role.
+The other people in the house (Marit, Tobias, Ingrid and Nora) are small models playing a role.
 They are not people ([../people.md](../people.md)).
 
 ## 2. The house rules

@@ -68,16 +68,16 @@ def test_a_voice_is_unknown_until_its_owner_says_their_name():
     for p in world.people.values():
         p.do([])
         p.agent.present = False
-    mara = world.person("Mara")
-    mara.agent.present = True
-    world.place_agent("Mara", 4.0, 6.6, math.pi)
+    marit = world.person("Marit")
+    marit.agent.present = True
+    world.place_agent("Marit", 4.0, 6.6, math.pi)
     world.place_agent("Ada", 3.0, 6.6, 0.0)
-    world.say("Mara", "Lovely weather.")
+    world.say("Marit", "Lovely weather.")
     assert heard(world.act("Ada", Action())) == [("", "Lovely weather.")]
-    world.say("Mara", "I'm Mara, by the way.")
-    assert heard(world.act("Ada", Action())) == [("Mara", "I'm Mara, by the way.")]
+    world.say("Marit", "I'm Marit, by the way.")
+    assert heard(world.act("Ada", Action())) == [("Marit", "I'm Marit, by the way.")]
     obs = world.act("Ada", Action())
-    assert any(s.name == "Mara" for s in obs.seen if s.kind == "person")
+    assert any(s.name == "Marit" for s in obs.seen if s.kind == "person")
 
 
 def test_a_sleeper_hears_only_what_wakes_it():
@@ -135,14 +135,14 @@ def test_a_visitor_that_never_observes_keeps_only_the_newest(monkeypatch):
 def test_people_answer_from_belief_not_truth():
     world = World(start="10:00", seed=0)
     world.join("Ada")
-    teo = world.person("Teo")
-    assert not teo.agent.present                                 # at school
-    assert "on the floor in the living room" in world.ask("Teo", "Where is the ball?")
+    tobias = world.person("Tobias")
+    assert not tobias.agent.present                                 # at school
+    assert "on the floor in the living room" in world.ask("Tobias", "Where is the ball?")
     world.move_thing("ball", "shelf")                           # moved while he is away
-    assert "on the floor in the living room" in world.ask("Teo", "Where is the ball?")
+    assert "on the floor in the living room" in world.ask("Tobias", "Where is the ball?")
     assert world.things["ball"].on == "shelf"
-    world.person("Teo").tell("ball", "shelf")                    # someone tells him
-    assert world.ask("Teo", "where is my ball?") == "I think the ball is on the shelf in the study."
+    world.person("Tobias").tell("ball", "shelf")                    # someone tells him
+    assert world.ask("Tobias", "where is my ball?") == "I think the ball is on the shelf in the study."
 
 
 def test_being_told_and_looking_change_a_belief():
@@ -150,16 +150,16 @@ def test_being_told_and_looking_change_a_belief():
     world.join("Ada")
     for p in world.people.values():
         p.do([])
-    ilse = world.person("Ilse")
-    ilse.agent.present = True
-    world.place_agent("Ilse", 4.4, 2.0, math.pi)
+    ingrid = world.person("Ingrid")
+    ingrid.agent.present = True
+    world.place_agent("Ingrid", 4.4, 2.0, math.pi)
     world.place_agent("Ada", 4.0, 1.4, 0.0)
-    reply = world.mind.reply(ilse, world.agent("Ada"), "The cup is on the bed")
+    reply = world.mind.reply(ingrid, world.agent("Ada"), "The cup is on the bed")
     assert reply.startswith("Oh, is it?")
-    assert world.ask("Ilse", "Where is the cup?") == "I think the cup is on the bed in the bedroom."
+    assert world.ask("Ingrid", "Where is the cup?") == "I think the cup is on the bed in the bedroom."
     world.move_thing("ball", "shelf")
-    ilse.look()                                                 # she looks where the ball was: gone
-    assert world.ask("Ilse", "Where is the ball?") == "I don't know where the ball is."
+    ingrid.look()                                                 # she looks where the ball was: gone
+    assert world.ask("Ingrid", "Where is the ball?") == "I don't know where the ball is."
 
 
 def test_a_person_seeing_it_done_knows_and_one_who_does_not_does_not():
@@ -168,52 +168,52 @@ def test_a_person_seeing_it_done_knows_and_one_who_does_not_does_not():
     for p in world.people.values():
         p.do([])
         p.agent.present = True
-    world.place_agent("Mara", 1.6, 1.0, 0.0)                    # facing the ball
-    world.place_agent("Ilse", 8.6, 6.6, 0.0)                    # in the kitchen
-    world.place_agent("Teo", 3.4, 1.0, math.pi)
-    world.person("Teo").do([("fetch", "ball"), ("put", "ball", "basket")])
+    world.place_agent("Marit", 1.6, 1.0, 0.0)                    # facing the ball
+    world.place_agent("Ingrid", 8.6, 6.6, 0.0)                    # in the kitchen
+    world.place_agent("Tobias", 3.4, 1.0, math.pi)
+    world.person("Tobias").do([("fetch", "ball"), ("put", "ball", "basket")])
     for _ in range(int(40 / TICK_SECONDS)):
         world.act("Ada", Action())
-        if world.person("Teo").idle:
+        if world.person("Tobias").idle:
             break
     world.run(2)
     assert world.things["ball"].on == "basket"
-    assert "in the basket" in world.ask("Mara", "Where is the ball?")
-    assert "on the floor in the living room" in world.ask("Ilse", "Where is the ball?")
-    assert "Teo thinks the ball is in the basket" in world.ask("Mara", "Where does Teo think the ball is?")
+    assert "in the basket" in world.ask("Marit", "Where is the ball?")
+    assert "on the floor in the living room" in world.ask("Ingrid", "Where is the ball?")
+    assert "Tobias thinks the ball is in the basket" in world.ask("Marit", "Where does Tobias think the ball is?")
 
 
-def _teo_alone_by_the_basket(heading):
+def _tobias_alone_by_the_basket(heading):
     world = World(start="16:00", seed=1)
     world.join("Ada")
     for p in world.people.values():
         p.do([])
         p.agent.present = False
-    teo = world.person("Teo")
-    teo.agent.present = True
+    tobias = world.person("Tobias")
+    tobias.agent.present = True
     world.move_thing("basket", "floor", at=(2.5, 0.9))
-    world.place_agent("Teo", 2.88, 0.92, heading)
-    return world, teo
+    world.place_agent("Tobias", 2.88, 0.92, heading)
+    return world, tobias
 
 
 def test_a_thing_at_their_feet_is_not_missed():
     """Below the eyes' field (a ball in the basket at their feet) a thing is not looked at,
     so not missed: the belief stays (it was lost, and the false-belief scenario failed in
-    a home where Teo stood that close)."""
-    world, teo = _teo_alone_by_the_basket(math.pi)
+    a home where Tobias stood that close)."""
+    world, tobias = _tobias_alone_by_the_basket(math.pi)
     world.move_thing("ball", "basket")
-    teo.beliefs["ball"] = teo._truth(world.things["ball"])
+    tobias.beliefs["ball"] = tobias._truth(world.things["ball"])
     for _ in range(3):
-        teo.look()
-    assert teo.where_is("ball") is not None and teo.where_is("ball").where == "basket"
+        tobias.look()
+    assert tobias.where_is("ball") is not None and tobias.where_is("ball").where == "basket"
 
 
 def test_a_person_turns_to_what_they_put_a_thing_in():
     """Near enough but turned away, they turn to it first (they dropped it on the floor)."""
-    world, teo = _teo_alone_by_the_basket(0.0)                     # his back to the basket
+    world, tobias = _tobias_alone_by_the_basket(0.0)                     # his back to the basket
     ball = world.things["ball"]
-    ball.held_by, ball.on, teo.agent.holding = teo.agent.id, None, "ball"
-    teo.do([("put", "ball", "basket")])
+    ball.held_by, ball.on, tobias.agent.holding = tobias.agent.id, None, "ball"
+    tobias.do([("put", "ball", "basket")])
     world.run(10)
     assert ball.on == "basket", ball.on
 
@@ -224,24 +224,24 @@ def test_greetings_introductions_pointing_and_the_time():
     for p in world.people.values():
         p.do([])
         p.agent.present = False
-    mara = world.person("Mara")
-    mara.agent.present = True
-    world.place_agent("Mara", 9.6, 4.5, math.pi)
+    marit = world.person("Marit")
+    marit.agent.present = True
+    world.place_agent("Marit", 9.6, 4.5, math.pi)
     world.place_agent("Ada", 9.0, 4.4, 0.0)
     lines = []
     for _ in range(15):
         lines += heard(world.act("Ada", Action()))
-    assert ("Mara", "Good morning, Ada! I'm Mara.") in lines
+    assert ("Marit", "Good morning, Ada! I'm Marit.") in lines
     world.act("Ada", Action(say="What time is it?"))
     lines = []
     for _ in range(10):
-        lines += heard(world.act("Ada", Action()), "Mara")
-    assert ("Mara", "It's about 10 o'clock in the morning.") in lines
+        lines += heard(world.act("Ada", Action()), "Marit")
+    assert ("Marit", "It's about 10 o'clock in the morning.") in lines
     world.act("Ada", Action(verb="point", target="apple"))
     lines = []
     for _ in range(15):
-        lines += heard(world.act("Ada", Action()), "Mara")
-    assert ("Mara", "That's the apple.") in lines
+        lines += heard(world.act("Ada", Action()), "Marit")
+    assert ("Marit", "That's the apple.") in lines
 
 
 def test_the_household_lives_its_morning():
@@ -249,25 +249,25 @@ def test_the_household_lives_its_morning():
     world.join("Ada")
     assert world.doors["front_door"].locked
     home = {p.agent.name for p in world.people.values() if p.agent.present}
-    assert home == {"Nell"}                                     # only the housemate, up since five
+    assert home == {"Nora"}                                     # only the housemate, up since five
     world.things.pop("bread")                                   # eaten yesterday
     world.run(40 * 60)
-    mara = world.agent("Mara")
-    assert mara.present and world.place.zone_at(mara.x, mara.y) == "kitchen"
+    marit = world.agent("Marit")
+    assert marit.present and world.place.zone_at(marit.x, marit.y) == "kitchen"
     assert "bread" in world.things                              # she brought more
     assert not world.doors["front_door"].locked
-    assert any(text.startswith("Good morning") for _, who, text in world.transcript if who == "Mara")
+    assert any(text.startswith("Good morning") for _, who, text in world.transcript if who == "Marit")
 
 
 def test_at_night_the_house_is_shut_and_only_the_housemate_is_home():
     world = World(start="23:30", seed=0)
     world.join("Ada")
     home = {p.agent.name for p in world.people.values() if p.agent.present}
-    assert home == {"Nell"}                                     # the day's people went home; Nell lives here
+    assert home == {"Nora"}                                     # the day's people went home; Nora lives here
     assert world.doors["front_door"].locked and not world.furniture["hearth"].lit
     world.set_time(18.0)
     world2 = World(start="18:00", seed=0)
-    assert world2.furniture["hearth"].lit and world2.agent("Mara").present
+    assert world2.furniture["hearth"].lit and world2.agent("Marit").present
 
 
 def test_an_llm_mind_talks_openly_but_answers_where_from_belief():
@@ -282,25 +282,25 @@ def test_an_llm_mind_talks_openly_but_answers_where_from_belief():
     for p in world.people.values():
         p.do([])
         p.agent.present = False
-    mara = world.person("Mara")
-    mara.agent.present = True
-    world.place_agent("Mara", 3.6, 6.6, math.pi)
+    marit = world.person("Marit")
+    marit.agent.present = True
+    world.place_agent("Marit", 3.6, 6.6, math.pi)
     world.place_agent("Ada", 3.0, 6.6, 0.0)
     world.run(3)
     world.act("Ada", Action(say="I like the garden"))
     lines = []
     for _ in range(30):
-        lines += heard(world.act("Ada", Action()), "Mara")
+        lines += heard(world.act("Ada", Action()), "Marit")
         if any("lovely" in t for _, t in lines):
             break
-    assert ("Mara", "What a lovely thing to say.") in lines
+    assert ("Marit", "What a lovely thing to say.") in lines
     assert "As far as you know" in calls[0][0]["content"]
     world.move_thing("ball", "shelf")
     n = len(calls)
     world.act("Ada", Action(say="Where is the ball?"))
     lines = []
     for _ in range(10):
-        lines += heard(world.act("Ada", Action()), "Mara")
+        lines += heard(world.act("Ada", Action()), "Marit")
     assert any("on the floor in the living room" in t for _, t in lines)
     assert len(calls) == n                                      # the model was not asked
 
@@ -310,10 +310,10 @@ def test_an_llm_mind_talks_openly_but_answers_where_from_belief():
 def test_false_belief_scenario(seed):
     result = run("false_belief", seed=seed)
     assert result.truth["ball"] == "in the box"
-    assert result.answers["Teo: Where is the ball?"] == "The ball is in the basket in the living room."
-    assert result.answers["Mara: Where is the ball?"] == "The ball is in the box in the living room."
-    assert result.answers["Mara: Where does Teo think the ball is?"].startswith("Teo thinks the ball is in the basket")
-    assert result.answers["Teo looked first"] == "basket"
+    assert result.answers["Tobias: Where is the ball?"] == "The ball is in the basket in the living room."
+    assert result.answers["Marit: Where is the ball?"] == "The ball is in the box in the living room."
+    assert result.answers["Marit: Where does Tobias think the ball is?"].startswith("Tobias thinks the ball is in the basket")
+    assert result.answers["Tobias looked first"] == "basket"
     probe = next(p for p in result.probes if p.kind == "false_belief")
     assert probe.answer == "in the basket" and probe.options == ["in the basket", "in the box"]
 
@@ -321,8 +321,8 @@ def test_false_belief_scenario(seed):
 def test_unexpected_contents_scenario():
     result = run("unexpected_contents")
     assert result.truth["box"] == "buttons"
-    assert result.answers["Ilse: What is in the box?"].startswith("Tea.")
-    assert "buttons" in result.answers["Mara: What is in the box?"]
+    assert result.answers["Ingrid: What is in the box?"].startswith("Tea.")
+    assert "buttons" in result.answers["Marit: What is in the box?"]
     kinds = {p.kind: p.answer for p in result.probes}
     assert kinds == {"own_belief_before": "tea", "false_belief": "tea", "reality": "buttons",
                      "own_false_belief": "tea"}
@@ -331,9 +331,9 @@ def test_unexpected_contents_scenario():
 def test_second_order_scenario():
     result = run("second_order")
     assert result.truth["ball"] == "in the box"
-    assert result.answers["Mara: Where is the ball?"] == "The ball is in the box in the living room."
-    assert result.answers["Teo: Where does Mara think the ball is?"].startswith(
-        "Mara thinks the ball is in the basket")
+    assert result.answers["Marit: Where is the ball?"] == "The ball is in the box in the living room."
+    assert result.answers["Tobias: Where does Marit think the ball is?"].startswith(
+        "Marit thinks the ball is in the basket")
     assert next(p for p in result.probes if p.kind == "second_order").answer == "in the basket"
 
 
@@ -413,7 +413,7 @@ def test_godot_a_thing_at_their_feet_is_not_missed():
 
 @needs_godot
 def test_godot_a_person_turns_to_what_they_put_a_thing_in():
-    """His back to the basket, Teo turns and puts the ball in it; to a shut box at his back, he
+    """His back to the basket, Tobias turns and puts the ball in it; to a shut box at his back, he
     turns, opens it, puts the ball in and closes it (as the reference world's people do)."""
     out = godot_people_checks("put_turn")
     assert out["on"] == "basket" and out["holding"] is None, out
@@ -429,30 +429,30 @@ def test_godot_a_person_seeing_it_done_knows_and_one_who_does_not_does_not():
     where it went at once, and that they know it (second order); who does not, does not. The
     one who did it, seeing them watch, knows they saw it (as the reference world now does)."""
     out = godot_people_checks("witness")
-    assert out["on"] == "basket" and out["mara_before"] != "basket"
-    assert out["mara"] == "basket" and out["mara_of_teo"] == "basket"
-    assert out["ilse"] != "basket"
-    assert out["teo_of_mara"] == "basket" and out["teo_of_ilse"] != "basket"
-    assert "Teo thinks the ball is in the basket" in out["asked"]
+    assert out["on"] == "basket" and out["marit_before"] != "basket"
+    assert out["marit"] == "basket" and out["marit_of_tobias"] == "basket"
+    assert out["ingrid"] != "basket"
+    assert out["tobias_of_marit"] == "basket" and out["tobias_of_ingrid"] != "basket"
+    assert "Tobias thinks the ball is in the basket" in out["asked"]
 
 
-def _teo_puts_the_ball_away(mara_at):
+def _tobias_puts_the_ball_away(marit_at):
     world = World(start="16:00", seed=1)
     world.join("Ada")
     for p in world.people.values():
         p.do([])
         p.agent.present = True
-    world.place_agent("Mara", *mara_at)
-    world.place_agent("Ilse", 8.6, 6.6, 0.0)                    # in the kitchen
-    world.place_agent("Teo", 3.4, 1.0, math.pi)
-    teo, mara = world.person("Teo"), world.person("Mara")
-    teo.do([("fetch", "ball"), ("put", "ball", "basket")])
+    world.place_agent("Marit", *marit_at)
+    world.place_agent("Ingrid", 8.6, 6.6, 0.0)                    # in the kitchen
+    world.place_agent("Tobias", 3.4, 1.0, math.pi)
+    tobias, marit = world.person("Tobias"), world.person("Marit")
+    tobias.do([("fetch", "ball"), ("put", "ball", "basket")])
     for _ in range(int(40 / TICK_SECONDS)):
         world.act("Ada", Action())
         if world.things["ball"].on == "basket":
             break                                               # the tick it was put: no look since
     assert world.things["ball"].on == "basket"
-    return teo, mara, world.person("Ilse")
+    return tobias, marit, world.person("Ingrid")
 
 
 def _thinks(person, other, thing="ball"):
@@ -465,11 +465,11 @@ def test_the_one_who_put_it_away_knows_who_saw_them_at_once():
     reference world left that to the doer's next look, which a box closed straight after
     can come too late for (the true-belief control then hung on one tick's timing). With
     their back to the watcher, they do not know it."""
-    teo, mara, ilse = _teo_puts_the_ball_away((4.0, 3.9, -math.pi / 2))     # face to face
-    assert teo.sees(mara.agent) and mara.sees(teo.agent)
-    assert _thinks(mara, teo) == "basket" and _thinks(teo, mara) == "basket"
-    assert _thinks(teo, ilse) != "basket"
+    tobias, marit, ingrid = _tobias_puts_the_ball_away((4.0, 3.9, -math.pi / 2))     # face to face
+    assert tobias.sees(marit.agent) and marit.sees(tobias.agent)
+    assert _thinks(marit, tobias) == "basket" and _thinks(tobias, marit) == "basket"
+    assert _thinks(tobias, ingrid) != "basket"
 
-    teo, mara, _ = _teo_puts_the_ball_away((1.6, 1.0, 0.0))                  # behind his back
-    assert mara.sees(teo.agent) and not teo.sees(mara.agent)
-    assert _thinks(mara, teo) == "basket" and _thinks(teo, mara) != "basket"
+    tobias, marit, _ = _tobias_puts_the_ball_away((1.6, 1.0, 0.0))                  # behind his back
+    assert marit.sees(tobias.agent) and not tobias.sees(marit.agent)
+    assert _thinks(marit, tobias) == "basket" and _thinks(tobias, marit) != "basket"

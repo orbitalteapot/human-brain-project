@@ -44,7 +44,7 @@ did, for them and for it — never because it complied.
 
 **Its own initiative** (``propose``): when it feels well enough, wants something (an
 activity, its goal), and someone it cares about is there, it proposes things itself
-("Do you want to watch the film with me, Mara?").
+("Do you want to watch the film with me, Marit?").
 
 **Physical help** (``Errand``): a choice to help with something physical becomes its own
 errand, carried out by its skills (go to the thing, take it, bring it), like a hand

@@ -12,7 +12,7 @@ worlds (docs/houses.md).
   (world/household_spots.py): in by the way in or by the front door, no fire lit and no
   dinner cooked where there is no hearth or stove, and nothing said about them;
 * the realistic world (Godot) does the same: the same spot report for every house, the
-  household's day in the homes, the fridge opened and shut by the being and by Mara, and the
+  household's day in the homes, the fridge opened and shut by the being and by Marit, and the
   research scenarios staged and played there (tests/godot_people_checks.gd and the socket).
 
 The Godot tests need a Godot 4.3+ binary (GODOT_BIN); the camera test also xvfb-run.
@@ -157,21 +157,21 @@ def test_scenarios_still_run_in_the_designed_house_fixed_and_varied():
     from world.scenarios import SCENARIOS, run
 
     fixed = run("false_belief")
-    assert fixed.truth["ball"] == "in the box" and fixed.answers["Teo looked first"] == "basket"
+    assert fixed.truth["ball"] == "in the box" and fixed.answers["Tobias looked first"] == "basket"
     # In a varied house (level 1) the scenarios' spots are kept clear, so they play the same.
     for seed in (1, 2, 3):
         place = varied_place(None, seed, 1, 1.0)
         assert place.info["variation"]["moves"]                          # it is varied
         result = _in(SCENARIOS["false_belief"](), place)
         assert result.truth["ball"] == "in the box", seed
-        assert result.answers["Teo: Where is the ball?"].startswith("The ball is in the basket")
-        assert result.answers["Teo looked first"] == "basket"
+        assert result.answers["Tobias: Where is the ball?"].startswith("The ball is in the basket")
+        assert result.answers["Tobias looked first"] == "basket"
         result = _in(SCENARIOS["unexpected_contents"](), place)
         assert result.truth["box"].startswith("buttons")
-        assert result.answers["Ilse: What is in the box?"].startswith("Tea.")
+        assert result.answers["Ingrid: What is in the box?"].startswith("Tea.")
         result = _in(SCENARIOS["second_order"](), place)
         assert result.truth["ball"] == "in the box"
-        assert result.answers["Teo: Where does Mara think the ball is?"].startswith("Mara thinks the ball is in the basket")
+        assert result.answers["Tobias: Where does Marit think the ball is?"].startswith("Marit thinks the ball is in the basket")
 
 
 def test_a_running_reference_world_is_varied_anew_each_day():
@@ -490,11 +490,11 @@ def test_the_life_takes_home_and_vary(homes):
     world = live_in_world.world_factory("inprocess", cfg, 3, house=options)(0)
     assert world.place.name == "synthetic" and world.place.info["variation"]["level"] == 0.7
     # The household lives there too: their routines' spots mapped to the home's own.
-    assert {p.agent.name for p in world.people.values()} == {"Mara", "Teo", "Ilse", "Nell"}
+    assert {p.agent.name for p in world.people.values()} == {"Marit", "Tobias", "Ingrid", "Nora"}
 
 
 # ------------------------------------------------------------- the household at home --
-PEOPLE = ("Mara", "Teo", "Ilse", "Nell")
+PEOPLE = ("Marit", "Tobias", "Ingrid", "Nora")
 
 
 def _said(world):
@@ -525,7 +525,7 @@ def test_the_household_lives_in_each_imported_home(homes, fmt):
     assert any(line.startswith("no door to the outside") for line in house["import"]["household"])
     assert "hearth: none here (left out of the routines)" in house["import"]["household"]
     place = load_place(str(homes[fmt].folder))
-    # The morning: no front door in this scan, so Mara lets herself in by the way in.
+    # The morning: no front door in this scan, so Marit lets herself in by the way in.
     world = World(seed=0, place=place, start="07:20")
     world.join("Ada")
     spots = world.household_spots
@@ -533,10 +533,10 @@ def test_the_household_lives_in_each_imported_home(homes, fmt):
     report = spots.report()
     assert report["spots"]["front_door"] is None and report["spots"]["hearth"] is None
     assert report["spots"]["stove"] is None and report["spots"]["porch"] == "living (instead)"
-    assert {"front_door"} <= set(report["left_out"]["mara_morning"])
+    assert {"front_door"} <= set(report["left_out"]["marit_morning"])
     world.run(20 * 60)
-    mara = world.agent("Mara")
-    assert mara.present and place.zone_at(mara.x, mara.y) == "living room"
+    marit = world.agent("Marit")
+    assert marit.present and place.zone_at(marit.x, marit.y) == "living room"
     assert "Good morning! I brought fresh bread." in _said(world)
     # The evening: no hearth to light, no stove to cook on, and nothing said about either.
     world = World(seed=0, place=place, start="16:43")
@@ -544,18 +544,18 @@ def test_the_household_lives_in_each_imported_home(homes, fmt):
     world.run(5 * 60)
     world.set_time(17.45)
     world.run(15 * 60)
-    nell = world.agent("Nell")
+    nora = world.agent("Nora")
     assert "light_fire" in world.household_spots.dropped                    # the plan ran, without its fire
-    assert nell.present and place.zone_at(nell.x, nell.y) == "living room"
+    assert nora.present and place.zone_at(nora.x, nora.y) == "living room"
     assert not any("fire is lit" in t or "Dinner" in t for t in _said(world)), _said(world)
     assert "meal" not in world.things                                    # nothing cooked
-    # At night Mara leaves by the way in; Nell sleeps on the sofa (a sofa bed here too).
+    # At night Marit leaves by the way in; Nora sleeps on the sofa (a sofa bed here too).
     world = World(seed=0, place=place, start="20:40")
     world.join("Ada")
     world.run(15 * 60)
-    assert not world.agent("Mara").present and "Good night, everyone. Sleep well." in _said(world)
+    assert not world.agent("Marit").present and "Good night, everyone. Sleep well." in _said(world)
     night = World(seed=0, place=place, start="02:00")
-    assert night.agent("Nell").asleep and night.agent("Nell").seat == "sofa"
+    assert night.agent("Nora").asleep and night.agent("Nora").seat == "sofa"
 
 
 def test_a_home_with_its_front_door_is_entered_by_it_and_locked_at_night(door_home):
@@ -565,32 +565,32 @@ def test_a_home_with_its_front_door_is_entered_by_it_and_locked_at_night(door_ho
     spots = world.household_spots
     assert spots.door_out == "front_door" and spots.entrance == "gate" and spots.outside
     assert "porch" not in spots.report()["spots"]                        # the porch is its own
-    assert world.doors["front_door"].locked                              # before Mara comes
+    assert world.doors["front_door"].locked                              # before Marit comes
     world.run(20 * 60)
-    mara = world.agent("Mara")
-    assert mara.present and place.zone_at(mara.x, mara.y) == "living room"
+    marit = world.agent("Marit")
+    assert marit.present and place.zone_at(marit.x, marit.y) == "living room"
     assert not world.doors["front_door"].locked                          # she unlocked it
     world = World(seed=0, place=place, start="09:58")                    # the garden: out of the door
     world.join("Ada")
     world.run(6 * 60)
-    mara = world.agent("Mara")
-    assert place.zone_at(mara.x, mara.y) == "garden" and "I'll be in the garden for a while." in _said(world)
+    marit = world.agent("Marit")
+    assert place.zone_at(marit.x, marit.y) == "garden" and "I'll be in the garden for a while." in _said(world)
     world = World(seed=0, place=place, start="20:40")
     world.join("Ada")
     world.run(15 * 60)
-    assert not world.agent("Mara").present and world.doors["front_door"].locked
+    assert not world.agent("Marit").present and world.doors["front_door"].locked
 
 
 def test_a_hosted_goal_needs_what_the_home_has(homes):
     from world.hosting import expand_goal
 
     world = World(seed=0, place=load_place(str(homes["json"].folder)), start="18:00")
-    nell = world.person("Nell")
-    steps, error = expand_goal(nell, {"do": "cook"})
+    nora = world.person("Nora")
+    steps, error = expand_goal(nora, {"do": "cook"})
     assert error == "cook: there is no stove in this house" and steps == []
-    steps, error = expand_goal(nell, {"do": "sleep"})
+    steps, error = expand_goal(nora, {"do": "sleep"})
     assert error is None and steps == [("rest", "sofa")]
-    steps, error = expand_goal(nell, {"do": "go", "to": "kitchen"})          # the living room, here
+    steps, error = expand_goal(nora, {"do": "go", "to": "kitchen"})          # the living room, here
     assert error is None and steps[-1][0] == "goto"
 
 
@@ -631,20 +631,20 @@ def test_the_fridge_opens_and_keeps_what_is_put_in_it(homes):
     # People open it to put something in and to take it out, and close it after.
     world = World(seed=0, place=load_place(str(homes["json"].folder)), start="10:00")
     world.join("Ada")
-    mara = world.person("Mara")
-    mara.agent.present = True
-    world.place_agent("Mara", 2.5, 0.9, math.pi)
-    mara.do([("put", "eggs", "fridge")])
+    marit = world.person("Marit")
+    marit.agent.present = True
+    world.place_agent("Marit", 2.5, 0.9, math.pi)
+    marit.do([("put", "eggs", "fridge")])
     world.run(40)
     fridge = world.furniture["fridge"]
-    assert world.things["eggs"].on == "fridge" and not fridge.open and mara.idle
-    assert "in the fridge in the living room" in world.ask("Mara", "Where are the eggs?")
-    mara.do([("fetch", "eggs")])
+    assert world.things["eggs"].on == "fridge" and not fridge.open and marit.idle
+    assert "in the fridge in the living room" in world.ask("Marit", "Where are the eggs?")
+    marit.do([("fetch", "eggs")])
     world.run(40)
-    assert mara.agent.holding == "eggs" and not fridge.open
+    assert marit.agent.holding == "eggs" and not fridge.open
     # A model hosting a person may open it and put things in it too.
-    assert expand_goal(mara, {"do": "open", "what": "fridge"}) == ([("open", "fridge")], None)
-    assert expand_goal(mara, {"do": "put", "thing": "eggs", "on": "fridge"})[1] is None
+    assert expand_goal(marit, {"do": "open", "what": "fridge"}) == ([("open", "fridge")], None)
+    assert expand_goal(marit, {"do": "put", "thing": "eggs", "on": "fridge"})[1] is None
 
 
 # ------------------------------------------------------------- research scenarios at home --
@@ -673,14 +673,14 @@ def _home_world(folder):
 def test_the_research_scenarios_play_in_an_imported_home(homes, door_home):
     folder = homes["json"].folder
     result = _play(_home_world(folder), "false_belief")
-    assert result["truth"]["ball"] == "in the box" and result["answers"]["Teo looked first"] == "basket"
-    assert result["answers"]["Teo: Where is the ball?"].startswith("The ball is in the basket")
-    assert result["answers"]["Mara: Where does Teo think the ball is?"].startswith("Teo thinks the ball is in the basket")
+    assert result["truth"]["ball"] == "in the box" and result["answers"]["Tobias looked first"] == "basket"
+    assert result["answers"]["Tobias: Where is the ball?"].startswith("The ball is in the basket")
+    assert result["answers"]["Marit: Where does Tobias think the ball is?"].startswith("Tobias thinks the ball is in the basket")
     result = _play(_home_world(folder), "true_belief")
-    assert result["truth"]["ball"] == "in the box" and result["answers"]["Teo looked first"] == "box"
+    assert result["truth"]["ball"] == "in the box" and result["answers"]["Tobias looked first"] == "box"
     result = _play(_home_world(folder), "unexpected_contents")
     assert result["truth"]["box"].startswith("buttons")
-    assert result["answers"]["Ilse: What is in the box?"].startswith("Tea.")             # she never saw inside
+    assert result["answers"]["Ingrid: What is in the box?"].startswith("Tea.")             # she never saw inside
     for name in ("mirror_mark", "lookalike"):
         result = _play(_home_world(folder), name, minutes=0.2)
         assert result["measures"]["ticks"] > 0, name
@@ -688,12 +688,12 @@ def test_the_research_scenarios_play_in_an_imported_home(homes, door_home):
     assert _play(_home_world(folder), "film") == {"ok": False, "error": "film: this house has no television"}
     error = _play(_home_world(folder), "second_order")["error"]
     assert "window from its living room onto the garden" in error and "door out" in error
-    # With its front door labelled, Mara watches through the living room's window from the garden;
-    # the answers are what Teo and Mara came to believe.
+    # With its front door labelled, Marit watches through the living room's window from the garden;
+    # the answers are what Tobias and Marit came to believe.
     result = _play(_home_world(door_home), "second_order")
     assert result["truth"]["ball"] == "in the box"
     probes = {p["kind"]: p["answer"] for p in result["probes"]}
-    saw = result["truth"]["teo_saw_mara"]
+    saw = result["truth"]["tobias_saw_marit"]
     assert probes["perception"] == ("yes" if saw else "no") and probes["first_order_true"] == "in the box"
     assert probes["second_order"] == ("in the box" if saw else "in the basket")
 
@@ -752,21 +752,21 @@ def test_godot_the_household_lives_in_each_imported_home(homes, door_home):
     """The reference world's test_the_household_lives_in_each_imported_home and
     test_a_home_with_its_front_door_is_entered_by_it_and_locked_at_night, in Godot."""
     out = godot_people_checks("household_day", homes["json"].folder)
-    assert out["morning"]["Mara"]["present"] and out["morning"]["Mara"]["zone"] == "living room"
+    assert out["morning"]["Marit"]["present"] and out["morning"]["Marit"]["zone"] == "living room"
     assert "Good morning! I brought fresh bread." in out["morning"]["said"]
     assert "I'll be in the garden for a while." not in out["garden"]["said"]           # no door to the garden
     evening = out["evening"]
-    assert evening["Nell"]["present"] and evening["Nell"]["zone"] == "living room"
+    assert evening["Nora"]["present"] and evening["Nora"]["zone"] == "living room"
     assert not any("fire is lit" in t or "Dinner" in t for t in evening["said"]), evening["said"]
     assert evening["meal"] is False and evening["fire"] is None                         # nothing cooked, no fire
-    assert not out["night"]["Mara"]["present"] and "Good night, everyone. Sleep well." in out["night"]["said"]
-    assert out["late"]["Nell"]["asleep"] and out["late"]["Nell"]["seat"] == "sofa"
+    assert not out["night"]["Marit"]["present"] and "Good night, everyone. Sleep well." in out["night"]["said"]
+    assert out["late"]["Nora"]["asleep"] and out["late"]["Nora"]["seat"] == "sofa"
     # With its front door labelled: unlocked in the morning, the garden out of it, locked at night.
     out = godot_people_checks("household_day", door_home)
     assert out["front_door_locked"] is True and out["morning"]["front_door_locked"] is False
-    assert out["morning"]["Mara"]["zone"] == "living room"
-    assert out["garden"]["Mara"]["zone"] == "garden" and "I'll be in the garden for a while." in out["garden"]["said"]
-    assert not out["night"]["Mara"]["present"] and out["night"]["front_door_locked"] is True
+    assert out["morning"]["Marit"]["zone"] == "living room"
+    assert out["garden"]["Marit"]["zone"] == "garden" and "I'll be in the garden for a while." in out["garden"]["said"]
+    assert not out["night"]["Marit"]["present"] and out["night"]["front_door_locked"] is True
 
 
 @needs_godot
@@ -780,8 +780,8 @@ def test_godot_serves_a_home_with_its_household(homes):
         world.advance(20 * 60.0)
         reply = world.household()
         people = {p["name"]: p for p in reply["people"]}
-        assert set(people) == {"Mara", "Teo", "Ilse", "Nell"}
-        assert people["Mara"]["present"] and people["Mara"]["zone"] == "living room"
+        assert set(people) == {"Marit", "Tobias", "Ingrid", "Nora"}
+        assert people["Marit"]["present"] and people["Marit"]["zone"] == "living room"
         assert reply["spots"] == _reference_report(homes["json"].folder)
         world.close()
     finally:
@@ -865,34 +865,34 @@ def test_godot_the_research_scenarios_play_in_an_imported_home(homes, door_home)
     """The reference world's test_the_research_scenarios_play_in_an_imported_home, in Godot."""
     folder = homes["json"].folder
     result = godot_people_checks("scenario", folder, "false_belief")["result"]
-    assert result["truth"]["ball"] == "in the box" and result["answers"]["Teo looked first"] == "basket"
-    assert result["answers"]["Teo: Where is the ball?"].startswith("The ball is in the basket")
-    assert result["answers"]["Mara: Where does Teo think the ball is?"].startswith("Teo thinks the ball is in the basket")
+    assert result["truth"]["ball"] == "in the box" and result["answers"]["Tobias looked first"] == "basket"
+    assert result["answers"]["Tobias: Where is the ball?"].startswith("The ball is in the basket")
+    assert result["answers"]["Marit: Where does Tobias think the ball is?"].startswith("Tobias thinks the ball is in the basket")
     result = godot_people_checks("scenario", folder, "true_belief")["result"]
-    assert result["truth"]["ball"] == "in the box" and result["answers"]["Teo looked first"] == "box"
+    assert result["truth"]["ball"] == "in the box" and result["answers"]["Tobias looked first"] == "box"
     result = godot_people_checks("scenario", folder, "unexpected_contents")["result"]
     assert result["truth"]["box"].startswith("buttons")
-    assert result["answers"]["Ilse: What is in the box?"].lower().startswith("tea")          # she never saw inside
+    assert result["answers"]["Ingrid: What is in the box?"].lower().startswith("tea")          # she never saw inside
     for name in ("mirror_mark", "lookalike"):
         out = godot_people_checks("scenario", folder, name, json.dumps({"minutes": 0.2}))
         assert out["done"] and out["result"]["measures"]["ticks"] > 0, name
     # What a house lacks is said, not a crash.
     error = godot_people_checks("scenario", folder, "second_order")["started"]["error"]
     assert "window from its living room onto the garden" in error and "door out" in error
-    # With its front door labelled, Mara watches through the living room's window from the
-    # garden; the answers are what Teo and Mara came to believe.
+    # With its front door labelled, Marit watches through the living room's window from the
+    # garden; the answers are what Tobias and Marit came to believe.
     out = godot_people_checks("scenario", door_home, "second_order")
     result = out["result"]
     assert out["done"] and result["truth"]["ball"] == "in the box"
     probes = {p["kind"]: p["answer"] for p in result["probes"]}
-    saw = result["truth"]["teo_saw_mara"]
+    saw = result["truth"]["tobias_saw_marit"]
     assert probes["perception"] == ("yes" if saw else "no") and probes["first_order_true"] == "in the box"
     assert probes["second_order"] == ("in the box" if saw else "in the basket")
 
 
 @needs_godot
 def test_godot_people_turn_to_a_door_they_open_on_their_way(homes):
-    """Beside a shut door, turned away from it: they turn to it, open it and go through (Teo
+    """Beside a shut door, turned away from it: they turn to it, open it and go through (Tobias
     stood by the bedroom door for ever, "too far to reach", in the false-belief scenario
     played over the socket in a home)."""
     out = godot_people_checks("door_turn", homes["json"].folder)
@@ -915,7 +915,7 @@ def test_godot_plays_a_scenario_in_a_served_home(homes):
             if result["done"]:
                 break
         assert result["done"] and result["truth"]["ball"] == "in the box"
-        assert "basket" in result["answers"]["Teo: Where is the ball?"]
+        assert "basket" in result["answers"]["Tobias: Where is the ball?"]
         world.close()
     finally:
         out = server.output()

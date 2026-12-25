@@ -27,6 +27,7 @@ const House = preload("res://scripts/house.gd")
 const HouseholdSpots = preload("res://scripts/household_spots.gd")
 const Seasons = preload("res://scripts/seasons.gd")
 const Calendar = preload("res://scripts/calendar.gd")
+const Being = preload("res://scripts/being.gd")
 
 signal ticked(tick: int)
 
@@ -148,6 +149,7 @@ func setup(options: Dictionary) -> void:
 	add_child(mind)
 	if str(opts.get("household", "")) != "":
 		People.household_path = str(opts["household"])         # else world/household.json
+	Being.use(str(opts.get("being", "")))      # how a being looks: --being PATH, else world/being.json
 	household_spots = HouseholdSpots.new(self)
 	plans = household_spots.adapt_plans(People.plans())
 	if bool(opts.get("people", true)):
@@ -354,7 +356,7 @@ func _alloc_slot() -> int:
 
 
 func _spawn(name_: String, kind: String, height: float = 1.7, color: Color = Color(0.2, 0.45, 0.75), at = null,
-		figure_override: String = "", no_name: bool = false, shape: Dictionary = {}):
+		figure_override: String = "", no_name: bool = false, shape: Dictionary = {}, look: Dictionary = {}):
 	var a = M.Agent.new()
 	a.id = "p%d" % _next_id
 	_next_id += 1
@@ -362,6 +364,7 @@ func _spawn(name_: String, kind: String, height: float = 1.7, color: Color = Col
 	a.kind = kind
 	a.height = height
 	a.color = color
+	a.look = look.duplicate(true)
 	var spawn: Array = layout.spawn.get(kind, layout.spawn["being"])
 	if at != null:
 		spawn = at
@@ -373,7 +376,7 @@ func _spawn(name_: String, kind: String, height: float = 1.7, color: Color = Col
 	var figure = name_ if kind == "person" else ("being" if kind == "being" else "visitor")
 	if figure_override != "":
 		figure = figure_override
-	body.setup(a.id, name_, kind, height, color, a.slot, assets, figure, shape)
+	body.setup(a.id, name_, kind, height, color, a.slot, assets, figure, shape, a.look)
 	body.smooth_motion = smooth
 	_bodies_root.add_child(body)
 	a.body = body
@@ -424,7 +427,8 @@ func join(name_: String, kind: String = "being", view_size: int = 0, no_name: bo
 	if a == null:
 		a = _spawn(name_, kind, float(spec["height"]) if kind == "being" else 1.75,
 			Color(0.2, 0.45, 0.75) if kind == "being" else Color(0.75, 0.3, 0.3), null, "",
-			no_name and kind == "being", Skills.shape_of(spec) if kind == "being" else {})
+			no_name and kind == "being", Skills.shape_of(spec) if kind == "being" else {},
+			Being.look() if kind == "being" else {})            # the owner's choice (world/being.json)
 		if kind == "being":
 			skills.embody(a, spec)
 			Sensors.embodied(self, a, str(opts.get("sensors", "")) != "")   # its body file's sensors
@@ -2302,6 +2306,9 @@ func _person_state(other, facing: float) -> Dictionary:
 		state["speaking"] = true
 	if other.asleep:
 		state["asleep"] = true
+	var look: Dictionary = Being.shown(other)   # the being's look (scripts/being.gd), or a copy of it
+	if not look.is_empty():
+		state["look"] = Being.words(look)
 	return state
 
 
@@ -2651,6 +2658,9 @@ func snapshot() -> Dictionary:
 			entry["robot"] = Sensors.body_fields(a)                 # API 3: battery, heat
 		if a.controller != null:
 			entry["doing"] = a.controller.doing
+		var look: Dictionary = Being.shown(a)       # the being's look (scripts/being.gd)
+		if not look.is_empty():
+			entry["look"] = look.duplicate(true)
 		if not a.spec.is_empty():                   # API 3: its body, for the owner's view
 			entry["body"] = str(a.spec.get("name", ""))
 			entry["shape"] = Skills.shape_of(a.spec)

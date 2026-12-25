@@ -20,7 +20,9 @@ needed, though a borrowed *quizmaster* may reword questions when the owner confi
                      consultant it asked;
 * ``source``       — "How do you know that …?" from where its memories came from: told by
                      someone, read it, saw it, or does not know;
-* ``told``         — questions it asked and the answers it was told (its journal);
+* ``told``         — questions it asked and the answers it was told: its journal, and what
+                     it asked the people it lives with ("Where do I live?" — "You live
+                     here with us in Oslo, Norway."), put to it as they would ask it;
 * ``reading``      — a word blanked from a passage of its corpus;
 * ``false_belief`` — short stories in which someone is absent when something changes, and
                      the question is what they believe. Every structure comes in a
@@ -242,13 +244,15 @@ class Material:
         return [u for u in said if len(speakers[u[0].lower()]) == 1]   # never ambiguous
 
     def facts(self) -> List[Tuple[str, str]]:
-        """``(question, answer)`` pairs it was told, from the journal and its memory."""
+        """``(question, answer)`` pairs it was told, from the journal and its memory, and
+        what it asked in conversation and was answered (``asked_and_told``)."""
         pairs = list(self.journal)
         for text, source, _ in self.episodes:
             if source == "told":
                 question, answer = _split_told(text)
                 if question and answer:
                     pairs.append((question, answer))
+        pairs += asked_and_told(self.transcript)
         seen, unique = set(), []
         for question, answer in pairs:
             key = question.strip().lower()
@@ -273,6 +277,50 @@ class Material:
             if speaker != "being" and len(text.split()) >= 3:
                 found.append((_sentence(text, 120), "said_live", "you"))
         return [f for f in found if len(f[0].split()) >= 3]
+
+
+#: First person to second, for a question it asked about itself put back to it.
+_TO_YOU = {"i": "you", "me": "you", "my": "your", "mine": "yours", "myself": "yourself", "am": "are",
+           "i'm": "you're", "i've": "you've", "i'd": "you'd", "i'll": "you'll"}
+_SECOND_PERSON = frozenset({"you", "your", "yours", "yourself", "you're", "you've", "you'd", "you'll"})
+
+
+def _to_you(question: str) -> str:
+    """'Where do I live?' -> 'Where do you live?'; 'Was I born here?' -> 'Were you born here?'."""
+    question = re.sub(r"\b([Ww])as(\s+I)\b", lambda m: m.group(1) + "ere" + m.group(2), question)
+    question = re.sub(r"\bI(\s+)was\b", r"I\1were", question)
+
+    def swap(match: "re.Match[str]") -> str:
+        word = match.group(0)
+        said = _TO_YOU.get(word.lower())
+        if said is None:
+            return word
+        capital = match.start() == 0 or (word[0].isupper() and word != "I")
+        return said[0].upper() + said[1:] if capital else said
+
+    return re.sub(r"[A-Za-z]+(?:'[a-z]+)?", swap, question)
+
+
+def asked_and_told(transcript: Sequence[Tuple[str, str]]) -> List[Tuple[str, str]]:
+    """What it asked in conversation, and the answer it was given: a line of its own that
+    asks (ends with "?"), and the next line, said by someone else ("Where do I live?" —
+    Marit: "You live here with us in Oslo, Norway."). It is what it was told, like its
+    journal, so practice can check it ("Where do you live?"). A question about itself is
+    put as they would ask it; one about whom it asked ("where do *you* live?") is left
+    out: that answer is about them."""
+    found: List[Tuple[str, str]] = []
+    for (speaker, text), (other, answer) in zip(transcript, list(transcript)[1:]):
+        if speaker != "being" or other == "being":
+            continue
+        question, answer = " ".join(str(text).split()), " ".join(str(answer).split())
+        if not question.endswith("?") or len(question.split()) < 3:
+            continue
+        if len(answer.split()) < 3 or answer.endswith("?"):
+            continue                                        # not an answer
+        if _SECOND_PERSON & set(re.findall(r"[a-z]+(?:'[a-z]+)?", question.lower())):
+            continue
+        found.append((_to_you(question), answer))
+    return found
 
 
 def _read_from(source: str) -> bool:

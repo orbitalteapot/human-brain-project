@@ -128,16 +128,16 @@ def test_the_peoples_minds_are_green_only_on_the_home_network(tmp_path):
     model = FakeModel()
     try:
         path = _household(tmp_path, {
-            "Mara": {"url": model.base, "model": "tiny-chat"},
-            "Teo": {"url": f"http://127.0.0.1:{_dead_port()}/v1"},
-            "Ilse": {"url": "http://8.8.8.8:8080/v1"}})
+            "Marit": {"url": model.base, "model": "tiny-chat"},
+            "Tobias": {"url": f"http://127.0.0.1:{_dead_port()}/v1"},
+            "Ingrid": {"url": "http://8.8.8.8:8080/v1"}})
         checklist = Checklist()
         check_minds(checklist, path)
     finally:
         model.close()
     states = _states(checklist)
-    assert states == {"mind: Mara": OK, "mind: Teo": WARN, "mind: Ilse": FAIL, "mind: Nell": OK}
-    assert "never a public endpoint" in [c for c in checklist.checks if c.name == "mind: Ilse"][0].fix
+    assert states == {"mind: Marit": OK, "mind: Tobias": WARN, "mind: Ingrid": FAIL, "mind: Nora": OK}
+    assert "never a public endpoint" in [c for c in checklist.checks if c.name == "mind: Ingrid"][0].fix
     shipped = Checklist()
     check_minds(shipped, None)                        # world/household.json: no model named yet
     assert shipped.checks[0].state == OK and "templates" in shipped.checks[0].detail

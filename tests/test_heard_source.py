@@ -28,7 +28,7 @@ def test_the_fields_are_additive_and_absent_from_the_wire_when_unset():
     plain = Heard("Anna", "hello", 0.3, 1.2, 0.8)
     assert (plain.source, plain.confidence) == ("", None)
     wire = _obs(plain, Heard("Anna", "is the kettle on?", source="speech", confidence=0.42),
-                Heard("Mara", "tea?", source="household")).to_dict()["heard"]
+                Heard("Marit", "tea?", source="household")).to_dict()["heard"]
     assert "source" not in wire[0] and "confidence" not in wire[0]            # the old protocol, exactly
     assert (wire[1]["source"], wire[1]["confidence"]) == ("speech", 0.42)
     assert wire[2]["source"] == "household" and "confidence" not in wire[2]

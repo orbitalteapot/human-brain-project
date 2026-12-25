@@ -468,7 +468,8 @@ func _apply_state() -> void:
 			var col: Array = a.get("color", [0.5, 0.5, 0.5])
 			var figure: String = a["name"] if a["kind"] == "person" and a["name"] != "Lumen" else ("being" if a["kind"] == "being" or a["name"] == "Lumen" else "visitor")
 			h.setup(id, a["name"], a["kind"], float(a.get("height", 1.7)), Color(col[0], col[1], col[2]), -1, assets, figure,
-				a.get("shape", {}))                     # API 3: a being's body (a robot's shell)
+				a.get("shape", {}),                     # API 3: a being's body (a robot's shell)
+				a.get("look", {}))                      # the being's look, as the world says it (scripts/being.gd)
 			h.smooth_motion = true
 			add_child(h)
 			h.place(float(a["x"]), float(a["y"]), float(a.get("z", 0.0)), float(a["heading"]), true)

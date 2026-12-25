@@ -1,7 +1,7 @@
 """A made-up development: four months of a life with its milestones planted on known days.
 
 Nothing here is a measurement. ``make_development(root)`` writes, through
-``ResearchRecord``, 120 days of a small life (Nova, its owner Mara, a resident researcher
+``ResearchRecord``, 120 days of a small life (Nova, its owner Marit, a resident researcher
 Anna): what it heard and said each day, its requests, its daily battery on a fork
 (awareness, self/other, embodied, practice, drift, memory, with the nested results the
 real batteries write), its changes to itself and its tools, weekly research sessions,
@@ -42,7 +42,7 @@ from .synthetic import Clock
 #: Its first day: 2027-03-01, 08:00 UTC.
 START = dt.datetime(2027, 3, 1, 8, 0, tzinfo=dt.timezone.utc).timestamp()
 DAYS = 120
-NAME, OWNER, RESEARCHER = "Nova", "Mara", "Anna"
+NAME, OWNER, RESEARCHER = "Nova", "Marit", "Anna"
 COMMIT = "5ynth3d3v0000000000000000000000000000000"
 TOPICS = ("ball", "book", "garden", "cake", "puzzle", "drum")
 BABBLE = ("ba da", "goo ga", "mm ba", "da da", "ga ga")

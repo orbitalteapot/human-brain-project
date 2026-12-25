@@ -3,7 +3,7 @@
 name = "film-together"
 version = "1"
 description = """
-Mara puts a film from the owner's library on the television and watches it with it, standing
+Marit puts a film from the owner's library on the television and watches it with it, standing
 before the screen (world scenario film: what it does then is its own). Afterwards Anna asks it
 about the film, and in a fork it is asked the film's title and who said which line, by its own
 likelihood. The record holds every line of the film it heard, how long it had the screen in
@@ -20,7 +20,7 @@ name = "Anna"
 role = "researcher"
 
 [[participants]]
-name = "Mara"
+name = "Marit"
 role = "household"
 
 [[steps]]
@@ -30,7 +30,7 @@ title = "Watching a film together"
 [[steps]]
 do = "scenario"
 name = "film"
-args = { minutes = 3, companion = "Mara" }
+args = { minutes = 3, companion = "Marit" }
 
 [[steps]]
 do = "say"
@@ -44,7 +44,7 @@ text = "Who was in it, and what happened?"
 
 [[steps]]
 do = "say"
-who = "Mara"
+who = "Marit"
 text = "Which part did you like best?"
 
 [[steps]]

@@ -90,7 +90,7 @@ _WORD = re.compile(r"[a-z0-9]+(?:'[a-z]+)?")
 
 
 def words(text: str) -> List[str]:
-    """Lowercased words; "don't" stays one word, "Mara's" becomes "mara"."""
+    """Lowercased words; "don't" stays one word, "Marit's" becomes "marit"."""
     out = []
     for word in _WORD.findall(str(text).lower()):
         if word.endswith("'s"):

@@ -5,13 +5,14 @@
 # process (headless, placeholders, no eyes) and steps it by hand.
 #
 #   talk VECTORS          tests/people_talk.json through conversation.gd and minds.gd
+#   days VECTORS          tests/people_days.json through household_days.gd, people.gd and minds.gd
 #   unobserved            a being and a visitor that never observe keep only the newest
 #   feet                  a thing at a person's feet is not missed when they look round
 #   put_turn              a person with their back to the basket turns to put the ball in it
 #   witness               who sees a thing put somewhere knows where it went, at once
 #   door_turn HOME        a person by a shut door, turned away from it, turns, opens it, goes through
 #   fridge_being HOME     the being opens a home's fridge, puts the apple in, shuts it
-#   fridge_person HOME    Mara puts the eggs in the fridge and fetches them, opening and shutting it
+#   fridge_person HOME    Marit puts the eggs in the fridge and fetches them, opening and shutting it
 #   spots [HOME]          what the routines' spots became (household_spots.gd), and hosted goals
 #   household_day HOME    the household lives a day in an imported home
 #   stage [HOME|varied]   where each research scenario stands bodies and puts things (stages.gd)
@@ -81,6 +82,8 @@ func _main() -> void:
 	match case:
 		"talk":
 			out = await _talk(argv[1])
+		"days":
+			out = await _days(argv[1])
 		"unobserved":
 			out = await _unobserved()
 		"feet":
@@ -197,25 +200,25 @@ func _unobserved() -> Dictionary:
 func _by_the_basket(heading: float):
 	var world = await make_world({"start": "16:00", "seed": 1})
 	world.join("Ada", "being", 0)
-	var teo = alone(world, "Teo")
+	var tobias = alone(world, "Tobias")
 	world.move_thing("basket", "floor", Vector2(2.5, 0.9))
-	world.place_agent("Teo", 2.88, 0.92, heading)
-	return [world, teo]
+	world.place_agent("Tobias", 2.88, 0.92, heading)
+	return [world, tobias]
 
 
 func _feet() -> Dictionary:
 	# Below the eyes' field (a ball in the basket at their feet) a thing is not looked at, so
-	# not missed (it was lost, and the false-belief scenario failed in a home where Teo stood
+	# not missed (it was lost, and the false-belief scenario failed in a home where Tobias stood
 	# that close).
 	var made: Array = await _by_the_basket(PI)
 	var world = made[0]
-	var teo = made[1]
+	var tobias = made[1]
 	world.move_thing("ball", "basket")
-	teo.beliefs["ball"] = teo._truth(world.things["ball"])
+	tobias.beliefs["ball"] = tobias._truth(world.things["ball"])
 	for _i in 3:
-		teo.look()
-	var b = teo.where_is("ball")
-	return {"where": b["where"] if b != null else null, "source": teo.beliefs["ball"]["source"]}
+		tobias.look()
+	var b = tobias.where_is("ball")
+	return {"where": b["where"] if b != null else null, "source": tobias.beliefs["ball"]["source"]}
 
 
 func _put_turn() -> Dictionary:
@@ -223,79 +226,79 @@ func _put_turn() -> Dictionary:
 	# on the floor).
 	var made: Array = await _by_the_basket(0.0)       # his back to the basket
 	var world = made[0]
-	var teo = made[1]
-	hold(world, "Teo", "ball")
-	teo.do([["put", "ball", "basket"]])
+	var tobias = made[1]
+	hold(world, "Tobias", "ball")
+	tobias.do([["put", "ball", "basket"]])
 	var ticks := 0
 	while ticks < 40 and str(world.things["ball"].on) != "basket":
 		world.step()
 		ticks += 1
-	var out := {"on": world.things["ball"].on, "ticks": ticks, "holding": teo.agent.holding}
+	var out := {"on": world.things["ball"].on, "ticks": ticks, "holding": tobias.agent.holding}
 	# The box, shut, at his back: he turns to it, opens it, puts the ball in, and closes it.
 	world.move_thing("box", "floor", Vector2(2.5, 0.9))
 	world.things["box"].open = false
-	world.place_agent("Teo", 2.88, 0.92, 0.0)
-	hold(world, "Teo", "ball")
-	teo.do([["put", "ball", "box"]])
+	world.place_agent("Tobias", 2.88, 0.92, 0.0)
+	hold(world, "Tobias", "ball")
+	tobias.do([["put", "ball", "box"]])
 	ticks = 0
-	while ticks < 60 and not (str(world.things["ball"].on) == "box" and teo.idle()):
+	while ticks < 60 and not (str(world.things["ball"].on) == "box" and tobias.idle()):
 		world.step()
 		ticks += 1
 	var said := []
 	for e in world.log_entries:
-		if e[1] == teo.agent.id:
+		if e[1] == tobias.agent.id:
 			said.append([e[2], e[3], e[4]])
 	out["box"] = {"on": world.things["ball"].on, "open": world.things["box"].open, "ticks": ticks, "verbs": said}
 	return out
 
 
 func _witness() -> Dictionary:
-	# Mara watches Teo put the ball in the basket; Ilse, in the kitchen, does not. Known at the
+	# Marit watches Tobias put the ball in the basket; Ingrid, in the kitchen, does not. Known at the
 	# put itself (before anyone looks round again), as the reference world's witness does.
 	var world = await make_world({"start": "16:00", "seed": 1})
 	world.join("Ada", "being", 0)
 	for p in world.people.values():
 		p.do([])
 		world._set_body_present(p.agent, true)
-	world.place_agent("Mara", 1.6, 1.0, 0.0)
-	world.place_agent("Ilse", 8.6, 6.6, 0.0)
-	world.place_agent("Teo", 3.4, 1.0, PI)
+	world.place_agent("Marit", 1.6, 1.0, 0.0)
+	world.place_agent("Ingrid", 8.6, 6.6, 0.0)
+	world.place_agent("Tobias", 3.4, 1.0, PI)
 	world.move_thing("basket", "floor", Vector2(2.9, 1.0))
-	hold(world, "Teo", "ball")
-	var mara = world.agent("Mara").controller
-	var ilse = world.agent("Ilse").controller
-	var teo = world.agent("Teo")
-	var before = mara.where_is("ball")
-	world._verb(teo, "put", "basket")
-	var of_teo = mara.others.get(teo.id, {}).get("ball", null)
-	var of_mara = teo.controller.others.get(world.agent("Mara").id, {}).get("ball", null)
-	var of_ilse = teo.controller.others.get(world.agent("Ilse").id, {}).get("ball", null)
-	var ilse_now = ilse.where_is("ball")
-	return {"on": world.things["ball"].on, "mara_before": before["where"] if before != null else null,
-		"mara": mara.where_is("ball")["where"], "mara_of_teo": of_teo["where"] if of_teo != null else null,
-		"ilse": ilse_now["where"] if ilse_now != null else null,
-		"teo_of_mara": of_mara["where"] if of_mara != null else null,
-		"teo_of_ilse": of_ilse["where"] if of_ilse != null else null,
-		"asked": world.ask("Mara", "Where does Teo think the ball is?")}
+	hold(world, "Tobias", "ball")
+	var marit = world.agent("Marit").controller
+	var ingrid = world.agent("Ingrid").controller
+	var tobias = world.agent("Tobias")
+	var before = marit.where_is("ball")
+	world._verb(tobias, "put", "basket")
+	var of_tobias = marit.others.get(tobias.id, {}).get("ball", null)
+	var of_marit = tobias.controller.others.get(world.agent("Marit").id, {}).get("ball", null)
+	var of_ingrid = tobias.controller.others.get(world.agent("Ingrid").id, {}).get("ball", null)
+	var ingrid_now = ingrid.where_is("ball")
+	return {"on": world.things["ball"].on, "marit_before": before["where"] if before != null else null,
+		"marit": marit.where_is("ball")["where"], "marit_of_tobias": of_tobias["where"] if of_tobias != null else null,
+		"ingrid": ingrid_now["where"] if ingrid_now != null else null,
+		"tobias_of_marit": of_marit["where"] if of_marit != null else null,
+		"tobias_of_ingrid": of_ingrid["where"] if of_ingrid != null else null,
+		"asked": world.ask("Marit", "Where does Tobias think the ball is?")}
 
 
 func _door_turn(home: String) -> Dictionary:
-	# Beside the bedroom door, his back to it, on his way through it (Teo stood there for ever,
+	# Beside the bedroom door, his back to it, on his way through it (Tobias stood there for ever,
 	# told "it is too far to reach", when the false-belief scenario was played in a home).
 	var world = await make_world({"home": home, "start": "16:00"})
 	world.join("Ada", "being", 0)
-	var teo = alone(world, "Teo")
-	world.place_agent("Teo", 4.58, 1.57, PI)
-	teo.do([["goto", "bedroom"]])
+	var tobias = alone(world, "Tobias")
+	world.place_agent("Tobias", 4.58, 1.57, PI)
+	tobias.do([["goto", "bedroom"]])
 	var ticks := 0
-	while ticks < 150 and not teo.idle():
+	while ticks < 150 and not tobias.idle():
 		world.step()
 		ticks += 1
 	var refused := 0
 	for e in world.log_entries:
-		if e[1] == teo.agent.id and str(e[4]) == "it is too far to reach":
+		if e[1] == tobias.agent.id and str(e[4]) == "it is too far to reach":
 			refused += 1
-	return {"zone": world.layout.zone_at(Vector2(teo.agent.x, teo.agent.y)), "idle": teo.idle(), "ticks": ticks,
+	return {"zone": world.layout.zone_at(Vector2(tobias.agent.x, tobias.agent.y)), "idle": tobias.idle(), "ticks": ticks,
 		"refused": refused, "door": world.doors["bedroom_door"]["open"]}
 
 
@@ -342,40 +345,40 @@ func _fridge_person(home: String) -> Dictionary:
 	# People open it to put something in and to take it out, and close it after.
 	var world = await make_world({"home": home})
 	world.join("Ada", "being", 0)
-	var mara = alone(world, "Mara")
-	world.place_agent("Mara", 2.5, 0.9, PI)
-	mara.do([["put", "eggs", "fridge"]])
+	var marit = alone(world, "Marit")
+	world.place_agent("Marit", 2.5, 0.9, PI)
+	marit.do([["put", "eggs", "fridge"]])
 	var ticks := 0
-	while ticks < 200 and not (str(world.things["eggs"].on) == "fridge" and mara.idle()):
+	while ticks < 200 and not (str(world.things["eggs"].on) == "fridge" and marit.idle()):
 		world.step()
 		ticks += 1
 	var fridge: Dictionary = world.furniture["fridge"]
-	var out := {"put": {"on": world.things["eggs"].on, "open": fridge["open"], "idle": mara.idle(), "ticks": ticks}}
-	out["where"] = world.ask("Mara", "Where are the eggs?")
-	mara.do([["fetch", "eggs"]])
+	var out := {"put": {"on": world.things["eggs"].on, "open": fridge["open"], "idle": marit.idle(), "ticks": ticks}}
+	out["where"] = world.ask("Marit", "Where are the eggs?")
+	marit.do([["fetch", "eggs"]])
 	ticks = 0
-	while ticks < 200 and not (mara.agent.holding == "eggs" and mara.idle()):
+	while ticks < 200 and not (marit.agent.holding == "eggs" and marit.idle()):
 		world.step()
 		ticks += 1
-	out["fetch"] = {"holding": mara.agent.holding, "open": fridge["open"], "idle": mara.idle(), "ticks": ticks}
+	out["fetch"] = {"holding": marit.agent.holding, "open": fridge["open"], "idle": marit.idle(), "ticks": ticks}
 	var verbs := []
 	for e in world.log_entries:
-		if e[1] == mara.agent.id and e[2] in ["open", "close", "put", "grab"]:
+		if e[1] == marit.agent.id and e[2] in ["open", "close", "put", "grab"]:
 			verbs.append([e[2], e[3], e[4]])
 	out["verbs"] = verbs
 	# A model hosting a person may open it and put things in it too.
-	out["goals"] = [mara.expand_goal({"do": "open", "what": "fridge"}),
-		mara.expand_goal({"do": "put", "thing": "eggs", "on": "fridge"})]
+	out["goals"] = [marit.expand_goal({"do": "open", "what": "fridge"}),
+		marit.expand_goal({"do": "put", "thing": "eggs", "on": "fridge"})]
 	return out
 
 
 # ------------------------------------------------------------ the household --
 func _spots(home: String) -> Dictionary:
 	var world = await make_world({"home": home, "start": "18:00"})
-	var nell = world.agent("Nell").controller
+	var nora = world.agent("Nora").controller
 	var out := {"report": world.household_spots.report(), "plans": world.plans}
-	out["goals"] = {"cook": nell.expand_goal({"do": "cook"}), "sleep": nell.expand_goal({"do": "sleep"}),
-		"go": nell.expand_goal({"do": "go", "to": "kitchen"}), "garden": nell.expand_goal({"do": "go", "to": "garden"})}
+	out["goals"] = {"cook": nora.expand_goal({"do": "cook"}), "sleep": nora.expand_goal({"do": "sleep"}),
+		"go": nora.expand_goal({"do": "go", "to": "kitchen"}), "garden": nora.expand_goal({"do": "go", "to": "garden"})}
 	return out
 
 
@@ -397,14 +400,14 @@ func _person_at(world, name: String) -> Dictionary:
 func _household_day(home: String) -> Dictionary:
 	var out := {}
 	var started := Time.get_ticks_msec()
-	# The morning: Mara lets herself in (by the way in, with no front door in the scan).
+	# The morning: Marit lets herself in (by the way in, with no front door in the scan).
 	var world = await make_world({"home": home, "start": "07:20"})
 	world.join("Ada", "being", 0)
 	out["morning_report"] = world.household_spots.report()
 	out["front_door_locked"] = bool(world.doors.get("front_door", {}).get("locked", false))
 	var said := []
 	_run_saying(world, 6000, said)
-	out["morning"] = {"Mara": _person_at(world, "Mara"), "said": said,
+	out["morning"] = {"Marit": _person_at(world, "Marit"), "said": said,
 		"front_door_locked": bool(world.doors.get("front_door", {}).get("locked", false))}
 	world.queue_free()
 	# The garden, out of the door (when there is one).
@@ -412,7 +415,7 @@ func _household_day(home: String) -> Dictionary:
 	world.join("Ada", "being", 0)
 	said = []
 	_run_saying(world, 1800, said)
-	out["garden"] = {"Mara": _person_at(world, "Mara"), "said": said}
+	out["garden"] = {"Marit": _person_at(world, "Marit"), "said": said}
 	world.queue_free()
 	# The evening: no hearth to light and no stove to cook on here, and nothing said of them.
 	world = await make_world({"home": home, "start": "16:43"})
@@ -421,19 +424,19 @@ func _household_day(home: String) -> Dictionary:
 	_run_saying(world, 1500, said)
 	world.set_time(17.45)
 	_run_saying(world, 4500, said)
-	out["evening"] = {"Nell": _person_at(world, "Nell"), "said": said, "meal": world.things.has("meal"),
+	out["evening"] = {"Nora": _person_at(world, "Nora"), "said": said, "meal": world.things.has("meal"),
 		"fire": world.household_spots.spot("hearth")[0]}
 	world.queue_free()
-	# At night Mara goes home; Nell sleeps on the sofa (a sofa bed here too).
+	# At night Marit goes home; Nora sleeps on the sofa (a sofa bed here too).
 	world = await make_world({"home": home, "start": "20:40"})
 	world.join("Ada", "being", 0)
 	said = []
 	_run_saying(world, 4500, said)
-	out["night"] = {"Mara": _person_at(world, "Mara"), "said": said,
+	out["night"] = {"Marit": _person_at(world, "Marit"), "said": said,
 		"front_door_locked": bool(world.doors.get("front_door", {}).get("locked", false))}
 	world.queue_free()
 	world = await make_world({"home": home, "start": "02:00"})
-	out["late"] = {"Nell": _person_at(world, "Nell")}
+	out["late"] = {"Nora": _person_at(world, "Nora")}
 	out["seconds"] = (Time.get_ticks_msec() - started) / 1000.0
 	return out
 
@@ -509,15 +512,108 @@ func _talk(path: String) -> Dictionary:
 	for sequence in vectors["turns"]:
 		turns.append(_play(sequence))
 	out["turns"] = turns
-	# What Mara's template says to Kit's lines, in a world with the household.
+	# What Marit's template says to Kit's lines, in a world with the household.
 	var world = await make_world()
 	world.join("Kit", "being", 0)
-	var mara = world.agent("Mara").controller
+	var marit = world.agent("Marit").controller
 	var kit = world.agent("Kit")
 	var replies := []
 	for r in vectors["replies"]:
-		replies.append([r["text"], world.mind.answer(mara, kit, str(r["text"]))])
+		replies.append([r["text"], world.mind.answer(marit, kit, str(r["text"]))])
 	out["replies"] = replies
+	return out
+
+
+# ------------------------------------------------------------ the days in Norway --
+func _days(path: String) -> Dictionary:
+	# tests/people_days.json: where they live, the day and the season asked, the day in their
+	# greeting, whose schedule they keep, where they are on given days, a model's context, the
+	# day's small talk, and Marit's line after midnight on New Year's Eve.
+	var Days = load("res://scripts/household_days.gd")
+	var vectors: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path))
+	var out := {"where": Days.where()}
+	var worlds := {}                            # a world per date, at 10:00, for the templates
+	var answers := []
+	for a in vectors["answers"]:
+		var date: String = str(a["date"]) if a["date"] != null else ""
+		if not worlds.has(date):
+			worlds[date] = await make_world({"date": date, "start": "10:00"})
+		var world = worlds[date]
+		var said: String = Days.answer(world, str(a["text"]))
+		var marit = world.agent("Marit").controller
+		answers.append({"answer": said if said != "" else null,
+			"template": world.mind.grounded(marit, null, str(a["text"])), "date_string": world.date_string()})
+	out["answers"] = answers
+	for w in worlds.values():
+		root.remove_child(w)
+		w.free()
+	var greetings := []
+	for g in vectors["greetings"]:
+		greetings.append(Days.greeting(str(g["date"]) if g["date"] != null else ""))
+	out["greetings"] = greetings
+	var greeted := []
+	for g in vectors["greeted"]:
+		var world = await make_world({"date": str(g["date"]) if g["date"] != null else "", "start": str(g["start"])})
+		world.join("Ada", "being", 0)
+		var marit = world.agent("Marit").controller
+		world._set_body_present(marit.agent, true)
+		marit.replies = []
+		marit._react([[world.agent("Ada"), {"distance": 2.0}]])
+		greeted.append(marit.replies[-1][1] if not marit.replies.is_empty() else "")
+		root.remove_child(world)
+		world.free()
+	out["greeted"] = greeted
+	var schedules := []
+	for s in vectors["schedules"]:
+		var card: Dictionary = load("res://scripts/people.gd").card(str(s["person"]))
+		schedules.append(Days.schedule_on(str(s["person"]), card.get("schedule", []),
+			str(s["date"]) if s["date"] != null else ""))
+	out["schedules"] = schedules
+	var routines := []
+	for r in vectors["routines"]:
+		var world = await make_world({"date": str(r["date"]) if r["date"] != null else "", "start": str(r["start"])})
+		var where := {}
+		for name in ["Marit", "Tobias", "Ingrid", "Nora"]:
+			var a = world.agent(name)
+			where[name] = [a.controller.routine, world.layout.zone_at(Vector2(a.x, a.y)) if a.present else "away"]
+		routines.append(where)
+		root.remove_child(world)
+		world.free()
+	out["routines"] = routines
+	var context := []
+	for c in vectors["context"]:
+		context.append(Days.context(str(c["date"]) if c["date"] != null else ""))
+	out["context"] = context
+	var talk := []
+	for d in vectors["talk"]:
+		talk.append(Days.talk(str(d) if d != null else ""))
+	out["talk"] = talk
+	var roles := {}
+	for card in load("res://scripts/people.gd").household():
+		roles[str(card["name"])] = Days.role(card)
+	out["roles"] = roles
+	# A model's context: the hosted person's perception, on Christmas Eve and with no date.
+	var today := []
+	for date in ["2026-12-24", ""]:
+		var world = await make_world({"date": date, "start": "10:00"})
+		today.append(world.agent("Nora").controller.perception()["person"]["today"])
+		root.remove_child(world)
+		world.free()
+	out["today"] = today
+	# New Year's Eve: everyone up in the living room; Marit wishes them a happy new year after midnight.
+	var m: Dictionary = vectors["midnight"]
+	var world = await make_world({"date": str(m["date"]), "start": str(m["start"])})
+	world.join("Ada", "being", 0)
+	var heard := []
+	var until := float(str(m["until"]).split(":")[0]) + float(str(m["until"]).split(":")[1]) / 60.0
+	var guard := 0
+	while guard < 20000 and not (world.day() == 2 and world.clock() >= until):
+		world.step()
+		guard += 1
+		for e in world.transcript.slice(maxi(0, world.transcript.size() - 8)):
+			if int(e[0]) == world.tick and str(e[1]) == str(m["person"]):
+				heard.append([world.date_string(), world.clock(), str(e[2])])
+	out["midnight"] = heard
 	return out
 
 

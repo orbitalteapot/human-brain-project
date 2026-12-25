@@ -49,7 +49,7 @@
 # Hosted people (a person-runner, python -m world.people_host; the reference world's
 # world/hosting.py speaks the same): with the admin token, a connection takes one of the
 # people; it is never waited for (lockstep counts beings only).
-#   host      -> {"type": "host", "name": "Mara", "token": T, "every": 5}
+#   host      -> {"type": "host", "name": "Marit", "token": T, "every": 5}
 #             <- {"type": "hosted", name, id, card, goals, nature, host, places, rooms, tick_seconds}
 #             <- {"type": "perception", "observation": {...}, "person": {...}}  every few ticks, and
 #                at once when someone speaks to them
@@ -718,7 +718,9 @@ func _host(s, m: Dictionary) -> void:
 	var plans: Dictionary = People.plans()
 	for k in plans:
 		doings[k] = str(plans[k].get("doing", ""))
-	_send_text(s, {"type": "hosted", "name": who, "id": a.id, "card": People.card(who), "goals": People.goals(),
+	var card: Dictionary = People.card(who).duplicate(true)
+	card["role"] = load("res://scripts/household_days.gd").role(card)    # "{where}": Oslo, Norway
+	_send_text(s, {"type": "hosted", "name": who, "id": a.id, "card": card, "goals": People.goals(),
 		"nature": {"deflection": People.nature()["deflection"], "rule": People.nature()["rule"]},
 		"host": People.host_settings(), "places": names, "rooms": rooms, "doings": doings,
 		"tick_seconds": C.TICK_SECONDS, "world": "realistic"})

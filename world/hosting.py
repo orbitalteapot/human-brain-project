@@ -12,7 +12,7 @@ model is slow, the person follows their routine; the world never waits.
 
 The protocol (the reference world's ``/ws`` and the realistic world's socket alike)::
 
-    -> {"type": "host", "name": "Mara", "token": T, "every": 5}       the owner's admin token
+    -> {"type": "host", "name": "Marit", "token": T, "every": 5}       the owner's admin token
     <- {"type": "hosted", "name", "id", "card", "goals", "nature", "host", "places", "tick_seconds"}
     <- {"type": "perception", "observation": {...}, "person": {...}}   every ``every`` ticks, and
                                                                        at once when spoken to
@@ -207,12 +207,18 @@ def expand_goal(person, goal: Dict[str, object]) -> Tuple[List[tuple], Optional[
 
 # --------------------------------------------------------------- the channel --
 def card_of(world, person) -> Dict[str, object]:
-    for card in world.household.get("household", []):
-        if card.get("name") == person.agent.name:
-            return dict(card)
-    c = person.character
-    return {"name": c.name, "description": c.description, "role": c.role, "schedule": c.schedule,
-            "small_talk": c.small_talk, "bed": c.bed, "mind": c.mind}
+    """A person's card as their runner reads it: the role card with where they live said
+    ("{where}": Oslo, Norway, from world/locale.json; ``world/household_days.py``)."""
+    from .household_days import locale_of, role
+
+    found = next((dict(card) for card in world.household.get("household", [])
+                  if card.get("name") == person.agent.name), None)
+    if found is None:
+        c = person.character
+        found = {"name": c.name, "description": c.description, "role": c.role, "schedule": c.schedule,
+                 "small_talk": c.small_talk, "bed": c.bed, "mind": c.mind}
+    found["role"] = role(found, locale_of(world))
+    return found
 
 
 class HostChannel:

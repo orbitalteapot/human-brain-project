@@ -139,11 +139,11 @@ The scenarios play the same in a varied house (`tests/test_houses.py`).
 stands bodies and puts things exactly where it was written to. In any other house
 (`world/stages.py`) the same staging is laid out around what the house has: the free floor
 of the room it calls the living room for the ball, the basket and the box, with the being
-where it sees them and another room Teo goes to that has no sight of them (even with every
-door open); the tin where the house keeps it, and a room Ilse comes in from; the mirror and
+where it sees them and another room Tobias goes to that has no sight of them (even with every
+door open); the tin where the house keeps it, and a room Ingrid comes in from; the mirror and
 the floor before it; the television; a window of the living room onto the garden, with a
-door out, for the second-order scenario (whose answers then follow what Teo actually saw:
-`truth.teo_saw_mara`). A house without what a scenario needs is told so ("film: this house
+door out, for the second-order scenario (whose answers then follow what Tobias actually saw:
+`truth.tobias_saw_marit`). A house without what a scenario needs is told so ("film: this house
 has no television"). A fork's world is built in the house the life lives in
 (`docs/research/protocols.md`). Tested on the sample imports: false and true belief,
 unexpected contents, the mirror and the look-alike play in the two-room scan; second order
@@ -154,7 +154,7 @@ what a house lacks; the same scenarios play there in the same homes (`tests/test
 Playing them there needed two more things the reference world already had: people who see
 someone put a thing somewhere know where it went even when the thing is out of their sight
 (`witness`, behind a table in the scan), and a person turns to a shut door on their way
-before opening it (Teo stood by the bedroom door, "too far to reach", for ever).
+before opening it (Tobias stood by the bedroom door, "too far to reach", for ever).
 
 **The variation is reported** so the research record can store it: the realistic world's
 `hello` (and admin `house`, with the last 30 days) has `house: {name, source, vary,
@@ -263,11 +263,16 @@ and real people visit):
   no kitchen here, so the kitchen is the living room);
 * the porch and the garden only if a door leads outside; a scan without its front door is
   entered and left by the room nearest the gate, as if by a door the scan missed (label
-  the front door and they use it, and Mara locks it at night);
+  the front door and they use it, and Marit locks it at night);
 * a spot it has nothing like is left out of the routines, with the lines about it: with
-  no hearth Mara lights no fire and does not say "There, the fire is lit"; with no stove
-  Nell cooks nothing and does not call dinner. A model hosting a person asking for a goal
+  no hearth Marit lights no fire and does not say "There, the fire is lit"; with no stove
+  Nora cooks nothing and does not call dinner. A model hosting a person asking for a goal
   that needs it is told so ("cook: there is no stove in this house").
+
+The days the year keeps in Norway (`docs/people.md`, "Their days in Norway") are made of the
+same spots, so they map the same way: Christmas Eve dinner is in the room the home calls
+the kitchen; on the seventeenth of May and Midsummer Eve, in a home with no door to a garden,
+the household stays in and the lines about the garden go unsaid.
 
 The importer's report says what each became (`the household's routines here`, also in
 `house.json`'s `import.household`). The designed house, varied or not, is unchanged:

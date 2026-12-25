@@ -6,7 +6,7 @@
 
 ``voices/`` holds one folder per person, each with their recordings (WAV, or anything
 PyAV reads) — yours, and your family's **with their consent**: ``voices/alex/*.wav``,
-``voices/mara/*.wav`` ... Several recordings per person, made on different days, in
+``voices/marit/*.wav`` ... Several recordings per person, made on different days, in
 different rooms, are what make the numbers mean something; a long recording is cut
 into ``--seconds`` pieces. Nothing is kept: the script reads the files, prints a report
 (and writes ``--json`` if asked), and stores no audio, signature or print anywhere.

@@ -108,6 +108,7 @@ class Agent:
 	var reach_until = -1
 	var touch_place = ""          # where on its own body a hand is (animation)
 	var lookalike_of = ""         # a person made to look like this agent
+	var look: Dictionary = {}      # a being's look (scripts/being.gd), or a look-alike's copy; {} for anyone else
 	var pose_speed = 0.0          # a visitor's walking speed, from its client's poses
 	# API 3: a being's body (world/bodies/<name>.json, scripts/skills.gd) and its skills.
 	# People and visitors keep the reference body's figures.

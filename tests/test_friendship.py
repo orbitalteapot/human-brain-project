@@ -78,17 +78,17 @@ def live(friendship: Friendship, ticks, start: int = 0, valence: float = 0.0, **
 def test_bonds_grow_from_pleasant_time_and_fade_from_pain_and_being_ignored():
     friendship = Friendship()
     t = live(friendship, 300, valence=0.0)                         # alone: its usual is 0
-    t = live(friendship, 3000, t, valence=0.6, people=[("Mara", 1.0)])   # ten minutes, good
-    mara = friendship.bonds.get("Mara")
-    assert mara.warmth > 0.1 and mara.familiarity > 0.1
-    # Teo: time with him feels worse than usual, and he hurts it.
-    t = live(friendship, 1500, t, valence=-0.4, people=[("Teo", 1.0)])
-    before = moment(t, people=[("Teo", 0.3)])
-    after = moment(t + 1, people=[("Teo", 0.3)], pain=0.4, events=["bumped into Teo"])
+    t = live(friendship, 3000, t, valence=0.6, people=[("Marit", 1.0)])   # ten minutes, good
+    marit = friendship.bonds.get("Marit")
+    assert marit.warmth > 0.1 and marit.familiarity > 0.1
+    # Tobias: time with him feels worse than usual, and he hurts it.
+    t = live(friendship, 1500, t, valence=-0.4, people=[("Tobias", 1.0)])
+    before = moment(t, people=[("Tobias", 0.3)])
+    after = moment(t + 1, people=[("Tobias", 0.3)], pain=0.4, events=["bumped into Tobias"])
     friendship.lived(before, after, Action(), valence=-0.5)
-    teo = friendship.bonds.get("Teo")
-    assert teo.warmth < 0 and teo.hurt > 0.2 and teo.hurt_events == 1 and teo.care == 0.0
-    # Ola is near and never answers it; Mara answers.
+    tobias = friendship.bonds.get("Tobias")
+    assert tobias.warmth < 0 and tobias.hurt > 0.2 and tobias.hurt_events == 1 and tobias.care == 0.0
+    # Ola is near and never answers it; Marit answers.
     t += 2
     warm = friendship.bonds.meet("Ola").warmth
     for _ in range(4):
@@ -98,27 +98,27 @@ def test_bonds_grow_from_pleasant_time_and_fade_from_pain_and_being_ignored():
         t = live(friendship, 20, t, valence=0.0, people=[("Ola", 1.5)])
     assert friendship.bonds.get("Ola").ignored >= 3
     assert friendship.bonds.get("Ola").warmth < warm
-    friendship.lived(moment(t, people=[("Mara", 1.0)]), moment(t + 1, people=[("Mara", 1.0)]),
-                     Action(say="hi Mara"), valence=0.0, to="Mara")
-    friendship.lived(moment(t + 1, people=[("Mara", 1.0)]),
-                     moment(t + 2, people=[("Mara", 1.0)], said=[("Mara", "hi!")]), Action(), valence=0.0)
-    assert friendship.bonds.get("Mara").answered == 1
-    assert friendship.bonds.get("Mara").care > friendship.bonds.get("Ola").care
+    friendship.lived(moment(t, people=[("Marit", 1.0)]), moment(t + 1, people=[("Marit", 1.0)]),
+                     Action(say="hi Marit"), valence=0.0, to="Marit")
+    friendship.lived(moment(t + 1, people=[("Marit", 1.0)]),
+                     moment(t + 2, people=[("Marit", 1.0)], said=[("Marit", "hi!")]), Action(), valence=0.0)
+    assert friendship.bonds.get("Marit").answered == 1
+    assert friendship.bonds.get("Marit").care > friendship.bonds.get("Ola").care
 
 
 def test_comfort_and_absence():
     friendship = Friendship()
     t = live(friendship, 50, valence=0.0)
     t = live(friendship, 50, t, valence=-0.6)                      # distressed, alone
-    t = live(friendship, 10, t, valence=-0.1, people=[("Nell", 0.8)], said=[("Nell", "there there")])
-    nell = friendship.bonds.get("Nell")
-    assert nell.comforted == 1 and nell.warmth > 0.05                # from neutral
+    t = live(friendship, 10, t, valence=-0.1, people=[("Nora", 0.8)], said=[("Nora", "there there")])
+    nora = friendship.bonds.get("Nora")
+    assert nora.comforted == 1 and nora.warmth > 0.05                # from neutral
     # Months apart: warmth and hurt fade, familiarity much less.
-    nell.hurt = 0.5
-    warmth, familiarity = nell.warmth, nell.familiarity
-    friendship.bonds.decay(max(nell.last, nell.decayed) + 60 * 86400.0)
-    assert abs(nell.warmth - warmth / 2) < 1e-6 and nell.hurt < 0.01
-    assert familiarity > nell.familiarity > familiarity * 0.6
+    nora.hurt = 0.5
+    warmth, familiarity = nora.warmth, nora.familiarity
+    friendship.bonds.decay(max(nora.last, nora.decayed) + 60 * 86400.0)
+    assert abs(nora.warmth - warmth / 2) < 1e-6 and nora.hurt < 0.01
+    assert familiarity > nora.familiarity > familiarity * 0.6
 
 
 def test_trust_follows_whether_their_words_predict_what_they_do():
@@ -157,8 +157,8 @@ def test_its_owner_starts_warm_and_everyone_else_neutral(tmp_path):
     assert "Alex" not in (tmp_path / "bonds.json").read_text()       # keys, not names
     # A friendship that knows its owner by key starts them warm the first time they are seen.
     friendship = Friendship(owner="Alex")
-    live(friendship, 2, people=[("Alex", 2.0), ("Mara", 2.0)])
-    assert friendship.bonds.get("Alex").owner and not friendship.bonds.get("Mara").owner
+    live(friendship, 2, people=[("Alex", 2.0), ("Marit", 2.0)])
+    assert friendship.bonds.get("Alex").owner and not friendship.bonds.get("Marit").owner
 
 
 def test_forgetting_a_person_removes_their_bond(tmp_path):
@@ -368,11 +368,11 @@ def test_a_mind_turn_weighs_a_request_and_no_voice_words_its_choice(tmp_path):
     mind.who = lambda speaker: (speaker, speaker)
     mind.doing = lambda: ("watching the film", 0.95, "watch")
     session.world_body = {"energy": 1.0, "rest": 0.05, "warmth": 0.5, "pain": 0.0, "health": 1.0}
-    result = mind.turn("Mara, can you bring me the ball?", "Mara")
+    result = mind.turn("Marit, can you bring me the ball?", "Marit")
     chosen = result["request"]
     assert chosen["choice"] in ("help", "later", "decline")
     assert result["reply"] == chosen["said"] and "Sure!" not in result["reply"]
-    assert chosen["request"]["who"] == "Mara" and mind.bonds.get("Mara").asked == 1
+    assert chosen["request"]["who"] == "Marit" and mind.bonds.get("Marit").asked == 1
     # Its reward is what its actions did to it (confidence, its goal, how the asker
     # seems to feel): nothing for agreeing or declining.
     for decision in mind.decisions:
@@ -383,7 +383,7 @@ def test_a_mind_turn_weighs_a_request_and_no_voice_words_its_choice(tmp_path):
     paths = mind.write_logs(tmp_path / "brain.pt")
     assert paths["requests"].read_text().count('"choice"') >= 1
     # Not a request: no choice is made, and the voice words the reply as before.
-    plain = mind.turn("what a lovely day", "Mara")
+    plain = mind.turn("what a lovely day", "Marit")
     assert "request" not in plain
 
 
@@ -436,11 +436,11 @@ def test_it_proposes_things_itself_only_to_people_it_cares_about():
     requests = Requests(seed=0)
     friend, stranger = Bond(warmth=0.8, together=7200), Bond()
     well = Situation(valence=0.4, doing="watching the film", engaged=0.5, activity="watch")
-    made = [requests.propose(well, [("p1", "Mara", friend)], rate=0.5) for _ in range(40)]
+    made = [requests.propose(well, [("p1", "Marit", friend)], rate=0.5) for _ in range(40)]
     proposals = [p for p in made if p]
-    assert proposals and proposals[0]["text"] == "Do you want to watch with me, Mara?"
+    assert proposals and proposals[0]["text"] == "Do you want to watch with me, Marit?"
     assert all(requests.propose(well, [("p2", "", stranger)], rate=1.0) is None for _ in range(20))
-    assert requests.propose(Situation(fatigue=0.9), [("p1", "Mara", friend)], rate=1.0) is None
+    assert requests.propose(Situation(fatigue=0.9), [("p1", "Marit", friend)], rate=1.0) is None
 
 
 def test_a_physical_errand_is_carried_out_by_its_skills():
@@ -507,18 +507,18 @@ def test_bonds_and_requests_are_sealed_and_forgettable_in_the_record(tmp_path):
     assert "bonds" in rec.MAY_NAME
     writer = rec.ResearchRecord(tmp_path / "research")
     try:
-        state = writer.event("state", {"bonds": {"Mara": {"warmth": 0.4}, "Teo": {"warmth": -0.1}},
+        state = writer.event("state", {"bonds": {"Marit": {"warmth": 0.4}, "Tobias": {"warmth": -0.1}},
                                        "felt_for_others": 0.2}, who="entity")
-        asked = writer.event("request", {"direction": "asked", "text": "Mara's words", "choice": "decline",
-                                         "reason": "I'm tired", "reply": "No, Mara, I won't",
-                                         "values": {"help": -0.3}}, who="Mara")
+        asked = writer.event("request", {"direction": "asked", "text": "Marit's words", "choice": "decline",
+                                         "reason": "I'm tired", "reply": "No, Marit, I won't",
+                                         "values": {"help": -0.3}}, who="Marit")
     finally:
         writer.close()
     assert "bonds" in state["salt"] and "felt_for_others" not in state.get("salt", {})
     assert {"text", "reply", "reason"} <= set(asked["salt"])
     assert rec.verify(tmp_path / "research").ok
-    redacted = Redactor(["Mara"]).deep(state["data"]["bonds"])
-    assert "Mara" not in redacted and "Teo" in redacted
+    redacted = Redactor(["Marit"]).deep(state["data"]["bonds"])
+    assert "Marit" not in redacted and "Tobias" in redacted
     erased = rec.erase(dict(asked, data=dict(asked["data"])))
     assert erased["data"]["text"] == rec.FORGOTTEN and erased["who"] == rec.FORGOTTEN
     assert rec.row_hash(erased) == asked["hash"]
@@ -527,16 +527,16 @@ def test_bonds_and_requests_are_sealed_and_forgettable_in_the_record(tmp_path):
 def test_the_analysis_counts_requests_by_person():
     from brain.research.analysis import request_table
 
-    rows = [{"kind": "request", "who": "Mara", "data": {"direction": "asked", "choice": "help"}},
-            {"kind": "request", "who": "Mara", "data": {"direction": "asked", "choice": "decline",
+    rows = [{"kind": "request", "who": "Marit", "data": {"direction": "asked", "choice": "help"}},
+            {"kind": "request", "who": "Marit", "data": {"direction": "asked", "choice": "decline",
                                                        "because": "fatigue"}},
-            {"kind": "request", "who": "Teo", "data": {"direction": "asked", "choice": "later"}},
-            {"kind": "request", "who": "entity", "data": {"direction": "proposed", "to": "Mara"}},
-            {"kind": "heard", "who": "Mara", "data": {}}]
+            {"kind": "request", "who": "Tobias", "data": {"direction": "asked", "choice": "later"}},
+            {"kind": "request", "who": "entity", "data": {"direction": "proposed", "to": "Marit"}},
+            {"kind": "heard", "who": "Marit", "data": {}}]
     table = {r["who"]: r for r in request_table(rows).to_dict("records")}
-    assert table["Mara"]["asked"] == 2 and table["Mara"]["help"] == 1 and table["Mara"]["decline"] == 1
-    assert table["Mara"]["help_rate"] == 0.5 and table["Mara"]["proposed_to"] == 1
-    assert table["Teo"]["later"] == 1
+    assert table["Marit"]["asked"] == 2 and table["Marit"]["help"] == 1 and table["Marit"]["decline"] == 1
+    assert table["Marit"]["help_rate"] == 0.5 and table["Marit"]["proposed_to"] == 1
+    assert table["Tobias"]["later"] == 1
 
 
 # ------------------------------------------------------------------ the donor

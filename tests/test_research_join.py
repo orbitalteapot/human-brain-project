@@ -337,23 +337,23 @@ def test_one_of_the_house_is_not_taken_for_a_registered_person(tmp_path):
     house is refused until they are registered as such."""
     root = tmp_path / "research"
     registry = Registry.at(root)
-    registry.add("Nell", "researcher", text_version="2")
-    registry.add("Mara", "household")
+    registry.add("Nora", "researcher", text_version="2")
+    registry.add("Marit", "household")
     registry.add("Sam", "guest", text_version="2")
     registry.add("Quinlan", "researcher", text_version="2")
     registry.withdraw("Quinlan")
     registry.save()
     with ResearchRecord(root, provenance_of={}) as record:
         with pytest.raises(ParticipantRefused, match="as a researcher"):
-            record.begin("x", participants=[{"name": "Nell", "role": "household"}])
+            record.begin("x", participants=[{"name": "Nora", "role": "household"}])
         with pytest.raises(ParticipantRefused, match="one of the house"):
-            record.begin("x", participants=[{"name": "mara", "role": "researcher"}])
+            record.begin("x", participants=[{"name": "marit", "role": "researcher"}])
         with pytest.raises(ParticipantRefused, match="register them as such"):
             record.begin("x", participants=[{"name": "Quinlan", "role": "household"}])
         # As the registry has them, or with no role, they take part; the visit client
         # gives "researcher" to whoever visits, so a guest is not refused for it.
-        for people in ([{"name": "Nell", "role": "researcher"}, {"name": "Mara", "role": "household"}],
-                       [{"name": "Nell"}, {"name": "Mara"}], [{"name": "Sam", "role": "researcher"}]):
+        for people in ([{"name": "Nora", "role": "researcher"}, {"name": "Marit", "role": "household"}],
+                       [{"name": "Nora"}, {"name": "Marit"}], [{"name": "Sam", "role": "researcher"}]):
             record.end(record.begin("visit", participants=people), "done")
     registry = Registry.at(root)
     registry.add("Quinlan", "household")                                # one of the house, so called

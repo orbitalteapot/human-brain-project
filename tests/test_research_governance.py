@@ -168,13 +168,13 @@ def build_life(tmp: Path, clock: Clock) -> gov.Stores:
 
     # The household's memories, the journal, and other files.
     household.mkdir(parents=True)
-    (household / "Mara.json").write_text(json.dumps({
-        "name": "Mara", "sightings": {}, "people": {NAME: {"room": "kitchen"}, OTHER: {"room": "hall"}},
+    (household / "Marit.json").write_text(json.dumps({
+        "name": "Marit", "sightings": {}, "people": {NAME: {"room": "kitchen"}, OTHER: {"room": "hall"}},
         "talk": [f"[day 1 10:00] {NAME}: Hello, {PHRASE}.", f"[day 1 10:01] You: Hello {NAME}!",
                  f"[day 1 10:02] {OTHER}: {OTHER_PHRASE}"],
         "events": [], "notes": [f"{NAME} likes tea"]}, indent=1))
     old = time.time() - 3600
-    os.utime(household / "Mara.json", (old, old))
+    os.utime(household / "Marit.json", (old, old))
     journal.parent.mkdir(parents=True)
     learned = f"Who is {NAME}?\nA visitor.\n\n"                  # consolidated already
     journal.write_text(learned + "What is rain?\nWater.\n\n")
@@ -338,7 +338,7 @@ def test_nothing_is_changed_while_a_life_holds_the_stores(life):
             gov.forget_person(NAME, stores, log=lambda line: None)
     finally:
         log.close()
-    os.utime(stores.household / "Mara.json")                     # the household just saved
+    os.utime(stores.household / "Marit.json")                     # the household just saved
     with pytest.raises(gov.LifeIsRunning, match="people of the house"):
         gov.forget_person(NAME, stores, log=lambda line: None)
     assert NAME in parts.Registry.at(stores.record).people
@@ -347,7 +347,7 @@ def test_nothing_is_changed_while_a_life_holds_the_stores(life):
 def test_the_command_line_withdraws_with_a_dry_run_first(life, capsys):
     stores, _ = life
     old = time.time() - 3600
-    os.utime(stores.household / "Mara.json", (old, old))
+    os.utime(stores.household / "Marit.json", (old, old))
     base = ["--root", str(stores.record), "withdraw", "R01", "--checkpoint", str(stores.checkpoint),
             "--household-memory", str(stores.household), "--journal", str(stores.journal)]
     assert parts.main(base + ["--dry-run"]) == 0
@@ -545,7 +545,7 @@ def test_pseudonyms_by_role_never_reused_and_consent_required(tmp_path):
     assert registry.add("Anna", "researcher", text_version="2")["pseudonym"] == "R01"
     assert registry.add("Ben", "researcher", text_version="2", recorded=["words"])["pseudonym"] == "R02"
     assert registry.add("Gus", "guest", text_version="2")["pseudonym"] == "G01"
-    assert registry.add("Mara", "household")["pseudonym"] == "H01"
+    assert registry.add("Marit", "household")["pseudonym"] == "H01"
     with pytest.raises(parts.RegistryError, match="consent"):
         registry.add("Cleo", "researcher")
     with pytest.raises(parts.RegistryError, match="already"):
@@ -557,7 +557,7 @@ def test_pseudonyms_by_role_never_reused_and_consent_required(tmp_path):
     again = parts.Registry.at(tmp_path)
     entry = again.people["Anna"]
     assert entry["consent"]["text_version"] == "2" and entry["consent"]["recorded"] == list(parts.RECORDED)
-    assert entry["withdrawn"] is None and again.people["Mara"]["consent"] is None
+    assert entry["withdrawn"] is None and again.people["Marit"]["consent"] is None
     assert again.find("r01")[0] == "Anna" and again.pseudonym("BEN") == "R02"
     assert again.allows("Anna", "voice")[0] and not again.allows("Ben", "voice")[0]
     again.withdraw("Ben", "2027-02-01")
@@ -1110,13 +1110,13 @@ def test_the_households_memories_are_forgotten_where_they_are(life, capsys):
     assert gov.main(base + ["--dry-run"]) == 0
     out = capsys.readouterr().out
     assert "nothing was changed" in out and "lines removed 1" in out and NAME not in out
-    assert NAME in (household / "Mara.json").read_text()
+    assert NAME in (household / "Marit.json").read_text()
     assert gov.main(base) == 0
     out = capsys.readouterr().out
     assert "forgotten" in out and "No file of the household's memories" in out and NAME not in out
-    kept = (household / "Mara.json").read_text()
+    kept = (household / "Marit.json").read_text()
     assert NAME not in kept and "blue umbrella" not in kept and OTHER in kept
-    assert time.time() - (household / "Mara.json").stat().st_mtime > 600, "its time kept: a rerun is not refused"
+    assert time.time() - (household / "Marit.json").stat().st_mtime > 600, "its time kept: a rerun is not refused"
     # On the Spark, where they are not, the report says where they are and what to run there.
     stores.household = None
     report = gov.forget_person(NAME, stores, dry_run=True, log=lambda line: None)
@@ -1166,11 +1166,11 @@ def test_someone_who_agreed_to_an_older_consent_text_agrees_again_before_taking_
     with pytest.raises(parts.RegistryError, match="not the consent text as it is now"):
         registry.add("Cleo", "researcher", text_version="1")
     registry.add("Anna", "researcher", text_version="2", recorded=["words", "movement"])
-    registry.add("Mara", "household")
+    registry.add("Marit", "household")
     registry.people["Anna"]["consent"]["text_version"] = "1"          # agreed before version 2
     registry.save()
 
-    session = [{"name": "Anna", "role": "researcher"}, {"name": "Mara", "role": "household"}]
+    session = [{"name": "Anna", "role": "researcher"}, {"name": "Marit", "role": "household"}]
     with pytest.raises(rec.ParticipantRefused, match="version 1 of the consent text; it is now version 2"):
         rec.check_participants(tmp_path, session)
     allowed, why = parts.Registry.at(tmp_path).allows("Anna")
@@ -1190,7 +1190,7 @@ def test_someone_who_agreed_to_an_older_consent_text_agrees_again_before_taking_
     assert rec.check_participants(tmp_path, session) == []
     assert parts.Registry.at(tmp_path).allows("Anna", "words")[0]
 
-    assert parts.main(["--root", str(tmp_path), "consent", "Mara", "--consent-version", "2"]) == 2
+    assert parts.main(["--root", str(tmp_path), "consent", "Marit", "--consent-version", "2"]) == 2
     assert "without a consent record" in capsys.readouterr().out
 
 
