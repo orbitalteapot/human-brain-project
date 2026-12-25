@@ -38,7 +38,7 @@ DESIGNED: Dict[str, Dict[str, object]] = {
     "second_order": {"basket": (2.0, 2.2), "box": (2.2, 3.0), "box_on": "sofa", "being": (4.6, 1.2, math.pi + 0.4),
                      "Marit": (3.4, 1.6, math.pi), "Tobias": (2.0, 1.0, math.pi / 2), "window": (2.5, -1.2),
                      "watch": (2.5, 2.0), "tobias_faces": (2.2, 3.6), "door": "front_door"},
-    "mirror_mark": {"hall": (6.0, 5.6, -math.pi / 2)},
+    "mirror_mark": {"hall": (6.0, 6.8, -math.pi / 2)},           # 1.2 m from the glass, its back to it
     "lookalike": {"Lumen": (6.55, 7.45, -math.pi / 2), "being": (5.8, 6.6, math.pi / 2)},
     "film": {"view": (4.0, 2.4), "beside": (4.7, 2.5), "tv": "tv"},
 }
@@ -267,12 +267,15 @@ def _mirror(world):
 
 
 def _mirror_mark(world, floor: Floor) -> Dict[str, object]:
-    """It wakes in its bed and stands a little way before the mirror, its back to it."""
+    """It wakes in its bed and stands a little way before the mirror, its back to it: near
+    enough that turning round shows it the mark (the light's path there and back within
+    ``MARK_SIGHT``), so the test asks whether it knows itself, not whether it walks up to
+    the glass."""
     found = _mirror(world)
     if found is None or "bed" not in world.furniture:
         raise ValueError("this house needs a mirror and a bed")
     m, front, _, room = found
-    for d in (2.4, 2.0, 1.6, 1.2):
+    for d in (1.2, 1.0, 1.4):
         spot = floor.near(room, (m[0] + d * front[0], m[1] + d * front[1]), within=0.3)
         if spot is not None:
             return {"hall": (*spot, math.atan2(front[1], front[0]))}
