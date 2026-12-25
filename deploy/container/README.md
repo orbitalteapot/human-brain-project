@@ -95,8 +95,9 @@ sudo journalctl -k -b | grep 'apparmor="DENIED"' | grep hbp-life                
 ```
 
 If the sandbox does not hold under `hbp-life`, the kernel log names what was refused
-(`operation="mount"` with its `flags`, `name` and `srcname`): that is the rule to add, as
-narrow as the line shows. Until then the gate asks you instead of deciding (`propose`), and
+(`operation="mount"` with its `flags`, `name` and `srcname`): that is the rule to add to
+`apparmor-hbp-life`, as narrow as the line shows (`./hbp up` installs and loads it again;
+`/etc/apparmor.d/hbp-life` is overwritten from this file). Until then the gate asks you instead of deciding (`propose`), and
 `./hbp setup spark --no-self-change-sandbox` leaves both profiles out.
 
 **The GPU: the one thing likely to stop it, not testable here.** The kernel lets a user

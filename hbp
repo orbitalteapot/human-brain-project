@@ -597,6 +597,8 @@ def load_apparmor(docker: Docker, interactive: bool) -> Tuple[bool, str]:
         if shutil.which("sudo") is None:
             return False, "./hbp is not root and there is no sudo"
         command = ["sudo", *([] if interactive else ["-n"]), *command]
+        if interactive and not docker.dry:
+            print(f"Loading the life's AppArmor profile {APPARMOR_NAME} as root (sudo may ask for your password):")
     done = docker.run(command, check=False)
     return done.returncode == 0, "" if done.returncode == 0 else f"{' '.join(command[:3])} ... failed"
 
