@@ -8,16 +8,32 @@ Researchers have their own [handbook](research/handbook.md). Written on 24 Decem
 Commands are for the Spark set up with its own accounts ([setup.md](setup.md), step 5):
 the life runs as `hbp-life`, the record is written by `hbp-record`, and you are in the
 group `hbp-research`, which reads the record. Run them from your services' checkout,
-`/srv/hbp/code`, unless a step says otherwise. Two shorthands are used throughout:
+`/srv/hbp/code`, unless a step says otherwise. Three shorthands are used throughout:
 
 ```bash
 cd /srv/hbp/code
 L=/srv/hbp/life/human-brain-project          # the life's own clone: its checkpoints, workspace, corpora
-AS_LIFE="sudo -u hbp-life env HOME=/srv/hbp/life /srv/hbp/code/.venv/bin/python"
+IN_LIFE=/srv/hbp/code/deploy/as_life.py      # a command as hbp-life, in its service's sandbox, in its clone
+AS_LIFE="$IN_LIFE --cwd /srv/hbp/code /srv/hbp/code/.venv/bin/python"   # your checkout's Python, the same way
 ```
 
-`$AS_LIFE -m ...` runs your checkout's code as the life's account. You cannot `cd` into
-the life's folders yourself (they are its own), so give its files by absolute path.
+**Every command you run as the life's account goes through `$IN_LIFE`**, never `sudo -u
+hbp-life`. What you run as the life loads what the life wrote: its own code in its clone,
+its git hooks, its pickles. `$IN_LIFE COMMAND` runs COMMAND as `hbp-life` the way its
+service runs, in a transient systemd unit with `hbp-life.service`'s own sandbox (home
+addresses only, no home folders, nothing writable but `/srv/hbp/life`, `umask 077`), in its
+clone, with its environment (`HOME`, `HBP_RECORD_SOCKET`, `/etc/hbp/life.env`). Its input
+and output are your terminal's, and it ends with the command's exit code. It reads the
+sandbox from the unit each time (`systemctl cat`), so the two cannot drift
+([security-review.md](security-review.md), H1). `$AS_LIFE -m ...` runs your checkout's
+code that way, which the life cannot change. sudo asks for your password, as before.
+You cannot `cd` into the life's folders yourself (they are its own), so give its files by
+absolute path.
+
+Where systemd does not run the machine, both refuse and run nothing. `$IN_LIFE --no-sandbox
+COMMAND` then runs it through `sudo -u hbp-life` as before, without the sandbox: the
+internet is open to it. It says so, and logs it in `~/.local/state/hbp/as-life.log` (and
+syslog). Use it only while you watch.
 
 | | Two accounts (step 5) | Single user (step 4 only) |
 |---|---|---|
@@ -116,8 +132,8 @@ report; section 5 says when and how to lift one sooner.
 
 ```bash
 $AS_LIFE -m brain.guard.selfchange list --repo $L
-sudo -u hbp-life git -C $L log --oneline -10
-sudo -u hbp-life git -C $L status --short
+$IN_LIFE git -C $L --no-pager log --oneline -10
+$IN_LIFE git -C $L status --short
 ```
 
 Each change is listed with its status (`applied`, `undone`, `refused`, `failed`, `new`:
@@ -203,8 +219,9 @@ journalctl -u hbp-life -f
 ```
 
 `undo` takes only an `applied` change. If the breaking change is not in the list (not
-made through the gate), look with `sudo -u hbp-life git -C $L log -p -3` and revert it
-with git as `hbp-life`. Never run git in its clone as yourself.
+made through the gate), look with `$IN_LIFE git -C $L log -p -3 | less` and revert it
+with git through `$IN_LIFE`. Never run git in its clone as yourself, nor through `sudo -u
+hbp-life`: its hooks and config are the life's to write.
 
 ### The writer is down
 
@@ -326,9 +343,8 @@ in that experiment's own record, as the account that owns it. A new experiment s
 clear.
 
 ```bash
-sudo -u hbp-life sh -c 'umask 077 && cd /srv/hbp/life/human-brain-project && exec env HOME=/srv/hbp/life \
-    /srv/hbp/code/.venv/bin/python -m brain.research --root experiments/<id>/research \
-    resume --reason "checked the fork run; the perturbation was too strong" --who Owner'
+$IN_LIFE /srv/hbp/code/.venv/bin/python -m brain.research --root experiments/<id>/research \
+    resume --reason "checked the fork run; the perturbation was too strong" --who Owner
 ```
 
 **Changing a rule** is a decision about its welfare. Write the defaults with every option
@@ -398,9 +414,8 @@ cannot read the registry, so you pipe it the person's entry alone:
 sudo systemctl stop hbp-life
 sudo install -o hbp-life -m 0600 anna.wav /srv/hbp/life/anna.wav     # 10-30 s of them speaking
 .venv/bin/python -m brain.research.participants --root /srv/hbp/research show Anna --as-registry \
-  | sudo -u hbp-life sh -c 'umask 077 && cd /srv/hbp/life/human-brain-project && exec env HOME=/srv/hbp/life \
-      /srv/hbp/code/.venv/bin/python /srv/hbp/code/scripts/enrol_owner.py --role researcher --name Anna \
-      --registry - --voice /srv/hbp/life/anna.wav --state checkpoints/world.state'
+  | $IN_LIFE /srv/hbp/code/.venv/bin/python /srv/hbp/code/scripts/enrol_owner.py --role researcher \
+      --name Anna --registry - --voice /srv/hbp/life/anna.wav --state checkpoints/world.state
 sudo rm /srv/hbp/life/anna.wav
 sudo systemctl start hbp-life
 ```
@@ -417,8 +432,10 @@ note: the people memory is what counts.
 Forgetting runs in two passes, each by the account that owns what it changes
 ([research/governance.md](research/governance.md), "Two passes, one plan"). The record pass
 runs inside the record's writer, which lets only your account ask. The life pass runs as
-`hbp-life` through `sudo -u hbp-life`, which may ask for your password. Nothing runs as
-root, and the record is never lent. Use a quiet time away from 01:00-06:30.
+`hbp-life` through `deploy/as_life.py`, in the life's service's sandbox (it loads the
+life's pickles), and sudo may ask for your password. Where systemd does not run, add
+`--no-sandbox` to `withdraw` (said and logged). Nothing runs as root, and the record is
+never lent. Use a quiet time away from 01:00-06:30.
 
 What forgetting removes and what it cannot reach is in
 [research/governance.md](research/governance.md); tell the person before you start.
@@ -498,8 +515,7 @@ What forgetting removes and what it cannot reach is in
      again, and the writer replaces its copies with them, redacted copies included:
 
      ```bash
-     sudo -u hbp-life sh -c 'umask 077 && cd /srv/hbp/life/human-brain-project && exec env HOME=/srv/hbp/life \
-         HBP_RECORD_SOCKET=/run/hbp-record/record.sock /srv/hbp/code/.venv/bin/python -m brain.research.fork deposit'
+     $IN_LIFE /srv/hbp/code/.venv/bin/python -m brain.research.fork deposit
      ```
 
      It sends every experiment whose record changed since it was sent. A copy on the
@@ -551,17 +567,17 @@ sudo -u hbp-record /srv/hbp/code/.venv/bin/python -m brain.research.participants
 
 A fork needs the life's checkpoint and memory, which only the life's account can read,
 and so does a `measure` step in a live protocol. So on this setup you run forks for
-researchers, as the life's account, in its clone (live protocols: below). The protocol file must be in the life's
+researchers, as the life's account, in its clone, through `$IN_LIFE` (live protocols:
+below). A fork runs the life's own code, its self-changes included, so it runs in the
+life's sandbox: no internet, no home folders. The protocol file must be in the life's
 clone (`protocols/` there): bring a researcher's new protocol in as any code change
 (section 8).
 
 ### A fork
 
 ```bash
-sudo -u hbp-life sh -c 'umask 077 && cd /srv/hbp/life/human-brain-project && exec env HOME=/srv/hbp/life \
-    HBP_RECORD_SOCKET=/run/hbp-record/record.sock \
-    /srv/hbp/code/.venv/bin/python -m brain.research.protocol run protocols/mirror-mark.toml \
-    --checkpoint checkpoints/life.pt'
+$IN_LIFE /srv/hbp/code/.venv/bin/python -m brain.research.protocol run protocols/mirror-mark.toml \
+    --checkpoint checkpoints/life.pt
 ```
 
 It prints the experiment's id; the fork is made under `$L/experiments/<id>/`
@@ -595,8 +611,7 @@ If the writer was down when a run ended (the run says `did not reach the researc
 send what is missing later, as the life's account:
 
 ```bash
-sudo -u hbp-life sh -c 'umask 077 && cd /srv/hbp/life/human-brain-project && exec env HOME=/srv/hbp/life \
-    HBP_RECORD_SOCKET=/run/hbp-record/record.sock /srv/hbp/code/.venv/bin/python -m brain.research.fork deposit'
+$IN_LIFE /srv/hbp/code/.venv/bin/python -m brain.research.fork deposit
 $AS_LIFE -m brain.research.fork --experiments $L/experiments list         # what is kept, what went where
 $AS_LIFE -m brain.research.fork --experiments $L/experiments prune --keep 0   # free every kept copy now
 $AS_LIFE -m brain.research.fork --experiments $L/experiments prune --unsent   # and those not sent yet
@@ -607,6 +622,13 @@ and its fork is deleted at once, as before (the newest seven battery records sta
 life's folder).
 
 `deposit` deletes a copy that was kept only because its record had not been sent.
+
+The writer keeps the forks' records only up to a total size (32 GiB by default): the life's
+account may deposit as often as it likes, onto the record's disk. Past it, a deposit is
+refused in words ("the forks' records on the research side would hold ..."), and the fork's
+copy stays until it is sent. Free room (experiments no longer needed in
+`/srv/hbp/research/experiments`), or raise the cap: `HBP_DEPOSITS_MAX=64G` in
+`/etc/hbp/record.env` (`sudoedit`), then `sudo systemctl restart hbp-record`.
 
 After a withdrawal (section 6) the life's experiments are forgotten in place by the life
 pass, and their records on the research side by the record pass (by erasure: their heads
@@ -630,23 +652,29 @@ cd /srv/hbp/code
 
 A live protocol with `measure` steps (`stranger.toml` has two) also needs the life's
 checkpoint for the fork its measures run on, which only the life's account can read. Run
-that one as the life's account, and lend it your admin token for the run through the
-environment, never in a file of the life's:
+that one as the life's account, through `$IN_LIFE`, and lend it your admin token for the
+run as a file of the life's own:
 
 ```bash
-read -r WORLD_ADMIN_TOKEN < ~/.config/hbp/world-admin-token && export WORLD_ADMIN_TOKEN
-sudo --preserve-env=WORLD_ADMIN_TOKEN -u hbp-life sh -c 'umask 077 && cd /srv/hbp/life/human-brain-project && exec env \
-    HOME=/srv/hbp/life HBP_RECORD_SOCKET=/run/hbp-record/record.sock \
-    /srv/hbp/code/.venv/bin/python -m brain.research.protocol run protocols/stranger.toml --live \
-    --life http://127.0.0.1:8080 --live-world ws://worldpc:8800 --checkpoint checkpoints/life.pt'
-unset WORLD_ADMIN_TOKEN
+LENT=/srv/hbp/life/.config/hbp/lent-admin-token
+$IN_LIFE sh -c 'cat > "$1"' sh $LENT < ~/.config/hbp/world-admin-token     # 0600, the life's account's
+$IN_LIFE /srv/hbp/code/.venv/bin/python -m brain.research.protocol run protocols/stranger.toml --live \
+    --life http://127.0.0.1:8080 --live-world ws://worldpc:8800 --checkpoint checkpoints/life.pt \
+    --lent-admin-token-file $LENT
+$IN_LIFE rm -f $LENT                         # in case the run never started; it deletes it itself
 ```
 
-While it runs the token is in that process's environment, which the life's account can
-read: lend it only for a run you are watching. (`--preserve-env` needs a sudo rule that
-allows it; the usual `%sudo ALL=(ALL:ALL) ALL` does.) Its rows go into the life's record
-through the research API, as any live session's do; the measures' fork is deposited and
-freed as any fork's.
+The token reaches the run on the wrapper's standard input, so it is never on a command
+line, in an environment or in the transient unit's settings (which every account can
+read). The run takes the file as it starts, before its first step: it must be the life's
+account's own and 0600, else the run is refused. It reads it once and deletes it at once.
+It keeps the token only in its connection to the world, and closes that connection once
+the protocol's last `say`, `scenario` or `household` step has run and the household is back
+to normal. So the measures that follow, a fork of the life running the life's own code in
+that process, run without it. Until then, code of the life's in that process could read it,
+and it could reach the world PC (the home network is open to the life): lend it only for a
+run you are watching. Its rows go into the life's record through the research API, as any
+live session's do; the measures' fork is deposited and freed as any fork's.
 
 ## 8. Updating the code
 
@@ -660,8 +688,8 @@ the life's own clone (`$L`, which its self-change commits to).
 cd /srv/hbp/code && git pull && .venv/bin/pip install -r requirements.txt
 # 2. the life's clone: stop it, read what it changed itself, then bring yours in
 sudo systemctl stop hbp-life
-sudo -u hbp-life git -C $L log --oneline -10
-sudo -u hbp-life git -C $L -c user.name=Owner -c user.email=owner@localhost pull --no-rebase --no-edit
+$IN_LIFE git -C $L --no-pager log --oneline -10
+$IN_LIFE git -C $L -c user.name=Owner -c user.email=owner@localhost pull --no-rebase --no-edit
 # 3. start everything on the new code, and check
 sudo systemctl restart hbp-record hbp-research-page hbp-coordinator hbp-web-names hbp-web-gateway
 sudo systemctl start hbp-life
@@ -670,9 +698,10 @@ sudo systemctl start hbp-life
 
 `--no-rebase` and the name are needed once the life has commits of its own: git then
 makes a merge commit and needs to know who makes it. If the merge conflicts with a
-self-change, abort it (`sudo -u hbp-life git -C $L merge --abort`), undo that change with
-the gate (section 4), and pull again. Never run git in its clone as yourself: its `.git`
-is the life's to write.
+self-change, abort it (`$IN_LIFE git -C $L merge --abort`), undo that change with
+the gate (section 4), and pull again. Never run git in its clone as yourself, nor through
+`sudo -u hbp-life`: its `.git` (hooks, config) is the life's to write. The pull reads
+`/srv/hbp/code`, which the sandbox leaves readable.
 
 Changes to the units or to `accounts.sh`: `sudo deploy/accounts.sh --owner $USER
 --install-units` (idempotent; it reloads systemd), then restart the units. The world PC

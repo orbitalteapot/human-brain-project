@@ -297,7 +297,9 @@ def test_the_withdrawals_check_reads_the_registry_where_join_is_not_its_to_see(t
 
 def test_the_life_pass_and_the_owners_commands_as_the_life_keep_its_files_its_own():
     # Run through sudo -u hbp-life, the forget pass rewrote the lifelog and transcripts 0664
-    # (the owner's umask); the units' UMask is 0077.
+    # (the owner's umask); the units' UMask is 0077. The owner's commands as the life now go
+    # through deploy/as_life.py, which takes the unit's UMask with the rest of its sandbox
+    # (tests/test_security_as_life.py); --no-sandbox applies it too.
     import inspect
 
     from brain.research import governance
@@ -305,7 +307,8 @@ def test_the_life_pass_and_the_owners_commands_as_the_life_keep_its_files_its_ow
     assert "os.umask(0o077)" in inspect.getsource(governance.main)
     for doc in ("docs/setup.md", "docs/operations.md"):
         text = (REPO / doc).read_text()
-        assert "sh -c 'cd /srv/hbp/life" not in text and "sh -c 'umask 077 && cd /srv/hbp/life" in text, doc
+        assert "sh -c 'cd /srv/hbp/life" not in text and "sudo -u hbp-life sh -c" not in text, doc
+        assert "deploy/as_life.py" in text, doc
 
 
 def test_the_life_pass_writes_owner_only_and_puts_the_umask_back(monkeypatch):

@@ -916,13 +916,18 @@ def test_the_command_line_withdraws_between_two_accounts(life, tmp_path, capsys)
     _forgotten_everywhere(stores)
 
 
-def test_the_life_pass_runs_as_the_lifes_account_through_sudo(tmp_path):
+def test_the_life_pass_runs_as_the_lifes_account_in_its_sandbox(tmp_path):
     runner = gov.LifeRunner(account="nobody-here-42", python="/venv/bin/python", code=tmp_path,
                             home="/srv/hbp/life")
     command = runner.command("forget")
-    assert command[:7] == ["sudo", "-u", "nobody-here-42", "--", "env", "HOME=/srv/hbp/life",
-                           "PYTHONDONTWRITEBYTECODE=1"]
-    assert command[7:12] == ["/venv/bin/python", "-m", "brain.research.governance", "life", "forget"]
+    # Through deploy/as_life.py (the life's service's sandbox; tests/test_security_as_life.py),
+    # in this checkout, never the life's clone.
+    wrapper = ["/venv/bin/python", str(tmp_path / "deploy" / "as_life.py"), "--account", "nobody-here-42",
+               "--cwd", str(tmp_path), "--"]
+    assert command[:len(wrapper)] == wrapper
+    command = command[len(wrapper):]
+    assert command[:3] == ["env", "HOME=/srv/hbp/life", "PYTHONDONTWRITEBYTECODE=1"]
+    assert command[3:8] == ["/venv/bin/python", "-m", "brain.research.governance", "life", "forget"]
     # By default the life pass takes its paths from the life's own settings, which only it reads.
     assert command[command.index("--life-dir") + 1] == "/srv/hbp/life/human-brain-project"
     assert command[command.index("--life-env") + 1] == "/etc/hbp/life.env" and "--checkpoint" not in command

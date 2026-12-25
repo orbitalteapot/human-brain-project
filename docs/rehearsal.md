@@ -249,13 +249,18 @@ Against what was started here only.
 | names stripped before they leave | the owner searched "what does Anna think ..., mail anna@example.org or call +44 20 7946 0958" | SearXNG was asked "what does someone think ..., mail an email address or call a phone number" |
 | the world's joins | a being without the being token; a researcher's name without its join token; a page from another origin | refused (`system_check`) |
 
-**Flagged, not fixed** (a design question, now in the security review's H1): a command the
-owner runs as `hbp-life` from its clone (`sudo -u hbp-life sh -c 'cd /srv/hbp/life/... &&
-python -m ...'`: forks, live protocols with `measure`, `fork deposit`, a fork's `resume`)
-imports the life's own code, `brain/__init__.py` from its clone, without its units' sandbox:
-no `IPAddressDeny`, `ProtectHome` or `NoNewPrivileges` for that run. A transient unit with
-the life's settings (`systemd-run --uid=hbp-life -p ...`) would close it; it needs a machine
-with systemd to write and test.
+**Flagged here, fixed after the rehearsal, still to be checked on a machine with systemd**
+(the security review's H1): a command the owner ran as `hbp-life` from its clone (`sudo -u
+hbp-life sh -c 'cd /srv/hbp/life/... && python -m ...'`: forks, live protocols with
+`measure`, `fork deposit`, a fork's `resume`, git in its clone, the life pass of a
+withdrawal) imported the life's own code, `brain/__init__.py` from its clone, without its
+units' sandbox: no `IPAddressDeny`, `ProtectHome` or `NoNewPrivileges` for that run. Every
+such command now goes through `deploy/as_life.py`: a transient unit (`systemd-run
+--uid=hbp-life --gid=hbp-life --pipe --wait --collect`) with every setting of
+`hbp-life.service` but how it starts and restarts, read from the unit each time. Here,
+without systemd, it refuses, and `--no-sandbox` runs it as before, said and logged; the
+tests (`tests/test_security_as_life.py`) check the call against the unit with a stand-in
+`systemd-run`. Whether systemd then holds the run to it is the checklist's to see, below.
 
 ## What could not be rehearsed here
 
@@ -296,7 +301,7 @@ Tick each on the machines themselves.
 - [ ] `openssh-client` installed before `accounts.sh` (it makes the anchor key with `ssh-keygen`).
 - [ ] `sudo deploy/accounts.sh --owner $USER --from ~/human-brain-project --install-units` ends "Done", no NOTE you have not read.
 - [ ] `ls -la /srv/hbp/research /srv/hbp/research/join /srv/hbp/life /etc/hbp`: the modes in section 4 above; `/etc/hbp/record.env` `root:hbp-research` 0640.
-- [ ] `sudo -u hbp-life git -C /srv/hbp/life/human-brain-project log -1` works (the clone exists), and a test `pull` from `/srv/hbp/code` works.
+- [ ] `/srv/hbp/code/deploy/as_life.py git -C /srv/hbp/life/human-brain-project --no-pager log -1` works (the clone exists), and a test `pull` from `/srv/hbp/code` through it works.
 - [ ] `/etc/hbp/life.env`: `WORLD`, `LIFE_ARGS` with `--host 0.0.0.0` and `--being-token-file`, no `--admin-token`.
 - [ ] `/etc/hbp/record.env`: `ANCHOR_TARGETS`.
 - [ ] `sudo systemctl enable --now` the units; `systemctl status` each: running as the account its unit names.
@@ -304,7 +309,14 @@ Tick each on the machines themselves.
 - [ ] From another PC: `http://spark:8080/mind` asks for the page token and opens with it; `python -m brain.research alerts --life http://spark:8080 --token-file ...` answers.
 - [ ] A request to the page with a `Host:` the page does not accept (`curl -H 'Host: spark.example.com' http://spark:8080/api/research/alerts`): 403. No port of the Spark is open beyond the home network.
 - [ ] `sudo -u hbp-life cat /etc/hbp/record.env /home/$USER/.config/hbp/world-admin-token`: both refused.
-- [ ] The sandbox the rehearsal could not test: `systemctl show hbp-life -p User -p ProtectHome -p NoNewPrivileges -p IPAddressDeny -p InaccessiblePaths` gives the unit's values, and `sudo systemd-analyze security hbp-life.service hbp-record.service hbp-web-gateway.service` reads as expected; `sudo systemd-run --pipe -p User=hbp-life -p IPAddressDeny=any -p IPAddressAllow=localhost curl -sS https://example.org` fails, the same rule as the life's unit.
+- [ ] The sandbox the rehearsal could not test: `systemctl show hbp-life -p User -p ProtectHome -p NoNewPrivileges -p IPAddressDeny -p InaccessiblePaths` gives the unit's values, and `sudo systemd-analyze security hbp-life.service hbp-record.service hbp-web-gateway.service` reads as expected.
+- [ ] **The owner's commands as the life are held to its sandbox** (`deploy/as_life.py`, H1). With `IN_LIFE=/srv/hbp/code/deploy/as_life.py`:
+  - the internet is refused: `$IN_LIFE /srv/hbp/code/.venv/bin/python -c "import urllib.request; urllib.request.urlopen('https://example.org', timeout=10)"` fails (`Operation not permitted`, or no connection), and `$IN_LIFE curl -sS --max-time 10 https://example.org` too, where `sudo -u hbp-life curl -sS --max-time 10 https://example.org` (no sandbox: this one probe only) gets the page. If the wrapper's run gets it too, look for `Proceeding WITHOUT firewalling` in `journalctl -b`: a kernel without cgroup BPF leaves `IPAddressDeny` unenforced, for the life's own unit as well;
+  - the home network is not: `$IN_LIFE curl -sS --max-time 10 -o /dev/null -w '%{http_code}\n' http://gpu-pc:8300/` prints an HTTP status (any but `000`: the ASR host answered);
+  - the rest of the sandbox: `$IN_LIFE ls /home` shows nothing of yours, `$IN_LIFE cat /etc/hbp/record.env` is refused, `$IN_LIFE touch /srv/hbp/code/x` is refused (read-only), `$IN_LIFE sh -c umask` prints `0077`, `$IN_LIFE sh -c 'echo $HOME $HBP_RECORD_SOCKET; pwd'` prints `/srv/hbp/life /run/hbp-record/record.sock` and the life's clone;
+  - words arrive as typed: `$IN_LIFE /bin/echo '$HOME' '${PATH}' '%h' 'a b'` prints `$HOME ${PATH} %h a b`;
+  - Ctrl-C during `$IN_LIFE sleep 600` ends it, and `systemctl list-units 'hbp-as-life-*'` lists nothing afterwards;
+  - without systemd (another machine, or a container) it refuses, and `--no-sandbox` says so and writes `~/.local/state/hbp/as-life.log`.
 - [ ] The gateway: `python -m world.web_gateway search "how do clouds form"` as yourself answers; `open http://192.168.1.1/` refused; `system_check` "web gateway", "web: private", "searxng" green.
 
 **Anchors' other machine**
@@ -316,5 +328,6 @@ Tick each on the machines themselves.
 - [ ] Register a test researcher; hand over the two files; from their PC: alerts, a session begun, a marker, a note, ended; the visit client joins under their name with their token and is refused with someone else's.
 - [ ] A welfare pause, if you choose to test one: lifted only with `python -m brain.research.recorder resume` as you.
 - [ ] The first night in the log (`Night 01:00-05:00`), the first battery (`[battery] delivered`), the first anchor after it.
-- [ ] Withdraw the test researcher with `--socket /run/hbp-record/record.sock` (dry run first); `system_check ... --record-root /srv/hbp/research` "withdrawals" green; the visitors file copied to the world PC; their join refused.
+- [ ] Withdraw the test researcher with `--socket /run/hbp-record/record.sock` (dry run first): its life pass runs through `deploy/as_life.py` (systemd-run says `Running as unit: hbp-as-life-...`) and answers; `system_check ... --record-root /srv/hbp/research` "withdrawals" green; the visitors file copied to the world PC; their join refused.
+- [ ] A fork for a researcher and a live protocol with measures as operations.md section 7 has them, through `$IN_LIFE`; the lent admin token is gone after the run (`$IN_LIFE ls -la /srv/hbp/life/.config/hbp` shows no `lent-admin-token`), and the run's log says the token was let go before the first measure.
 - [ ] `sudo du -sh /srv/hbp/research $L/checkpoints` after a week, against operations.md's table.

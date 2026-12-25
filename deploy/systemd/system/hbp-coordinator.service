@@ -1,8 +1,8 @@
 # The device coordinator (DGX Spark), as hbp-life: the devices that serve the life (the GPU
 # PC's hosts, aux phones) are enrolled in the life's own registry, /srv/hbp/life/.brain/
-# devices.json (deploy/accounts.sh --devices FILE copies one; or pair them again:
-# sudo -u hbp-life env HOME=/srv/hbp/life /srv/hbp/code/.venv/bin/python -m brain.distributed pair --name gpu-pc
-# --address spark:47475).
+# devices.json (deploy/accounts.sh --devices FILE copies one; or pair them again, as the life's
+# account inside its sandbox: /srv/hbp/code/deploy/as_life.py --cwd /srv/hbp/code
+# /srv/hbp/code/.venv/bin/python -m brain.distributed pair --name gpu-pc --address spark:47475).
 # The owner's own ~/.brain stays the owner's.
 [Unit]
 Description=Human Brain Project: device coordinator, as hbp-life
