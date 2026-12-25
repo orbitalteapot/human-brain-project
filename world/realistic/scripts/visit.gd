@@ -29,6 +29,7 @@ const VisitMedia = preload("res://scripts/visit_media.gd")
 const VisitResearch = preload("res://scripts/visit_research.gd")
 const House = preload("res://scripts/house.gd")
 const Variation = preload("res://scripts/variation.gd")
+const Address = preload("res://scripts/address.gd")
 
 var ws := WebSocketPeer.new()
 var url := ""
@@ -75,11 +76,10 @@ func start(address: String, options: Dictionary) -> void:
 	args = options
 	my_name = str(options.get("name", "Owner"))
 	join_token = _join_token(options)
-	url = address if address.begins_with("ws") else "ws://" + address
-	if url.count(":") < 2:
-		url += ":%d" % C.DEFAULT_PORT
-	if not url.ends_with("/ws"):
-		url += "/ws"
+	# Any host: pc:8800, worldpc, [fd00::5]:8800, ws://wsbox:8800/ws (address.gd).
+	url = Address.websocket_url(address, C.DEFAULT_PORT)
+	if url == "":
+		url = "ws://" + address                # it is no address: connecting says so
 	var quality := str(options.get("quality", "high"))
 	layout = Layout.new()
 	layout.load_file()
