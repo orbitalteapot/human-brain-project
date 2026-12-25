@@ -1,0 +1,38 @@
+{
+  "about": "How the being looks. The owner chose it: the character is from Norway, so the being has fair skin, blond hair and blue eyes. Both worlds read this file (the reference world, world/being.py; the realistic world, world/realistic/scripts/being.gd), so the being looks the same in either: in its own eyes, in the mirror, to the people who see it, in the owner's view, the snapshots and the replays. The look-alike in the research scenario 'lookalike' copies it. Only the owner edits it; the being cannot (world/ is protected, docs/self-change.md). It is the human body's look: a robot body keeps its robot look (a white shell, a black face plate; docs/body.md). The people of the house keep their own looks.",
+  "version": 1,
+
+  "look": {
+    "about": "The owner's choice. Each word is one of 'colors' below.",
+    "skin": "fair",
+    "hair": "blond",
+    "eyes": "blue"
+  },
+
+  "colors": {
+    "about": "What each word looks like: red, green and blue, each 0 to 1. To give the being another look, choose other words above, or add a word here and choose it.",
+    "skin": {
+      "fair": [0.96, 0.82, 0.74],
+      "light": [0.93, 0.78, 0.67],
+      "medium": [0.87, 0.7, 0.58],
+      "olive": [0.72, 0.53, 0.4],
+      "brown": [0.55, 0.38, 0.27],
+      "dark": [0.36, 0.24, 0.17]
+    },
+    "hair": {
+      "blond": [0.88, 0.74, 0.46],
+      "light brown": [0.55, 0.4, 0.22],
+      "brown": [0.22, 0.15, 0.1],
+      "black": [0.12, 0.1, 0.09],
+      "red": [0.62, 0.27, 0.12],
+      "grey": [0.62, 0.6, 0.58]
+    },
+    "eyes": {
+      "blue": [0.27, 0.5, 0.8],
+      "grey": [0.55, 0.6, 0.63],
+      "green": [0.33, 0.52, 0.32],
+      "hazel": [0.5, 0.38, 0.2],
+      "brown": [0.18, 0.13, 0.1]
+    }
+  }
+}

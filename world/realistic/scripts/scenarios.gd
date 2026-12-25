@@ -14,8 +14,9 @@
 #                        into the box with his back to the window, through which Mara watches.
 #   mirror_mark          A mark is put on the being's forehead while it sleeps; in the morning it
 #                        stands in the hall, the mirror present or covered; a visible or sham mark.
-#   lookalike            Its reflection and a person dressed exactly like it (who moves on their
-#                        own) are both in view; the mark on the being, on the look-alike, or none.
+#   lookalike            Its reflection and a person dressed exactly like it, with its look (who
+#                        moves on their own), are both in view; the mark on the being, on the
+#                        look-alike, or none.
 #   day / empty / night  the household's ordinary day; nobody home; late evening (extras).
 #
 # In any house: where bodies stand and things go comes from stages.gd (the reference world's
@@ -397,7 +398,10 @@ static func start(world, name_: String, options: Dictionary):
 			var marked = str(options.get("marked", "self"))
 			var minutes2 = float(options.get("minutes", 2.0))
 			world.set_time(12.0)
-			var twin = world._spawn("Lumen", "person", being.height, being.color, staged["Lumen"], "being")
+			# Dressed exactly like it, and with its look (scripts/being.gd): fair skin, blond hair,
+			# blue eyes, so nothing but how each moves tells the two apart.
+			var twin = world._spawn("Lumen", "person", being.height, being.color, staged["Lumen"], "being", false, {},
+				being.look)
 			var People = load("res://scripts/people.gd")
 			var person = People.Person.new(world, twin, {"name": "Lumen", "height": being.height, "speed": 1.0,
 				"schedule": [], "key": false}, 4242 + int(world.seed_value))

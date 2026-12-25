@@ -15,6 +15,8 @@
 #   reads too: the people, and each person's model, "mind" — the one place it is configured)
 #   --body NAME (the body a being lives in unless it joins with another: world/bodies/NAME.json,
 #   human_adult by default; optimus_like for a humanoid robot's; docs/body.md)
+#   --being PATH (how a being looks: the being file, default world/being.json, which the
+#   reference world reads too; scripts/being.gd)
 #   --sensors ideal|current|optimus_like (API 3: the sensors every being has unless its join or
 #   its body file says)
 #   --home NAME (an imported home, homes/NAME/house.json, instead of the designed house)
@@ -93,6 +95,7 @@ func _ready() -> void:
 		"library": str(args.get("library", "")),
 		"household": str(args.get("household", "")),
 		"body": str(args.get("body", "")),
+		"being": str(args.get("being", "")),          # how a being looks (scripts/being.gd)
 		"sensors": str(args.get("sensors", "")),      # API 3: every being's sensors (scripts/sensors.gd)
 		"home": str(args.get("home", "")) if args.has("home") else "",
 		"vary": args.has("vary"),

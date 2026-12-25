@@ -5,10 +5,13 @@
 # mannequin's joints drive that figure's skeleton instead (retargeted by limb direction).
 # A being's figure follows its body file (world/bodies/<name>.json, docs/body.md): its
 # eyes where its cameras are, its shoulders and arms as long as the file says, and a
-# robot's shell for a robot ("look": "robot").
+# robot's shell for a robot ("look": "robot"). A being's skin, hair and eyes are its look,
+# world/being.json (scripts/being.gd: the owner's choice, fair, blond and blue-eyed), and so
+# are its look-alike's; anyone else's come from their name.
 extends CharacterBody3D
 
 const C = preload("res://scripts/consts.gd")
+const Being = preload("res://scripts/being.gd")
 
 var agent_id = ""
 var display_name = ""
@@ -18,6 +21,10 @@ var shirt = Color(0.2, 0.45, 0.75)
 var trousers = Color(0.22, 0.23, 0.28)
 var skin = Color(0.86, 0.69, 0.57)
 var hair = Color(0.25, 0.17, 0.11)
+var iris = Color(0.18, 0.13, 0.1)
+var look: Dictionary = {}         # a being's look (scripts/being.gd), or a look-alike's copy; {} for anyone else
+var _tint = 0                     # anyone else's skin, hair and trousers, from their name
+var _clothes = Color()            # the shirt it was given (a robot's shell covers it)
 var slot = -1                     # view slot: own head hidden from own eyes
 var shape: Dictionary = {}        # API 3: {look, eye_height, shoulder_height, radius, arm_length} (skills.gd)
 var _arm = Vector2.ZERO           # upper arm, forearm (metres)
@@ -50,24 +57,18 @@ var _time = 0.0
 
 
 func setup(id: String, name_: String, kind_: String, height_: float, shirt_: Color, slot_: int,
-		assets = null, figure: String = "", shape_: Dictionary = {}) -> void:
+		assets = null, figure: String = "", shape_: Dictionary = {}, look_: Dictionary = {}) -> void:
 	agent_id = id
 	display_name = name_
 	kind = kind_
 	height = height_
-	shirt = shirt_
+	_clothes = shirt_
 	slot = slot_
 	shape = shape_
+	look = look_
 	name = "body_" + id
-	var tint = absi(hash(figure if figure != "" else name_))
-	skin = [Color(0.87, 0.7, 0.58), Color(0.72, 0.53, 0.4), Color(0.55, 0.38, 0.27), Color(0.93, 0.78, 0.67)][tint % 4]
-	hair = [Color(0.22, 0.15, 0.1), Color(0.55, 0.4, 0.22), Color(0.12, 0.1, 0.09), Color(0.62, 0.6, 0.58)][(tint / 4) % 4]
-	trousers = [Color(0.2, 0.22, 0.3), Color(0.35, 0.3, 0.25), Color(0.18, 0.18, 0.2)][(tint / 16) % 3]
-	if _robot():
-		skin = Color(0.07, 0.07, 0.08)          # the face plate and the hands: black
-		shirt = Color(0.9, 0.9, 0.88)           # the shell: white
-		trousers = Color(0.8, 0.8, 0.79)
-		hair = shirt
+	_tint = absi(hash(figure if figure != "" else name_))
+	_colors()
 	collision_layer = C.L_BODIES
 	collision_mask = C.L_WORLD | C.L_BODIES | C.L_GLASS | C.L_THINGS
 	motion_mode = CharacterBody3D.MOTION_MODE_FLOATING
@@ -91,6 +92,27 @@ func _robot() -> bool:
 	return str(shape.get("look", "human")) == "robot"
 
 
+func _colors() -> void:
+	# Skin, hair, eyes and clothes. A being's skin, hair and eyes are its look (the owner's
+	# choice); anyone else's skin and hair are one of four each, by their name. A robot body
+	# keeps its robot look, whatever the being's look is.
+	shirt = _clothes
+	skin = [Color(0.87, 0.7, 0.58), Color(0.72, 0.53, 0.4), Color(0.55, 0.38, 0.27), Color(0.93, 0.78, 0.67)][_tint % 4]
+	hair = [Color(0.22, 0.15, 0.1), Color(0.55, 0.4, 0.22), Color(0.12, 0.1, 0.09), Color(0.62, 0.6, 0.58)][(_tint / 4) % 4]
+	trousers = [Color(0.2, 0.22, 0.3), Color(0.35, 0.3, 0.25), Color(0.18, 0.18, 0.2)][(_tint / 16) % 3]
+	iris = Color(0.18, 0.13, 0.1)
+	if not look.is_empty():
+		skin = Being.color(look, "skin", skin)
+		hair = Being.color(look, "hair", hair)
+		iris = Being.color(look, "eyes", iris)
+	if _robot():
+		skin = Color(0.07, 0.07, 0.08)          # the face plate and the hands: black
+		shirt = Color(0.9, 0.9, 0.88)           # the shell: white
+		trousers = Color(0.8, 0.8, 0.79)
+		hair = shirt
+		iris = Color(0.18, 0.13, 0.1)
+
+
 func _build_collision() -> void:
 	var r = float(shape.get("radius", C.BODY_RADIUS))
 	var cs = CollisionShape3D.new()
@@ -104,14 +126,11 @@ func _build_collision() -> void:
 
 
 func reshape(height_: float, shape_: Dictionary) -> void:
-	# A being moved into another body: the figure and the collision shape are made again.
+	# A being moved into another body: the figure and the collision shape are made again, in
+	# the robot's look or, back in a human body, in its own.
 	height = height_
 	shape = shape_
-	if _robot():
-		skin = Color(0.07, 0.07, 0.08)
-		shirt = Color(0.9, 0.9, 0.88)
-		trousers = Color(0.8, 0.8, 0.79)
-		hair = shirt
+	_colors()
 	var old_shape = get_node_or_null("shape")
 	if old_shape != null:
 		remove_child(old_shape)
@@ -237,9 +256,9 @@ func _build_mannequin() -> void:
 	_head_meshes.append(_ball(head, r * 1.04, hair, Vector3(0, r * 0.18, r * 0.12), Vector3(0.86, 0.9, 0.95), 0.9))
 	for side in [-1.0, 1.0]:
 		var eye = _ball(head, r * 0.13, Color(0.93, 0.93, 0.92), Vector3(side * r * 0.33, r * 0.12, -r * 0.83), Vector3.ONE, 0.2)
-		var iris = _ball(eye, r * 0.075, Color(0.18, 0.13, 0.1), Vector3(0, 0, -r * 0.08), Vector3.ONE, 0.1)
+		var pupil = _ball(eye, r * 0.075, iris, Vector3(0, 0, -r * 0.08), Vector3.ONE, 0.1)
 		_head_meshes.append(eye)
-		_head_meshes.append(iris)
+		_head_meshes.append(pupil)
 		_eyes.append(eye)
 		_head_meshes.append(_ball(head, r * 0.18, skin, Vector3(side * r * 0.86, 0, 0), Vector3(0.4, 1.0, 0.7)))
 	_head_meshes.append(_ball(head, r * 0.16, skin, Vector3(0, -r * 0.1, -r * 0.95), Vector3(0.8, 1.2, 1.0)))

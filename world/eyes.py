@@ -12,6 +12,11 @@ dark room is dark.
 plane, with each column's ray mirrored and starting where the real ray met the glass;
 that pass, and only that pass, draws the being's own body. What the being sees in the
 glass is therefore the same geometry the world's ``Seen(reflection=True)`` describes.
+
+**Bodies** are clothes below and a head on top. A body with a look (the being's,
+``world/being.py``: fair skin, blond hair, blue eyes by the owner's choice; or the
+look-alike's copy of it) has its skin, a cap of its hair, and its eyes when it faces the
+eye, as the realistic world draws it; anyone else's head is plain skin, as it always was.
 """
 
 from __future__ import annotations
@@ -21,9 +26,10 @@ from typing import List, Optional, Tuple
 
 import numpy as np
 
+from .being import shown as shown_look
 from .place import DOOR_HEIGHT, WALL_HEIGHT
 
-SKIN = (0.86, 0.7, 0.56)
+SKIN = (0.86, 0.7, 0.56)                      # anyone without a look of their own
 CEILING = (0.93, 0.92, 0.88)
 GLASS = 0.01                     # how far the mirror's glass stands off its wall
 
@@ -323,7 +329,9 @@ class Eyes:
         for agent in world.agents.values():
             if not agent.present or agent.id == skip:
                 continue
-            items.append((agent.x, agent.y, agent._seat_z, agent.eye_z + 0.12, 0.46, agent.color, False, agent))
+            # Hair stands a little above the head (a body with a look: world/being.py).
+            top = agent.eye_z + (0.16 if shown_look(agent) is not None else 0.12)
+            items.append((agent.x, agent.y, agent._seat_z, top, 0.46, agent.color, False, agent))
         for x, y, z0, z1, width, color, glow, agent in items:
             vx, vy = x - ex, y - ey
             angle = math.atan2(vy, vx)
@@ -380,12 +388,33 @@ class Eyes:
             depth[r0:r1, c0:c1][body_mask] = perp
             head_r = 0.11 * f / perp
             head_row = horizon - f * (head_z - ez) / perp
-            head = mask & ((((rr[:, None] + 0.5 - head_row) ** 2) + ((cs[None, :] + 0.5 - column) ** 2)) <= head_r ** 2)
-            image[r0:r1, c0:c1][head] = np.array(SKIN) * level
+            look = shown_look(agent)
+            head = mask & ((((rr[:, None] + 0.5 - head_row) ** 2) + ((cs[None, :] + 0.5 - column) ** 2))
+                           <= head_r ** 2)
+            image[r0:r1, c0:c1][head] = np.array(look.skin_color if look is not None else SKIN) * level
             depth[r0:r1, c0:c1][head] = perp - 0.01
             # The camera is real geometry even in the mirror pass (only the image is
             # flipped), so the face shows when the body faces this camera.
             facing = (agent.heading - math.atan2(ey - y, ex - x) + math.pi) % (2 * math.pi) - math.pi
+            if look is not None:
+                # Its hair: over the crown down to the forehead, the whole back of the head
+                # from behind.
+                crown = head_row - 0.015 * f / perp
+                line = head_row - (0.07 if abs(facing) < math.pi / 2 else -0.06) * f / perp
+                hair = mask & ((((rr[:, None] + 0.5 - crown) ** 2) + ((cs[None, :] + 0.5 - column) ** 2))
+                               <= (0.12 * f / perp) ** 2) & (rr[:, None] + 0.5 < line)
+                image[r0:r1, c0:c1][hair] = np.array(look.hair_color) * level
+                depth[r0:r1, c0:c1][hair] = perp - 0.012
+                # Its eyes, at eye height, when it faces this camera and they are big enough
+                # to make out.
+                eye_r = 0.013 * f / perp
+                if abs(facing) < math.pi / 3 and eye_r >= 0.5:
+                    eye_row = horizon - f * (agent.eye_z - ez) / perp
+                    for side in (-1.0, 1.0):
+                        eye_col = column + side * 0.032 * f / perp
+                        dot = mask & ((((rr[:, None] + 0.5 - eye_row) ** 2)
+                                       + ((cs[None, :] + 0.5 - eye_col) ** 2)) <= eye_r ** 2)
+                        image[r0:r1, c0:c1][dot] = np.array(look.eye_color) * level
             if abs(facing) < math.pi / 2:
                 spot_r = max(0.035 * f / perp, 0.8)
                 for mark in agent.marks:

@@ -13,6 +13,7 @@
 extends Node
 
 const C = preload("res://scripts/consts.gd")
+const Being = preload("res://scripts/being.gd")
 const FORMAT := "hbp-world-snapshots"
 const VERSION := 1
 const SUFFIX := ".jsonl.gz"
@@ -151,6 +152,9 @@ func state() -> Dictionary:
 			"at": a.gesture_target if a.gesture != "" else null,
 			"zone": world.layout.zone_at(Vector2(a.x, a.y)) if a.present else "away",
 			"doing": doing, "height": qp(a.height), "color": rgb(a.color)}
+		var look: Dictionary = Being.shown(a)              # the being's look (scripts/being.gd)
+		if not look.is_empty():
+			bodies[a.id]["look"] = look.duplicate(true)
 		if not a.spec.is_empty():                       # API 3: the skill under way (docs/body.md)
 			bodies[a.id]["skill"] = str(a.skill["verb"]) if a.skill != null else ""
 		if a.senses != null and a.senses.robot != null and a.senses.robot.has_battery():

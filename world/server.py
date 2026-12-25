@@ -672,6 +672,8 @@ def main() -> None:
     parser.add_argument("--household", default=None, help="the household file (default world/household.json)")
     parser.add_argument("--body", default=None, help="the body a being lives in unless it joins with another "
                         "(world/bodies/NAME.json: human_adult by default, optimus_like; docs/body.md)")
+    parser.add_argument("--being", default=None, help="how a being looks: the being file (default "
+                        "world/being.json; world/being.py)")
     parser.add_argument("--home", default=None, help="an imported home (homes/NAME or a path) instead of the "
                         "designed house (docs/houses.md)")
     parser.add_argument("--vary", action="store_true", help="the house varied (variation.json; docs/houses.md)")
@@ -713,7 +715,7 @@ def main() -> None:
     world = World(seed=args.seed, clock=args.clock, start=args.start,
                   people=not args.no_people and household_for(args.home),
                   weather=args.weather, reveal_reflections=not args.hide_reflections, mind=mind,
-                  library=library, household=args.household, body=args.body, place=place)
+                  library=library, household=args.household, body=args.body, place=place, look=args.being)
     snapshots = None
     if args.snapshots:
         from .snapshots import SnapshotWriter

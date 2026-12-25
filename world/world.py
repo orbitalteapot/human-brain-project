@@ -33,6 +33,8 @@ import numpy as np
 
 from . import sensing
 from .api import TICK_SECONDS, VERBS, Action, Body, Heard, Observation, Seen, Sound, WorldClient
+from .being import Look, load_look
+from .being import shown as shown_look
 from .bodies import BodySpec, load_body, object_info
 from .body import FACE_PLACES, Mark, Needs
 from .geometry import Blockers, Occluders, point_rect_distance, point_segment_distance, reflect_heading, wrap
@@ -123,6 +125,9 @@ class Agent:
     heading: float = 0.0
     height: float = 1.7
     color: Tuple[float, float, float] = (0.2, 0.45, 0.75)
+    # A being's look (world/being.py: the owner's choice), or a look-alike's copy of it;
+    # None for the people of the house and visitors, who keep their own.
+    look: Optional[Look] = None
     radius: float = BODY_RADIUS
     gaze_yaw: float = 0.0
     gaze_pitch: float = 0.0
@@ -272,7 +277,7 @@ class World(WorldClient):
                  now: Optional[Callable[[], dt.datetime]] = None, mind=None, library=None,
                  activities: bool = True, media_frames: int = 224, household=None,
                  body: Optional[str] = None, sensors=None, depth: bool = False,
-                 date=None, locale=None):
+                 date=None, locale=None, look=None):
         if clock not in ("sim", "real"):
             raise ValueError("clock is 'sim' or 'real'")
         self.seed = seed
@@ -290,6 +295,9 @@ class World(WorldClient):
         from .locale import load_locale
 
         self.locale = locale if locale is not None else load_locale()
+        # How a being looks (world/being.py: fair, blond, blue-eyed, by the owner's choice):
+        # a Look, or a being file's path; world/being.json by default.
+        self.being_look = look if isinstance(look, Look) else load_look(look)
         self._sim_first_date = (dt.date.fromisoformat(date) if isinstance(date, str) else date) \
             if clock == "sim" else None
         self.tick = 0
@@ -451,11 +459,11 @@ class World(WorldClient):
     # ------------------------------------------------------------------ agents --
     def _spawn(self, name: str, kind: str, height: float = 1.7,
                color=(0.2, 0.45, 0.75), at: Optional[Tuple[float, float, float]] = None,
-               unnamed: bool = False) -> Agent:
+               unnamed: bool = False, look: Optional[Look] = None) -> Agent:
         agent_id = f"p{self._next_id}"
         self._next_id += 1
         x, y, heading = at or self.place.spawn.get(kind, self.place.spawn["being"])
-        agent = Agent(agent_id, name, kind, x, y, heading, height=height, color=color)
+        agent = Agent(agent_id, name, kind, x, y, heading, height=height, color=color, look=look)
         if kind == "being":
             agent.needs = Needs()
         x, y = self.free_spot(x, y, agent_id)
@@ -537,7 +545,7 @@ class World(WorldClient):
                 self.embody(agent, load_body(body))
         else:
             agent = self._spawn(name, kind, color=(0.2, 0.45, 0.75) if kind == "being" else (0.75, 0.3, 0.3),
-                                unnamed=unnamed and kind == "being")
+                                unnamed=unnamed and kind == "being", look=self.being_look if kind == "being" else None)
             if self.eyes and kind == "being":
                 agent.view_size = self.view_size
             if kind == "being":
@@ -1801,6 +1809,9 @@ class World(WorldClient):
             state["speaking"] = True
         if other.asleep:
             state["asleep"] = True
+        look = shown_look(other)                 # the being's look (world/being.py), or a copy of it
+        if look is not None:
+            state["look"] = look.words()
         mood = getattr(self.people.get(other.id), "mood", None)          # friendship: a face
         if mood is not None and not other.asleep:
             state["expression"] = mood.expression()
@@ -2069,6 +2080,9 @@ class World(WorldClient):
                 "marks": [m.describe() for m in agent.marks], "gesture": agent.gesture,
                 "speaking": agent.speaking_until >= self.tick,
             }
+            look = shown_look(agent)                     # the being's look (world/being.py)
+            if look is not None:
+                entry["look"] = look.to_dict()
             if agent.spec is not None:                   # API 3
                 entry["body"] = agent.spec.name
                 entry["skill"] = agent.skill.verb if agent.skill is not None else ""
