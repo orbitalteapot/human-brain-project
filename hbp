@@ -3046,7 +3046,23 @@ def parser() -> argparse.ArgumentParser:
                         "9.9.9.9 and 8.8.8.8 on 443, nothing sent)")
     c.set_defaults(func=cmd_check)
     off = common(sub.add_parser("offline", help="how to cut this machine off the internet after fetch and up "
-                                                "(--apply: here, as root; --undo)"))
+                                                "(--apply: here, as root; --undo)",
+                                formatter_class=argparse.RawDescriptionHelpFormatter, description="""\
+How to cut this machine off the internet, once ./hbp fetch and ./hbp up have run here
+(docs/setup.md, "Cutting the machines off the internet"):
+
+  ./hbp offline             this machine's nftables rules and what they keep
+                            (written to ~/.config/hbp/offline.nft)
+  ./hbp offline --apply     load them now and at every boot, as root (sudo; hbp-offline.service)
+  ./hbp check               "...: the internet: closed" (before: "... can still reach the
+                            internet: you can close it now")
+  ./hbp offline --undo      open it again (./hbp update and ./hbp build need it for a while)
+
+They keep the home network, this machine and Docker's own networks, and close everything
+else, from the machine and from its containers. On the gateway PC its computer's gateway
+keeps its own way out (its namespace, behind its own wall), and its names. Or block the
+machine at the router (a fixed address, then "access control" or a firewall rule for it):
+the Spark, the world PC, the anchors' machine; not the gateway PC."""))
     off.add_argument("--apply", action="store_true", help="load the rules now and at every boot (sudo)")
     off.add_argument("--undo", action="store_true", help="remove them: the internet again (./hbp update needs it)")
     off.add_argument("--ntp", action="store_true", help="keep NTP (UDP 123) to the internet open for the clock")
