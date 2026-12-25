@@ -32,8 +32,8 @@ empirical question with a number attached.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field, fields
-from typing import Dict, List, Optional, Sequence
+from dataclasses import dataclass
+from typing import Dict, Optional, Sequence
 
 import torch
 import torch.nn as nn

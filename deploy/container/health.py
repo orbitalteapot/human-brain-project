@@ -3,6 +3,8 @@
     health.py life               the life: its page answers, or it is still growing up
     health.py socket PATH        a Unix socket accepts a connection (the writer, the gateway)
     health.py tcp HOST:PORT      a TCP port accepts a connection
+    health.py listening PORT     something listens on that TCP port here (read from /proc/net/tcp*,
+                                 not by connecting: the gateway PC's listener would refuse and log it)
 
 Exit 0 healthy, 1 not.
 """
@@ -41,6 +43,21 @@ def unix(path: str) -> bool:
     return False
 
 
+def listening(port: str) -> bool:
+    """A TCP socket in this network namespace listens on ``port`` (state 0A in /proc/net/tcp)."""
+    want = f"{int(port):04X}"
+    for table in ("/proc/net/tcp", "/proc/net/tcp6"):
+        try:
+            lines = Path(table).read_text().splitlines()[1:]
+        except OSError:
+            continue
+        for line in lines:
+            fields = line.split()
+            if len(fields) > 3 and fields[1].rsplit(":", 1)[-1] == want and fields[3] == "0A":
+                return True
+    return False
+
+
 def life() -> bool:
     """Healthy when its page answers (real time), or while it grows up (its infancy runs
     before the page starts: ``<checkpoint>.life.json`` says so)."""
@@ -70,6 +87,8 @@ def main(argv) -> int:
         return 0 if unix(argv[1]) else 1
     if argv[:1] == ["tcp"] and len(argv) == 2:
         return 0 if tcp(argv[1]) else 1
+    if argv[:1] == ["listening"] and len(argv) == 2:
+        return 0 if listening(argv[1]) else 1
     print(__doc__)
     return 2
 

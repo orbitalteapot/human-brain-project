@@ -161,9 +161,10 @@ def make_study(root, sessions: int = 13, seed: int = 0, effect: float = 1.0, wel
                                          welfare=number == welfare_at, digest=digest))
             if number == welfare_at:
                 # No research session may begin until after its next night (the owner's
-                # welfare rule): the night's report, then the study goes on a day later.
+                # welfare rule): the night's report, inside its night by the writer's clock
+                # (03:00 in Oslo: 02:00 UTC in February), then the study goes on a day later.
                 later = 86_400.0
-                clock.t = START + later + 600
+                clock.t = START + later - 6 * 3600
                 record.event("night", {"phase": "report", "summary": "the night after the welfare stop",
                                        "kept": True})
     out: Dict[str, Any] = {"root": root, "registration": registration, "sessions": written, "plan": plan,

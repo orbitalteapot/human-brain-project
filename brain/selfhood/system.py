@@ -41,7 +41,6 @@ from .affect import AffectCore, affect_anchor_loss, appraisal_forecast_loss, pro
 from .agency import AgencyModel, agency_loss, realized_control
 from .interoception import (
     CHANNEL_INDEX,
-    CHANNELS,
     InteroceptiveEncoder,
     InteroceptiveMonitor,
     InteroceptiveState,

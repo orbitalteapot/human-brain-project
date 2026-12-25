@@ -329,6 +329,46 @@ def test_the_night_chooses_among_the_ways_to_grow_by_credit(deep):
     assert tuner.growth_options(deep.model, deep.cfg, stores=[deep.episodic])["remember"][0]
 
 
+def test_units_on_trial_are_trained_alone_judged_and_folded_in_exactly(deep):
+    workspace_step(deep)
+    before = workspace_out(deep.model)
+    growth = ops.widen(deep, units=64, seed=3, fold=False)
+    hidden = growth.before["ffn_hidden"]
+    ffn = deep.model.prefrontal_cortex.workspace.layers[0].ffn
+    assert ffn.down_proj.in_features == hidden and ffn.extra.down_proj.in_features == 64
+    assert {id(p) for p in growth.params} <= {id(p) for p in deep._trainable}
+    assert torch.allclose(workspace_out(deep.model), before, atol=TOL, rtol=0)
+    # Trained alone (as a night's moment step does): only the trial units move.
+    old = {n: p.detach().clone() for n, p in deep.model.named_parameters() if ".extra." not in n}
+    for _ in range(2):
+        torch.manual_seed(9)
+        x = torch.randn(2, 7, deep.cfg.model_dim)
+        loss = (deep.model.prefrontal_cortex.workspace(x) - 1.0).pow(2).mean()
+        grads = torch.autograd.grad(loss, growth.params)
+        deep.optimizer.zero_grad(set_to_none=True)
+        for param, grad in zip(growth.params, grads):
+            param.grad = grad
+        deep.optimizer.step()
+    for name, param in deep.model.named_parameters():
+        if ".extra." not in name:
+            assert torch.equal(param, old[name]), name
+    trained = workspace_out(deep.model)
+    assert not torch.allclose(trained, before)
+    with growth.without():                          # the lesion: as it was without them
+        assert torch.allclose(workspace_out(deep.model), before, atol=TOL, rtol=0)
+    state = deep.optimizer.state[ffn.extra.down_proj.weight]
+    moment = state["exp_avg"].clone()
+    growth.settle()                                 # folded in: the same function, one tensor
+    assert ffn._modules.get("extra") is None and ffn.down_proj.in_features == hidden + 64
+    assert torch.allclose(workspace_out(deep.model), trained, atol=TOL, rtol=0)
+    folded = deep.optimizer.state[ffn.down_proj.weight]["exp_avg"]
+    step = float(deep.optimizer.state[ffn.down_proj.weight]["step"])
+    beta = deep.optimizer.param_groups[0]["betas"][0]
+    scale = (1 - beta ** step) / (1 - beta ** 2)    # to its step count's bias correction
+    assert torch.allclose(folded[:, hidden:], moment * scale)
+    assert deep.cfg.workspace_ffn_hidden == hidden + 64
+
+
 @pytest.mark.parametrize("plan", ["widen", "remember"])
 def test_a_growth_round_is_kept_or_taken_out(deep, journal, text_dir, plan):
     if plan == "remember":
@@ -349,8 +389,20 @@ def test_a_growth_round_is_kept_or_taken_out(deep, journal, text_dir, plan):
         return {"slept": True, "kept": True, "learned": 0.1, "forgetting": 0.0, "steps": 3}
 
     report = tune(deep, plan, journal, text_dir, run=kept)
-    assert report["grew"]
     if plan == "widen":
-        assert deep.cfg.workspace_ffn_hidden > 0
+        # Kept by the round but never trained (no text step, so no moment step): the units'
+        # outgoing weights are still zero, the lesion finds no help, and they go again.
+        assert report["lesion"] == 0.0 and not report["grew"]
+        assert deep.cfg.workspace_ffn_hidden == 0
+        # A real round trains them on its rows read as moments, and the lesion decides.
+        report = tune(deep, plan, journal, text_dir, max_steps=4, eval_windows=4, batch_size=2)
+        assert report["slept"] and "lesion" in report or not report["kept"]
+        assert (deep.cfg.workspace_ffn_hidden > 0) == bool(report["grew"])
     else:
+        assert report["grew"]                        # nothing to train: the round decides
         assert deep.cfg.episodic_capacity == 6 and deep.episodic.capacity == 6
+    # Nothing tried is left beside the feed-forwards, whichever way it went.
+    for layer in deep.model.prefrontal_cortex.workspace.layers:
+        assert layer.ffn._modules.get("extra") is None
+    for layer in deep.target["prefrontal_cortex"].workspace.layers:
+        assert layer.ffn._modules.get("extra") is None

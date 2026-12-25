@@ -109,6 +109,10 @@ var ticks = 0
 var gate = NetGate.new()
 var join = NetJoin.new()
 var max_sessions := MAX_SESSIONS
+# --timing N (scripts/bench.py): every N ticks, print what a tick cost here (the world's step,
+# then building and sending the beings' observations) and the wait between ticks, in ms.
+var timing_every := 0
+var _timing := {"ticks": 0, "step": 0, "send": 0, "between": 0, "last": 0}
 
 
 class Session:
@@ -167,6 +171,7 @@ func start(the_world, options: Dictionary) -> bool:
 		visitors_file = ProjectSettings.globalize_path("res://").path_join("../visitors.json").simplify_path()
 	join.setup(admin_token, being_token, visitors_file, bool(options.get("allow_guests", false)))
 	max_sessions = clampi(int(options.get("max_sessions", MAX_SESSIONS)), 1, 1024)
+	timing_every = maxi(int(options.get("timing", 0)), 0)
 	print("Being token (the life joins with it): %s (readable only by you; give the life a copy)" % being_token_file)
 	var known: int = join.visitors().size()
 	print("Visitors join with their join token (%s: %d known%s); guests %s" % [visitors_file, known,
@@ -236,14 +241,8 @@ static func _owner_token(path: String) -> String:
 # ----------------------------------------------------------------- the clock --
 func _physics_process(delta: float) -> void:
 	_poll()
-	var beings = _connected_beings()
-	if pace == "lockstep" and not beings.is_empty():
-		var all_acted = true
-		for s in beings:
-			if s.action == null:
-				all_acted = false
-		if all_acted:
-			tick()
+	if pace == "lockstep":
+		_lockstep()
 		return
 	_acc += delta * speed
 	var steps = 0
@@ -256,6 +255,12 @@ func _physics_process(delta: float) -> void:
 
 
 func _process(_delta: float) -> void:
+	if pace == "lockstep":
+		# Lockstep ticks as soon as every connected being has acted, not at the next physics
+		# frame (60 a second): a fast brain is no longer held to 30-60 ticks a second. Things
+		# rest asleep under lockstep (_rest_at), so no step depends on physics frames between.
+		_poll()
+		_lockstep()
 	if _status != null and Engine.get_process_frames() % 15 == 0:
 		var names = []
 		for s in sessions:
@@ -264,6 +269,16 @@ func _process(_delta: float) -> void:
 		_status.text = "Realistic world  tick %d  day %d  %s  %s\nport %d  pace %s  connected: %s" % [
 			world.tick, world.day(), C.clock_words(world.clock()), "rain" if world.raining() else "",
 			port, pace, ", ".join(names) if not names.is_empty() else "nobody"]
+
+
+func _lockstep() -> void:
+	var beings = _connected_beings()
+	if beings.is_empty():
+		return
+	for s in beings:
+		if s.action == null:
+			return
+	tick()
 
 
 func _connected_beings() -> Array:
@@ -295,14 +310,19 @@ func tick() -> void:
 				act["target"] = s.verb[1]
 				s.verb = null
 			world.set_action(s.name, act)
+	var began: int = Time.get_ticks_usec() if timing_every > 0 else 0
 	world.step()
 	ticks += 1
 	if runner != null:
 		runner.update(world)
+	var stepped: int = Time.get_ticks_usec() if timing_every > 0 else 0
 	for s in sessions:
 		if s.kind == "being" and s.waiting:
 			s.waiting = false
 			_send_observation(s)
+			_flush(s)
+	if timing_every > 0:
+		_timed(began, stepped, Time.get_ticks_usec())
 	for s in sessions:
 		if s.kind != "host" or s.name == "" or world.agent(s.name) == null:
 			continue
@@ -323,7 +343,30 @@ func tick() -> void:
 			"events": obs["events"], "sounds": obs["sounds"], "media": obs.get("media", [])})
 
 
+func _timed(began: int, stepped: int, sent: int) -> void:
+	var t: Dictionary = _timing
+	if t["last"] > 0:
+		t["between"] += began - t["last"]
+	t["last"] = sent
+	t["ticks"] += 1
+	t["step"] += stepped - began
+	t["send"] += sent - stepped
+	if t["ticks"] >= timing_every:
+		var n: float = float(t["ticks"])
+		print("TIMING ticks=%d step_ms=%.3f observe_send_ms=%.3f between_ticks_ms=%.3f" % [
+			t["ticks"], t["step"] / n / 1000.0, t["send"] / n / 1000.0, t["between"] / maxf(n - 1.0, 1.0) / 1000.0])
+		_timing = {"ticks": 0, "step": 0, "send": 0, "between": 0, "last": 0}
+
+
 # ----------------------------------------------------------------- sending --
+func _flush(s) -> void:
+	# Out through the door now, not at the next poll: the being has its observation (and can
+	# answer) while the world would otherwise still be holding it.
+	if s.ws.get_ready_state() == WebSocketPeer.STATE_OPEN and s.holding_for_view <= 0:
+		s.ws.poll()
+		s.door.pump_out()
+
+
 func _send_text(s, message: Dictionary) -> void:
 	var text = JSON.stringify(message)
 	if s.holding_for_view > 0:
@@ -411,6 +454,7 @@ func _on_frame_drawn() -> void:
 				if s.ws.get_ready_state() == WebSocketPeer.STATE_OPEN:
 					s.ws.send_text(text)
 			s.outbox.clear()
+			_flush(s)
 	_capture_queue = rest
 
 

@@ -116,7 +116,7 @@ syslog). Use it only while you watch.
 | always | the life (`run_life.py`) | `life` | `hbp-life.service` |
 | always | the device coordinator | `coordinator` | `hbp-coordinator.service` |
 | always | the research page, port 8090 | `page` (behind `door`) | `hbp-research-page.service` |
-| always | its computer's gateway and the house's SearXNG | `gateway`, `searxng` (`web-net`) | `hbp-web-gateway.service`, `hbp-searxng.service` |
+| always | its computer's gateway and the house's SearXNG, on the gateway PC (the 32 GB GPU PC); on the Spark, the web relay that asks it ([computer.md](computer.md), "Where it runs") | `gateway`, `searxng` (`web-net`); `web-relay` | `hbp-web-gateway.service`, `hbp-searxng.service` |
 | 01:00-05:00 | its night, inside the life (diary, relive, consolidate, practice, connect, tune, improve) | `life` | (`hbp-life`) |
 | 05:30 | the daily battery on a fork of the newest checkpoint, on the CPU | `life` (beside it, in its container) | `hbp-battery.timer` |
 | 06:10 (up to 10 min later) | the daily anchor: the record's newest hash and its verified prefix's to another machine, after a routine check of the chain | `record-jobs` | `hbp-anchor.timer` |
@@ -192,8 +192,9 @@ refused".
 .venv/bin/python -m brain.research.welfare --root /srv/hbp/research alerts -n 20
 ```
 
-Read every alert. A pause from a welfare rule lifts by itself after its next night's
-report; section 5 says when and how to lift one sooner.
+Read every alert. A pause from a welfare rule lifts by itself after its next night: when
+the night's first report reaches the record's writer between 01:00 and 05:00 by the writer's
+own clock (a `welfare.lifted` row says so). Section 5 says when and how to lift one sooner.
 
 **6. What it changed in itself.**
 
@@ -385,7 +386,13 @@ longer name has to be listed in `HBP_HOME_NAMES` in `/etc/hbp/life.env`.
 When a welfare rule ends sessions (sustained pain: 0.6 or more for 30 s; distress:
 valence -0.6 or lower with arousal 0.7 or higher for 60 s), any protocol in progress
 stops, researchers see the alert, and **no research session may begin until after the
-entity's next night**. The pause is kept in the record and survives restarts. Other
+entity's next night**. The pause is kept in the record and survives restarts. Its next
+night is judged by the record's writer, by its own clock: the night's first report arriving
+between 01:00 and 05:00 in the house's time lifts it (a `welfare.lifted` row); a report at
+any other hour lifts nothing, and the writer notes so. If you run the life with another
+`--window`, give the writer the same one (`HBP_NIGHT_WINDOW` in its settings, or
+`--night-window`); a night that runs outside it (a shrunk window for a test, accelerated
+days) leaves the pause for you to lift. Other
 rules (falling health, high disturbance, a session getting steadily worse) only alert.
 Whether an alert should also wake you, or stop the life, is still your open decision
 ([research/governance.md](research/governance.md), decision 4).
@@ -934,7 +941,8 @@ written to the record as a `safety` row.
 life's clone in the life's). On the machine they are Docker volumes, `hbp_<name>` (`docker
 volume ls`): `life-home` (the life's clone, checkpoints, workspace, corpora, its tokens),
 `record` (the record), `record-home` (the anchor key), `web-state` (the gateway's audit
-log), `models`, `world-home` (the world's tokens, visitors file, household). Your own:
+log; on the Spark the web relay's, with every look-up as it left the house; on the gateway PC
+the gateway's, with none), `models`, `world-home` (the world's tokens, visitors file, household). Your own:
 `~/.config/hbp` (`hbp.json`, what compose reads, your page token, the world's tokens and
 your join token, `owner.token`).
 The anchors' log is append-only even for root: `docker volume rm` refuses it until the

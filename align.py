@@ -19,7 +19,6 @@ import argparse
 import sys
 from pathlib import Path
 
-import torch
 
 from brain.core import CoreSpec, build_core
 from brain.film.align import AlignSettings, ProjectorTrainer, alignment_score, pairs_from_film

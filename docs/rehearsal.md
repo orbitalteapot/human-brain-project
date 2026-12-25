@@ -126,7 +126,7 @@ The rest of this page is the accounts' rehearsal of 24 December 2026.
 | `/srv/hbp` | a bind mount of a scratch folder | the scratch folder's parents are 0700 root: no service account could reach a path under it |
 | a GPU, the models | `--preset cpu` (17M), no downloads: `fetch_models.py` and `fetch_corpora.py` not run; the test suite's synthetic books (`tests/synthetic.py`, `write_books`) as `corpora/text` | no GPU, no network for weights |
 | the ASR host on the GPU PC | `python -m world.asr_host --port 8300 --device cpu --stand-in` | no Whisper weights |
-| the Godot world with a display | `godot --headless ... -- --server ...` (Godot 4.4.1), no `fetch_assets.py` | no display; no vision modality, so no frames were needed |
+| the Godot world with a display | `godot --headless ... -- --server ...` (Godot 4.4.1), the house as the project draws it | no display; no vision modality, so no frames were needed |
 | the house's SearXNG (`deploy/searxng/install.sh`) | a stand-in answering `/search?format=json` on `/run/hbp-searxng/searxng.sock` (0660, group `hbp-web`, folder 0750) that logs what it is asked | `install.sh` clones SearXNG and installs compilers from the internet |
 | sshd on the anchors' machine | an `ssh` stand-in on the record account's `PATH` that runs exactly the forced command (`sudo -n -u hbp-anchor SSH_ORIGINAL_COMMAND=<verb> /home/hbp-anchor/anchor-append.sh`, standard input passed through), allowed by one sudoers line | no sshd and no ssh client in the container. The script itself, its refusals and the append-only log were real |
 | `ssh-keygen` (openssh-client) | an ed25519 key in OpenSSH format made as `hbp-record` with Python's `cryptography` | not installed here |
@@ -152,7 +152,7 @@ artefact of cloning from this box, not from the project's remote.
 | `python -m world.library serve --root ~/library --port 8810 &` | serves; its start line was not in its log until it stopped (stdout not a terminal). Harmless by hand; in units the same buffering hid every service's log, fixed below |
 | `python -m world.asr_host --port 8300 --device cpu --stand-in` | "Speech to words at http://0.0.0.0:8300/v1/audio/transcriptions (home network only ...)" |
 | `$GODOT --headless --path world/realistic -- --server --port 8800 --quality high --library http://127.0.0.1:8810 --asr http://127.0.0.1:8300/v1` | prints where the admin and being tokens are (0600), the visitors file, the ASR address, "ready" |
-| `system_check.py --role world --world ws://127.0.0.1:8800 --admin-token-file ... --being-token-file ... --asr ...` | all green but `godot` (`GODOT_BIN` unset: `get_godot.py` was not run) and `assets` (placeholders). It said **"the life's token opens it"** of the admin token: wrong since the life holds only its being token (H5). **Fixed** (a0dd363), and setup.md's sentence too |
+| `system_check.py --role world --world ws://127.0.0.1:8800 --admin-token-file ... --being-token-file ... --asr ...` | all green but `godot` (`GODOT_BIN` unset: `get_godot.py` was not run) and `assets` (then a warning for a house without downloaded files; the house's own look is green now). It said **"the life's token opens it"** of the admin token: wrong since the life holds only its being token (H5). **Fixed** (a0dd363), and setup.md's sentence too |
 | copy `.admin-token`, `.being-token` to `~/.config/hbp/world-*-token`, `chmod 600` | done |
 
 ### 3. The Spark, single-user part (setup-without-containers.md, step 4)
@@ -382,7 +382,7 @@ tests (`tests/test_security_as_life.py`) check the call against the unit with a 
   hosts and their enrolment, `spark-donor`'s memory and speed, real speech through the ASR
   host, the people's models on phones.
 * SearXNG itself (`deploy/searxng/install.sh`) and real web pages through the gateway.
-* Godot with a display, fetched assets, the being's eyes (no vision modality here), a visit
+* Godot with a display, the being's eyes (no vision modality here), a visit
   with a window, a microphone or a headset.
 * A night at 01:00 in real time, closed days and the verified prefix's routine confirmation
   of them (the record held one day), a record restored from a backup (`anchor rebase`).
@@ -402,15 +402,17 @@ Tick each on the machines themselves. The life is set up as containers now
 - [ ] `./hbp setup ROLE` built the images here (`docker images`: `hbp:gpu`, on the world PC `hbp-world:gpu`), with no download refused.
 - [ ] `./hbp up` ends without an error; `./hbp status`: every container running, `(healthy)` where it has a check.
 - [ ] `./hbp check` green, or each red understood (`disk` is red under 60 GiB free beside the life).
-- [ ] `sudo ss -ltnp`: on the home network only the ports [setup.md](setup.md) names listen (the Spark: 8080, 8090, 47475, 47476 by nginx; the world PC: 8800; the GPU PC: 8300; the anchors' machine: 2222).
+- [ ] `sudo ss -ltnp`: on the home network only the ports [setup.md](setup.md) names listen (the Spark: 8080, 8090, 47475, 47476 by nginx; the world PC: 8800; the GPU PC: 8300, and 47480 as the gateway PC; the anchors' machine: 2222).
+- [ ] Once `./hbp fetch` and `./hbp up` have run: `./hbp check` says "...: the internet: ... can still reach the internet ...: you can close it now"; `./hbp offline` prints this machine's rules; `./hbp offline --apply` (sudo), then `./hbp check` says "closed", `curl -sS --max-time 5 https://example.org` from the host fails at once, `systemctl is-enabled hbp-offline` prints `enabled`, and after a reboot it is still closed and every container came back. The world PC: `./hbp compose exec -T world python -c "import socket; socket.create_connection(('1.1.1.1', 443), 5)"` fails too. On the Spark, the door still reaches the world PC, the anchors' machine and the gateway PC (the life lives on; "gateway PC: authenticated" stays green). `./hbp offline --undo` opens it again.
 
 **Spark**
 - [ ] PyTorch sees the GB10: `./hbp as-life python -c "import torch; print(torch.__version__, torch.cuda.is_available(), torch.cuda.get_arch_list())"` prints `True` and an architecture the GB10 runs (`sm_120` or `sm_121`); `./hbp logs life` names the CUDA device.
-- [ ] `./hbp check`: "life's network" internal, "life: the internet" refused, "life: the record" not in its container, "life's world key" its being token only, "writer: who may ask", "gateway's wall", "page: Docker's gateway" 403, "page: through the door" 401.
+- [ ] `./hbp check`: "life's network" internal, "life: the internet" refused, "life: the record" not in its container, "life's world key" its being token only, "writer: who may ask", "web relay" (its account and internal network), "gateway PC: reachable", "gateway PC: authenticated" (a wrong key refused), "life: the gateway PC" (no way of its own), "page: Docker's gateway" 403, "page: through the door" 401.
+- [ ] The door's upstreams are the world PC, the anchors' machine and the gateway PC and nothing else: `grep proxy_pass ~/.config/hbp/door.conf`; from the Spark's host, `nc -zv gpupc 47480` connects (the Spark's address) and from another PC of the house it does not (no answer: the gateway PC's firewall drops it).
 - [ ] The life's sandbox: `./hbp as-life sh -c 'id; umask; grep CapEff /proc/self/status; grep -o " /srv/hbp[^ ]*" /proc/self/mounts'` prints uid 10001, `0077`, `CapEff: 0000000000000000`, and of `/srv/hbp` only its own `/srv/hbp/life` and the read-only `/srv/hbp/models` mounted.
 - [ ] From another PC on the home network: `http://spark:8080/mind` asks for the page token and opens with it; `http://spark:8090` with the research token; `python -m brain.research alerts --life http://spark:8080 --token-file ...` answers; `curl -H 'Host: spark.example.com' http://spark:8080/api/research/alerts` is 403.
 - [ ] From off the home network (a phone on mobile data, if the Spark has a public IPv6 address or a forwarded port): nothing answers on 8080 or 8090.
-- [ ] Its computer: `./hbp owner python -m world.web_gateway search "how do clouds form" --socket /run/hbp-web/web.sock` answers from the house's SearXNG; `... open http://192.168.1.1/` is refused.
+- [ ] Its computer: `./hbp owner python -m world.web_gateway search "how do clouds form" --socket /run/hbp-web/web.sock` answers from the house's SearXNG on the gateway PC; `... open http://192.168.1.1/` is refused; `... search "what does <your name> think"` comes back with "someone" in its query, and the gateway PC's `./hbp compose exec -T gateway tail -2 /var/lib/hbp-web/web.jsonl` has no query and no address in it (only `op`, `who`, `count`, `sanitised`, `removed`).
 - [ ] The life's GPU, and where the self-change gate tests its changes (deploy/container/README.md, "The GPU"):
   - `./hbp setup spark` printed `The life's GPU: CDI (hbp.local/gpu=all, /etc/cdi/hbp-life.json): NVIDIA's spec without ...` (or "(it mounts nothing under /proc)"); keep that line: it says what NVIDIA's spec mounts under `/proc` on this machine. `ls -l /etc/cdi/hbp-life.json /usr/local/lib/hbp/cdi.py` (root's), `systemctl is-enabled hbp-cdi` prints `enabled`, `grep -c '"containerPath": "/proc' /etc/cdi/hbp-life.json` prints `0`;
   - `./hbp check` has "life's GPU" green (`CDI (...)`); `docker inspect --format '{{.HostConfig.Runtime}} {{json .HostConfig.DeviceRequests}}' $(./hbp compose ps -q life)` prints `runc` and `hbp.local/gpu=all`; `./hbp as-life grep ' /proc/' /proc/self/mountinfo` prints nothing of `/proc/driver/nvidia` (nothing at all with `hbp-life` loaded, or only what the kernel shows); `./hbp as-life nvidia-smi` and the PyTorch line above show the card;
@@ -438,6 +440,13 @@ Tick each on the machines themselves. The life is set up as containers now
 **GPU PC**
 - [ ] `./hbp logs features teacher asr`: each started on `cuda`; on the Spark, `./hbp check`'s system_check has "feature hosts" and "teacher host" green.
 
+**The gateway PC** (the 32 GB GPU PC: `./hbp setup gpu gateway --join ...`)
+- [ ] `./hbp logs web-net gateway`: "the Spark (192.168.1.x) alone may reach port 47480", "answering the Spark (...) on 0.0.0.0:47480, TLS 1.3 with a pre-shared key"; `./hbp logs searxng` prints nothing (Docker keeps no log of it).
+- [ ] `./hbp check`: "gateway's wall", "searxng" (its socket answers), "gateway: the house" (the Spark's address among those refused), "gateway: the internet" (reached), "gateway: its port" (47480/tcp), "gateway: who it answers" (the Spark alone; a try from this PC dropped), "gateway: what it keeps", "searxng's log" (none).
+- [ ] `./hbp compose exec -T web-net nft list table inet hbp_fence` has the Spark's address alone before `tcp dport 47480`, and its drop counter grows when another PC of the house tries `nc -zv gpupc 47480`.
+- [ ] On the Spark, `./hbp pair gateway --new`, then `./hbp setup gateway --join <NEW CODE>` and `./hbp up` here and `./hbp up` on the Spark: "gateway PC: authenticated" green again, and with only one of the two changed it is red ("did not let this house in").
+- [ ] Stop the gateway PC (`./hbp down` there): on the Spark the being's next look-up reads "its computer's connection is down: the gateway PC (...) did not answer", and its `web` row says so; `./hbp up` there and the next look-up answers.
+
 **Anchors' other machine**
 - [ ] `./hbp logs anchors`: "append-only" (else its volume's file system does not keep the attribute: put Docker's data on ext4 or xfs).
 - [ ] From the Spark: `./hbp record --net -- python -m brain.research.anchor check --root /srv/hbp/research --key /srv/hbp/record/.ssh/hbp-anchor --ssh hbp-anchor@anchors` through every anchor; `ssh ... hbp-anchor@anchors rm anchors.jsonl` refused.
@@ -459,7 +468,7 @@ Tick each on the machines themselves. The life is set up as containers now
 - [ ] `system_check.py --role ...` green, or each red understood.
 
 **World PC**
-- [ ] `get_godot.py` and `fetch_assets.py` run; the world started with `--asr` and `--library`; it printed both token files (0600).
+- [ ] `get_godot.py` run (and `own_assets.py`, if you have files of your own); the world started with `--asr` and `--library`; it printed both token files (0600).
 - [ ] The admin and being tokens copied to the Spark's `~/.config/hbp/` (`chmod 600`).
 - [ ] `system_check.py --role world ... --visitors-file world/visitors.json` green, "world joins" refusing all three.
 - [ ] The people's models answer (`--role phone` on each); `world.people_host` running if people act on their own.

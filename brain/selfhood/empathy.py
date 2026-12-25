@@ -42,7 +42,6 @@ from typing import Dict, List, Optional, Sequence
 
 import torch
 import torch.nn as nn
-import torch.nn.functional as F
 
 from .bonds import BOND_FEATURES, Friendship, friendship_of
 

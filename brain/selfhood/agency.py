@@ -33,7 +33,7 @@ that it feels them; it is a note on which corner of the appraisal space they occ
 
 from __future__ import annotations
 
-from typing import Dict, Optional
+from typing import Dict
 
 import torch
 import torch.nn as nn

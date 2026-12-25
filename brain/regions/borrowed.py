@@ -13,8 +13,9 @@ trained by rebuilding the frozen features from them — each slot decodes every 
 position and an ownership mask, the masks compete across slots, and the mixture must
 reproduce DINOv2's feature at that patch. Pixels are never rebuilt: the features
 already carry what the pixels meant. Temporal integration over the frames' scenes (with
-DINOv2's CLS token for each frame) gives the window's latent, and the identity head
-reads each slot as before.
+DINOv2's CLS token for each frame) gives the window's latent — in a brain that also
+hears, where audio-visual alignment trains it; without hearing the latent is the frames'
+scenes averaged — and the identity head reads each slot as before.
 
 **Hearing** (``BorrowedAuditoryCortex``) — a projector and a small transformer over
 Whisper's positions, giving the audio tokens. A character CTC head spells what was said
@@ -47,7 +48,7 @@ from ..config import Config
 from ..data.tokenizer import ByteTokenizer
 from . import frozen
 from ._encoder import build_encoder
-from .visual_cortex import SlotAttention, sincos_2d_position
+from .visual_cortex import SlotAttention, integrates, sincos_2d_position
 
 VISION, HEARING = frozen.VISION, frozen.HEARING
 
@@ -71,7 +72,11 @@ class BorrowedVisualCortex(nn.Module):
         self.feature_dim, self.side, self.patch_count = width, side, side * side
 
         self.patch_in = nn.Sequential(nn.LayerNorm(width), nn.Linear(width, dim))
-        self.cls_in = nn.Sequential(nn.LayerNorm(width), nn.Linear(width, dim))
+        # Temporal integration with the CLS: only where audio-visual alignment trains it
+        # (``visual_cortex.integrates``: a brain that also hears).
+        self.integrates = integrates(cfg)
+        if self.integrates:
+            self.cls_in = nn.Sequential(nn.LayerNorm(width), nn.Linear(width, dim))
         position = sincos_2d_position(side, side, dim)
         self.register_buffer("grid_position", position.unsqueeze(0), persistent=False)
         self.grouping = SlotAttention(dim=dim, num_slots=cfg.num_object_slots,
@@ -81,9 +86,10 @@ class BorrowedVisualCortex(nn.Module):
             nn.Linear(2 * dim, 2 * dim), nn.GELU(), nn.Linear(2 * dim, width + 1))
         self.recognition = nn.Sequential(
             nn.Linear(dim, dim), nn.GELU(), nn.Linear(dim, cfg.identity_dim))
-        self.scene_cls = nn.Parameter(torch.zeros(1, 1, dim))
-        self.scene_position = nn.Parameter(torch.randn(1, cfg.video_frames + 1, dim) * 0.02)
-        self.integrate = build_encoder(cfg, cfg.temporal_encoder_layers, rotary=False)
+        if self.integrates:
+            self.scene_cls = nn.Parameter(torch.zeros(1, 1, dim))
+            self.scene_position = nn.Parameter(torch.randn(1, cfg.video_frames + 1, dim) * 0.02)
+            self.integrate = build_encoder(cfg, cfg.temporal_encoder_layers, rotary=False)
 
     def _decode(self, slots: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
         """``slots [B, T, K, D]`` → rebuilt features ``[B, T, P, W]`` and the slots'
@@ -125,11 +131,15 @@ class BorrowedVisualCortex(nn.Module):
             previous = current
         slots = torch.stack(frame_slots, dim=1)
 
-        scenes = slots.mean(dim=2) + self.cls_in(cls)
-        sequence = torch.cat([self.scene_cls.expand(batch, -1, -1).to(scenes.dtype), scenes], 1)
-        sequence = sequence + self.scene_position[:, : frames + 1].to(scenes.dtype)
+        if self.integrates:
+            scenes = slots.mean(dim=2) + self.cls_in(cls)
+            sequence = torch.cat([self.scene_cls.expand(batch, -1, -1).to(scenes.dtype), scenes], 1)
+            sequence = sequence + self.scene_position[:, : frames + 1].to(scenes.dtype)
+            latent = self.integrate(sequence)[:, 0]
+        else:
+            latent = slots.mean(dim=2).mean(dim=1)
         result: Dict[str, torch.Tensor] = {
-            "latent": self.integrate(sequence)[:, 0],
+            "latent": latent,
             "slots": slots,
             "patch_attention": torch.stack(frame_attention, dim=1),
             "identity": F.normalize(self.recognition(slots), dim=-1),

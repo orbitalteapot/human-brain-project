@@ -109,25 +109,34 @@ class Furniture:
         """The height things stand at inside it (a shelf at a little under half its height)."""
         return round(0.45 * self.top, 3)
 
+    def _extent(self) -> Tuple[float, Tuple[float, float], float]:
+        """(top, centre, size), measured once for these boxes: asked for many times a tick
+        (every sight of it, every reach), and its boxes change only when the house is varied,
+        which gives it a new list (``world/variation.py``), never an edited one."""
+        boxes = self.boxes
+        cached = self.__dict__.get("_measured")
+        if cached is None or cached[0] is not boxes or cached[1] != len(boxes):
+            top = max(box[4] for box in boxes)
+            x0 = min(b[0] for b in boxes)
+            x1 = max(b[2] for b in boxes)
+            y0 = min(b[1] for b in boxes)
+            y1 = max(b[3] for b in boxes)
+            cached = (boxes, len(boxes), top, (0.5 * (x0 + x1), 0.5 * (y0 + y1)),
+                      max(x1 - x0, y1 - y0, top))
+            self.__dict__["_measured"] = cached
+        return cached[2], cached[3], cached[4]
+
     @property
     def top(self) -> float:
-        return max(box[4] for box in self.boxes)
+        return self._extent()[0]
 
     @property
     def center(self) -> Tuple[float, float]:
-        x0 = min(b[0] for b in self.boxes)
-        x1 = max(b[2] for b in self.boxes)
-        y0 = min(b[1] for b in self.boxes)
-        y1 = max(b[3] for b in self.boxes)
-        return (0.5 * (x0 + x1), 0.5 * (y0 + y1))
+        return self._extent()[1]
 
     @property
     def size(self) -> float:
-        x0 = min(b[0] for b in self.boxes)
-        x1 = max(b[2] for b in self.boxes)
-        y0 = min(b[1] for b in self.boxes)
-        y1 = max(b[3] for b in self.boxes)
-        return max(x1 - x0, y1 - y0, self.top)
+        return self._extent()[2]
 
 
 @dataclass
@@ -221,17 +230,28 @@ class Place:
                        lights=[replace(light) for light in self.lights], spots=dict(self.spots),
                        info=copy.deepcopy(self.info))
 
+    def _zone_index(self) -> Tuple[Tuple[Tuple[float, float, float, float, str], ...], Dict[str, Zone]]:
+        """The rooms' rectangles in order, and each room by name (its first rectangle), kept
+        while the list of rooms is the same one (a house's rooms never change in place)."""
+        zones = self.zones
+        cached = self.__dict__.get("_zones_index")
+        if cached is None or cached[0] is not zones or cached[1] != len(zones):
+            rects = tuple((*zone.rect, zone.name) for zone in zones)
+            by_name: Dict[str, Zone] = {}
+            for zone in zones:
+                by_name.setdefault(zone.name, zone)
+            cached = (zones, len(zones), rects, by_name)
+            self.__dict__["_zones_index"] = cached
+        return cached[2], cached[3]
+
     def zone_at(self, x: float, y: float) -> str:
-        for zone in self.zones:
-            if zone.contains(x, y):
-                return zone.name
+        for x0, y0, x1, y1, name in self._zone_index()[0]:
+            if x0 <= x <= x1 and y0 <= y <= y1:
+                return name
         return "away"
 
     def zone(self, name: str) -> Optional[Zone]:
-        for zone in self.zones:
-            if zone.name == name:
-                return zone
-        return None
+        return self._zone_index()[1].get(name)
 
     def furniture_by_id(self) -> Dict[str, Furniture]:
         return {f.id: f for f in self.furniture}

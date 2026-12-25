@@ -12,6 +12,12 @@ loopback, link-local, carrier-grade, benchmarking, multicast or reserved range. 
 inside the namespace stays open (Docker's own name server is there, 127.0.0.11). Neither
 the gateway nor SearXNG has CAP_NET_ADMIN: they cannot change it.
 
+Nothing of the house may open a connection into the namespace either (its input chain drops
+a new one from any of those ranges), with one exception on the gateway PC
+(``deploy/compose.gateway.yaml``): the Spark's address (``HBP_FENCE_FROM``) may reach the
+gateway's one port (``HBP_FENCE_PORT``), and the namespace may answer that connection, and
+only that one (``ct state established``): it still cannot open one to the Spark.
+
 ``--check`` sends a datagram to a few home addresses. Behind the wall the kernel refuses
 each at once (EPERM: only a local firewall's verdict gives that); anything else means the
 wall is not up, and the caller does not start (fail closed: its restart policy tries
@@ -22,11 +28,14 @@ SearXNG's image.
 from __future__ import annotations
 
 import errno
+import ipaddress
+import os
 import signal
 import socket
 import subprocess
 import sys
 from pathlib import Path
+from typing import Sequence
 
 #: What hbp-web-gateway.service denied (world/web_gateway.py UNIT_DENIED: a test keeps the
 #: three the same).
@@ -38,12 +47,43 @@ MARK = Path("/tmp/fenced")
 PROBES = (("192.168.255.254", 9), ("10.255.255.254", 9), ("172.31.255.254", 9))
 
 
-def ruleset() -> str:
+def spark_from(text: str = "") -> list:
+    """The Spark's addresses (``HBP_FENCE_FROM``, comma-separated): each an address, never a
+    range (a range would let more than the Spark in)."""
+    out = []
+    for word in (text if text else os.environ.get("HBP_FENCE_FROM", "")).replace(" ", ",").split(","):
+        if word.strip():
+            out.append(ipaddress.ip_address(word.strip()))
+    return out
+
+
+def ruleset(spark: Sequence = (), port: int = 0) -> str:
+    """The namespace's firewall; with ``spark`` and ``port`` (the gateway PC), the one way in."""
+    spark4 = sorted(str(a) for a in spark if a.version == 4)
+    spark6 = sorted(str(a) for a in spark if a.version == 6)
+    way_in, way_back = [], []
+    if port:
+        for family, found in (("ip", spark4), ("ip6", spark6)):
+            if found:
+                way_in.append(f"        {family} saddr {{ {', '.join(found)} }} tcp dport {port} accept")
+                way_back.append(f"        {family} daddr {{ {', '.join(found)} }} tcp sport {port} ct state established "
+                                "accept")
+        way_in.append(f"        tcp dport {port} counter drop")
     return "\n".join((
         f"table inet {TABLE} {{",
+        "    chain input {",
+        "        type filter hook input priority 0; policy accept;",
+        '        iif "lo" accept',
+        "        ct state established,related accept",
+        "        icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert, nd-router-advert } accept",
+        *way_in,
+        f"        ip saddr {{ {', '.join(DENIED_V4)} }} counter drop",
+        f"        ip6 saddr {{ {', '.join(DENIED_V6)} }} counter drop",
+        "    }",
         "    chain output {",
         "        type filter hook output priority 0; policy accept;",
         '        oif "lo" accept',
+        *way_back,
         f"        ip daddr {{ {', '.join(DENIED_V4)} }} counter reject with icmpx admin-prohibited",
         f"        ip6 daddr {{ {', '.join(DENIED_V6)} }} counter reject with icmpx admin-prohibited",
         "    }",
@@ -51,9 +91,19 @@ def ruleset() -> str:
         ""))
 
 
+def configured() -> str:
+    """This namespace's rules, from its environment (the gateway PC's Spark and port, if any)."""
+    port = int(os.environ.get("HBP_FENCE_PORT") or 0)
+    spark = spark_from()
+    if bool(port) != bool(spark):
+        raise SystemExit("[web-net] HBP_FENCE_FROM and HBP_FENCE_PORT go together (the Spark's address and the "
+                         "gateway's port)")
+    return ruleset(spark, port)
+
+
 def apply() -> int:
     subprocess.run(["nft", "delete", "table", "inet", TABLE], capture_output=True)
-    done = subprocess.run(["nft", "-f", "-"], input=ruleset(), text=True, capture_output=True)
+    done = subprocess.run(["nft", "-f", "-"], input=configured(), text=True, capture_output=True)
     if done.returncode != 0:
         print(f"[web-net] the firewall could not be set: {done.stderr.strip()}", file=sys.stderr, flush=True)
         return 1
@@ -61,8 +111,11 @@ def apply() -> int:
         print("[web-net] the firewall is set but a home address is not refused", file=sys.stderr, flush=True)
         return 1
     MARK.write_text("fenced\n")
+    spark = spark_from()
     print("[web-net] its computer's network: the public internet only (the house, the host and Docker's "
-          "networks refused); holding the namespace", flush=True)
+          "networks refused)" + (f"; the Spark ({', '.join(map(str, spark))}) alone may reach port "
+                                 f"{os.environ.get('HBP_FENCE_PORT')}" if spark else "")
+          + "; holding the namespace", flush=True)
     def stop(*_):
         raise SystemExit(0)
 
@@ -100,7 +153,7 @@ def main(argv) -> int:
     if argv[:1] == ["--check"]:
         return 0 if check() else 1
     if argv[:1] == ["--rules"]:
-        print(ruleset(), end="")
+        print(configured(), end="")
         return 0
     print(__doc__)
     return 2

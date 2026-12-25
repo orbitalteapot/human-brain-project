@@ -255,11 +255,26 @@ everything above, unchanged. See `docs/senses.md`.
 
 ## Speed (measured on one CPU core, x86, this container)
 
-| | |
-|---|---|
-| one being + the household, no rendering | about 1,800 ticks/s (360× real time); a simulated day in about 4 minutes |
-| one being, empty house | about 3,800 ticks/s |
-| a 224×224 view | about 15–22 ms; with the mirror in view about 28 ms |
+`python scripts/bench.py world` measures it (process time, the best of three runs, so other
+work on a shared machine is not counted). On this repository's 4-core machine, shared with
+other work, before and after the world was made faster without changing anything it
+computes (every observation, snapshot, belief, log line and scenario result hashes the same,
+and the rendered views are byte-identical):
+
+| | before | now |
+|---|---|---|
+| one being + the household, no rendering, 07:00 | 2,200 ticks/s | 4,100 ticks/s (820× real time) |
+| the same on a busy evening, 16:30 | 1,850 ticks/s | 3,000 ticks/s (600×: a simulated day in about two and a half minutes, from about four) |
+| a winter afternoon with a date and weather, the lamps lit | 1,700 ticks/s | 2,700 ticks/s |
+| one being, empty house | 4,500 ticks/s | 5,900 ticks/s |
+| a 224×224 view (rendering is most of the tick) | 9.3 ms a tick | 3.9 ms a tick |
+| one 224×224 view facing the hall mirror (two passes) | 24.5 ms | 5.8 ms |
+
+What changed: a person's routine no longer seeds a random generator every tick; furniture's
+measures and the rooms' lookups are kept; a look gathers the house's lights once, tests its
+points inline and passes over points plainly behind a narrow eye; line of sight keeps its
+wall arrays; the renderer colours the floor only below the horizon and the ceiling or sky
+only above, and paints a wall only on the rows it can cover, in place.
 
 ## Activities (API 2)
 

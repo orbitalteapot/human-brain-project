@@ -42,6 +42,7 @@ target (EMA copy) grows identically, so it computes what it did too.
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import dataclasses
 import time
@@ -86,11 +87,18 @@ class Growth:
     undo: Callable[[], None] = field(default=lambda: None, repr=False)
     undone: bool = False
     at: float = field(default_factory=time.time)
+    #: Without what grew, for a lesion (a context manager), and making it permanent
+    #: (widen: the units it is trying folded into the feed-forward).
+    lesion: Optional[Callable[[], object]] = field(default=None, repr=False)
+    settle: Callable[[], None] = field(default=lambda: None, repr=False)
 
     def take_back(self) -> None:
         if not self.undone:
             self.undo()
             self.undone = True
+
+    def without(self):
+        return self.lesion() if self.lesion is not None else contextlib.nullcontext()
 
     def row(self) -> Dict[str, object]:
         return {"kind": self.kind, "detail": self.detail, "parameters": self.parameters,
@@ -209,9 +217,19 @@ def deepen(trainer, budget: Optional[Budget] = None) -> Growth:
         detach_parameters(trainer, params)
         _record_config(trainer)
 
+    @contextlib.contextmanager
+    def lesion():
+        index = next(i for i, layer in enumerate(stack.layers) if layer is block)
+        del stack.layers[index]
+        try:
+            yield
+        finally:
+            stack.layers.insert(index, block)
+
     growth = Growth("deepen", f"its workspace grew from {before} to {before + 1} layers",
                     parameters=count, params=params, block=block, replica=replica,
-                    before={"layers": before}, after={"layers": before + 1}, undo=undo)
+                    before={"layers": before}, after={"layers": before + 1}, undo=undo,
+                    lesion=lesion)
     return _remember(trainer, growth)
 
 
@@ -223,31 +241,6 @@ def widen_step(hidden: int) -> int:
 def _extend_rows(tensor: torch.Tensor, rows: torch.Tensor, dim: int, fill=None) -> torch.Tensor:
     extra = tensor.index_select(dim, rows) if fill is None else fill
     return torch.cat([tensor, extra.to(tensor.dtype)], dim=dim)
-
-
-def _extend_moments(optimizer, param: nn.Parameter, old: torch.Size, source: torch.Tensor,
-                    dim: int) -> bool:
-    """The parameter's Adam moments laid out for its new shape. True when they were
-    extended (or it had none); False when they had to restart."""
-    state = optimizer.state.get(param)
-    if not state:
-        return True
-    plain = all(not torch.is_tensor(v) or v.numel() <= 1 or
-                (type(v) is torch.Tensor and v.shape == old and v.is_floating_point())
-                for v in state.values())
-    if not plain:
-        optimizer.state.pop(param, None)
-        return False
-    for key, value in list(state.items()):
-        if not torch.is_tensor(value) or value.numel() <= 1:
-            continue
-        if key == "exp_avg_sq" or key == "max_exp_avg_sq":
-            state[key] = _extend_rows(value, source, dim)        # the copied unit's scale
-        else:
-            shape = list(value.shape)
-            shape[dim] = source.numel()
-            state[key] = _extend_rows(value, source, dim, fill=value.new_zeros(shape))
-    return True
 
 
 def _shrink_moments(optimizer, param: nn.Parameter, size: int, dim: int) -> None:
@@ -264,13 +257,16 @@ def _set(param: nn.Parameter, value: torch.Tensor) -> None:
     param.data = value.contiguous()
 
 
-def _widen_ffn(ffn, new_gate: torch.Tensor, new_up: torch.Tensor) -> None:
-    """New units with these incoming weights, and outgoing weights of zero."""
+def _widen_ffn(ffn, new_gate: torch.Tensor, new_up: torch.Tensor,
+               new_down: Optional[torch.Tensor] = None) -> None:
+    """New units with these incoming weights, and these outgoing ones (zero by default)."""
     with torch.no_grad():
         gate, up, down = ffn.gate_proj.weight, ffn.up_proj.weight, ffn.down_proj.weight
+        if new_down is None:
+            new_down = down.new_zeros(down.shape[0], new_gate.shape[0])
         _set(gate, torch.cat([gate, new_gate.to(gate)], 0))
         _set(up, torch.cat([up, new_up.to(up)], 0))
-        _set(down, torch.cat([down, down.new_zeros(down.shape[0], new_gate.shape[0])], 1))
+        _set(down, torch.cat([down, new_down.to(down)], 1))
     hidden = down.shape[1]
     ffn.gate_proj.out_features = ffn.up_proj.out_features = hidden
     ffn.down_proj.in_features = hidden
@@ -284,10 +280,69 @@ def _narrow_ffn(ffn, hidden: int) -> None:
     ffn.down_proj.in_features = hidden
 
 
+def _trial(dim: int, new_gate: torch.Tensor, new_up: torch.Tensor, grad: bool) -> nn.Module:
+    """The units being tried, as a SwiGLU of their own (``SwiGLU.forward`` adds it)."""
+    from ..nn import SwiGLU
+
+    units = SwiGLU(dim, hidden=new_gate.shape[0])
+    with torch.no_grad():
+        units.to(device=new_gate.device, dtype=new_gate.dtype)
+        units.gate_proj.weight.copy_(new_gate)
+        units.up_proj.weight.copy_(new_up)
+        units.down_proj.weight.zero_()
+    for param in units.parameters():
+        param.requires_grad_(grad)
+    return units
+
+
+def _carry_moments(optimizer, main: nn.Parameter, old: torch.Size, extra: Optional[nn.Parameter],
+                   source: torch.Tensor, dim: int) -> bool:
+    """``main``'s Adam moments laid out for its new shape: its own entries kept; the new
+    entries the trial units' own (rescaled to ``main``'s step count, so their bias
+    correction stays right), or, for units never stepped, a first moment of zero and the
+    copied unit's second moment. False when they had to restart (an 8-bit state)."""
+    state = optimizer.state.get(main)
+    if not state:
+        return True
+    plain = all(not torch.is_tensor(v) or v.numel() <= 1 or
+                (type(v) is torch.Tensor and v.shape == old and v.is_floating_point())
+                for v in state.values())
+    if not plain:
+        optimizer.state.pop(main, None)
+        return False
+    theirs = optimizer.state.get(extra) if extra is not None else None
+    betas = next((g.get("betas", (0.9, 0.999)) for g in optimizer.param_groups
+                  if any(p is main for p in g["params"])), (0.9, 0.999))
+    step = float(state.get("step", 0) or 0)
+    for key, value in list(state.items()):
+        if not torch.is_tensor(value) or value.numel() <= 1:
+            continue
+        mine = theirs.get(key) if theirs else None
+        if torch.is_tensor(mine) and mine.dim() == value.dim():
+            beta = betas[1] if key in ("exp_avg_sq", "max_exp_avg_sq") else betas[0]
+            own = float(theirs.get("step", 0) or 0)
+            scale = (1 - beta ** step) / (1 - beta ** own) if own > 0 and step > 0 else 1.0
+            state[key] = torch.cat([value, (mine * scale).to(value.dtype)], dim=dim)
+        elif key in ("exp_avg_sq", "max_exp_avg_sq"):
+            state[key] = _extend_rows(value, source, dim)        # the copied unit's scale
+        else:
+            shape = list(value.shape)
+            shape[dim] = source.numel()
+            state[key] = _extend_rows(value, source, dim, fill=value.new_zeros(shape))
+    return True
+
+
 def widen(trainer, units: Optional[int] = None, budget: Optional[Budget] = None,
-          seed: int = 0, noise: float = 1e-2) -> Growth:
+          seed: int = 0, noise: float = 1e-2, fold: bool = True) -> Growth:
     """``units`` more hidden units in every workspace layer's feed-forward (by default a
-    quarter of the width, at least 64), the outputs unchanged at the moment of growth."""
+    quarter of the width, at least 64), the outputs unchanged at the moment of growth.
+
+    ``fold=False``: the units are tried first as a SwiGLU of their own beside each layer's
+    (``growth.params`` are theirs alone, so a night can train only them, and
+    ``growth.without()`` silences them for a lesion); ``growth.settle()`` folds them into
+    the feed-forward, moments and all. ``fold=True`` folds at once."""
+    from ..optim import attach_parameters, detach_parameters
+
     stack = workspace(trainer.model)
     ffns = [_swiglu(layer) for layer in stack.layers]
     if any(f is None for f in ffns):
@@ -295,6 +350,8 @@ def widen(trainer, units: Optional[int] = None, budget: Optional[Budget] = None,
     hidden = ffns[0].down_proj.in_features
     if any(f.down_proj.in_features != hidden for f in ffns):
         raise Refused("its workspace's layers are not all the same width")
+    if any(f._modules.get("extra") is not None for f in ffns):
+        raise Refused("its workspace is already trying new units")
     dim = ffns[0].down_proj.out_features
     units = int(units or widen_step(hidden))
     ceiling = int(MAX_WIDTH_RATIO * default_hidden(dim))
@@ -308,7 +365,7 @@ def widen(trainer, units: Optional[int] = None, budget: Optional[Budget] = None,
     generator = torch.Generator().manual_seed(int(seed))
     target = _target_workspace(trainer)
     replicas = [_swiglu(layer) for layer in target.layers] if target is not None else []
-    restarted = 0
+    rows_of: List[torch.Tensor] = []
     for index, ffn in enumerate(ffns):
         rows = torch.randint(0, hidden, (units,), generator=generator)
         gate, up = ffn.gate_proj.weight, ffn.up_proj.weight
@@ -316,34 +373,81 @@ def widen(trainer, units: Optional[int] = None, budget: Optional[Budget] = None,
             gate.detach().float().std()) * noise
         up_noise = torch.randn(units, up.shape[1], generator=generator) * float(
             up.detach().float().std()) * noise
-        rows_here = rows.to(gate.device)
-        olds = {id(p): p.shape for p in (gate, up, ffn.down_proj.weight)}
+        rows = rows.to(gate.device)
+        rows_of.append(rows)
         with torch.no_grad():
-            new_gate = gate.index_select(0, rows_here) + gate_noise.to(gate)
-            new_up = up.index_select(0, rows_here) + up_noise.to(up)
-        _widen_ffn(ffn, new_gate, new_up)
-        for param, dim_ in ((ffn.gate_proj.weight, 0), (ffn.up_proj.weight, 0), (ffn.down_proj.weight, 1)):
-            if not _extend_moments(trainer.optimizer, param, olds[id(param)], rows_here, dim_):
-                restarted += 1
+            new_gate = gate.index_select(0, rows) + gate_noise.to(gate)
+            new_up = up.index_select(0, rows) + up_noise.to(up)
+        ffn.extra = _trial(dim, new_gate, new_up, grad=True)
         if index < len(replicas) and replicas[index] is not None:
-            _widen_ffn(replicas[index], new_gate, new_up)   # its slow copy: the same new units
-    _record_config(trainer)
+            replicas[index].extra = _trial(dim, new_gate, new_up, grad=False)   # the slow copy's
+    params = [p for f in ffns for p in f.extra.parameters()]
+    attach_parameters(trainer, params)
+    state = {"folded": False, "restarted": 0}
+    growth = Growth("widen", f"its workspace's feed-forward grew from {hidden} to {hidden + units} "
+                             f"units in each of {len(ffns)} layers",
+                    parameters=count, params=params, before={"ffn_hidden": hidden},
+                    after={"ffn_hidden": hidden + units})
 
-    def undo() -> None:
-        for ffn in ffns:
-            _narrow_ffn(ffn, hidden)
-            for param, dim_ in ((ffn.gate_proj.weight, 0), (ffn.up_proj.weight, 0), (ffn.down_proj.weight, 1)):
-                _shrink_moments(trainer.optimizer, param, hidden, dim_)
+    def settle() -> None:
+        if state["folded"] or growth.undone:
+            return
+        for ffn, rows in zip(ffns, rows_of):
+            extra = ffn.extra
+            olds = (ffn.gate_proj.weight.shape, ffn.up_proj.weight.shape, ffn.down_proj.weight.shape)
+            _widen_ffn(ffn, extra.gate_proj.weight.detach(), extra.up_proj.weight.detach(),
+                       extra.down_proj.weight.detach())
+            for main, old, mine, dim_ in ((ffn.gate_proj.weight, olds[0], extra.gate_proj.weight, 0),
+                                          (ffn.up_proj.weight, olds[1], extra.up_proj.weight, 0),
+                                          (ffn.down_proj.weight, olds[2], extra.down_proj.weight, 1)):
+                if not _carry_moments(trainer.optimizer, main, old, mine, rows, dim_):
+                    state["restarted"] += 1
         for replica in replicas:
-            if replica is not None:
-                _narrow_ffn(replica, hidden)
+            if replica is not None and replica._modules.get("extra") is not None:
+                extra = replica.extra
+                _widen_ffn(replica, extra.gate_proj.weight.detach(), extra.up_proj.weight.detach(),
+                           extra.down_proj.weight.detach())
+                del replica.extra
+        for ffn in ffns:
+            del ffn.extra
+        detach_parameters(trainer, params)
+        state["folded"] = True
+        growth.restarted = state["restarted"]
+        if growth.restarted:
+            growth.detail += f"; {growth.restarted} tensors' 8-bit moments restarted"
         _record_config(trainer)
 
-    note = f"; {restarted} tensors' 8-bit moments restarted" if restarted else ""
-    growth = Growth("widen", f"its workspace's feed-forward grew from {hidden} to {hidden + units} "
-                             f"units in each of {len(ffns)} layers{note}",
-                    parameters=count, before={"ffn_hidden": hidden}, after={"ffn_hidden": hidden + units},
-                    restarted=restarted, undo=undo)
+    def undo() -> None:
+        if not state["folded"]:
+            for module in [*ffns, *[r for r in replicas if r is not None]]:
+                if module._modules.get("extra") is not None:
+                    del module.extra
+            detach_parameters(trainer, params)
+        else:
+            for ffn in ffns:
+                _narrow_ffn(ffn, hidden)
+                for param, dim_ in ((ffn.gate_proj.weight, 0), (ffn.up_proj.weight, 0),
+                                    (ffn.down_proj.weight, 1)):
+                    _shrink_moments(trainer.optimizer, param, hidden, dim_)
+            for replica in replicas:
+                if replica is not None:
+                    _narrow_ffn(replica, hidden)
+        _record_config(trainer)
+
+    @contextlib.contextmanager
+    def lesion():
+        held = [(ffn, ffn._modules.pop("extra", None)) for ffn in ffns]
+        try:
+            yield
+        finally:
+            for ffn, extra in held:
+                if extra is not None:
+                    ffn._modules["extra"] = extra
+
+    growth.undo, growth.settle, growth.lesion = undo, settle, lesion
+    _record_config(trainer)
+    if fold:
+        settle()
     return _remember(trainer, growth)
 
 
@@ -386,11 +490,13 @@ def memory_full(trainer, stores: Sequence = ()) -> bool:
 
 # ------------------------------------------------------------------ any
 def grow(trainer, kind: str, budget: Optional[Budget] = None, stores: Sequence = (),
-         seed: int = 0) -> Growth:
+         seed: int = 0, fold: bool = True) -> Growth:
+    """``fold=False``: a widening is tried first (``widen``); every kind is settled by
+    ``growth.settle()`` (a no-op for the others)."""
     if kind == "deepen":
         return deepen(trainer, budget)
     if kind == "widen":
-        return widen(trainer, budget=budget, seed=seed)
+        return widen(trainer, budget=budget, seed=seed, fold=fold)
     if kind == "memory":
         return grow_memory(trainer, stores, budget=budget)
     raise Refused(f"no such growth: {kind!r}")

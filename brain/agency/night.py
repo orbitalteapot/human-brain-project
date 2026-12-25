@@ -246,7 +246,7 @@ def tune_phase(trainer, journal, corpus, tuner, episodic=None, self_model=None,
             # The owner's growth plan, never the being's: only the owner's commands write it.
             from ..growth.owner import tonight as owners_step
 
-            asked = owners_step(trainer, checkpoint, tuner.budget, stores, record=record)
+            asked = owners_step(trainer, checkpoint, tuner.budget, stores, record=record, fold=False)
         if asked:
             plan, why = "steady", "training what the owner's growth added"
         else:
@@ -254,7 +254,7 @@ def tune_phase(trainer, journal, corpus, tuner, episodic=None, self_model=None,
                                      stores=stores)
         grown = len(getattr(trainer, "growths", []))
         report = tune(trainer, plan, journal, corpus, episodic, self_model, minutes=minutes,
-                      since=since, budget=tuner.budget, **options)
+                      since=since, budget=tuner.budget, trained=asked, **options)
         if report.get("slept"):
             tuner.credit(plan, report)
         # Whatever grew it, the brain the night ends with must fit the budget it measured.

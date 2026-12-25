@@ -1,11 +1,12 @@
-# Placeholder geometry for furniture and things: clean, proportioned, lit like real objects,
-# used whenever a fetched model is missing. Every function returns a Node3D whose origin is
-# the object's footprint centre on the floor (furniture) or its bottom centre (things).
+# The house's own furniture and things: clean, proportioned, lit like real objects, drawn
+# unless the owner registered a model of their own for the piece (own_assets.py). Every
+# function returns a Node3D whose origin is the object's footprint centre on the floor
+# (furniture) or its bottom centre (things).
 extends RefCounted
 
 const C = preload("res://scripts/consts.gd")
 
-# The plan heading each oriented placeholder is drawn facing. A piece facing elsewhere (an
+# The plan heading each oriented piece is drawn facing. A piece facing elsewhere (an
 # imported home's, or one turned by the importer) is drawn the same way and turned.
 const BUILT_FACING := {"sofa": -PI / 2.0, "counter": -PI / 2.0, "sink": -PI / 2.0, "television": PI / 2.0,
 	"fire": 0.0, "fridge": -PI / 2.0, "oven": -PI / 2.0, "dishwasher": -PI / 2.0, "washer": -PI / 2.0,

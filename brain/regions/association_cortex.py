@@ -11,7 +11,7 @@ as a heatmap, and what tells the inquiry cortex which word has nothing to point 
 
 from __future__ import annotations
 
-from typing import Dict, Optional, Tuple
+from typing import Dict, Optional
 
 import torch
 import torch.nn as nn
@@ -73,14 +73,3 @@ class AssociationCortex(nn.Module):
             # which is what makes it worth asking about.
             "binding_strength": attention.max(dim=-1).values,
         }
-
-    def ground_text_to_objects(
-        self, object_slots: torch.Tensor, text_latent: torch.Tensor
-    ) -> Tuple[torch.Tensor, torch.Tensor]:
-        """Utterance-level grounding, kept for whole-window comparisons."""
-        slots = object_slots.mean(dim=1) if object_slots.dim() == 4 else object_slots
-        keys = F.normalize(self.object_projector(slots), dim=-1)
-        query = F.normalize(self.word_query(text_latent), dim=-1).unsqueeze(1)
-        attention = torch.einsum("bqd,bkd->bqk", query, keys).softmax(dim=-1)
-        grounded = torch.einsum("bqk,bkd->bqd", attention, slots).squeeze(1)
-        return grounded, attention.squeeze(1)

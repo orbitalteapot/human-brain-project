@@ -62,10 +62,9 @@ import datetime as dt
 import json
 import math
 import random
-import re
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple, Union
+from typing import Dict, Iterable, List, Optional, Sequence, Tuple, Union
 
 from ..agency import practice as P
 from ..selfhood.metacognition import confidence_auroc

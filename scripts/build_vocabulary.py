@@ -66,6 +66,11 @@ from brain.data.subvocab import (  # noqa: E402
     Respeller, SubVocabTokenizer, SubVocabulary, _Vocabulary, always_kept, fingerprint,
     load_teacher_tokenizer, select_kept,
 )
+# One cut for this script and the devices that count shards of it (the ``vocab_count``
+# task): cuts after a line break followed by visible text, so a run of blank lines —
+# which byte-level pre-tokenizers keep together as one token — is never split, and a
+# count made here and one made elsewhere are of the same pieces.
+from brain.distributed.tasks import split_pieces  # noqa: E402
 
 PROSE = {".txt", ".text", ".md"}
 SUBTITLES = {".srt", ".vtt"}
@@ -73,7 +78,6 @@ TRANSCRIPTS = {".jsonl"}
 READABLE = PROSE | SUBTITLES | TRANSCRIPTS
 
 _BLOCK_CHARS = 1 << 20      # read this much at a time, as the text loader does
-_PIECE_CHARS = 1 << 16      # and encode it in pieces this size, as one parallel batch
 THRESHOLDS = (1, 2, 3, 5, 10, 20, 50, 100, 1000)
 
 
@@ -186,25 +190,6 @@ def read_text(path: Path) -> Iterator[str]:
             yield from _prose(path)
     except OSError as error:
         print(f"  skipped {path}: {error}", file=sys.stderr)
-
-
-def split_pieces(text: str, size: int = _PIECE_CHARS) -> List[str]:
-    """Cut a block into pieces for one parallel batch encode.
-
-    Cuts go after a line break that is followed by visible text, so a run of blank
-    lines — which byte-level pre-tokenizers keep together as one token — is never split.
-    """
-    pieces = []
-    start = 0
-    while len(text) - start > size:
-        cut = start + size
-        while cut < len(text) and not (text[cut - 1] == "\n" and not text[cut].isspace()):
-            cut += 1
-        pieces.append(text[start:cut])
-        start = cut
-    if start < len(text):
-        pieces.append(text[start:])
-    return pieces
 
 
 # ------------------------------------------------------------------ counting

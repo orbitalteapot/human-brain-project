@@ -36,7 +36,6 @@ and conflating them would quietly lose the second dimension.
 
 from __future__ import annotations
 
-import math
 from typing import Optional, Tuple
 
 import torch
@@ -126,7 +125,13 @@ class SwiGLU(nn.Module):
         self.dropout = nn.Dropout(dropout)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        return self.dropout(self.down_proj(F.silu(self.gate_proj(x)) * self.up_proj(x)))
+        out = self.down_proj(F.silu(self.gate_proj(x)) * self.up_proj(x))
+        # Units a night is still trying (brain/growth/ops.py's widen): their own SwiGLU,
+        # added until they are folded into this one or taken out again.
+        extra = self._modules.get("extra")
+        if extra is not None:
+            out = out + extra.down_proj(F.silu(extra.gate_proj(x)) * extra.up_proj(x))
+        return self.dropout(out)
 
 
 def resize_feedforward(stack: nn.Module, hidden: int) -> int:

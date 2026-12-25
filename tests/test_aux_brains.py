@@ -359,7 +359,10 @@ def test_entry_points_offer_aux_brains_with_one_flag():
         assert "consult=consult" in source, script
 
 
-def test_a_vanished_aux_brain_is_quickly_empty_and_comes_back(cluster, llama, capsys):
+@pytest.mark.parametrize("crash_after", [0.3, 1.0], ids=["idle", "loaded"])
+def test_a_vanished_aux_brain_is_quickly_empty_and_comes_back(cluster, llama, capsys, crash_after):
+    """``loaded``: the phone goes 0.7 s later, as a machine busy with other work is late to
+    everything."""
     url = f"http://127.0.0.1:{llama.server_port}"
     device, code = cluster.pair("phone")
     options = dict(coordinator=cluster.coordinator.address, heartbeat=0.3,
@@ -377,15 +380,17 @@ def test_a_vanished_aux_brain_is_quickly_empty_and_comes_back(cluster, llama, ca
     started = time.monotonic()
     assert brain.complete("hi") == ""
     assert time.monotonic() - started < 1.0
-    # Mid-request: the answer never comes, and the self is told within the grace period.
-    llama.delay = 3.0
+    # Mid-request: the answer never comes, and the self is told within the grace period
+    # (2 s after the phone went): long before the answer would have come (10 s), however
+    # loaded the machine (an answer due at 3 s left 0.4 s to spare).
+    llama.delay = 10.0
     second = Worker(code, workdir=cluster.registry.path.parent / "w2", **options).start()
     cluster.workers.append(second)
     assert wait_for(lambda: brain.available, timeout=5)
-    threading.Timer(0.3, second.crash).start()
+    threading.Timer(crash_after, second.crash).start()
     started = time.monotonic()
     assert brain.complete("hi") == ""
-    assert time.monotonic() - started < 3.0
+    assert time.monotonic() - started < 8.0
     llama.delay = 0.0
 
     third = Worker(code, workdir=cluster.registry.path.parent / "w3", **options).start()

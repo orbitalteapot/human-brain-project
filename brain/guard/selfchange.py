@@ -75,6 +75,7 @@ from . import containment
 ONLINE: Tuple[str, ...] = (
     "world/web_gateway.py",
     "world/web_privacy.py",
+    "world/web_remote.py",
     "world/web-blocklist.txt",
     "deploy/web-gateway.toml.example",
     "deploy/searxng/",

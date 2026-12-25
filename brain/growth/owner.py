@@ -13,9 +13,11 @@ they can ask for the largest brain the resources now allow:
   checkpoint (``<checkpoint>.growth.json``). Each night, before it tunes, the night takes
   the next step (``tonight``): one layer, a quarter more width, or half again the
   memory — each function-preserving and checked against the budget measured that night
-  (a step that no longer fits waits, and says so). The round that follows trains the new
-  capacity under sleep's guard; the guard may undo the round's weights, never the
-  growth: the owner asked for it, and a grown part at birth computes nothing new.
+  (a step that no longer fits waits, and says so). The round that follows trains what it
+  added on its rows read as moments (the night's text never reaches the workspace) under
+  sleep's guard; the guard may undo the round's weights, never the growth, and no lesion
+  judges it: the owner asked for it, and a grown part at birth computes nothing new. The
+  life's days train it further.
 * **Never shrinks.** A plan's target is never below the brain's current size in any
   dimension, and nothing here takes anything away.
 * **Keeps its identity.** The brain is the same brain, grown: the checks of
@@ -218,17 +220,23 @@ def ask(checkpoint: Path, cfg, budget: Budget, per_night: int = 1,
 
 
 def _current(trainer) -> Shape:
+    """The brain's shape now, units on trial included (they are folded in by morning)."""
     stack = ops.workspace(trainer.model)
     ffn = ops._swiglu(stack.layers[-1])
-    return Shape(len(stack.layers), ffn.down_proj.in_features if ffn is not None else 0,
-                 int(trainer.cfg.episodic_capacity),
+    hidden = 0
+    if ffn is not None:
+        trial = ffn._modules.get("extra")
+        hidden = ffn.down_proj.in_features + (trial.down_proj.in_features if trial is not None else 0)
+    return Shape(len(stack.layers), hidden, int(trainer.cfg.episodic_capacity),
                  sum(p.numel() for p in trainer._trainable))
 
 
 def tonight(trainer, checkpoint: Path, budget: Optional[Budget] = None, stores: Sequence = (),
             record: Optional[Callable[[Dict[str, object]], None]] = None,
-            log: Callable[[str], None] = print) -> List[ops.Growth]:
-    """Tonight's steps of the owner's plan, if one is waiting. Returns what grew."""
+            log: Callable[[str], None] = print, fold: bool = True) -> List[ops.Growth]:
+    """Tonight's steps of the owner's plan, if one is waiting. Returns what grew.
+    ``fold=False``: new units stay beside the feed-forward until ``settle()`` (the night
+    trains them alone on its moments first, ``tuning.tune(trained=...)``)."""
     path = plan_path(checkpoint)
     plan = OwnerPlan.load(path)
     if plan is None or plan.status != "growing":
@@ -245,7 +253,7 @@ def tonight(trainer, checkpoint: Path, budget: Optional[Budget] = None, stores: 
         try:
             if kind == "widen":
                 units = min(ops.widen_step(now.hidden), target.hidden - now.hidden)
-                growth = ops.widen(trainer, units=units, budget=budget, seed=len(plan.done))
+                growth = ops.widen(trainer, units=units, budget=budget, seed=len(plan.done), fold=fold)
             elif kind == "memory":
                 growth = ops.grow_memory(trainer, stores,
                                          capacity=min(ops.memory_step(now.capacity), target.capacity),

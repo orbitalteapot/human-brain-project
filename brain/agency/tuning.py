@@ -23,13 +23,18 @@ at the moment it grows): its workspace gains a layer born as the identity (``gro
 its workspace's feed-forward gains units whose outgoing weights start at zero
 (``widen``), or its episodic stores may hold more (``remember``, only when they are
 nearly full). The optimizer keeps every existing parameter's statistics; the slow-moving
-target copy grows with it. If the round that follows is not kept, the growth is taken
-out again. Growth is only considered once ordinary tuning has stopped helping —
-capacity is what it asks for when practice no longer pays — and the ways to grow are
-chosen among by the same credit as every plan: untried first, then by what each did
-for it. Never past ``max_layers``, the widest a feed-forward may be, or the memory
-budget; the operations measure that budget themselves, so a tuner cannot talk them
-past it.
+target copy grows with it. The night's text steps never pass through the workspace, so
+the round reads its rows as *moments* too, as the connect phase does
+(``brain/connectome_training.py``): after every text step, a step on the same rows that
+moves only what grew (the new layer, or the new units, tried as a feed-forward of their
+own until they are kept). A layer or units stay only if the round is kept and held-out
+moments are better with them than without them (a lesion); then the units are folded
+into the feed-forward. Otherwise the growth is taken out again. Growth is only
+considered once ordinary tuning has stopped helping — capacity is what it asks for when
+practice no longer pays — and the ways to grow are chosen among by the same credit as
+every plan: untried first, then by what each did for it. Never past ``max_layers``, the
+widest a feed-forward may be, or the memory budget; the operations measure that budget
+themselves, so a tuner cannot talk them past it.
 
 **The memory budget is measured, never assumed** (``brain/growth/budget.py``): the core
 device's memory, less what stays resident beside the training state and a headroom,
@@ -44,8 +49,10 @@ from __future__ import annotations
 import math
 import random
 from dataclasses import asdict, dataclass, field
+from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
+import torch
 import torch.nn as nn
 
 
@@ -306,11 +313,27 @@ def _set_lr(trainer, base: List[float], scale: float) -> None:
         group["lr"] = b * factors[min(i, len(factors) - 1)]
 
 
+def _held_out_moments(trainer, journal, corpus, options) -> List[torch.Tensor]:
+    """Held-out windows of the ordinary corpus, as the round's guard draws them."""
+    from .sleep import corpus_paths, held_out_windows
+
+    paths = corpus_paths(Path(corpus), Path(journal))
+    return held_out_windows(paths, trainer.cfg, int(options["sequence_length"]),
+                            int(options.get("eval_windows", 32)), int(options.get("seed", 0)))
+
+
 def tune(trainer, plan_name: str, journal, corpus, episodic=None, self_model=None,
-         run: Optional[Callable] = None, budget=None, stores=(), **options) -> Dict[str, object]:
+         run: Optional[Callable] = None, budget=None, stores=(), trained=(),
+         **options) -> Dict[str, object]:
     """One round of the plan: grow if it says so, train with sleep's guard, keep or undo.
-    ``budget``: the tuner's measured budget (the operation measures again, and the tighter
-    holds); ``stores``: the episodic stores a ``remember`` round grows with the trainer's."""
+
+    What grew is trained on the round's rows read as moments (the module docstring) and
+    kept only if the round is and a lesion on held-out moments says it helps: ``lesion``
+    is the held-out moment loss without it minus with it. ``budget``: the tuner's
+    measured budget (the operation measures again, and the tighter holds); ``stores``: the
+    episodic stores a ``remember`` round grows with the trainer's; ``trained``: growths
+    the owner asked for tonight, trained the same way but never judged or taken out."""
+    from ..connectome_training import alongside, held_out_loss, moments_step, reading_gate
     from ..growth import ops
     from .sleep import sleep
 
@@ -320,28 +343,61 @@ def tune(trainer, plan_name: str, journal, corpus, episodic=None, self_model=Non
     growth = None
     if plan.grow:
         try:
-            growth = ops.grow(trainer, plan.grow, budget=budget, stores=[episodic, *stores],
-                              seed=trainer.steps)
+            # A layer through this module's ``grow`` (which measures for itself, with the
+            # trainer's own measuring options); units and memory through the operations.
+            growth = (grow(trainer) if plan.grow == "deepen" else
+                      ops.grow(trainer, plan.grow, budget=budget, stores=[episodic, *stores],
+                               seed=trainer.steps, fold=False))
         except ops.Refused as refused:
             return {"plan": plan_name, "slept": False, "kept": False, "grew": False,
                     "reason": f"it did not grow: {refused}",
                     "workspace_layers": len(trainer.model.prefrontal_cortex.workspace.layers)}
+    owners = [g for g in trained if g is not None and not g.undone]
+    learning = [p for g in ([growth] if growth is not None else []) + owners for p in g.params]
     layers = len(trainer.model.prefrontal_cortex.workspace.layers)
+    seen: List[float] = []
+    gate = None
     try:
         _set_lr(trainer, base, plan.lr_scale)
         options.setdefault("max_steps", plan.steps)
         options.setdefault("journal_share", plan.journal_share)
-        report = run(trainer, journal, corpus, episodic, self_model, **options)
+        if not learning:
+            report = run(trainer, journal, corpus, episodic, self_model, **options)
+        else:
+            # Moments need two rows at least for the world model's prediction of the next.
+            options.setdefault("sequence_length",
+                               max(2, min(int(trainer.cfg.sequence_length), 4)))
+            gate = reading_gate(trainer)
+            with alongside(trainer, lambda rows: moments_step(trainer, rows, gate, learning)) as seen:
+                report = run(trainer, journal, corpus, episodic, self_model, **options)
     except BaseException:
         if growth is not None:
             ungrow(trainer, growth)
+        for asked in owners:              # the owner's growth stays: as it was asked
+            asked.settle()
         raise
     finally:
         _set_lr(trainer, base, 1.0)
-    if growth is not None and not report.get("kept"):
+    if growth is not None and report.get("kept") and growth.params:
+        held_out = _held_out_moments(trainer, journal, corpus, options)
+        batch = int(options.get("batch_size", 4))
+        with_it = held_out_loss(trainer, held_out, gate, batch)
+        with growth.without():
+            without = held_out_loss(trainer, held_out, gate, batch)
+        report["lesion"] = without - with_it
+        report["moment_loss_trained"] = (seen[0], seen[-1]) if seen else None
+        if not report["lesion"] > 0.0:
+            ungrow(trainer, growth)
+    elif growth is not None and not report.get("kept"):
         ungrow(trainer, growth)
+    if growth is not None and not growth.undone:
+        growth.settle()                   # widened units folded into the feed-forward
+    for asked in owners:
+        asked.settle()
+    if owners and seen:
+        report.setdefault("moment_loss_trained", (seen[0], seen[-1]))
     report["plan"] = plan_name
-    report["grew"] = bool(growth is not None and report.get("kept"))
+    report["grew"] = bool(growth is not None and not growth.undone)
     if growth is not None:
         report["growth"] = growth.row()
     report["workspace_layers"] = len(trainer.model.prefrontal_cortex.workspace.layers)

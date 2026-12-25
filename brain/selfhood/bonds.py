@@ -50,9 +50,9 @@ import math
 import os
 import re
 import time
-from dataclasses import asdict, dataclass, field, fields
+from dataclasses import asdict, dataclass, fields
 from pathlib import Path
-from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple, Union
+from typing import Callable, Dict, List, Optional, Tuple, Union
 
 #: What a bond gives the brain, per person token (``empathy.SocialCortex``): whether it
 #: knows them at all, then the bond's numbers (trust centred on 0).

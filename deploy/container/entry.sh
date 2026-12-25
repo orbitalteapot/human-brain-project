@@ -88,6 +88,14 @@ gateway)
     python "$CODE/deploy/container/fence.py" --check
     exec python -m world.web_gateway serve --config /etc/hbp/web-gateway.toml "$@"
     ;;
+web-relay)
+    # On the Spark, when its computer's gateway runs on another PC (world/web_remote.py): the
+    # gateway's own socket for the life and the owner, the names stripped here, the look-ups
+    # asked of the gateway PC over TLS with the pre-shared key, through the door. No firewall to
+    # check: its network is internal, and the door's one port for it leads to the gateway PC.
+    umask 0027
+    exec python -m world.web_gateway serve --config /etc/hbp/web-gateway.toml "$@"
+    ;;
 web-names)
     # The names the gateway strips (docs/computer.md), written again whenever the
     # participants registry or the household changes.
@@ -173,7 +181,7 @@ run)
 help|*)
     cat <<EOF
 This image is run by ./hbp (deploy/compose.yaml); its roles: life, as-life, gate, writer, page,
-web-net, gateway, web-names, clock, provision, coordinator, features, teacher, asr,
+web-net, gateway, web-relay, web-names, clock, provision, coordinator, features, teacher, asr,
 library, people, reference-world, world, run COMMAND. See docs/setup.md.
 EOF
     [ "$role" = help ] || exit 2

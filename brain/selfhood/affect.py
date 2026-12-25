@@ -35,7 +35,7 @@ Training is self-supervised twice over. Affect must predict its own appraisal va
 one step ahead, using labels that arrive for free a step later; and where speech is
 present it must predict the prosody of what was heard, which is measurable directly
 from the waveform. The second objective is what the original design intended
-``prosody_weight`` for and never wired.
+``prosody_weight`` for; that config field weights it (``SelfWeights.prosody``).
 """
 
 from __future__ import annotations

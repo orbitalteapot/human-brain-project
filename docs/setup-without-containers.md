@@ -17,7 +17,7 @@ you visit as a person in its world. The people of the house (Marit, Tobias, Ingr
 the housemate who lives there) talk
 through small models on **phones or small PCs**. Everything stays on your home network:
 **the being's world never reaches the internet** (only you, at set-up, download software,
-weights and assets). The one door is the being's own computer on the study desk: sitting
+weights and corpora). The one door is the being's own computer on the study desk: sitting
 there, it may search and read pages through a **read-only web gateway** on the Spark
 (names stripped first, every look-up in the research record; [computer.md](computer.md),
 step 6).
@@ -27,10 +27,9 @@ step 6).
 *The owner's view (the Godot visit client, 1280×720), and below the being's own eyes at
 the same moment (512×512, what goes to DINOv2): it stands before the hall mirror, a red
 spot on its forehead, fair-skinned, blond and blue-eyed as the owner chose
-(`world/being.json`). Rendered here in the **placeholder house** (no fetched assets,
-Godot's OpenGL renderer on the CPU under Xvfb); on the world PC `fetch_assets.py` replaces
-every surface and piece of furniture with CC0 scans, and Forward+ adds global
-illumination. `python scripts/screenshots.py --out docs` makes both again.*
+(`world/being.json`). The house as the project draws it, rendered by Godot's full
+renderer (Forward+ on Vulkan; on a CPU here, Mesa's lavapipe under Xvfb).
+`python scripts/screenshots.py --out docs --xvfb --scene mirror` makes both again.*
 
 ![What the being sees: itself in the mirror, the mark on its forehead](life-eye-mirror.png)
 
@@ -112,7 +111,7 @@ pip install -r requirements.txt
 
 ```bash
 python world/realistic/get_godot.py                       # Godot 4 (SHA-512 checked) into world/realistic/bin/
-python world/realistic/fetch_assets.py                    # CC0 materials, sky, furniture (2K); --res 4k with 16 GB VRAM
+python world/realistic/own_assets.py                      # only if you put files of your own in world/realistic/assets/
 # the phones' addresses go into world/household.json, each person's "mind" (step 3)
 GODOT=$(python world/realistic/get_godot.py --print)
 python -m world.library serve --root /mnt/nas/library --port 8810 &   # your films, books, music
@@ -517,9 +516,10 @@ connection".
 In this order:
 
 1. Every machine: clone, Python 3.13 venv, `pip install -r requirements.txt`.
-2. World PC: `get_godot.py`, `fetch_assets.py`, start the world server with `--asr
-   http://gpu-pc:8300/v1`; it prints where its admin and being tokens are
-   (`world/realistic/.admin-token`, `.being-token`); copy them to the Spark (`chmod 600`).
+2. World PC: `get_godot.py` (and `own_assets.py`, if you have files of your own), start
+   the world server with `--asr http://gpu-pc:8300/v1`; it prints where its admin and being
+   tokens are (`world/realistic/.admin-token`, `.being-token`); copy them to the Spark
+   (`chmod 600`).
 3. Phones / small PCs: `llama-server --host 0.0.0.0` (or Ollama); fill each person's
    `mind` in `world/household.json` on the world PC; restart the world server and read who
    talks through which model; start `python -m world.people_host` beside it.

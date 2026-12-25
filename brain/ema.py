@@ -51,8 +51,12 @@ class EmaTarget(nn.Module):
             source = getattr(model, name, None)
             if source is None:
                 continue
-            for target_param, online_param in zip(replica.parameters(), source.parameters()):
-                target_param.lerp_(online_param.detach(), 1.0 - decay)
+            pairs = list(zip(replica.parameters(), source.parameters()))
+            if pairs:
+                # One call for every parameter (the same lerp on each, in place), not a
+                # Python loop of them: the night's text steps spent a seventh of their time here.
+                torch._foreach_lerp_([target for target, _ in pairs],
+                                     [online.detach() for _, online in pairs], 1.0 - decay)
             # Buffers (positional tables, mel bases) are copied outright: they are not
             # learned, so averaging them would only blur an exact quantity.
             for target_buffer, online_buffer in zip(replica.buffers(), source.buffers()):

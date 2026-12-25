@@ -7,8 +7,9 @@ folders, tokens and keys, and starts them. Three commands a machine: `./hbp setu
 
 | File | What it is |
 |---|---|
-| `../hbp` | the owner's one command: `setup`, `build`, `fetch`, `up`, `down`, `status`, `logs`, `check`, `enrol`, `participants`, `visitors`, `pair`, `resume`, `as-life`, `owner`, `record`, `update`, `backup`, `restore`, `config`, `compose` (`./hbp COMMAND --help`). Standard library only; its settings are `~/.config/hbp` (`HBP_HOME`) |
-| `compose.yaml` | every service, by profile: `spark` (`life`, `coordinator`, `writer`, `page`, `door`, `web-net`, `gateway`, `searxng`, `web-names`, `record-jobs`), `gate` (the gate container, with the gate's sandbox), `world` (`world`; `people`, `library`), `gpu` (`asr`; `features`, `teacher`), `anchors`, the owner's `tools` and the `provision-*` services `./hbp up` runs first. The networks: `life`, `page`, `record` internal (no route out), `web` and `world` ordinary |
+| `../hbp` | the owner's one command: `setup`, `build`, `fetch`, `up`, `down`, `status`, `logs`, `check`, `offline`, `enrol`, `participants`, `visitors`, `pair`, `resume`, `as-life`, `owner`, `record`, `update`, `backup`, `restore`, `config`, `compose` (`./hbp COMMAND --help`). Standard library only; its settings are `~/.config/hbp` (`HBP_HOME`) |
+| `compose.yaml` | every service, by profile: `spark` (`life`, `coordinator`, `writer`, `page`, `door`, `web-names`, `record-jobs`), `gate` (the gate container, with the gate's sandbox), `gateway` (`web-net`, `gateway`, `searxng`: its computer's gateway, on the gateway PC or beside the life on one machine), `web-relay` (on the Spark when the gateway runs on another PC), `world` (`world`; `people`, `library`), `gpu` (`asr`; `features`, `teacher`), `anchors`, the owner's `tools` and the `provision-*` services `./hbp up` runs first. The networks: `life`, `page`, `record`, `relay` internal (no route out), `web` and `world` ordinary |
+| `compose.gateway.yaml` | the gateway PC (the role `gateway` without the life): its one port, 47480, published from the gateway's namespace, whose firewall lets the Spark's address alone reach it (`world/web_remote.py`; docs/computer.md, "Where it runs") |
 | `compose.gpu.yaml` | the GPU for `world` (with the driver's graphics), `features`, `teacher`, `asr` (NVIDIA device reservations) |
 | `compose.life-cdi.yaml`, `compose.life-gpu.yaml` | the life's GPU: through CDI with its own copy of NVIDIA's spec, nothing under its `/proc` (where Docker and the toolkit have CDI), or NVIDIA's reservation (`./hbp setup` chooses and says why; container/README.md, "The GPU") |
 | `compose.all.yaml` | one machine for every role: the world and the GPU hosts on the life's network |
@@ -17,11 +18,11 @@ folders, tokens and keys, and starts them. Three commands a machine: `./hbp setu
 | `container/Dockerfile` | the one image of every Python part: `BASE` (default `python:3.13-slim-trixie`; NGC PyTorch where its Python is 3.13+), PyTorch (PyPI's CUDA build, or PyTorch's CPU index for `--cpu`), `requirements.txt`, the accounts (distinct uids), the owner's commit with its history (a git bundle) at `/opt/hbp/code`, read-only to every role |
 | `container/Dockerfile.world` | the world PC's image: Godot 4.4.1 (fetched by `world/realistic/get_godot.py`, SHA-512 checked), Xvfb, Mesa, VirtualGL 3.1.5 (SHA-256 checked) |
 | `container/Dockerfile.anchors` | the anchors' sshd (`debian:trixie-slim`, `openssh-server`), with `anchor-append.sh` as the one command |
-| `container/entry.sh` | what each container runs, by role (`life`, `gate`, `writer`, `page`, `gateway`, `clock`, `provision`, ...) |
+| `container/entry.sh` | what each container runs, by role (`life`, `gate`, `writer`, `page`, `gateway`, `web-relay`, `clock`, `provision`, ...) |
 | `container/cdi.py`, `hbp-cdi.service` | the life's GPU spec for CDI: NVIDIA's (`nvidia-ctk cdi generate`) without what it mounts under `/proc`; written as root by `./hbp setup spark`, again at every boot by the unit |
 | `container/provision.py` | folders, owners, modes, tokens and keys in the volumes, as each account (what `accounts.sh` did) |
 | `container/clock.py` | the schedules by the house's clock (`world/locale.json`): the 05:30 battery, the 06:10 anchor, the Sunday walk, the gateway's names when the registry changes |
-| `container/fence.py` | the firewall of its computer's gateway and SearXNG (the public internet only), and the check they make before they start |
+| `container/fence.py` | the firewall of its computer's gateway and SearXNG (the public internet only; on the gateway PC, the Spark's address alone at port 47480), and the check they make before they start |
 | `container/bridge.py` | the life pass of a withdrawal, from the owner's container to a life container, through a socket `./hbp` holds for that one run |
 | `container/world.sh` | the Godot world server in its container: `gpu` (Xvfb + VirtualGL EGL), `cpu` (llvmpipe), `host` (the desktop's display), `headless` |
 | `container/health.py` | the containers' health checks |
