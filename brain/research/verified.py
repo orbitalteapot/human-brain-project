@@ -14,11 +14,14 @@ line per entry, each chained to the entry before by its hash, as the record's ro
 
     {"kind": "day", "day": "2027-01-05", "bytes": 512345678, "sha256": "<of the file's bytes>",
      "rows": 912345, "first": 1234, "start": "<prev of its first row>", "head": "<hash of its
-     last row>", "anchors": {"<seq>": "<hash>"}, "why": "closed", "t": 1767700000.0,
-     "prev": "<hash of the entry before>", "hash": "<sha256 of this entry without hash>"}
+     last row>", "anchors": {"<seq>": "<hash>"}, "indexed": {"<seq>": <byte offset>},
+     "why": "closed", "t": 1767700000.0, "prev": "<hash of the entry before>",
+     "hash": "<sha256 of this entry without hash>"}
 
 ``first`` is the seq of its first row; ``anchors`` are the anchored rows inside the day, as
-the walk found them. ``why``: ``closed`` (a check walked the day after it closed),
+the walk found them; ``indexed``, where in the file its forget rows, notes and rows holding a
+redacted copy begin (``record.indexed``: what the checks of forgetting read; an entry made
+before there was an index has none). ``why``: ``closed`` (a check walked the day after it closed),
 ``rewritten`` (the record's writer rewrote it to forget someone, walked it again and said
 so in a ``record.verified`` row: ``ResearchRecord.rewrite_rows``) or ``confirmed`` (a check
 walked it again and found it as an earlier entry said; it replaces a newer entry that does
@@ -52,6 +55,19 @@ ones written after the newest re-baseline (``anchor rebase`` sets the prefix asi
 * a trusted entry whose day file is gone, or an entry for a day that is not closed, is
   reported.
 
+**The checks of forgetting** read only a few kinds of row: forget rows, notes and the rows
+that hold a redacted copy (``record.indexed``). Each entry keeps where those rows begin in
+its day (``indexed``), so ``read_indexed`` reads them there in each closed day the walk
+confirmed, and takes them from the walk in the rest: ``governance.verify_redactions`` and
+``system_check``'s withdrawals read the record the routine way. The offsets are as trusted
+as the bytes they point into: a row added, changed or removed in a closed day changes its
+digest, and the day is walked row by row. When the chain does not verify, they read every
+row, as before.
+
+**A process that checks again and again** (the research page) keeps each closed day's
+digest by the file's identity (``DigestCache``: device, inode, size, modification and change
+times), so it hashes a closed day again only when that file changed.
+
 A fork's record (``experiments/<id>/research``, and the copies the writer keeps of them) has
 no prefix: a fork starts its own, a deposit brings only days, sessions, head and alerts, and
 nobody anchors it. So its checks are the whole walk, and forgetting it in place (the record
@@ -69,6 +85,7 @@ import fcntl
 import hashlib
 import json
 import os
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -258,6 +275,52 @@ def _digest(path: Path, needles: Sequence[str]) -> Tuple[str, int, bool]:
     return hasher.hexdigest(), size, found
 
 
+class DigestCache:
+    """The SHA-256 of day files, by each file's identity: its device and inode, its size,
+    and its modification and change times. A process that checks the chain again and again
+    (the research page, ``page.Verifier``) hashes a closed day once, and again only when the
+    file changed, so a re-check costs a ``stat`` per closed day and the rows of the days
+    walked, not the record's bytes.
+
+    A changed file has another identity. Writing to it changes its modification time (and
+    its size, when it grows or shrinks); forgetting renames a new copy over it, which is
+    another inode. The change time is in the identity too: the modification time can be set
+    back by anyone who may write the file (``touch -d``), the change time cannot (only by
+    setting the machine's clock), and any write or ``touch`` moves it on. A file changed in
+    the last ``RECENT`` seconds is not kept: a second change inside one tick of the file
+    system's clock could keep every time as it was."""
+
+    #: Seconds a file must have been left alone before its digest is kept.
+    RECENT = 2.0
+
+    def __init__(self):
+        self._known: Dict[str, Tuple[Tuple[int, ...], str, int]] = {}
+        self._lock = threading.Lock()
+        self.hits = 0
+        self.hashed = 0
+
+    @staticmethod
+    def identity(path: Path) -> Tuple[int, ...]:
+        st = os.stat(path)
+        return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
+
+    def digest(self, path: Path) -> Tuple[str, int]:
+        """``path``'s SHA-256 and size: kept from an earlier call if its identity is the same."""
+        before = self.identity(path)
+        with self._lock:
+            known = self._known.get(str(path))
+        if known is not None and known[0] == before:
+            self.hits += 1
+            return known[1], known[2]
+        sha, size, _ = _digest(path, ())
+        self.hashed += 1
+        quiet = time.time_ns() - max(before[3], before[4]) > self.RECENT * 1e9
+        if quiet and size == before[2] and self.identity(path) == before:
+            with self._lock:
+                self._known[str(path)] = (before, sha, size)
+        return sha, size
+
+
 class _Counted:
     """A hasher that also counts the bytes it was given."""
 
@@ -277,7 +340,9 @@ class Walk:
     walk reached; ``confirmed``: the entries a push should add, for closed days it walked
     that no newest entry describes; ``prefix``: the log as read; ``trusted``: its entries
     an anchor vouched for; ``digested`` and ``walked``: closed days confirmed by their
-    digest, and day files walked row by row; ``full``: whether every day was walked."""
+    digest, and day files walked row by row; ``full``: whether every day was walked;
+    ``indexed``: each day file it confirmed or walked, in order, with where its indexed rows
+    begin (``{seq: offset}``; None for a day whose entry has no index), for ``read_indexed``."""
     verdict: Verdict
     problem: str = ""
     hashes: Dict[int, str] = field(default_factory=dict)
@@ -288,6 +353,7 @@ class Walk:
     walked: int = 0
     full: bool = False
     seconds: float = 0.0
+    indexed: List[Tuple[Path, Optional[Dict[int, int]]]] = field(default_factory=list)
 
     @property
     def ok(self) -> bool:
@@ -313,14 +379,15 @@ class Walk:
 def walk(root: PathLike = DEFAULT_ROOT, anchor: Optional[str] = None, live: bool = False,
          anchors: Optional[Sequence[Any]] = None, collect: Iterable[int] = (),
          trust: Optional[Sequence[Any]] = None, require: Optional[Sequence[Any]] = None,
-         full: bool = False) -> Walk:
+         full: bool = False, cache: Optional[DigestCache] = None) -> Walk:
     """Check the chain at ``root``, confirming closed days by their digest where the
     trusted prefix allows (the module says how). ``anchor``, ``anchors``, ``live``: as
     ``record.verify``. ``collect``: seqs whose hashes to return. ``trust``: the anchors
     whose ``verified`` hashes vouch for the prefix (default: the dicts among ``anchors``
     when given, else the local copy); ``require``: those whose hashes must still be in it
     (default: ``trust``). ``full``: walk every row, still checking the prefix against the
-    days it describes (the weekly whole walk)."""
+    days it describes (the weekly whole walk). ``cache``: closed days' digests kept between
+    walks (``DigestCache``), used when no anchor is to be looked for inside a day."""
     began = time.monotonic()
     root = Path(root)
     if trust is None:
@@ -369,7 +436,10 @@ def walk(root: PathLike = DEFAULT_ROOT, anchor: Optional[str] = None, live: bool
             known = {int(s): h for s, h in base["anchors"].items()}
             known[base["first"] + base["rows"] - 1] = base["head"]
             needles = [h for h in needles if h not in known.values()]
-            sha, size, found = _digest(path, needles)
+            if cache is not None and not needles:
+                (sha, size), found = cache.digest(path), False
+            else:
+                sha, size, found = _digest(path, needles)
             digest = (sha, size)
             last = base["first"] + base["rows"]
             inside = [s for s in walker.keep if base["first"] <= s < last]
@@ -381,6 +451,7 @@ def walk(root: PathLike = DEFAULT_ROOT, anchor: Optional[str] = None, live: bool
                     return done(walker.broken(f"{path.name} line 1: does not link to the row before"))
                 walker.step(base["rows"], base["head"], known)
                 result.digested += 1
+                result.indexed.append((path, _places(base.get("indexed"))))
                 if not _describes(every[day][-1], base):     # a newer entry not about this file
                     result.confirmed.append(_entry(day, base, why="confirmed"))
                 continue
@@ -392,12 +463,14 @@ def walk(root: PathLike = DEFAULT_ROOT, anchor: Optional[str] = None, live: bool
                 problem += f" ({path.name} changed since it was verified on {_when(base)})"
             return done(walker.broken(problem))
         result.walked += 1
+        result.indexed.append((path, dict(walker.indexed)))
         if not closed:
             continue
         now = {"kind": "day", "day": day, "bytes": counted.size, "sha256": counted.hasher.hexdigest(),
                "rows": walker.count - start[2], "first": start[1], "start": start[0], "head": walker.prev,
                "anchors": {str(s): walker.hashes[s] for s in sorted(walker.keep)
-                           if start[1] <= s < walker.seq and s in walker.hashes}}
+                           if start[1] <= s < walker.seq and s in walker.hashes},
+               "indexed": {str(s): at for s, at in sorted(walker.indexed.items())}}
         if now["rows"] == 0:
             continue                                     # an empty file a crash left: nothing to vouch for
         if base is not None:
@@ -453,4 +526,97 @@ def _describes(entry: Dict[str, Any], now: Dict[str, Any]) -> bool:
 def _entry(day: str, base: Dict[str, Any], why: str) -> Dict[str, Any]:
     """A new entry saying what ``base`` said about ``day``."""
     return {"kind": "day", "day": day, **{k: base[k] for k in ("bytes", "sha256", *SAME, "anchors")},
-            "why": why}
+            **({"indexed": base["indexed"]} if "indexed" in base else {}), "why": why}
+
+
+def _places(given: Any) -> Optional[Dict[int, int]]:
+    """An entry's ``indexed`` as ``{seq: offset}``; None when it has none, or one that is not
+    an index (then the day is read whole for its indexed rows)."""
+    if not isinstance(given, dict):
+        return None
+    out = {}
+    for seq, at in given.items():
+        if not str(seq).isdigit() or not _count(at):
+            return None
+        out[int(seq)] = at
+    return out
+
+
+# ------------------------------------------------------------------ the indexed rows
+@dataclass
+class Indexed:
+    """The record's indexed rows (``record.indexed``: forget rows, notes, rows holding a
+    redacted copy), in order. ``how``: how they were found; ``whole``: whether the chain
+    did not verify, so every row was read for them; ``read_whole``: day files read whole
+    because their entry had no index (or the rows at its offsets were not the ones indexed
+    there: changed since the walk)."""
+    rows: List[Dict[str, Any]]
+    how: str
+    whole: bool = False
+    read_whole: int = 0
+    walk: Optional[Walk] = None
+
+
+def read_indexed(root: PathLike = DEFAULT_ROOT, walked: Optional[Walk] = None) -> Indexed:
+    """The indexed rows of the record at ``root``, read the routine way: a routine check
+    (``walk``, or the one given), then, in each closed day it confirmed by its digest, only the
+    rows its trusted entry indexes, read where the entry says they are; in each day file it
+    walked, the rows the walk indexed. A closed day confirmed by its digest is the day the
+    anchors vouch for, so its index is too: a row added, changed or removed in it changes its
+    digest, and the day is then walked row by row (and the chain check says so).
+
+    When the chain does not verify, every row of the record is read for them, as before
+    (``record.rows``): what these rows are checked for is still found, and the chain's own
+    problem is the chain check's to say."""
+    from .record import indexed, rows
+
+    if walked is None:
+        walked = walk(root, live=True)
+    if not walked.verdict.ok:
+        return Indexed([row for row in rows(root) if indexed(row)], "every row read (the chain does not verify)",
+                       whole=True, walk=walked)
+    out: List[Dict[str, Any]] = []
+    whole = 0
+    for path, places in walked.indexed:
+        found = _read_at(path, places) if places is not None else None
+        if found is None:
+            found, whole = _indexed_in(path), whole + 1
+        out.extend(found)
+    how = walked.how() + (f"; {whole} day file(s) without an index read whole" if whole else "")
+    return Indexed(out, how, read_whole=whole, walk=walked)
+
+
+def _read_at(path: Path, places: Dict[int, int]) -> Optional[List[Dict[str, Any]]]:
+    """The rows at ``places`` (``{seq: offset}``) in ``path``; None if any is not the row
+    indexed there (the file changed since it was walked or confirmed)."""
+    from .record import row_hash
+
+    out = []
+    try:
+        with path.open("rb") as handle:
+            for seq, at in sorted(places.items()):
+                handle.seek(at)
+                raw = handle.readline()
+                row = json.loads(raw.decode("utf-8")) if raw.endswith(b"\n") else None
+                if not isinstance(row, dict) or row.get("seq") != seq or row_hash(row) != row.get("hash"):
+                    return None
+                out.append(row)
+    except (OSError, ValueError):
+        return None
+    return out
+
+
+def _indexed_in(path: Path) -> List[Dict[str, Any]]:
+    """Every indexed row of one day file, each row read (a last line being written is not
+    one yet)."""
+    from .record import indexed
+
+    out = []
+    with path.open("rb") as handle:
+        for raw in handle:
+            if not raw.endswith(b"\n"):
+                break
+            row = json.loads(raw.decode("utf-8"))
+            if isinstance(row, dict) and indexed(row):
+                out.append(row)
+    return out

@@ -269,6 +269,16 @@ experiments/<id>/              never committed (/experiments/ in .gitignore; --e
   learned in a fork), no borrowed models (`--voice`, `--consult`), no feature hosts (its
   borrowed senses are dark: the hosts serve the life), no self-change and no self-approved
   tools, on `--device cpu` by default. Its life memory keeps the fork's own time.
+* **Its computer** reaches the internet as the life's does, through the house's read-only
+  web gateway (`docs/computer.md`), and its look-ups are `web` rows in the experiment's
+  record. The life's unit names the gateway's socket (`HBP_WEB_SOCKET`); a fork is made by
+  the battery's unit or by hand, which do not, so a fork takes `$HBP_WEB_SOCKET` when it
+  is set, else the gateway's own socket, `/run/hbp-web/web.sock`, when it is there
+  (`targets.fork_web_socket`). With neither its computer has no connection, as the life's
+  has none without a gateway. The gateway answers only the accounts it lets ask (`life_user`:
+  `hbp-life`), so a fork run as another account has its look-ups refused, said in its rows. A
+  `computer` step (`on = false`) switches the connection off for the session, on a fork as
+  in the life.
 * **Its record is the experiment's.** The runner opens `experiments/<id>/research/` (its
   `record.open` provenance names the source checkpoint's fingerprint) and hands it to the
   forked life, which captures itself into it (`capture.md`) and never opens a record from

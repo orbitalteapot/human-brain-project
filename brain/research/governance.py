@@ -107,6 +107,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set,
 from .participants import Registry, forget_join_tokens, today_utc
 from .record import (DEFAULT_ROOT, FORGOTTEN, WHO, RecordLocked, ResearchRecord, day_files, erase, file_mode,
                      personal_keys, row_hash, rows, verify)
+from .verified import walk as walk_routinely
 
 PathLike = Union[str, Path]
 
@@ -481,18 +482,29 @@ class RedactionVerdict:
     ok: bool
     copies: int
     problem: str = ""
+    how: str = ""                      # how the rows were read (``verified.read_indexed``)
 
     def describe(self) -> str:
         return (f"ok: {self.copies} rows with redacted copies, each as its forget row committed"
-                if self.ok else f"BROKEN: {self.problem}")
+                + (f" ({self.how})" if self.how else "") if self.ok else f"BROKEN: {self.problem}")
 
 
-def verify_redactions(root: PathLike = DEFAULT_ROOT) -> RedactionVerdict:
+def verify_redactions(root: PathLike = DEFAULT_ROOT, walked=None) -> RedactionVerdict:
     """Every redacted copy in the record matches the digest the latest ``forget`` row
-    naming its row committed to, and every committed copy is there."""
+    naming its row committed to, and every committed copy is there.
+
+    Only the forget rows and the rows holding a redacted copy are read, the routine way
+    (``verified.read_indexed``): in each closed day the anchored verified prefix vouches for,
+    where its entry says they are; elsewhere, as a routine check walks them. A redacted copy
+    changed, added or removed in a closed day changes the day's digest, so that day is read
+    row by row again; when the chain does not verify, every row is read, as before.
+    ``walked``: a routine check of ``root`` already made (``verified.walk``), to read by."""
+    from .verified import read_indexed
+
+    found = read_indexed(root, walked)
     committed: Dict[int, str] = {}
     present: Dict[int, str] = {}
-    for row in rows(root):
+    for row in found.rows:
         if row.get("kind") == "forget":
             for seq, digest in ((row.get("data") or {}).get("redacted") or {}).items():
                 committed[int(seq)] = digest
@@ -500,13 +512,14 @@ def verify_redactions(root: PathLike = DEFAULT_ROOT) -> RedactionVerdict:
             present[int(row["seq"])] = redaction_digest(row["redacted"])
     for seq, digest in present.items():
         if seq not in committed:
-            return RedactionVerdict(False, len(present), f"row {seq} has a redacted copy no forget row made")
+            return RedactionVerdict(False, len(present), f"row {seq} has a redacted copy no forget row made",
+                                    found.how)
         if committed[seq] != digest:
-            return RedactionVerdict(False, len(present), f"row {seq}'s redacted copy was changed")
+            return RedactionVerdict(False, len(present), f"row {seq}'s redacted copy was changed", found.how)
     missing = sorted(set(committed) - set(present))
     if missing:
-        return RedactionVerdict(False, len(present), f"row {missing[0]}'s redacted copy is gone")
-    return RedactionVerdict(True, len(present))
+        return RedactionVerdict(False, len(present), f"row {missing[0]}'s redacted copy is gone", found.how)
+    return RedactionVerdict(True, len(present), how=found.how)
 
 
 # ------------------------------------------------------------------ where things are
@@ -1859,11 +1872,13 @@ def _forks(stores: Stores, plan: Plan, person: _Person, dry_run: bool, rewrite_l
         held = add({"other_files": others}) or held
         summary["experiments"] += held
         if not dry_run and (research / "days").is_dir():
-            verdict = verify(research, incremental=True)
+            walked = walk_routinely(research)
+            verdict = walked.as_verdict()
+            redactions = verify_redactions(research, walked) if verdict.ok else None
             if not verdict.ok:
                 broken.append(f"{experiment.name}: {verdict.describe()}")
-            elif not verify_redactions(research).ok:
-                broken.append(f"{experiment.name}: {verify_redactions(research).problem}")
+            elif not redactions.ok:
+                broken.append(f"{experiment.name}: {redactions.problem}")
     check = (f"BROKEN: {'; '.join(broken[:3])}" if broken else
              f"counted: {len(experiments)} experiment(s) in {stores.experiments}" if dry_run else
              f"ok: {len(experiments)} experiment(s) in {stores.experiments}; every fork record's chain and "
@@ -2188,9 +2203,10 @@ def record_pass(writer: Optional[ResearchRecord], plan: Plan, *, root: Optional[
             raise
         return result
     writer._sync(force=True)
-    chain = verify(root, incremental=True)          # the days it rewrote are walked again
+    walked = walk_routinely(root)                   # the days it rewrote are walked again
+    chain = walked.as_verdict()
     result.checks["chain"] = ("ok: " if chain.ok else "") + chain.describe()
-    result.checks["redactions"] = verify_redactions(root).describe()
+    result.checks["redactions"] = verify_redactions(root, walked).describe()
     deposited = deposited_records(root)
     if deposited:
         broken = [f"{r.parent.name}: {v.describe()}" for r in deposited for v in [verify(r)] if not v.ok]

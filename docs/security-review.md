@@ -55,7 +55,7 @@ the internet"). Everywhere else in this review, "nothing reaches the internet" n
 | L7 | low | The self-change test run can be passed by code in the same process | accepted (a quality gate, not the boundary) |
 | L8 | low | Forgetting reads whole zip members into memory | accepted |
 | L9 | low | A report is opened as a same-origin document: an escaping bug would reach the token | verified escaped; recommendation |
-| L10 | low | The research page walks the whole chain again on each request while the record grows | improved: it checks the routine way (closed days by their digest, the rest row by row); still linear in the record's bytes, accepted |
+| L10 | low | The research page walks the whole chain again on each request while the record grows | fixed: it checks the routine way (closed days by their digest, the rest row by row), and keeps each closed day's digest by the file's identity: a re-check hashes only a day that changed |
 
 What was checked and found sound is listed after the findings.
 
@@ -681,12 +681,20 @@ names, words, markers, notes, measures and welfare rows
 HTML tokenizer: no event-handler attribute, no foreign element, no script but the report's
 own). Defence in depth: open reports with `noopener` into a sandboxed iframe.
 
-**L10. A chain walk per request (improved; accepted).** `page.Verifier` checks the chain again
-whenever a day file changed, which while the life writes is every request. It now checks the
+**L10. A chain walk per request (fixed).** `page.Verifier` checks the chain again
+whenever a day file changed, which while the life writes is every request. It checks the
 routine way (M8, "The verified prefix"): closed days by the SHA-256 of their bytes, the rest
-row by row. After a year on the Spark that is a few minutes of hashing and today's rows,
-instead of two hours. A token holder can still keep a CPU busy; cache by time as well as by
-size if that matters.
+row by row. After a year on the Spark that was still a few minutes of hashing per request,
+linear in the record's bytes. Now the page keeps each closed day's digest by the file's
+identity (`verified.DigestCache`: device, inode, size, modification time and change time),
+and hashes a closed day again only when that file changed: a re-check costs a `stat` per day
+and today's rows. A changed file has another identity: a write moves its modification time
+(and its size, if it grows or shrinks), a copy renamed over it is another inode, and the
+change time, which a `touch -d` that sets the modification time back cannot set back, is in
+the identity too. A file changed in the last two seconds is not kept (a second change inside
+one tick of the file system's clock could keep every time). Tested: a same-size change, a
+change with its modification time set back, a grown file and a copy renamed over a day are
+each caught (`tests/test_research_verified.py`).
 
 ---
 

@@ -973,19 +973,26 @@ def check_withdrawals(checklist: Checklist, record_root: Path, checkpoint: Optio
     the life's checkpoint folder and its forks, ``experiments``: default
     ``$HBP_EXPERIMENTS``, else ``experiments/``); every person marked withdrawn has a
     ``forget`` row, no join token or visitors-file entry, and every redacted copy is as
-    its ``forget`` row committed."""
+    its ``forget`` row committed. The record is read the routine way
+    (``verified.read_indexed``): its forget rows, notes and redacted copies, where the anchored
+    verified prefix says they are in each closed day it vouches for, and as a routine check
+    walks the rest (every row when the chain does not verify)."""
     from brain.research import governance as gov
     from brain.research.participants import Registry, join_token_path
-    from brain.research.record import rows
+    from brain.research.verified import read_indexed, walk
 
     root = Path(record_root)
     if not (root / "days").is_dir():
         checklist.add("withdrawals", SKIP, f"no record at {root} (--record-root)")
         return
     registry = Registry.at(root)
+    walked = walk(root, live=True)
+    found = read_indexed(root, walked)
     forgotten: Dict[str, int] = {}
     stopped: Dict[str, int] = {}
-    for row in rows(root, kinds=["forget", "note"]):
+    for row in found.rows:
+        if row.get("kind") not in ("forget", "note"):
+            continue
         data = row.get("data") or {}
         if row["kind"] == "forget" and data.get("pseudonym"):
             forgotten[str(data["pseudonym"])] = int(row["seq"])
@@ -1038,7 +1045,7 @@ def check_withdrawals(checklist: Checklist, record_root: Path, checkpoint: Optio
                          if isinstance(entry, dict) and entry.get("pseudonym") in withdrawn]
         except (OSError, ValueError, AttributeError) as error:
             problems.append(f"{visitors} cannot be read ({error})")
-    redactions = gov.verify_redactions(root)
+    redactions = gov.verify_redactions(root, walked)
     if not redactions.ok:
         problems.append(f"redacted copies: {redactions.problem}")
     if problems:
@@ -1049,7 +1056,7 @@ def check_withdrawals(checklist: Checklist, record_root: Path, checkpoint: Optio
                       f"is done and finishes the rest; the visitors file is written after it)")
         return
     checklist.add("withdrawals", OK, f"{len(withdrawn)} withdrawn, each forgotten (a forget row each, no join "
-                  f"token left); every redacted copy as its forget row committed")
+                  f"token left); every redacted copy as its forget row committed ({found.how})")
 
 
 def check_disk(checklist: Checklist, checkpoints: Path, needed_gb: float = 60.0) -> None:

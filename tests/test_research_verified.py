@@ -447,3 +447,163 @@ def test_system_check_says_the_chain_and_its_last_whole_walk(tmp_path):
     _rewrite_line(_days(root)[0], 2, lambda row: row["data"].update(text="something else"))
     found = state(clock.now + 3600)
     assert found.state == sc.FAIL and "do not match its hash" in found.detail
+
+
+# ------------------------------------------------------------------ the research page's digests
+def _same_size_change(path: Path) -> None:
+    """One byte of a state value changed in place: the file keeps its size."""
+    data = bytearray(path.read_bytes())
+    at = data.index(b'"valence":') + len(b'"valence":')
+    data[at] = ord("9") if data[at] != ord("9") else ord("8")
+    with open(path, "r+b") as handle:
+        handle.write(bytes(data))
+
+
+def test_the_page_hashes_a_closed_day_once_and_again_when_it_changes(tmp_path):
+    """The research page keeps each closed day's digest by the file's identity (device,
+    inode, size, modification and change times): a re-check hashes no closed day that did
+    not change, and every way of changing one is still caught."""
+    import time
+
+    from brain.research.page import Verifier
+
+    root, other, clock = _anchored(tmp_path)
+    page = Verifier(root)
+    page.cache.RECENT = 0.0                         # the files here were written a moment ago
+    first = page.describe(fresh=True)
+    assert first["ok"] and page.cache.hashed == 3 and page.cache.hits == 0, first
+    again = page.describe(fresh=True)
+    assert again["ok"] and page.cache.hashed == 3 and page.cache.hits == 3, again
+    assert "3 closed day(s) confirmed by their digest" in again["verdict"]
+    _live(root, clock, 1)                           # today grows: walked again, no closed day hashed
+    assert page.describe()["ok"] and page.cache.hashed == 3 and page.cache.hits == 6
+
+    closed = _days(root)[1]
+    original, before = closed.read_bytes(), closed.stat()
+    time.sleep(0.05)                                # past one tick of the file system's clock
+    # 1. Changed in place, the same size: its modification time moves on.
+    _same_size_change(closed)
+    assert closed.stat().st_size == before.st_size and closed.stat().st_mtime_ns != before.st_mtime_ns
+    broken = page.describe()
+    assert not broken["ok"] and "changed since it was verified" in broken["problem"], broken
+    # 2. Put back, then changed again with its modification time set back: the change
+    #    time still moved on, and only the clock could set it back.
+    closed.write_bytes(original)
+    os.utime(closed, ns=(before.st_atime_ns, before.st_mtime_ns))
+    assert page.describe(fresh=True)["ok"]
+    hashed = page.cache.hashed
+    time.sleep(0.05)
+    _same_size_change(closed)
+    os.utime(closed, ns=(before.st_atime_ns, before.st_mtime_ns))
+    now = closed.stat()
+    assert (now.st_dev, now.st_ino, now.st_size, now.st_mtime_ns) == \
+        (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns)    # all but the change time
+    broken = page.describe()
+    assert not broken["ok"] and "changed since it was verified" in broken["problem"], broken
+    assert page.cache.hashed == hashed + 1
+    # 3. Grown by a line: its size.
+    closed.write_bytes(original)
+    assert page.describe(fresh=True)["ok"]
+    with open(closed, "ab") as handle:
+        handle.write(original.splitlines(keepends=True)[-1])
+    assert not page.describe()["ok"]
+    # 4. Another file renamed over it, the same size and times: its inode.
+    copy = closed.with_name("copy")
+    copy.write_bytes(original)
+    time.sleep(0.05)
+    _same_size_change(copy)
+    os.utime(copy, ns=(before.st_atime_ns, before.st_mtime_ns))
+    os.replace(copy, closed)
+    assert not page.describe()["ok"]
+    closed.write_bytes(original)
+    assert page.describe()["ok"]
+
+
+def test_a_day_changed_a_moment_ago_is_not_kept(tmp_path):
+    """Within one tick of the file system's clock a second change could keep every time as
+    it was: a file changed in the last ``RECENT`` seconds is hashed each time."""
+    root, other, clock = _anchored(tmp_path, days=1)
+    cache = vp.DigestCache()
+    closed = _days(root)[0]
+    for _ in range(2):
+        assert cache.digest(closed)[1] == closed.stat().st_size
+    assert cache.hashed == 2 and cache.hits == 0
+    cache.RECENT = 0.0
+    cache.digest(closed)
+    cache.digest(closed)
+    assert cache.hashed == 3 and cache.hits == 1
+
+
+# ------------------------------------------------------------------ the checks of forgetting
+def test_the_checks_of_forgetting_read_only_the_rows_the_prefix_indexes(tmp_path, monkeypatch):
+    """``governance.verify_redactions`` and system_check's withdrawals read the forget rows,
+    notes and redacted copies where the anchored prefix says they are in each closed day it
+    vouches for, not every row; what they catch is still caught."""
+    import system_check as sc
+
+    from brain.research import governance as gov
+    from brain.research import record as rec
+    from brain.research.participants import Registry
+
+    root, other, clock = _anchored(tmp_path, days=3)
+    registry = Registry.at(root)
+    registry.add("Anna", "researcher", text_version="2")
+    registry.save()
+    stores = gov.Stores(record=root, checkpoint=None, household=None, journal=None)
+    report = gov.forget_person("Anna", stores, log=lambda text: None, clock=clock)
+    assert report.passes["record"] == gov.DONE and report.checks["redactions"].startswith("ok:"), report.checks
+    with ResearchRecord(root, clock=clock, provenance_of={}) as record:
+        record.event("note", {"text": "the kettle is new"}, who="")
+    clock.now += 86400.0
+    _live(root, clock, 2, who="Bo")                 # a new day: the forget row's closes
+    assert anchors.push(root, root / "anchors.jsonl", [other], clock=clock)[0] == 0
+    every = [row for row in rows(root) if rec.indexed(row)]
+    assert {r["kind"] for r in every} >= {"forget", "note"} and sum("redacted" in r for r in every) > 0
+    closed = len(_days(root)) - 1
+    entries = [e for e in vp.read(root).entries if vp.day_entry(e)]
+    assert all("indexed" in e for e in entries)
+
+    def no_whole_read(*args, **kwargs):
+        raise AssertionError("every row of the record was read")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(rec, "rows", no_whole_read)
+        patched.setattr(gov, "rows", no_whole_read)
+        walked = vp.walk(root, live=True)
+        assert walked.ok and walked.digested == closed and walked.walked == 1, walked.how()
+        found = vp.read_indexed(root, walked)
+        assert found.rows == every and found.read_whole == 0 and not found.whole
+        redactions = gov.verify_redactions(root)
+        assert redactions.ok and redactions.copies == sum("redacted" in r for r in every)
+        assert f"{closed} closed day(s) confirmed by their digest" in redactions.describe()
+        checklist = sc.Checklist()
+        sc.check_withdrawals(checklist, root, visitors_file=tmp_path / "none.json", experiments=tmp_path / "none")
+        (check,) = checklist.checks
+        assert check.state == sc.OK and "1 withdrawn" in check.detail and "confirmed by their digest" in check.detail
+
+    # A day whose entry has no index (made before there was one), or whose row at an
+    # offset is not the one indexed there, is read whole: the same rows.
+    plain = vp.walk(root, live=True)
+    plain.indexed = [(path, None) for path, _ in plain.indexed]
+    assert vp.read_indexed(root, plain).rows == every and vp.read_indexed(root, plain).read_whole == closed + 1
+    moved = vp.walk(root, live=True)
+    path, places = next((p, o) for p, o in moved.indexed if o)
+    moved.indexed[0] = (path, {seq: 0 for seq in places})
+    assert vp.read_indexed(root, moved).rows == every and vp.read_indexed(root, moved).read_whole == 1
+
+    # A redacted copy changed in a closed day the prefix vouches for is still found.
+    day = next(p for p in _days(root)[:-1] if b'"redacted"' in p.read_bytes())
+    lines = day.read_text().splitlines()
+    i = next(i for i, line in enumerate(lines) if '"redacted"' in line)
+    row = json.loads(lines[i])
+    key = next(iter(row["redacted"]))
+    row["redacted"][key] = "words nobody said"
+    lines[i] = json.dumps(row, ensure_ascii=False, separators=(",", ":"))
+    day.write_text("\n".join(lines) + "\n")
+    assert verify(root).ok                                              # outside every hash...
+    redactions = gov.verify_redactions(root)
+    assert not redactions.ok and "was changed" in redactions.problem       # ...but committed to
+    checklist = sc.Checklist()
+    sc.check_withdrawals(checklist, root, visitors_file=tmp_path / "none.json", experiments=tmp_path / "none")
+    (check,) = checklist.checks
+    assert check.state == sc.FAIL and "redacted copy was changed" in check.detail

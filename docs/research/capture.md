@@ -109,6 +109,16 @@ routine checks do not walk what is already verified (`brain/research/verified.py
   anchor push and check, `analysis.load` and the research page, `python -m brain.research
   verify`, governance's checks after forgetting, the writer as it starts, and `system_check`
   do. Without an anchored prefix (a new record, or one never anchored) it is the whole walk.
+  The research page keeps each closed day's digest by the file's identity (device, inode,
+  size, modification and change times), so it hashes a closed day again only when that file
+  changed.
+* **The checks of forgetting** (`governance.verify_redactions`, and `system_check`'s
+  withdrawals) read only forget rows, notes and the rows that hold a redacted copy. Each
+  entry of the prefix keeps where those rows are in its day (`indexed`), so in a closed day
+  confirmed by its digest they are read there and nowhere else (`verified.read_indexed`). A
+  copy changed in a closed day changes its digest, and the day is read row by row again; when
+  the chain does not verify, they read every row, as before. An entry made before there was
+  an index has none: that day is read whole for them.
 * **The push** adds an entry for each day it walked that has closed since, and commits to
   the prefix in its anchor. **Forgetting** rewrites closed days: the writer walks each again,
   adds an entry for its new bytes, and says so in a `record.verified` row; those days are
@@ -174,11 +184,16 @@ brain was not perceiving); **+** `via` (`page` for the page's `/api/say` and mic
 `terminal` for `talk.py`) for words that reached it outside the world; **+** `source`
 (where the words came from, when the world says: `typed`, a person typed them; `speech`,
 a person's voice recognised by the ASR host; `household`, the household's people;
-`world`, a film, a scripted line or another being; `talk.py`'s lines are `typed`, the
-page's carry none, as its typed line and its microphone are not told apart there);
-**+** `confidence` (for speech, how sure the ASR host was, 0..1: `world/asr_host.py`
-gives the formula). A row the world gave neither has neither, as rows written before
-them.
+`world`, a film, a scripted line or another being; `talk.py`'s lines are `typed`; the
+page's are `typed` from `/api/say` and its socket's `say`, and `speech` from its
+microphone; a robot body's words are `speech`, from its own recogniser (ROS 2
+`speech/text`) or the bridge's transcriber, unless the transcriber said otherwise);
+**+** `confidence` (for speech, how sure the recogniser was, 0..1: the ASR host's formula,
+in `world/asr_host.py`; the page's borrowed ear gives the same, its learned ear the mean
+probability of the symbols it chose; none from a robot's recogniser); **+** `ear` (the
+page's microphone only: `whisper` or `learned`, which ear heard it). A row the world gave
+neither has neither, as rows written before them. A fork's rows hold the same, with a
+record of its own or without (`targets.ForkLife`).
 
 **`said`** — `text`, `kind`, `to`:
 
@@ -465,7 +480,9 @@ gets most of the space without any of that.
 `tests/test_research_capture.py`: a life in the fake world writes every kind above and the
 chain verifies; state is sampled at the rate asked, with the region hooks measuring only
 then; a film's lines are `media: true` and never answered; a heard line keeps its
-`source` and `confidence`, and one without them is written as before; a life refuses a record
+`source` and `confidence`, and one without them is written as before; the page's typed lines
+are `typed` and its microphone's `speech`, with the ear's confidence and name; the borrowed
+ear's confidence is the ASR host's; a life refuses a record
 another process writes; the API refuses without the token, with a wrong one, from a public
 address and from a name, accepts from loopback and the home network, and the sessions,
 markers and notes it took are in the record; the command line runs a session against a
@@ -485,7 +502,12 @@ pause in the writer, bounded messages, a short life recording through it, the da
 anchors, the accounts script and the system units.
 
 `tests/test_research_verified.py`: the routine check against the whole walk, and each
-tamper it must catch (`docs/security-review.md`, M8, "The verified prefix").
+tamper it must catch (`docs/security-review.md`, M8, "The verified prefix"); the page hashes
+a closed day once and again for each way it can change; the checks of forgetting read only
+the rows the prefix indexes, and still find a changed redacted copy.
+
+`tests/test_heard_source.py`: a robot's recognised words are `speech`; a fork's heard rows
+are the life's, source and confidence included.
 
 `tests/test_research_join.py` (where capture meets protocols and governance): the API
 takes a protocol's rows and only those; sustained pain ends the session with reason

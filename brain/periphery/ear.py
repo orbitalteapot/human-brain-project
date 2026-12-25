@@ -27,7 +27,7 @@ class EarBackend(Protocol):
     name: str
 
     def listen(self, waveform: np.ndarray, sample_rate: int) -> Dict[str, object]:
-        """Return ``{"text": str, "confidence": float}``."""
+        """Return ``{"text": str, "confidence": float in 0..1, or None when not known}``."""
         ...
 
 
@@ -94,12 +94,24 @@ class WhisperEar:
         segments, info = self.model.transcribe(
             waveform.astype(np.float32), language=self.language, beam_size=1
         )
+        segments = list(segments)
         parts: List[str] = [segment.text.strip() for segment in segments]
         return {
             "text": " ".join(p for p in parts if p),
-            "confidence": float(getattr(info, "language_probability", 1.0) or 1.0),
+            "confidence": _recognised(segments),
             "backend": self.name,
         }
+
+
+def _recognised(segments) -> Optional[float]:
+    """How sure Whisper was of its words, as the ASR host says it (``world/asr_host.py``):
+    each segment ``exp(avg_logprob) x (1 - no_speech_prob)``, averaged over the segments by
+    their characters. None when it did not say. Not how sure it was of the language, which
+    says little about the words. The research record keeps it with the line."""
+    from world.asr_host import Segment, line_confidence
+
+    return line_confidence([Segment(str(getattr(s, "text", "")), avg_logprob=getattr(s, "avg_logprob", None),
+                                    no_speech_prob=getattr(s, "no_speech_prob", None)) for s in segments])
 
 
 def _resample(waveform: np.ndarray, source_rate: int, target_rate: int) -> np.ndarray:
