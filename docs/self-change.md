@@ -62,13 +62,35 @@ Containment (`brain/guard/containment.py`) uses Linux namespaces. It hides your 
 folder (SSH keys, `~/.brain` device keys), `/root`, `/home`, the repository,
 checkpoints and the life recording. It makes the rest of the filesystem read-only,
 removes the network, and gives the code its own process tree. The Python installation
-is put back read-only, so a virtual environment under your home still works.
+is put back read-only, so a virtual environment under your home still works. The code
+runs with no capabilities at all, even inside its own namespaces, so it cannot unmount
+what hides your files or make a read-only mount writable again.
 
 It is **probed, never assumed**. On every start it tries to read a hidden file, write
-outside its box and open a socket, and it holds only if all three fail. Some
-distributions restrict unprivileged namespaces (Ubuntu 24.04 does through AppArmor).
-Where the probe fails, `auto` becomes `propose` and self-approved helpers become
-pending. `talk.py` prints which on startup. To allow namespaces on Ubuntu 24.04:
+outside its box, open a socket and unmount what hides things, and it holds only if all of
+those fail. Where the probe fails, `auto` becomes `propose` and self-approved helpers
+become pending. The life (`run_life.py`, `live_in_world.py`) says which when it starts
+(`[self-change] containment holds ...` or `... does NOT hold here (why)`), as `talk.py`
+does.
+
+**In containers** (the default deployment, [setup.md](setup.md)) the sandbox is made
+inside the life's container, which Docker's defaults would refuse. The life's container
+alone has a narrow exception, on by default on the Spark (`deploy/compose.selfchange.yaml`):
+Docker's own seccomp profile plus `unshare` (a user namespace with mount, network, IPC and
+PID namespaces, nothing else) and the mount calls; AppArmor `hbp-life`, Docker's
+`docker-default` plus `userns,` and the sandbox's own mounts; and Docker's masks over
+`/proc` lifted, so the sandbox can mount a `/proc` of its own, with `hbp-life` refusing
+those paths instead. What Docker's default refuses stays refused (`keyctl`, `bpf`,
+`kexec_load`, `init_module`, mounting outside a user namespace, ...). Nothing machine-wide
+changes. [deploy/container/README.md](../deploy/container/README.md) says what each rule
+allows and why; `./hbp check` probes the sandbox in the life's container and checks the
+refusals; `./hbp setup spark --no-self-change-sandbox` leaves the exception out, and then
+every change waits for you. With the GPU in the life's container, NVIDIA's hook mounts over
+part of its `/proc`, which may keep the sandbox from a `/proc` of its own: the probe then
+names it, and the gate asks you.
+
+**Without containers** (the accounts' way), some distributions restrict unprivileged
+namespaces (Ubuntu 24.04 does through AppArmor). To allow them there:
 `sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0`. That is your decision,
 because it affects every program on the machine.
 
