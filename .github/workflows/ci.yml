@@ -11,9 +11,9 @@
 # Each shard uploads its JUnit report; `python scripts/ci_shards.py --update junit-*.xml`
 # refreshes the timings from them.
 #
-# A change only to documents or pictures starts nothing (the tests that read them, such as
-# tests/test_readme_links.py, run with the next change to anything else), and a newer push to
-# a branch cancels the run still going for it; a run started by hand is not cancelled by one.
+# A change only to documents or pictures starts nothing here: docs.yml runs the tests that
+# read them (tests/test_readme_links.py, tests/test_readme_start.py) in seconds instead. A newer
+# push to a branch cancels the run still going for it; a run started by hand is not cancelled.
 
 name: CI
 

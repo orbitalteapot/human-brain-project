@@ -1,0 +1,36 @@
+# The documents' own checks, for a change to documents or pictures only.
+#
+# ci.yml starts nothing for such a change (its paths-ignore). This runs, in seconds, the tests
+# that read the documents: every link and picture in the README and its pages points at
+# something in the repository, and the README's first steps name commands that exist. They
+# need only pytest; --noconftest skips tests/conftest.py, which loads the brain's libraries.
+# On a change to code as well, ci.yml runs these with everything else and this runs them too.
+
+name: Docs
+
+on:
+  push:
+    paths: ["docs/**", "**/*.md", "**/*.png", "**/*.svg"]
+  pull_request:
+    paths: ["docs/**", "**/*.md", "**/*.png", "**/*.svg"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  docs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: The documents' checks
+        run: |
+          python -m pip install pytest
+          python -m pytest --noconftest -q -p no:cacheprovider tests/test_readme_links.py tests/test_readme_start.py

@@ -64,8 +64,9 @@ def combinations() -> dict:
     found = {}
     for size in range(1, len(hbp.ROLES) + 1):
         for roles in itertools.combinations(hbp.ROLES, size):
-            for variant, life_gpu, display, sandbox, gateway, core in itertools.product(
-                    ("cpu", "gpu"), ("", "cdi"), ("", ":0"), (True, False), ("", "gatewaypc"), (False, True)):
+            for variant, life_gpu, display, sandbox, gateway, core, writer in itertools.product(
+                    ("cpu", "gpu"), ("", "cdi"), ("", ":0"), (True, False), ("", "gatewaypc"), (False, True),
+                    (False, True)):
                 cfg = hbp.defaults()
                 cfg["roles"] = list(roles)
                 cfg["variant"] = variant
@@ -77,8 +78,10 @@ def combinations() -> dict:
                     cfg["gpu"].update(core_join="hbp1.core", core_spark="192.168.100.11",
                                       core_link="192.168.100.0/24", core_iface="eth1",
                                       core_address="192.168.100.12")
+                if writer:                # the writer of its code changes beside the gateway
+                    cfg["gateway"]["code_writer"].update(enabled=True, model="test-model")
                 files = tuple(path.name for path in hbp.compose_files(cfg))
-                found.setdefault(files, (roles, variant, life_gpu, display, sandbox, gateway, core))
+                found.setdefault(files, (roles, variant, life_gpu, display, sandbox, gateway, core, writer))
     return found
 
 

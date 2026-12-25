@@ -24,6 +24,11 @@ websockets     # the world's socket: world/server.py (through uvicorn) and world
 pillow         # JPEG frames from the world's library (world/library.py, ?format=jpg); the
 #              # owner's own textures in the tests (tests/test_realistic_world.py)
 
+# The writer of its code changes on the gateway PC (world/code_writer.py): the Claude model the
+# owner chose at setup, through the Anthropic API, at night only (docs/self-change.md). Imported
+# only where a request is made; the life never imports it.
+anthropic
+
 # Research: the record's tables, exports and reports (brain/research/analysis.py).
 # Exports also write Parquet when pyarrow (below) is installed.
 pandas

@@ -48,12 +48,12 @@ renderer (Forward+ on Vulkan; on a CPU here, Mesa's lavapipe under Xvfb).*
 
 | Machine (`./hbp setup ROLE`) | Its containers | Not containers |
 |---|---|---|
-| **DGX Spark** (`spark`; arm64, DGX OS: Docker and the NVIDIA Container Toolkit are there) | `life` (the brain, on the GPU: its infancy, then real time; its night 01:00–05:00 inside it; the daily battery at 05:30 beside it; the device coordinator for the enrolled devices, in its own process), `writer` (the research record's only writer, no network), `page` (the research page), `door` (the way in from the home network, and the life's one way out, to its world), `web-relay` (its computer's way to the gateway PC: the names stripped here, on its own internal network), `web-names` (the names the relay strips), `record-jobs` (the daily anchor at 06:10, the record's whole walk on Sundays) | |
+| **DGX Spark** (`spark`; arm64, DGX OS: Docker and the NVIDIA Container Toolkit are there) | `life` (the brain, on the GPU: its infancy, then real time; its night 01:00–05:00 inside it; the daily battery at 05:30 beside it; the device coordinator for the enrolled devices, in its own process), `writer` (the research record's only writer, no network), `page` (the research page), `door` (the way in from the home network, and the life's one way out, to its world), `web-relay` (its computer's way to the gateway PC: the names stripped here, on its own internal network), `code-relay` (its night's way to the writer of its code changes: by night only, within your budget, names stripped, every exchange in the record), `web-names` (the names the relays strip), `record-jobs` (the daily anchor at 06:10, the record's whole walk on Sundays) | |
 | **World PC** (`world`; amd64, an NVIDIA GPU) | `world` (the Godot world server; it renders the being's eyes on the GPU), `people` (the person-runner, `--people`), `library` (your films, books and music, `--library DIR`) | the **visit client** you visit with (Godot's window, microphone, a VR headset): a desktop program, as before, started by `./hbp visit` on whichever PC you visit from |
 | **GPU PC** (`gpu`; amd64, a 12 GB card; may be the world PC) | `features` (DINOv2-B, Whisper turbo's encoder), `teacher` (Qwen3.5-9B in 4-bit), `asr` (visitors' speech into words) | |
 | **The 32 GB GPU PC** (`gpu --card 32gb`; with `spark-max`) | `features` (DINOv2-L, Whisper turbo's encoder, the speaker model), `teacher` (Qwen3.5-27B in 4-bit): ~27 GB of its card, estimated; and the gateway PC by default (below) | |
 | **The 16 GB GPU PC** as the world PC (`world gpu --card 16gb`) | `world` (Godot, the being's eyes), `asr` (Whisper large-v3, the full model), `people`, `library`: ~11 GB of 16, estimated | the visit client, as on any world PC |
-| **The gateway PC** (`gateway`; the 32 GB GPU PC by default: `./hbp setup gpu gateway --card 32gb`; any machine can take it, the world PC's best not) | `web-net` + `gateway` + `searxng` (its computer's read-only web gateway and the house's own search, behind their own firewall: the public internet, and the Spark's address alone on port 47480; ~1-2 GB of the PC's memory, no GPU) | |
+| **The gateway PC** (`gateway`; the 32 GB GPU PC by default: `./hbp setup gpu gateway --card 32gb`; any machine can take it, the world PC's best not) | `web-net` + `gateway` + `searxng` (its computer's read-only web gateway and the house's own search, behind their own firewall: the public internet, and the Spark's address alone on port 47480; ~1-2 GB of the PC's memory, no GPU); `code-writer` (the writer of its code changes, with your Anthropic API key, behind the same firewall: the Spark's address alone on port 47481), when you give it a key and a model | |
 | **The anchors' other machine** (`anchors`; anything with Docker: a NAS, the GPU PC) | `anchors` (an sshd whose one key, the Spark's, may only append an anchor line or read the log) | |
 | **One GPU machine for everything** (`all`) | everything of the Spark, the world PC, the GPU PC and the gateway, wired together on the machine (the gateway beside the life, on its socket) | |
 | **Phones / small PCs** | | the people's small models: **apps**, not containers (Termux's `llama-server` on Android). A PC may run Ollama, natively or as its own container (`docker run -d -p 11434:11434 ollama/ollama`) |
@@ -343,6 +343,44 @@ key from the join code there (TLS 1.3), and its log keeps no query and no addres
 ([computer.md](computer.md), "Where it runs"). One code at a time works too: `./hbp setup gpu
 --join <CODE>`, then `./hbp setup gateway --join <GATEWAY CODE>` (the roles add up). `./hbp
 check` here shows its firewall, SearXNG, and that it refuses the house.
+
+### The writer of its code changes
+
+Its nights may change its own code; the change is written by the Claude model you choose,
+through the Anthropic API, at night only ([self-change.md](self-change.md#who-writes-its-code-changes):
+what leaves the house, what it costs). It runs beside the gateway, on the gateway PC: the key
+and the internet stay there, and the Spark stays offline.
+
+1. **An API key.** In the Claude Console (<https://platform.claude.com>), create an API key
+   for this (a workspace of its own, with a spend limit, is a good idea), and save it in a
+   file only you can read, on the gateway PC: `umask 077; cat > ~/anthropic.key` (paste the
+   key, Enter, Ctrl-D), or `chmod 600` the file you saved it in.
+2. **Give it to setup, with your model**, on the gateway PC (there is no default model: name
+   the Claude model you chose):
+
+   ```bash
+   ./hbp setup gpu gateway --code-writer-key-file ~/anthropic.key --code-writer-model MODEL
+   ./hbp up
+   rm ~/anthropic.key          # setup copied it into ~/.config/hbp/code-writer.key (owner-only)
+   ```
+
+   Setup refuses without both a key and a model, and refuses a key file others can read.
+   The budget a night is yours too: `--code-writer-requests 5 --code-writer-input-tokens
+   250000 --code-writer-output-tokens 60000` (the defaults), and `--code-writer-prices 4,20`
+   (dollars per million input and output tokens of your model) for what `./hbp check` says a
+   night at the cap costs: $2.20 at those defaults. `--no-code-writer` turns it off and removes
+   the key.
+3. **On the Spark there is nothing to set**: its code relay asks the gateway PC over the
+   paired link (`./hbp pair gateway`) whether it has a code writer, and its nights use it if
+   it does. `./hbp up` on the Spark starts the relay.
+4. **Check it**: `./hbp check` on both machines shows "code writer: configured" and
+   "reachable"; `./hbp check --code-writer` also makes one very small request to see "the key
+   accepted" (a few tokens). `./hbp status` shows tonight's use against the budget. The
+   exchanges are `code_writer` rows in the record ([research/capture.md](research/capture.md#what-is-captured)).
+
+On one machine (`./hbp setup all`, or `./hbp setup spark gateway`) the same flags put the
+code writer beside the gateway there, and its relay asks it on a socket. Without containers
+there is no code writer: its voice (`--voice`) writes its code changes, if it has one.
 
 **Two GPU PCs, a 32 GB and a 16 GB card** (`--preset spark-max` on the Spark, the largest
 brain that fits it: [hardware.md](hardware.md)). `--card` says which plan a PC follows
@@ -706,5 +744,8 @@ four shards, balanced by how long each file took (`scripts/ci_shards.py`, its ti
 the files that run the realistic world in a Godot job of three shards, with Godot 4.4.1 fetched
 by `world/realistic/get_godot.py` from Godot's own release (its SHA-512 checked) and a display
 from `xvfb-run`. The containers (`HBP_DOCKER_TESTS=1`) run there only when started by hand
-(Actions, CI, "Run workflow"). Run one shard here as CI does:
+(Actions, CI, "Run workflow"). A push that changes only documents or pictures skips that
+suite; `.github/workflows/docs.yml` runs the documents' own checks for it in seconds instead
+(every README link and picture resolves, and its first steps name commands that exist). Run
+one shard here as CI does:
 `OMP_NUM_THREADS=1 python -m pytest $(python scripts/ci_shards.py --shard 1 --of 4)`.

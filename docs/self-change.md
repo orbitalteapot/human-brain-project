@@ -8,7 +8,7 @@ edit (`brain/guard/`).
 |---|---|---|---|
 | **Its core** (`/tune`) | It picks a training plan (speed, mix of new and known, length) or **growing** its workspace by a layer. It learns which plans help from what each did. | Sleep's guard: held-out text it never trains on must not get worse by more than 2%. Otherwise every weight, the target, the clock and the schedule are restored. | Automatic |
 | **Its helpers** (tools it writes) | It writes them when a task needs one. | With `--self-approve-tools on` and containment holding, it approves them itself, and they **always run contained**: your files hidden, no network, nothing writable outside their own directory. Network still needs you. | `/reject`, or delete from `workspace/tools` |
-| **Its code** (`/improve [why]`) | It acts for a reason you give, or for the goal it is failing at. Its voice writes a diff. | The **whole test suite**, run contained on a copy of the code. In `auto` mode a change that passes is committed under the author `Self-change` and runs from the next start. In `propose` mode it waits for you. Nothing is ever pushed. | `/changes undo ID` or `python -m brain.guard.selfchange undo ID` (a revert commit) |
+| **Its code** (`/improve [why]`, and the night's `code` means) | It acts for a reason you give, or for the weakness its night measured. At night the Claude model you chose at setup writes the change ([below](#who-writes-its-code-changes)); by day, or without a code writer, its voice writes a diff. | The **whole test suite**, run contained on a copy of the code. In `auto` mode a change that passes is committed under the author `Self-change` and runs from the next start. In `propose` mode it waits for you. Nothing is ever pushed. | `/changes undo ID` or `python -m brain.guard.selfchange undo ID` (a revert commit) |
 
 ## Improving itself, every night
 
@@ -53,12 +53,126 @@ the above on purpose, for a weakness it measured, and learns which of them work.
 
 `/improve-status` in `talk.py` shows what it aimed at, which means it chose and why,
 what happened, and what it has learned about its means (`/improve-status` at a life's
-terminal too). `night.py --voice MODEL` lets it write helpers and code changes with a
-borrowed model (a life, `live_in_world.py`/`run_life.py`, uses its Mind's `--voice`, and
-takes the same `--self-change` and `--self-approve-tools`); without one it cannot change its
-code, and writes only the helpers it already knows how to write. The honest test of the
+terminal too). Its code changes are written by the code writer where there is one
+(`--code-writer`, which `./hbp` sets: [below](#who-writes-its-code-changes)); otherwise
+`night.py --voice MODEL` lets it write helpers and code changes with a borrowed model (a
+life, `live_in_world.py`/`run_life.py`, uses its Mind's `--voice`, and takes the same
+`--self-change`, `--self-approve-tools` and `--code-writer`); with neither it cannot change
+its code, and writes only the helpers it already knows how to write. The honest test of the
 whole phase is `scripts/measure_improvement.py`: twin brains living the same nights with
 and without it, the phase credited only with what its target gained beyond the twin.
+
+## Who writes its code changes
+
+**Your decision: Claude, through the Anthropic API, at night only.** By day its words stay
+its own (its voice, if it has one, or nothing borrowed at all). At night, when the improve
+phase chooses to change its code for the weakness it measured, the change is written by
+the Claude model you chose at setup, and judged by the gate exactly as one its voice wrote:
+the same rules, the same whole test suite on a copy, contained, kept only if every test
+passes, never a protected path. The borrowed model is the writer of changes the night has
+decided to make, never someone it talks with.
+
+```
+ ── the Spark (offline) ────────────────────────────────────    ── the gateway PC ───────────────────────────
+ the night (hbp-life)            code-relay (hbp-code-relay)       web-net: the public internet, never the house
+ ┌─────────────────────┐ Unix    ┌──────────────────────────┐ door ┌───────────────────────────┐
+ │ improve: code means │───────▶│ by night only (its clock) │─────▶│ code-writer (hbp-code-    │──▶ the Anthropic
+ │  choose the files   │ socket  │ two request shapes only   │ TLS  │ writer): your API key, its│    API (streamed,
+ │  write them whole   │ SO_PEER │ names, emails, phones out │ 1.3  │ own file (0600); your     │    structured)
+ │ ──▶ the gate        │ CRED    │ participants, the record: │ PSK  │ model; your budget again  │
+ │ (whole suite,       │◀───────│   refused                 │:47481│ by its own night          │
+ │  contained)         │ files   │ your budget a night       │◀─────│ checks the answer: paths, │
+ └─────────────────────┘ only    │ every exchange: a sealed  │      │ sizes, protected set      │
+                                 │ code_writer row           │      └───────────────────────────┘
+                                 └──────────────────────────┘
+```
+
+1. **The night chooses the means** (`brain/agency/improve.py`). `code` is feasible when
+   the life was started with `--code-writer` (the relay's socket; `./hbp` sets it on a
+   Spark whose gateway runs on another PC, and on one machine with a code writer of its
+   own), the relay says the code writer is configured, reachable and open (the night), and
+   tonight's budget has two requests left (a change takes two).
+2. **The files are chosen.** The night sends the weakness it measured (a sentence), its
+   test results (tonight's measurements, and how the gate judged its last code change, with
+   the tail of the test run if it failed) and the catalogue of files it may change (their
+   paths and the first line of each docstring). The answer is up to three of those paths.
+3. **The change is written.** The night sends the same with the whole contents of those
+   files; the answer is the whole new contents of each file changed or added (whole files
+   are safer to apply than a diff). Its summary and its reasons go into the record, never
+   to the being: what comes back to it is files.
+4. **The gate judges it.** The night turns the files into a diff (a file that exists and
+   was not sent is refused: the writer never saw it) and proposes it to the gate, which
+   decides as always. A kept change is measured the next night and undone if it made
+   things worse.
+
+**Where each part runs, and what it holds.**
+
+| | |
+|---|---|
+| **The code writer** (`world/code_writer.py`, service `code-writer`) | On the gateway PC, beside its computer's web gateway, in the same namespace and behind the same wall (`web-net`: the public internet, never the house; it does not start unless a home address is refused by the kernel), as its own account (`hbp-code-writer`, 10007). Your API key is a file in its own settings volume (`/etc/hbp/code-writer.key`, 0600, its account's), copied there from `./hbp setup gateway --code-writer-key-file PATH`; it is read at each request and handed to the SDK, and nothing else mounts that volume. It answers the Spark's address alone, on its own port (47481), over the same TLS 1.3 link with the same pre-shared key as the web relay (`./hbp pair gateway`); on one machine, the relay's account alone on a socket. It checks every request again (the shapes, the paths, the sizes) and every answer (paths, sizes, the protected set), keeps your budget again by its own night, and logs when, what kind, refused or not, the tokens and the stop reason: never what was asked, what came back or the key |
+| **The code relay** (`world/code_relay.py`, service `code-relay`) | On the Spark, as its own account (`hbp-code-relay`, 10006), outside the being's reach (`world/` is protected). It answers the life's account (and yours, for the key check) on `/run/hbp-code/code.sock` (`SO_PEERCRED`); its one way out is the door's port to the gateway PC's code writer. It holds the pairing key, never the API key |
+| **The record** | Every exchange is one `code_writer` row, sealed, written through the record's writer by the relay's account, which may write those rows and nothing else; the life may not write them ([research/capture.md](research/capture.md#what-is-captured)) |
+
+**What the relay enforces** (`world/code_relay.py`), whatever the being's code asks:
+
+* **The night only**, by its own clock, on the house's wall clock (the life's `--window`,
+  01:00–05:00 by default, as the record's writer keeps it for the welfare pause). By day every
+  request is refused, so code the being changes cannot make the borrowed model a daytime
+  voice. A request never outlives the window: it is given at most what is left of it (and at
+  most half an hour), and the code writer stops reading an answer at that deadline.
+* **Only the two request shapes**: the files (non-protected code or text paths: `.py`, `.md`,
+  `.txt`, `.toml`, `.yaml`; at most 4 files, 120 kB each, 240 kB together), the weakness (2,000
+  characters) and the test results (16,000 characters). Anything else is refused.
+* **Your budget a night** (set on the gateway PC): at most 5 requests, 250,000 input tokens
+  (cache reads and writes included) and 60,000 output tokens by default, counted from each
+  response's `usage`; `max_tokens` is 64,000 or what is left of tonight's output, whichever is
+  smaller; a request whose estimated input would pass the cap is refused before it leaves.
+* **What leaves the house**, below.
+
+**What leaves the house**: code and its test output, and the weakness, sanitised. In detail:
+the paths and docstring first lines of the files it may change, the whole contents of the
+files it chose, the weakness in a sentence, tonight's measurements and the gate's last
+verdict with the tail of its test run, and the stable instructions (the project's
+conventions, the gate's rules, the protected paths). Before anything leaves the Spark the
+relay strips names (the registry's, the household's, your `web-names.txt`), email addresses
+and phone numbers from the weakness and the test results, with the web relay's sanitiser
+and name lists, and refuses a request whole that carries a participant's name anywhere
+(the registry's people, not the household's small models, and your own list), an email address or an international phone number
+in a file, a long run of encoded data, or anything shaped like the research record (its
+rows' hashes and salts, a session's id). Its memories, the record, the workspace and the
+checkpoints are not sendable paths at all. The relay cannot read meaning: a file the being
+wrote to carry something else would be refused only if it looks like one of those; that is
+why every exchange is in the record for you to read. **The API provider keeps what it is
+sent for a period under its data-retention terms** (Anthropic's commercial terms and privacy
+policy; some models are not offered under zero data retention), so treat what leaves as
+sent to a third party: code, its test output and a sentence about a weakness.
+
+**What it costs.** At the default cap and Opus-tier prices ($4 per million input tokens,
+$20 per million output), a night that used all of it would cost **$2.20** (250,000 × $4 +
+60,000 × $20, per million), about **$66 a month** if every night did. Most nights use far
+less: the improve phase tries one means a night, `code` only some nights, and a change
+takes two requests. Cache reads are billed at a small fraction of the input price (the
+stable instructions are marked for the prompt cache, so the second request of a night reads
+them from it where they reach the model's minimum cacheable length; `usage.cache_read_input_tokens`
+is logged and recorded); writing the cache costs a quarter more than plain input for those
+tokens. `./hbp check` prints what a night at your cap costs at your prices
+(`--code-writer-prices IN,OUT` at setup), and `./hbp status` tonight's use.
+
+**How it asks** (the Anthropic API's current guidance, `world/code_writer.py`): streamed
+(`client.beta.messages.stream`, `get_final_message`), with the server-side refusal fallback
+(`fallbacks="default"`); `output_config` with effort `high` and a JSON schema (every field
+required, nothing else allowed); no `thinking` setting (thinking is adaptive and always on
+on the current models). Only an answer that ended its turn (`end_turn`) is used; one that
+ran out of tokens, was declined (its category logged) or broke its schema is discarded, and
+nothing of it is applied. The SDK retries what retrying can help (twice); nothing else
+retries. A wrong key, a wrong model, a rate limit, a refused request, a server error or no
+connection is a plain refusal the night reads ("the code writer is unavailable: the API key
+was not accepted ..."), and a row; the night goes on without a code change.
+
+**Setting it up**: [setup.md](setup.md#the-writer-of-its-code-changes). **What only a real key
+and the real network can show**: that your key and model are accepted (`./hbp check
+--code-writer` makes one very small request), what the model writes for a real weakness, how
+often the cache is read, and what a night really costs.
 
 ## Autonomy needs containment
 
@@ -150,6 +264,10 @@ These are protected, and any change touching them is refused with the reason:
 - **Its reality and its rewards:** the whole `world/` (the house, the people, the contract), the relay of its senses and actions (`live_in_world.py`, `run_life.py`, `brain/embodiment/`), and the guards of its nights (`sleep.py`, `night.py`, practice scoring). If it could edit these, it could make food appear, forge what it perceives, or reward itself for nothing.
 - **The keys to your other machines:** `brain/distributed/`, `brain/regionparallel/`,
   `brain/remote.py`.
+- **Who writes its code changes, and when:** the code relay and the code writer
+  (`world/code_relay.py`, `world/code_writer.py`, inside `world/`), their settings and units
+  (`deploy/`, `hbp`). If it could edit these, it could ask by day, past your budget, or send
+  what must stay in the house.
 - **Its isolation:** `brain/hub.py`, which reads every borrowed model from the machine's
   cache with the hub offline, and `scripts/fetch_models.py`, the one download.
 - **What keeps people safe:** the robot bridge's hard safety layer
@@ -182,5 +300,7 @@ Growth is considered only when three tuning rounds in a row have learned less th
 - The model calls that write a change are logged as its own act (`change`) and
   licensed by that decision, so the "who decides" audit still requires zero unlicensed
   calls.
+- Every exchange with the code writer (what left the house and what came back, the tokens
+  it used, or why it was refused) is a sealed `code_writer` row in the research record.
 - That audit now also counts calls to text-native models (aux brains on phones), which
   it previously missed.

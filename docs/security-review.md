@@ -867,6 +867,63 @@ allow-list given to the gateway for the test; every other private address still 
 
 ---
 
+## The writer of its code changes: the owner's API key, at night (added after the review)
+
+The owner decided that the night's code changes are written by the Claude model they chose,
+through the Anthropic API (`docs/self-change.md`, "Who writes its code changes"). Two new
+services: the code writer on the gateway PC (`world/code_writer.py`, `hbp-code-writer`), which
+holds the owner's API key and asks the API, and the code relay on the Spark
+(`world/code_relay.py`, `hbp-code-relay`), the only way the life's night reaches it. What they
+must withstand, given this review's threat model:
+
+* **The being's own code, by day.** Kept self-changes run as `hbp-life` (H1) and could ask the
+  relay at any hour, as anything. The relay is protected (`world/`), runs under its own
+  account, and decides by its own clock on the house's wall clock (the life's `--window`, as
+  the record's writer decides a night's report for the welfare pause): by day every request is
+  refused, so the borrowed model cannot become a daytime voice. A request is given at most
+  what is left of the window (and half an hour), and the code writer stops reading its answer
+  at that deadline. The life's own clock decides nothing.
+* **The being's own code, at night.** It can ask for the two shapes only (`choose`: paths from
+  a catalogue; `write`: up to 4 non-protected code or text files, 120 kB each, 240 kB together,
+  a weakness of 2,000 characters, test results of 16,000), within the owner's budget a night,
+  counted on both machines from the API's `usage` (5 requests, 250,000 input and 60,000 output
+  tokens by default). What it gets back is files only, never the model's words, and those
+  files go through the gate unchanged in its rules (H2's path checks, contained tests,
+  nothing protected). Accepted: within those limits it chooses what code and what sentence to
+  send, so it could try to carry something out in them; the relay refuses what it recognises
+  (participants' names anywhere, an email address or an international phone number in a file,
+  a long run of encoded data, the record's hashes, salts and session ids, memories', the
+  record's, the workspace's and checkpoints' paths) and strips names, emails and phones from
+  the free text, and every exchange is a sealed row the owner can read.
+* **The key.** It is a file in the code writer's own settings volume, 0600 and its account's
+  (`deploy/container/provision.py`), copied there from the owner's `~/.config/hbp/code-writer.key`
+  (owner-only, from `--code-writer-key-file`, which refuses a file others can read). No other
+  container mounts that volume: not the gateway, not SearXNG, not the relay, not the life (the
+  wiring walk checks every service on every machine). It is read at each request and handed to
+  the SDK; never put in an environment, never logged, never in a row (an error that echoed it
+  is scrubbed). It never reaches the Spark: the relay holds only the pairing key.
+* **Its way out.** The code writer runs in the gateway's namespace, behind its firewall (the
+  public internet, never the house), and does not start unless that wall refuses a home
+  address. The Spark's relay reaches it through one more door port (47481) on the relay's
+  internal network, and the gateway PC's firewall lets the Spark's address alone reach that
+  port; the code writer closes any other address's connection before reading a byte and then
+  wants the same TLS 1.3 handshake with the same pre-shared key as the web gateway. On one
+  machine the relay asks it on a socket that answers the relay's account alone.
+* **The record.** Only the relay's account may write `code_writer` rows, and it may write
+  nothing else (`--relay-user`: no other kind, no session, no deposit, no forgetting); the
+  life may not write them. A patch whose row the record's writer did not take is not given
+  to the life.
+* **What leaves the house.** Code (the chosen files, the catalogue's paths and docstring
+  first lines), test output (tonight's measures, the gate's last verdict and its test run's
+  tail) and the weakness, sanitised, with stable instructions. The API provider keeps what it
+  is sent for a period under its data-retention terms.
+
+Tested in `tests/test_code_writer.py` against a fake Messages API on loopback (no real API
+call), and in `tests/test_wiring.py` on the deployed path. Not tested here: the real API, a
+real key, Docker's published port from another machine.
+
+---
+
 ## In containers: the same boundaries (the default deployment, added after the review)
 
 The owner decided that the deployment be as simple as possible: every part a container,

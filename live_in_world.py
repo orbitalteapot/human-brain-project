@@ -24,8 +24,8 @@ think, report — as in ``talk.py``) and the answer is said aloud in the world. 
 01:00 and 05:00 in the house's local time (``--window``) it goes to bed, sleeps, and the night runs:
 the day's diary written, the day relived, then consolidation, practice, new connections,
 tuning and improving itself where it measures weakest (``brain/embodiment/night.py``,
-``brain/agency/improve.py``; ``--self-change``, ``--self-approve-tools`` and ``--voice``
-are the owner's settings for that, as for ``night.py``); it wakes after and gets up. Typed lines: ``/embodied``
+``brain/agency/improve.py``; ``--self-change``, ``--self-approve-tools``, ``--voice`` and
+``--code-writer`` are the owner's settings for that, as for ``night.py``); it wakes after and gets up. Typed lines: ``/embodied``
 runs the embodied self-awareness measures; ``/how`` how it is; ``/improve-status`` what
 its nights aimed at to improve it; anything else is said to it (in the fake world, by
 its person).
@@ -254,8 +254,9 @@ def improve_night(args, trainer, journal, corpus, tuner, voice=None, episodic=No
     """The night's ``improve`` phase (``brain/agency/improve.py``), wired as ``night.py``
     wires it: its weakest measured domain, a means chosen, kept only if the target rose
     more than a control; changes to its code only through the owner's gate
-    (``--self-change``). ``voice``: a model already loaded (the live Mind's), else
-    ``--voice`` is loaded for it. ``research``: the record, which gets a ``selfchange``
+    (``--self-change``), written by the owner's code writer where ``--code-writer`` names its
+    relay (``world/code_relay.py``), else by its voice. ``voice``: a model already loaded (the
+    live Mind's), else ``--voice`` is loaded for it. ``research``: the record, which gets a ``selfchange``
     row for each of the gate's decisions; ``state``: the mind state its questions are
     drawn from (default ``--state``; the life passes one without what was lived in
     research sessions that asked not to be learned from)."""
@@ -276,7 +277,18 @@ def improve_night(args, trainer, journal, corpus, tuner, voice=None, episodic=No
         trainer, journal, corpus, episodic, trainer.self_model, checkpoint=args.checkpoint,
         state=state or args.state, workspace=getattr(args, "workspace", Path("workspace")),
         tuner=tuner, voice=voice, gate=gate, self_approval=approval, hidden=hidden, log=log,
-        **common)
+        code_writer=code_writer_of(args), **common)
+
+
+def code_writer_of(args):
+    """The owner's writer of its code changes (``--code-writer``: the code relay's socket,
+    ``world/code_relay.py``), or None: then its voice writes them, if it has one."""
+    where = getattr(args, "code_writer", None)
+    if not where:
+        return None
+    from world.code_relay import CodeWriterClient
+
+    return CodeWriterClient(where)
 
 
 # >>> research ------------------------------------------------------------------------
@@ -1668,6 +1680,10 @@ def build_parser() -> argparse.ArgumentParser:
                         help="how changes to its own code are kept (default: auto; propose "
                              "with --world robot:...)")
     parser.add_argument("--self-approve-tools", choices=["on", "off"], default="on")
+    parser.add_argument("--code-writer", default=None, metavar="SOCKET",
+                        help="who writes its code changes at night: the code relay's socket (world/code_relay.py; "
+                             "the Claude model the owner chose, on the gateway PC; ./hbp sets it). Without it its "
+                             "voice writes them, if it has one")
     # <<< improve
     parser.add_argument("--consult", action="append", default=[])
     parser.add_argument("--web-socket", default=None,

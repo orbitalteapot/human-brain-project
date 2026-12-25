@@ -18,7 +18,11 @@ no Docker, and every check reads the result:
   door's relays and the device ports, the ASR host, the library, the people's world;
 * nothing else listens in the life's network namespace on its device port (two
   coordinators cannot; the one that lost was the life's, and its teacher with it);
-* the writer judges the life's night by the life's own window.
+* the writer judges the life's night by the life's own window;
+* the writer of its code changes: the life's night asks the code relay's socket, the relay
+  reaches the code writer (through the door to the gateway PC's port, or on one machine its
+  socket), writes its rows as the account the record's writer lets write them, keeps the
+  life's own night, and the owner's API key is only ever in the code writer's own volume.
 """
 
 from __future__ import annotations
@@ -257,6 +261,9 @@ MACHINES = {
     "world PC, the reference world": _cfg("world", variant="cpu", world={"kind": "reference", "asr": "gpupc"}),
     "GPU PC (32 GB) and gateway": _cfg("gpu", "gateway", gpu={"card": "32gb", **JOINS},
                                        gateway={"from": ["192.168.1.10"]}),
+    "GPU PC (32 GB), gateway and its code writer": _cfg(
+        "gpu", "gateway", gpu={"card": "32gb", **JOINS},
+        gateway={"from": ["192.168.1.10"], "code_writer": {"enabled": True, "model": "test-model"}}),
     "GPU PC (12 GB)": _cfg("gpu", gpu={"card": "12gb", **JOINS}),
     "anchors": _cfg("anchors", anchors={"key": "ssh-ed25519 AAAA test"}),
     # The core across machines (brain/regionparallel/lifecore.py): the life's way to its core
@@ -267,6 +274,8 @@ MACHINES = {
     # The two-machine rehearsal's shard: CPU images (Docker without the NVIDIA runtime).
     "a core shard on CPU images": _cfg("gpu", variant="cpu", gpu={"hosts": "none", **CORE_SHARD}),
     "all": _cfg("all", gpu=dict(JOINS), world={"library": "/srv/library", "people": True}),
+    "all, with a code writer": _cfg("all", gpu=dict(JOINS),
+                                    gateway={"code_writer": {"enabled": True, "model": "test-model"}}),
     "all, cpu, tiny": _cfg("all", "anchors", variant="cpu", spark={"preset": "cpu", "modalities": "text,scene"},
                            anchors={"key": "ssh-ed25519 AAAA test"}),
 }
@@ -482,10 +491,108 @@ def test_every_machine_is_wired_as_its_capabilities_need(machine, tmp_path, monk
         assert any(p.endswith(f":{hbp.GATEWAY_PORT}:{hbp.GATEWAY_PORT}") for p in net["ports"])
         assert f'listen = "0.0.0.0:{hbp.GATEWAY_PORT}"' in deployed["gateway"]
 
+    _code_writer_wired(cfg, deployed, tmp_path / "hbp", monkeypatch)
+
     if "anchors" in roles:
         port = cfg["anchors"].get("port") or 2222
         assert any(p.endswith(f":{port}:2222") for p in services["anchors"]["ports"])
         assert services["anchors"]["environment"]["HBP_ANCHOR_KEY"] == cfg["anchors"]["key"]
+
+
+def _code_writer_wired(cfg: dict, deployed: dict, home: Path, monkeypatch) -> None:
+    """The writer of its code changes, from the life's night to the API key (docs/self-change.md)."""
+    from world import code_relay, code_writer
+
+    services, roles = deployed["services"], hbp.roles_of(cfg)
+    relay_on, writer_on = hbp.code_relay_on(cfg), hbp.code_writer_on(cfg)
+    assert ("code-relay" in services) == relay_on and ("code-writer" in services) == writer_on
+    # The owner's API key is in the code writer's own volume and nowhere else: no other service
+    # mounts it, and the life has no way to it (no mount, no variable).
+    for name, service in services.items():
+        sources = {m["source"] for m in service["volumes"].values()}
+        if name != "code-writer":
+            assert "code-writer-config" not in sources and "code-writer-state" not in sources, name
+        assert not any("ANTHROPIC" in k or "code-writer.key" in str(v) for k, v in service["environment"].items()), name
+    if "spark" in roles:
+        life = services["life"]
+        args = life_args(life)
+        assert {m["source"] for m in life["volumes"].values()}.isdisjoint({"code-link", "code-relay-config"})
+        assert args.code_writer == (hbp.CODE_SOCKET if relay_on else None)
+    if relay_on:
+        relay, life = services["code-relay"], services["life"]
+        sock = Path(hbp.CODE_SOCKET)
+        assert life["volumes"][str(sock.parent)] == {"source": "code-sock", "read_only": True}
+        assert relay["volumes"][str(sock.parent)] == {"source": "code-sock", "read_only": False}
+        assert relay["user"] == f"{hbp.CODE_RELAY_UID}:{hbp.CODE_RELAY_UID}" and set(relay["networks"]) == {"relay"}
+        assert relay["volumes"]["/etc/hbp"] == {"source": "code-relay-config", "read_only": True}
+        assert {m["source"] for m in relay["volumes"].values()}.isdisjoint({"record", "life-home", "web-config"})
+        words = shell_words(entry_command("code-relay", "world.code_relay serve"), relay["environment"])
+        settings = code_relay.load_config(home / "code-relay.toml")
+        assert words[words.index("--config") + 1] == "/etc/hbp/code-relay.toml"
+        assert settings["socket"] == hbp.CODE_SOCKET and settings["life_user"] == [str(hbp.LIFE_UID)]
+        # Its rows: through the record's writer, which lets its account (and only it) write them.
+        record = Path(settings["record_socket"])
+        assert relay["volumes"][str(record.parent)] == {"source": "record-sock", "read_only": True}
+        assert _flag(entry_block("writer"), "--relay-user") == f"${{HBP_CODE_RELAY_UID:-{hbp.CODE_RELAY_UID}}}"
+        # Its night is the life's (the window by its own clock).
+        night = hbp.life_option(cfg, "--window") or ""
+        assert relay["environment"]["HBP_NIGHT_WINDOW"] == night
+        # The names: the web relay's, and the registry's alone, which refuse a request.
+        assert relay["volumes"]["/run/hbp-web-names"] == {"source": "web-names", "read_only": True}
+        names_group = services["web-names"]["user"].split(":")[1]          # the names files' group (0640)
+        assert names_group in [str(g) for g in relay.get("group_add") or []]
+        assert "/run/hbp-web-names/participants.txt" in settings["participants"]
+        assert "world.code_relay people --from /srv/hbp/research/participants.json --out " \
+            "/run/hbp-web-names/participants.txt" in entry_block("web-names")
+        if hbp.gateway_mode(cfg) == "relay":
+            relay_gw = hbp.net_hosts(cfg["nets"]["relay"])[0]
+            assert settings["remote"] == f"code-writer:{hbp.CODE_WRITER_PORT}"
+            assert settings["remote_key"] == "/etc/hbp/gateway.key"
+            assert f"code-writer:{relay_gw}" in relay["extra_hosts"]
+            assert re.search(rf"listen {re.escape(relay_gw)}:{hbp.CODE_WRITER_PORT};.*?proxy_pass "
+                             rf"{re.escape(hbp.code_writer_target(cfg))};", deployed["door"], re.S)
+            assert hbp.code_writer_target(cfg) == f"gpupc:{hbp.CODE_WRITER_PORT}"
+        else:
+            link = settings["remote"].split(":", 1)[1]
+            assert settings["remote"].startswith("unix:") and relay["volumes"][str(Path(link).parent)]["source"] == \
+                "code-link"
+            assert services["code-writer"]["volumes"][str(Path(link).parent)] == {"source": "code-link",
+                                                                                   "read_only": False}
+            assert code_writer.load_config(home / "code-writer.toml")["socket"] == link
+    if writer_on:
+        writer = services["code-writer"]
+        assert writer["network_mode"] == "service:web-net" and writer["user"] == \
+            f"{hbp.CODE_WRITER_UID}:{hbp.CODE_WRITER_UID}"
+        assert writer["volumes"]["/etc/hbp"] == {"source": "code-writer-config", "read_only": True}
+        words = shell_words(entry_command("code-writer", "world.code_writer serve"), writer["environment"])
+        settings = code_writer.load_config(home / "code-writer.toml")
+        assert words[words.index("--config") + 1] == "/etc/hbp/code-writer.toml"
+        assert "fence.py\" --check" in entry_block("code-writer")              # behind the wall, or not at all
+        assert settings["key_file"] == "/etc/hbp/code-writer.key" and settings["model"] == "test-model"
+        assert settings["relay_user"] == [str(hbp.CODE_RELAY_UID)]
+        # Where provisioning puts the key (its volume, as provision-gateway mounts it) is where the
+        # code writer reads it (the same volume, at /etc/hbp).
+        base = yaml.safe_load((ROOT / "deploy" / "compose.yaml").read_text(encoding="utf-8"))["services"]
+        mounted = _volumes(base["provision-gateway"])
+        assert mounted["/etc/hbp-code-writer"]["source"] == "code-writer-config"
+        source = Path(provision.__file__).read_text(encoding="utf-8")
+        assert '_owned(folder, "code-writer.key", CODE_WRITER, CODE_WRITER, 0o600' in source
+        assert provision.CODE_WRITER == hbp.CODE_WRITER_UID and provision.CODE_RELAY == hbp.CODE_RELAY_UID
+        if hbp.gateway_mode(cfg) == "remote":
+            net = services["web-net"]
+            port = hbp.CODE_WRITER_PORT
+            assert any(p.endswith(f":{port}:{port}") for p in net["ports"])
+            assert settings["listen"] == f"0.0.0.0:{port}" and settings["listen_key"] == "/etc/hbp/gateway.key"
+            assert settings["listen_from"] == cfg["gateway"]["from"]
+            fence = _load("hbp_wiring_fence", ROOT / "deploy" / "container" / "fence.py")
+            monkeypatch.setenv("HBP_FENCE_PORT", net["environment"]["HBP_FENCE_PORT"])
+            monkeypatch.setenv("HBP_FENCE_FROM", net["environment"]["HBP_FENCE_FROM"])
+            rules = fence.configured()
+            for one in (hbp.GATEWAY_PORT, port):
+                assert f"ip saddr {{ 192.168.1.10 }} tcp dport {one} accept" in rules
+            assert hbp.fence_lets_in(rules) == cfg["gateway"]["from"]
+        else:
+            assert not settings["listen"]
 
 
 def _core_network(cfg: dict, name: str, env: Dict[str, str]) -> dict:
@@ -525,7 +632,7 @@ def test_the_machines_cover_every_compose_file_and_profile():
         profiles |= set(hbp.role_profiles(cfg))
     assert files == {p.name for p in (ROOT / "deploy").glob("compose*.yaml")}
     assert profiles >= {"spark", "gate", "gateway", "web-relay", "world", "people", "library", "gpu", "features",
-                        "teacher", "anchors", "core"}
+                        "teacher", "anchors", "core", "code-writer", "code-relay"}
 
 
 def test_each_cards_plan_serves_the_spark_preset_it_is_for():
@@ -671,7 +778,8 @@ DOCKER = __import__("shutil").which("docker")
 @pytest.mark.skipif(DOCKER is None or __import__("subprocess").run(
     ["docker", "compose", "version"], capture_output=True).returncode != 0, reason="no docker compose CLI here")
 @pytest.mark.parametrize("machine", ["spark", "all", "world PC (16 GB, the speech recogniser)",
-                                     "GPU PC (32 GB) and gateway"], ids=_ids)
+                                     "GPU PC (32 GB) and gateway", "GPU PC (32 GB), gateway and its code writer",
+                                     "all, with a code writer"], ids=_ids)
 def test_compose_itself_renders_what_the_walk_reads(machine, tmp_path):
     """The rendering above, against ``docker compose config`` where Compose is installed: the
     same services, and for each its command, environment and mounts."""
