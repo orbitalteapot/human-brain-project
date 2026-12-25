@@ -1092,8 +1092,13 @@ def cmd_setup(args) -> int:
         # (the world's being token, the Spark's anchor key) is there before anything starts.
         provision(cfg, home, docker)
         say_after_up(cfg, home)
+    if before and set(every) <= set(before):            # set up again: a setting changed
+        print("\nNext: ./hbp up   # applies it: what it touches starts again")
+        return 0
     print("\nNext:\n  ./hbp fetch        # once, with the internet: models"
           + (" and the world's assets" if "world" in every else "")
+          + ("\n  ./hbp enrol --voice me.wav   # you, before its first moment: 10-30 s of you speaking "
+             "(docs/setup.md, step 7)" if "spark" in every else "")
           + "\n  ./hbp up           # then: ./hbp status, ./hbp check (docs/setup.md)")
     return 0
 
@@ -1172,8 +1177,13 @@ def say_after_up(cfg: dict, home: Path) -> None:
         print(f"The life's page: http://{name}:8080/mind (your page token: {home / 'page-token'})")
         print(f"The research page: http://{name}:8090 · its log: ./hbp logs life -f")
         key = home / "anchor-key.pub"
-        if key.exists():
+        if key.exists() and cfg["spark"].get("anchors"):
             print(f"The anchors' key, for ./hbp setup anchors --key '...' on that machine:\n  {key.read_text().strip()}")
+        elif key.exists():
+            role = "all" if single(cfg) else "spark"
+            print(f"No anchors' machine yet (./hbp check stays red on the daily anchor until there is one). On it: "
+                  f"./hbp setup anchors --key '{key.read_text().strip()}'; then here: ./hbp setup {role} --anchors "
+                  f"HOST and ./hbp up.")
         if not (home / "world-being-token").exists():
             print("NOTE: no world-being-token yet: copy the world PC's ~/.config/hbp/world-being-token here "
                   "(chmod 600), then ./hbp up again")

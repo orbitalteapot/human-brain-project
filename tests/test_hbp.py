@@ -408,6 +408,34 @@ def test_handover_says_how_the_researcher_visits(tmp_path, capsys):
     assert "./hbp visit spark --name 'Anna Berg'" in capsys.readouterr().out
 
 
+def test_setup_says_what_comes_next_the_first_time_and_after(tmp_path, monkeypatch, capsys):
+    _asking(monkeypatch, {"Your name": "Kari"})
+    _run(tmp_path, monkeypatch, "setup", "all", "--no-build", "--cpu", "--owner-uid", "1000")
+    out = capsys.readouterr().out
+    assert "./hbp fetch" in out and "./hbp enrol --voice me.wav" in out and out.index("enrol") < out.index("./hbp up")
+    _run(tmp_path, monkeypatch, "setup", "all", "--no-build", "--life-args", "--accelerated-days 1")
+    out = capsys.readouterr().out
+    assert "Next: ./hbp up" in out and "./hbp fetch" not in out
+    # A world PC has no one to enrol.
+    _run(tmp_path / "w", monkeypatch, "setup", "world", "--no-build", "--cpu", "--owner-uid", "1000", "--asr", "")
+    assert "enrol" not in capsys.readouterr().out
+
+
+def test_after_up_the_anchors_key_comes_with_what_to_do_with_it(tmp_path, capsys):
+    home = tmp_path / "hbp"
+    home.mkdir()
+    (home / "anchor-key.pub").write_text("ssh-ed25519 AAAAkey hbp-record@spark anchors\n")
+    (home / "world-being-token").write_text("b" * 48)
+    cfg = _cfg("all", spark={"anchors": ""})
+    hbp.say_after_up(cfg, home)
+    out = capsys.readouterr().out
+    assert "No anchors' machine yet" in out and "./hbp setup anchors --key 'ssh-ed25519 AAAAkey" in out
+    assert "./hbp setup all --anchors HOST" in out
+    cfg["spark"]["anchors"] = "nas.lan"
+    hbp.say_after_up(cfg, home)
+    assert "No anchors' machine yet" not in capsys.readouterr().out
+
+
 class FailingBuild(hbp.Docker):
     """A docker whose builds fail, as a build that could not fetch torch does."""
 
