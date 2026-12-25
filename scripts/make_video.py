@@ -281,10 +281,14 @@ def record_mind() -> None:
     life_dir.mkdir(parents=True)
     port = free_port()
     log("mind: a tiny brain lives in the reference world ...")
+    # Untrained, and with no teacher where the life would otherwise be given its preset's.
+    usage = subprocess.run([sys.executable, str(ROOT / "live_in_world.py"), "--help"], capture_output=True,
+                           text=True, cwd=ROOT).stdout
+    untaught = ["--teacher", "none"] if "--teacher" in usage else []
     life = subprocess.Popen(nice([sys.executable, str(ROOT / "live_in_world.py"), "--world", "inprocess",
                                   "--checkpoint", str(life_dir / "checkpoints" / "life.pt"), "--preset", "cpu",
                                   "--modalities", "text,scene", "--port", str(port),
-                                  "--research-root", str(life_dir / "research")]),
+                                  "--research-root", str(life_dir / "research")] + untaught),
                             cwd=life_dir, stdout=(folder / "life.log").open("w"), stderr=subprocess.STDOUT,
                             start_new_session=True)
     try:
