@@ -1,6 +1,11 @@
 # The device coordinator (DGX Spark): enrolled devices connect here (teacher host, aux brains).
+# The life (and talk.py, night.py, train.py with a remote teacher) is its own coordinator on
+# the same port (brain/remote.py): two cannot listen on 47475 at once, and the life would lose its
+# teacher. So this unit is only for pairing and watching devices while no brain runs: starting
+# the life or its night stops it (Conflicts=).
 [Unit]
 Description=Human Brain Project: device coordinator
+Conflicts=hbp-life.service hbp-night.service
 After=network-online.target
 Wants=network-online.target
 

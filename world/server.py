@@ -125,7 +125,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from .api import TICK_SECONDS, VERBS, Action
 from .home_network import private_address, same_origin, trusted_host
 from .join_tokens import (MAX_FAILURES, MAX_SESSIONS, TRUSTED_BUDGET, VISITOR_BUDGET, Budget, JoinRules,
-                          VISITORS_FILE, refusal as join_refusal)
+                          VISITORS_FILE, refusal as join_refusal, refused_for_token, token_refusal)
 from .world import World
 
 #: The longest text frame a socket may send (every message here is small JSON).
@@ -308,8 +308,7 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
         reply: Dict[str, Any] = {"type": kind_of, "id": message.get("id")}
         if kind_of != "hello" and not rules.is_admin(str(message.get("token") or "")) \
                 and not rules.being_may(kind_of, message):       # the replay's snapshots (join_tokens.BEING_MAY)
-            return {"type": "error", "id": message.get("id"), "error": "this world wants an admin token",
-                    "refused": "token"}
+            return token_refusal("this world wants an admin token", id=message.get("id"))
         from . import live_scenarios
         try:
             async with hub.lock:
@@ -538,8 +537,7 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
                     # A person-runner takes one of the people (world/hosting.py). Only the owner may.
                     if not rules.is_admin(str(message.get("token") or "")):
                         failures += 1
-                        await ws.send_text(json.dumps({"type": "error", "error": "hosting people wants the admin token",
-                                                       "refused": "token"}))
+                        await ws.send_text(json.dumps(token_refusal("hosting people wants the admin token")))
                         continue
                     from .hosting import HostChannel
                     who = str(message.get("name", ""))[:40]
@@ -560,7 +558,7 @@ def create_app(world: Optional[World] = None, pace: str = "realtime", speed: flo
                         await ws.send_text(json.dumps(channel.hello()))
                 elif kind_of in ADMIN and "id" in message:
                     reply = await admin(message)
-                    failures += reply.get("refused") == "token"
+                    failures += refused_for_token(reply)
                     await ws.send_text(json.dumps(reply, default=str))
                 elif name is None:
                     await ws.send_text(json.dumps({"type": "error", "error": "join first"}))

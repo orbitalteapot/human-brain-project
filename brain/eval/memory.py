@@ -206,7 +206,12 @@ def _label(seconds: float) -> str:
 
 # ------------------------------------------------------------------ attribution
 def attribution(objects: int = 10, seed: int = 1, per_day: float = 400,
-                root: Optional[Path] = None) -> Dict[str, object]:
+                root: Optional[Path] = None, deadline: Optional[float] = None,
+                limit: Optional[int] = None) -> Dict[str, object]:
+    """Who said what. ``deadline`` (``time.monotonic()``): looked at before every statement
+    it is asked about, as the night's survey does between its items; ``limit``: ask about
+    the first so many only. ``outcomes``: per statement asked, in order, whether "who said
+    it" named the speaker (1/0), the item a survey pairs before and after on."""
     rng = np.random.default_rng(seed)
     root = Path(root or tempfile.mkdtemp(prefix="attribution-"))
     clock = Clock()
@@ -228,18 +233,24 @@ def attribution(objects: int = 10, seed: int = 1, per_day: float = 400,
     _chatter(life, clock, rng, clock.t + DAY, per_day, list(PEOPLE), things=other)
     what = {"hybrid": 0, "speaker_blind": 0}
     who = {"hybrid": 0, "chance": 0}
-    for trial in trials:
+    outcomes: List[float] = []
+    for trial in trials[:len(trials) if limit is None else max(int(limit), 0)]:
+        if deadline is not None and time.monotonic() >= deadline:
+            break
         question = f"What did {trial['speaker']} say about the {trial['thing']}?"
         hits = life.recall(question, k=1)
         what["hybrid"] += int(bool(hits) and hits[0].get("text") == trial["text"])
         blind = life.recall(f"What about the {trial['thing']}?", k=1)
         what["speaker_blind"] += int(bool(blind) and blind[0].get("text") == trial["text"])
         hits = life.recall(f"Who said the {trial['thing']} is in the {trial['place']}?", k=1)
-        who["hybrid"] += int(bool(hits) and hits[0].get("name") == trial["speaker"])
+        right = int(bool(hits) and hits[0].get("name") == trial["speaker"])
+        who["hybrid"] += right
+        outcomes.append(float(right))
         who["chance"] += int(rng.choice(speakers) == trial["speaker"])
-    n = len(trials)
-    result = {"trials": n, "what_did_X_say": {k: round(v / n, 3) for k, v in what.items()},
-              "who_said_it": {k: round(v / n, 3) for k, v in who.items()}, "rows": len(life.log)}
+    n = len(outcomes)
+    result = {"trials": n, "what_did_X_say": {k: round(v / max(n, 1), 3) for k, v in what.items()},
+              "who_said_it": {k: round(v / max(n, 1), 3) for k, v in who.items()}, "rows": len(life.log),
+              "speakers": len(speakers), "outcomes": outcomes}
     life.close()
     shutil.rmtree(root, ignore_errors=True)
     return result

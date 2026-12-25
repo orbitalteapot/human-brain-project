@@ -20,7 +20,7 @@ its prefix changed:
 | `$IN_LIFE COMMAND`, `$AS_LIFE -m ...` (as the life, in its sandbox) | `./hbp as-life COMMAND` (in the life's container, or a fresh one of its own when it is stopped); `./hbp as-life --cwd /opt/hbp/code python -m ...` runs the image's code, which the life cannot change |
 | `.venv/bin/python -m ...` or `python -m ...` as you (the record read-only, the writer's socket, your tokens) | `./hbp owner python -m ...` (as your own uid in the record's readers' group; your current folder is `/work`, your `~/.config/hbp` is `/srv/hbp/owner/.config/hbp`); `./hbp owner --live ...` in the life's network (its page on `http://127.0.0.1:8080`, its world as `ws://world:8800`) |
 | `sudo -u hbp-record /srv/hbp/code/.venv/bin/python -m ...` | `./hbp record python -m ...` (`./hbp record --net ...` with the record's network: the anchors' machine is `hbp-anchor@anchors`) |
-| `sudo systemctl stop/start/restart hbp-life` (and the other units) | `./hbp compose stop life coordinator`, `./hbp up` (starts what is stopped), `./hbp compose restart writer` |
+| `sudo systemctl stop/start/restart hbp-life` (and the other units) | `./hbp compose stop life`, `./hbp up` (starts what is stopped), `./hbp compose restart writer` |
 | `journalctl -u hbp-life -f` (`hbp-battery`, `hbp-anchor`, ...) | `./hbp logs life -f` (the battery's lines are in the life's log; the anchor's and the walk's in `record-jobs`'s) |
 | `sudoedit /etc/hbp/life.env`, `record.env` | `./hbp setup spark --life-args "..."`, `--anchors HOST`; then `./hbp up` |
 | `/etc/hbp/welfare.toml` | `~/.config/hbp/welfare.toml`, then `./hbp compose restart writer` |
@@ -44,7 +44,7 @@ The everyday ones:
 ./hbp visitors                                # the visitors file, out to ~/.config/hbp/visitors.json
 ./hbp visit worldpc                           # on your PC: the visit client, with your own join token
 ./hbp enrol --name Anna --role researcher --voice anna.wav
-./hbp participants withdraw R01 --dry-run     # the life stopped first: ./hbp compose stop life coordinator
+./hbp participants withdraw R01 --dry-run     # the life stopped first: ./hbp compose stop life
 ./hbp update                                  # your new commit: the images, and a merge into the life's clone
 ./hbp backup /mnt/backup                       # a stopped life's volumes and your settings
 ```
@@ -114,7 +114,7 @@ syslog). Use it only while you watch.
 |---|---|---|---|
 | always | the record's writer | `writer` | `hbp-record.service` |
 | always | the life (`run_life.py`) | `life` | `hbp-life.service` |
-| always | the device coordinator | `coordinator` | `hbp-coordinator.service` |
+| always | the device coordinator: the life's own process (its teacher, aux brains, the devices of its body) | `life` | (`hbp-life`; `hbp-coordinator.service` only while no brain runs) |
 | always | the research page, port 8090 | `page` (behind `door`) | `hbp-research-page.service` |
 | always | its computer's gateway and the house's SearXNG, on the gateway PC (the 32 GB GPU PC); on the Spark, the web relay that asks it ([computer.md](computer.md), "Where it runs") | `gateway`, `searxng` (`web-net`); `web-relay` | `hbp-web-gateway.service`, `hbp-searxng.service` |
 | 01:00-05:00 | its night, inside the life (diary, relive, consolidate, practice, connect, tune, improve) | `life` | (`hbp-life`) |
@@ -136,7 +136,7 @@ After 06:30, so the night, the battery and the anchor have all run.
 ```bash
 # the Spark
 .venv/bin/python system_check.py --role spark --world ws://worldpc:8800 --preset spark-donor \
-    --modalities text,hearing,scene --admin-token-file ~/.config/hbp/world-admin-token \
+    --modalities text,hearing,vision,scene --admin-token-file ~/.config/hbp/world-admin-token \
     --being-token-file ~/.config/hbp/world-being-token \
     --life http://127.0.0.1:8080 --page-token-file ~/.config/hbp/page-token
 # the world PC

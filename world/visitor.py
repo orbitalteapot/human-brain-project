@@ -37,7 +37,7 @@ class Visitor:
                  token_file=None, admin_token: Optional[str] = None):
         from websockets.sync.client import connect
 
-        from .join_tokens import visitor_tokens
+        from .join_tokens import refused_for_token, visitor_tokens
         from .realistic_client import admin_token_from
 
         self.url = normalize_url(url)
@@ -61,7 +61,7 @@ class Visitor:
             while not self.id:
                 message = self._next(deadline)
                 if message.get("type") == "error":
-                    if message.get("refused") == "token" and i < len(tokens) - 1:
+                    if refused_for_token(message) and i < len(tokens) - 1:
                         break                                # try the next token
                     self._socket.close()
                     raise RuntimeError(message.get("error"))

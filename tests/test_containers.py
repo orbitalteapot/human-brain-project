@@ -336,7 +336,7 @@ def test_a_researcher_is_registered_handed_over_and_forgotten_between_the_contai
 
     _wait(lambda: joins(handover / "R01.token"), 60, "her join with her token")
     assert not joins(handover / "research.token")           # another token is not hers
-    stack.compose("stop", "coordinator", "life")
+    stack.compose("stop", "life")
     dry = stack.hbp("participants", "withdraw", "R01", "--dry-run", check=False, timeout=900)
     assert dry.returncode == 0, dry.stdout[-3000:] + dry.stderr[-3000:]
     done = stack.hbp("participants", "withdraw", "R01", input="R01\n", check=False, timeout=900)

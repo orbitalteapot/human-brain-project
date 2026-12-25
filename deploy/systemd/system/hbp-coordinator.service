@@ -4,8 +4,13 @@
 # account inside its sandbox: /srv/hbp/code/deploy/as_life.py --cwd /srv/hbp/code
 # /srv/hbp/code/.venv/bin/python -m brain.distributed pair --name gpu-pc --address spark:47475).
 # The owner's own ~/.brain stays the owner's.
+# The life (and talk.py, night.py, train.py with a remote teacher) is its own coordinator on
+# the same port (brain/remote.py): two cannot listen on 47475 at once, and the life would lose its
+# teacher. So this unit is only for pairing and watching devices while no brain runs: starting
+# the life or its night stops it (Conflicts=).
 [Unit]
 Description=Human Brain Project: device coordinator, as hbp-life
+Conflicts=hbp-life.service hbp-night.service
 After=network-online.target
 Wants=network-online.target
 
