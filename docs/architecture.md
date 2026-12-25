@@ -30,9 +30,9 @@ names stripped, every look-up in the research record (**[docs/computer.md](compu
 
 ```bash
 python system_check.py --role spark --world ws://worldpc:8800 --preset spark-donor \
-    --modalities text,hearing,scene                    # green/red, with the fix for each red
+    --modalities text,hearing,vision,scene                    # green/red, with the fix for each red
 python run_life.py --world ws://worldpc:8800 --checkpoint checkpoints/life.pt \
-    --preset spark-donor --modalities text,hearing,scene --corpora corpora --port 8080
+    --preset spark-donor --modalities text,hearing,vision,scene --corpora corpora --port 8080
 ```
 
 Its infancy (days 0-2) is lived accelerated in the fast reference house — the same rooms,
@@ -288,7 +288,7 @@ comes free from the being's own next moment, and each with a measurement:
 | Module | What it does | Trained by | Measured by |
 |---|---|---|---|
 | [`interoception`](../brain/selfhood/interoception.py) | Its own state as **workspace tokens** | the workspace objectives | gradient must reach the encoder |
-| [`affect`](../brain/selfhood/affect.py) | Valence/arousal from appraisal | prosody measured from the waveform | ablation must change behaviour |
+| [`affect`](../brain/selfhood/affect.py) | Valence/arousal from appraisal | prosody measured from the waveform | ablation must change behaviour (the scorer exists; no measure runs the ablation on a brain yet) |
 | [`metacognition`](../brain/selfhood/metacognition.py) | Confidence in its own answer | whether it was actually right | AUROC vs chance 0.5 |
 | [`agency`](../brain/selfhood/agency.py) | What its own attention changed | the state it actually arrived in | control ≈ 0 where actions don't matter |
 | [`self_model`](../brain/selfhood/self_model.py) | Autobiography and capability | its own scored history | recall across a restart |
@@ -339,7 +339,7 @@ signal carries nothing, and it is worth acting on rather than waiting out.
 | Report validity gap | 0.0 | it is confabulating |
 | Source memory | 0.5 | no self/world boundary |
 | Continuity | 1/candidates | it has states but no history |
-| Causal efficacy | p > 0.05 | the module is decoration — delete it |
+| Causal efficacy | p > 0.05 | the module is decoration — delete it (scored by `causal_efficacy`; not yet run on a brain by `selfcheck.py`: [wiring.md](wiring.md#open)) |
 | Curiosity gain | p > 0.05 | learning progress is not informative |
 
 ### What this is not

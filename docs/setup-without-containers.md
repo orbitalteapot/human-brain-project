@@ -290,17 +290,16 @@ server on `127.0.0.1` plus the device worker: `python -m brain.distributed worke
 
 ```bash
 python scripts/fetch_models.py --role spark --preset spark-donor   # once: the teacher's tokenizer, the donor (Qwen3.5-2B)
-python scripts/preflight.py --preset spark-donor --modalities text,hearing,scene    # the machine, the teacher, the senses
+python scripts/preflight.py --preset spark-donor --modalities text,hearing,vision,scene    # the machine, the teacher, the senses
 python scripts/fetch_corpora.py --root corpora --all      # books and speech (video is yours: corpora/video)
-python -m brain.distributed coordinator &                 # or deploy/systemd/hbp-coordinator.service
 mkdir -p ~/.config/hbp && cp deploy/life.env.example ~/.config/hbp/life.env    # edit WORLD, LIFE_ARGS
 python system_check.py --role spark --world ws://worldpc:8800 --preset spark-donor \
-    --modalities text,hearing,scene --admin-token-file ~/.config/hbp/world-admin-token \
+    --modalities text,hearing,vision,scene --admin-token-file ~/.config/hbp/world-admin-token \
     --being-token-file ~/.config/hbp/world-being-token
 ```
 
-`--modalities text,hearing,scene` gives it hearing and a body; add `,vision` to see the
-rendered world (frames to the feature host). Then start the life — its infancy first:
+`--modalities text,hearing,vision,scene` gives it hearing, sight (the rendered world's frames
+to the feature host) and a body. Then start the life — its infancy first:
 
 ```bash
 cp deploy/systemd/hbp-*.service deploy/systemd/hbp-*.timer ~/.config/systemd/user/
@@ -315,7 +314,7 @@ which runs, with your `life.env`:
 
 ```bash
 python run_life.py --world ws://worldpc:8800 --checkpoint checkpoints/life.pt \
-    --preset spark-donor --modalities text,hearing,scene --corpora corpora --host 0.0.0.0 \
+    --preset spark-donor --modalities text,hearing,vision,scene --corpora corpora --host 0.0.0.0 \
     --port 8080 --owner Owner --being-token-file ~/.config/hbp/world-being-token
 ```
 
@@ -375,7 +374,7 @@ sudoedit /etc/hbp/life.env                                 # WORLD, LIFE_ARGS (a
 sudoedit /etc/hbp/record.env                               # ANCHOR_TARGETS: where the daily anchor goes
 systemctl --user disable --now hbp-life.service hbp-research-page.service hbp-battery.timer \
     hbp-night.timer hbp-coordinator.service                # your own units, if step 4 started them
-sudo systemctl enable --now hbp-record.service hbp-coordinator.service hbp-life.service \
+sudo systemctl enable --now hbp-record.service hbp-life.service \
     hbp-research-page.service hbp-battery.timer hbp-anchor.timer hbp-verify.timer
 ```
 

@@ -9,7 +9,7 @@
 # Installed by: sudo deploy/accounts.sh --owner $USER --install-units
 [Unit]
 Description=Human Brain Project: the life (run_life.py), as hbp-life
-After=network-online.target hbp-record.service hbp-coordinator.service hbp-web-gateway.service
+After=network-online.target hbp-record.service hbp-web-gateway.service
 # Its writer first; a writer restarted later is connected to again (rows it missed meanwhile
 # are counted as not written, as with a full disk: recording never stops the life). Its
 # computer's web gateway too: without it the computer has no connection, nothing more.

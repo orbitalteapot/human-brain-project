@@ -330,7 +330,7 @@ three commands each. Its **first-day checklist** is the way through. In short:
    (`world` on the world PC, `gpu gateway` on the 32 GB GPU PC, with the join codes `./hbp
    pair gpu-pc` and `./hbp pair gateway` print on the Spark, `anchors` on the anchors'
    machine, or `all` on one GPU machine): it asks only what it must and builds the images there. Then
-   `./hbp fetch` (the models, once) and `./hbp up`, until `./hbp check` is green on each (on
+   `./hbp fetch` (the models, and on the Spark the books its nights read, once) and `./hbp up`, until `./hbp check` is green on each (on
    the Spark, enrol yourself first, step 2: its first `./hbp up` is its first moment).
    The phones serve the people's models as apps (Termux's `llama-server`).
 2. **Enrol the owner** on the Spark, before its first day (before its first `./hbp up`), so it
@@ -449,7 +449,7 @@ where that can be watched, and a suite that catches it when it doesn't.
 
 | For | Read |
 |---|---|
-| **Set it up and run it** | [setup.md](docs/setup.md) (every machine, the first day) · [operations.md](docs/operations.md) (daily and weekly) · [rehearsal.md](docs/rehearsal.md) · [soak.md](docs/soak.md) · [distributed.md](docs/distributed.md) (enrolled devices) · [region-parallel.md](docs/region-parallel.md) (one brain on several machines) |
+| **Set it up and run it** | [setup.md](docs/setup.md) (every machine, the first day) · [operations.md](docs/operations.md) (daily and weekly) · [wiring.md](docs/wiring.md) (each capability, from `./hbp up` to its code) · [rehearsal.md](docs/rehearsal.md) · [soak.md](docs/soak.md) · [distributed.md](docs/distributed.md) (enrolled devices) · [region-parallel.md](docs/region-parallel.md) (one brain on several machines) |
 | **How it works** | [architecture.md](docs/architecture.md) (the self, the Mind, the awareness tests) · [language.md](docs/language.md) · [night.md](docs/night.md) · [self-change.md](docs/self-change.md) · [friendship.md](docs/friendship.md) · [introspection.md](docs/introspection.md) · [senses.md](docs/senses.md) · [drift.md](docs/drift.md) |
 | **Its world** | [world.md](docs/world.md) (the reference world) · [realistic-world.md](docs/realistic-world.md) (Godot) · [houses.md](docs/houses.md) · [people.md](docs/people.md) · [computer.md](docs/computer.md) |
 | **Its body, and a robot** | [body.md](docs/body.md) · [body-change.md](docs/body-change.md) · [robot.md](docs/robot.md) |

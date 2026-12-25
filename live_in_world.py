@@ -198,11 +198,16 @@ def feature_source(args, cfg, device):
 
     if getattr(cfg, "senses", "grown") != "pretrained" or not modalities.senses(cfg):
         return None
+    if getattr(args, "_features", None) is not None:
+        # One feature port for the whole run: run_life.py's infancy opened it, and its real
+        # time asks again; a second would find the port taken and leave it without senses.
+        return args._features
     from brain.regionparallel.launch import start_features
 
     source, server = start_features(args, cfg, device, None, raw_only=True)
     if server is not None:
         args._feature_server = server            # kept open while it lives
+    args._features = source
     return source
 
 
@@ -422,7 +427,6 @@ class Living:
         from brain.embodiment.senses import Perceiver
         from brain.interface import InteractionSession
         from brain.memory import EpisodicStore, MindState
-        from brain.selfhood import Body
 
         self.args, self.cfg, self.device = args, cfg, device
         # >>> research: the record of its life, opened first — a research life that cannot
@@ -460,7 +464,16 @@ class Living:
                     if episodes.exists() else None)
         self.session = InteractionSession(model, cfg, device, state=state, episodic=episodic,
                                           ear_backend="learned", state_path=args.state)
-        self.body = Body()
+        # Its body: this machine and the owner's enrolled devices, kept current by this
+        # process's device coordinator (brain/remote.py), as talk.py's: an aux brain on one of
+        # them is a consultant its Mind is offered. Its body in the world joins it below.
+        from brain.modalities import absent
+        from brain.remote import embody
+
+        self.nerves = embody()
+        self.body = self.nerves.body
+        self.body.made_without(absent(cfg))
+        self.session.senses_reporter = self.body.sense
         self.mind = None
         if not args.no_mind:
             from brain.agency.build import build_mind
@@ -1525,9 +1538,13 @@ class Living:
         try:
             self.world.leave(self.being.name)
         finally:
+            nerves = getattr(self, "nerves", None)
+            if nerves is not None:
+                nerves.stop()
             server = getattr(self.args, "_feature_server", None)
             if server is not None:
                 server.stop()
+                self.args._feature_server = self.args._features = None
             snapshots, self.snapshots = getattr(self, "snapshots", None), None
             if snapshots is not None and hasattr(snapshots, "close"):  # research: replay
                 try:

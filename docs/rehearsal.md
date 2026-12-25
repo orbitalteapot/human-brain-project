@@ -233,7 +233,7 @@ artefact of cloning from this box, not from the project's remote.
 
 ### 3. The Spark, single-user part (setup-without-containers.md, step 4)
 
-`scripts/preflight.py --preset cpu --modalities text,hearing,scene --corpora corpora`: CUDA,
+`scripts/preflight.py --preset cpu --modalities text,hearing,vision,scene --corpora corpora`: CUDA,
 disk (29 GiB free) and the corpora red, as expected here. The single-user life was not
 started: step 5 replaces it.
 

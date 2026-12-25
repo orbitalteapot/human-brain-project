@@ -3,7 +3,7 @@ and how many bytes of record an hour of life writes.
 
     python scripts/measure_capture_cost.py                       # the reference world, tiny brain
     python scripts/measure_capture_cost.py --world fake --ticks 500 --repeats 5
-    python scripts/measure_capture_cost.py --preset spark-donor --modalities text,hearing,scene
+    python scripts/measure_capture_cost.py --preset spark-donor --modalities text,hearing,vision,scene
 
 After one discarded warm-up run, each repeat lives ``--ticks`` ticks as fast as it can
 (``--fast``) without recording and recording, in alternating order, each in a fresh world

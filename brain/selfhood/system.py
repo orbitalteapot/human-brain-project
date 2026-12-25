@@ -451,11 +451,13 @@ class SelfSystem(nn.Module):
 def neutral_tokens(
     system: SelfSystem, batch: int, device: torch.device, dtype: torch.dtype
 ) -> torch.Tensor:
-    """Workspace tokens for a default self-state — the ablation control.
+    """Workspace tokens for a default self-state: the control an ablation would use.
 
-    Used by ``brain/eval/selfhood.py`` to run the identical input with the self-system
-    neutralized. If behaviour does not change between this and the real state, the
-    interoceptive channel is carrying nothing and the whole system is decoration
-    again, which is precisely the regression the ablation test exists to catch.
+    Running the identical input once with the real self-state and once with these
+    tokens, and scoring the pair with ``brain/eval/selfhood.causal_efficacy``, would say
+    whether the interoceptive channel changes behaviour at all. Nothing runs that
+    ablation on a brain yet: ``causal_efficacy`` is tested on given numbers only, and no
+    measure calls this function (docs/wiring.md, "Open"). If behaviour did not change
+    between this and the real state, the channel would be carrying nothing.
     """
     return system.tokens(InteroceptiveState().to_tensor(batch, device, dtype))

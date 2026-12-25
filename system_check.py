@@ -1,7 +1,7 @@
 """Is every piece of the life reachable and right? A green/red list, with the fix for each red.
 
     python system_check.py --role spark --world ws://worldpc:8800 --checkpoint checkpoints/life.pt \\
-        --preset spark-donor --modalities text,hearing,scene
+        --preset spark-donor --modalities text,hearing,vision,scene
     python system_check.py --role world             # on the world PC
     python system_check.py --role gpu               # a teacher / feature host
     python system_check.py --role phone             # a phone serving a person's mind or an aux brain
@@ -72,7 +72,7 @@ import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Tuple
 
 ROOT = Path(__file__).resolve().parent
 OK, FAIL, WARN, SKIP = "ok", "fail", "warn", "skip"
@@ -90,6 +90,8 @@ class Check:
 @dataclass
 class Checklist:
     checks: List[Check] = field(default_factory=list)
+    #: The checks to run, by name (``--only``); empty: all of them.
+    only: Tuple[str, ...] = ()
 
     def add(self, name: str, state: str, detail: str = "", fix: str = "") -> Check:
         check = Check(name, state, detail, fix)
@@ -114,7 +116,10 @@ class Checklist:
 
 
 def _guard(checklist: Checklist, name: str, run: Callable[[], None]) -> None:
-    """A check that raises is a red line with its error, never a crashed report."""
+    """A check that raises is a red line with its error, never a crashed report. One not
+    among ``checklist.only`` (when it names any) is not run."""
+    if checklist.only and name not in checklist.only:
+        return
     try:
         run()
     except Exception as error:  # noqa: BLE001
@@ -1361,7 +1366,7 @@ def _gigabytes(text: Optional[str]) -> Optional[float]:
 
 
 def run_checks(args, cfg=None) -> Checklist:
-    checklist = Checklist()
+    checklist = Checklist(only=tuple(n.strip() for n in (getattr(args, "only", "") or "").split(",") if n.strip()))
     role = args.role
     every = role == "all"
     spark, world_pc = every or role == "spark", every or role == "world"
@@ -1473,6 +1478,9 @@ def main(argv=None) -> int:
                         help="its computer's web gateway's socket (default $HBP_WEB_SOCKET, else "
                              "/run/hbp-web/web.sock; docs/computer.md)")
     parser.add_argument("--no-color", action="store_true")
+    parser.add_argument("--only", default="",
+                        help="only these checks, by name, comma-separated (./hbp check runs \"teacher host,"
+                             "feature hosts,aux brains\" in the life's own container, where its devices are)")
     from brain import modalities
 
     modalities.add_argument(parser)

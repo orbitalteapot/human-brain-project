@@ -118,6 +118,9 @@ class InteractionSession:
         self.frames: Deque[np.ndarray] = deque(maxlen=cfg.video_frames)
         self.audio: Deque[np.ndarray] = deque(maxlen=8)
         self.last_outputs: Optional[Dict[str, torch.Tensor]] = None
+        self.last_surprise = 0.0
+        # What it does when nobody prompts it (brain/autonomy: live.py --autonomous), or None.
+        self.autonomy = None
 
     # ------------------------------------------------------------------ senses
     def see(self, frame: np.ndarray) -> None:
@@ -242,6 +245,7 @@ class InteractionSession:
             surprise = float(self.model.cerebellum.surprise(previous, actual).mean())
         else:
             surprise = 0.0
+        self.last_surprise = surprise              # what an autonomous moment feels (brain/autonomy)
         self._predicted_next = self.model.cerebellum.predict_next_passive(
             outputs.get("cerebellum_input", outputs["memory"])).detach()   # connectome
 
@@ -522,4 +526,5 @@ class InteractionSession:
             "settings": dict(self.settings),
             "ear": self.ear.name if self.ear is not None else "none",
             "modalities": list(modalities.present(self.cfg)),
+            **({"autonomy": self.autonomy.summary()} if self.autonomy is not None else {}),
         }

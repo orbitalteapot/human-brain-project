@@ -80,8 +80,8 @@ Resetting memory at each viewing as well brought the last column to 0.13 / 0.11.
 `brain/interface/continuity.py` assembles each conversational moment the way training
 assembles a window, from what the conversation carries of the life it was trained in
 (`Life.from_checkpoint(payload, cfg, device, model=...)`; `Life.from_trainer` for a
-night's practice). Small delimited hooks in `InteractionSession.perceive` and
-`AutonomyLoop.perceive` use it; `talk.py`, `chat.py`, `live.py` and
+night's practice). Small delimited hooks in `InteractionSession.perceive` use it (an
+autonomous moment, `AutonomyLoop.unprompted`, goes through the session too); `talk.py`, `chat.py`, `live.py` and
 `brain/agency/practice.py` pass the life. What is carried persists in `MindState`
 (`narrative`, `drives`, `interoception`, and `continuity`: the narrative chunk's pending
 events, affect's gain, the monitor's scales, the felt surprise) and survives a restart.

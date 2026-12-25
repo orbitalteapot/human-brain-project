@@ -6,7 +6,7 @@ checkpointed separately from the weights, so closing this and reopening it tomor
 resumes the conversation rather than starting a new one.
 
     python live.py
-    python live.py --autonomous --library ~/documents
+    python live.py --autonomous --library ~/documents   # left alone, it reads and asks
     python live.py --ear learned                      # its own ear only
     python live.py --voice open:Qwen/Qwen2.5-7B-Instruct --consult open:<another model>
     python live.py --aux        # also ask the small models on the owner's phones and PCs
@@ -54,7 +54,11 @@ def main() -> None:
     parser.add_argument("--library", type=Path, default=None,
                         help="read-only folder it may read from when left alone")
     parser.add_argument("--autonomous", action="store_true",
-                        help="keep learning, reading, and asking when unprompted")
+                        help="when nobody has spoken for --quiet seconds, it attends, reads from "
+                             "--library, asks and replays by itself (brain/autonomy); it learns from "
+                             "that at night (night.py --wait), as from everything else")
+    parser.add_argument("--quiet", type=float, default=20.0, metavar="SECONDS",
+                        help="with --autonomous: how long nobody speaks before it acts by itself")
     parser.add_argument("--workspace", type=Path, default=Path("workspace"),
                         help="where tools it writes are kept")
     parser.add_argument("--journal", type=Path, default=Path("corpora/text/learned/journal.txt"),
@@ -164,16 +168,21 @@ def main() -> None:
         from brain.library import Library
 
         library = Library(args.library) if args.library else None
+        # One stream: its moments go through the conversation's own session (its trace,
+        # assembled as training assembles a moment), curiosity and segmenter.
         session.autonomy = AutonomyLoop(
             model, cfg, device, state=state, library=library, segmenter=session.segmenter,
-            continuity=session.continuity,                       # continuity: one stream
+            curiosity=session.curiosity,
         )
         print(
-            "Autonomous: it will read and ask unprompted."
+            f"Autonomous: after {args.quiet:g} s with nobody speaking it attends, reads, asks and "
+            f"replays by itself (/api/state shows what and why)."
             + (f" Library: {library.root} ({len(library)} documents)." if library else "")
         )
 
     def save() -> None:
+        if session.autonomy is not None:          # what interests it, kept across a restart
+            session.autonomy.checkpoint_state(args.state)
         session.save()
         save_mind(mind, args.checkpoint)
 
@@ -190,6 +199,10 @@ def main() -> None:
 
     app = create_app(session=session, mode="live", mind=mind,
                      checkpoint=args.checkpoint, learn_every=args.learn_every, page_token=page_token())
+    if session.autonomy is not None:              # its unprompted moments, between the turns
+        from brain.autonomy import drive
+
+        drive(app, session.autonomy, session, quiet=args.quiet)
     print(f"The owner's page token: {DEFAULT_ROOT / PAGE_TOKEN_NAME} (readable only by you)")
     try:
         serve(app, args.host, args.port)

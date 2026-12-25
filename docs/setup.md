@@ -48,7 +48,7 @@ renderer (Forward+ on Vulkan; on a CPU here, Mesa's lavapipe under Xvfb).*
 
 | Machine (`./hbp setup ROLE`) | Its containers | Not containers |
 |---|---|---|
-| **DGX Spark** (`spark`; arm64, DGX OS: Docker and the NVIDIA Container Toolkit are there) | `life` (the brain, on the GPU: its infancy, then real time; its night 01:00–05:00 inside it; the daily battery at 05:30 beside it), `coordinator` (the enrolled devices), `writer` (the research record's only writer, no network), `page` (the research page), `door` (the way in from the home network, and the life's one way out, to its world), `web-relay` (its computer's way to the gateway PC: the names stripped here, on its own internal network), `web-names` (the names the relay strips), `record-jobs` (the daily anchor at 06:10, the record's whole walk on Sundays) | |
+| **DGX Spark** (`spark`; arm64, DGX OS: Docker and the NVIDIA Container Toolkit are there) | `life` (the brain, on the GPU: its infancy, then real time; its night 01:00–05:00 inside it; the daily battery at 05:30 beside it; the device coordinator for the enrolled devices, in its own process), `writer` (the research record's only writer, no network), `page` (the research page), `door` (the way in from the home network, and the life's one way out, to its world), `web-relay` (its computer's way to the gateway PC: the names stripped here, on its own internal network), `web-names` (the names the relay strips), `record-jobs` (the daily anchor at 06:10, the record's whole walk on Sundays) | |
 | **World PC** (`world`; amd64, an NVIDIA GPU) | `world` (the Godot world server; it renders the being's eyes on the GPU), `people` (the person-runner, `--people`), `library` (your films, books and music, `--library DIR`) | the **visit client** you visit with (Godot's window, microphone, a VR headset): a desktop program, as before, started by `./hbp visit` on whichever PC you visit from |
 | **GPU PC** (`gpu`; amd64, a 12 GB card; may be the world PC) | `features` (DINOv2-B, Whisper turbo's encoder), `teacher` (Qwen3.5-9B in 4-bit), `asr` (visitors' speech into words) | |
 | **The 32 GB GPU PC** (`gpu --card 32gb`; with `spark-max`) | `features` (DINOv2-L, Whisper turbo's encoder, the speaker model), `teacher` (Qwen3.5-27B in 4-bit): ~27 GB of its card, estimated; and the gateway PC by default (below) | |
@@ -144,8 +144,8 @@ gateway (`gateway`, `searxng`: outbound HTTP, HTTPS and DNS, from their own name
 
 ```bash
 ./hbp setup spark     # your name; the world PC; the anchors' machine (or later); the gateway PC (gpupc)
-./hbp fetch           # the teacher's tokenizer and the donor (Qwen3.5-2B) into the models volume
-                      # (--corpora: the books and speech too)
+./hbp fetch           # the teacher's tokenizer and the donor (Qwen3.5-2B) into the models volume, and the
+                      # books its nights replay (Gutenberg, ~15 GB; --corpora: speech too)
 cp world-being-token world-admin-token ~/.config/hbp/    # from the world PC (below); chmod 600
 ./hbp up              # then ./hbp status, ./hbp logs life -f, ./hbp check
 ```
@@ -159,7 +159,8 @@ Spark's name or address** (Enter for its host name); on one machine, `all`, only
 the anchors' machine and this machine's name. Set up again, it asks none of them again: an
 option changes one. Everything else has a default you can give on its command line
 (`./hbp setup --help`): the preset (`--preset spark-donor`), its senses (`--modalities
-text,hearing,scene`, add `,vision` to see), more options for `run_life.py` (`--life-args`),
+text,hearing,vision,scene`; without `vision` it does not see), more options for `run_life.py`
+(`--life-args`),
 your visitor name in the world (`--avatar Owner`, the name it listens to for being named).
 
 `setup`, and `up` every time before anything starts, provisions

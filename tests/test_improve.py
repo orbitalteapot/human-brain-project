@@ -652,3 +652,74 @@ def test_what_each_means_needs_is_said_not_guessed(tiny, tmp_path):
     assert not I.has_helpers(mind) and I.use_helper(mind, "What is 1 + 1?") is None
     mind.instruments.voice = object()
     assert I.use_helper(mind, "What is 1 + 1?") is None          # with a voice, the voice proposes
+
+
+# ------------------------------------------------------------------ its body and its memory in the survey
+def test_the_body_and_memory_batteries_join_the_nights_survey_where_it_has_them(night, tmp_path):
+    """``register_probe`` had no caller: the body's and the memory's batteries never joined
+    the survey of its weaknesses. The night's improve phase registers them
+    (``brain/eval/probes.py``); each measures only a brain that has what it tests, keeps to
+    the survey's deadline item by item, and pairs before and after on the same items."""
+    from brain.eval import probes
+
+    trainer, journal, corpus = night
+    I.PROBES.clear()
+    I.PROBE_ITEMS.clear()
+    I.improve_phase(trainer, journal, corpus, checkpoint=tmp_path / "brain.pt",
+                    workspace=tmp_path / "workspace", tuner=Tuner(), seed=0, **QUICK)
+    assert set(I.PROBES) == {probes.BODY, probes.MEMORY}
+    assert all(means == ("code",) for _, means in I.PROBES.values())
+    state = tmp_path / "life" / "mind.state"
+    with context(night, tmp_path) as ctx:
+        # Neither applies to this brain yet: no body (no scene modality), no life memory.
+        assert probes.body_probe(ctx) is None and probes.memory_probe(ctx) is None
+        measured = I._survey(ctx, [probes.BODY, probes.MEMORY], 3, ctx.toolbox, {})
+        assert not measured.scores and not measured.cut
+        (state.parent / "memory").mkdir(parents=True)              # a life memory beside its state
+        ctx.state = state
+        full = I._survey(ctx, [probes.MEMORY], 3, ctx.toolbox, {})
+        score = full.scores[probes.MEMORY]
+        assert score.n == probes.MEMORY_ITEMS and abs(score.chance - 1 / 3) < 1e-9 and len(score.outcomes) == score.n
+        assert full.scored()[probes.MEMORY] == score.n and not full.cut
+        # Its deadline, item by item: cut short, it scores fewer and says so ...
+        cut = I._survey(ctx, [probes.MEMORY], 3, ctx.toolbox, {}, deadline=time.monotonic() - 1)
+        assert cut.cut and probes.MEMORY not in cut.scores
+        short = probes.memory_probe(ctx, limit=4, seed=3)
+        assert short.n == 4
+        # ... and the survey it is compared with asks the same items (same seed, its limit).
+        again = I._survey(ctx, [probes.MEMORY], 3, ctx.toolbox, {}, limits={probes.MEMORY: 4})
+        assert again.scores[probes.MEMORY].outcomes == short.outcomes and again.scored()[probes.MEMORY] == 4
+        # A weakness here can only be worked on by changing its code, through the gate.
+        feasible = I.feasibility(ctx, I.Improver(), probes.MEMORY, 60.0)
+        assert all(why == "does not apply to this measure" for m, why in feasible.items() if m != "code")
+    I.PROBES.clear()
+    I.PROBE_ITEMS.clear()
+
+
+def test_the_body_battery_scores_the_mirror_mark_on_a_brain_with_a_body(monkeypatch):
+    """With a body (the scene modality) the mirror mark test is its paired items, within the
+    deadline: 1 for touching the mark seen in the mirror and in neither control."""
+    from types import SimpleNamespace
+
+    from brain.eval import embodied, probes
+
+    cfg = dataclasses.replace(Config(), **{**TINY, "modalities": "text,scene", "image_size": 32, "patch_size": 8,
+                                           "scene_objects": 8, "sequence_length": 3})
+    torch.manual_seed(0)
+    trainer = SimpleNamespace(model=Brain(cfg), cfg=cfg, curriculum=Curriculum(cfg))
+    ctx = SimpleNamespace(trainer=trainer)
+    score = probes.body_probe(ctx, items=2, ticks=3)
+    assert score.domain == probes.BODY and score.n == 2 and score.chance == 0.5
+    assert score.items == ["mark:0", "mark:1"] and set(score.outcomes) <= {0.0, 0.5, 1.0}
+    assert probes.body_probe(ctx, deadline=time.monotonic() - 1) is None
+    # The scoring: the oracle's paired items are all 1, a policy that always touches 0.5.
+    seen = {"oracle": embodied.oracle, "always": embodied.always_touch}
+    real = embodied.mark_test
+
+    def run(policy):
+        def mark_test(actor, episodes, ticks, seed):
+            return real(seen[policy], episodes=episodes, ticks=30, seed=seed)
+        monkeypatch.setattr(embodied, "mark_test", mark_test)
+        return probes.body_probe(ctx, items=3).outcomes
+
+    assert run("oracle") == [1.0, 1.0, 1.0] and run("always") == [0.5, 0.5, 0.5]

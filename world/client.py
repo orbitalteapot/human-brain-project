@@ -20,7 +20,7 @@ import json
 from typing import Dict, Optional
 
 from .api import Action, Observation, WorldClient
-from .join_tokens import REFUSED, TokenRefused, being_tokens
+from .join_tokens import TokenRefused, being_tokens, refused_for_token
 
 
 def attach_frames(obs: Observation, frames) -> None:
@@ -75,7 +75,7 @@ class RemoteWorld(WorldClient):
         while True:
             message = json.loads(socket.recv(timeout=self.timeout), strict=False)
             if message.get("type") == "error":
-                raise (TokenRefused if message.get("refused") == REFUSED else RuntimeError)(message.get("error"))
+                raise (TokenRefused if refused_for_token(message) else RuntimeError)(message.get("error"))
             if message.get("type") == "observation":
                 view: Optional[bytes] = None
                 if message.get("view"):

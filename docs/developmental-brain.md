@@ -257,20 +257,29 @@ in a run and consolidation as vision trains.
 
 ## Curiosity and autonomy
 
-Run with `--autonomous` and it keeps developing unprompted: attending to what is teaching
-it something, reading from a folder you allow it, and asking about what it cannot resolve.
+Run `live.py --autonomous` and, once nobody has spoken for a while (`--quiet`, 20 s), it
+acts by itself: each moment goes through the conversation's own session, its policy
+chooses, and the choice is carried out — it attends, reads the next passage of a document
+from a folder you allow (`--library`), asks you about what it could not make out (the
+question waits on the page until someone speaks), or replays what a passage brings back
+([`brain/autonomy/loop.py`](../brain/autonomy/loop.py): `unprompted`, run by `drive` on the
+page server's own loop, one at a time with your turns). `/api/state` shows what it chose
+and why, what it is reading, and its question.
 
 **Curiosity rewards learning progress, not prediction error.** An agent maximizing raw
 error is captured by noise — point a camera at wind-blown leaves and it stares forever.
 [`curiosity.py`](../brain/curiosity.py) rewards the *derivative* instead, so noise (high
 error, flat) and mastered material (low error, flat) both score zero, and only the edge
-of comprehension pays out.
+of comprehension pays out. Each action is credited with the surprise of the moment that
+followed it, and each document with the surprise its passages brought.
 
-**Sleep consolidates; a regression alarm protects.** Awake is near-pure inference writing
-episodes. Asleep replays them against the original corpora. Catastrophic forgetting is not
-solved, so four defences are layered — replay ratio, plasticity mask, anchor penalty, and
-a [`RegressionAlarm`](../brain/eval/benchmark.py) that **rolls back automatically** if
-held-out metrics degrade. That last one is what makes running it overnight reasonable.
+**It learns at night, not while it wanders.** Sleep pressure (its waking moments, or the
+hypothalamus's drive) sends it to rest, and its curiosity is saved with its state. The
+learning is the night's: `night.py --wait` on the same checkpoint and state replays what
+it already knew beside what it lived, measures every change on held-out text and **undoes
+it** if it forgot ([night.md](night.md)). That undo is what makes leaving it running
+overnight reasonable. (An awake-time consolidator with an anchor penalty and a regression
+alarm was once described here; nothing ever ran it, and it is gone.)
 
 ---
 
@@ -512,7 +521,7 @@ binds words to things. Resumes automatically if interrupted.
 ```bash
 python live.py                                        # http://127.0.0.1:8080
 python live.py --ear learned                          # its own ear only
-python live.py --autonomous --library ~/documents     # keeps developing unprompted
+python live.py --autonomous --library ~/documents     # left alone, it reads and asks
 python chat.py                                        # headless text, same memory
 ```
 
