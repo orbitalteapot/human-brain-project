@@ -1192,7 +1192,10 @@ def cmd_down(args) -> int:
 def cmd_status(args) -> int:
     cfg, home, docker = prepared(args)
     docker.run([*compose(cfg, home, role_profiles(cfg)), "ps", "-a"])
-    unwell = troubles(cfg, home, docker)
+    stopped: List[str] = []
+    unwell = troubles(cfg, home, docker, stopped)
+    if stopped:
+        print(f"\nStopped: {', '.join(stopped)} (./hbp up starts {'it' if len(stopped) == 1 else 'them'} again)")
     if unwell:
         print("\nNot well:\n" + "\n".join(unwell) + "\n(more: ./hbp logs SERVICE --tail 100)")
     return 1 if unwell else 0
@@ -1206,10 +1209,11 @@ def last_words(docker: Docker, container: str, lines: int = 3) -> List[str]:
     return [line if len(line) <= 240 else line[:237] + "..." for line in said[-lines:]]
 
 
-def troubles(cfg: dict, home: Path, docker: Docker) -> List[str]:
+def troubles(cfg: dict, home: Path, docker: Docker, stopped: Optional[List[str]] = None) -> List[str]:
     """The services that keep starting again, are unhealthy, or stopped with an error, each
     with its last words: what `docker compose ps` shows as "Up 10 seconds (healthy)" between
-    two failed starts."""
+    two failed starts. One stopped on purpose (its restart policy would have started it
+    again otherwise: ./hbp compose stop, ./hbp enrol) goes to ``stopped`` instead."""
     if docker.dry:
         return []
     ids = docker.output([*compose(cfg, home, role_profiles(cfg)), "ps", "-a", "-q"], check=False).split()
@@ -1222,7 +1226,12 @@ def troubles(cfg: dict, home: Path, docker: Docker) -> List[str]:
         service = ((info.get("Config") or {}).get("Labels") or {}).get("com.docker.compose.service", info.get("Name"))
         state = info.get("State") or {}
         restarts = int(info.get("RestartCount") or 0)
-        health = (state.get("Health") or {}).get("Status")
+        health = (state.get("Health") or {}).get("Status") if state.get("Running") else None
+        policy = (((info.get("HostConfig") or {}).get("RestartPolicy")) or {}).get("Name")
+        if state.get("Status") == "exited" and policy in ("unless-stopped", "always") and not state.get("Restarting"):
+            if stopped is not None:
+                stopped.append(str(service))
+            continue
         why = []
         if restarts or state.get("Restarting"):
             why.append(f"started again {restarts} time{'s' if restarts != 1 else ''}")

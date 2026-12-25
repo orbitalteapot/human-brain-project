@@ -483,7 +483,7 @@ class StatusDocker(hbp.Docker):
         command = list(command)
         self.ran.append(command)
         if command[:2] == ["docker", "logs"]:
-            said = {"c-life": ("[clock] battery: next at 05:30\n",
+            said = {"c-tool": ("", "usage: ...\n"), "c-life": ("[clock] battery: next at 05:30\n",
                                "Preset spark-donor: ...\n--language-init donor:Qwen/Qwen3.5-2B-Base: not in the "
                                "local Hugging Face cache; fetch it once with `./hbp fetch` on the host\n"),
                     "c-asr": ("", "x" * 400 + "\n")}[command[-1]]
@@ -496,19 +496,26 @@ class StatusDocker(hbp.Docker):
         if "ps" in command and "-q" in command:
             return "c-life\nc-asr\nc-writer\n"
         if command[:2] == ["docker", "inspect"]:
-            def one(cid, service, restarts=0, health=None, status="running", code=0):
+            def one(cid, service, restarts=0, health=None, status="running", code=0, policy="unless-stopped"):
                 return {"Id": cid, "Config": {"Labels": {"com.docker.compose.service": service}},
-                        "RestartCount": restarts, "State": {"Status": status, "ExitCode": code, "Restarting": False,
-                                                            **({"Health": {"Status": health}} if health else {})}}
+                        "RestartCount": restarts, "HostConfig": {"RestartPolicy": {"Name": policy}},
+                        "State": {"Status": status, "ExitCode": code, "Restarting": False,
+                                  "Running": status == "running",
+                                  **({"Health": {"Status": health}} if health else {})}}
             return json.dumps([one("c-life", "life", 5, "healthy"), one("c-asr", "asr", 0, "unhealthy"),
-                               one("c-writer", "writer", 0, "healthy")])
+                               one("c-writer", "writer", 0, "healthy"),
+                               one("c-page", "page", 0, "unhealthy", "exited", 143),       # stopped by hand
+                               one("c-tool", "owner", 0, None, "exited", 2, "no")])
         return ""
 
 
 def test_status_names_what_keeps_failing_with_its_last_words(tmp_path):
     cfg = _cfg("all", variant="cpu")
-    lines = hbp.troubles(cfg, tmp_path, StatusDocker())
+    stopped = []
+    lines = hbp.troubles(cfg, tmp_path, StatusDocker(), stopped)
     text = "\n".join(lines)
+    assert stopped == ["page"] and "page" not in text                 # stopped on purpose: not a trouble
+    assert "owner: stopped (exit 2)" in text                         # a one-shot that failed is
     assert "life: started again 5 times; it said last:" in text and "`./hbp fetch` on the host" in text
     assert "[clock]" not in text                                   # its schedule's lines are not its trouble
     assert "asr: unhealthy" in text and "x" * 237 + "..." in text   # a long line is cut
