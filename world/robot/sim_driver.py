@@ -14,9 +14,15 @@ world in that body, so its size, eye height, reach (and how high), hands, what i
 lift and carry, its speeds and turn rate are the file's, and its skills are the world's
 own (``world/skills.py``): each takes the file's time, a grasp holds with the file's
 chance (by shape, size and weight), a door or lid may stick, a thing too far, too high
-or too heavy is refused. Its battery is the file's (capacity, and the draw of what it is
-doing). Nothing of a body is set here: another robot is another file. The owner's safety
-limits (``safety.toml``, ``limit``) stay the owner's and may be stricter than the body.
+or too heavy is refused. Nothing of a body is set here: another robot is another file.
+The owner's safety limits (``safety.toml``, ``limit``) stay the owner's and may be stricter
+than the body.
+
+**One battery.** Its battery is the world's: the one the reference world keeps for a body
+whose file has a battery (``world/sensing.py``, ``RobotBody``: the file's capacity, the draw
+of what it is doing and of what it carries). The driver reads it and keeps none of its
+own, so the charge the bridge feels is the charge the world drains, charges at its charger
+(the robot's dock: standing, sitting or resting still by it) and shuts the body down at.
 
 A velocity (``walk``) is held only for its ``ttl``, and the body's own deadman stops it
 when the heartbeat is not renewed in time — as a real robot's controller must. While the
@@ -25,8 +31,7 @@ hands work (a skill under way in the world), the legs hold still.
 What it does not simulate (``docs/robot.md``): balance and falls from the legs
 themselves, joint torques, depth images (detections carry their distance instead),
 lighting on the camera beyond the reference world's, the microphone's raw sound
-(words come transcribed), a charger dock (it charges while resting, at ``charge_hours``
-for a full charge: the dock's figure, not the body's).
+(words come transcribed). The dock is the world's charger, without docking itself.
 """
 
 from __future__ import annotations
@@ -72,15 +77,16 @@ class SimDriver(RobotDriver):
     in ``world/bodies/`` or a path; default ``optimus_like``) — its size, eye height,
     reach, hands, loads, speeds, skills and battery; ``at``: where it stands at first (x,
     y, heading); ``view``: camera frame size (0: no frames, only what is in view);
-    ``battery``: its charge at first (0..1); ``charge_hours``: the dock's time for a full
-    charge; ``realtime``: let real time pass in ``wait`` (for visitors) or not (tests)."""
+    ``battery``: its charge at first (0..1), set on the world's battery, which is the only
+    one (``battery_level``); ``realtime``: let real time pass in ``wait`` (for visitors) or
+    not (tests)."""
 
     name = "sim"
     simulated = True
 
     def __init__(self, world=None, seed: int = 0, people: bool = True, start: str = "08:00",
                  at: Optional[Tuple[float, float, float]] = None, view: int = 0,
-                 body: "str | BodySpec" = DEFAULT_BODY, battery: float = 1.0, charge_hours: float = 1.5,
+                 body: "str | BodySpec" = DEFAULT_BODY, battery: float = 1.0,
                  people_range: float = 10.0, ambient: float = 22.0, realtime: bool = False):
         self.body = load_body(body)
         if world is None:
@@ -94,8 +100,7 @@ class SimDriver(RobotDriver):
         self.people_range, self.ambient = float(people_range), float(ambient)
         self.realtime = bool(realtime)
         self.eye_height = self.body.eye_height       # the head camera above the floor (perception)
-        self.battery = float(battery)
-        self.charge = 1.0 / (charge_hours * 3600.0)
+        self.start_charge = min(max(float(battery), 0.0), 1.0)   # given to the world's battery at connect
         self.temperatures = {"leg_motors": ambient + 8.0, "arm_motors": ambient + 5.0}
         self.agent_name = "robot"
         self._lock = threading.RLock()
@@ -122,6 +127,9 @@ class SimDriver(RobotDriver):
     def connect(self, name: str = "robot") -> None:
         self.agent_name = name
         self._obs = self.world.join(name, "being", body=self.body)      # the body file's body
+        cell = self._cell()
+        if cell is not None:                                  # its charge at first, on the one battery
+            cell.soc = self.start_charge
         if self.at is not None:
             x, y, heading = self.at
             self.world.place_agent(name, x, y, heading)
@@ -146,6 +154,32 @@ class SimDriver(RobotDriver):
     @property
     def agent(self):
         return self.world.agent(self.agent_name)
+
+    # -------------------------------------------------------------- the one battery
+    def _cell(self):
+        """The world's battery for its body (``world.sensing``'s ``RobotBody``), or None
+        when its body file has none."""
+        from ..sensing import of
+
+        try:
+            senses = of(self.agent)
+        except KeyError:                           # not in the world (yet, or any more)
+            return None
+        robot = getattr(senses, "robot", None)
+        return robot if robot is not None and robot.has_battery else None
+
+    @property
+    def battery_level(self) -> float:
+        """Its charge (0..1): the world's battery, the only one. A body without a battery
+        reads full, as the worlds report it."""
+        cell = self._cell()
+        return float(cell.soc) if cell is not None else 1.0
+
+    @property
+    def charging(self) -> bool:
+        """Whether the world's battery is charging (at its charger)."""
+        cell = self._cell()
+        return bool(cell.charging) if cell is not None else False
 
     # -------------------------------------------------------------- the owner's buttons
     def press_estop(self) -> None:
@@ -489,13 +523,11 @@ class SimDriver(RobotDriver):
 
     # -------------------------------------------------------------- the body living
     def _live(self, dt: float) -> None:
+        """Its motors warm with work and cool at rest. The battery is not moved here: the
+        world moves its one battery every tick (``world/sensing.py``)."""
         agent = self.agent
         speed = math.hypot(*self._velocity[:2])
         resting = agent.posture == "lying"
-        if resting:                                 # on its dock
-            self.battery = min(1.0, self.battery + self.charge * dt)
-        else:                                       # the body file's draw for what it is doing
-            self.battery = max(0.0, self.battery - self.body.drain(self.world.skills.activity(agent), dt))
         load = {"leg_motors": 0.25 + speed / 1.0, "arm_motors": 0.15 + (0.5 if agent.holding else 0.0)}
         if resting:
             load = {k: 0.0 for k in load}
@@ -573,7 +605,7 @@ class SimDriver(RobotDriver):
                 people=people, contacts=list(self._contacts), holding=holding,
                 payload=self.world.carrying(agent) if holding else 0.0,       # the world's own masses
                 grip_force=self._limits[3] * 0.5 if holding else 0.0,
-                battery=self.battery, charging=agent.posture == "lying",
+                battery=self.battery_level, charging=self.charging,         # the world's battery
                 temperatures={k: round(v, 2) for k, v in self.temperatures.items()},
                 ambient=self.ambient, faults=list(self.faults), estop=self.estop_pressed, reset=reset,
                 clock=self.world.clock, day=self.world.day)

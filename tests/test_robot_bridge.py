@@ -170,7 +170,7 @@ def test_the_chain_of_observation_and_action_holds(bodies):
     obs, events = live(bridge, Action(verb="drop"), 4)
     assert "you let go of the cup" in events and obs.body.holding is None
     _, events = live(bridge, Action(verb="eat", target=cup.id))
-    assert "this body does not eat; it charges while it rests" in events
+    assert "this body does not eat; it charges at its charger" in events
     obs, events = live(bridge, Action(verb="open", target="nothing-1"), 2)
     assert any(e.startswith("you could not open") for e in events)
 
@@ -234,6 +234,43 @@ def _body_does(driver: SimDriver) -> dict:
     driver.wait(30.0)
     out["battery"] = before - driver.sense().battery
     return out
+
+
+def test_the_simulated_body_has_one_battery_the_worlds():
+    """The charge the bridge feels is the charge the world keeps (world/sensing.py): the
+    driver keeps no battery of its own. It starts where the driver says, drains as the
+    world drains it, does not charge resting away from its charger, and charges at the
+    world's charger (its dock) — the world's observation and the driver's reading agree."""
+    from world import World
+    from world.sensing import charger, of
+
+    world = World(seed=1, people=False, start="10:00")
+    driver = SimDriver(world=world, at=(8.5, 6.5, math.pi / 2), battery=0.5)
+    driver.connect("kit")
+    cell = of(driver.agent).robot
+    assert cell.soc == pytest.approx(0.5) and driver.sense().battery == pytest.approx(0.5)
+
+    def agree() -> float:
+        reading = driver.sense()
+        assert reading.battery == cell.soc and reading.charging == cell.charging
+        assert world.observe("kit").body.battery == pytest.approx(reading.battery, abs=1e-4)
+        return reading.battery
+
+    driver.start(Skill("walk", velocity=(0.6, 0.0, 0.0), ttl=5.0))
+    driver.wait(2.0)
+    walked = agree()
+    assert walked < 0.5
+    driver.stop()
+    driver.start(Skill("rest"))
+    driver.wait(6.0)
+    assert driver.agent.posture == "lying" and [r.status for r in driver.poll() if r.name == "rest"] == ["succeeded"]
+    rested = agree()
+    assert rested < walked and not driver.sense().charging          # resting is not its dock
+    dock = charger(world)
+    world.place_agent("kit", dock.x, dock.y - 0.5, math.pi / 2)
+    driver.wait(10.0)
+    charged = agree()
+    assert driver.sense().charging and charged > rested              # the world's charger charges it
 
 
 def test_the_simulated_body_is_its_body_file(tmp_path):

@@ -17,8 +17,8 @@ body = "optimus_like"          # its body file: world/bodies/<name>.json, or a p
                                # safety limits below may be stricter than the body.
 people = true                  # the household lives there too
 start = "08:00"
-battery = 1.0                  # its charge at first
-# charge_hours = 1.5                        # the dock: hours for a full charge
+battery = 1.0                  # its charge at first: the world's battery, the only one (it
+                               # charges at the world's charger, its dock)
 # at = [8.5, 6.9, 1.5708]                   # where it stands at first: x, y, heading
 
 [body]                         # the bridge's view of the body (docs/body.md, docs/senses.md):

@@ -25,8 +25,8 @@ Every tick (``TICK_SECONDS``):
    refusal and stop of the safety layer, in words.
 
 The brain does not change. What is different from the reference world it must learn:
-skills take time and fail, it walks slower, it cannot eat or drink (it charges while it
-rests), and "lying down" is the humanoid's resting posture (seated on its dock or a
+skills take time and fail, it walks slower, it cannot eat or drink (it charges at its
+charger, its dock), and "lying down" is the humanoid's resting posture (seated on its dock or a
 bed's edge, motors relaxed) — the contract's ``lying``.
 
 ``RobotWorld.from_config(path)`` builds one from a driver configuration (``sim.toml``,
@@ -74,7 +74,7 @@ VERB_SKILL: Dict[str, Union[str, Tuple[str, str]]] = {
 }
 #: Verbs this kind of body does not do, and what the being is told.
 NOT_THIS_BODY = {
-    "eat": "this body does not eat; it charges while it rests",
+    "eat": "this body does not eat; it charges at its charger",
     "drink": "this body does not drink",
     "play": "this body does not play games yet",
 }
@@ -564,7 +564,7 @@ class RobotWorld(WorldClient):
             self._holding, self._held_kind = None, ""
         low = sensing.battery < 0.2 and not sensing.charging
         if low and not self._battery_told:
-            out.append("your battery is low; rest to charge it")
+            out.append("your battery is low; charge it at your charger")
         self._battery_told = low
         return out
 

@@ -139,8 +139,8 @@ Every tick (0.2 s):
      words.
 
 What the being must learn that differs from the reference world: skills take time and
-can fail; it walks slower; it cannot eat or drink (it charges while it rests); and the
-safety layer says no.
+can fail; it walks slower; it cannot eat or drink (it charges at its charger, its dock);
+and the safety layer says no.
 
 ## The driver interface (`world/robot/driver.py`)
 
@@ -187,9 +187,12 @@ channel replaces the old one, which ends `cancelled`.
   more), a grasp holds with the file's chance (by shape, size and weight), a door or lid
   may stick, and what is out of reach, too high or too heavy is refused at once; the legs
   hold still while the hands work. What the wrist feels is the world's own mass of the
-  thing (`world/bodies/objects.json`). Its battery is the file's (capacity, and the draw
-  of standing, walking, working with its hands, sitting, resting); it charges while it
-  rests (`charge_hours`, the dock's figure). `walk_to` slows as it arrives (never faster
+  thing (`world/bodies/objects.json`). Its battery is the world's, the only one: the
+  reference world keeps it for a body whose file has a battery (`world/sensing.py`: the
+  file's capacity, and the draw of standing, walking, working with its hands, sitting,
+  resting, and of what it carries), and the driver reads it (`battery_level`, `charging`).
+  It charges at the world's charger, the robot's dock (still within 0.8 m of it), not
+  while it rests elsewhere; the world shuts it down when it is empty. `walk_to` slows as it arrives (never faster
   than it can stop in the way left, as a robot's navigation does, so the safety layer's
   look-ahead does not stop it short of a counter by a wall). Velocities have a
   time-to-live, and it has its own deadman. Motor heat, injectable faults, an e-stop and a resume button. People
@@ -198,7 +201,8 @@ channel replaces the old one, which ends `cancelled`.
   file's 0.6 m/s binds a body that could walk faster). Another robot is another body
   file, nothing in the driver.
   **Not simulated:** balance, falls from the legs themselves, joint torques, depth
-  images (detections carry their distance), raw microphone sound, and a charging dock.
+  images (detections carry their distance), raw microphone sound, and docking itself
+  (standing by the charger is enough).
 * **`Ros2Driver`** (`ros2_driver.py`): the skeleton below.
 * **A maker's SDK**: write a `RobotDriver` for it and name it in the configuration
   (`kind = "package.module:Class"`).
