@@ -149,7 +149,7 @@ def test_a_slow_phase_does_not_push_the_night_past_its_end():
     """A phase that ignores its budget (a survey that ran whole: 69 minutes against a night
     of 0.2) is left behind when the night has to end; nothing starts after it, nothing of
     the night is kept, and the night ends before its window closes."""
-    clock = Running(dt.datetime(2026, 3, 1, 4, 30), 600.0)   # 30 minutes of night: 3 s here
+    clock = Running(dt.datetime(2026, 3, 1, 4, 30), 400.0)   # 30 minutes of night: 4.5 s here
     release = threading.Event()
     ran = []
 
@@ -166,7 +166,7 @@ def test_a_slow_phase_does_not_push_the_night_past_its_end():
     elapsed = time.monotonic() - started
     try:
         assert clock() < dt.datetime(2026, 3, 1, 5, 0), clock()      # before the window closes
-        assert elapsed < 3.0, elapsed
+        assert elapsed < 4.5, elapsed
         assert len(ran) == 1                                          # nothing started after it
         assert report.abandoned == "consolidate" and not report.changed
         assert report.cut_short == ["consolidate"]

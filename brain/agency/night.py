@@ -67,8 +67,9 @@ MARGIN_MINUTES = 15.0
 #: least this many seconds of real time past that point (a night compressed into minutes
 #: crosses half its margin in a fraction of a second).
 GRACE_SECONDS = 30.0
-#: How often the night looks at its clock while a phase runs (real seconds).
-WATCH_SECONDS = 0.1
+#: How often the night looks at its clock while a phase runs (real seconds): at first,
+#: then as the clock's own pace says the end is near, but at least every ``WATCH_MAX``.
+WATCH_SECONDS, WATCH_MAX = 0.1, 5.0
 #: Short phases run first when a caller provides them, outside the default order: the
 #: diary is written about the day before the night changes anything (brain/memory/diary.py).
 EARLY_PHASES: Tuple[Tuple[str, float], ...] = (("diary", 0.02),)
@@ -184,10 +185,13 @@ Phase = Callable[[float], Dict[str, object]]
 
 
 def _watched(name: str, run: Phase, budget: float, clock: Callable[[], dt.datetime],
-             stop: dt.datetime, grace: float, abandon: bool) -> Tuple[Optional[Dict[str, object]], bool]:
+             began: dt.datetime, stop: dt.datetime, grace: float,
+             abandon: bool) -> Tuple[Optional[Dict[str, object]], bool]:
     """Run one phase in a thread of its own while the clock is watched: ``(result, left
-    behind)``. Past ``stop`` and ``grace`` real seconds more, a phase still running is left
-    behind (``abandon``) or waited for. A phase's exception is raised here."""
+    behind)``. Once the clock (``began`` as the phase began) has passed ``stop`` and
+    ``grace`` real seconds more have gone, a phase still running is left behind
+    (``abandon``; else waited for, and the clock not read). A phase's exception is raised
+    here. The clock is read seldom: when the pace it has run at says ``stop`` is near."""
     outcome: Dict[str, object] = {}
 
     def work() -> None:
@@ -197,16 +201,26 @@ def _watched(name: str, run: Phase, budget: float, clock: Callable[[], dt.dateti
             outcome["error"] = error
 
     thread = threading.Thread(target=work, name=f"night-{name}", daemon=True)
+    started = time.monotonic()
     thread.start()
-    past: Optional[float] = None
+    wait, past = WATCH_SECONDS, None
     while True:
-        thread.join(WATCH_SECONDS)
+        thread.join(wait)
         if not thread.is_alive():
             break
-        if abandon and clock() >= stop:
-            past = time.monotonic() if past is None else past
-            if time.monotonic() - past >= grace:
+        if not abandon:
+            wait = WATCH_MAX
+            continue
+        now, real = clock(), time.monotonic()
+        if now >= stop:
+            past = real if past is None else past
+            if real - past >= grace:
                 return None, True
+            wait = min(max(grace - (real - past), 0.01), WATCH_MAX)
+            continue
+        ran = minutes_between(began, now) * 60.0          # its seconds, at its own pace
+        pace = ran / max(real - started, 1e-6) if ran > 0 else 1.0
+        wait = min(max(minutes_between(now, stop) * 60.0 / pace, WATCH_SECONDS), WATCH_MAX)
     if "error" in outcome:
         raise outcome["error"]
     return outcome.get("result") or {}, False
@@ -256,7 +270,7 @@ def run_night(phases: Dict[str, Phase], window: Window, *,
         log(f"[night] {name}: {budget:.0f} min (until {later_by(now, budget).strftime('%H:%M')})")
         started = time.monotonic()
         try:
-            result, left_behind = _watched(name, run, budget, clock, stop, grace, abandon)
+            result, left_behind = _watched(name, run, budget, clock, now, stop, grace, abandon)
         except Exception as error:  # noqa: BLE001 — a bad dream does not cost the morning
             result, left_behind = {"summary": f"failed: {type(error).__name__}: {error}", "kept": False}, False
         if left_behind:
