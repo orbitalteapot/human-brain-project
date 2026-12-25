@@ -507,10 +507,15 @@ def check_containment(checklist: Checklist) -> None:
         return
 
     held, why = available()
-    checklist.add("containment", OK if held else FAIL, why,
-                  "" if held else "Allow unprivileged user namespaces (Ubuntu 24.04: sudo sysctl "
-                  "kernel.apparmor_restrict_unprivileged_userns=0, your decision: it affects "
-                  "every program), or run with --self-change propose (docs/self-change.md).")
+    if in_containers():
+        hint = ("The life's container needs the gate's sandbox profiles: ./hbp setup spark (on by default: "
+                "deploy/compose.selfchange.yaml), then ./hbp up; ./hbp check says what is missing "
+                "(docs/self-change.md).")
+    else:
+        hint = ("Allow unprivileged user namespaces (Ubuntu 24.04: sudo sysctl "
+                "kernel.apparmor_restrict_unprivileged_userns=0, your decision: it affects "
+                "every program), or run with --self-change propose (docs/self-change.md).")
+    checklist.add("containment", OK if held else FAIL, why, "" if held else hint)
 
 
 def check_schedule(checklist: Checklist, crontab: Optional[str] = None,

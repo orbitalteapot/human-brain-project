@@ -82,7 +82,7 @@ def owner_ids() -> Tuple[int, int]:
 def defaults() -> dict:
     uid, gid = owner_ids()
     return {
-        "version": 1,
+        "version": SETTINGS_VERSION,
         "project": "hbp",
         "roles": [],
         "owner": {"name": "", "avatar": "Owner", "uid": uid, "gid": gid},
@@ -92,7 +92,7 @@ def defaults() -> dict:
         "bind": "0.0.0.0",
         "spark": {"address": "", "world": "", "anchors": "", "preset": "spark-donor",
                   "modalities": "text,hearing,scene", "life_args": "", "home_names": "",
-                  "self_change_sandbox": False, "battery": True},
+                  "self_change_sandbox": True, "battery": True},
         "world": {"kind": "godot", "render": "", "asr": "", "library": "", "people": False, "display": "",
                   "args": ""},
         "gpu": {"features_join": "", "teacher_join": "", "teacher_args": "", "asr_args": "", "device": "",
@@ -100,6 +100,20 @@ def defaults() -> dict:
         "anchors": {"key": "", "from": "", "port": 2222},
         "nets": {},
     }
+
+
+#: 2: the self-change gate's sandbox in the life's container is on by default (the narrow
+#: exception: deploy/compose.selfchange.yaml); a version-1 file's "off" was only the old default.
+SETTINGS_VERSION = 2
+
+
+def migrate(given: dict) -> dict:
+    """Settings an earlier ./hbp wrote, brought up to this one's (setup says what they are)."""
+    if int(given.get("version") or 1) < 2 and isinstance(given.get("spark"), dict) \
+            and given["spark"].get("self_change_sandbox") is False:
+        given["spark"]["self_change_sandbox"] = True
+    given["version"] = SETTINGS_VERSION
+    return given
 
 
 def merge(base: dict, given: dict) -> dict:
@@ -119,7 +133,7 @@ def load(home: Optional[Path] = None, required: bool = True) -> dict:
         if required:
             raise SystemExit(f"No settings in {home}: run ./hbp setup ROLE first (docs/setup.md).")
         return defaults()
-    return merge(defaults(), json.loads(path.read_text()))
+    return merge(defaults(), migrate(json.loads(path.read_text())))
 
 
 def save(cfg: dict, home: Optional[Path] = None) -> Path:
@@ -528,9 +542,95 @@ def compose_files(cfg: dict) -> List[Path]:
         files.append(DEPLOY / "compose.all.yaml")
     if cfg["world"].get("display") and "world" in roles_of(cfg):
         files.append(DEPLOY / "compose.display.yaml")
-    if cfg["spark"].get("self_change_sandbox") and "spark" in roles_of(cfg):
+    if sandbox_on(cfg):
         files.append(DEPLOY / "compose.selfchange.yaml")
     return files
+
+
+# ------------------------------------------------------------------ the gate's sandbox in the life
+#: The life's AppArmor profile (deploy/compose.selfchange.yaml names it): Docker's docker-default
+#: plus what the self-change gate's sandbox needs. Installed where AppArmor loads it at every
+#: boot, before Docker starts the life again.
+APPARMOR_NAME = "hbp-life"
+APPARMOR_SOURCE = DEPLOY / "container" / "apparmor-hbp-life"
+APPARMOR_TARGET = Path("/etc/apparmor.d/hbp-life")
+SECCOMP_LIFE = DEPLOY / "container" / "seccomp-life.json"
+
+
+def sandbox_on(cfg: dict) -> bool:
+    """The self-change gate's own sandbox in the life's container (on by default)."""
+    return bool(cfg["spark"].get("self_change_sandbox")) and "spark" in roles_of(cfg)
+
+
+def apparmor_enabled(flag: Path = Path("/sys/module/apparmor/parameters/enabled")) -> bool:
+    """Whether this machine's kernel runs AppArmor (Ubuntu and DGX OS do)."""
+    try:
+        return flag.read_text().strip().upper().startswith("Y")
+    except OSError:
+        return False
+
+
+def apparmor_loaded(cfg: dict, docker: Docker) -> Optional[bool]:
+    """Whether hbp-life is loaded: the kernel's list (readable as root), else a container
+    started under it (Docker refuses one whose profile is not loaded). None: not known."""
+    try:
+        listed = Path("/sys/kernel/security/apparmor/profiles").read_text().splitlines()
+        return any(line.rsplit(" (", 1)[0] == APPARMOR_NAME for line in listed)
+    except OSError:
+        pass
+    image = f"hbp:{variant(cfg)}"
+    if docker.dry or docker.run(["docker", "image", "inspect", image], check=False, capture=True).returncode:
+        return None
+    done = docker.run(["docker", "run", "--rm", "--network", "none", "--user", f"{LIFE_UID}:{LIFE_UID}",
+                       "--cap-drop", "ALL", "--read-only", "--security-opt", f"apparmor={APPARMOR_NAME}",
+                       "--entrypoint", "true", image], check=False, capture=True)
+    return done.returncode == 0
+
+
+def load_apparmor(docker: Docker, interactive: bool) -> Tuple[bool, str]:
+    """hbp-life into /etc/apparmor.d and the kernel (apparmor_parser -r), as root: through
+    sudo when ./hbp is not (it asks for your password where it can)."""
+    script = (f"install -D -m 0644 {shlex.quote(str(APPARMOR_SOURCE))} {APPARMOR_TARGET} && "
+              f"apparmor_parser -r {APPARMOR_TARGET}")
+    command = ["sh", "-c", script]
+    if os.geteuid() != 0:
+        if shutil.which("sudo") is None:
+            return False, "./hbp is not root and there is no sudo"
+        command = ["sudo", *([] if interactive else ["-n"]), *command]
+    done = docker.run(command, check=False)
+    return done.returncode == 0, "" if done.returncode == 0 else f"{' '.join(command[:3])} ... failed"
+
+
+def ensure_apparmor(cfg: dict, docker: Docker, interactive: bool) -> Optional[str]:
+    """None when the life's container can start with its sandbox's profiles; else why not and
+    what to do. Hosts without AppArmor have only the seccomp profile (Docker ignores the
+    AppArmor option there)."""
+    if not sandbox_on(cfg) or not apparmor_enabled():
+        return None
+    current = APPARMOR_TARGET.exists() and APPARMOR_TARGET.read_bytes() == APPARMOR_SOURCE.read_bytes()
+    if current and apparmor_loaded(cfg, docker) is not False:
+        return None
+    loaded, why = load_apparmor(docker, interactive)
+    if loaded:
+        print(f"The life's AppArmor profile {APPARMOR_NAME} is loaded ({APPARMOR_TARGET}, again at every boot).")
+        return None
+    return (f"the life's AppArmor profile {APPARMOR_NAME} is not loaded ({why}). As root:\n"
+            f"  sudo install -D -m 0644 {APPARMOR_SOURCE} {APPARMOR_TARGET}\n"
+            f"  sudo apparmor_parser -r {APPARMOR_TARGET}\n"
+            f"or ./hbp setup spark --no-self-change-sandbox (then every change to its code waits for you).")
+
+
+def say_sandbox(cfg: dict) -> None:
+    if "spark" not in roles_of(cfg):
+        return
+    if not sandbox_on(cfg):
+        print("The self-change gate's sandbox: off (--no-self-change-sandbox): every change it makes to "
+              "its code waits for you (docs/self-change.md).")
+        return
+    print("The self-change gate's sandbox: on. The life's container runs with Docker's default seccomp "
+          "profile plus what the sandbox needs (deploy/container/seccomp-life.json)"
+          + (f" and AppArmor {APPARMOR_NAME} (deploy/container/apparmor-hbp-life)." if apparmor_enabled()
+             else "; this machine has no AppArmor, so hbp-life is skipped (Docker ignores it here)."))
 
 
 def role_profiles(cfg: dict) -> List[str]:
@@ -763,6 +863,10 @@ def cmd_setup(args) -> int:
     save(cfg, home)
     render(cfg, home, docker_subnets(docker))
     print(f"Settings: {home / 'hbp.json'} (roles: {', '.join(roles)}; {variant(cfg)} images)")
+    say_sandbox(cfg)
+    problem = ensure_apparmor(cfg, docker, interactive=tty() and not yes)
+    if problem:
+        print(f"NOTE: {problem}", file=sys.stderr)
     if not args.no_build:
         build(cfg, docker, every + (["anchors"] if "anchors" in roles else []), dirty=args.dirty,
               ca_file=args.ca_file)
@@ -814,6 +918,9 @@ def cmd_up(args) -> int:
     if missing:
         print(f"Building what is missing: {', '.join(missing)}")
         build(cfg, docker, roles_of(cfg) + (["anchors"] if "anchors" in cfg["roles"] else []), ca_file=args.ca_file)
+    problem = ensure_apparmor(cfg, docker, interactive=tty())
+    if problem:
+        raise SystemExit(f"Not starting: {problem}")
     provision(cfg, home, docker)
     docker.run([*compose(cfg, home, role_profiles(cfg)), "up", "-d", "--remove-orphans",
                 *(["--wait"] if args.wait else [])])
@@ -1129,6 +1236,9 @@ def cmd_update(args) -> int:
     cfg, home, docker = prepared(args)
     build(cfg, docker, roles_of(cfg) + (["anchors"] if "anchors" in cfg["roles"] else []), dirty=args.dirty,
           ca_file=args.ca_file)
+    problem = ensure_apparmor(cfg, docker, interactive=tty())          # the new commit's profile, if it changed
+    if problem:
+        raise SystemExit(f"Not updating the life: {problem}")
     if "spark" in roles_of(cfg):
         docker.run([*compose(cfg, home, role_profiles(cfg)), "stop", "coordinator", "life"], check=False)
         print("What it changed in itself (its newest commits):")
@@ -1274,6 +1384,7 @@ def check_spark(cfg: dict, home: Path, docker: Docker, report: Report) -> None:
             and host.get("ReadonlyRootfs")
         report.add("life's container", bool(hardened), "no capabilities, no-new-privileges, read-only root"
                    if hardened else f"cap_drop {host.get('CapDrop')}, {host.get('SecurityOpt')}, read-only {host.get('ReadonlyRootfs')}")
+        check_life_profiles(cfg, life, report)
         if life["State"]["Running"]:
             out = exec_in(cfg, home, docker, "life", ["python", "-c", PROBE_INTERNET]).stdout.strip()
             report.add("life: the internet", out.startswith("refused"), out or "no answer")
@@ -1289,6 +1400,7 @@ def check_spark(cfg: dict, home: Path, docker: Docker, report: Report) -> None:
                        else f"{out or 'no being token'}")
             out = exec_in(cfg, home, docker, "life", ["sh", "-c", "touch /opt/hbp/code/x 2>&1 || echo refused"]).stdout
             report.add("life: the image's code", "refused" in out, "read-only to it (it changes only its own clone)")
+            check_life_sandbox(cfg, home, docker, report)
     writer = inspect(docker, cfg, home, "writer")
     if writer:
         report.add("writer's network", writer["HostConfig"].get("NetworkMode") == "none", writer["HostConfig"].get("NetworkMode"))
@@ -1324,6 +1436,74 @@ def check_spark(cfg: dict, home: Path, docker: Docker, report: Report) -> None:
     status = http_status("http://127.0.0.1:8080/api/state")
     report.add("page: through the door", status in (401, 502, None),
                f"{status}: home, and a token is wanted" if status == 401 else f"{status}")
+
+
+def seccomp_of(life: dict) -> Optional[dict]:
+    """The seccomp profile the life's container was given (compose sends its JSON), or None."""
+    for option in life["HostConfig"].get("SecurityOpt") or []:
+        if option.startswith("seccomp="):
+            try:
+                return json.loads(option.split("=", 1)[1])
+            except ValueError:
+                return {"unparsed": option.split("=", 1)[1]}
+    return None
+
+
+def check_life_profiles(cfg: dict, life: dict, report: Report) -> None:
+    """The profiles the life's container runs under: Docker's defaults, or (the gate's sandbox
+    on) seccomp-life.json, hbp-life and its own /proc unmasked."""
+    host = life["HostConfig"]
+    given = seccomp_of(life)
+    if not sandbox_on(cfg):
+        report.add("life's seccomp", given is None, "Docker's default (the gate's sandbox is off)" if given is None
+                   else "a profile of its own, though the gate's sandbox is off")
+        return
+    ours = json.loads(SECCOMP_LIFE.read_text())
+    report.add("life's seccomp", given == ours,
+               "Docker's default plus the gate's sandbox (deploy/container/seccomp-life.json)" if given == ours
+               else "NOT deploy/container/seccomp-life.json: " + (json.dumps(given)[:80] if given else "Docker's default"))
+    profile = life.get("AppArmorProfile") or ""
+    if apparmor_enabled():
+        report.add("life's AppArmor", profile == APPARMOR_NAME, f"{profile or 'none'}"
+                   + (" (Docker's docker-default plus the gate's sandbox)" if profile == APPARMOR_NAME else
+                      f": not {APPARMOR_NAME}; ./hbp up loads it"))
+    else:
+        report.add("life's AppArmor", None, "this machine has no AppArmor: hbp-life skipped")
+    unmasked = host.get("MaskedPaths") == [] and host.get("ReadonlyPaths") == []
+    if not unmasked:
+        report.add("life's /proc", False, "Docker's masks are over /proc: the sandbox cannot mount a /proc of its own")
+    elif profile == APPARMOR_NAME:
+        report.add("life's /proc", True, f"Docker's masks lifted for the sandbox's own /proc; {APPARMOR_NAME} "
+                   "refuses those paths instead")
+    elif not apparmor_enabled():
+        report.add("life's /proc", None, "Docker's masks lifted for the sandbox's own /proc; this machine has no "
+                   "AppArmor to refuse those paths instead (the life's account cannot write them)")
+    else:
+        report.add("life's /proc", False, f"Docker's masks lifted, and the life does not run under {APPARMOR_NAME}")
+
+
+def check_life_sandbox(cfg: dict, home: Path, docker: Docker, report: Report) -> None:
+    """In the running life: the gate's probe of its sandbox, and what must stay refused."""
+    done = exec_in(cfg, home, docker, "life", ["sh", "-c", "cd /opt/hbp/code && exec python -m brain.guard.containment --json"])
+    try:
+        verdict = json.loads(done.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        verdict = {"held": False, "why": (done.stderr or done.stdout or "no answer").strip()[-200:]}
+    held, why = bool(verdict.get("held")), str(verdict.get("why") or "")
+    if sandbox_on(cfg):
+        report.add("life: the gate's sandbox", held, "holds: a change to its code that passes is kept by itself (auto)"
+                   if held else f"does NOT hold ({why[:160]}): every change waits for you (propose)")
+    else:
+        report.add("life: the gate's sandbox", None, "off (--no-self-change-sandbox): every change waits for you")
+    done = exec_in(cfg, home, docker, "life", ["python", "/opt/hbp/code/deploy/container/refused.py", "--json"])
+    try:
+        refused = json.loads(done.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        refused = {"refused_all": False, "results": {"refused.py": (done.stderr or "no answer").strip()[-120:]}}
+    through = [name for name, answer in (refused.get("results") or {}).items() if not str(answer).startswith("refused")]
+    report.add("life: what Docker's default refuses", bool(refused.get("refused_all")) and not through,
+               "keyctl, bpf, kexec_load, init_module, mounting outside a user namespace and the rest: refused"
+               if refused.get("refused_all") and not through else f"NOT refused: {', '.join(through)}")
 
 
 def http_status(url: str, headers: Optional[Dict[str, str]] = None) -> Optional[int]:
@@ -1424,8 +1604,9 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--modalities", default="", help="spark: text,hearing,scene (add ,vision to see)")
     s.add_argument("--life-args", default=None, help="spark: more options for run_life.py")
     s.add_argument("--self-change-sandbox", action=argparse.BooleanOptionalAction, default=None,
-                   help="spark: let the self-change gate make its own sandbox in the life's container "
-                        "(deploy/compose.selfchange.yaml says what it lifts)")
+                   help="spark: the self-change gate's own sandbox in the life's container (on by default: "
+                        "deploy/compose.selfchange.yaml says what it allows); --no-self-change-sandbox: "
+                        "every change to its code waits for you")
     s.add_argument("--no-battery", action="store_true", help="spark: no daily battery")
     s.add_argument("--home-names", default=None, help="spark: longer names the pages answer under (spark.home.example)")
     s.add_argument("--being-token-file", default="", help="spark: the world PC's world-being-token, copied here")

@@ -1,0 +1,118 @@
+# hbp-life: the AppArmor profile of the life's container (deploy/compose.selfchange.yaml),
+# under which the self-change gate can make its own sandbox there (brain/guard/containment.py).
+# ./hbp setup spark puts it in /etc/apparmor.d/hbp-life and loads it (apparmor_parser -r);
+# ./hbp check says whether it is loaded and the life runs under it.
+#
+# It is Docker's own docker-default (github.com/moby/profiles, apparmor/template.go at
+# apparmor/v0.3.1, as Docker renders it on Ubuntu; Copyright The Moby Authors, Apache License
+# 2.0: LICENSE.moby-profiles beside this file), changed where a line is marked "hbp:", and
+# only there:
+#   * ABI 4.0, for `userns,`: AppArmor 4 (Ubuntu 24.04, DGX OS) lets a profile grant user
+#     namespaces to what runs under it, without kernel.apparmor_restrict_unprivileged_userns=0
+#     for the whole machine. Under ABI 4.0 `network,` no longer covers unix sockets and
+#     message queues are mediated, so those two are granted by name, as ABI 3.0 granted them;
+#   * `deny mount,` becomes the mounts the sandbox makes, and nothing else;
+#   * the life's container runs with systempaths=unconfined (the kernel lets a user namespace
+#     mount a fresh /proc only where a /proc is fully visible, and Docker's masks over /proc
+#     keep it from being so), so the paths Docker masks or makes read-only are refused here
+#     instead.
+# Every mount still needs CAP_SYS_ADMIN in a user namespace that owns the mount namespace:
+# the life has no capability, and the sandboxed code none either (containment.py drops them
+# all before it runs), so only the sandbox's own set-up can mount. README.md beside this
+# file says how it was made and how to check it.
+
+abi <abi/4.0>,
+include <tunables/global>
+
+profile hbp-life flags=(attach_disconnected,mediate_deleted) {
+  include <abstractions/base>
+
+  network,
+  # hbp: ABI 4.0 mediates these apart from `network,`; ABI 3.0 (docker-default) granted them.
+  unix,
+  mqueue,
+  # Disallow obsolete socket families removed from the Linux kernel.
+  # AF_DECnet has no AppArmor family name, so it cannot be denied here.
+  deny network ax25,
+  deny network ipx,
+  deny network appletalk,
+  deny network netrom,
+  deny network rose,
+  deny network econet,
+  deny network atmsvc,
+  deny network irda,
+  deny network wanpipe,
+  deny network isdn,
+  deny network caif,
+  # Disallow AF_ALG (Linux kernel crypto API); see https://copy.fail/
+  deny network alg,
+  # Disallow AF_VSOCK to prevent host/guest communication.
+  deny network vsock,
+  capability,
+  file,
+  umount,
+
+  # hbp: the self-change gate's sandbox makes a user namespace (with mount, network, IPC and
+  # PID namespaces in it: seccomp-life.json lets unshare make those and no other).
+  userns,
+
+  deny @{PROC}/* w,   # deny write for all files directly in /proc (not in a subdir)
+  # deny write to files not in /proc/<number>/** or /proc/sys/**
+  deny @{PROC}/{[^1-9/],[^1-9/][^0-9/],[^1-9s/][^0-9y/][^0-9s/],[^1-9/][^0-9/][^0-9/][^0-9/]*}/** w,
+  deny @{PROC}/sys/[^k]** w,  # deny /proc/sys except /proc/sys/k* (effectively /proc/sys/kernel)
+  deny @{PROC}/sys/kernel/{?,??,[^s][^h][^m]**} w,  # deny everything except shm* in /proc/sys/kernel/
+  deny @{PROC}/sysrq-trigger rwklx,
+  deny @{PROC}/kcore rwklx,
+
+  # hbp: instead of `deny mount,`, the sandbox's own mounts (brain/guard/containment.py, PRELUDE).
+  # unshare(1) makes every mount private first, and the prelude says so again:
+  mount options=(rw, make-rprivate) -> /,
+  # util-linux 2.39 (an NGC base) mounts with mount(2): empty tmpfs over what is hidden, and
+  # its own /tmp, /dev/shm and /run; its own /proc; its box, its writable folders and the
+  # Python installation bound into the staging area under /mnt and back; then read-only.
+  mount fstype=tmpfs options=(rw) none -> /**,
+  mount fstype=proc options=(rw, nosuid, nodev, noexec) proc -> /proc/,
+  mount options=(rw, bind) /** -> /mnt/**,
+  mount options=(rw, rbind) /** -> /mnt/keep/**,
+  mount options=(rw, rbind) /mnt/keep/** -> /**,
+  remount options in (ro, bind, nosuid, nodev, noexec, relatime, noatime, nodiratime, strictatime) /{,**},
+  # util-linux 2.41 (Debian trixie, the default base) makes each new mount detached (fsopen,
+  # open_tree) and puts it in place with move_mount, which AppArmor sees as a move; its
+  # remounts are mount_setattr calls, which AppArmor does not mediate.
+  mount options=(move) -> /**,
+
+  # hbp: what Docker masks (an empty file or folder over it) or makes read-only, which it
+  # does not in this container (systempaths=unconfined): refused instead.
+  deny @{PROC}/{acpi,asound,scsi}/{,**} rwklx,
+  deny @{PROC}/{interrupts,keys,latency_stats,sched_debug,timer_list,timer_stats} rwklx,
+  deny /sys/devices/system/cpu/cpu[0-9]*/thermal_throttle/{,**} rwklx,
+  deny @{PROC}/{bus,fs,irq,sys}/** w,
+
+  deny /sys/[^f]*/** wklx,
+  deny /sys/f[^s]*/** wklx,
+  deny /sys/fs/[^c]*/** wklx,
+  deny /sys/fs/c[^g]*/** wklx,
+  deny /sys/fs/cg[^r]*/** wklx,
+  deny /sys/firmware/** rwklx,
+  deny /sys/devices/virtual/powercap/** rwklx,
+  deny /sys/kernel/security/** rwklx,
+
+  # Host (privileged) processes may send signals to container processes.
+  signal (receive) peer=unconfined,
+  # runc may send signals to container processes (for "docker stop").
+  signal (receive) peer=runc,
+  # crun may send signals to container processes (for "docker stop").
+  signal (receive) peer=crun,
+  # (dockerd runs unconfined: "docker kill" is the first rule above.)
+  # Container processes may send signals amongst themselves.
+  signal (send,receive) peer="hbp-life",
+  # With kernel.apparmor_restrict_unprivileged_unconfined=1, an unprivileged
+  # profile change is converted to stacking, producing a stacked label such
+  # as "<name>//&unconfined".
+  # Allow signals to peers with this stacked label as well.
+  signal (send,receive) peer="hbp-life//&unconfined",
+  # allow processes within the container to trace each other, provided all other LSM and yama settings allow it.
+  ptrace (trace,tracedby,read,readby) peer="hbp-life",
+  # Same stacked-label peer as the signal rule above.
+  ptrace (trace,tracedby,read,readby) peer="hbp-life//&unconfined",
+}
