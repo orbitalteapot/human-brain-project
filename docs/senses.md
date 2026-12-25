@@ -271,8 +271,12 @@ the position of its dock as a thing its perception can see.
 ### 6. Temperature and faults
 
 **The model.** Each actuator group (`legs`, `arms`, `battery`) is a first-order thermal
-mass. It is heated by a share of the power it draws, cooled to the room through
-resistance `R`, with time constant `R·C`:
+mass. It is heated by a share of the power it draws, cooled to the air around it through
+resistance `R`, with time constant `R·C`. The air is the warmth the body feels there
+(22 °C at the worlds' warmth 0.5, 40 °C a unit); in the garden of a world with a date it
+is the real air there and then (`world/seasons.py`: Oslo's normals, −4.7 °C on a January
+night, 22 °C on a July afternoon; `RobotBody.update(air_c=...)`, `sensors.gd` alike), so
+its motors cool in the frost (indoors the house is kept warm). Then:
 
 * At a full walk the legs settle at about 40 K above the room after 15–20 minutes.
 * At 50 °C it is felt as warm.

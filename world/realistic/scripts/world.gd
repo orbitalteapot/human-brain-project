@@ -275,6 +275,7 @@ func update_sky() -> void:
 		return
 	sky.model = "solar" if solar() else "reference"
 	sky.date = sun_date() if solar() else ""
+	sky.snow_cover = clampf(snow_cm() / 5.0, 0.0, 1.0)
 	sky.update(clock(), day_of_year(), precipitating())
 
 

@@ -656,6 +656,8 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=8800)
     parser.add_argument("--clock", choices=("real", "sim"), default="real")
     parser.add_argument("--start", default="07:00", help="simulated start time (with --clock sim)")
+    parser.add_argument("--date", default=None, help="a simulated clock's first date, YYYY-MM-DD: the year where "
+                        "the house is, its sun, cold, snow and flag days (world/seasons.py; a real clock has one)")
     parser.add_argument("--pace", choices=("realtime", "lockstep"), default="realtime")
     parser.add_argument("--speed", type=float, default=1.0, help="realtime ticks run this many times faster")
     parser.add_argument("--seed", type=int, default=0)
@@ -710,7 +712,7 @@ def main() -> None:
 
     place = place_for(args.home, args.vary, args.seed if args.vary_seed is None else args.vary_seed,
                       args.vary_level) if (args.home or args.vary) else None   # docs/houses.md
-    world = World(seed=args.seed, clock=args.clock, start=args.start,
+    world = World(seed=args.seed, clock=args.clock, start=args.start, date=args.date,
                   people=not args.no_people and household_for(args.home),
                   weather=args.weather, reveal_reflections=not args.hide_reflections, mind=mind,
                   library=library, household=args.household, body=args.body, place=place)

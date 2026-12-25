@@ -434,6 +434,7 @@ func _apply_state() -> void:
 		sky.latitude = float(said.get("latitude", sky.latitude))
 		sky.longitude = float(said.get("longitude", sky.longitude))
 		falling = bool(said.get("precipitating", falling))
+	sky.snow_cover = clampf(float(state.get("snow_cm", 0.0)) / 5.0, 0.0, 1.0)
 	sky.update(float(state.get("clock", 12.0)), int(state.get("day_of_year", 172)), falling)
 	builder.set_season({"date": str(state.get("date", "")), "snow_cm": float(state.get("snow_cm", 0.0)),
 		"snowing": bool(state.get("snowing", false)), "flag": bool(state.get("flag", false)),

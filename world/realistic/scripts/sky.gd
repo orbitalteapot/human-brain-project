@@ -18,6 +18,7 @@ var model = "reference"           # reference | solar
 var latitude = 59.91
 var longitude = 10.75
 var date := ""                    # the date the real sun is drawn on; "" : the nominal one for day_of_year
+var snow_cover := 0.0             # 0..1: snow lying round the house, which lights the world from below
 var forward_plus = false
 var level = 1.0                   # 0 night .. 1 full day, what the logic calls the sun
 var raining = false
@@ -180,15 +181,20 @@ func update(hours: float, day_of_year: int, is_raining: bool) -> void:
 	if lighting.has("sun_kelvin"):
 		sun.light_color = V.retint(sun.light_color, float(lighting["sun_kelvin"]), 5800.0)
 		sky_mat.turbidity = float(lighting.get("turbidity", 4.0))
+	if raining:
+		sun.light_color = sun.light_color.lerp(Color(0.88, 0.9, 0.94), 0.8)    # an overcast sky's grey light
 	# Direct sunlight only while the sun is up; in twilight the sky alone lights the world.
 	var up := C.smooth(deg_to_rad(-2.0), deg_to_rad(3.0), e)
 	sun.light_energy = (1.6 if not raining else 0.7) * seen * up
 	sun.visible = seen * up > 0.001
+	sun.shadow_enabled = not raining                  # rain and snow come from an overcast sky
 	var moon_dir = Vector3(-dir.x, maxf(-dir.y, 0.25), -dir.z).normalized()
 	_aim(moon, moon_dir)
 	moon.light_energy = 0.06 * (1.0 - seen)
 	moon.visible = seen < 0.5
 	sky_mat.energy_multiplier = 0.15 + 0.85 * seen
+	# Snow on the ground throws the daylight back up: the sky's lower half is white, not earth.
+	sky_mat.ground_color = Color(0.25, 0.22, 0.18).lerp(Color(0.82, 0.85, 0.9), snow_cover)
 	for e2 in [env] + mirrors_env:
 		e2.ambient_light_energy = 0.25 + 0.75 * seen
 		e2.fog_density = 0.0015 + (0.01 if raining else 0.0)

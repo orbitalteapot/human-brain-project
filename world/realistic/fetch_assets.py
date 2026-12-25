@@ -88,6 +88,16 @@ MATERIALS: Dict[str, dict] = {
     "fabric_linen":     {"try": [("ambientcg", "Fabric031"), ("ambientcg", "Fabric027")], "search": "linen", "tile_m": 0.6},
     "wood_oak":         {"try": [("ambientcg", "Wood067"), ("ambientcg", "Wood048")], "search": "oak", "tile_m": 1.0},
     "wood_walnut":      {"try": [("ambientcg", "Wood062"), ("ambientcg", "Wood060")], "search": "walnut", "tile_m": 1.0},
+    # A Norwegian house (house.json "look": the designed house is drawn with these; docs/houses.md).
+    # Each has a placeholder that already reads as boards (assets.gd PATTERNS) when none is fetched.
+    "wall_panel":       {"try": [("ambientcg", "PaintedWood005"), ("ambientcg", "PaintedWood007")], "search": "painted wood planks", "tile_m": 2.0},
+    "floor_pine":       {"try": [("ambientcg", "WoodFloor062"), ("ambientcg", "WoodFloor054"), ("polyhaven", "wood_floor_deck")], "search": "pine floor", "tile_m": 2.4},
+    "wall_cladding":    {"try": [("ambientcg", "WoodSiding008"), ("ambientcg", "WoodSiding009")], "search": "wood siding", "tile_m": 2.0},
+    "trim":             {"try": [("ambientcg", "Wood049"), ("ambientcg", "Wood066")], "search": "wood", "tile_m": 1.0},
+    "trim_white":       {"try": [("ambientcg", "PaintedWood001"), ("ambientcg", "PaintedPlaster017")], "search": "white painted wood", "tile_m": 1.0},
+    "fence_white":      {"try": [("ambientcg", "PaintedWood001"), ("ambientcg", "Planks021")], "search": "white painted wood", "tile_m": 1.5},
+    "roof_dark":        {"try": [("ambientcg", "RoofingTiles010"), ("ambientcg", "RoofingTiles014")], "search": "roofing tiles", "tile_m": 2.0},
+    "snow":             {"try": [("ambientcg", "Snow006"), ("ambientcg", "Snow004"), ("polyhaven", "snow_02")], "search": "snow", "tile_m": 3.0},
 }
 
 # Model roles (house.json "model" fields) -> Poly Haven model ids to try, then a search.

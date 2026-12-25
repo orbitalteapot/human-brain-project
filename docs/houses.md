@@ -20,6 +20,51 @@ world draws it (`scripts/layout.gd`, `builder.gd`), the reference world builds i
 `Place` from it (`world.place.place_from_house`, `load_place`). For the designed house the
 two are identical to the reference world's own `default_place()` (`tests/test_houses.py`).
 
+## A Norwegian house
+
+The being is from Norway (the owner's choice; `world/locale.json`), so the designed house
+is drawn as a Norwegian house: the same plan, rooms, ids and spots as the reference
+world's, only its look changed (`house.json`'s `look`, visual only). Inside, the walls are
+painted wood panelling, each room its own light colour (warm white, pale blue in the
+bedroom, pale green in the hall, ochre in the study), with white trim, and the floors are
+pine boards (the kitchen keeps its tiles). The open fireplace is a wood-burning stove
+(vedovn): a black cast-iron stove with a glass door, on a slate floor plate, its flue going
+into a white chimney, birch logs beside it. It is still the furniture `hearth`, with the
+same footprint and spot: lit, the fire glows behind the glass and its light falls into the
+room, and the routines and scenarios that light it are unchanged. Outside, the house is
+clad in red-painted boards with battens over the joints, the roof is dark, the fence
+white. Inside the front door stand a shoe and boot shelf and coats on their pegs. In the
+garden a white flagpole flies the Norwegian flag on Norway's flag days (from 08:00, 09:00
+in the dark months, to sunset and by 21:00) and the pennant (vimpel) the rest of the time.
+The flagpole and the shelf are scenery, drawn only: they block nobody and hide nothing, in
+either world. An imported home has no `look`, and is drawn as before.
+
+The garden follows the year where the house is when the world has a date (`docs/world.md`,
+"The year where the house is"): snow on the ground (in patches below 5 cm; the gravel
+path stays clear, as swept), on the roof and on the bare trees, snow falling in a snow
+shower; the trees bare from November to April, in leaf from May (a lighter green), in
+autumn colours from late September. Without a date it is summer, as the house was drawn.
+
+![The placeholder house in winter: 21 January, a flag day, 22 cm of snow, noon](house-winter.png)
+
+![The same in summer: 15 July, the pennant flying](house-summer.png)
+
+![The garden through the living-room window in a snow shower, 22 January](house-window-snow.png)
+
+![The wood-burning stove lit on a winter evening, 17:30 on 21 January](house-stove.png)
+
+![The hall: the shoe and boot shelf and the coats inside the front door, pine floorboards](house-hall.png)
+
+These are the **placeholder** house, rendered here under Xvfb on the CPU (llvmpipe, the
+compatibility renderer, `quality medium`) with nothing fetched, by `python
+scripts/house_pictures.py --xvfb` (`scripts/house_pictures.gd` places the cameras): every surface is a
+placeholder (`assets.gd`; the panelling, floorboards and cladding are patterns drawn at
+start, so even unfetched they read as boards). On the world PC `fetch_assets.py` fetches CC0
+textures for these roles too (`wall_panel`, `floor_pine`, `wall_cladding`, `trim_white`,
+`fence_white`, `roof_dark`, `snow`), and with SDFGI and auto-exposure the same scenes look
+far better. A role the day's variation swaps (`--vary`) is drawn with the swapped
+material; one it keeps as drawn keeps the house's look.
+
 ## Varying the designed house
 
 Off unless asked for — tests and scenarios that need a fixed house get the house as drawn.

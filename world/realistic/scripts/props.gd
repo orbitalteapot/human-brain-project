@@ -113,7 +113,10 @@ static func furniture(furn: Dictionary, assets) -> Node3D:
 		"sofa":
 			_sofa(root, furn, assets, turn, w, d)
 		"fire":
-			_hearth(root, w, d, top, assets)
+			if str(furn.get("style", "")) == "vedovn":
+				_vedovn(root, w, d, top, assets)
+			else:
+				_hearth(root, w, d, top, assets)
 		"counter", "sink":
 			var cab_h = top - 0.04
 			box(Vector3(w, cab_h, d - 0.04), assets.material("wood"), Vector3(0, cab_h * 0.5, 0.02), root)
@@ -164,12 +167,41 @@ static func furniture(furn: Dictionary, assets) -> Node3D:
 				for sz in [-1.0, 1.0]:
 					cyl(0.08, 0.01, assets.plain(Color(0.2, 0.2, 0.2), 0.4, 0.6), Vector3(sx * w * 0.22, top + 0.005, sz * d * 0.25), root)
 		"tree":
-			cyl(0.22, 2.4, assets.material("bark"), Vector3(0, 1.2, 0), root, 0.14)
+			# A deciduous tree: a trunk, branches, and a crown the year dresses ("leaves*":
+			# green, yellowed or gone; "snow*" on the bare branches: builder.set_season).
+			var bark = assets.material("bark")
+			cyl(0.22, 2.4, bark, Vector3(0, 1.2, 0), root, 0.14)
+			var snow = assets.material("snow")
+			for k in 6:
+				var round_ := TAU * k / 6.0 + 0.4
+				var lean := 0.75 + 0.12 * (k % 3)
+				var length := 1.3 + 0.25 * (k % 2)
+				var branch = cyl(0.07, length, bark, Vector3.ZERO, root, 0.025)
+				branch.rotation = Vector3(0, round_, lean)
+				var tip := Vector3(-sin(lean) * cos(round_), cos(lean), sin(lean) * sin(round_)) * length
+				branch.position = Vector3(0, 2.2, 0) + tip * 0.5
+				var cap = cyl(0.075, length * 0.85, snow, branch.position + Vector3(0, 0.075, 0), root, 0.035)
+				cap.rotation = branch.rotation
+				cap.name = "snow_%d" % k
+				cap.visible = false
+				for j in 2:                                      # two twigs from each branch, outwards
+					var twig_turn := round_ + (0.5 if j == 0 else -0.5)
+					var twig_lean := lean * 0.6 + 0.35
+					var twig_len := length * 0.55
+					var twig = cyl(0.03, twig_len, bark, Vector3.ZERO, root, 0.008)
+					twig.name = "twig_%d_%d" % [k, j]                # hidden in the crown while in leaf
+					twig.rotation = Vector3(0, twig_turn, twig_lean)
+					var twig_dir := Vector3(-sin(twig_lean) * cos(twig_turn), cos(twig_lean), sin(twig_lean) * sin(twig_turn))
+					twig.position = Vector3(0, 2.2, 0) + tip * (0.55 + 0.25 * j) + twig_dir * twig_len * 0.5
+			var fork = sphere(0.2, snow, Vector3(0, 2.32, 0), root, Vector3(1.0, 0.45, 1.0))    # snow in the fork
+			fork.name = "snow_fork"
+			fork.visible = false
 			var leaves = assets.material("leaves")
-			sphere(1.3, leaves, Vector3(0, 3.0, 0), root, Vector3(1.0, 0.85, 1.0))
-			sphere(0.9, leaves, Vector3(0.7, 2.6, 0.3), root)
-			sphere(0.9, leaves, Vector3(-0.6, 2.7, -0.4), root)
-			sphere(0.8, leaves, Vector3(0.1, 3.6, -0.5), root)
+			var crown := [sphere(1.3, leaves, Vector3(0, 3.0, 0), root, Vector3(1.0, 0.85, 1.0)),
+				sphere(0.9, leaves, Vector3(0.7, 2.6, 0.3), root), sphere(0.9, leaves, Vector3(-0.6, 2.7, -0.4), root),
+				sphere(0.8, leaves, Vector3(0.1, 3.6, -0.5), root)]
+			for k in crown.size():
+				crown[k].name = "leaves_%d" % k
 		"bench":
 			for i in 4:
 				box(Vector3(w, 0.03, d / 4.0 - 0.015), wood, Vector3(0, top - 0.015, -d * 0.5 + (i + 0.5) * d / 4.0), root)
@@ -289,6 +321,59 @@ static func _hearth(root: Node3D, w: float, d: float, top: float, assets) -> voi
 	for i in 3:
 		cyl(0.05, 0.4, bark, Vector3(back + 0.35, top + 0.06 + 0.05 * (i % 2), -0.12 + 0.12 * i), root, -1.0,
 			Vector3(PI / 2.0, 0.3 * (i - 1), 0))
+
+
+static func _vedovn(root: Node3D, w: float, d: float, top: float, assets) -> void:
+	# A Norwegian wood-burning stove (vedovn) in the hearth's place: a black cast-iron stove
+	# with a glass door, on a slate floor plate, its flue going into a white-plastered chimney,
+	# birch logs beside it. Its footprint is the hearth's (the logic's box: w deep, d wide, the
+	# front towards +x); "glow" is the fire behind the glass, shown while it is lit.
+	var iron = assets.plain(Color(0.08, 0.08, 0.085), 0.55, 0.35)
+	var back := -w * 0.5 + 0.075                       # the wall's inside face (walls are 0.15 thick)
+	box(Vector3(w, 0.015, d), assets.plain(Color(0.2, 0.21, 0.22), 0.45), Vector3(0, 0.0075, 0), root)
+	var chimney_d := 0.16
+	box(Vector3(chimney_d, 2.6, 0.72), assets.plain(Color(0.93, 0.92, 0.89), 0.95), Vector3(back + chimney_d * 0.5, 1.3, 0), root)
+	var body_d := 0.36
+	var body_w := 0.48
+	var x0 := back + chimney_d + 0.02
+	var cx := x0 + body_d * 0.5
+	var legs := 0.12
+	var body_h := 0.82
+	for sx in [-1.0, 1.0]:
+		for sz in [-1.0, 1.0]:
+			box(Vector3(0.04, legs, 0.04), iron, Vector3(cx + sx * (body_d * 0.5 - 0.04), legs * 0.5, sz * (body_w * 0.5 - 0.04)), root)
+	box(Vector3(body_d, body_h, body_w), iron, Vector3(cx, legs + body_h * 0.5, 0), root)
+	box(Vector3(body_d + 0.04, 0.025, body_w + 0.04), iron, Vector3(cx, legs + body_h + 0.0125, 0), root)
+	var front := x0 + body_d
+	box(Vector3(0.02, 0.46, 0.38), iron, Vector3(front + 0.01, legs + 0.44, 0), root)                # the door
+	var glass = box(Vector3(0.006, 0.32, 0.28), assets.plain(Color(0.03, 0.025, 0.02), 0.1, 0.2),
+		Vector3(front + 0.022, legs + 0.45, 0), root)
+	glass.name = "glass"
+	var fire := StandardMaterial3D.new()
+	fire.albedo_color = Color(1.0, 0.5, 0.15)
+	fire.emission_enabled = true
+	fire.emission = Color(1.0, 0.45, 0.12)
+	fire.emission_energy_multiplier = 2.5
+	var glow = box(Vector3(0.004, 0.3, 0.26), fire, Vector3(front + 0.027, legs + 0.45, 0), root)
+	glow.name = "glow"
+	glow.visible = false
+	cyl(0.012, 0.1, assets.material("metal"), Vector3(front + 0.04, legs + 0.45, body_w * 0.5 - 0.06), root)   # the handle
+	box(Vector3(0.015, 0.05, 0.3), iron, Vector3(front + 0.008, legs + 0.1, 0), root)                            # the ash drawer
+	# The flue: up from the top, then back into the chimney.
+	var flue_top := 1.55
+	cyl(0.065, flue_top - (legs + body_h), iron, Vector3(cx, (legs + body_h + flue_top) * 0.5, 0), root)
+	var reach := cx - (back + chimney_d)
+	cyl(0.065, reach + 0.065, iron, Vector3(back + chimney_d + reach * 0.5, flue_top, 0), root, -1.0, Vector3(0, 0, PI / 2.0))
+	sphere(0.066, iron, Vector3(cx, flue_top, 0), root)
+	# Birch logs on the plate beside it.
+	var birch = assets.plain(Color(0.86, 0.84, 0.78), 0.8)
+	var mark = assets.plain(Color(0.15, 0.13, 0.12), 0.9)
+	for i in 5:
+		var z := body_w * 0.5 + 0.1 + 0.07 * (i % 3)
+		var y := 0.06 + 0.1 * float(i / 3)
+		var piece = cyl(0.045, 0.34, birch, Vector3(cx, y, z), root, -1.0, Vector3(0, 0, PI / 2.0))
+		piece.name = "log_%d" % i
+		box(Vector3(0.05, 0.012, 0.03), mark, Vector3(cx - 0.05 + 0.04 * (i % 2), y + 0.042, z), root)
 
 
 static func _shelf(root: Node3D, w: float, d: float, top: float, assets) -> void:

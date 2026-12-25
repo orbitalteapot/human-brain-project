@@ -1,0 +1,73 @@
+# Pictures of the designed house as a Norwegian house, in summer and winter: a world with a
+# date, rendered from cameras placed in it. scripts/house_pictures.py runs it (under Xvfb
+# with the opengl3 driver where there is no display) and puts the chosen ones in docs/.
+#   godot --path world/realistic --rendering-driver opengl3 --script THIS -- OUTDIR [names]
+# Each shot: the date and hour, the weather's seed (a snow shower on 22 January with seed 2),
+# the fire lit or not, and where the camera stands and looks (plan metres, height).
+extends SceneTree
+
+const WorldScript = preload("res://scripts/world.gd")
+const C = preload("res://scripts/consts.gd")
+
+const SHOTS := [
+	{"name": "winter-window", "date": "2027-01-21", "start": "12:15", "at": [2.5, 1.3, 1.5], "look": [2.6, -6.0, 1.15]},
+	{"name": "snowing-window", "date": "2027-01-22", "start": "12:10", "seed": 2, "weather": true, "at": [2.5, 1.3, 1.5], "look": [2.6, -6.0, 1.15]},
+	{"name": "summer-window", "date": "2027-07-15", "start": "13:00", "at": [2.5, 1.3, 1.5], "look": [2.6, -6.0, 1.15]},
+	{"name": "may17-window", "date": "2027-05-17", "start": "12:00", "at": [2.5, 1.3, 1.5], "look": [2.6, -6.0, 1.15]},
+	{"name": "stove", "date": "2027-01-21", "start": "17:30", "fire": true, "at": [4.3, 1.0, 1.45], "look": [0.3, 2.0, 0.8]},
+	{"name": "stove-day", "date": "2027-07-15", "start": "11:00", "at": [4.3, 1.0, 1.45], "look": [0.3, 2.0, 0.8]},
+	{"name": "winter-outside", "date": "2027-01-21", "start": "12:15", "at": [12.0, -7.6, 1.7], "look": [5.0, -1.5, 3.4]},
+	{"name": "summer-outside", "date": "2027-07-15", "start": "13:00", "at": [12.0, -7.6, 1.7], "look": [5.0, -1.5, 3.4]},
+	{"name": "snowing-outside", "date": "2027-01-22", "start": "12:10", "seed": 2, "weather": true, "at": [12.0, -7.6, 1.7], "look": [5.0, -1.5, 3.4]},
+	{"name": "hall", "date": "2027-01-21", "start": "12:15", "at": [6.45, 3.6, 1.6], "look": [5.3, 0.4, 0.7]},
+]
+
+
+func _initialize() -> void:
+	_main()
+
+
+func _options(shot: Dictionary) -> Dictionary:
+	return {"clock": "sim", "start": shot["start"], "day": 1, "date": shot["date"], "speed": 1.0,
+		"seed": int(shot.get("seed", 0)), "people": false, "weather": bool(shot.get("weather", false)),
+		"reveal_reflections": true, "quality": "medium", "placeholders": true, "no_view": true, "sun": "auto",
+		"mind": "template", "mind_model": "local", "mind_key_env": "", "lockstep": true, "smooth": false,
+		"library": "", "household": "", "body": "", "sensors": "", "home": "", "vary": false, "vary_seed": 0,
+		"vary_level": 0.5, "vary_every": "day"}
+
+
+func _main() -> void:
+	await process_frame
+	var argv := OS.get_cmdline_user_args()
+	var out := argv[0]
+	var only := argv.slice(1)
+	DisplayServer.window_set_size(Vector2i(1280, 720))
+	for shot in SHOTS:
+		if not only.is_empty() and not only.has(shot["name"]):
+			continue
+		var world = WorldScript.new()
+		root.add_child(world)
+		world.lockstep = true
+		world.setup(_options(shot))
+		if bool(shot.get("fire", false)):
+			world.set_fire(true)
+		world.step(30)
+		world.builder.set_season(world.season_view())
+		var cam := Camera3D.new()
+		cam.fov = 72.0
+		root.add_child(cam)
+		var at: Array = shot["at"]
+		var look: Array = shot["look"]
+		cam.look_at_from_position(C.p2g(at[0], at[1], at[2]), C.p2g(look[0], look[1], look[2]))
+		cam.current = true
+		for i in 40:
+			world.builder.flicker(Time.get_ticks_msec() / 1000.0)
+			await process_frame
+		var path: String = out.path_join(str(shot["name"]) + ".png")
+		root.get_viewport().get_texture().get_image().save_png(path)
+		print("saved ", path, "  ", JSON.stringify(world.season_state()), " sun ", world.sun())
+		cam.queue_free()
+		world.queue_free()
+		await process_frame
+		await process_frame
+	quit(0)

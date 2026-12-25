@@ -25,6 +25,7 @@ var scan: Node3D = null           # an imported home's scanned mesh, when it sho
 func build(parent: Node3D, the_layout, the_assets, high_quality: bool) -> Node3D:
 	layout = the_layout
 	assets = the_assets
+	assets.house_look = layout.data.get("look", {}).get("materials", {})     # the house's own look
 	root = Node3D.new()
 	root.name = "Place"
 	parent.add_child(root)
@@ -234,8 +235,9 @@ func _piece(piece: Dictionary) -> void:
 		glass_mat.roughness = 0.03
 		glass_mat.metallic_specular = 0.9
 		_segment_box(a, b, layout.window_sill, top_z, 0.01, glass_mat, root)
-		var frame = assets.material("wood")
-		_segment_box(a, b, layout.window_sill - 0.04, layout.window_sill, t + 0.08, frame, root, 0.05)
+		var frame = assets.material("trim")
+		# The sill board stands a little proud of the wall below, so the wall's top never shows through.
+		_segment_box(a, b, layout.window_sill - 0.04, layout.window_sill + 0.006, t + 0.08, frame, root, 0.05)
 		_segment_box(a, b, (layout.window_sill + top_z) * 0.5 - 0.02, (layout.window_sill + top_z) * 0.5 + 0.02, 0.05, frame, root)
 		for p in [a, b, mid]:
 			var post = Props.box(Vector3(0.05, top_z - layout.window_sill, 0.06), frame, C.p2g(p.x, p.y, (layout.window_sill + top_z) * 0.5), root)
@@ -245,7 +247,7 @@ func _piece(piece: Dictionary) -> void:
 	elif kind == "door":
 		_door(piece)
 	elif kind == "arch":
-		var frame2 = assets.material("wood")
+		var frame2 = assets.material("trim")
 		for p in [a, b]:
 			var post2 = Props.box(Vector3(0.06, top_z, t + 0.04), frame2, C.p2g(p.x, p.y, top_z * 0.5), root)
 			post2.rotation.y = yaw
@@ -285,17 +287,68 @@ func _wall_visual(a: Vector2, b: Vector2, z0: float, z1: float, style: String, f
 		_segment_box(a, b, z1 * 0.4, z1 * 0.4 + 0.08, 0.04, assets.material("fence"), root, 0.0, 0.0, layers)
 		return
 	var inside = assets.material("wall_plaster")
+	var dir = (b - a).normalized()
+	var normal = Vector2(-dir.y, dir.x)
+	var painted: bool = not layout.data.get("look", {}).get("walls", {}).is_empty()
 	if style == "exterior":
 		var s = _outside_sign(a, b)
 		_segment_box(a, b, z0, z1, t * 0.5, assets.material("wall_exterior"), root, extend, s * t * 0.25, layers)
-		_segment_box(a, b, z0, z1, t * 0.5, inside, root, extend, -s * t * 0.25, layers)
+		if painted:
+			for part in _by_room(a, b, -normal * s * 0.3):
+				_segment_box(part[0], part[1], z0, z1, t * 0.5, part[2], root, 0.0, -s * t * 0.25, layers)
+		else:
+			_segment_box(a, b, z0, z1, t * 0.5, inside, root, extend, -s * t * 0.25, layers)
 		if z0 < 0.01:
-			_segment_box(a, b, 0.0, 0.1, 0.012, assets.material("wood"), root, 0.0, -s * (t * 0.5 + 0.006), layers)
+			_segment_box(a, b, 0.0, 0.1, 0.012, assets.material("trim"), root, 0.0, -s * (t * 0.5 + 0.006), layers)
+	elif painted:
+		# Each side painted its room's colour (the house's look), room by room along it.
+		for s3 in [-1.0, 1.0]:
+			for part in _by_room(a, b, normal * s3 * 0.3):
+				_segment_box(part[0], part[1], z0, z1, t * 0.5, part[2], root, 0.0, s3 * t * 0.25, layers)
+		if z0 < 0.01:
+			for s2 in [-1.0, 1.0]:
+				_segment_box(a, b, 0.0, 0.1, 0.012, assets.material("trim"), root, 0.0, s2 * (t * 0.5 + 0.006), layers)
 	else:
 		_segment_box(a, b, z0, z1, t, inside, root, extend, 0.0, layers)
 		if z0 < 0.01:
 			for s2 in [-1.0, 1.0]:
-				_segment_box(a, b, 0.0, 0.1, 0.012, assets.material("wood"), root, 0.0, s2 * (t * 0.5 + 0.006), layers)
+				_segment_box(a, b, 0.0, 0.1, 0.012, assets.material("trim"), root, 0.0, s2 * (t * 0.5 + 0.006), layers)
+
+
+func _by_room(a: Vector2, b: Vector2, side: Vector2) -> Array:
+	# The stretch a..b cut where the room on its ``side`` changes (at the rooms' edges), each
+	# piece with that room's wall: [[from, to, material], ...].
+	var cuts := [0.0, 1.0]
+	var length := a.distance_to(b)
+	for zone in layout.zones:
+		var r: Array = zone["rect"]
+		for k in 4:
+			var edge := float(r[k])
+			var along := a.x if k % 2 == 0 else a.y
+			var span := (b.x - a.x) if k % 2 == 0 else (b.y - a.y)
+			if absf(span) > 1e-6:
+				var f := (edge - along) / span
+				if f > 1e-4 and f < 1.0 - 1e-4:
+					cuts.append(f)
+	cuts.sort()
+	var out := []
+	for i in cuts.size() - 1:
+		if (float(cuts[i + 1]) - float(cuts[i])) * length < 0.01:
+			continue
+		var from := a.lerp(b, float(cuts[i]))
+		var to := a.lerp(b, float(cuts[i + 1]))
+		out.append([from, to, _room_wall((from + to) * 0.5 + side)])
+	return out
+
+
+func _room_wall(p: Vector2) -> Material:
+	# The inside wall of the room at ``p``: painted in its colour when the house's look gives
+	# one (house.json look.walls), else as drawn.
+	var colours: Dictionary = layout.data.get("look", {}).get("walls", {})
+	var room: String = layout.zone_at(p)
+	if colours.has(room):
+		return assets.material("wall_plaster", C.color_of(colours[room]))
+	return assets.material("wall_plaster")
 
 
 func _fence_posts(a: Vector2, b: Vector2) -> void:
@@ -311,6 +364,9 @@ func _fence_posts(a: Vector2, b: Vector2) -> void:
 		var p2 = a + dir * (0.07 + i * 0.14)
 		var board = Props.box(Vector3(0.1, layout.fence_height - 0.12, 0.02), wood, C.p2g(p2.x, p2.y, (layout.fence_height - 0.12) * 0.5 + 0.06), root)
 		board.rotation.y = dir.angle()
+		# The boards cast no shadow: a low winter sun drew their thin shadows across the whole
+		# garden as moiré in the shadow map, which no camera would show.
+		board.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 
 func _door(piece: Dictionary) -> void:
@@ -345,7 +401,7 @@ func _door(piece: Dictionary) -> void:
 	var open_angle = side_sign * deg_to_rad(95.0)
 	doors[piece["id"]] = {"pivot": pivot, "body": body, "open_angle": open_angle, "base_yaw": pivot.rotation.y}
 	set_door(str(piece["id"]), bool(info["open"]), false)
-	var frame = assets.material("wood")
+	var frame = assets.material("trim")
 	var yaw = along.angle()
 	for p in [a, b]:
 		var post = Props.box(Vector3(0.06, layout.door_height, layout.wall_thickness + 0.04), frame, C.p2g(p.x, p.y, layout.door_height * 0.5), root)
@@ -440,6 +496,7 @@ func _furniture(furn: Dictionary) -> void:
 
 func _furniture_visual(furn: Dictionary) -> void:
 	var visual: Node3D = null
+	_trees.erase(furniture_nodes.get(furn["id"], null))
 	if str(furn.get("visual", "")) == "scan" and scan != null:
 		visual = Node3D.new()                    # the scanned mesh shows it
 		visual.name = "furn_" + str(furn["id"])
@@ -449,6 +506,11 @@ func _furniture_visual(furn: Dictionary) -> void:
 		visual = Props.furniture(furn, assets)
 	root.add_child(visual)
 	furniture_nodes[furn["id"]] = visual
+	if str(furn["kind"]) == "tree":
+		_trees.append(visual)
+		if not season.is_empty():
+			_dress_tree(visual, _leaves_of(str(season.get("date", ""))),
+				clampf(float(season.get("snow_cm", 0.0)) / SNOW_COVER_CM, 0.0, 1.0))
 	var picture = visual.find_child("screen", true, false)
 	if picture != null:
 		screens[furn["id"]] = picture.material_override
@@ -592,6 +654,11 @@ func _fire(furn: Dictionary) -> void:
 	var ext: Array = furn["extent"]
 	var back_x = float(ext[0]) + 0.55
 	var pos = C.p2g(back_x, centre.y, top + 0.12)
+	var stove := str(furn.get("style", "")) == "vedovn"
+	if stove:
+		# A wood-burning stove: the fire is behind its glass door (props.gd's "glow"); its light
+		# falls into the room from just before the glass, lower and warmer than an open fire's.
+		pos = C.p2g(float(ext[2]) + 0.12, centre.y, 0.5)
 	if furn.get("facing", null) != null:
 		# A hearth facing elsewhere (an imported home's): the fire 0.55 m in from its back.
 		var dir = Vector2(cos(float(furn["facing"])), sin(float(furn["facing"])))
@@ -603,8 +670,12 @@ func _fire(furn: Dictionary) -> void:
 	light.light_energy = 2.2
 	light.omni_range = 7.0
 	light.shadow_enabled = true
-	light.position = pos + Vector3(0, 0.2, 0)
+	light.position = pos + Vector3(0, 0.2 if not stove else 0.0, 0)
 	root.add_child(light)
+	if stove:
+		fires[furn["id"]] = {"light": light, "flames": null}
+		set_fire(str(furn["id"]), bool(furn.get("lit", false)))
+		return
 	var flames = CPUParticles3D.new()
 	flames.amount = 64
 	flames.lifetime = 0.7
@@ -641,8 +712,12 @@ func _fire(furn: Dictionary) -> void:
 func set_fire(id: String, lit: bool) -> void:
 	if fires.has(id):
 		fires[id]["light"].visible = lit
-		fires[id]["flames"].emitting = lit
-		fires[id]["flames"].visible = lit
+		if fires[id]["flames"] != null:
+			fires[id]["flames"].emitting = lit
+			fires[id]["flames"].visible = lit
+		var glow = furniture_nodes[id].find_child("glow", true, false) if furniture_nodes.has(id) else null
+		if glow != null:
+			glow.visible = lit
 
 
 func daylight(level: float, gi: bool, tint: Color = Color(0.95, 0.97, 1.0)) -> void:
@@ -681,6 +756,9 @@ func _roof() -> void:
 		var mi = Props.box(Vector3(12.0 + 2.0 * over, 0.12, slope), mat, C.p2g(6.0, yc, zc), root)
 		mi.rotation.x = -side * angle
 		mi.layers = C.bit(C.V_MIRROR_WALL)
+	# The ridge, capped (the two slopes leave a notch where they meet).
+	var cap = Props.box(Vector3(12.0 + 2.0 * over, 0.14, 0.32), mat, C.p2g(6.0, 4.0, ridge + 0.05), root)
+	cap.layers = C.bit(C.V_MIRROR_WALL)
 	# Gable ends.
 	for x in [0.0, 12.0]:
 		var st = SurfaceTool.new()
@@ -699,6 +777,12 @@ func _roof() -> void:
 
 
 func _scenery() -> void:
+	_season_scenery()
+	var scenery: Dictionary = layout.data.get("scenery", {})
+	if scenery.has("flagpole"):
+		_flagpole(C.v2(scenery["flagpole"]))
+	if scenery.has("shoe_shelf"):
+		_shoe_shelf(scenery["shoe_shelf"])
 	var trees: Array = layout.data.get("scenery", {}).get("trees", [])
 	var i = 0
 	for t in trees:
@@ -707,6 +791,7 @@ func _scenery() -> void:
 			"center": p, "top": 4.0, "model": "tree"}, assets)
 		visual.scale = Vector3.ONE * (1.2 + 0.25 * (i % 3))
 		root.add_child(visual)
+		_trees.append(visual)
 		if p.y > 8.0:
 			for n in visual.find_children("*", "VisualInstance3D", true, false):
 				n.layers = C.bit(C.V_MIRROR_WALL)
@@ -717,11 +802,315 @@ func _scenery() -> void:
 
 
 var season: Dictionary = {}        # what the garden looks like now (set_season)
+var _snow_ground: Node3D = null
+var _snow_roof: Array = []
+var _snowfall: Array = []         # CPUParticles3D round the house (none fall through its roof)
+var _trees: Array = []             # Node3D visuals of the garden's and the scenery's trees
+var _flag: Node3D = null
+var _pennant: Node3D = null
+const SNOW_COVER_CM := 5.0        # snow covers the ground at this depth, in patches below it (world/eyes.py)
 
 
 func set_season(view: Dictionary) -> void:
-	# Snow in the garden, the tree as the year has it, the flag up or down (visual only).
-	season = view
+	# Snow lying in the garden and on the roof, falling when it snows; the trees as the year has
+	# them; the flag up on a flag day, the pennant otherwise (visual only: the logic is the
+	# world's, scripts/seasons.gd). A world without a date: summer, as the house was drawn.
+	var key := "%s|%.1f|%s|%s" % [str(view.get("date", "")), float(view.get("snow_cm", 0.0)),
+		str(view.get("snowing", false)), str(view.get("flag", false))]
+	if key == str(season.get("key", "")):
+		return
+	season = view.duplicate()
+	season["key"] = key
+	var cover := clampf(float(view.get("snow_cm", 0.0)) / SNOW_COVER_CM, 0.0, 1.0)
+	if _snow_ground != null:
+		var mat := (_snow_ground.get_child(0) as MeshInstance3D).material_override as StandardMaterial3D
+		if mat.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR:
+			_snow_ground.visible = cover > 0.0
+			mat.alpha_scissor_threshold = clampf(1.0 - cover, 0.02, 0.98)
+		else:
+			_snow_ground.visible = cover >= 0.5          # a fetched snow texture: lying or not
+	for slab in _snow_roof:
+		slab.visible = cover > 0.3
+	for fall in _snowfall:
+		fall.emitting = bool(view.get("snowing", false))
+		fall.visible = fall.emitting
+	var leaves := _leaves_of(str(view.get("date", "")))
+	for tree in _trees:
+		_dress_tree(tree, leaves, cover)
+	if _flag != null:
+		_flag.visible = bool(view.get("flag", false))
+		_pennant.visible = not _flag.visible
+
+
+static func _leaves_of(date: String) -> String:
+	# What a tree in Oslo wears: "summer" without a date (as drawn), "spring" (May), "autumn"
+	# (from late September through October), "bare" (November to April).
+	if date.length() < 10:
+		return "summer"
+	var month := int(date.substr(5, 2))
+	var day := int(date.substr(8, 2))
+	if month <= 4 or month >= 11:
+		return "bare"
+	if month == 5:
+		return "spring"
+	if month == 10 or (month == 9 and day >= 20):
+		return "autumn"
+	return "summer"
+
+
+func _dress_tree(tree: Node3D, leaves: String, cover: float) -> void:
+	var crown := tree.find_children("leaves*", "MeshInstance3D", true, false)
+	if crown.is_empty():
+		# A fetched model: frosted white under snow (it keeps its leaves).
+		var frost: StandardMaterial3D = null
+		if cover > 0.3:
+			frost = assets.plain(Color(0.95, 0.96, 1.0, 0.45), 0.9)
+			frost.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		for n in tree.find_children("*", "GeometryInstance3D", true, false):
+			(n as GeometryInstance3D).material_overlay = frost
+		return
+	var colours := {"spring": Color(0.42, 0.62, 0.24), "summer": Color(0.22, 0.42, 0.16), "autumn": Color(0.78, 0.48, 0.12)}
+	for n in crown:
+		n.visible = leaves != "bare"
+		if leaves != "bare":
+			n.material_override = assets.material("leaves", colours[leaves] if leaves != "summer" else null)
+	for n in tree.find_children("twig*", "MeshInstance3D", true, false):
+		n.visible = leaves == "bare"
+	for n in tree.find_children("snow*", "MeshInstance3D", true, false):
+		n.visible = cover > 0.3 and leaves == "bare"
+
+
+func _season_scenery() -> void:
+	# Snow over the ground (patchy below SNOW_COVER_CM; the gravel path stays clear, as swept),
+	# on the roof, and falling: hidden until set_season says.
+	var size = float(layout.data.get("scenery", {}).get("ground_size", 160.0))
+	var mat: StandardMaterial3D = assets.material("snow").duplicate()
+	if mat.albedo_texture == null:
+		# Patches: the snow's alpha a seamless noise, cut at 1 - cover (set_season), so a thin
+		# snow lies in drifts and a deep one everywhere.
+		mat.albedo_texture = _snow_patches()
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+		mat.alpha_scissor_threshold = 0.5
+		mat.uv1_triplanar = true
+		mat.uv1_world_triplanar = true
+		mat.uv1_scale = Vector3.ONE / 9.0
+	# The ground round the house, not under it (its floors are at the ground's height): four
+	# strips about the rooms' outline, just above the grass and below the path.
+	_snow_ground = Node3D.new()
+	_snow_ground.name = "snow_ground"
+	_snow_ground.visible = false
+	root.add_child(_snow_ground)
+	var middle = C.v2(layout.data.get("scenery", {}).get("ground_centre", [6.0, 0.0]))
+	var g := [middle.x - size * 0.5, middle.y - size * 0.5, middle.x + size * 0.5, middle.y + size * 0.5]
+	var h := [INF, INF, -INF, -INF]
+	for zone in layout.zones:
+		if bool(zone.get("indoor", false)):
+			var r: Array = zone["rect"]
+			h = [minf(h[0], float(r[0])), minf(h[1], float(r[1])), maxf(h[2], float(r[2])), maxf(h[3], float(r[3]))]
+	if h[0] == INF:
+		h = [middle.x, middle.y, middle.x, middle.y]
+	var t: float = layout.wall_thickness * 0.5
+	h = [h[0] - t, h[1] - t, h[2] + t, h[3] + t]
+	for strip in [[g[0], g[1], g[2], h[1]], [g[0], h[3], g[2], g[3]], [g[0], h[1], h[0], h[3]], [h[2], h[1], g[2], h[3]]]:
+		var plane := PlaneMesh.new()
+		plane.size = Vector2(float(strip[2]) - float(strip[0]), float(strip[3]) - float(strip[1]))
+		var piece := MeshInstance3D.new()
+		piece.mesh = plane
+		piece.material_override = mat
+		piece.position = C.p2g((float(strip[0]) + float(strip[2])) * 0.5, (float(strip[1]) + float(strip[3])) * 0.5, 0.001)
+		_snow_ground.add_child(piece)
+	var roof: Dictionary = layout.data.get("scenery", {}).get("roof", {})
+	if not roof.is_empty():
+		var H: float = layout.wall_height
+		var ridge = float(roof.get("ridge_height", 4.4))
+		var over = float(roof.get("overhang", 0.4))
+		var run = 4.0 + over
+		var angle = atan2(ridge - H, 4.0)
+		var slope = run / cos(angle)
+		for side in [-1.0, 1.0]:
+			var zc = ridge - tan(angle) * run * 0.5 + 0.06
+			var slab = Props.box(Vector3(12.0 + 2.0 * over, 0.08, slope - 0.1), assets.material("snow"),
+				C.p2g(6.0, 4.0 + side * run * 0.5, zc + 0.1 / cos(angle)), root)
+			slab.rotation.x = -side * angle
+			slab.layers = C.bit(C.V_MIRROR_WALL)
+			slab.visible = false
+			_snow_roof.append(slab)
+		var ridge_snow = Props.box(Vector3(12.0 + 2.0 * over, 0.2, 0.5), assets.material("snow"), C.p2g(6.0, 4.0, ridge + 0.12), root)
+		ridge_snow.layers = C.bit(C.V_MIRROR_WALL)
+		ridge_snow.visible = false
+		_snow_roof.append(ridge_snow)
+	if DisplayServer.get_name() == "headless":
+		return                                   # nothing to see falling
+	var flake = QuadMesh.new()
+	flake.size = Vector2(0.03, 0.03)
+	var fmat = StandardMaterial3D.new()
+	fmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	fmat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	fmat.albedo_color = Color(0.95, 0.96, 1.0)
+	flake.material = fmat
+	# Four boxes of falling snow round the house's outline (h), out to 16 m.
+	var reach := 16.0
+	for box in [[h[0] - reach, h[1] - reach, h[2] + reach, h[1]], [h[0] - reach, h[3], h[2] + reach, h[3] + reach],
+			[h[0] - reach, h[1], h[0], h[3]], [h[2], h[1], h[2] + reach, h[3]]]:
+		var w := float(box[2]) - float(box[0])
+		var d := float(box[3]) - float(box[1])
+		var fall := CPUParticles3D.new()
+		fall.name = "snowfall"
+		fall.amount = maxi(50, int(w * d * 2.5))
+		fall.lifetime = 9.0
+		fall.preprocess = 9.0
+		fall.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+		fall.emission_box_extents = Vector3(w * 0.5, 0.5, d * 0.5)
+		fall.direction = Vector3(0.0, -1, 0)
+		fall.spread = 8.0
+		fall.gravity = Vector3(0, -0.4, 0)
+		fall.initial_velocity_min = 0.6
+		fall.initial_velocity_max = 1.0
+		fall.mesh = flake
+		fall.position = C.p2g((float(box[0]) + float(box[2])) * 0.5, (float(box[1]) + float(box[3])) * 0.5, 7.0)
+		fall.emitting = false
+		fall.visible = false
+		root.add_child(fall)
+		_snowfall.append(fall)
+
+
+static var _patches: Texture2D = null
+
+
+static func _snow_patches() -> Texture2D:
+	if _patches == null:
+		var noise := FastNoiseLite.new()
+		noise.seed = 11
+		noise.frequency = 0.02
+		noise.fractal_octaves = 4
+		var grey := noise.get_seamless_image(256, 256)
+		var img := Image.create(256, 256, false, Image.FORMAT_RGBA8)
+		for y in 256:
+			for x in 256:
+				var v := grey.get_pixel(x, y).r
+				img.set_pixel(x, y, Color(0.97 + 0.03 * v, 0.98 + 0.02 * v, 1.0, clampf(v * 1.4 - 0.2, 0.0, 1.0)))
+		img.generate_mipmaps()
+		_patches = ImageTexture.create_from_image(img)
+	return _patches
+
+
+func _flagpole(at: Vector2) -> void:
+	# A white flagpole in the garden (visual only: nobody walks there; the logic has none), with
+	# the Norwegian flag on flag days and the pennant (vimpel) the rest of the time.
+	var white = assets.plain(Color(0.94, 0.94, 0.92), 0.4)
+	var height := 7.0
+	Props.box(Vector3(0.35, 0.12, 0.35), assets.plain(Color(0.6, 0.6, 0.58), 0.9), C.p2g(at.x, at.y, 0.06), root)
+	Props.cyl(0.055, height, white, C.p2g(at.x, at.y, height * 0.5), root, 0.035)
+	Props.sphere(0.07, assets.plain(Color(0.85, 0.68, 0.25), 0.3, 0.8), C.p2g(at.x, at.y, height + 0.06), root)
+	_flag = Node3D.new()
+	_flag.name = "flag"
+	_flag.position = C.p2g(at.x, at.y, height - 0.62)
+	root.add_child(_flag)
+	var quad := QuadMesh.new()
+	quad.size = Vector2(1.65, 1.2)                  # 22:16
+	var fmat := StandardMaterial3D.new()
+	fmat.albedo_texture = _flag_texture()
+	fmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	fmat.roughness = 0.8
+	Props.mesh(quad, fmat, Vector3(0.88, 0, 0), _flag)
+	_flag.rotation.y = PI / 4.0                       # flying north-east, in a south-westerly breeze
+	_flag.visible = false
+	_pennant = Node3D.new()
+	_pennant.name = "pennant"
+	_pennant.position = C.p2g(at.x, at.y, height - 0.2)
+	root.add_child(_pennant)
+	var strip := QuadMesh.new()
+	strip.size = Vector2(3.2, 0.26)
+	var pmat := StandardMaterial3D.new()
+	pmat.albedo_texture = _pennant_texture()
+	pmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+	pmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var tail := Props.mesh(strip, pmat, Vector3(1.6, -0.5, 0), _pennant)
+	tail.rotation = Vector3(0, 0, -0.32)
+	_pennant.rotation.y = PI / 4.0
+
+
+static func _flag_texture() -> Texture2D:
+	# Norway's flag: red, a white-bordered blue Nordic cross (6-1-2-1-12 across, 6-1-2-1-6 down).
+	var img := Image.create(220, 160, false, Image.FORMAT_RGB8)
+	img.fill(Color(0.73, 0.05, 0.18))
+	img.fill_rect(Rect2i(60, 0, 40, 160), Color(1, 1, 1))
+	img.fill_rect(Rect2i(0, 60, 220, 40), Color(1, 1, 1))
+	img.fill_rect(Rect2i(70, 0, 20, 160), Color(0.0, 0.13, 0.36))
+	img.fill_rect(Rect2i(0, 70, 220, 20), Color(0.0, 0.13, 0.36))
+	img.generate_mipmaps()
+	return ImageTexture.create_from_image(img)
+
+
+static func _pennant_texture() -> Texture2D:
+	# The pennant: red, with the cross's white and blue running along it, tapering to a point.
+	var w := 320
+	var h := 26
+	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0, 0, 0, 0))
+	for x in w:
+		var half := int(round((1.0 - float(x) / w * 0.85) * h * 0.5))
+		img.fill_rect(Rect2i(x, h / 2 - half, 1, half * 2), Color(0.73, 0.05, 0.18))
+		var stripe := maxi(1, int(half * 0.45))
+		img.fill_rect(Rect2i(x, h / 2 - stripe, 1, stripe * 2), Color(1, 1, 1))
+		img.fill_rect(Rect2i(x, h / 2 - stripe / 2, 1, maxi(1, stripe)), Color(0.0, 0.13, 0.36))
+	img.generate_mipmaps()
+	return ImageTexture.create_from_image(img)
+
+
+func _shoe_shelf(spec: Dictionary) -> void:
+	# The shoe and boot shelf inside the front door, and the coats on their pegs above it, as
+	# every Norwegian hall has (visual only: against the wall, out of everyone's way).
+	var box: Array = spec["box"]
+	var x0 := float(box[0])
+	var y0 := float(box[1])
+	var x1 := float(box[2])
+	var y1 := float(box[3])
+	var h := float(spec.get("height", 0.5))
+	var centre := Vector2((x0 + x1) * 0.5, (y0 + y1) * 0.5)
+	var across := x1 - x0
+	var along := y1 - y0
+	var wood = assets.material("trim")
+	var node := Node3D.new()
+	node.name = "shoe_shelf"
+	node.position = C.p2g(centre.x, centre.y, 0.0)
+	root.add_child(node)
+	for level in [0.0, h * 0.5 - 0.01, h - 0.02]:
+		Props.box(Vector3(across, 0.02, along), wood, Vector3(0, float(level) + 0.01, 0), node)
+	for side in [-1.0, 1.0]:
+		Props.box(Vector3(across, h, 0.02), wood, Vector3(0, h * 0.5, side * (along * 0.5 - 0.01)), node)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 17
+	var colours := [Color(0.12, 0.1, 0.09), Color(0.35, 0.22, 0.12), Color(0.15, 0.2, 0.32), Color(0.55, 0.12, 0.1)]
+	var z := -along * 0.5 + 0.08
+	var pair := 0
+	while z < along * 0.5 - 0.12:
+		var c: Color = colours[pair % colours.size()]
+		var boot := pair % 3 == 0
+		var level := 0.02 if pair % 2 == 0 or boot else h * 0.5 + 0.01
+		for k in 2:
+			var foot = assets.plain(c.darkened(0.1 * k), 0.6)
+			var dz := z + k * 0.09
+			Props.box(Vector3(0.26, 0.08, 0.08), foot, Vector3(rng.randf_range(-0.02, 0.02), level + 0.04, dz), node)
+			if boot:                                    # winter boots on the floor shelf
+				Props.box(Vector3(0.1, 0.26, 0.08), foot, Vector3(-0.07, level + 0.21, dz), node)
+		z += 0.21
+		pair += 1
+	if bool(spec.get("coats", true)):
+		var rail_z := 1.7
+		Props.box(Vector3(0.03, 0.08, along), wood, Vector3(-across * 0.5 + 0.015, rail_z, 0), node)
+		var coat_colours := [Color(0.13, 0.17, 0.27), Color(0.62, 0.14, 0.1), Color(0.22, 0.34, 0.24)]
+		for i in 3:
+			var cz := -along * 0.5 + (i + 0.5) * along / 3.0
+			Props.cyl(0.012, 0.08, assets.material("metal"), Vector3(-across * 0.5 + 0.06, rail_z, cz), node, -1.0, Vector3(0, 0, PI / 2.0))
+			var coat = assets.plain(coat_colours[i], 0.95)
+			# A coat on its peg: shoulders, a body widening to the hem, a hood behind.
+			Props.sphere(0.12, coat, Vector3(-across * 0.5 + 0.11, rail_z - 0.12, cz), node, Vector3(0.7, 0.5, 1.0))
+			var body = Props.cyl(0.11, 0.7, coat, Vector3(-across * 0.5 + 0.11, rail_z - 0.5, cz), node, 0.09)
+			body.scale = Vector3(0.75, 1.0, 1.2)
+			Props.sphere(0.09, coat, Vector3(-across * 0.5 + 0.06, rail_z - 0.05, cz), node)
+		var hat = assets.plain(Color(0.75, 0.2, 0.18), 0.95)                     # a woollen hat on the top shelf
+		Props.sphere(0.08, hat, Vector3(0.02, h + 0.03, along * 0.3), node, Vector3(1.0, 0.7, 1.0))
 
 
 func _probes() -> void:

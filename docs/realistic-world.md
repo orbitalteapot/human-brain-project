@@ -35,6 +35,8 @@ world/realistic/            the Godot project (runs from this folder; no export 
   scripts/visit_media.gd    the owner's side: the film on the TV with its sound, subtitles, the radio, a page, the remote
   scripts/humanoid.gd       bodies: CharacterBody3D, a posed figure, two-bone IK, marks
   scripts/eyes.gd           a being's eyes (224x224 RGB) and planar mirror reflections
+  scripts/seasons.gd        the year where the house is (world/seasons.py's sun, cold, snow, showers, flag,
+                            and the house's clock), read from world/locale.json; calendar.gd its calendar
   scripts/builder.gd, props.gd, sky.gd, assets.gd, layout.gd, model.gd, consts.gd, main.gd
   fetch_assets.py           downloads CC0 materials, skies and models on the world PC
   get_godot.py              downloads the official Godot build on the world PC (SHA-512 checked)
@@ -131,12 +133,13 @@ Server options (after `--`):
 | Option | Meaning |
 |---|---|
 | `--port 8800`, `--bind ADDR` | where it listens (WebSocket; any path, the reference uses `/ws`) |
-| `--clock real` (default) / `sim` | `real`: the world's time of day is this PC's local clock (night is the being's real night); `sim`: from `--start HH:MM` on `--day N` |
+| `--clock real` (default) / `sim` | `real`: the world's time of day is the house's clock, Oslo's (`world/locale.json`: its zone and summer time, whatever zone this PC keeps; night is the being's real night); `sim`: from `--start HH:MM` on `--day N` |
+| `--date YYYY-MM-DD` | a simulated clock's first date: the world lives Oslo's year from it (its sun, cold, snow, showers and flag days; `docs/world.md`, "The year where the house is"). A real clock always has a date; a simulated one without `--date` keeps the reference day |
 | `--pace realtime` (default) / `lockstep` | `realtime`: a tick every 0.2 s (`--speed X` faster); `lockstep`: a tick as soon as every connected being has acted |
 | `--quality low\|medium\|high\|ultra` | `high`: SDFGI, SSAO, SSIL, reflection probes, 4-split sun shadows; `ultra`: also SSR and volumetric fog |
-| `--sun reference` (default) / `solar --latitude L --longitude L` | the reference world's day curve, or the real sun for a place and date (short winter days in the north) |
+| `--sun auto` (default) / `reference` / `solar`, `--latitude L --longitude L` | `auto`: the real sun where the house is when the world has a date (short dark winter days, light summer nights in Oslo), the reference world's day curve when it has none; `reference` always the curve; `solar` always the real sun (a dateless world's day N is day 172 + N of the year). Where: `world/locale.json` unless given |
 | `--hide-reflections` | reflections carry no `reflection` flag and opaque ids, so the being has to tell itself from others |
-| `--no-people`, `--weather`, `--seed N` | an empty house; rain on some days; seeded chance |
+| `--no-people`, `--weather`, `--seed N` | an empty house; rain on some days (snow, when the world has a date and it is cold; the same days as the reference world's); seeded chance |
 | `--household PATH` | the household file (default `world/household.json`, which the reference world reads too): the people, their routines, and each person's model — `mind` on their card, the **one place** the people's models are configured: an OpenAI-compatible endpoint per person on a phone or small PC, probed at start; a person whose model does not answer, or whose endpoint is not on the home network, talks with templates (`world/people_minds.py`; the file's `minds` section: timeout, max_tokens, retry_seconds) |
 | `--mind http://host:port/v1 --mind-model NAME [--mind-key-env VAR]` | the model for people whose card names none (llama.cpp server, Ollama, vLLM, LM Studio), on the home network. For people who also *act* on their own, use the person-runner (`docs/people.md`) |
 | `--asr http://host:port/v1` | turns visitors' microphone speech into words: the ASR host on the GPU PC, `python -m world.asr_host` (`--asr http://gpu-pc:8300/v1`; see "Speech to words" below), or any OpenAI-compatible `/audio/transcriptions` on the home network. An address off the home network is refused, as the people's models are (`No ASR: ...` at start; admin `hello` says `asr`: `on`, `off` or `refused`) |
@@ -479,8 +482,12 @@ capsules that slide along what they hit.
   once. Godot's WebSocket can see the close before the `leave` and then treats it as a
   dropped connection, so the body stays in the world. `RealisticWorld.leave` waits for
   the world to close the connection, which is always reliable.
-* **The sun**: `--sun solar` gives real day lengths. The default reproduces the reference
-  curve, so light, warmth and sight agree with it.
+* **The sun and the year**: a world with a date has Oslo's sun, cold, snow, showers and flag
+  days, computed exactly as the reference world computes them (`scripts/seasons.gd`,
+  `tests/test_seasons.py`); without one, the reference curve, so light, warmth and sight
+  agree with it either way. What only this world shows of the year: the snow on the
+  ground, the roof and the bare trees, snow falling, the trees' seasons (bare from November
+  to April, autumn colours from late September), and the flag or the pennant on the pole.
 * **Who saw it done.** Someone who sees a person put, take, drop or give a thing knows where
   it went and that the person knows it, in both worlds; and the person who did it, seeing
   them watch, knows at once that they saw it, in both worlds too (the reference world used
@@ -547,7 +554,11 @@ household living a day in each sample home with the same spot report as the refe
 world; the fridge opened, filled, shut and emptied by the being and by Mara; every research
 scenario staged and played in the sample homes; a thing at a person's feet kept, a door and a
 box turned to before they are opened; a being that never observes keeping the newest 600.
-The Forward+ look (SDFGI, SSR, volumetric fog, auto-exposure),
+The year (`tests/test_seasons.py`, headless): the sun, the house's clock across the changes
+of summer time, the cold, the snow, the showers and the flag computed by `seasons.gd` on
+825 hours of 55 dates and by Godot worlds with dates against the reference world's,
+all equal. The Norwegian house was rendered under Xvfb in winter and summer
+(`docs/houses.md`, "A Norwegian house"). The Forward+ look (SDFGI, SSR, volumetric fog, auto-exposure),
 real fetched assets, rigged human figures, VR, the microphone, text-to-speech and GPU
 performance can only be seen on the world PC. So can a real visit's film night: a
 feature-length film from the NAS decoded at full rate, its sound in sync on the owner's

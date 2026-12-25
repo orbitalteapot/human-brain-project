@@ -1,5 +1,8 @@
 # The life without systemd (DGX Spark): crontab -e, then paste (edit the path).
 # The life starts at boot and runs its own night 01:00-05:00. A watchdog restarts it.
+# The life keeps the house's clock (world/locale.json: Oslo) itself; cron keeps this
+# machine's. The times below are Oslo's: set the machine's zone to Europe/Oslo
+# (timedatectl set-timezone Europe/Oslo), or move them by its difference.
 SHELL=/bin/bash
 HBP=/home/owner/human-brain-project
 PYTHONUNBUFFERED=1

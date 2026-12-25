@@ -53,7 +53,7 @@
     {"id": "tv", "kind": "television", "boxes": [[3.7, 0.05, 4.7, 0.45, 1.15]], "color": [0.1, 0.1, 0.12],
      "approach": [4.2, 0.95], "screen": [0.0, 1.0], "model": ""},
     {"id": "hearth", "kind": "fire", "boxes": [[0.0, 1.5, 0.6, 2.5, 0.35]], "color": [0.45, 0.42, 0.4],
-     "approach": [1.1, 2.0], "fire": true, "lit": false, "model": ""},
+     "approach": [1.1, 2.0], "fire": true, "lit": false, "model": "", "style": "vedovn"},
     {"id": "counter", "kind": "counter", "boxes": [[8.0, 7.3, 10.4, 7.9, 0.9]], "color": [0.8, 0.8, 0.78], "surface": 0.9,
      "approach": [9.2, 6.7], "model": "", "material": "countertop"},
     {"id": "sink", "kind": "sink", "boxes": [[10.4, 7.3, 11.4, 7.9, 0.9]], "color": [0.7, 0.75, 0.8], "surface": 0.9,
@@ -106,10 +106,19 @@
   "spawn": {"being": [3.0, 6.6, 0.0], "visitor": [6.0, -2.0, 1.5708], "person": [6.0, -7.5, 1.5708]},
   "gate": [6.0, -8.0],
   "away": [6.0, -9.0],
+  "look": {
+    "about": "How this house is drawn: a Norwegian house (the owner's choice; world/locale.json). Each material role is drawn with another (assets.gd: painted panelling for plaster, pine floorboards, red wooden cladding, white trim, a white fence, a dark tiled roof), and each room's walls are painted their own light colour. The day's variation (--vary) may swap them. Visual only: the plan, ids and spots are the reference world's.",
+    "materials": {"wall_plaster": "wall_panel", "floor_wood": "floor_pine", "wall_exterior": "wall_cladding",
+                  "trim": "trim_white", "fence": "fence_white", "roof": "roof_dark"},
+    "walls": {"living room": [0.95, 0.93, 0.87], "bedroom": [0.83, 0.88, 0.9], "hall": [0.87, 0.9, 0.83],
+              "study": [0.95, 0.9, 0.78], "kitchen": [0.96, 0.96, 0.94]}
+  },
   "scenery": {
     "roof": {"ridge_height": 4.4, "overhang": 0.4, "material": "roof"},
     "ground_size": 160.0,
     "trees": [[-12.0, -14.0], [22.0, -10.0], [-9.0, 14.0], [26.0, 12.0], [4.0, -22.0], [18.0, -24.0]],
-    "path": [[6.0, -8.0], [6.0, 0.0]]
+    "path": [[6.0, -8.0], [6.0, 0.0]],
+    "flagpole": [3.5, -6.8],
+    "shoe_shelf": {"box": [5.075, 0.35, 5.4, 1.25], "height": 0.5}
   }
 }
