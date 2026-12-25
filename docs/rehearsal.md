@@ -114,6 +114,82 @@ their name, another token refused, the world with "Owner" in it). The same in th
 containers is `tests/test_containers.py` (`test_up_registers_the_owner_once_...`), which
 was not run here: the images were not built in this round.
 
+## A fresh owner's first day, in containers (25 December 2026)
+
+The rehearsals above were run by those who wrote the steps. This time a new owner went through
+the first day exactly as README's "Start here" and [setup.md](setup.md)'s first-day
+checklist say, on one machine (`./hbp setup all`), from `git clone` to `./hbp restore`, and
+everything that failed, confused or was slow was fixed on the way. The machine: 4 cores and
+15 GB shared with five other jobs (a training run among them, a load of 13 to 19 all day), no
+GPU, Docker 29 on a daemon of its own (overlay2), Docker Hub reachable; PyTorch's own index,
+NVIDIA's registry and Hugging Face not; PyPI only through a proxy that inspects TLS. It
+restarted once in the middle of the day, and after that Debian's mirror did not resolve.
+The owner was an ordinary account in the `docker` group (uid 1000), `./hbp` run as that
+account, the settings in its own `~/.config/hbp`.
+
+What a fresh owner saw at each step, and what changed (the commits on this branch):
+
+| Step (as written) | What happened | Fixed |
+|---|---|---|
+| `git clone`, then `./hbp setup all` (first as root, the machine's own account) | It asked your name, "the anchors' other machine (name or address; Enter for none yet)" and "This Spark's name or address, as the GPU PC and phones reach it [vm]" (on one machine there is no GPU PC), then built. On a CPU machine the build takes PyTorch from PyTorch's own index; unreachable here, pip retried five times and docker's last words were `failed (1): docker build -f .../Dockerfile --build-arg BASE=python:3.13-slim-trixie ...`, nothing about what to do | a failed build says the usual causes and their options (`--torch-index pypi`, `--ca-file`, the network, the disk) and that the answers are kept; the questions say what the anchors' machine is (a NAS or another PC keeping the record's daily fingerprint) and, on one machine, ask for this machine's name on the home network |
+| `./hbp setup all --torch-index pypi` (again) | it asked the anchors' machine again (an empty answer was taken for no answer), then `CERTIFICATE_VERIFY_FAILED` from the proxy | a question answered once, Enter included, is not asked again (an option changes it); `--ca-file` (in `./hbp setup --help`) was the way through the proxy |
+| root, continued | `NOTE: the owner's tools would run as root` at the top, then the whole build, then provisioning stopped with `HBP_OWNER_UID is not set (./hbp setup)`, which it was (0). Under `sudo` from a checkout the owner cloned, git's refusal of another account's checkout came out as a Python traceback | a root owner is refused before the build, with what to do (`usermod -aG docker`, or `--owner-uid`); git's own words and what to do when it will not read the checkout |
+| as the owner's own account: `./hbp setup all --torch-index pypi --ca-file ~/proxy-ca.pem` | three questions, six minutes (PyTorch from PyPI in 70 s), images of 6.6 and 7.0 GB, provisioning, then the pages' addresses, the anchors' key and `Next: ./hbp fetch, ./hbp up`. Clear | `Next` now names the enrolment between them (below), and the anchors' key comes with what to do with it when there is no anchors' machine yet |
+| `./hbp fetch` | each model `FAILED: LocalEntryNotFoundError ... Name or service not known` and `2 of 2 could not be fetched; run this again to retry` (Hugging Face is not reachable here): clear. The world's asset download (third-party CC0 sites, then) tried every material for ten minutes and was stopped: the owner has since decided on no third-party assets, and `./hbp fetch` on the world role only registers the owner's own files (redone below on that code) | |
+| `./hbp up` with the defaults (`spark-donor`, nothing fetched) | up in 38 s. The life stopped at its start (`Qwen/Qwen3.5-2B-Base is not in the local Hugging Face cache; fetch it once with python scripts/fetch_models.py ...`) and started again every few seconds, while `./hbp status` said `Up 10 seconds (healthy)`: the health check counted a life that had not begun as healthy | `./hbp status` ends with what keeps starting again, is unhealthy or stopped with an error, with its last lines (a service stopped on purpose is listed apart); the life is "starting", then "unhealthy", until it has begun; in the containers a missing model names `./hbp fetch` on the host; `./hbp up` says to look at `./hbp status` in a minute |
+| the CPU's way: `./hbp setup all --preset cpu --modalities text,scene --asr-args=--stand-in --life-args "..."` | nothing in the docs said how to run the first day without a GPU (the earlier rehearsal's flags were in a test). Setting up again to change a setting rebuilt every image, the world's whole image too, which could no longer reach Debian's mirror: the change could not be made | setup.md, "Without a GPU: the first day rehearsed on one machine"; setup again builds only what is missing (or when `--dirty`, `--base`, `--torch-index` say to), and says `Next: ./hbp up` |
+| `./hbp up`, then `./hbp check` | 21 s; the check took a minute. The host's part ended `All green.` just above system_check's `3 red: fix them before the life starts`; in a pipe the two parts came out in the wrong order; `life's page: Connection refused` was red with no fix, because the life was growing up and its page opens only in real time; the disk was red with the accounts' fix (`--checkpoint`); the daily anchor red with the right fix (there is no anchors' machine) | one verdict at the end; ./hbp's lines flushed before a command's own; while the life grows up the check says so (a skip, with its accelerated day) and does not ask for its page; in the containers a full disk names Docker's disk |
+| enrol (step 7) | the checklist started the life on the Spark at step 3 and enrolled its owner at step 7 "before its first day": by then it was living its infancy. Enrolling before the first `./hbp up` works (setup's provisioning made the life's clone), as a separate project showed: `Enrolled Kari Nordmann as its person ...`, then a voice print hint naming `python -m brain.regionparallel host`, which the owner cannot run in the containers, and `Start it again: ./hbp up` for a life that had not run | README and the checklist enrol before the first `./hbp up` (and say what happens later); in the life's container the hint names `./hbp pair gpu-pc` and `./hbp setup gpu --join`; enrol says `Then: ./hbp up` when nothing ran |
+| `./hbp participants add Anna --role researcher --consent-version 2 ...` | registered as R01, but the record's own words for the accounts' setup followed: `Their join token: /srv/hbp/research/join/R01.token ... give them the file ... copy that to the world PC`, a path inside a volume, beside ./hbp's `The world's visitors file is up to date` | in a container the registry names `./hbp participants handover` (and `./hbp visitors` after a withdrawal) |
+| `./hbp participants consent R01 ...`, `handover R01 ~/hbp-handover` | both clear; the handover's folder 0700, its two files 0600. It said to give them, not how the researcher then visits | it prints the researcher's `./hbp visit` line, with their name, this world and the research API |
+| `./hbp visit --headless -- --quit-after 20` | Godot fetched the first time (checksum verified), joined as Owner with the owner's join token, quit: 23 s. It also printed get_godot.py's `Run the world: ... -- --server` (not the visitor's business) and, headless, `microphone ready: hold V to speak` | the fetch prints Godot's lines without the world's command; `--headless` asks for no microphone and no voices |
+| its infancy: `./hbp logs life -f` | two accelerated days of 2 steps of one being (setup.md's 200 of four would not end on this CPU): 162 and 141 s a step, the day's two steps in five minutes. Then its compressed night, given 0.2 minutes: consolidate, practice, connect and tune in seconds, and **improve for 69 minutes**: the improve phase measures every domain first (eight families of 24 questions, `brain/eval/improvement.py`'s survey) and only then looks at its budget, which the night had long spent. `day 1 done in 4423 s`. With a second night as long ahead, the infancy was shrunk to the day it had lived (`--accelerated-days 1`, set up again, `./hbp up`) | not fixed here (the brain's own night): reported. Also seen: the night's row in the record was lost, `RecorderUnavailable: the record's writer ... stopped answering (BrokenPipeError)`, because the writer closes a connection idle for an hour (`IDLE_SECONDS`) and the life's client drops the request whose send found it closed instead of connecting again and sending it once more (`brain/research/recorder.py`, `_exchange`): reported to the record's owner, whose file it is |
+| `./hbp enrol --voice me.wav` (a synthetic 20 s voice) | the life stopped (it saves itself), `Enrolled Kari Nordmann as its person ... its bond with you starts warm`, 8 views of the voice, recognised by its signature (+4.0), no voice print (no feature host), `Start it again: ./hbp up`, in 25 s | (the hint's wording, above) |
+| in the world: `talk` (the owner's own join token, standing beside it, as walking up does), then `./hbp visit` | "hello": it answered, in the tiny brain's noise. "your name is Nova" said while it was still answering was not heard; said again 90 s later it was: `[name] Owner named it Nova.`, kept in `life.pt.identity.json` and in the world. Typed on its page (`POST /api/say` with the page token, what `/mind` sends): a reply; without the token, 401 | |
+| `./hbp visit vm --name Anna --token DIR/R01.token --research http://vm:8080 --headless -- --research-begin ...` (a PC with only the repository: no settings) | joined as Anna, `session ... begun`; its lines carried `[color=#56b4e9]` markup | the visit client's terminal lines without the talk log's markup |
+| the welfare pause: pain held at 0.9 for 50 s with the admin `needs` message | `[welfare] pain at or above 0.60 for 31 s (now 0.79); ended s-...`; her next begin refused with the reason, which named `python -m brain.research.recorder resume` "on the Spark", not the owner's command | in the containers the pause names `./hbp resume --reason TEXT` |
+| `./hbp resume --reason "..."` | `resumed: research sessions may begin again`; her next begin worked | |
+| `./hbp participants withdraw R01` (life running) | refused: stop it first, with the command | |
+| `./hbp compose stop life coordinator`, `withdraw R01 --dry-run`, then `withdraw R01` (type R01) | the dry run counted 2 record rows and 2 sessions; the withdrawal did both passes, then printed `The visitors file was not written ([Errno 30] Read-only file system ...)` with the accounts' commands, then `Then: ./hbp visitors ...` | ./hbp writes the visitors file again itself, as the record's account, and sends it on; the registry no longer prints the error or asks to copy files in the containers |
+| `./hbp visitors`, `./hbp up`, `./hbp as-life python -m brain.research.fork deposit`; Anna visits again | her join refused: `Anna withdrew from the research and was forgotten ...` | |
+| `./hbp update` with a small owner commit (`notes/first-day.md`), after a `git pull` | twice blocked by the machine: once by its default bridge, removed by another job's daemon (`adding interface ... to bridge docker0 failed`), then by Debian's mirror, which no longer resolved, at the world image's packages. The first had already given the new hbp image its name: the next `./hbp up` would have moved the writer and the pages onto it with the life's clone not merged. Every update rebuilt the whole world image (packages, VirtualGL, Godot) for a commit | builds are all or none (`-next` tags, named only when every image built; the second blocked update changed nothing); the world's image is built on the hbp image's code-free stage, so a commit rebuilds only the code; `./hbp up`, `fetch` and `status` say when the images hold an older commit than the checkout |
+| the life's part of the update, by hand, as `./hbp update` runs it (`./hbp build --role spark`, stop, `as-life git log`, `as-life git pull --no-rebase /opt/hbp/code main`, `./hbp up`) | the owner's commit merged into the life's clone; the life started again on it, its name kept | |
+| `./hbp fetch` again, on the merged code (no third-party assets) | the world's part: `Your own files in /srv/hbp/world-assets: None: the house is drawn as the project draws it`, nothing downloaded. The Spark's part with the tiny brain stops with a usage error (`fetch_models.py: error: give --role, model names, or --tokenizer NAME`, though `--role spark` was given: the cpu preset has no teacher and no donor, so nothing is to be fetched); the GPU PC's part on one machine asks for the teacher too (Qwen3.5-9B) though no teacher host is set up | reported to the owner of `fetch_models.py` |
+| `./hbp check` in real time, piped | in order; the page refuses without its token and opens with it; one verdict at the end; red: the stopped ASR host (stopped here to save memory), the disk (14 GB free: Docker's to free), the daily anchor (no anchors' machine) | |
+| `./hbp backup ~/backups` | 31 s: every container stopped, ten archives (174 MB, the life's home most of it), the running ones started again | (a second backup the same day, the archives the owner's: above) |
+| `./hbp restore ~/backups/hbp-2026-12-25` | stopped everything, then refused (`hbp_life-home is not empty: --force replaces it`), leaving it all stopped | restore looks first and refuses before it stops anything; volumes it makes carry compose's labels (made without them, every `up` warns that they were "not created by Docker Compose") |
+| `./hbp restore ... --force`, `./hbp up` | restored in 19 s; the life came back as Nova, the chain intact (1573 rows), the registry with R01 forgotten | |
+
+**The way through, on a machine without a GPU, as it stands now** (setup.md, "Without a GPU"):
+`./hbp setup all --preset cpu --modalities text,scene --asr-args=--stand-in --life-args "..."`
+(three questions), `./hbp enrol --voice me.wav`, `./hbp up`, `./hbp check`, `./hbp visit`.
+The owner's account needs nothing but the `docker` group; `./hbp` refuses to run the owner's
+tools as root, and says how not to.
+
+**What only the real machines can show.** A GPU, and with it the images' CUDA path, CDI and
+NVIDIA's runtime; the NGC base; arm64 (the Spark builds its own image); AppArmor's `hbp-life`
+loaded (this kernel has none); the models: `./hbp fetch` from Hugging Face (not reachable
+here), the donor's inherited language, the teacher, DINOv2 and Whisper on the GPU PC, the
+owner's voice print (WavLM on a feature host: here the voice was enrolled by its signature,
+as the script says it does without one); the real infancy (two days of 200 steps of four
+beings, an hour or two on the Spark by the estimate) and how long its accelerated nights take
+there; the Godot world rendering the being's eyes on a GPU through VirtualGL; a visit with a
+window, a microphone and voices, and the ASR host turning speech into words; the people's
+models on phones; an anchors' machine on the home network; a home network itself (here the
+door saw `vm`, 127.0.0.1); the disk a life needs (the check's ~60 GB: this machine had 18
+free); and a build on a network that reaches Debian's mirrors throughout (here they stopped
+resolving after the machine restarted, so the world's image could not be rebuilt).
+
+**Tests.** The logic of each fix is in `tests/test_hbp.py` (a fake Docker: what setup asks once,
+the build's hint and its all-or-none tags, the root owner, git's refusal, status's unwell and
+stopped services, the life's health before it begins, check's growing-up row and its one
+verdict, enrolment's next step, the handover's visit line, backup beside backup, restore's
+settings and its refusal before it stops anything, the images' commit, the withdrawal's
+visitors file, the registry's words in a container), with `tests/test_hub.py`,
+`tests/test_voiceprint.py`, `tests/test_system_check.py`, `tests/test_rehearsal.py` and
+`tests/test_hbp_visit.py` (Godot 4.4.1). The run itself is this page: it was a person's first
+day, not a test, and `tests/test_containers.py` was not run again.
+
 ## What stood in for what
 
 The rest of this page is the accounts' rehearsal of 24 December 2026.

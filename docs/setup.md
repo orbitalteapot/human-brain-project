@@ -650,7 +650,11 @@ refused (`tests/test_hbp_visit.py`); its run in the containers
 (`tests/test_containers.py`) was not. Not run here: a GPU, arm64, NGC images, the real
 models, AppArmor (`hbp-life` compiles with Ubuntu 24.04's parser; this machine's kernel
 has no AppArmor to load it into). The rehearsal of the accounts' setup, and what
-the containers' run found, is [rehearsal.md](rehearsal.md).
+the containers' run found, is [rehearsal.md](rehearsal.md). There too: a new owner's first
+day as this page writes it, on one CPU machine as an ordinary account in the `docker` group,
+from `git clone` to `./hbp restore` (the tiny brain named in the world, a researcher let in,
+paused by the welfare rule, forgotten, the owner's commit merged into the life's clone, a
+backup restored), with what it found and what changed.
 
 **On GitHub** (`.github/workflows/ci.yml`), every push and pull request runs the test suite
 on Ubuntu 24.04 with Python 3.13 and PyTorch's CPU wheels: the files that need no Godot in
