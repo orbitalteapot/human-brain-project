@@ -131,7 +131,10 @@ def spark() -> None:
     # the stage is the life's to write and the gate's group's to read (setgid: what the life
     # puts there is the gate's group's); the socket's folder is the gate container's.
     if os.path.ismount("/srv/hbp/gate-stage"):
-        root_dir(Path("/srv/hbp/gate-stage"), LIFE, GATE, 0o2750)
+        root_dir(Path("/srv/hbp/gate-stage"), LIFE, GATE, 0o750)
+        # setgid by its owner, with the gate's group: root here has no CAP_FSETID, and the kernel
+        # drops the bit from a chmod by anyone outside the folder's group.
+        as_user(LIFE, LIFE, ["chmod", "2750", "/srv/hbp/gate-stage"], groups=[GATE])
     if os.path.ismount("/run/hbp-gate"):
         root_dir(Path("/run/hbp-gate"), GATE, GATE, 0o755)
 

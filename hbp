@@ -2062,6 +2062,10 @@ def check_gate(cfg: dict, home: Path, docker: Docker, report: Report) -> None:
         problems.append("not the life's seccomp profile")
     if apparmor_enabled() and gate.get("AppArmorProfile") != APPARMOR_NAME:
         problems.append(f"AppArmor {gate.get('AppArmorProfile') or 'none'}, not {APPARMOR_NAME}")
+    # The stage: the life's, setgid hbp-gate (what the life stages is the gate's group's to read).
+    stage = (exec_in(cfg, home, docker, "gate", ["stat", "-c", "%a %u:%g", "/srv/hbp/gate-stage"]).stdout or "").strip()
+    if stage != f"2750 {LIFE_UID}:{GATE_UID}":
+        problems.append(f"the stage is {stage or 'not there'}, not 2750 {LIFE_UID}:{GATE_UID} (./hbp up provisions it)")
     report.add("gate container", not problems,
                f"its own account ({GATE_UID}), no network, no GPU, the stage read-only and its socket, memory "
                f"{host.get('Memory', 0) >> 30} GiB, {host.get('NanoCpus', 0) / 1e9:g} CPUs, the life's profiles"

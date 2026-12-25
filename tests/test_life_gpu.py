@@ -416,7 +416,7 @@ def _gate_info(**changes) -> dict:
     return info
 
 
-def _exec_answers(life_said: dict, other_said: dict, gate_probe: dict):
+def _exec_answers(life_said: dict, other_said: dict, gate_probe: dict, stage: str = "2750 10001:10005"):
     def exec_in(cfg, home, docker, service, command):
         text = ""
         if "brain.guard.sidecar" in command:
@@ -425,6 +425,8 @@ def _exec_answers(life_said: dict, other_said: dict, gate_probe: dict):
             text = json.dumps(gate_probe)
         elif "refused.py" in " ".join(command):
             text = json.dumps({"refused_all": True, "results": {"keyctl": "refused (EPERM)"}})
+        elif command[0] == "stat":
+            return subprocess.CompletedProcess(command, 0, stage + "\n", "")
         return subprocess.CompletedProcess(command, 0, text + "\n", "")
     return exec_in
 
@@ -467,6 +469,13 @@ def test_check_reads_the_gate_containers_boundaries_and_who_may_ask_it(monkeypat
         state, detail = rows(_gate_info(**change))["gate container"]
         assert state == "FAIL" and said in detail, (change, detail)
     assert rows(_gate_info(State={"Running": False})) == {"gate container": ("FAIL", "not running: ./hbp up")}
+    # The stage without its setgid bit: what the life stages would not be the gate's to read.
+    monkeypatch.setattr(hbp, "exec_in", _exec_answers({"held": True, "why": "held"},
+                                                      {"held": False, "why": "uid 10005 may not ask the gate container"},
+                                                      {"held": True, "why": "held"}, stage="750 10001:10005"))
+    state, detail = rows(_gate_info())["gate container"]
+    assert state == "FAIL" and "the stage is 750 10001:10005, not 2750 10001:10005" in detail
+    monkeypatch.setattr(hbp, "exec_in", good)
     # Another account answered: red.
     monkeypatch.setattr(hbp, "exec_in", _exec_answers({"held": True, "why": "held"}, {"held": True, "why": "held"},
                                                       {"held": True, "why": "held"}))
