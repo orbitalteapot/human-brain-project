@@ -461,6 +461,18 @@ def test_names_are_stripped_before_a_request_leaves_and_a_participants_name_refu
     assert "Kari" not in json.dumps(one.rows())                       # its refusal row keeps no name either
 
 
+def test_the_names_that_refuse_a_request_are_the_registrys_people_not_the_household(tmp_path):
+    registry = tmp_path / "participants.json"
+    registry.write_text(json.dumps({"people": {
+        "Kari Nordmann": {"pseudonym": "O01", "role": "owner"}, "Anna Berg": {"pseudonym": "R01", "role": "researcher"},
+        "Marit": {"pseudonym": "H01", "role": "household"}, "[forgotten] R02": {"pseudonym": "R02", "role": "researcher"}}}))
+    assert code_relay.main(["people", "--from", str(registry), "--out", str(tmp_path / "people.txt")]) == 0
+    from world.web_privacy import names_in
+
+    assert names_in(tmp_path / "people.txt") == ["Anna Berg", "Kari Nordmann"]
+    assert stat.S_IMODE((tmp_path / "people.txt").stat().st_mode) == 0o640
+
+
 def test_the_record_memories_and_peoples_addresses_never_leave(rig):
     call = _stub([WRITTEN])
     one = rig(call=call)

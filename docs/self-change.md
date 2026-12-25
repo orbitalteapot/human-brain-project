@@ -137,7 +137,7 @@ conventions, the gate's rules, the protected paths). Before anything leaves the 
 relay strips names (the registry's, the household's, your `web-names.txt`), email addresses
 and phone numbers from the weakness and the test results, with the web relay's sanitiser
 and name lists, and refuses a request whole that carries a participant's name anywhere
-(the registry's names and your own list), an email address or an international phone number
+(the registry's people, not the household's small models, and your own list), an email address or an international phone number
 in a file, a long run of encoded data, or anything shaped like the research record (its
 rows' hashes and salts, a session's id). Its memories, the record, the workspace and the
 checkpoints are not sendable paths at all. The relay cannot read meaning: a file the being

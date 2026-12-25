@@ -606,6 +606,42 @@ def night_change(client: CodeWriterClient, gate, why: str, tests: str, deadline:
     return f"[change {change.id}] {change.status}: {change.detail}", change
 
 
+# ------------------------------------------------------------------ the names that refuse a request
+def people_of(registry: PathLike) -> List[str]:
+    """The participants registry's people: everyone but the household (the house's small models,
+    not people) and the forgotten."""
+    try:
+        data = json.loads(Path(registry).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    people = data.get("people") if isinstance(data, dict) else None
+    if not isinstance(people, dict):
+        return []
+    return sorted({" ".join(str(name).split()) for name, entry in people.items()
+                   if not str(name).startswith("[forgotten]") and str(name).strip()
+                   and (entry or {}).get("role") != "household"}, key=str.casefold)
+
+
+def write_people(registry: PathLike, out: PathLike, mode: int = 0o640) -> int:
+    """``out``: the registry's people, one a line (what the relay refuses a request for),
+    written whole; how many."""
+    names = people_of(registry)
+    target = Path(out)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = target.with_name(f".{target.name}.{os.getpid()}")
+    descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, mode)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            handle.write("# the participants the code relay refuses a request for (python -m world.code_relay people)\n")
+            handle.write("".join(f"{name}\n" for name in names))
+        os.chmod(temporary, mode)
+        os.replace(temporary, target)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
+    return len(names)
+
+
 # ------------------------------------------------------------------ its socket
 def _server(relay: CodeRelay, config: Dict[str, Any], log: Callable[[str], None]):
     from .web_gateway import GatewayServer, account_ids
@@ -669,6 +705,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                                      description="The Spark's way to the writer of its code changes "
                                                  "(docs/self-change.md).")
     sub = parser.add_subparsers(dest="command", required=True)
+    people = sub.add_parser("people", help="write the registry's people (not the household) for the relay to refuse")
+    people.add_argument("--from", dest="registry", required=True, metavar="REGISTRY")
+    people.add_argument("--out", required=True)
     for name, text in (("serve", "answer the life's night and the owner on the relay's socket"),
                        ("status", "tonight's use and the budget"),
                        ("probe", "the code writer: configured, reachable; --key: the key accepted (JSON)")):
@@ -679,6 +718,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if name == "status":
             p.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
+    if args.command == "people":
+        print(f"{args.out}: {write_people(args.registry, args.out)} people")
+        return 0
     if args.command == "serve":
         return _serve(args)
     try:

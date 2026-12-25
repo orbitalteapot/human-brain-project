@@ -99,12 +99,12 @@ web-relay)
     ;;
 web-names)
     # The names the gateway strips (docs/computer.md), written again whenever the
-    # participants registry or the household changes; and the registry's alone, which the code
-    # relay refuses a request for (world/code_relay.py).
+    # participants registry or the household changes; and the registry's people alone (not the
+    # household's models), whom the code relay refuses a request for (world/code_relay.py).
     umask 0027
     exec python "$CODE/deploy/container/clock.py" --watch /srv/hbp/research/participants.json \
         --watch "$CODE/world/household.json" --every 10 -- \
-        sh -c 'python -m world.web_privacy names --from /srv/hbp/research/participants.json --from "$1" --out /run/hbp-web-names/names.txt && exec python -m world.web_privacy names --from /srv/hbp/research/participants.json --out /run/hbp-web-names/participants.txt' \
+        sh -c 'python -m world.web_privacy names --from /srv/hbp/research/participants.json --from "$1" --out /run/hbp-web-names/names.txt && exec python -m world.code_relay people --from /srv/hbp/research/participants.json --out /run/hbp-web-names/participants.txt' \
         sh "$CODE/world/household.json"
     ;;
 code-writer)

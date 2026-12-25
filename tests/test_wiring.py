@@ -537,7 +537,8 @@ def _code_writer_wired(cfg: dict, deployed: dict, home: Path, monkeypatch) -> No
         names_group = services["web-names"]["user"].split(":")[1]          # the names files' group (0640)
         assert names_group in [str(g) for g in relay.get("group_add") or []]
         assert "/run/hbp-web-names/participants.txt" in settings["participants"]
-        assert "--out /run/hbp-web-names/participants.txt" in entry_block("web-names")
+        assert "world.code_relay people --from /srv/hbp/research/participants.json --out " \
+            "/run/hbp-web-names/participants.txt" in entry_block("web-names")
         if hbp.gateway_mode(cfg) == "relay":
             relay_gw = hbp.net_hosts(cfg["nets"]["relay"])[0]
             assert settings["remote"] == f"code-writer:{hbp.CODE_WRITER_PORT}"
