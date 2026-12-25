@@ -197,14 +197,17 @@ def rank0(ports, out: Path, registry: Path) -> None:
     report["loaded_weights"] = largest_change(split_saved, whole(loaded))
     names = {id(p): n for n, p in loaded.model.named_parameters()}
     ref_names = {id(p): n for n, p in reference.model.named_parameters()}
-    ref_moments = {ref_names[id(p)]: s["exp_avg"] for p, s in reference.optimizer.state.items() if id(p) in ref_names}
-    moments = {names[id(p)]: s["exp_avg"] for p, s in loaded.optimizer.state.items() if id(p) in names}
+    from brain.optim import adam_moments          # the first moment, whichever optimizer backend
+
+    ref_moments = {ref_names[id(p)]: adam_moments(s)[0] for p, s in reference.optimizer.state.items()
+                   if id(p) in ref_names}
+    moments = {names[id(p)]: adam_moments(s)[0] for p, s in loaded.optimizer.state.items() if id(p) in names}
     split_moments = {}
     model, _, optimizer, names_whole = pipe.whole_state(split)
     flat = [n for group in names_whole for n in group]
     for index, state in optimizer["state"].items():
         if not flat[index].startswith("narrative."):          # the model's own, as loaded below
-            split_moments[flat[index]] = state["exp_avg"]
+            split_moments[flat[index]] = adam_moments(state)[0]
     report["loaded_moments"] = compare(split_moments, moments)
     del ref_moments
     torch.manual_seed(7)
