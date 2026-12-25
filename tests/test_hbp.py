@@ -289,6 +289,113 @@ def test_withdraw_refuses_while_the_life_runs(tmp_path, monkeypatch):
     assert code == 1
 
 
+# ------------------------------------------------------------------ a fresh owner's first day (docs/rehearsal.md)
+def _asking(monkeypatch, answers=None):
+    """Every question setup asks, answered as a person would (Enter: the default)."""
+    asked = []
+
+    def ask(question, default="", yes=False, required=False):
+        asked.append(question)
+        for start, answer in (answers or {}).items():
+            if question.startswith(start):
+                return answer
+        return default
+
+    monkeypatch.setattr(hbp, "ask", ask)
+    return asked
+
+
+def test_setup_again_asks_nothing_it_has_asked_before(tmp_path, monkeypatch):
+    asked = _asking(monkeypatch, {"Your name": "Kari Nordmann"})
+    _run(tmp_path, monkeypatch, "setup", "all", "--no-build", "--cpu", "--owner-uid", "1000")
+    assert [q.split(":")[0].split(" (")[0] for q in asked] == [
+        "Your name, as you will tell it to the life", "The anchors' other machine",
+        "This machine's name or address on the home network"]
+    assert "NAS" in asked[1] and "Enter for none yet" in asked[1]        # what it is, for a newcomer
+    # Setup again (to change the life's options, as docs/operations.md says): nothing is asked,
+    # an anchors' machine left for later included.
+    asked.clear()
+    _run(tmp_path, monkeypatch, "setup", "all", "--no-build", "--life-args", "--accelerated-days 1")
+    assert asked == []
+    cfg = hbp.load(tmp_path / "hbp")
+    assert cfg["spark"]["anchors"] == "" and cfg["spark"]["life_args"] == "--accelerated-days 1"
+    # The option gives it later, and takes it away again.
+    _run(tmp_path, monkeypatch, "setup", "all", "--no-build", "--anchors", "nas.lan")
+    assert hbp.load(tmp_path / "hbp")["spark"]["anchors"] == "nas.lan" and asked == []
+    _run(tmp_path, monkeypatch, "setup", "all", "--no-build", "--anchors", "")
+    assert hbp.load(tmp_path / "hbp")["spark"]["anchors"] == "" and asked == []
+    # A world PC set up again is not asked for the GPU PC's ASR host either.
+    asked.clear()
+    _run(tmp_path / "w", monkeypatch, "setup", "world", "--no-build", "--cpu", "--owner-uid", "1000")
+    assert len(asked) == 1 and "ASR" in asked[0]
+    _run(tmp_path / "w", monkeypatch, "setup", "world", "--no-build", "--people")
+    assert len(asked) == 1
+
+
+class FailingBuild(hbp.Docker):
+    """A docker whose builds fail, as a build that could not fetch torch does."""
+
+    def __init__(self):
+        super().__init__(dry=True)
+
+    def run(self, command, check=True, input=None, capture=False, cwd=None):
+        self.ran.append(list(command))
+        code = 1 if command[:2] == ["docker", "build"] else 0
+        if check and code:
+            raise AssertionError("build() must look at the code itself")
+        return subprocess.CompletedProcess(command, code, "", "")
+
+
+def test_a_build_that_fails_says_what_to_do(monkeypatch):
+    monkeypatch.setattr(hbp, "bundle", lambda repo, dest, dirty=False: "c0ffee")
+    cfg = _cfg("all", variant="cpu")
+    with pytest.raises(SystemExit) as stopped:
+        hbp.build(cfg, FailingBuild(), ["spark"])
+    said = str(stopped.value)
+    assert "hbp:cpu did not build" in said and "asks nothing it has" in said
+    assert "--torch-index pypi" in said and "--ca-file" in said and "20 GB" in said
+    # With torch already from PyPI (a GPU image, or --torch-index pypi), that hint is left out.
+    for changes in ({"variant": "gpu"}, {"variant": "cpu", "torch_index": "pypi"}):
+        with pytest.raises(SystemExit) as stopped:
+            hbp.build(_cfg("all", **changes), FailingBuild(), ["spark"])
+        assert "--torch-index pypi" not in str(stopped.value) and "--ca-file" in str(stopped.value)
+    with pytest.raises(SystemExit, match="hbp-anchors:local did not build"):
+        hbp.build(cfg, FailingBuild(), ["anchors"])
+
+
+def test_root_as_the_owner_is_refused_before_a_build_not_after(tmp_path, monkeypatch):
+    monkeypatch.setattr(hbp, "owner_ids", lambda: (0, 0))
+    monkeypatch.setattr(hbp, "build", lambda *a, **k: pytest.fail("built for an owner provisioning refuses"))
+    with pytest.raises(SystemExit, match="runs as root here.*--owner-uid"):
+        _run(tmp_path, monkeypatch, "setup", "all", "--yes", "--owner-name", "Kari", "--cpu")
+    # Only the settings (--no-build): said, and up refuses before provisioning anything.
+    code, _ = _run(tmp_path, monkeypatch, "setup", "all", "--yes", "--owner-name", "Kari", "--cpu", "--no-build")
+    assert code == 0
+    with pytest.raises(SystemExit, match="usermod -aG docker"):
+        _run(tmp_path, monkeypatch, "up")
+    # Under sudo the owner is the one who ran it; --owner-uid names the account.
+    code, ran = _run(tmp_path, monkeypatch, "setup", "all", "--yes", "--no-build", "--owner-uid", "1000:1000")
+    assert code == 0 and hbp.load(tmp_path / "hbp")["owner"]["uid"] == 1000
+
+
+def test_a_checkout_git_will_not_read_is_said_plainly(tmp_path):
+    with pytest.raises(SystemExit, match="git clone it"):
+        hbp.git_out(tmp_path, "rev-parse", "HEAD")
+    repo = tmp_path / "repo"
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    (fake / "git").write_text("#!/bin/sh\necho \"fatal: detected dubious ownership in repository at '$2'\" >&2\nexit 128\n")
+    (fake / "git").chmod(0o755)
+    old = os.environ["PATH"]
+    os.environ["PATH"] = f"{fake}:{old}"
+    try:
+        with pytest.raises(SystemExit, match="not through sudo or as root"):
+            hbp.bundle(repo, tmp_path / "code.bundle")
+    finally:
+        os.environ["PATH"] = old
+
+
 # ------------------------------------------------------------------ the owner's join token, and the visit
 class LocalDocker(hbp.Docker):
     """What ./hbp runs in the record's and the owner's containers, run here on a record folder

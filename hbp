@@ -824,14 +824,27 @@ def tty() -> bool:
 
 
 # ------------------------------------------------------------------ building
+def git_out(repo: Path, *words: str) -> str:
+    """git's output in the owner's checkout; what git said, and what to do, if it would not."""
+    done = subprocess.run(["git", "-C", str(repo), *words], capture_output=True, text=True)
+    if done.returncode != 0:
+        said = (done.stderr or done.stdout).strip()
+        hint = ""
+        if "dubious ownership" in said:
+            hint = ("\nThe checkout is another account's: run ./hbp as the account that cloned it (yours, in the "
+                    "docker group), not through sudo or as root.")
+        elif "not a git repository" in said:
+            hint = "\nThe images are built from a git clone of the repository: git clone it, then ./hbp there."
+        raise SystemExit(f"git {' '.join(words)} in {repo}: {said[-600:]}{hint}")
+    return done.stdout
+
+
 def bundle(repo: Path, dest: Path, dirty: bool = False) -> str:
     """A git bundle of the owner's commit (with its history) at ``dest``; with ``dirty`` the
     working tree as it is, as one more commit on it (nothing in the owner's repository
     changes). Returns what it holds, for the image's /opt/hbp/source."""
-    head = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True,
-                          check=True).stdout.strip()
-    status = subprocess.run(["git", "-C", str(repo), "status", "--porcelain"], capture_output=True, text=True,
-                            check=True).stdout
+    head = git_out(repo, "rev-parse", "HEAD").strip()
+    status = git_out(repo, "status", "--porcelain")
     ref = "refs/hbp/build"
     commit = head
     if dirty and status.strip():
@@ -861,9 +874,34 @@ def bundle(repo: Path, dest: Path, dirty: bool = False) -> str:
     return commit + (" (working tree)" if commit != head else "")
 
 
+def build_failed(cfg: dict, image: str, code: int) -> str:
+    """What to do when an image did not build: docker's own lines above say at which step; the
+    usual causes on a first day are the network, a proxy, and the disk."""
+    var = variant(cfg)
+    index = cfg.get("torch_index") or ("" if var == "gpu" else CPU_TORCH_INDEX)
+    lines = [f"The image {image} did not build (exit {code}; docker's lines above say at which step). Your "
+             f"settings are kept: once the cause is fixed, the same command again asks nothing it has."]
+    if index == CPU_TORCH_INDEX:
+        lines.append(f"- It stopped fetching torch? The CPU images take it from PyTorch's own index ({index}). "
+                     "Where that cannot be reached, --torch-index pypi takes PyPI's (a CUDA build: the image is "
+                     "about 4 GB larger, and works on the CPU).")
+    lines.append("- Could not resolve, or connect? Building fetches from Debian's mirrors, PyPI and GitHub (the "
+                 "world's Godot and VirtualGL): the machine needs the internet while it builds.")
+    lines.append("- CERTIFICATE_VERIFY_FAILED? A proxy here inspects TLS: --ca-file FILE gives its CA to the build "
+                 "alone (it is not kept in the image).")
+    lines.append("- No space left on device? Building wants about 20 GB free for a while (docker system df).")
+    return "\n".join(lines)
+
+
 def build(cfg: dict, docker: Docker, roles: Sequence[str], dirty: bool = False, ca_file: Optional[str] = None,
           no_cache: bool = False) -> None:
     var = variant(cfg)
+
+    def run(command: List[str], image: str) -> None:
+        code = docker.run(command, check=False).returncode
+        if code != 0:
+            raise SystemExit(build_failed(cfg, image, code))
+
     secret = ["--secret", f"id=ca,src={ca_file}"] if ca_file else []
     extra = ["--no-cache"] if no_cache else []
     with tempfile.TemporaryDirectory(prefix="hbp-build-") as scratch:
@@ -871,26 +909,25 @@ def build(cfg: dict, docker: Docker, roles: Sequence[str], dirty: bool = False, 
         context.mkdir()
         if any(r in roles for r in ("spark", "world", "gpu")):
             source = bundle(REPO, context / "code.bundle", dirty=dirty)
-            requirements = subprocess.run(["git", "-C", str(REPO), "show", "HEAD:requirements.txt"],
-                                          capture_output=True, text=True, check=True).stdout
+            requirements = git_out(REPO, "show", "HEAD:requirements.txt")
             if dirty:
                 requirements = (REPO / "requirements.txt").read_text()
             (context / "requirements.txt").write_text(requirements)
             index = cfg.get("torch_index") or ("" if var == "gpu" else CPU_TORCH_INDEX)
             if index == "pypi":
                 index = ""
-            docker.run(["docker", "build", *extra, *secret, "-f", str(DEPLOY / "container" / "Dockerfile"),
-                        "--build-arg", f"BASE={cfg.get('base') or DEFAULT_BASE}",
-                        "--build-arg", f"VARIANT={var}", "--build-arg", f"TORCH_INDEX={index}",
-                        "--build-arg", f"HBP_SOURCE={source}", "-t", f"hbp:{var}", str(context)])
+            run(["docker", "build", *extra, *secret, "-f", str(DEPLOY / "container" / "Dockerfile"),
+                 "--build-arg", f"BASE={cfg.get('base') or DEFAULT_BASE}",
+                 "--build-arg", f"VARIANT={var}", "--build-arg", f"TORCH_INDEX={index}",
+                 "--build-arg", f"HBP_SOURCE={source}", "-t", f"hbp:{var}", str(context)], f"hbp:{var}")
         if "world" in roles:
             empty = Path(scratch) / "empty"
             empty.mkdir()
-            docker.run(["docker", "build", *extra, *secret, "-f", str(DEPLOY / "container" / "Dockerfile.world"),
-                        "--build-arg", f"HBP_IMAGE=hbp:{var}", "-t", f"hbp-world:{var}", str(empty)])
+            run(["docker", "build", *extra, *secret, "-f", str(DEPLOY / "container" / "Dockerfile.world"),
+                 "--build-arg", f"HBP_IMAGE=hbp:{var}", "-t", f"hbp-world:{var}", str(empty)], f"hbp-world:{var}")
         if "anchors" in roles:
-            docker.run(["docker", "build", *extra, "-f", str(DEPLOY / "container" / "Dockerfile.anchors"),
-                        "-t", "hbp-anchors:local", str(DEPLOY)])
+            run(["docker", "build", *extra, "-f", str(DEPLOY / "container" / "Dockerfile.anchors"),
+                 "-t", "hbp-anchors:local", str(DEPLOY)], "hbp-anchors:local")
 
 
 def images_for(cfg: dict) -> List[str]:
@@ -928,6 +965,9 @@ def cmd_setup(args) -> int:
     home = hbp_home()
     cfg = load(home, required=False)
     docker = Docker(dry=args.dry_run, verbose=args.verbose)
+    # The roles set up before: a question answered then ("Enter for none yet" too) is not asked
+    # again; the option changes it (--anchors HOST, --asr HOST).
+    before = roles_of(cfg)
     roles = list(dict.fromkeys([*(cfg.get("roles") or []), *args.roles]))
     if "all" in roles:
         roles = ["all"] + [r for r in roles if r == "anchors"]
@@ -937,9 +977,11 @@ def cmd_setup(args) -> int:
     if args.owner_uid:
         uid, _, gid = args.owner_uid.partition(":")
         cfg["owner"]["uid"], cfg["owner"]["gid"] = int(uid), int(gid or uid)
-    if cfg["owner"]["uid"] == 0:
-        print("NOTE: the owner's tools would run as root: run ./hbp as your own account (in the docker "
-              "group), or give --owner-uid", file=sys.stderr)
+    problem = owner_problem(cfg)
+    if problem and not args.no_build:                 # before a build that would end in provisioning refused
+        raise SystemExit(problem)
+    if problem:
+        print(f"NOTE: {problem}", file=sys.stderr)
     yes = args.yes
     if not cfg.get("variant"):
         cfg["variant"] = "cpu" if args.cpu else ("gpu" if args.gpu or has_nvidia(docker) else "cpu")
@@ -959,10 +1001,16 @@ def cmd_setup(args) -> int:
         if not single(cfg):
             spark["world"] = args.world or spark["world"] or ask(
                 "The world PC's address on the home network (name or address)", yes=yes, required=True)
-        spark["anchors"] = args.anchors if args.anchors is not None else spark["anchors"] or ask(
-            "The anchors' other machine (name or address; Enter for none yet)", yes=yes)
+        if args.anchors is not None:
+            spark["anchors"] = args.anchors
+        elif not spark["anchors"] and "spark" not in before:
+            spark["anchors"] = ask(
+                "The anchors' other machine: a NAS or another PC at home that keeps the record's daily "
+                "fingerprint, so a rewritten history shows (name or address; Enter for none yet)", yes=yes)
         spark["address"] = args.address or spark["address"] or ask(
-            "This Spark's name or address, as the GPU PC and phones reach it", socket.gethostname(), yes=yes)
+            "This machine's name or address on the home network (the pages' links; the phones reach it there)"
+            if single(cfg) else "This Spark's name or address, as the GPU PC and phones reach it",
+            socket.gethostname(), yes=yes)
         for key in ("preset", "modalities"):
             if getattr(args, key):
                 spark[key] = getattr(args, key)
@@ -988,7 +1036,7 @@ def cmd_setup(args) -> int:
             world["display"] = args.display
         if args.asr is not None:
             world["asr"] = args.asr
-        elif "gpu" not in every and not world["asr"]:
+        elif "gpu" not in every and not world["asr"] and "world" not in before:
             world["asr"] = ask("The GPU PC's address for visitors' speech (its ASR host; Enter for none yet)",
                                yes=yes)
         if args.library is not None:
@@ -1041,6 +1089,16 @@ def cmd_setup(args) -> int:
     return 0
 
 
+def owner_problem(cfg: dict) -> str:
+    """Why the owner's tools cannot be the owner's: "" when they can. Root's (./hbp run as root,
+    not under sudo) are refused by provisioning, which never makes the owner's files root's."""
+    if int(cfg["owner"].get("uid") or 0) == 0:
+        return ("./hbp runs as root here, so the owner's files and tools would be root's, which provisioning "
+                "refuses. Run it as your own account in the docker group (sudo usermod -aG docker $USER, then log "
+                "in again), or name your account: ./hbp setup ROLE --owner-uid UID[:GID] (id -u, id -g).")
+    return ""
+
+
 def copy_token(source: Path, target: Path) -> None:
     text = source.read_text().strip()
     if len(text) < 32 or "\n" in text:
@@ -1062,6 +1120,8 @@ def prepared(args) -> Tuple[dict, Path, Docker]:
 def provision(cfg: dict, home: Path, docker: Docker, extra: Sequence[str] = ()) -> None:
     for role in ("world", "gpu", "spark"):
         if role in roles_of(cfg):
+            if owner_problem(cfg):
+                raise SystemExit(owner_problem(cfg))
             docker.run([*compose(cfg, home, [f"provision-{role}"]), "run", "--rm", "--no-deps", *extra,
                         f"provision-{role}"])
 

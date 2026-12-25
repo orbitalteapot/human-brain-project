@@ -137,9 +137,11 @@ cp world-being-token world-admin-token ~/.config/hbp/    # from the world PC (be
 ./hbp up              # then ./hbp status, ./hbp logs life -f, ./hbp check
 ```
 
-`setup` asks three things: **your name** (as you will tell it to the life), **the world
-PC** (its name or address on the home network) and **the anchors' other machine** (Enter
-for later). Everything else has a default you can give on its command line
+`setup` asks four things: **your name** (as you will tell it to the life), **the world
+PC** (its name or address on the home network), **the anchors' other machine** (a NAS or
+another PC that keeps the record's daily fingerprint; Enter for later, then `./hbp setup spark
+--anchors HOST`) and **this Spark's name or address** (Enter for its host name). Set up
+again, it asks none of them again: an option changes one. Everything else has a default you can give on its command line
 (`./hbp setup --help`): the preset (`--preset spark-donor`), its senses (`--modalities
 text,hearing,scene`, add `,vision` to see), more options for `run_life.py` (`--life-args`),
 your visitor name in the world (`--avatar Owner`, the name it listens to for being named).
@@ -330,7 +332,8 @@ brain.research.anchor push --root /srv/hbp/research --key /srv/hbp/record/.ssh/h
 
 `./hbp setup all` on one GPU machine with enough memory for the brain, the world and the
 hosts: the world and the GPU hosts join the life's internal network, so it reaches them
-there; nothing else changes.
+there; nothing else changes. It asks your name, the anchors' machine and this machine's name
+on the home network (no world PC: the world is here).
 
 ## Phones and small PCs: the people's models
 
