@@ -813,3 +813,22 @@ def test_the_lifes_page_sees_the_real_client_behind_the_door_and_refuses_dockers
     assert "home network only" in asyncio.run(call("10.231.1.1", "203.0.113.9"))    # the internet, via the door
     assert "home network only" in asyncio.run(call("10.231.1.1"))                   # the bridge, no door
     assert "home network only" in asyncio.run(call("10.231.1.7", "192.168.1.20"))   # not the door: header ignored
+
+
+def test_fetch_downloads_models_but_nothing_for_the_house(tmp_path, monkeypatch, capsys):
+    """By the owner's decision nothing is downloaded for the world: ./hbp fetch copies the
+    owner's own folder (world/realistic/assets/) into the world's assets volume and
+    registers it there; the models come from their makers as before."""
+    _run(tmp_path, monkeypatch, "setup", "all", "--yes", "--owner-name", "Kari", "--no-build", "--cpu",
+         "--owner-uid", "1000")
+    code, ran = _run(tmp_path, monkeypatch, "fetch")
+    assert code == 0
+    said = [" ".join(words) for words in ran]
+    world = [line for line in said if "world/realistic/" in line]
+    assert len(world) == 1, world
+    own = hbp.REPO / "world" / "realistic" / "assets"
+    assert f"-v {own}:/hbp-own-assets:ro fetch run python world/realistic/own_assets.py --from /hbp-own-assets " \
+           f"--dir /srv/hbp/world-assets" in world[0]
+    assert any("scripts/fetch_models.py --role spark" in line for line in said)
+    assert any("scripts/fetch_models.py --role gpu-pc" in line for line in said)
+    assert "./hbp compose restart world" in capsys.readouterr().out

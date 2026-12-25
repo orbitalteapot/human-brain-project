@@ -72,7 +72,7 @@ static func prepare(world, opts: Dictionary) -> Object:
 
 
 static func style_assets(assets, variation: Dictionary) -> void:
-	# The day's materials: a role drawn with another fetched set, a shade per role.
+	# The day's materials: a role drawn with another role's material, a shade per role.
 	var mats: Dictionary = variation.get("materials", {})
 	var remap = {}
 	var shades = {}
