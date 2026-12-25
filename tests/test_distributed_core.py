@@ -369,7 +369,9 @@ def test_shared_folder_paths_cannot_escape(tmp_path):
         tasks.shared_path(Limits(), "clips/a.mp4")             # no shared folder at all
 
 
-def test_task_parameters_are_validated(tmp_path):
+def test_task_parameters_are_validated(tmp_path, monkeypatch):
+    # Refused for what they ask, on a worker without ffmpeg as on one with it.
+    monkeypatch.setattr(tasks.shutil, "which", lambda name, *a, **k: None)
     limits = Limits()
     with pytest.raises(tasks.Invalid, match="unknown task kind"):
         tasks.run("shell", {}, b"", tmp_path, limits)
@@ -380,8 +382,14 @@ def test_task_parameters_are_validated(tmp_path):
                 {"rate": 12345}, {"preset": "placebo"}, {"height": True}):
         with pytest.raises(tasks.Invalid):
             tasks.run("transcode", bad, b"x", tmp_path, limits)
-    with pytest.raises(tasks.Invalid):
-        tasks.run("transcode", {}, b"", tmp_path, limits)       # nothing to transcode
+    with pytest.raises(tasks.Invalid, match="nothing to transcode"):
+        tasks.run("transcode", {}, b"", tmp_path, limits)
+    with pytest.raises(tasks.Invalid, match="not both"):
+        tasks.run("transcode", {"path": "film.mp4"}, b"x", tmp_path, limits)
+    # A good request on a worker without ffmpeg: this worker's failure, another may run it.
+    with pytest.raises(tasks.TaskError, match="ffmpeg is not installed") as missing:
+        tasks.run("transcode", {}, b"x", tmp_path, limits)
+    assert not isinstance(missing.value, tasks.Invalid) and not missing.value.permanent
     with pytest.raises(tasks.Invalid):
         tasks.run("transcode", [], b"x", tmp_path, limits)
     with pytest.raises(tasks.Invalid):
