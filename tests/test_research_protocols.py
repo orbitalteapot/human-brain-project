@@ -1097,9 +1097,10 @@ def test_the_daily_battery_writes_its_measures_into_the_live_record(life, tmp_pa
 def test_the_daily_battery_never_runs_inside_the_night(life, tmp_path, capsys):
     import datetime as dt
 
+    from brain.agency.night import house_clock
     from brain.research.targets import battery_command
 
-    now = dt.datetime.now()
+    now = house_clock().replace(tzinfo=None)            # the night is kept by the house's clock (Oslo's)
     window = f"{(now - dt.timedelta(minutes=5)):%H:%M}-{(now + dt.timedelta(minutes=5)):%H:%M}"
     assert battery_command(_battery_args(life, tmp_path, window=window, life="", record=tmp_path / "r")) == 0
     assert "inside the night window" in capsys.readouterr().out

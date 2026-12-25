@@ -454,7 +454,9 @@ def test_exhaustion_puts_a_body_to_sleep_and_the_morning_wakes_it():
     assert not obs.body.asleep and "you woke up rested" in obs.events
 
 
-def test_a_real_clock_is_the_machines_local_time():
+def test_a_real_clock_keeps_the_time_it_is_given():
+    """A real clock reads the time it is given (``now``; by default the house's, Oslo's
+    wall clock: world/locale.py), and only that moves it."""
     import datetime as dt
     now = [dt.datetime(2026, 12, 23, 1, 30)]
     world = World(clock="real", people=False, now=lambda: now[0])
