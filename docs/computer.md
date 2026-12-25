@@ -48,17 +48,34 @@ What the owner decided:
    what it wonders about: the least familiar words of what it heard and read lately
    (curiosity), else the goal it is pursuing (its want). Alone with a results page and no
    voice, it opens the next result it has not opened.
-3. **The gateway does the look-up** (`world/web_gateway.py`), under its own rules (below).
-4. **The answer goes on its screen.** The life sends the page with its next action
+3. **The gateway does the look-up** (`world/web_gateway.py`), under its own rules (below),
+   while the being goes on living. The look-up is asked on a thread of its own, so the
+   world's tick never waits for the internet (a page may take the gateway 20 s): the tool
+   answers the Mind at once ("your computer is looking up 'how clouds form': the results
+   will be on its screen"), and the being keeps seeing, hearing, moving and talking. One
+   look-up at a time: asked for another meanwhile, "your computer is still busy".
+4. **The answer goes on its screen**, on the first tick after it comes back: its `web` row is
+   written then (on the life's thread), and the life sends the page with its next action
    (`Action.page`: title, text, address); the world puts it on the screen of the computer
    it sits at, if that one is open. It reads it there like a book — a screenful (900
    characters) at a time, turning at reading pace, the same way a book's page reaches its
    senses ("page: ..." a few words a tick, `brain/embodiment/activities.py`) — and it is
    kept in its life memory as something it read (`brain/memory/recollection.py`), so it
    remembers it. The owner, visitors and replay see the same screen (the realistic world
-   draws the page on the monitor; both worlds' snapshots carry it).
+   draws the page on the monitor; both worlds' snapshots carry it). The world says so ("your
+   computer shows ..."): the answer arrives as that event and in the observation after it.
+   A refusal arrives the same way, as a short page that says why. An answer that comes back
+   after it left the desk, or after a protocol switched its connection off, is recorded and
+   not shown; a life that closes with a look-up under way waits for it (at most 25 s) and
+   otherwise writes its row as unanswered.
 
 The world never reaches the internet: it shows what the life gives it.
+
+**In a robot body** (`docs/robot.md`, "Its computer") the bridge handles it the same way:
+sitting with the computer it sees within reach, `open` switches the bridge's screen on, the
+page goes on it with the next action, and the observation carries it, at reading pace. A
+real screen at the desk shows the same when the robot's configuration names one
+(`[computer] screen`). Nothing moves for it, and the bridge never reaches the internet.
 
 ## The gateway's rules
 
@@ -71,6 +88,7 @@ The world never reaches the internet: it shows what the life gives it.
 | As text | the title; headings as `#` lines; paragraphs and list items; every link as a numbered reference `[n]`, its address in a list the being can `open_page` next; scripts, styles, forms, frames passed over |
 | Addresses refused | loopback, private (RFC 1918), link-local, `100.64.0.0/10` (carrier NAT and the house's private overlay), multicast, reserved, documentation and benchmarking ranges, Teredo and 6to4, IPv4-mapped and NAT64 addresses of any of those, the home network, and the owner's own list (`refuse`: the house's public address, say) |
 | How | a name is resolved once; every address it resolves to is checked (one private address refuses the name: DNS rebinding); the connection is made to a checked address, never to the name again; every redirect is checked the same way, 5 at most |
+| Names | `resolver = "system"` (default): this machine's resolver, systemd-resolved's stub where there is one; without it, `"resolv.conf"` (the gateway asks the nameservers there itself) or a list of DNS servers (`["9.9.9.9", "149.112.112.112"]`). Its own DNS client asks over UDP (TCP when the answer is cut) from a random port with a random id, takes only the asked server's answer to the very question, follows CNAMEs (8 at most), within 5 s; every address it is told is checked as above |
 | Ports | 80, 443, 8080, 8443; no user name or password in an address |
 | Limits | 2 MB read of one page (the rest cut, and said so), 200,000 characters of text kept, 20 seconds a look-up |
 | Blocklist | `world/web-blocklist.txt` (shipped: adult content) and `/etc/hbp/web-blocklist.txt` (yours): `example.com` (and its subdomains), `.suffix`, `keyword:word`; read again when either changes |
@@ -142,7 +160,8 @@ Every look-up is a `web` row in the record (`brain/research/record.py`):
 | `chars`, `sha256` | how much text it read, and the SHA-256 of that text |
 | `refused`, `reason` | whether the gateway refused, and why |
 | `sanitised`, `removed` | whether names, emails or phone numbers were taken out before it left the house, and how many of each |
-| `truncated`, `at_computer` | the page was cut at the limit; it was at its computer |
+| `truncated`, `at_computer` | the page was cut at the limit; it was at its computer when it asked |
+| `shown`, `seconds` | whether the answer reached its screen (not after it left the desk or the connection was switched off); how long the gateway took |
 
 The text itself is not in the record: it is in the being's life memory (what it read),
 and the `sha256` lets anyone check a copy they fetch later against what it read. Reading
@@ -200,8 +219,16 @@ python system_check.py --role spark                        # "web gateway", "web
   `ProtectSystem=strict`, `ProtectHome=yes`, `NoNewPrivileges`, no access to the record,
   the life's folders or their settings; `IPAddressDeny` for the private and home ranges
   as a second wall behind its own checks (allowing only systemd-resolved's stub resolver,
-  `127.0.0.53`: if your names are resolved elsewhere, allow that one address with
-  `sudo systemctl edit hbp-web-gateway`). Settings: `/etc/hbp/web-gateway.toml`
+  `127.0.0.53`). **Without systemd-resolved** (a plain `/etc/resolv.conf`): give the gateway
+  DNS servers in its settings, `resolver = ["9.9.9.9", "149.112.112.112"]` (public ones:
+  nothing to allow), or `resolver = "resolv.conf"` and allow your resolver's address (the
+  router's) with `sudo systemctl edit hbp-web-gateway` (`[Service]`,
+  `IPAddressAllow=192.168.1.1/32`). `python -m world.web_gateway resolver` says where names
+  go and the exact line to allow, and the gateway says the same at start. Avoid allowing a
+  resolver on this machine other than the stub: the wall would then let it reach every
+  service on that address. SearXNG resolves the search engines' names itself: its unit
+  (`deploy/searxng/hbp-searxng.service`) allows the stub too, and without systemd-resolved
+  needs the same allowance. Settings: `/etc/hbp/web-gateway.toml`
   (`deploy/web-gateway.toml.example` says every one).
 * **SearXNG** (`deploy/searxng/`): `install.sh` makes the account `hbp-searxng`, clones
   SearXNG into `/srv/hbp/searxng/searxng-src` (`--ref` for a commit you checked), builds
@@ -240,8 +267,14 @@ loopback, reached through a resolver and an allow-list given to the gateway for 
 every other private address still refused): reading pages, refusals of every private
 range and of a name resolving into the house, a redirect into the home network, size and
 time limits, no cookies, the blocklist, robots.txt, safe search sent to SearXNG, the
-sanitiser, a third account refused at the socket, the being using its computer in the
-reference world, its `web` rows sealed and forgettable, the protocol step, the protected
+sanitiser, names resolved without systemd-resolved (a fake DNS server: UDP, TCP for a cut
+answer, CNAMEs, a dead server passed over, a guessed answer ignored, every address still
+checked; resolv.conf read as the C library reads it; the start-up note and the unit's wall
+agreeing), a third account refused at the socket, the being using its computer in the
+reference world, a slow gateway that never holds up its world's tick (the answer arriving
+later, its row then, not shown once it left the desk, written as unanswered when its life
+closes first), the robot bridge's computer (`tests/test_robot_bridge.py`), its `web` rows
+sealed and forgettable, the protocol step, the protected
 paths, the system check, and the Godot computer's screen (its text and, rendered, its
 light). **Not tested here**: SearXNG itself, `install.sh` and the units on a real machine
 (no internet in this development environment): check them with `system_check.py` once

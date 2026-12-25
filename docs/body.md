@@ -232,8 +232,10 @@ whether a grasp holds and refuse what is out of reach or too heavy; its walking 
 are held to `walk_speed`, `back_speed`, `strafe_speed` and `turn_rate`, a reach skill to
 `reach`, `reach_angle` and `reach_high` (taking a `touch`'s time), its head to the gaze
 limits; its camera is at `eye_height`, its contact forces use `mass`, what its hands feel
-is `objects.json`'s masses, and its battery drains by `battery.watts` from
-`battery.capacity_wh`. It keeps no figures of its own (`docs/robot.md`).
+is `objects.json`'s masses, and its battery is the world's (the one `RobotBody` of the
+senses above, draining by `battery.watts` from `battery.capacity_wh` and charging at the
+world's charger): the driver reads it and keeps no battery of its own. It keeps no figures
+of its own (`docs/robot.md`).
 
 ## The figure in the realistic world
 

@@ -52,3 +52,7 @@ config = "/etc/hbp/safety.toml"   # the owner's limits for this home (start from
 
 [bridge]
 trace = "/var/lib/hbp/robot-trace.jsonl"   # every tick, for sim2real (no words, no names)
+
+# [computer]                   # its computer at the desk (docs/robot.md, docs/computer.md): the
+# screen = "package.module:Class"   # real screen there, shown what it reads (show(state))
+# [computer.options]           # the screen's arguments

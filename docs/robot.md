@@ -98,6 +98,7 @@ Every tick (0.2 s):
    | `sleep`, `wake` | the bridge: asleep, it only speaks or wakes |
    | `point`, `wave` | `gesture` |
    | `watch`, `read`, `listen` | `look_at` the screen, book or radio (the camera and microphones do the rest) |
+   | `open`, `close`, `touch` on a `computer` | its computer at the desk: the bridge's screen, no skill (below) |
    | `cook` | `cook`, refused by the owner's safety list |
    | `eat`, `drink`, `play` | not this body: it is told so |
    | `say` | `say` (text to speech on the robot) |
@@ -138,9 +139,27 @@ Every tick (0.2 s):
      the door: the door is locked"), and every refusal and stop of the safety layer, in
      words.
 
+**Its computer** (`world/robot/computer.py`, `docs/computer.md`). The bridge handles the
+computer as the worlds do. Sitting with a `computer` it sees within 1.2 m (`DESK_RANGE`: a
+desk's depth), `open` (or `touch`) switches the screen on: "you opened the computer: its
+screen lit up". The page its look-up brought back through the house's web gateway comes
+with its next action (`Action.page`) and goes on the screen; the observation carries the
+screen (`Media(source="computer")`), a screenful at a time, turning at reading pace, so the
+life's look-up tools appear while it sits there, as in the worlds. Standing up, falling
+asleep, moving away or leaving closes it ("the computer closed: you left the desk"); a
+page sent to a closed computer is refused in the worlds' words. Nothing moves for it: the
+robot's hands do not work the keys, so the safety layer has nothing to check, and the
+bridge never reaches the internet (it shows what the life gives it). The being is given
+the text, as the worlds give it a book's page; the camera sees the screen, and nothing
+reads the words off it. A real screen at the desk shows the same when the configuration
+names one (`[computer] screen = "package.module:Class"`, `[computer.options]`: anything
+with `show(state)`, called with `{"on", "title", "url", "text", "screen", "screens"}`
+whenever that changes), so the people in the house see what it reads; a screen that fails
+is logged and it reads on.
+
 What the being must learn that differs from the reference world: skills take time and
-can fail; it walks slower; it cannot eat or drink (it charges while it rests); and the
-safety layer says no.
+can fail; it walks slower; it cannot eat or drink (it charges at its charger, its dock);
+and the safety layer says no.
 
 ## The driver interface (`world/robot/driver.py`)
 
@@ -187,9 +206,12 @@ channel replaces the old one, which ends `cancelled`.
   more), a grasp holds with the file's chance (by shape, size and weight), a door or lid
   may stick, and what is out of reach, too high or too heavy is refused at once; the legs
   hold still while the hands work. What the wrist feels is the world's own mass of the
-  thing (`world/bodies/objects.json`). Its battery is the file's (capacity, and the draw
-  of standing, walking, working with its hands, sitting, resting); it charges while it
-  rests (`charge_hours`, the dock's figure). `walk_to` slows as it arrives (never faster
+  thing (`world/bodies/objects.json`). Its battery is the world's, the only one: the
+  reference world keeps it for a body whose file has a battery (`world/sensing.py`: the
+  file's capacity, and the draw of standing, walking, working with its hands, sitting,
+  resting, and of what it carries), and the driver reads it (`battery_level`, `charging`).
+  It charges at the world's charger, the robot's dock (still within 0.8 m of it), not
+  while it rests elsewhere; the world shuts it down when it is empty. `walk_to` slows as it arrives (never faster
   than it can stop in the way left, as a robot's navigation does, so the safety layer's
   look-ahead does not stop it short of a counter by a wall). Velocities have a
   time-to-live, and it has its own deadman. Motor heat, injectable faults, an e-stop and a resume button. People
@@ -198,7 +220,8 @@ channel replaces the old one, which ends `cancelled`.
   file's 0.6 m/s binds a body that could walk faster). Another robot is another body
   file, nothing in the driver.
   **Not simulated:** balance, falls from the legs themselves, joint torques, depth
-  images (detections carry their distance), raw microphone sound, and a charging dock.
+  images (detections carry their distance), raw microphone sound, and docking itself
+  (standing by the charger is enough).
 * **`Ros2Driver`** (`ros2_driver.py`): the skeleton below.
 * **A maker's SDK**: write a `RobotDriver` for it and name it in the configuration
   (`kind = "package.module:Class"`).
@@ -309,6 +332,9 @@ config = "safety.toml"  # the owner's limits (relative to this file)
 [bridge]
 realtime = false        # simulated body: keep real time
 trace = ""              # every tick, JSONL, for sim2real
+[computer]              # its computer at the desk
+screen = ""             # the real screen there: package.module:Class (default: none)
+[computer.options]      # the screen's arguments
 ```
 
 A real driver's configuration must itself be protected or outside the repository,

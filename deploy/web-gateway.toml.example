@@ -45,3 +45,12 @@ refuse = []
 
 robots = true
 audit_log = "/var/lib/hbp-web/web.jsonl"
+
+# How names are resolved. "system": this machine's resolver (systemd-resolved's stub,
+# 127.0.0.53, the one home address its unit allows). Without systemd-resolved: "resolv.conf"
+# (it asks the nameservers there itself), or DNS servers of your choice, e.g.
+# ["9.9.9.9", "149.112.112.112"] (public ones need nothing allowed in the unit). Every
+# address a name resolves to is checked all the same. `python -m world.web_gateway resolver`
+# says where names go and what the unit must allow.
+resolver = "system"
+resolv_conf = "/etc/resolv.conf"

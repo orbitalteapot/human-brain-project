@@ -31,7 +31,11 @@ goes through the life's research API (`contract.md`, section 3). The code is
 - **The network.** The life's address must be on the home network: a private, loopback,
   link-local or private-overlay (Tailscale) address, or a name that resolves only to
   those. These are the ranges in `world/home_network.py` and `minds.gd`. The client
-  refuses any other address and the visit goes on without research.
+  refuses any other address and the visit goes on without research. Any name will do,
+  short ones too (`--visit pc:8800`, `--research http://vm:8080`): Godot's web client
+  takes no host shorter than four letters, so the client resolves such a name once,
+  checks that address, and sends its calls there with the name in their `Host` header
+  (`world/realistic/scripts/address.gd`).
 
 ## Start
 
@@ -267,7 +271,11 @@ It covers:
 - the welfare pause: the begin answered 423 is said in the API's own words (no status
   code), no scripted step is taken, and the visit goes on.
 
-Every visit there joins with its own join token. `tests/test_security_join.py` covers the
+Every visit there joins with its own join token. `tests/test_visit_address.py` checks the
+client's addresses under Godot: short, long and IPv6 hosts split and joined, the world's
+WebSocket address for each, and a real call to a short name arriving at its address with
+the name in its one `Host` header (a short name the test's own table resolves: this
+machine has no `pc` to resolve). `tests/test_security_join.py` covers the
 join rules on both worlds (the being without its token, a researcher without theirs or
 with another's, guests only with `--allow-guests`, a browser from another origin, the
 cap on sessions, a flood, a guesser), the visit client joining with its token and refused
