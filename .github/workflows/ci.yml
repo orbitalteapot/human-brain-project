@@ -10,20 +10,26 @@
 #
 # Each shard uploads its JUnit report; `python scripts/ci_shards.py --update junit-*.xml`
 # refreshes the timings from them.
+#
+# A change only to documents or pictures starts nothing (the tests that read them, such as
+# tests/test_readme_links.py, run with the next change to anything else), and a newer push to
+# a branch cancels the run still going for it; a run started by hand is not cancelled by one.
 
 name: CI
 
 on:
   push:
+    paths-ignore: ["docs/**", "**/*.md", "**/*.png", "**/*.svg"]
   pull_request:
+    paths-ignore: ["docs/**", "**/*.md", "**/*.png", "**/*.svg"]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ci-${{ github.ref }}${{ github.event_name == 'workflow_dispatch' && '-by-hand' || '' }}
+  cancel-in-progress: true
 
 env:
   # One intra-op thread per test process (tests/conftest.py says why).
@@ -54,6 +60,12 @@ jobs:
           python -m pip install -r requirements.txt
       - name: What the tests use of the machine
         run: |
+          # ffmpeg: the distributed transcode tests run it (without it they are skipped).
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          # The compose files are checked with the runner's Compose (tests/test_hbp.py and
+          # tests/test_life_gpu.py), and merged without it (tests/test_compose_files.py).
+          docker compose version
           # Git commits the tests make (the self-change gate's, in throwaway repositories) need a name.
           git config --global user.name "CI"
           git config --global user.email "ci@localhost"
