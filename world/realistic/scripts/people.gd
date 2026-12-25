@@ -16,6 +16,12 @@
 # playing their role card chooses goals and words; this world checks each goal and runs it
 # with the person's own steps, and the routine carries on whenever no goal runs.
 #
+# They live in Norway (world/locale.json; they speak English with the being). With a date
+# (world.date_string()) the year as it is kept there is in their days (household_days.gd, as
+# world/household_days.py): their first greeting carries the day ("God jul!"), a few days change
+# what they do (schedule_of), and on a public holiday Nora does not go to work. Without a date
+# their days are as they always were.
+#
 # Household modes (world/household_control.py says the same for the reference world;
 # docs/research/household.md): for an experiment the owner or a protocol sets the household
 # normal, quiet (they stay, start no conversation, put nothing on, answer only the being),
@@ -33,6 +39,7 @@ extends RefCounted
 
 const C = preload("res://scripts/consts.gd")
 const Conversation = preload("res://scripts/conversation.gd")
+const Days = preload("res://scripts/household_days.gd")
 
 const SEARCH_ORDER := ["living room", "kitchen", "study", "bedroom", "hall", "garden"]
 const HIDDEN_PLACES := ["gate", "away"]
@@ -597,6 +604,9 @@ class Person:
 				if not introduced.has(other.id):
 					introduced[other.id] = true
 					line += " I'm %s." % me.name
+				var today: String = Days.greeting(Days.date_of(world))
+				if today != "":
+					line += " " + today          # "God jul!": the day, as they greet it
 				_queue(line)
 				conversations.opened(world.tick, other.id)     # they began it: it counts
 				conversing[other.id] = world.tick
@@ -627,19 +637,30 @@ class Person:
 		r.seed = seed_value * 1009 + d * 31 + index
 		return r.randf_range(-0.1, 0.1)
 
+	func schedule_of(d: int) -> Array:
+		# Their day on world day d: a day the year keeps may change it (Christmas Eve dinner
+		# together, household_days.gd), a public holiday may give them their card's "holiday";
+		# without a date, always their usual one. As world/people.py's schedule_of.
+		var usual: Array = character.get("schedule", [])
+		var date: String = Days.date_of(world, d)
+		if date == "":
+			return usual
+		return Days.schedule_on(str(agent.name), usual, date)
+
 	func _active():
-		var schedule: Array = character.get("schedule", [])
-		if schedule.is_empty():
-			return null
 		var d: int = world.day()
 		var hour: float = world.clock()
+		var schedule: Array = schedule_of(d)
 		var active = null
 		for index in schedule.size():
 			if hour >= float(schedule[index][0]) + _jitter(d, index):
 				active = [[d, index], str(schedule[index][1])]
-		if active == null:
-			var last = schedule.size() - 1
-			active = [[d - 1, last], str(schedule[last][1])]
+		if active == null:                 # before today's first part: yesterday's last
+			var before: Array = schedule_of(d - 1)     # (New Year's Eve's runs on past midnight)
+			if before.is_empty():
+				return null
+			var last = before.size() - 1
+			active = [[d - 1, last], str(before[last][1])]
 		return active
 
 	func settle() -> void:
@@ -1490,7 +1511,8 @@ class Person:
 			"goal": goal["goal"].duplicate(true) if goal != null else null,
 			"goal_events": goal_events.duplicate(true), "addressed": addressed.duplicate(true),
 			"awaiting": pending, "beliefs": list, "inside": inside_out,
-			"household": {"mode": mode, "room": mode_room if mode_room != "" else null}}
+			"household": {"mode": mode, "room": mode_room if mode_room != "" else null},
+			"today": Days.today(world)}        # the date, the day, where they live
 		goal_events = []
 		addressed = []
 		return {"observation": observation(), "person": out}

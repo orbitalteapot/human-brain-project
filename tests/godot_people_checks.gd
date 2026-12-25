@@ -5,6 +5,7 @@
 # process (headless, placeholders, no eyes) and steps it by hand.
 #
 #   talk VECTORS          tests/people_talk.json through conversation.gd and minds.gd
+#   days VECTORS          tests/people_days.json through household_days.gd, people.gd and minds.gd
 #   unobserved            a being and a visitor that never observe keep only the newest
 #   feet                  a thing at a person's feet is not missed when they look round
 #   put_turn              a person with their back to the basket turns to put the ball in it
@@ -81,6 +82,8 @@ func _main() -> void:
 	match case:
 		"talk":
 			out = await _talk(argv[1])
+		"days":
+			out = await _days(argv[1])
 		"unobserved":
 			out = await _unobserved()
 		"feet":
@@ -518,6 +521,99 @@ func _talk(path: String) -> Dictionary:
 	for r in vectors["replies"]:
 		replies.append([r["text"], world.mind.answer(marit, kit, str(r["text"]))])
 	out["replies"] = replies
+	return out
+
+
+# ------------------------------------------------------------ the days in Norway --
+func _days(path: String) -> Dictionary:
+	# tests/people_days.json: where they live, the day and the season asked, the day in their
+	# greeting, whose schedule they keep, where they are on given days, a model's context, the
+	# day's small talk, and Marit's line after midnight on New Year's Eve.
+	var Days = load("res://scripts/household_days.gd")
+	var vectors: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path))
+	var out := {"where": Days.where()}
+	var worlds := {}                            # a world per date, at 10:00, for the templates
+	var answers := []
+	for a in vectors["answers"]:
+		var date: String = str(a["date"]) if a["date"] != null else ""
+		if not worlds.has(date):
+			worlds[date] = await make_world({"date": date, "start": "10:00"})
+		var world = worlds[date]
+		var said: String = Days.answer(world, str(a["text"]))
+		var marit = world.agent("Marit").controller
+		answers.append({"answer": said if said != "" else null,
+			"template": world.mind.grounded(marit, null, str(a["text"])), "date_string": world.date_string()})
+	out["answers"] = answers
+	for w in worlds.values():
+		root.remove_child(w)
+		w.free()
+	var greetings := []
+	for g in vectors["greetings"]:
+		greetings.append(Days.greeting(str(g["date"]) if g["date"] != null else ""))
+	out["greetings"] = greetings
+	var greeted := []
+	for g in vectors["greeted"]:
+		var world = await make_world({"date": str(g["date"]) if g["date"] != null else "", "start": str(g["start"])})
+		world.join("Ada", "being", 0)
+		var marit = world.agent("Marit").controller
+		world._set_body_present(marit.agent, true)
+		marit.replies = []
+		marit._react([[world.agent("Ada"), {"distance": 2.0}]])
+		greeted.append(marit.replies[-1][1] if not marit.replies.is_empty() else "")
+		root.remove_child(world)
+		world.free()
+	out["greeted"] = greeted
+	var schedules := []
+	for s in vectors["schedules"]:
+		var card: Dictionary = load("res://scripts/people.gd").card(str(s["person"]))
+		schedules.append(Days.schedule_on(str(s["person"]), card.get("schedule", []),
+			str(s["date"]) if s["date"] != null else ""))
+	out["schedules"] = schedules
+	var routines := []
+	for r in vectors["routines"]:
+		var world = await make_world({"date": str(r["date"]) if r["date"] != null else "", "start": str(r["start"])})
+		var where := {}
+		for name in ["Marit", "Tobias", "Ingrid", "Nora"]:
+			var a = world.agent(name)
+			where[name] = [a.controller.routine, world.layout.zone_at(Vector2(a.x, a.y)) if a.present else "away"]
+		routines.append(where)
+		root.remove_child(world)
+		world.free()
+	out["routines"] = routines
+	var context := []
+	for c in vectors["context"]:
+		context.append(Days.context(str(c["date"]) if c["date"] != null else ""))
+	out["context"] = context
+	var talk := []
+	for d in vectors["talk"]:
+		talk.append(Days.talk(str(d) if d != null else ""))
+	out["talk"] = talk
+	var roles := {}
+	for card in load("res://scripts/people.gd").household():
+		roles[str(card["name"])] = Days.role(card)
+	out["roles"] = roles
+	# A model's context: the hosted person's perception, on Christmas Eve and with no date.
+	var today := []
+	for date in ["2026-12-24", ""]:
+		var world = await make_world({"date": date, "start": "10:00"})
+		today.append(world.agent("Nora").controller.perception()["person"]["today"])
+		root.remove_child(world)
+		world.free()
+	out["today"] = today
+	# New Year's Eve: everyone up in the living room; Marit wishes them a happy new year after midnight.
+	var m: Dictionary = vectors["midnight"]
+	var world = await make_world({"date": str(m["date"]), "start": str(m["start"])})
+	world.join("Ada", "being", 0)
+	var heard := []
+	var until := float(str(m["until"]).split(":")[0]) + float(str(m["until"]).split(":")[1]) / 60.0
+	var guard := 0
+	while guard < 20000 and not (world.day() == 2 and world.clock() >= until):
+		world.step()
+		guard += 1
+		for e in world.transcript.slice(maxi(0, world.transcript.size() - 8)):
+			if int(e[0]) == world.tick and str(e[1]) == str(m["person"]):
+				heard.append([world.date_string(), world.clock(), str(e[2])])
+	out["midnight"] = heard
 	return out
 
 

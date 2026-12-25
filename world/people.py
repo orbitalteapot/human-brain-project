@@ -11,6 +11,13 @@ are (``host_say``), sends it what they perceive (``perception``), and keeps the 
 and the templates going whenever the model is slow, wrong, absent or set aside for a
 scenario.
 
+**They live in Norway** (``world/locale.json``, the owner's choice; they speak English
+with the being). With a date (``World.date``) the year as it is kept there is in their
+days (``world/household_days.py``): their first greeting carries the day ("God jul!"),
+a few days change what they do (``schedule_of``: Christmas Eve dinner together, the
+seventeenth of May, Midsummer Eve, New Year's Eve), and on a public holiday Nora does not
+go to work. Without a date their days are as they always were.
+
 Each person is an ``Agent`` in the world (seen, heard and bumped into like any body)
 driven by a ``Person``: a daily routine of plans, a template mind for talk, and
 **beliefs** — where each thing is, as far as they know:
@@ -58,6 +65,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Deque, Dict, List, Optional, Tuple
 
+from . import household_days
 from .api import TICK_SECONDS, Action, Body, Observation
 from .conversation import TURN_SECONDS, Conversations
 from .moods import Mood                                     # friendship: how they feel
@@ -495,6 +503,9 @@ class Person:
                 if other.id not in self.introduced:
                     self.introduced.add(other.id)
                     line += f" I'm {me.name}."
+                day = household_days.greeting(world.household, household_days.date_of(world))
+                if day:
+                    line += f" {day}"              # "God jul!": the day, as they greet it
                 self._queue(line)
                 self.conversations.opened(world.tick, other.id)     # they began it: it counts
                 self.conversing[other.id] = world.tick
@@ -522,18 +533,29 @@ class Person:
     def _jitter(self, day: int, index: int) -> float:
         return random.Random(self.seed * 1009 + day * 31 + index).uniform(-0.1, 0.1)
 
+    def schedule_of(self, day: int) -> List[Tuple[float, str]]:
+        """Their day on world day ``day``: a day the year keeps may change it (Christmas
+        Eve dinner together, ``world/household_days.py``), a public holiday may give
+        them their card's ``holiday`` one; without a date, always their usual one."""
+        date = household_days.date_of(self.world, day)
+        if date is None:
+            return self.character.schedule
+        return household_days.schedule_on(getattr(self.world, "household", None) or {}, self.agent.name,
+                                          self.character.schedule, date)
+
     def _active(self) -> Optional[Tuple[Tuple[int, int], str]]:
-        schedule = self.character.schedule
-        if not schedule:
-            return None
         day, hour = self.world.day, self.world.clock
+        schedule = self.schedule_of(day)
         active = None
         for index, (start, name) in enumerate(schedule):
             if hour >= start + self._jitter(day, index):
                 active = ((day, index), name)
-        if active is None:
-            index = len(schedule) - 1
-            active = ((day - 1, index), schedule[index][1])
+        if active is None:                         # before today's first part: yesterday's last
+            before = self.schedule_of(day - 1)     # (New Year's Eve's runs on past midnight)
+            if not before:
+                return None
+            index = len(before) - 1
+            active = ((day - 1, index), before[index][1])
         return active
 
     def settle(self) -> None:
@@ -1168,6 +1190,7 @@ class Person:
             "awaiting": sorted(self._awaiting), "beliefs": beliefs,
             "inside": {k: list(v) for k, v in self.inside.items()},
             "household": {"mode": self.mode, "room": self.mode_room},
+            "today": household_days.today(world),       # the date, the day, where they live
         }
         self.goal_events, self.addressed = [], []
         return {"observation": self.observation().to_dict(), "person": person}
