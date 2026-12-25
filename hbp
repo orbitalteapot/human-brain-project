@@ -527,6 +527,8 @@ class Docker:
         self.say(command)
         if self.dry:
             return subprocess.CompletedProcess(command, 0, "", "")
+        sys.stdout.flush()                       # ours before its own, in a pipe or a file too
+        sys.stderr.flush()
         done = subprocess.run(command, input=input, text=True, cwd=cwd,
                               stdout=subprocess.PIPE if capture else None,
                               stderr=subprocess.PIPE if capture else None)
@@ -1910,12 +1912,13 @@ class Report:
     def add(self, name: str, ok: Optional[bool], detail: str = "") -> None:
         self.rows.append((name, "ok" if ok else ("skip" if ok is None else "FAIL"), detail))
 
-    def show(self) -> int:
+    def show(self, where: str = "") -> int:
         for name, state, detail in self.rows:
             mark = {"ok": "[ ok ]", "skip": "[skip]", "FAIL": "[FAIL]"}[state]
             print(f"{mark} {name}: {detail}")
         reds = sum(1 for _, state, _ in self.rows if state == "FAIL")
-        print(f"\n{'All green.' if not reds else f'{reds} red.'}")
+        verdict = "all green." if not reds else f"{reds} red."
+        print(f"\n{where}{verdict}" if where else f"\n{verdict[0].upper()}{verdict[1:]}")
         return 1 if reds else 0
 
 
@@ -2213,6 +2216,22 @@ def http_status(url: str, headers: Optional[Dict[str, str]] = None) -> Optional[
         return None
 
 
+def life_growing(cfg: dict, home: Path, docker: Docker) -> str:
+    """Where the running life is in its infancy ("growing up: accelerated day 1 of 2 ..."), or ""
+    when it is not growing up (its page is up then, or should be)."""
+    if docker.dry or not running(cfg, home, docker, "life"):
+        return ""
+    done = exec_in(cfg, home, docker, "life", ["sh", "-c", 'cat "${CHECKPOINT:-checkpoints/life.pt}.life.json"'])
+    try:
+        state = json.loads(done.stdout or "")
+    except ValueError:
+        return "starting: no schedule yet" if done.returncode else ""
+    days, today, steps = state.get("accelerated_days"), state.get("days_done"), state.get("steps_today", 0)
+    if state.get("stage") == "accelerated" and isinstance(days, int) and isinstance(today, int) and today < days:
+        return (f"growing up: accelerated day {today + 1} of {days} ({steps}/{state.get('day_steps', '?')} steps)")
+    return ""
+
+
 def cmd_check(args) -> int:
     cfg, home, docker = prepared(args)
     report = Report()
@@ -2230,21 +2249,31 @@ def cmd_check(args) -> int:
         health = state.get("Health", {}).get("Status")
         report.add(f"{service}", bool(state.get("Running")) and health in (None, "healthy", "starting"),
                    f"{'running' if state.get('Running') else 'not running'}{', ' + health if health else ''}")
-    code = report.show()
-    if "spark" in roles and not args.no_system_check:
+    growing = life_growing(cfg, home, docker) if "spark" in roles else ""
+    if growing:
+        report.add("life's page", None, f"not yet: it is {growing}; its page opens when it moves into real "
+                                        f"time (./hbp logs life -f)")
+    inside = "spark" in roles and not args.no_system_check
+    code = report.show("From the host: " if inside else "")
+    if inside:
         live = running(cfg, home, docker, "life")
         print("\nsystem_check.py in the owner's container" + (" (in the life's network)" if live else "") + ":")
         command = ["python", "/opt/hbp/code/system_check.py", "--role", "spark", "--record-root", "/srv/hbp/research",
                    "--record-socket", "/run/hbp-record/record.sock", "--web-socket", "/run/hbp-web/web.sock",
                    "--checkpoint", "/srv/hbp/research/.disk", "--no-color"]
         if live:
-            command += ["--world", "ws://world:8800", "--life", "http://127.0.0.1:8080",
-                        "--page-token-file", "/srv/hbp/owner/.config/hbp/page-token"]
+            command += ["--world", "ws://world:8800"]
+            if not growing:                      # its page is up only once it lives in real time
+                command += ["--life", "http://127.0.0.1:8080", "--page-token-file",
+                            "/srv/hbp/owner/.config/hbp/page-token"]
             for flag, name in (("--admin-token-file", "world-admin-token"), ("--being-token-file", "world-being-token")):
                 if (home / name).exists():
                     command += [flag, f"/srv/hbp/owner/.config/hbp/{name}"]
-        code |= docker.run(owner_command(cfg, home, command, live=live, interactive=False, workdir="/opt/hbp/code"),
-                           check=False).returncode
+        inner = docker.run(owner_command(cfg, home, command, live=live, interactive=False,
+                                         workdir="/opt/hbp/code"), check=False).returncode
+        code |= inner
+        print("\n./hbp check: " + ("all green." if not code else
+                                    "not green yet: each red line above has its fix under it, or in its words."))
     return code
 
 

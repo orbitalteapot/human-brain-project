@@ -464,6 +464,43 @@ def test_status_names_what_keeps_failing_with_its_last_words(tmp_path):
     assert "writer" not in text
 
 
+class GrowingDocker(hbp.Docker):
+    """A life running, its schedule as given (None: no schedule file yet)."""
+
+    def __init__(self, schedule):
+        super().__init__(dry=False)
+        self.schedule = schedule
+
+    def output(self, command, check=True):
+        return "c-life\n" if "ps" in command else ""
+
+    def run(self, command, check=True, input=None, capture=False, cwd=None):
+        if self.schedule is None:
+            return subprocess.CompletedProcess(command, 1, "", "cat: no such file")
+        return subprocess.CompletedProcess(command, 0, json.dumps(self.schedule), "")
+
+
+def test_check_knows_the_life_is_growing_up_and_its_page_is_not_there_yet(tmp_path):
+    cfg = _cfg("all", variant="cpu")
+    growing = {"stage": "accelerated", "accelerated_days": 2, "days_done": 0, "steps_today": 4, "day_steps": 10}
+    assert hbp.life_growing(cfg, tmp_path, GrowingDocker(growing)) == \
+        "growing up: accelerated day 1 of 2 (4/10 steps)"
+    assert hbp.life_growing(cfg, tmp_path, GrowingDocker(None)) == "starting: no schedule yet"
+    real = {"stage": "realtime", "accelerated_days": 2, "days_done": 2}
+    assert hbp.life_growing(cfg, tmp_path, GrowingDocker(real)) == ""
+
+
+def test_the_checks_verdict_is_said_once_and_in_order(capsys):
+    report = hbp.Report()
+    report.add("door", True, "nginx")
+    report.add("life's page", None, "not yet: it is growing up")
+    assert report.show("From the host: ") == 0
+    out = capsys.readouterr().out
+    assert out.rstrip().endswith("From the host: all green.") and "[skip] life's page" in out
+    report.add("writer", False, "not running")
+    assert report.show() == 1 and capsys.readouterr().out.rstrip().endswith("1 red.")
+
+
 def test_the_lifes_health_is_not_healthy_before_it_has_begun(tmp_path, monkeypatch):
     health = _load("hbp_health", CONTAINER / "health.py")
     monkeypatch.setattr(health.urllib.request, "build_opener",
