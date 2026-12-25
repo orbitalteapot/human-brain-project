@@ -23,10 +23,11 @@ marker     the experiment's record                     ``POST /api/research/mark
 
 ``ForkLife`` is the forked life itself: ``live_in_world.Living`` built on a run's working
 copy (``brain/research/fork.py``) with no night, no borrowed models, no feature hosts and
-no self-change, moved into a world of its own: the reference world in this process
-(``world/live_scenarios.Staged``) built in the house the life lives in (its house history
-beside the checkpoint, ``world.homes.last_house``: the designed house or its home, varied as
-it was), or a world served for it. It captures itself
+no self-change (its computer reaches the house's web gateway, as the life's does, when
+it runs: ``fork_web_socket``), moved into a world of its own: the reference world in this
+process (``world/live_scenarios.Staged``) built in the house the life lives in (its house
+history beside the checkpoint, ``world.homes.last_house``: the designed house or its home,
+varied as it was), or a world served for it. It captures itself
 (``brain/research/capture.py``) into the experiment's record, never the life's: what it
 heard, said and did, its inside sampled, with the welfare rules watching it as they watch
 the life.
@@ -179,6 +180,25 @@ def _client_for(life: str, token: str, timeout: float, log=print):
 
 # ------------------------------------------------------------------ the forked life
 
+def fork_web_socket(default: Optional[Path] = None) -> Optional[str]:
+    """The web gateway's socket a fork's computer reaches (``docs/computer.md``):
+    ``$HBP_WEB_SOCKET`` when it is set, else the gateway's system unit's socket
+    (``/run/hbp-web/web.sock``, or ``default``) when there is one, else None: its computer
+    then has no connection, as the life's has none without a gateway. The life is given the
+    socket by its unit; a fork is made by the battery's unit or by hand, which do not set it.
+    The gateway still decides whom it answers (its ``life_user``: the life's account)."""
+    from world.web_gateway import DEFAULT_SOCKET, web_socket
+
+    given = web_socket()
+    if given:
+        return given
+    path = Path(default or DEFAULT_SOCKET)
+    try:
+        return str(path) if path.is_socket() else None
+    except OSError:                                 # /run/hbp-web is not this account's to look in
+        return None
+
+
 @contextlib.contextmanager
 def _no_feature_hosts(module):
     """A fork never reaches the feature hosts (they serve the life): borrowed senses are
@@ -240,6 +260,7 @@ class ForkLife:
         args.fast, args.seed, args.device = True, int(seed), device
         args.voice, args.consult, args.port, args.no_mind = "", [], 0, False
         args.self_change, args.self_approve_tools = "off", "off"
+        args.web_socket = fork_web_socket()         # its computer: the house's gateway, if it runs
         if being_token_file is not None:             # its key, as the life's: the being token
             args.being_token_file, args.admin_token = Path(being_token_file), ""
         else:

@@ -231,7 +231,9 @@ python system_check.py --role spark                        # "web gateway", "web
   as you, and you may reach the internet).
 
 Without a gateway its computer still opens; its look-ups are refused ("its computer has no
-connection"), and the record says so.
+connection"), and the record says so. A fork's computer (a protocol's copy of the life) takes
+`$HBP_WEB_SOCKET` too, else the gateway's own socket, `/run/hbp-web/web.sock`, when it is
+there (`docs/research/protocols.md`, "Forks").
 
 **What was tested here** (`tests/test_computer.py`, no real internet: every server a fake on
 loopback, reached through a resolver and an allow-list given to the gateway for the test,
