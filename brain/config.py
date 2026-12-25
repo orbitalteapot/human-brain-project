@@ -455,15 +455,17 @@ class Config:
 
 # Scales that fill a given machine.
 #
-# Training state costs 7.4 bytes per parameter: bf16 weights and gradients, 8-bit Adam
-# moments, and a bf16 EMA target over the 71% of the brain it mirrors. The rest of the
-# machine is activations, which scale with batch x sequence_length.
+# Training state costs 7.45 bytes per parameter: bf16 weights and gradients, 8-bit Adam
+# moments (2.03 bytes, measured) and a bf16 EMA target over the share of the brain it
+# mirrors (71% of a grown brain, about half of one that inherits language). The rest of
+# the machine is activations, which scale with batch x sequence_length.
 #
 # The per-window activation figure is MEASURED, not assumed: real training steps at two
 # widths put the modern cortical block at 161 MB/window at dim 1152 in bf16, scaling as
 # dim**0.6. That is 61% of what the legacy nn.TransformerEncoderLayer stack cost, which
 # is why every entry below grew when the cortices were ported — grouped-query attention
-# and SDPA simply store less.
+# and SDPA simply store less. A brain that inherits language is sized from its own
+# measurement (``brain.hardware.ACTIVATION_FITS``).
 #
 # Sequence length is 16 wherever it fits and batch is what varies. Under truncated BPTT
 # the sequence is what hearing, reading and dialogue depend on, and the negative queue
@@ -474,11 +476,18 @@ class Config:
 # reaching for. The figures are a model; scripts/vram_probe.py measures YOUR machine
 # and writes a sidecar, and it is the authority.
 #
-# A WARNING THE NUMBERS BELOW ASSUME AWAY. build_optimizer falls back silently from
-# bitsandbytes to torchao to plain AdamW, and plain AdamW keeps fp32 moments — 13.4
-# bytes per parameter instead of 7.4. On aarch64, where a bitsandbytes wheel may simply
-# not exist, that fallback pushes the 8, 16, 24 and 32 GB entries past their card. The
-# trainer now says which backend it got and what it costs; believe it over this table.
+# THE FALLBACK. build_optimizer falls back silently from bitsandbytes to torchao to plain
+# AdamW, and plain AdamW keeps its moments in the weights' dtype: 9.4 bytes per parameter
+# on bf16 weights instead of 7.45 (measured; an earlier revision assumed fp32 moments,
+# 13.4). bitsandbytes publishes aarch64 wheels (0.51.0's carries CUDA 13 kernels for the
+# GB10's sm_121, read from the wheel), so the Spark is expected to get the 8-bit path; the
+# trainer says which backend it got and what it costs, and ``brain.hardware.life_plan``
+# sizes the Spark presets both ways.
+#
+# THE SPARK'S PRESETS are sized for the life, not for one training run: by day the living
+# brain, a fork for the daily battery and the gate container; by night the living brain
+# kept for the page beside the night's trainer, a relived day's activations and both
+# episodic stores (``brain.hardware.life_plan``, docs/hardware.md has the table).
 
 #: What the presets from 16 GB up share: borrowed senses — frozen DINOv2 ViT-B/14 and
 #: Whisper large-v3-turbo's encoder on the feature hosts, read at 224 px. Their notes'
@@ -611,6 +620,45 @@ PRESETS = {
                    "narrative_layers": 4, "language_init": "donor:Qwen/Qwen3.5-2B"},
         "batch_size": 10,
         "note": "as spark-donor, inheriting from the chat model Qwen3.5-2B (assistant-tuned)",
+    },
+    # The largest that fits (docs/hardware.md): the Spark holds only the brain, at the most
+    # its 128 GB carries day and night (brain.hardware.life_plan), and everything
+    # borrowed goes to the two GPU PCs (brain/machines.py): the teacher, Qwen3.5-27B in
+    # 4-bit, and the senses, DINOv2 ViT-L/14 and Whisper's encoder, on the 32 GB PC; the
+    # world and the speech recogniser on the 16 GB PC. The donor is the family's 4B plain
+    # model, so the core's width is its 2,560: speech takes its 32 layers, reading 4, the
+    # workspace 16 of them evenly spaced; the rest is grown at that width, the memory at
+    # 3,456 as on the grown Spark. Counted on the meta device with the donor's shape as
+    # recalled (brain.hardware.DONOR_SHAPES; the run reads its real config): 8.06B
+    # trainable with the full 248k vocabulary, twice spark-donor. The night is what binds:
+    # the living brain beside the night's trainer, a relived day's activations (measured,
+    # ACTIVATION_FITS) and both episodic stores; half a million episodes a store (not a
+    # million) is what lets this brain fit, ~1 GB to spare beyond the headroom. Its plan needs the
+    # 8-bit optimizer, and undo snapshots on disk (brain/agency/sleep.py does that where
+    # memory is unified). The 9B donor does not fit: 15B before a workspace layer.
+    "spark-max": {
+        "config": {"model_dim": 2560, "memory_dim": 3456, "sequence_length": 16,
+                   "episodic_capacity": 500000, **BORROWED,
+                   "vision_encoder": "facebook/dinov2-large", "transformer_layers": 16,
+                   "text_encoder_layers": 4, "temporal_encoder_layers": 2,
+                   "borrowed_hearing_layers": 3, "cerebellum_layers": 2,
+                   "narrative_layers": 4, "language_init": "donor:Qwen/Qwen3.5-4B-Base"},
+        "batch_size": 6,
+        "note": "8.06B trainable (inherited from Qwen3.5-4B-Base, the plain model: speech its 32 "
+                "layers, reading 4, the workspace 16; the self grown) · senses above frozen "
+                "DINOv2-L and Whisper-turbo, the teacher Qwen3.5-27B (on the 32 GB GPU PC) · "
+                "500k episodes · the life's night ~127 GB of 128 with its headroom inside "
+                "(docs/hardware.md) · 96 windows/step",
+    },
+    "spark-max-chat": {
+        "config": {"model_dim": 2560, "memory_dim": 3456, "sequence_length": 16,
+                   "episodic_capacity": 500000, **BORROWED,
+                   "vision_encoder": "facebook/dinov2-large", "transformer_layers": 16,
+                   "text_encoder_layers": 4, "temporal_encoder_layers": 2,
+                   "borrowed_hearing_layers": 3, "cerebellum_layers": 2,
+                   "narrative_layers": 4, "language_init": "donor:Qwen/Qwen3.5-4B"},
+        "batch_size": 6,
+        "note": "as spark-max, inheriting from the chat model Qwen3.5-4B (assistant-tuned)",
     },
     # <<< donor
     "cpu": {

@@ -172,7 +172,14 @@ def embodied_config(args):
     from brain import modalities
     from brain.cli import load_config
 
-    cfg = load_config(args.checkpoint, args.set, args.preset)
+    # A new life takes its preset's teacher (``brain/teachers.py``; on the Spark, served by
+    # the GPU PC) and that teacher's vocabulary, as the trainers do: without one a brain
+    # that inherits language has no vocabulary to speak, and its nights nothing to
+    # distil. A life that already has a brain keeps its own (its sidecar).
+    vocabulary = Path(args.checkpoint).parent / "vocabulary.json"
+    cfg = load_config(args.checkpoint, args.set, args.preset,
+                      teacher=getattr(args, "teacher", None) or "auto",
+                      vocabulary=vocabulary if vocabulary.exists() else None)
     if not modalities.embodied(cfg):
         made = ",".join(modalities.present(cfg)) + ",scene"
         print(f"This brain was made with {modalities.text(modalities.present(cfg))}; to live "
@@ -1590,6 +1597,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--vary-level", type=float, default=0.5, help="0 (as drawn) .. 1 (the full ranges)")
     parser.add_argument("--device", default="auto")
     parser.add_argument("--preset", default=None)
+    parser.add_argument("--teacher", default="auto",
+                        help="a new life's teacher: auto (its preset's, brain/teachers.py), none, "
+                             "or a model; a living brain keeps its own")
     parser.add_argument("--set", action="append", metavar="field=value")
     modalities.add_argument(parser)
     from brain.regionparallel.launch import add_feature_arguments

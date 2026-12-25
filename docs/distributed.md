@@ -31,8 +31,8 @@ transcoding.
 | Device | Contributes | Cannot |
 |---|---|---|
 | DGX Spark | trains the brain; coordinates | — |
-| 32 GB GPU PC | **hosts the teacher** (Qwen3.5-9B bf16, ~20 GB). Top-64 targets are 15.7 MB per text step (0.13 s on 1 GbE). Run alongside training, text steps go ~42 s → ~24 s (1.77×) and ~20 GB is freed on the Spark. Also voice and consult models, and transcription | hold a full-size brain replica: training state alone is ~29 GB before activations |
-| 16 GB GPU PC | transcription, a small consult model, evaluation | the same |
+| 32 GB GPU PC | **hosts the teacher** (Qwen3.5-9B bf16, ~20 GB; with `spark-max` Qwen3.5-27B in 4-bit, ~19 GB) and the frozen senses (`./hbp setup gpu --card 32gb`: [hardware.md](hardware.md)). Top-64 targets are 15.7 MB per text step (0.13 s on 1 GbE). Run alongside training, text steps go ~42 s → ~24 s (1.77×) and ~20 GB is freed on the Spark. Also voice and consult models, and transcription | hold a full-size brain replica: training state alone is ~29 GB before activations |
+| 16 GB GPU PC | the world PC with `spark-max` (Godot and the speech recogniser: `./hbp setup world gpu --card 16gb`); transcription, a small consult model, evaluation | the same |
 | CPU-only PC | transcoding and decoding, vocabulary counting, indexing; **an aux brain**: a 1–8B model in Q4 under Ollama or llama.cpp (~1–5 GB RAM; a few to ~15 tokens/s on 4–8 cores) | GPU work |
 | Android phone (Termux) | light CPU tasks, while charging only (vocabulary counting, short transcodes); **an aux brain**: a 0.5–3B model in Q4 under llama.cpp (~0.4–2 GB RAM; a few to ~10 tokens/s), charging-only by default | sustained work: it throttles and drains; PyTorch, so no `teacher_targets` / `generate` |
 | iPhone | nothing: iOS does not allow a background Python worker | — |

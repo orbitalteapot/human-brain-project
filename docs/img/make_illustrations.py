@@ -423,22 +423,22 @@ def growing_up(theme: str) -> str:
 #: The machines and their containers (deploy/compose.yaml's services, ./hbp setup ROLE).
 #: A container is (name, hue, what it does). The door is drawn on the Spark's edge.
 MACHINES = {
-    "spark": ("DGX Spark", "./hbp setup spark", [
-        ("life", "blue", "the brain, its body, its nights (GPU)"),
+    "spark": ("DGX Spark, 128 GB", "./hbp setup spark", [
+        ("life", "blue", "the brain (8B: spark-max), its nights"),
         ("writer", "magenta", "the record's only writer; no network"),
         ("page", "magenta", "the research page and its API"),
         ("record-jobs", "magenta", "anchors the record, daily at 06:10"),
         ("web-relay", "red", "names stripped here; asks the gateway PC"),
     ]),
-    "world": ("World PC", "./hbp setup world", [
+    "world": ("World PC, 16 GB", "setup world gpu --card 16gb", [
         ("world", "yellow", "the house, in Godot (GPU)"),
+        ("asr", "aqua", "visitors' speech: Whisper large-v3"),
         ("people", "aqua", "the person-runner"),
         ("library", "yellow", "films, books and music"),
     ]),
-    "gpu": ("GPU PC (32 GB)", "./hbp setup gpu gateway", [
-        ("features", "aqua", "DINOv2-B, Whisper's encoder"),
-        ("teacher", "aqua", "Qwen3.5-9B, in 4-bit"),
-        ("asr", "aqua", "visitors' speech into words"),
+    "gpu": ("GPU PC, 32 GB", "setup gpu gateway --card 32gb", [
+        ("features", "aqua", "DINOv2-L, Whisper's encoder"),
+        ("teacher", "aqua", "Qwen3.5-27B, in 4-bit"),
         ("gateway", "red", "+ searxng: its computer's web"),
     ]),
 }
@@ -447,13 +447,14 @@ MACHINES = {
 def where_it_runs(theme: str) -> str:
     s = Svg(960, 760, theme, "Where it runs",
             "Diagram of the machines on the home network, each running containers set up with ./hbp. The DGX "
-            "Spark runs life (the brain, its body and nights, on the GPU), writer (the research record's only "
-            "writer, with no network), page (the research page), record-jobs (the daily anchor) and web-relay "
-            "(its computer's way to the gateway: names stripped on the Spark); door (nginx) is the only way in "
-            "from the home network, and the way out to its world, the anchors' machine and the gateway. The world "
-            "PC runs world (Godot: the house and the being's eyes), people (the person-runner) and library. The "
-            "32 GB GPU PC runs features (DINOv2-B, Whisper's encoder), teacher (Qwen3.5-9B), asr, and gateway with "
-            "SearXNG (its computer's read-only web, the only containers that reach the internet, answering the "
+            "Spark, 128 GB, runs life (the brain, 8 billion parameters with spark-max, its body and nights, on "
+            "the GPU), writer (the research record's only writer, with no network), page (the research page), "
+            "record-jobs (the daily anchor) and web-relay (its computer's way to the gateway: names stripped on the "
+            "Spark); door (nginx) is the only way in from the home network, and the way out to its world, the "
+            "anchors' machine and the gateway. The world PC, a 16 GB GPU PC, runs world (Godot: the house and the "
+            "being's eyes), asr (visitors' speech, Whisper large-v3), people (the person-runner) and library. The "
+            "32 GB GPU PC runs features (DINOv2-L, Whisper's encoder), teacher (Qwen3.5-27B in 4-bit), and gateway "
+            "with SearXNG (its computer's read-only web, the only containers that reach the internet, answering the "
             "Spark alone over TLS with a pre-shared key). The anchors' machine keeps an append-only log of the "
             "record's anchors. Phones run the people's small models as apps. You visit with a browser and the "
             "Godot visit client.")
@@ -500,12 +501,10 @@ def where_it_runs(theme: str) -> str:
     s.line(562, gy, 526, gy, arrow=True)
     s.text(543, gy - 8, "TLS", size=12, fill=s["ink2"], anchor="middle")
     # the web relay's look-ups, through the door, to the gateway on the GPU PC (TLS, the Spark alone)
-    gx = 100 + hw + 18 + 46 + 3 * 46 + 19
+    gx = 100 + hw + 18 + 46 + 2 * 46 + 19
     s.path(f"M524,{dy + dh - 12} L548,{dy + dh - 12} L548,{gx} L562,{gx}", arrow=True)
     s.text(552, gx + 16, "TLS", size=12, fill=s["ink2"])
     s.path(f"M654,{gx + 19} L654,{ry - 2}", arrow=True)
-    s.line(880, 100 + hw, 880, 100 + hw + 16, arrow=True)
-    s.text(888, 100 + hw + 13, "speech", size=12, fill=s["ink2"])
     s.path(f"M936,170 L948,170 L948,{ry + 48} L938,{ry + 48}", arrow=True)
     s.text(940, ry - 8, "the people's minds", size=12, fill=s["ink2"], anchor="end")
     s.path(f"M470,{dy + dh} L470,{by - 14} L283,{by - 14} L283,{by - 2}", arrow=True)
@@ -514,7 +513,7 @@ def where_it_runs(theme: str) -> str:
     fy = ry + 126
     s.text(32, fy, "The Spark reaches its world, the anchors' machine and its computer's gateway only through the door; the GPU PC's hosts",
            size=13, fill=s["ink2"])
-    s.text(32, fy + 20, "and its gateway speak TLS with a pre-shared key; the world PC sends visitors' speech to the ASR host and asks the phones.",
+    s.text(32, fy + 20, "and its gateway speak TLS with a pre-shared key; the world PC hears visitors through its own ASR host and asks the phones.",
            size=13, fill=s["ink2"])
     s.text(32, fy + 40, "Dashed: not a container. The names are deploy/compose.yaml's services. After set-up, only the gateway keeps the internet.",
            size=13, fill=s["ink2"])
