@@ -248,31 +248,43 @@ class Eyes:
         py = ey + t * dy[None, cols]
         zone = self._zone_index(px, py)
         light = self._shade(self._light(px, py, zone))
-        floor = self.zone_floor[zone]
+        # The rows below the horizon are floor, the rest ceiling or sky (``below`` is the
+        # bottom rows), so each is coloured only where it shows: the same colours, computed
+        # for the rows that use them.
+        first = int(np.count_nonzero(~below))
+        low = slice(first, size)
+        floor = self.zone_floor[zone[low]]
         snow = getattr(world, "snow_cm", None)
         cover = min(max(snow() / SNOW_COVER_CM, 0.0), 1.0) if snow is not None else 0.0
         if cover > 0.0:                                   # snow lying outdoors (world/seasons.py)
-            outdoor = ~self.zone_indoor[zone]
+            outdoor = ~self.zone_indoor[zone[low]]
             floor = np.where(outdoor[..., None], floor * (1.0 - cover) + np.array(SNOW) * cover, floor)
-        checker = ((np.floor(px * 2.0) + np.floor(py * 2.0)) % 2.0)[..., None] * 0.05
+        checker = ((np.floor(px[low] * 2.0) + np.floor(py[low] * 2.0)) % 2.0)[..., None] * 0.05
         floor = floor * (0.95 + checker)
         sun = world.sun()
         sky_top = np.array([0.35, 0.55, 0.85]) * (0.08 + 0.92 * sun) + np.array([0.01, 0.01, 0.04])
         indoor_ceiling = self.zone_indoor[zone]
-        color = np.where(below[:, None, None], floor * light[..., None],
-                         np.where(indoor_ceiling[..., None], np.array(CEILING) * light[..., None],
-                                  sky_top[None, None, :]))
+        color = np.empty((size, len(cols), 3))
+        color[low] = floor * light[low][..., None]
+        color[:first] = np.where(indoor_ceiling[:first][..., None], np.array(CEILING) * light[:first][..., None],
+                                 sky_top[None, None, :])
         far = np.where(np.isfinite(plane), plane, 1e6)[:, None] * np.ones((1, len(cols)))
-        valid = t > near[None, cols] if np.any(near) else np.ones_like(t, dtype=bool)
         sky = (~below)[:, None] & ~indoor_ceiling
         far = np.where(sky, 1e6, far)
-        sub = image[:, cols]
-        sub_depth = depth[:, cols]
-        paint = valid
-        sub[paint] = color[paint]
-        sub_depth[paint] = far[paint]
-        image[:, cols] = sub
-        depth[:, cols] = sub_depth
+        if np.any(near):
+            sub = image[:, cols]
+            sub_depth = depth[:, cols]
+            paint = t > near[None, cols]
+            sub[paint] = color[paint]
+            sub_depth[paint] = far[paint]
+            image[:, cols] = sub
+            depth[:, cols] = sub_depth
+        elif len(cols) == size:                           # every column, all of it painted
+            image[:] = color
+            depth[:] = far
+        else:
+            image[:, cols] = color
+            depth[:, cols] = far
         # Walls, doors, window frames, the mirror, furniture.
         active = np.ones(len(self.seg), dtype=bool)
         for k, tag in enumerate(self.seg_tag):
@@ -303,21 +315,33 @@ class Eyes:
             z0, z1 = seg[k, 4], seg[k, 5]
             top = horizon - f * (z1 - ez) / perp
             bottom = horizon - f * (z0 - ez) / perp
-            mask = (rows[:, None] >= top[None, :]) & (rows[:, None] < bottom[None, :]) & (perp[None, :] < depth[:, c])
+            # Only the rows it can cover (a row r is covered where top <= r + 0.5 < bottom),
+            # widened by a row each way: the same mask, tested on fewer rows.
+            r0 = max(int(math.floor(top.min())) - 1, 0)
+            r1 = min(int(math.ceil(bottom.max())) + 1, size)
+            if r0 >= r1:
+                continue
+            band = rows[r0:r1, None]
+            # Its columns are in order; when they run unbroken (nearly always) the image is
+            # painted in place through a view, else gathered and put back.
+            run = slice(int(c[0]), int(c[-1]) + 1) if int(c[-1]) - int(c[0]) + 1 == len(c) else None
+            sub_depth = depth[r0:r1, run] if run is not None else depth[r0:r1, c]
+            mask = (band >= top[None, :]) & (band < bottom[None, :]) & (perp[None, :] < sub_depth)
             if not mask.any():
                 continue
             hx, hy = ex + tk * dx[c], ey + tk * dy[c]
             facing = 0.65 + 0.35 * np.abs(dx[c] * seg_normal[k, 0] + dy[c] * seg_normal[k, 1])
             level = self._shade(self._light(hx - 0.05 * dx[c], hy - 0.05 * dy[c])) * facing
             colr = seg_color[k][None, :] * level[:, None]
-            sub = image[:, c]
-            sub_depth = depth[:, c]
-            painted = np.where(mask[..., None], colr[None, :, :], sub)
-            image[:, c] = painted
-            depth[:, c] = np.where(mask, perp[None, :], sub_depth)
+            if run is not None:
+                np.copyto(image[r0:r1, run], colr[None, :, :], where=mask[..., None])
+                np.copyto(sub_depth, perp[None, :], where=mask)
+            else:
+                image[r0:r1, c] = np.where(mask[..., None], colr[None, :, :], image[r0:r1, c])
+                depth[r0:r1, c] = np.where(mask, perp[None, :], sub_depth)
             if seg_kind[k] == 2:
                 full = np.zeros((size, size), dtype=bool)
-                full[:, c] = mask
+                full[r0:r1, c] = mask
                 near_cols = np.zeros(size)
                 near_cols[c] = tk
                 mirrors.append((world.mirrors[seg_tags[k]], full, near_cols))

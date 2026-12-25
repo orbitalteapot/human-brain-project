@@ -535,7 +535,16 @@ class Person:
 
     # ------------------------------------------------------------- schedule --
     def _jitter(self, day: int, index: int) -> float:
-        return random.Random(self.seed * 1009 + day * 31 + index).uniform(-0.1, 0.1)
+        # A fixed draw for (seed, day, part), asked for every tick: drawn once and kept (a few
+        # days' worth; seeding a generator each tick was most of a person's tick).
+        key = (self.seed, day, index)
+        kept = self.__dict__.setdefault("_jitters", {})
+        value = kept.get(key)
+        if value is None:
+            if len(kept) > 256:
+                kept.clear()
+            value = kept[key] = random.Random(self.seed * 1009 + day * 31 + index).uniform(-0.1, 0.1)
+        return value
 
     def schedule_of(self, day: int) -> List[Tuple[float, str]]:
         """Their day on world day ``day``: a day the year keeps may change it (Christmas
