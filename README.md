@@ -178,8 +178,16 @@ live brain, each against a control:
 **Measured so far:** on untrained and briefly trained brains, planted changes do reach
 the self-state, but detection on kinds it never met, naming the stream, and privileged
 self-knowledge are all **at chance**. A trained sense that something is off was built
-and measured on tiny brains: **not shown to generalise**
-([docs/introspection.md](docs/introspection.md)).
+and measured on tiny brains: **not shown to generalise**. A preregistered run on a
+40M-parameter brain trained 3000 steps (two seeds) found:
+
+* the trained sense is learned and felt in conversation;
+* detection of kinds it never met passed in one seed of two: **not replicated**. Where it
+  passed, it rests on amplified vision, a change much like the trained one;
+* a foreign percept is still not detected;
+* privileged self-knowledge and attribution stay at chance.
+
+Details: [docs/introspection.md](docs/introspection.md#a-bigger-brain-trained-longer-preregistered).
 
 **The mirror test.** In its body it is measured too (`/embodied`: the mirror mark,
 contingency, agency, body ownership). While it sleeps a red mark is put on its forehead;
@@ -429,7 +437,7 @@ several machines, and the commands at its terminal are in
 | How we know | What | Where |
 |---|---|---|
 | **Measured here** (tiny brains, a CPU) | The policy learns which instruments help (P(consult) 0.21 → 0.999 where it helped, 0.23 → 0.003 where it didn't). Affect means something (+0.74 ahead of expectation, −0.84 on a plateau). The teacher shapes its language (KL 6.41 → 3.89 in 25 steps; reading alone, 6.41 → 9.32). Learning to eat: 53% against 23% for a random policy after 100 steps. | [architecture.md](docs/architecture.md), [training.md](docs/training.md), [setup.md](docs/setup.md#what-to-expect) |
-| **Measured, and negative** | The awareness tests at chance on untrained and briefly trained brains; a trained sense that something is off, not shown to generalise; the mirror mark not passed by a newborn brain. | [introspection.md](docs/introspection.md), [architecture.md](docs/architecture.md#is-it-aware-of-itself) |
+| **Measured, and negative** | The awareness tests at chance on untrained and briefly trained brains; a trained sense that something is off, not shown to generalise; the mirror mark not passed by a newborn brain. On a 40M brain trained 3000 steps (preregistered, two seeds), detection of kinds it never met passed in one seed of two, not replicated, carried by amplified vision; a foreign percept still not detected; privileged self-knowledge and attribution at chance. | [introspection.md](docs/introspection.md#a-bigger-brain-trained-longer-preregistered), [architecture.md](docs/architecture.md#is-it-aware-of-itself) |
 | **Ran end to end** (a tiny brain) | A life in the Godot world over the network: it saw, walked, was fed, heard its owner and answered aloud, took the name its owner gave, went to bed at a faked 01:00 and its night ran, woke, and stood before the mirror. | `tests/test_life_in_godot.py`, [setup.md](docs/setup.md#what-was-run-here) |
 | **Predicted** (the Spark) | Two accelerated days in an hour or two. On day 2, fluent words from its inherited speech, loosely about what is in front of it: not yet a coherent self. The awareness measures failing early on. When, and whether, any milestone is reached. | [setup.md](docs/setup.md#what-to-expect), [milestones](docs/research/milestones.md) |
 | **Not claimed** | That it is conscious, or feels. Every measure here is behavioural or representational; a report that passes shows *tracking*, not introspective access. | [architecture.md](docs/architecture.md#what-this-is-not) |
