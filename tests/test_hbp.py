@@ -475,6 +475,7 @@ class GrowingDocker(hbp.Docker):
         return "c-life\n" if "ps" in command else ""
 
     def run(self, command, check=True, input=None, capture=False, cwd=None):
+        assert f"cd {hbp.LIFE_REPO} &&" in command[-1]           # exec starts in the image's folder
         if self.schedule is None:
             return subprocess.CompletedProcess(command, 1, "", "cat: no such file")
         return subprocess.CompletedProcess(command, 0, json.dumps(self.schedule), "")

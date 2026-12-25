@@ -2221,7 +2221,7 @@ def life_growing(cfg: dict, home: Path, docker: Docker) -> str:
     when it is not growing up (its page is up then, or should be)."""
     if docker.dry or not running(cfg, home, docker, "life"):
         return ""
-    done = exec_in(cfg, home, docker, "life", ["sh", "-c", 'cat "${CHECKPOINT:-checkpoints/life.pt}.life.json"'])
+    done = exec_in(cfg, home, docker, "life", ["sh", "-c", f'cd {LIFE_REPO} && cat "${{CHECKPOINT:-checkpoints/life.pt}}.life.json"'])
     try:
         state = json.loads(done.stdout or "")
     except ValueError:
