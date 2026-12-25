@@ -31,7 +31,7 @@ import os
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence, Tuple, Union
+from typing import Dict, List, Optional, Tuple, Union
 
 INDEX_NAME = ".corpus_index.json"
 SUPPORTED = {".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v"}

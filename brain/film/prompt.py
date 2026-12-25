@@ -14,7 +14,7 @@ before the question, so the core knows what it is looking *for* while it looks.
 
 from __future__ import annotations
 
-from typing import List, Optional, Sequence, Tuple, Union
+from typing import List, Sequence, Tuple, Union
 
 import torch
 

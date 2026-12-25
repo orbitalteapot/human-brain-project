@@ -36,7 +36,6 @@ and conflating them would quietly lose the second dimension.
 
 from __future__ import annotations
 
-import math
 from typing import Optional, Tuple
 
 import torch

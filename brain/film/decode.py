@@ -18,13 +18,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterator, List, Optional, Sequence, Tuple, Union
+from typing import List, Optional, Sequence, Tuple, Union
 
 import numpy as np
 import torch
 
 from ..data.media import (
-    SUPPORTED,
     _center_crop,
     _scaled_size,
     find_media,

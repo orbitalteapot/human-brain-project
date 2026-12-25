@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import functools
 import math
-import os
 import time
 from contextlib import nullcontext
 from dataclasses import asdict
@@ -46,13 +45,9 @@ from .ema import EmaTarget
 from .losses import (
     NegativeQueue,
     bits_per_byte,
-    ctc_loss,
     effective_rank,
     masked_contrastive_loss,
-    masked_mel_loss,
     masked_reconstruction_loss,
-    identity_invariance_loss,
-    object_mask_regularization,
     variance_covariance,
 )
 from .curiosity import Curiosity

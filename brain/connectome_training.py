@@ -58,7 +58,7 @@ import torch
 import torch.nn.functional as F
 
 from .optim import attach_parameters, detach_parameters
-from .regions.connectome import Connectome, Probe, brain_dtype, unkey
+from .regions.connectome import Connectome, Probe, brain_dtype
 
 Objective = Callable[..., torch.Tensor]     # (trainer, states, tokens) -> loss
 
