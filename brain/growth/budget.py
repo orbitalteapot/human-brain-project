@@ -51,7 +51,7 @@ import os
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 GB = 1e9
 
@@ -447,6 +447,9 @@ def measure(trainer, *, batch: Optional[int] = None, stores: int = NIGHT_STORES,
     take more); ``stores``: episodic stores resident at once; ``life_copy``: the life's
     own weights stay resident while this trainer trains a copy (``live_in_world.py``);
     ``cap_gb``: the owner's limit on the training state, which can only lower it."""
+    if getattr(getattr(trainer, "core_pipeline", None), "installed", False):
+        # The workspace's later layers on core shards: the machines' budget.
+        return measure_core(trainer, batch=batch, stores=stores, life_copy=life_copy, cap_gb=cap_gb)
     cfg = trainer.cfg
     memory = device_memory(trainer.device)
     trainable = sum(p.numel() for p in getattr(trainer, "_trainable", None) or
@@ -466,7 +469,8 @@ def measure(trainer, *, batch: Optional[int] = None, stores: int = NIGHT_STORES,
 
 def measure_config(cfg, device="auto", *, batch: Optional[int] = None, stores: int = NIGHT_STORES,
                    life_copy: bool = False, cap_gb: Optional[float] = None,
-                   optimizer: Optional[str] = None, teacher_gb: float = 0.0) -> Budget:
+                   optimizer: Optional[str] = None, teacher_gb: float = 0.0,
+                   shape: Optional[dict] = None) -> Budget:
     """The budget of a brain made from ``cfg`` (a checkpoint's config sidecar) on this
     machine, without loading it: parameters counted on the meta device. What ``./hbp
     check`` and ``./hbp grow --plan`` read."""
@@ -487,9 +491,11 @@ def measure_config(cfg, device="auto", *, batch: Optional[int] = None, stores: i
             narrative = NarrativeCortex(counted)
         unique = {id(p): p for p in list(brain.parameters()) + list(narrative.parameters())}
         trainable = sum(p.numel() for p in unique.values() if p.requires_grad)
-        shape = workspace_shape(brain)
+        found = workspace_shape(brain)
+        if shape is not None:
+            shape.update(found)               # for the caller: the workspace it counted
         windows = int(batch or NIGHT_BATCH) * int(counted.sequence_length)
-        return _build(counted, memory, trainable=trainable, optimizer=optimizer, shape=shape,
+        return _build(counted, memory, trainable=trainable, optimizer=optimizer, shape=found,
                       windows=windows, stores=stores, life_copy=life_copy,
                       extra={"a teacher loaded here": float(teacher_gb) * GB}, cap_gb=cap_gb,
                       notes=list(notes))
@@ -504,3 +510,507 @@ def report_line(budget: Optional[Budget]) -> str:
 
 def gib(value: float) -> str:
     return f"{value / GB:.1f} GB" if math.isfinite(value) else "?"
+
+
+# ------------------------------------------------------------------ across machines
+#: What a core shard that is a second Spark keeps for itself (its own system, the shard's
+#: runtime, a page cache kept free): the life's plan's figures for those, without the
+#: life's other containers, which do not run there.
+SHARD_SPARK_HEADROOM = ("os", "runtime", "page cache")
+
+
+def shard_headroom(memory: Dict[str, object]) -> float:
+    """What a core shard's machine keeps out of the stage it holds: a second Spark (a GPU
+    whose memory is the machine's) its system, runtime and page cache as the life's plan
+    counts them; a GPU card the CUDA context and allocator slack
+    (``hardware.Machine.reserve_gb``); a CPU a tenth of its memory, at least 2 GB."""
+    from .. import machines
+    from ..hardware import Machine
+
+    total = float(memory.get("total") or 0.0)
+    if memory.get("gpu") and memory.get("unified"):
+        return sum(machines.SPARK_HEADROOM[k][0] for k in SHARD_SPARK_HEADROOM) * GB
+    if memory.get("gpu"):
+        return Machine(total_gb=total / 2**30, unified=False).reserve_gb * 2**30
+    return max(0.10 * total, 2 * GB)
+
+
+@dataclass
+class StageRoom:
+    """One core shard's room for the workspace's layers (``brain/regionparallel``)."""
+
+    name: str
+    total: float                        # bytes its device holds
+    headroom: float                     # what its machine keeps for itself
+    bytes_per_parameter: float          # a workspace parameter's training state there
+    slack: float = 0.0
+    free: Optional[float] = None
+    gpu: bool = False
+    unified: bool = False
+    online: bool = True
+    why: str = ""                       # why it is not counted, when it is not
+
+    @classmethod
+    def of(cls, name: str, memory: Dict[str, object], optimizer: str, param_dtype: str = "bf16",
+           online: bool = True, why: str = "") -> "StageRoom":
+        from .. import machines
+
+        spark_like = bool(memory.get("gpu") and memory.get("unified"))
+        return cls(name=name, total=float(memory.get("total") or 0.0), headroom=shard_headroom(memory),
+                   bytes_per_parameter=grown_bytes_per_parameter(optimizer, param_dtype),
+                   slack=machines.FRAGMENTATION if spark_like else 0.0,
+                   free=None if memory.get("free") is None else float(memory["free"]),
+                   gpu=bool(memory.get("gpu")), unified=bool(memory.get("unified")),
+                   online=online, why=why)
+
+    @property
+    def capacity(self) -> float:
+        return max(self.total - self.headroom, 0.0)
+
+    def layer_cost(self, parameters: int, activation: float) -> float:
+        return (parameters * self.bytes_per_parameter + activation) * (1.0 + self.slack)
+
+    def kind(self) -> str:
+        return ("a second Spark (unified memory)" if self.gpu and self.unified else
+                "a GPU" if self.gpu else "a CPU")
+
+
+@dataclass
+class CoreBudget:
+    """The room the core has across the Spark and its core shards, at one moment.
+
+    The Spark holds everything that is not the workspace's later layers — the rest of the
+    brain's training state, the living brain's whole copy (it lives by day on the Spark
+    alone: a tick never waits on the network), activations, the stores — and the first
+    stage; each shard a stage of whole layers, its weights, gradients, moments and slow
+    copy. A shape fits when its layers can be cut so every stage holds its own
+    (``counts``, ``bounds``), the Spark keeping at least one; when the living brain's
+    weights still fit the Spark's day (the life's plan: the living brain, a fork for the
+    daily battery and the checkpoint that fork loads — when they would not, inference
+    across machines by day is the next step, not built); and when the training state is
+    within the owner's limit. Offline shards are listed and not counted.
+
+    It answers what a one-machine ``Budget`` answers (``allows``, ``room``,
+    ``layers_left``, ``lines``...) so the tuner, the owner's plan and the growth
+    operations read it the same way, and ``allows_shape`` for where a growth goes."""
+
+    spark: Budget                       # the Spark, measured as if the whole brain were on it
+    shards: List[StageRoom]
+    layers: int
+    hidden: int
+    dim: int
+    day_room: Optional[float] = None    # what the Spark's day has left for more weights
+    day_bytes_per_parameter: float = 0.0
+    cap: Optional[float] = None
+    notes: List[str] = field(default_factory=list)
+    measured_at: float = field(default_factory=time.time)
+
+    # ---------------------------------------------------------------- shape
+    @property
+    def online(self) -> List[StageRoom]:
+        return [s for s in self.shards if s.online]
+
+    def per_layer_at(self, hidden: int) -> int:
+        return int(self.spark.per_layer + 3 * self.dim * (int(hidden) - self.hidden))
+
+    @property
+    def workspace_parameters(self) -> int:
+        return int(self.layers * self.spark.per_layer)
+
+    @property
+    def rest(self) -> int:
+        """Trainable parameters outside the workspace (all on the Spark)."""
+        return max(int(self.spark.trainable) - self.workspace_parameters, 0)
+
+    def parameters_at(self, layers: int, hidden: int) -> int:
+        return self.rest + int(layers) * self.per_layer_at(hidden)
+
+    def _rest_state(self) -> float:
+        """The training state of everything but the workspace: the Spark's whole-brain
+        figure less the workspace's layers at their own cost (their slow copy is whole)."""
+        workspace = self.workspace_parameters * self.spark.grown_bytes_per_parameter * (1.0 + self.spark.slack)
+        return max(self.spark.state - workspace, 0.0)
+
+    def spark_layer_cost(self, hidden: int) -> float:
+        return (self.per_layer_at(hidden) * self.spark.grown_bytes_per_parameter
+                + self.spark.layer_activation) * (1.0 + self.spark.slack)
+
+    def counts(self, layers: int, hidden: int, spend: float = 1.0, resident: float = 0.0) -> List[int]:
+        """How many layers of width ``hidden`` each stage could hold, the Spark first, at a
+        brain of ``layers`` layers (the living copy of every parameter added is the Spark's)."""
+        grown = max(self.parameters_at(layers, hidden) - int(self.spark.trainable), 0)
+        copy = grown * self.spark.copy_bytes_per_parameter * (1.0 + self.spark.slack)
+        # The activations of the layers it has now are in what stays resident already; a
+        # layer's own cost counts them again, so they are given back here once.
+        spark = (self.spark.for_state * spend - self._rest_state() - copy
+                 + self.layers * self.spark.layer_activation * (1.0 + self.spark.slack)
+                 - resident * (1.0 + self.spark.slack))
+        per_layer = self.per_layer_at(hidden)
+        out = [max(int(spark // self.spark_layer_cost(hidden)), 0)]
+        for shard in self.online:
+            cost = shard.layer_cost(per_layer, self.spark.layer_activation)
+            out.append(max(int(shard.capacity * spend // cost), 0) if cost > 0 else 0)
+        return out
+
+    def training_state(self, layers: int, hidden: int) -> float:
+        """Bytes of training state across the machines at that shape (the Spark's rest,
+        every layer at the Spark's cost per layer: an upper bound across them)."""
+        return self._rest_state() + int(layers) * self.spark_layer_cost(hidden)
+
+    def fits(self, layers: int, hidden: int, spend: float = 1.0, resident: float = 0.0) -> Tuple[bool, str]:
+        counts = self.counts(layers, hidden, spend, resident)
+        per_layer = self.per_layer_at(hidden)
+        if counts[0] < 1:
+            return False, ("this Spark has no room left for a workspace layer beside the rest of the "
+                           "brain, its living copy and what stays resident")
+        if sum(counts) < layers:
+            return False, (f"{layers} workspace layers of {per_layer / 1e6:.0f}M parameters do not fit: "
+                           f"the machines here hold {sum(counts)} (this Spark {counts[0]}"
+                           + "".join(f", {s.name} {n}" for s, n in zip(self.online, counts[1:])) + ")")
+        if self.day_room is not None:
+            more = (self.parameters_at(layers, hidden) - int(self.spark.trainable)) * self.day_bytes_per_parameter
+            if more > self.day_room * spend:
+                return False, (f"by day its living brain's weights would need {more / GB:.1f} GB more on this "
+                               f"Spark and its day has {self.day_room * spend / GB:.1f} GB (the living "
+                               f"brain, a fork for the daily battery, the checkpoint the fork loads); "
+                               f"running it across machines by day is the next step, not built")
+        if self.cap is not None and self.training_state(layers, hidden) > self.cap:
+            return False, (f"its training state would be {self.training_state(layers, hidden) / GB:.1f} GB, "
+                           f"over your limit of {self.cap / GB:.1f} GB")
+        return True, (f"{layers} layers x {hidden} units fit: the machines hold {sum(counts)} such layers")
+
+    def bounds(self, layers: Optional[int] = None, hidden: Optional[int] = None) -> List[int]:
+        """Where the stages cut ``layers`` (now: the brain's), each machine's share in
+        proportion to what it can hold, never more; the Spark keeps one at least; a shard
+        that cannot hold one is not used (its stage is left out)."""
+        layers = self.layers if layers is None else int(layers)
+        hidden = self.hidden if hidden is None else int(hidden)
+        counts = self.counts(layers, hidden)
+        used = self._used(counts, layers)
+        caps = [max(counts[i], 1 if i == 0 else 0) for i in used]
+        total = float(sum(caps)) or 1.0
+        alloc = [min(c, int(layers * c / total)) for c in caps]
+        alloc = [max(a, 1) for a in alloc]
+        while sum(alloc) > layers:
+            index = max(range(len(alloc)), key=lambda i: alloc[i])
+            alloc[index] -= 1
+        order = sorted(range(len(caps)), key=lambda i: -(layers * caps[i] / total - int(layers * caps[i] / total)))
+        while sum(alloc) < layers:
+            spare = [i for i in order if alloc[i] < caps[i]] or order
+            alloc[spare[0]] += 1
+            order = order[1:] + order[:1]
+        out = [0]
+        for a in alloc:
+            out.append(out[-1] + a)
+        return out
+
+    @staticmethod
+    def _used(counts: Sequence[int], layers: int) -> List[int]:
+        """The stages a cut uses: the Spark, and each shard that can hold a layer (no more
+        of them than there are layers to give, the Spark keeping one)."""
+        shards = [i for i, n in enumerate(counts[1:], start=1) if n >= 1]
+        return [0] + shards[:max(int(layers) - 1, 0)]
+
+    def stages_used(self, layers: Optional[int] = None, hidden: Optional[int] = None) -> List[StageRoom]:
+        layers = self.layers if layers is None else int(layers)
+        hidden = self.hidden if hidden is None else int(hidden)
+        counts = self.counts(layers, hidden)
+        return [self.online[i - 1] for i in self._used(counts, layers)[1:]]
+
+    def describe_cut(self, layers: Optional[int] = None, hidden: Optional[int] = None) -> str:
+        bounds = self.bounds(layers, hidden)
+        names = ["this Spark"] + [s.name for s in self.stages_used(layers, hidden)]
+        return "; ".join(f"layers {a}-{b - 1} on {n}" for n, a, b in zip(names, bounds, bounds[1:]) if b > a)
+
+    # ---------------------------------------------------------------- as a Budget
+    @property
+    def device(self) -> str:
+        online = self.online
+        return (f"{self.spark.device} + {len(online)} core shard{'s' if len(online) != 1 else ''}"
+                if online else self.spark.device)
+
+    @property
+    def optimizer(self) -> str:
+        return self.spark.optimizer
+
+    @property
+    def bytes_per_parameter(self) -> float:
+        return self.spark.bytes_per_parameter
+
+    @property
+    def grown_bytes_per_parameter(self) -> float:
+        return self.spark.grown_bytes_per_parameter
+
+    @property
+    def copy_bytes_per_parameter(self) -> float:
+        return self.spark.copy_bytes_per_parameter
+
+    @property
+    def trainable(self) -> int:
+        return int(self.spark.trainable)
+
+    @property
+    def per_layer(self) -> int:
+        return int(self.spark.per_layer)
+
+    @property
+    def layer_activation(self) -> float:
+        return self.spark.layer_activation
+
+    @property
+    def unit_parameters(self) -> int:
+        return 3 * self.dim * max(self.layers, 1)
+
+    @property
+    def unit_activation(self) -> float:
+        return self.spark.unit_activation
+
+    @property
+    def episode_bytes(self) -> float:
+        return self.spark.episode_bytes
+
+    @property
+    def slack(self) -> float:
+        return self.spark.slack
+
+    @property
+    def free(self) -> Optional[float]:
+        return self.spark.free
+
+    @property
+    def total(self) -> float:
+        return self.spark.total + sum(s.total for s in self.online)
+
+    @property
+    def for_state(self) -> float:
+        """What the training state may reach across the machines here."""
+        out = self.spark.for_state + sum(s.capacity for s in self.online)
+        return min(out, self.cap) if self.cap is not None else out
+
+    @property
+    def state(self) -> float:
+        return self.training_state(self.layers, self.hidden)
+
+    @property
+    def room(self) -> float:
+        """Bytes of training state the machines have left at this shape (each stage's
+        room at the cut, the living copy's share counted on the Spark)."""
+        counts = self.counts(self.layers, self.hidden)
+        cut = self.bounds()
+        held = [b - a for a, b in zip(cut, cut[1:])]
+        spare = (counts[0] - held[0]) * self.spark_layer_cost(self.hidden)
+        for i, h in zip(self._used(counts, self.layers)[1:], held[1:]):
+            spare += (counts[i] - h) * self.online[i - 1].layer_cost(self.per_layer, self.layer_activation)
+        if self.cap is not None:
+            spare = min(spare, self.cap - self.state)
+        return max(spare, 0.0)
+
+    def parameter_cost(self, parameters: int) -> float:
+        return self.spark.parameter_cost(parameters)
+
+    def cost(self, parameters: int = 0, activation: float = 0.0, resident: float = 0.0) -> float:
+        return self.spark.cost(parameters, activation, resident)
+
+    @property
+    def layer_cost(self) -> float:
+        return self.cost(self.per_layer, self.layer_activation)
+
+    @property
+    def layers_left(self) -> int:
+        more = 0
+        while more < 512 and self.fits(self.layers + more + 1, self.hidden)[0]:
+            more += 1
+        return more
+
+    def units_left(self) -> int:
+        from .ops import widen_step
+
+        hidden = self.hidden
+        while self.fits(self.layers, hidden + widen_step(hidden))[0] and hidden < 64 * self.dim:
+            hidden += widen_step(hidden)
+        return hidden - self.hidden
+
+    def episodes_left(self) -> int:
+        counts = self.counts(self.layers, self.hidden)
+        held = self.bounds()[1]
+        spare = (counts[0] - held) * self.spark_layer_cost(self.hidden)
+        return int(max(spare, 0.0) // self.episode_bytes) if self.episode_bytes > 0 else 0
+
+    def allows_shape(self, shape: tuple, resident: float = 0.0) -> Tuple[bool, str]:
+        kind = shape[0]
+        if kind == "deepen":
+            able, why = self.fits(self.layers + 1, self.hidden, resident=resident)
+        elif kind == "widen":
+            able, why = self.fits(self.layers, self.hidden + int(shape[1]), resident=resident)
+        else:
+            able, why = self.fits(self.layers, self.hidden, resident=resident)
+        if not able:
+            return False, why
+        return True, f"across {self.device}: {why}"
+
+    def allows(self, parameters: int = 0, activation: float = 0.0, resident: float = 0.0
+               ) -> Tuple[bool, str]:
+        """Whether growth costing this fits: a layer's parameters are read as a layer, a
+        multiple of a unit in every layer as a widening, anything else as parameters that
+        would stay on the Spark (the strictest reading)."""
+        if parameters and parameters == self.per_layer:
+            return self.allows_shape(("deepen",), resident)
+        unit = 3 * self.dim * max(self.layers, 1)
+        if parameters and parameters % unit == 0:
+            return self.allows_shape(("widen", parameters // unit), resident)
+        if not parameters:
+            return self.allows_shape(("same",), resident)
+        able, why = self.allows_shape(("same",), resident + parameters * self.spark.grown_bytes_per_parameter
+                                      + activation)
+        return able, why
+
+    def holds(self, trainer) -> bool:
+        """Whether the brain as it is now (the trainer's shape) fits these machines."""
+        from .ops import _swiglu, layer_count, workspace
+
+        try:
+            ffn = _swiglu(workspace(trainer.model).layers[-1])
+        except Exception:  # noqa: BLE001
+            return True
+        hidden = ffn.down_proj.in_features if ffn is not None else self.hidden
+        return self.fits(layer_count(trainer.model), hidden)[0]
+
+    def now(self, trainer) -> "CoreBudget":
+        """This budget at the trainer's shape now (after a growth it measured before)."""
+        from dataclasses import replace
+
+        from .ops import _swiglu, layer_count, workspace
+
+        ffn = _swiglu(workspace(trainer.model).layers[-1])
+        layers = layer_count(trainer.model)
+        hidden = ffn.down_proj.in_features if ffn is not None else self.hidden
+        trial = ffn._modules.get("extra") if ffn is not None else None
+        hidden += trial.down_proj.in_features if trial is not None else 0
+        spark = replace(self.spark, trainable=self.parameters_at(layers, hidden),
+                        per_layer=self.per_layer_at(hidden))
+        return replace(self, spark=spark, layers=layers, hidden=hidden)
+
+    def tighter(self, other) -> "CoreBudget":
+        if other is None:
+            return self
+        return self if self.room <= other.room else other
+
+    def with_cap(self, cap_gb: Optional[float]) -> "CoreBudget":
+        if cap_gb:
+            cap = float(cap_gb) * GB
+            self.cap = cap if self.cap is None else min(self.cap, cap)
+        return self
+
+    # ---------------------------------------------------------------- saying
+    def describe(self) -> str:
+        left = self.layers_left
+        return (f"room to grow: {self.room / GB:.1f} GB across this Spark and {len(self.online)} core "
+                f"shard{'s' if len(self.online) != 1 else ''}, about {left} more workspace "
+                f"layer{'s' if left != 1 else ''}")
+
+    def lines(self) -> List[str]:
+        out = [f"this Spark ({self.spark.device}): {self.spark.total / GB:.1f} GB; the training state "
+               f"may reach {self.spark.for_state / GB:.1f} GB there, of which the rest of the brain "
+               f"takes {self._rest_state() / GB:.1f} GB"]
+        for shard in self.shards:
+            if shard.online:
+                out.append(f"core shard {shard.name} ({shard.kind()}): {shard.total / GB:.1f} GB, "
+                           f"keeps {shard.headroom / GB:.1f} GB, holds {shard.capacity / GB:.1f} GB of layers")
+            else:
+                out.append(f"core shard {shard.name}: not counted ({shard.why or 'offline'})")
+        counts = self.counts(self.layers, self.hidden)
+        out.append(f"a workspace layer: {self.per_layer / 1e6:.1f}M parameters; layers each could hold: "
+                   f"this Spark {counts[0]}" + "".join(f", {s.name} {n}" for s, n in zip(self.online, counts[1:])))
+        out.append(f"now: {self.layers} layers x {self.hidden} units, {self.trainable / 1e6:.1f}M "
+                   f"trainable; cut: {self.describe_cut()}")
+        if self.day_room is not None:
+            out.append(f"by day (the living brain, a fork, the checkpoint it loads): "
+                       f"{self.day_room / GB:.1f} GB left on this Spark for more weights")
+        else:
+            out.append("by day: the life's plan for the Spark's day is not this machine's (not counted here)")
+        if self.cap is not None:
+            out.append(f"your limit on the training state: {self.cap / GB:.1f} GB")
+        out.append(self.describe())
+        out.extend(f"note: {n}" for n in self.notes)
+        return out
+
+    def as_dict(self) -> Dict[str, object]:
+        return {"device": self.device, "for_state": self.for_state, "room": self.room,
+                "layers_left": self.layers_left, "state_bytes": self.state, "layers": self.layers,
+                "hidden": self.hidden, "bounds": self.bounds(), "spark": self.spark.as_dict(),
+                "shards": [asdict(s) for s in self.shards], "day_room": self.day_room,
+                "cap": self.cap, "notes": list(self.notes), "measured_at": self.measured_at}
+
+
+def day_room(cfg, memory: Dict[str, object]) -> Tuple[Optional[float], float]:
+    """What the Spark's day has left for more weights, and what a parameter costs it there
+    (the living brain, a fork for the battery, the checkpoint the fork loads: three copies of
+    its weights): the life's plan's day (``hardware.life_plan``). None off the Spark."""
+    from .. import hardware, machines
+
+    weights = _activation_bytes(cfg)
+    per = 3.0 * weights * (1.0 + machines.FRAGMENTATION)
+    if not on_the_spark(memory):
+        return None, per
+    try:
+        plan = hardware.life_plan(cfg, machine_gb=float(memory["total"]) / 1e9)
+        day = float(plan["phases"]["day"]["total"]) * 1e9
+    except Exception:  # noqa: BLE001 — no plan: the day is not counted, and it says so
+        return None, per
+    return max(float(memory["total"]) - day, 0.0), per
+
+
+def core_budget(spark: Budget, shards: Sequence[StageRoom], layers: int, hidden: int, dim: int,
+                cfg=None, memory: Optional[Dict[str, object]] = None,
+                cap_gb: Optional[float] = None, notes: Sequence[str] = ()) -> CoreBudget:
+    room, per = day_room(cfg, memory) if cfg is not None and memory is not None else (None, 0.0)
+    budget = CoreBudget(spark=spark, shards=list(shards), layers=int(layers), hidden=int(hidden),
+                        dim=int(dim), day_room=room, day_bytes_per_parameter=per,
+                        notes=list(notes) + list(spark.notes))
+    return budget.with_cap(cap_gb)
+
+
+def measure_core(trainer, *, batch: Optional[int] = None, stores: int = NIGHT_STORES,
+                 life_copy: bool = False, cap_gb: Optional[float] = None) -> CoreBudget:
+    """``measure`` for a trainer whose workspace is pipelined: this Spark measured now with
+    the whole brain's parameters (its living copy is of all of them), and each shard as it
+    reports its device now (``CorePipeline.measure``); shards named for tonight that did
+    not come are listed, not counted (``trainer.core_missing``)."""
+    from .ops import _swiglu, layer_count, workspace
+
+    pipe = trainer.core_pipeline
+    cfg = trainer.cfg
+    memory = device_memory(trainer.device)
+    reports = pipe.measure()
+    here = sum(p.numel() for p in getattr(trainer, "_trainable", None) or
+               [p for p in trainer.model.parameters() if p.requires_grad])
+    trainable = int(here + sum(r["parameters"] for r in reports))
+    optimizer = getattr(trainer, "optimizer_name", "") or "AdamW (fp32 state)"
+    stack = workspace(trainer.model)
+    last = stack.layers[-1]
+    ffn = _swiglu(last)
+    trial = ffn._modules.get("extra") if ffn is not None else None
+    hidden = (ffn.down_proj.in_features if ffn is not None else 0) + (
+        trial.down_proj.in_features if trial is not None else 0)
+    norm = getattr(last, "ffn_norm", None)
+    dim = int(norm.weight.shape[0]) if norm is not None else cfg.model_dim
+    shape = {"layers": layer_count(trainer.model), "per_layer": int(sum(p.numel() for p in last.parameters())),
+             "hidden": hidden, "dim": dim}
+    windows = int(batch or NIGHT_BATCH) * int(cfg.sequence_length)
+    spark = _build(cfg, memory, trainable=trainable, optimizer=optimizer, shape=shape, windows=windows,
+                   stores=stores, life_copy=life_copy, extra={"a teacher loaded here": _teacher_bytes(trainer)},
+                   cap_gb=None, notes=[])
+    rooms = [StageRoom.of(r["name"], {"total": r["total"], "free": r["free"], "gpu": r["gpu"],
+                                      "unified": r["unified"]}, optimizer, cfg.param_dtype)
+             for r in reports]
+    rooms += [StageRoom.of(name, {"total": 0.0}, optimizer, cfg.param_dtype, online=False,
+                           why="named for tonight, did not come")
+              for name in getattr(trainer, "core_missing", ()) or ()]
+    cached = getattr(pipe, "day", None)
+    if cached is None:
+        cached = pipe.day = day_room(cfg, memory)
+    budget = CoreBudget(spark=spark, shards=rooms, layers=shape["layers"], hidden=hidden, dim=dim,
+                        day_room=cached[0], day_bytes_per_parameter=cached[1],
+                        notes=["the workspace's later layers train on core shards; each reports its "
+                               "device's memory every night"])
+    return budget.with_cap(cap_gb)

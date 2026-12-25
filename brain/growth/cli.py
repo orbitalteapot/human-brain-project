@@ -21,12 +21,76 @@ def _config(checkpoint: Path, preset: Optional[str]):
     raise SystemExit(f"no config beside {checkpoint} (no brain there yet); give --preset")
 
 
-def cmd_room(args) -> int:
+def _shard_memory(text: str):
+    """``NAME=GB[:gpu|unified|cpu]``: a core shard the owner describes (for a plan)."""
+    name, _, rest = text.partition("=")
+    size, _, kind = rest.partition(":")
+    kind = (kind or "gpu").strip().lower()
+    if not name or kind not in ("gpu", "unified", "cpu"):
+        raise SystemExit(f"--shard-memory {text!r}: NAME=GB[:gpu|unified|cpu]")
+    return name.strip(), {"total": float(size) * 1e9, "gpu": kind != "cpu", "unified": kind == "unified"}
+
+
+def across(args, cfg, budget, shape):
+    """The machines' budget when core shards are named (``--core-shard``) or described
+    (``--shard-memory``): each named shard that answers the core door now counts with the
+    memory it reports, one that does not is shown, not counted. None without shards."""
+    from ..regionparallel import lifecore
+    from .budget import StageRoom, core_budget, device_memory
+    from .ops import default_hidden
+
+    named = list(getattr(args, "core_shard", None) or [])
+    given = [_shard_memory(t) for t in (getattr(args, "shard_memory", None) or [])]
+    if not named and not given:
+        return None
+    rooms = [StageRoom.of(name, memory, budget.optimizer, cfg.param_dtype) for name, memory in given]
+    if named and getattr(args, "core_address", "") and getattr(args, "core_link", None):
+        settings = lifecore.CoreSettings(shards=named, link=args.core_address, networks=args.core_link)
+        rows = {r["name"]: r for r in lifecore.check_spark(settings, seconds=args.probe_seconds, megabytes=1)}
+        night = (lifecore.status_rows().get("night") or {})
+        known = {s["name"]: s for s in night.get("shards") or []}
+        for name in named:
+            row = rows.get(name, {})
+            if row.get("authenticated"):
+                memory = {"total": float(row.get("memory") or 0), "gpu": row.get("gpu"),
+                          "unified": row.get("unified")}
+                rooms.append(StageRoom.of(name, memory, budget.optimizer, cfg.param_dtype))
+            elif row.get("busy") and name in known:
+                memory = {"total": float(known[name]["memory_gb"]) * 1e9, "gpu": known[name].get("gpu"),
+                          "unified": known[name].get("unified")}
+                rooms.append(StageRoom.of(name, memory, budget.optimizer, cfg.param_dtype))
+            else:
+                rooms.append(StageRoom.of(name, {"total": 0.0}, budget.optimizer, cfg.param_dtype,
+                                          online=False, why=str(row.get("detail") or "it did not answer now")))
+    else:
+        rooms += [StageRoom.of(name, {"total": 0.0}, budget.optimizer, cfg.param_dtype, online=False,
+                               why="no core link given (--core-link, --core-address)") for name in named]
+    layers = int(shape.get("layers") or cfg.transformer_layers)
+    hidden = int(shape.get("hidden") or getattr(cfg, "workspace_ffn_hidden", 0) or default_hidden(cfg.model_dim))
+    return core_budget(budget, rooms, layers, hidden, int(shape.get("dim") or cfg.model_dim), cfg=cfg,
+                       memory=device_memory(budget_device(args)), cap_gb=args.memory_budget_gb)
+
+
+def budget_device(args):
+    import torch
+
+    return ("cuda" if torch.cuda.is_available() else "cpu") if args.device == "auto" else args.device
+
+
+def measured(args, cfg):
+    """The budget for ``room`` and ``grow``: this machine's, or the machines' with shards."""
     from .budget import measure_config
 
-    cfg, source = _config(args.checkpoint, args.preset)
+    shape: dict = {}
     budget = measure_config(cfg, args.device, batch=args.batch, life_copy=args.life,
-                            cap_gb=args.memory_budget_gb)
+                            cap_gb=None if (getattr(args, "core_shard", None) or getattr(args, "shard_memory", None))
+                            else args.memory_budget_gb, shape=shape)
+    return across(args, cfg, budget, shape) or budget
+
+
+def cmd_room(args) -> int:
+    cfg, source = _config(args.checkpoint, args.preset)
+    budget = measured(args, cfg)
     if args.json:
         print(json.dumps(budget.as_dict(), indent=1, default=str))
         return 0
@@ -39,11 +103,9 @@ def cmd_room(args) -> int:
 def cmd_grow(args) -> int:
     """The owner asks for the largest brain this machine now allows (``owner.py``)."""
     from . import owner
-    from .budget import measure_config
 
     cfg, source = _config(args.checkpoint, args.preset)
-    budget = measure_config(cfg, args.device, batch=args.batch, life_copy=args.life,
-                            cap_gb=args.memory_budget_gb)
+    budget = measured(args, cfg)
     filling = True
     episodes = args.checkpoint.with_name(args.checkpoint.name + ".episodes")
     if episodes.exists():
@@ -96,6 +158,16 @@ def parser() -> argparse.ArgumentParser:
         p.add_argument("--memory-budget-gb", type=float, default=None,
                        help="your limit on the training state (it can only lower the measured one)")
         p.add_argument("--json", action="store_true")
+        # The machines the owner added for the core (brain/regionparallel/lifecore.py).
+        p.add_argument("--core-shard", action="append", default=[], metavar="NAME",
+                       help="a core shard to count (it is asked over the core link now; one that "
+                            "does not answer is shown, not counted)")
+        p.add_argument("--core-link", action="append", default=[], metavar="CIDR")
+        p.add_argument("--core-address", default="", help="this Spark's address on the core link")
+        p.add_argument("--probe-seconds", type=float, default=15.0,
+                       help="how long the core door waits for the shards to answer")
+        p.add_argument("--shard-memory", action="append", default=[], metavar="NAME=GB[:gpu|unified|cpu]",
+                       help="plan as if this core shard were here (what adding it would give)")
         return p
 
     room = common(sub.add_parser("room", help="the room the core has to grow on this machine, now"))

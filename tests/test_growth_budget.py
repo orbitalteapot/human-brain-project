@@ -264,3 +264,70 @@ def test_the_budget_and_growth_are_out_of_its_reach():
         assert is_protected(path), path
     # Its tuner (its own to change) may only ask: the operations measure for themselves.
     assert not is_protected("brain/agency/tuning.py")
+
+
+# ------------------------------------------------------------------ across machines
+def _spark(monkeypatch, total: float):
+    """This machine as a GPU of ``total`` bytes, whatever it is (the budget reads only these)."""
+    monkeypatch.setattr(B, "device_memory", lambda device: {
+        "name": "spark", "total": total, "free": None, "unified": False, "gpu": True})
+
+
+def _core(tiny, shards, monkeypatch, cap_gb=None, layers_here: float = 3.5):
+    """The machines' budget with this Spark holding room for about ``layers_here`` more
+    layers of the tiny brain (three layers deep), and ``shards`` beside it."""
+    import dataclasses
+
+    tiny = dataclasses.replace(tiny, transformer_layers=3)
+    _spark(monkeypatch, 40e9)
+    roomy = measure_config(tiny, "cpu")
+    _spark(monkeypatch, 40e9 - roomy.room + layers_here * roomy.layer_cost)
+    shape: dict = {}
+    alone = measure_config(tiny, "cpu", shape=shape)
+    return alone, B.core_budget(alone, shards, shape["layers"], shape["hidden"], shape["dim"], cap_gb=cap_gb)
+
+
+def test_the_budget_grows_when_a_shard_is_enrolled_and_shrinks_when_it_is_offline(tiny, monkeypatch):
+    """A core shard that answers counts its own memory; one that does not is listed and not
+    counted, so the machines' budget is what is really there tonight."""
+    card = {"total": 32e9, "gpu": True, "unified": False}
+    alone, here = _core(tiny, [], monkeypatch)
+    _, with_shard = _core(tiny, [B.StageRoom.of("pc32", card, alone.optimizer)], monkeypatch)
+    _, offline = _core(tiny, [B.StageRoom.of("pc32", {"total": 0.0}, alone.optimizer, online=False,
+                                             why="it did not answer now")], monkeypatch)
+    assert with_shard.layers_left > here.layers_left == offline.layers_left
+    assert here.layers_left == alone.layers_left == 3      # no shard: one machine's figure
+    assert with_shard.for_state > here.for_state == offline.for_state
+    assert with_shard.bounds()[0] == 0 and len(with_shard.bounds()) == 3      # cut across both
+    assert len(offline.bounds()) == 2                                          # this Spark alone
+    text = "\n".join(offline.lines())
+    assert "pc32: not counted (it did not answer now)" in text
+    # A layer, and units in every layer, are read where they go.
+    assert with_shard.allows(with_shard.per_layer)[0]
+    assert with_shard.allows_shape(("widen", 64))[0]
+
+
+def test_a_brain_that_fits_no_machine_here_is_refused_and_said_why(tiny, monkeypatch):
+    alone, core = _core(tiny, [], monkeypatch, cap_gb=1e-6)
+    able, why = core.fits(core.layers, core.hidden)
+    assert not able and "your limit" in why
+    able, why = core.fits(core.layers + 10_000, core.hidden)
+    assert not able and "do not fit" in why
+
+
+def test_the_day_on_the_spark_bounds_the_weights(tiny, monkeypatch):
+    """By day the living brain runs whole on the Spark: more weights than its day holds are
+    refused across machines too (inference across them by day is not built)."""
+    alone, core = _core(tiny, [B.StageRoom.of("spark2", {"total": 128e9, "gpu": True, "unified": True},
+                                              "AdamW8bit")], monkeypatch)
+    core.day_room, core.day_bytes_per_parameter = 1e6, 6.3
+    able, why = core.fits(core.layers + 50, core.hidden)
+    assert not able and "by day" in why and "not built" in why
+
+
+def test_a_second_spark_keeps_its_own_system_and_a_card_its_context():
+    spark = B.StageRoom.of("spark2", {"total": 128e9, "gpu": True, "unified": True}, "AdamW8bit")
+    card = B.StageRoom.of("pc32", {"total": 32 * 2**30, "gpu": True, "unified": False}, "AdamW8bit")
+    assert spark.headroom == pytest.approx(18e9)           # its system, runtime and page cache
+    assert card.headroom == pytest.approx(2**30)            # the CUDA context and slack
+    assert spark.bytes_per_parameter == pytest.approx(B.grown_bytes_per_parameter("AdamW8bit"))
