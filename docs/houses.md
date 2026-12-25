@@ -224,6 +224,11 @@ and real people visit):
   Nora cooks nothing and does not call dinner. A model hosting a person asking for a goal
   that needs it is told so ("cook: there is no stove in this house").
 
+The days the year keeps in Norway (`docs/people.md`, "Their days in Norway") are made of the
+same spots, so they map the same way: Christmas Eve dinner is in the room the home calls
+the kitchen; on the seventeenth of May and Midsummer Eve, in a home with no door to a garden,
+the household stays in and the lines about the garden go unsaid.
+
 The importer's report says what each became (`the household's routines here`, also in
 `house.json`'s `import.household`). The designed house, varied or not, is unchanged:
 every spot is its own. A home imported before this says `"household": false`: set it to

@@ -85,12 +85,16 @@ Four original characters, defined once in `world/household.json` (the realistic 
 reads the same file): Marit, Tobias and Ingrid share the house by day and go home at night;
 Nora, the housemate, lives here, home in the evenings and asleep on the living-room sofa
 bed at night (01:00–05:00), so the house is shut at night but the being is not alone in it.
+The house is in Norway (`world/locale.json`; they speak English with the being): asked
+where it lives they say so, and with a date (`World(date=...)`, `--date`) their greetings,
+answers, small talk and a few of their days follow the year as it is kept there
+(`world/household_days.py`; [`docs/people.md`](people.md), "Their days in Norway").
 
 | | Routine (± up to 6 min a day, from the seed) |
 |---|---|
 | **Marit** | 07:30 lets herself in and brings bread · 10:00 garden · 12:00 lunch · 14:00 reads on the sofa · 16:45 lights the fire · 19:00 kitchen · 20:45 puts the fire out, leaves, locks the door |
 | **Tobias** | 15:30 home from school, fetches his ball from **wherever he believes it is** (and searches if it isn't there), plays in the garden · 17:15 drops it in the living room, sits on the sofa and puts a film on (with a library) · 18:45 turns it off if nobody else is in the room, and leaves |
-| **Ingrid** | 11:00 visits and tidies things back to where they belong (the ball to the basket) · 12:15 leaves · 16:30 to 18:15 in the kitchen |
+| **Ingrid** | 11:00 visits and tidies things back to where they belong (the ball to the basket) · 12:15 leaves · 16:30 to 18:15 coffee in the kitchen |
 | **Nora** | 01:00 lies down on the sofa bed and sleeps (woken, she talks, then sleeps again) · 05:00 up, tea in the kitchen · 06:15 the study · 08:30 off to work · 17:30 home, cooks the eggs and potatoes (a meal on the stove) · 19:30 a film on the sofa · 22:30 reads before bed |
 
 They walk the same physics as the being, open doors, carry and put things, greet the
@@ -484,7 +488,7 @@ from these beliefs.
 `world/api.py` the contract · `world/world.py` the simulation · `world/activities.py` the
 activities · `world/library.py` the owner's library · `world/place.py` the
 house as data · `world/geometry.py` sight and collision · `world/body.py` marks and
-needs · `world/household.json` the people, defined once · `world/people.py` people, routines,
+needs · `world/household.json` the people, defined once · `world/household_days.py` their days in Norway · `world/people.py` people, routines,
 beliefs · `world/minds.py` how they talk · `world/nature.py` what they say about what they are ·
 `world/hosting.py`, `world/people_host.py` people played by small models · `world/home_network.py`
 nothing leaves the house ·

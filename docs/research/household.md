@@ -14,6 +14,13 @@ differ in who happened to be talking nearby. Two things keep a session controlle
 Both work the same in the reference world (`world/`) and the realistic world (Godot,
 `world/realistic/`).
 
+The house is in Norway, so on a day the year keeps there their day is that day's
+(Christmas Eve dinner together, the seventeenth of May, a public holiday: `docs/people.md`,
+"Their days in Norway"), and their first greeting carries it ("God jul!"). A mode works on
+those days as on any other. A world whose clock keeps no date (a fork of the reference
+world, unless given one) has none of this, so a protocol on a fork meets the same
+household whatever the date it runs on.
+
 ## Household modes
 
 | Mode | What the people do |

@@ -26,6 +26,9 @@ world/realistic/            the Godot project (runs from this folder; no export 
   scripts/conversation.gd   how people take turns: one answer a turn, conversations that end, a bound a
                             minute (world/conversation.py's rules; tests/people_talk.json checks both)
   scripts/household_spots.gd  the household's routines in any house: each spot mapped to the house's own
+  scripts/household_days.gd   their days in Norway: where they live, the day in their greeting and their
+                            answers, the days that change what they do, the season's talk
+                            (world/household_days.py's; tests/people_days.json checks both)
   scripts/scenarios.gd      false belief, unexpected contents, second order, mirror mark, look-alike
   scripts/stages.gd         where the scenarios stand bodies and put things, in any house
   scripts/net_server.gd     the WebSocket server (the reference protocol, plus extensions)
@@ -132,6 +135,7 @@ Server options (after `--`):
 |---|---|
 | `--port 8800`, `--bind ADDR` | where it listens (WebSocket; any path, the reference uses `/ws`) |
 | `--clock real` (default) / `sim` | `real`: the world's time of day is this PC's local clock (night is the being's real night); `sim`: from `--start HH:MM` on `--day N` |
+| `--date YYYY-MM-DD` | a simulated clock's first date: the house keeps Norway's calendar from it, and the household its days (`docs/people.md`, "Their days in Norway"); without it a simulated clock keeps no calendar |
 | `--pace realtime` (default) / `lockstep` | `realtime`: a tick every 0.2 s (`--speed X` faster); `lockstep`: a tick as soon as every connected being has acted |
 | `--quality low\|medium\|high\|ultra` | `high`: SDFGI, SSAO, SSIL, reflection probes, 4-split sun shadows; `ultra`: also SSR and volumetric fog |
 | `--sun reference` (default) / `solar --latitude L --longitude L` | the reference world's day curve, or the real sun for a place and date (short winter days in the north) |

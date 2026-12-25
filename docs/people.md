@@ -26,6 +26,17 @@ The world walks them where they decide to go and handles the physics.
 - **A housemate.** Besides Marit, Tobias and Ingrid, a fourth person lives in the house: at
   home in the evenings and asleep there at night, so the being is rarely alone for
   long. The owner can edit the role card.
+- **The character is from Norway.** The home and the household are Norwegian: they are
+  Marit, Tobias, Ingrid and Nora (once Mara, Teo, Ilse and Nell), they live ordinary
+  Norwegian lives, and the being is told it lives in Norway and comes to know its
+  holidays and customs ("Their days in Norway", below). The place is the owner's to set
+  (`world/locale.json`: Oslo by default).
+- **It still speaks English.** The household speaks English with it. Norwegian comes in
+  only as people in Norway use it in English: the names of the days ("julaften",
+  "syttende mai") and a greeting ("God jul!").
+- **What it is told of itself is learned, not built in.** Nothing in the brain says where
+  it lives. It learns it from what it is told, like any other fact: the line reaches its
+  life memory and can be recalled ("Where it learns it lives", below).
 
 ## What stays fixed
 
@@ -57,7 +68,7 @@ The world walks them where they decide to go and handles the physics.
 |---|---|---|
 | **Marit** | a gardener in her forties who keeps the house | 07:30 lets herself in with bread · garden · lunch · reads on the sofa · 16:45 lights the fire · kitchen · 20:45 puts the fire out, leaves, locks the door |
 | **Tobias** | a curious nine-year-old | 15:30 home from school, plays ball in the garden · 17:15 a film on the sofa · 18:45 goes home |
-| **Ingrid** | an elderly neighbour, kind and tidy | 11:00 visits and tidies · 12:15 leaves · 16:30–18:15 tea in the kitchen |
+| **Ingrid** | an elderly neighbour, kind and tidy | 11:00 visits and tidies · 12:15 leaves · 16:30–18:15 coffee in the kitchen |
 | **Nora** | the housemate, in her late twenties, fixes bicycles in town | 01:00 sleeps on the sofa bed · 05:00 up, tea in the kitchen · 06:15 reads in the study · 08:30 off to work · 17:30 home, cooks dinner (a meal on the stove for everyone) · 19:30 a film on the sofa · 22:30 reads before bed |
 
 Nora sleeps on the living-room sofa, which is a sofa bed in both worlds (it always had a
@@ -72,6 +83,67 @@ this the same way (`world/household_spots.py`, and `household_spots.gd` in the r
 world). Woken at night, she stays awake while someone talks to her,
 then goes back to sleep. With her, someone is home every evening and every night; by day
 Marit is (the being is on its own in the house only while she is out in the garden).
+
+## Their days in Norway
+
+They live in Norway (`world/locale.json`, read by `world/locale.py` and both worlds), and
+their role cards say so: `{where}` in a card is said as the place and the country ("Oslo,
+Norway") when a model reads it. Their lives are ordinary Norwegian ones, lightly: bread with
+brown cheese, a packed lunch (matpakke), taco Friday, skiing in winter, the cabin at Easter,
+coffee and waffles. The rule about what they are does not change on any day
+(`tests/test_household_days.py` passes every line below through the guard).
+
+What they say and do is in the household file's `home`, `days` and `seasons` sections, which
+both worlds read (`world/household_days.py`; `household_days.gd` in the realistic world):
+
+- **Where it lives.** Asked "Where do I live?", "Where am I from?", "What country is this?",
+  they say "You live here with us in Oslo, Norway." or "We live here in Oslo, Norway.".
+  This needs no date.
+- **The day in their greeting.** Their first greeting of the day carries it: "Good morning,
+  Ada! God jul!", "Hello, Ada! Happy Constitution Day!".
+- **What day it is, and why.** Asked "What day is it?", "What's today?", "Why are there
+  flags?", they say what the day is and why ("It's the seventeenth of May, Constitution Day:
+  Norway's birthday. ..."); on an ordinary day the weekday and the date ("It's Wednesday,
+  3 March."). Asked what season it is: "It's winter now."
+- **Days that change what they do** (a day's `schedule` replaces a person's usual one):
+
+  | Day | What they do |
+  |---|---|
+  | Christmas Eve (julaften) | Nora comes home early to cook; at five everyone sits down to dinner together in the kitchen (Marit: "Christmas Eve dinner is ready: ribbe, potatoes and red cabbage."), and they stay into the evening |
+  | Constitution Day (17 May) | breakfast together in the kitchen (Marit: "Hurra for syttende mai! The flag is up ..."); Nora goes to the parade; Tobias walked in his school's and comes in the afternoon; ice cream in the garden |
+  | Midsummer Eve (sankthansaften) | everyone out in the garden from half past eight in the light evening; Marit goes home at eleven |
+  | New Year's Eve and Day | everyone in the living room from half past ten; just after midnight Marit says "Godt nyttår! Happy New Year, everyone!", Tobias and Ingrid go home, she locks up; on New Year's Day everyone starts late |
+  | Easter (Maundy Thursday to Easter Monday) | Tobias is at the cabin with his family |
+  | any other public holiday | Nora has the day off (her card's `holiday` schedule); Tobias, no school, comes at eleven |
+
+  A day's last part runs on past midnight until the next day's first, so New Year's Eve
+  ends after midnight. The designed house has no fire pit in the garden: on Midsummer Eve
+  the bonfire is in what they say of the day, not a fire the being can see.
+- **The season.** Their small talk has the season's lines: the dark winter afternoons, the
+  skiing, the light summer nights, the evenings drawing in. It is the season by the date
+  alone (`locale.season`), never the weather now: the world's weather and snow are its own.
+- **A model's context.** A person played by a model is told the date, what the day is and
+  where they live: "Today is Thursday, 24 December 2026: Christmas Eve (julaften). You live in
+  Oslo, Norway, where it is winter." The runner gets it in each perception (`person.today`),
+  a person's own model (`LLMMind`, `minds.gd`) in its prompt.
+
+**The date** is the world's: the real clock's today (`--clock real`), or a simulated clock's
+first date moved on by its days (`World(date="2026-12-24")`, `python -m world.server --clock
+sim --date 2026-12-24`, Godot's `--date 2026-12-24`). **No date, nothing changes**: a
+simulated clock given none keeps no calendar, and their days, greetings and talk are as
+they always were. `tests/people_days.json` holds what both worlds must say and do on given
+dates (answers, greetings, whose schedule, where everyone is, a model's context, Marit's
+line after midnight), and `tests/test_household_days.py` runs it through both.
+
+### Where it learns it lives
+
+The being is not given a belief about where it lives. It hears it, as it hears everything:
+a line like "You live here with us in Oslo, Norway." reaches its life memory from the
+world's observations (`LifeMemory.observe`, every tick of its life), is kept verbatim across
+restarts, and is what it recalls when asked "Where do I live?" (`tests/test_life_memory.py`).
+At night, practice checks what it was told: a question it asked the people it lives with and
+their answer is one of its `told` facts, put to it as they would ask it ("Where do you
+live?", `brain/agency/practice.py`, `tests/test_practice.py`).
 
 ## How they talk with it
 
@@ -180,7 +252,8 @@ plays the people of the reference world and of the realistic world in Godot.
   person an `Observation` like the being's (`world/api.py`): what their eyes see now
   (their wide field of view, line of sight, light), what they heard and who said it if
   they know the voice, the sounds, what happened to them. With it come their own state
-  (routine, goal, what was said to them) and their **beliefs**: where they last saw each
+  (routine, goal, what was said to them), the day (`today`: the date, what the day is in
+  Norway, the season, where they live) and their **beliefs**: where they last saw each
   thing, put it, or were told it is. Never the world's truth.
 - **Memory of their own.** The runner keeps what they saw where and when (worked out from
   their own position and the bearing and distance of what they saw), who they last saw,
@@ -349,12 +422,16 @@ Godot, runner) uses another file.
 - `role`: who they are, in the second person, as the model reads it. Keep it short (a
   small model follows 80–150 words best): who they are, how they speak, what they like,
   how they relate to the young one who lives here and to the others. Do not mention
-  models or AI here; the rule is added to every prompt by itself.
+  models or AI here; the rule is added to every prompt by itself. `{where}` is said as
+  the place and the country (`world/locale.json`).
 - `description` (one line), `small_talk` (the templates' lines), `height`, `color`,
   `speed`.
 - `schedule`: `[hour, plan]` pairs, in order through the day; `plans` say what each part of
   the day is (`doing` is how they would describe it; `present` whether they are in the
-  house; `steps` what they do).
+  house; `steps` what they do). `holiday`: their day on a public holiday, if it differs.
+- `home`, `days`, `seasons`: where they live, the days the year keeps in Norway and what
+  they say and do on them (a day's `greeting`, `today`, `talk` and `schedule` per person),
+  and the season's talk ("Their days in Norway", above).
 - `bed`: where they sleep, if they live here (only then can their model choose `sleep`).
 - `key`: whether they lock and unlock the front door (keep it to one person, Marit).
 - `mind`: their model endpoint.
@@ -366,9 +443,15 @@ Godot, runner) uses another file.
 - `goals`: the menu. Each goal's steps are the routines' steps, so a new goal made of them
   works in both worlds at once.
 
-`python -m pytest tests/test_people_host.py -q` checks the file after an edit (every plan
-and goal made of steps both worlds know, the patterns compile, both worlds load the same
-people).
+`python -m pytest tests/test_people_host.py tests/test_household_days.py -q` checks the file
+after an edit (every plan and goal made of steps both worlds know, every day's schedule made
+of its plans, the patterns compile, every line passes the rule about what they are, both
+worlds load the same people and say the same on the same days).
+
+The household was renamed when the owner decided the house is in Norway. A person-runner's
+memory is kept per name (`world/.people/<Name>.json`), so memories kept under the old names
+(`Mara.json`, `Teo.json`, `Ilse.json`, `Nell.json`) are not read: the renamed people start
+with their own.
 
 ## What they can and cannot do
 
