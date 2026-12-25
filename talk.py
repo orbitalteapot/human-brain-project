@@ -209,7 +209,7 @@ def main(argv=None, read=input) -> None:
 
     state = MindState.load_or_new(args.state, device)
     episodes = args.state.with_suffix(".episodes")
-    episodic = (EpisodicStore.load(episodes) if episodes.exists()
+    episodic = (EpisodicStore.load(episodes, capacity=cfg.episodic_capacity) if episodes.exists()
                 else EpisodicStore(cfg.model_dim, cfg.episodic_capacity,
                                    identity_dim=cfg.identity_dim))
     session = InteractionSession(brain, cfg, device, state=state, episodic=episodic,

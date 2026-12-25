@@ -165,8 +165,10 @@ def memory_check(directory: Optional[Path], before: Optional[str] = None) -> Che
 # --------------------------------------------------------- self-predictions
 @torch.no_grad()
 def self_predictions(before_brain, after_brain, cfg_before, cfg_after, probes: int = 4,
-                     seed: int = 0) -> Check:
-    """On moments without a world, what its self predicts of itself is unchanged."""
+                     seed: int = 0, tolerance: float = 0.0) -> Check:
+    """On moments without a world, what its self predicts of itself is unchanged
+    (exactly, or within ``tolerance``: growth that sums over more terms, of which the new
+    ones are zeros, may round differently, ``brain/eval/growth.py``)."""
     from .. import modalities
     from ..config import MODALITIES
 
@@ -209,7 +211,7 @@ def self_predictions(before_brain, after_brain, cfg_before, cfg_after, probes: i
                 worst = max(worst, float((a[key].float() - b[key].float()).abs().max()))
     before_brain.train(modes[0])
     after_brain.train(modes[1])
-    ok = worst == 0.0
+    ok = worst <= tolerance
     return Check("self-predictions", ok,
                  f"confidence, affect, control, prediction, memory (recall included) and "
                  f"workspace on {probes} moments without a world: largest difference "

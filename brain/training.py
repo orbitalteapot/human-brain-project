@@ -1890,6 +1890,11 @@ class LifespanTrainer:
             "narrative": self.narrative.state_dict(),
             "target": target_state,
             "optimizer": optimizer_state,
+            # The optimizer's groups by parameter name, so its moments load by name: a
+            # brain that grew (brain/growth/ops.py) has its new parameters at the end of
+            # the groups, where a fresh trainer of the grown shape has them in place.
+            **({"optimizer_names": [list(g) for g in self._group_names]}
+               if self.regions is None or not self.regions.names() else {}),
             "scheduler": self.scheduler.state_dict(),
             "scaler": self.scaler.state_dict(),
             "curriculum": self.curriculum.state(),
@@ -2049,6 +2054,20 @@ class LifespanTrainer:
         # checkpoint's order) before their weights and moments load
         connectomics.adopt(self, checkpoint)
         # <<< connectome
+        # >>> growth: moments by name when the saved groups were laid out otherwise (a
+        # brain that grew appended its new parameters; this trainer has them in place)
+        saved_names = checkpoint.get("optimizer_names")
+        if (saved_names and checkpoint.get("optimizer") and saved_names != self._group_names
+                and (self.regions is None or not self.regions.names())
+                and "senses_replaced" not in checkpoint and "modalities_changed" not in checkpoint):
+            from .regionparallel import assemble
+
+            try:
+                checkpoint["optimizer"] = assemble.merge_optimizer_states(
+                    [(saved_names, checkpoint["optimizer"])], self._group_names)
+            except ValueError as error:
+                print(f"Optimizer moments not re-laid by name ({error}).")
+        # <<< growth
         if ("senses_replaced" in checkpoint or "modalities_changed" in checkpoint) \
                 and checkpoint.get("optimizer"):
             # The core keeps its Adam moments: matched by parameter name against the
@@ -2133,5 +2152,5 @@ class LifespanTrainer:
         if not store_path.exists():
             store_path = path.with_suffix(path.suffix + ".episodes")
         if store_path.exists():
-            self.episodic = EpisodicStore.load(store_path)
+            self.episodic = EpisodicStore.load(store_path, capacity=self.cfg.episodic_capacity)
             print(f"Recalled {len(self.episodic)} episodes.")

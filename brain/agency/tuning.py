@@ -18,14 +18,18 @@ the plan is what it learned (journal loss down, in nats) minus a heavy penalty f
 forgetting, so a plan that learns fast by overwriting is valued below one that learns
 slowly and keeps the rest.
 
-**Growing.** Its workspace can gain a layer. The new block is appended with its two
-output projections at zero, so it is an exact identity: the brain computes precisely
-what it did before, and the block only begins to matter as training moves those
-projections. The optimizer keeps every existing parameter's statistics; the new ones
-start fresh; the slow-moving target copy grows with it. If the round that follows is
-not kept, the layer is taken out again. Growth is only considered once ordinary tuning
-has stopped helping — capacity is what it asks for when practice no longer pays — and
-never past ``max_layers`` or the memory budget.
+**Growing**, three ways (``brain/growth/ops.py``, each keeping what the brain computes
+at the moment it grows): its workspace gains a layer born as the identity (``grow``),
+its workspace's feed-forward gains units whose outgoing weights start at zero
+(``widen``), or its episodic stores may hold more (``remember``, only when they are
+nearly full). The optimizer keeps every existing parameter's statistics; the slow-moving
+target copy grows with it. If the round that follows is not kept, the growth is taken
+out again. Growth is only considered once ordinary tuning has stopped helping —
+capacity is what it asks for when practice no longer pays — and the ways to grow are
+chosen among by the same credit as every plan: untried first, then by what each did
+for it. Never past ``max_layers``, the widest a feed-forward may be, or the memory
+budget; the operations measure that budget themselves, so a tuner cannot talk them
+past it.
 
 **The memory budget is measured, never assumed** (``brain/growth/budget.py``): the core
 device's memory, less what stays resident beside the training state and a headroom,
@@ -37,16 +41,12 @@ The owner's ``--memory-budget-gb`` can only lower it.
 
 from __future__ import annotations
 
-import copy
 import math
 import random
 from dataclasses import asdict, dataclass, field
 from typing import Callable, Dict, List, Optional, Tuple
 
-import torch
 import torch.nn as nn
-
-from ..optim import attach_parameters, detach_parameters
 
 
 @dataclass(frozen=True)
@@ -54,7 +54,7 @@ class Plan:
     lr_scale: float = 1.0
     journal_share: float = 0.25
     steps: int = 200
-    grow: bool = False
+    grow: str = ""          # "", or the kind of growth (brain/growth/ops.py: KINDS)
 
 
 PLANS: Dict[str, Plan] = {
@@ -62,8 +62,13 @@ PLANS: Dict[str, Plan] = {
     "steady": Plan(lr_scale=1.0, journal_share=0.25, steps=200),
     "focused": Plan(lr_scale=1.0, journal_share=0.5, steps=200),
     "intense": Plan(lr_scale=2.0, journal_share=0.25, steps=300),
-    "grow": Plan(lr_scale=1.0, journal_share=0.25, steps=300, grow=True),
+    "grow": Plan(lr_scale=1.0, journal_share=0.25, steps=300, grow="deepen"),
+    "widen": Plan(lr_scale=1.0, journal_share=0.25, steps=300, grow="widen"),
+    "remember": Plan(lr_scale=1.0, journal_share=0.25, steps=200, grow="memory"),
 }
+#: The plans that grow it, in the order an untried one is offered.
+GROWTH_PLANS = tuple(name for name, plan in PLANS.items() if plan.grow)
+GROWTH_LABEL = {"deepen": "+1 layer", "widen": "+units", "memory": "+memory"}
 FORGETTING_PENALTY = 10.0      # nats of credit lost per unit of relative forgetting
 PLATEAU = 0.01                 # learned below this (nats) counts as practice not paying
 #: Weights + gradients + 8-bit Adam moments + the slow copy, in bf16: the presets' figure. A
@@ -125,39 +130,89 @@ class Tuner:
 
     # --------------------------------------------------------------- choosing
     def plateaued(self, window: int = 3) -> bool:
-        recent = [h for h in self.history if h["plan"] != "grow"][-window:]
+        recent = [h for h in self.history if h["plan"] not in GROWTH_PLANS][-window:]
         return len(recent) >= window and all(float(h["learned"]) < PLATEAU for h in recent)
 
-    def can_grow(self, model, cfg) -> Tuple[bool, str]:
-        if not hasattr(model.prefrontal_cortex.workspace, "layers"):
-            return False, "its workspace is not a stack it can extend"
-        layers = len(model.prefrontal_cortex.workspace.layers)
-        if layers >= self.max_layers:
-            return False, f"its workspace already has {layers} layers, the most allowed"
+    def _fits(self, parameters: int, activation: float = 0.0, resident: float = 0.0,
+              what: str = "it") -> Tuple[bool, str]:
         if self.memory_budget_bytes is None:
             return False, "no memory budget was measured here; growth waits for a night that measures one"
-        per_layer = sum(p.numel() for p in model.prefrontal_cortex.workspace.layers[-1].parameters())
         if self.budget is not None:
-            able, why = self.budget.allows(per_layer, self.budget.layer_activation)
+            able, why = self.budget.allows(parameters, activation, resident)
             if not able:
-                return False, f"a layer does not fit: {why}"
-        trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
-        needed = (trainable + per_layer) * self.bytes_per_parameter
-        if needed > self.memory_budget_bytes:
-            return False, (f"a layer would bring training to {needed / 1e9:.1f} GB, over the "
-                           f"{self.memory_budget_bytes / 1e9:.1f} GB budget")
+                return False, f"{what} does not fit: {why}"
+            return True, why
+        return True, "within the budget"
+
+    def can_grow(self, model, cfg, kind: str = "deepen", stores=()) -> Tuple[bool, str]:
+        """Whether it may grow ``kind`` now (``brain/growth/ops.py``'s kinds), and why."""
+        from ..growth import ops
+
+        stack = getattr(model.prefrontal_cortex, "workspace", None)
+        if not hasattr(stack, "layers"):
+            return False, "its workspace is not a stack it can extend"
+        if kind == "deepen":
+            layers = len(stack.layers)
+            if layers >= self.max_layers:
+                return False, f"its workspace already has {layers} layers, the most allowed"
+            per_layer = sum(p.numel() for p in stack.layers[-1].parameters())
+            act = self.budget.layer_activation if self.budget is not None else 0.0
+            able, why = self._fits(per_layer, act, what="a layer")
+            if able and self.budget is None:
+                trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
+                needed = (trainable + per_layer) * self.bytes_per_parameter
+                if needed > self.memory_budget_bytes:
+                    able, why = False, (f"a layer would bring training to {needed / 1e9:.1f} GB, "
+                                        f"over the {self.memory_budget_bytes / 1e9:.1f} GB budget")
+        elif kind == "widen":
+            ffn = getattr(stack.layers[-1], "ffn", None)
+            down = getattr(ffn, "down_proj", None)
+            if down is None:
+                return False, "its workspace has no gated feed-forward to widen"
+            hidden, dim = down.weight.shape[1], down.weight.shape[0]
+            units = ops.widen_step(hidden)
+            if hidden + units > ops.MAX_WIDTH_RATIO * ops.default_hidden(dim):
+                return False, f"its workspace's feed-forward is already {hidden} units, the widest allowed"
+            count = 3 * dim * units * len(stack.layers)
+            act = self.budget.unit_activation * units if self.budget is not None else 0.0
+            able, why = self._fits(count, act, what=f"{units} more units a layer")
+        elif kind == "memory":
+            held = [s for s in stores if s is not None]
+            if not held or not any(len(s) >= ops.MEMORY_FULL * s.capacity for s in held):
+                return False, "its memory is not nearly full"
+            extra = ops.memory_step(cfg.episodic_capacity) - cfg.episodic_capacity
+            per = self.budget.episode_bytes if self.budget is not None else 0.0
+            able, why = self._fits(0, resident=extra * per, what=f"{extra:,} more episodes")
+        else:
+            return False, f"no such growth: {kind}"
+        if not able:
+            return False, why
         if not self.plateaued():
             return False, "ordinary tuning is still paying off"
         return True, "practice has stopped paying; asking for capacity"
 
-    def choose(self, model=None, cfg=None, temperature: float = 1.0) -> Tuple[str, str]:
-        """A plan, and why. Untried plans first; then by what each has done for it,
-        at the temperature its affect sets."""
-        options = [n for n in PLANS if n != "grow"]
+    def growth_options(self, model, cfg, stores=()) -> Dict[str, Tuple[bool, str]]:
+        """Every growth plan: whether it may be chosen now, and why."""
+        return {name: self.can_grow(model, cfg, PLANS[name].grow, stores) for name in GROWTH_PLANS}
+
+    def choose(self, model=None, cfg=None, temperature: float = 1.0, stores=()) -> Tuple[str, str]:
+        """A plan, and why. Growth first when practice has stopped paying and a way to
+        grow fits (among the ways, untried first, then by what each did for it); otherwise
+        untried plans first, then by what each has done for it, at the temperature its
+        affect sets."""
+        temperature_ = max(float(temperature), 0.05)
         if model is not None:
-            able, why_not = self.can_grow(model, cfg)
+            able = [n for n, (ok, _) in self.growth_options(model, cfg, stores).items() if ok]
             if able:
-                return "grow", why_not
+                untried = [n for n in able if self.records[n].tries == 0]
+                if untried:
+                    return untried[0], (f"practice has stopped paying; asking for capacity "
+                                        f"({PLANS[untried[0]].grow}, not tried yet)")
+                weights = [math.exp(self.records[n].mean / (0.1 * temperature_)) for n in able]
+                pick = self._random.choices(able, weights=weights)[0]
+                return pick, (f"practice has stopped paying; {PLANS[pick].grow} averaged "
+                              f"{self.records[pick].mean:+.3f} nats over {self.records[pick].tries} tries")
+        options = [n for n in PLANS if n not in GROWTH_PLANS]
         untried = [n for n in options if self.records[n].tries == 0]
         if untried:
             return untried[0], "not tried yet"
@@ -191,7 +246,7 @@ class Tuner:
         for name, plan in PLANS.items():
             r = self.records[name]
             lines.append(f"  {name:8s} lr x{plan.lr_scale:<4g} new {plan.journal_share:.0%} "
-                         f"{plan.steps:4d} steps{' +1 layer' if plan.grow else '':9s}  "
+                         f"{plan.steps:4d} steps {GROWTH_LABEL.get(plan.grow, ''):9s} "
                          f"tried {r.tries:3d}, kept {r.kept:3d}, mean {r.mean:+.4f}")
         return "\n".join(lines)
 
@@ -212,52 +267,34 @@ class Tuner:
 
 
 # ------------------------------------------------------------------ growing
+# The operations are brain/growth/ops.py (protected): they measure the budget themselves.
 def identity_block(template: nn.Module) -> nn.Module:
     """A copy of ``template`` that computes the identity until training moves it."""
-    block = copy.deepcopy(template)
-    with torch.no_grad():
-        block.attention.o_proj.weight.zero_()
-        block.ffn.down_proj.weight.zero_()
-    return block
+    from ..growth.ops import identity_block as block
+
+    return block(template)
 
 
-@dataclass
-class Growth:
-    block: nn.Module
-    replica: Optional[nn.Module]
-    params: List[nn.Parameter]
+def grow(trainer, budget=None):
+    """Append an identity layer to the workspace — model, target and optimizer
+    (``brain.growth.ops.deepen``: refused past the budget)."""
+    from ..growth.ops import deepen
+
+    return deepen(trainer, budget)
 
 
-def grow(trainer) -> Growth:
-    """Append an identity block to the workspace — model, target and optimizer."""
-    workspace = trainer.model.prefrontal_cortex.workspace
-    block = identity_block(workspace.layers[-1])
-    workspace.layers.append(block)
-    replica = None
-    target = getattr(trainer, "target", None)
-    if target is not None and "prefrontal_cortex" in target:
-        replica = copy.deepcopy(block)
-        for param in replica.parameters():
-            param.requires_grad_(False)
-        target["prefrontal_cortex"].workspace.layers.append(replica)
-    params = [p for p in block.parameters() if p.requires_grad]
-    attach_parameters(trainer, params)
-    trainer.cfg.transformer_layers = len(workspace.layers)
-    return Growth(block, replica, params)
+def ungrow(trainer, growth) -> None:
+    """Take a growth back, leaving everything as it was before it."""
+    growth.take_back()
 
 
-def ungrow(trainer, growth: Growth) -> None:
-    """Take a grown layer out again, leaving everything as it was before ``grow``."""
-    workspace = trainer.model.prefrontal_cortex.workspace
-    if workspace.layers[-1] is growth.block:
-        del workspace.layers[-1]
-    target = getattr(trainer, "target", None)
-    if growth.replica is not None and target is not None:
-        layers = target["prefrontal_cortex"].workspace.layers
-        if layers[-1] is growth.replica:
-            del layers[-1]
-    detach_parameters(trainer, growth.params)
-    trainer.cfg.transformer_layers = len(workspace.layers)
+def undo_last_growth(trainer) -> bool:
+    """Take back the newest growth not yet undone (``improve``'s trial that was not kept)."""
+    for growth in reversed(list(getattr(trainer, "growths", []))):
+        if not growth.undone:
+            growth.take_back()
+            return True
+    return False
 
 
 # -------------------------------------------------------------------- tuning
@@ -270,14 +307,25 @@ def _set_lr(trainer, base: List[float], scale: float) -> None:
 
 
 def tune(trainer, plan_name: str, journal, corpus, episodic=None, self_model=None,
-         run: Optional[Callable] = None, **options) -> Dict[str, object]:
-    """One round of the plan: grow if it says so, train with sleep's guard, keep or undo."""
+         run: Optional[Callable] = None, budget=None, stores=(), **options) -> Dict[str, object]:
+    """One round of the plan: grow if it says so, train with sleep's guard, keep or undo.
+    ``budget``: the tuner's measured budget (the operation measures again, and the tighter
+    holds); ``stores``: the episodic stores a ``remember`` round grows with the trainer's."""
+    from ..growth import ops
     from .sleep import sleep
 
     run = run or sleep
     plan = PLANS[plan_name]
     base = list(trainer.scheduler.base_lrs)
-    growth = grow(trainer) if plan.grow else None
+    growth = None
+    if plan.grow:
+        try:
+            growth = ops.grow(trainer, plan.grow, budget=budget, stores=[episodic, *stores],
+                              seed=trainer.steps)
+        except ops.Refused as refused:
+            return {"plan": plan_name, "slept": False, "kept": False, "grew": False,
+                    "reason": f"it did not grow: {refused}",
+                    "workspace_layers": len(trainer.model.prefrontal_cortex.workspace.layers)}
     layers = len(trainer.model.prefrontal_cortex.workspace.layers)
     try:
         _set_lr(trainer, base, plan.lr_scale)
@@ -294,6 +342,8 @@ def tune(trainer, plan_name: str, journal, corpus, episodic=None, self_model=Non
         ungrow(trainer, growth)
     report["plan"] = plan_name
     report["grew"] = bool(growth is not None and report.get("kept"))
+    if growth is not None:
+        report["growth"] = growth.row()
     report["workspace_layers"] = len(trainer.model.prefrontal_cortex.workspace.layers)
     report["workspace_layers_tried"] = layers
     return report
@@ -306,8 +356,9 @@ def describe_round(report: Dict[str, object], why: str = "") -> str:
         return f"{head}: did not run — {report.get('reason', 'nothing to train on')}"
     kept = "kept" if report.get("kept") else "undone"
     grew = ""
-    if plan == "grow":
-        grew = (f"; workspace now {report['workspace_layers']} layers" if report.get("grew")
-                else "; the new layer was taken out again")
+    if plan in GROWTH_PLANS:
+        growth = dict(report.get("growth") or {})
+        grew = (f"; {growth.get('detail', 'it grew')}" if report.get("grew")
+                else "; the growth was taken out again")
     return (f"{head}: {report.get('steps', 0)} steps, learned {report.get('learned', 0.0):+.4f} nats, "
             f"forgetting {report.get('forgetting', 0.0):+.2%} — {kept}{grew}")

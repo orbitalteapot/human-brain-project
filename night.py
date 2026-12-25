@@ -109,15 +109,18 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if args.checkpoint.exists():
         trainer.load(args.checkpoint)
     episodes = args.state.with_suffix(".episodes")
-    episodic = EpisodicStore.load(episodes) if episodes.exists() else None
+    episodic = (EpisodicStore.load(episodes, capacity=cfg.episodic_capacity)
+                if episodes.exists() else None)
     tuner = Tuner()
     load_tuner(tuner, args.checkpoint)
     # The room it has to grow, measured on this machine tonight (brain/growth/budget.py);
     # --memory-budget-gb can only lower it.
     from brain.growth import measure
 
+    trainer.growth_measure = dict(batch=args.batch_size, cap_gb=args.memory_budget_gb)
+
     def budget():
-        return measure(trainer, batch=args.batch_size, cap_gb=args.memory_budget_gb)
+        return measure(trainer, **trainer.growth_measure)
 
     tuner.set_budget(budget())
     for line in tuner.budget.lines():

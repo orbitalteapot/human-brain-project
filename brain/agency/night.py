@@ -235,14 +235,30 @@ def tune_phase(trainer, journal, corpus, tuner, episodic=None, self_model=None,
             room = f"room to grow: not measured ({type(error).__name__}: {error})"
         else:
             room = tuner.room()
-        plan, why = tuner.choose(trainer.model, trainer.cfg, temperature=temperature)
+        stores = [s for s in (episodic, getattr(trainer, "episodic", None)) if s is not None]
+        plan, why = tuner.choose(trainer.model, trainer.cfg, temperature=temperature, stores=stores)
+        grown = len(getattr(trainer, "growths", []))
         report = tune(trainer, plan, journal, corpus, episodic, self_model, minutes=minutes,
-                      since=since, **options)
+                      since=since, budget=tuner.budget, **options)
         if report.get("slept"):
             tuner.credit(plan, report)
-        return {"summary": f"{describe_round(report, why)}; {room}", "kept": report.get("kept"),
-                "plan": plan, "report": {"room_to_grow_gb": dict(tuner.last_budget).get("room_gb"),
-                                         "layers_left": dict(tuner.last_budget).get("layers_left")}}
+        # Whatever grew it, the brain the night ends with must fit the budget it measured.
+        from ..growth import ops
+
+        over = ops.enforce(trainer, tuner.budget, since=grown)
+        summary = f"{describe_round(report, why)}; {room}"
+        if over:
+            report["grew"] = False
+            summary += "; over the budget, so undone: " + "; ".join(g.detail for g in over)
+        result = {"summary": summary, "kept": report.get("kept"), "plan": plan,
+                  "report": {"room_to_grow_gb": dict(tuner.last_budget).get("room_gb"),
+                             "layers_left": dict(tuner.last_budget).get("layers_left")}}
+        if report.get("grew") and report.get("growth"):
+            result["growth"] = dict(report["growth"], by="the night", plan=plan)
+            if self_model is not None and hasattr(self_model, "remember_self"):
+                self_model.remember_self(kind="growth", text=f"I grew in the night: "
+                                         f"{report['growth']['detail']}.", salience=0.6)
+        return result
     return run
 
 

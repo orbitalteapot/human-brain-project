@@ -106,9 +106,11 @@ def grow_now(args, own, cfg, device, schedule, log=print, research=None) -> bool
     # (brain/growth/budget.py): its days train ``beings`` rows at once.
     from brain.growth import measure
 
+    trainer.growth_measure = dict(batch=max(int(getattr(args, "beings", 4) or 4), 4),
+                                  cap_gb=getattr(args, "memory_budget_gb", None))
+
     def budget():
-        return measure(trainer, batch=max(int(getattr(args, "beings", 4) or 4), 4),
-                       cap_gb=getattr(args, "memory_budget_gb", None))
+        return measure(trainer, **trainer.growth_measure)
 
     tuner.set_budget(budget())
     log(f"[grow] {tuner.room()}")

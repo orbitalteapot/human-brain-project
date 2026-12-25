@@ -448,7 +448,8 @@ class Living:
         # <<< life
         state = MindState.load_or_new(args.state, device)
         episodes = args.state.with_suffix(".episodes")
-        episodic = EpisodicStore.load(episodes) if episodes.exists() else None
+        episodic = (EpisodicStore.load(episodes, capacity=cfg.episodic_capacity)
+                    if episodes.exists() else None)
         self.session = InteractionSession(model, cfg, device, state=state, episodic=episodic,
                                           ear_backend="learned", state_path=args.state)
         self.body = Body()
@@ -808,9 +809,11 @@ class Living:
             # beside the copy the night trains.
             from brain.growth import measure
 
+            trainer.growth_measure = dict(batch=4, life_copy=True,
+                                          cap_gb=getattr(args, "memory_budget_gb", None))
+
             def budget():
-                return measure(trainer, batch=4, life_copy=True,
-                               cap_gb=getattr(args, "memory_budget_gb", None))
+                return measure(trainer, **trainer.growth_measure)
 
             self.tuner.set_budget(budget())
             phases["consolidate"] = consolidate_phase(trainer, journal, corpus, None,
@@ -980,6 +983,15 @@ class Living:
             saved = trainer.save(self.args.checkpoint)
             print(f"[night] saved: {saved.get('saved')}")
             with self.lock:
+                # >>> growth: a core that grew tonight gives the living brain its shape first
+                # (brain/growth/ops.py), so every grown weight loads into it
+                from brain.growth.ops import follow
+
+                grew = follow(self.model, trainer.model, trainer.cfg,
+                              stores=[getattr(self.session, "episodic", None)])
+                if grew:
+                    print(f"[night] the living brain grew: {', '.join(grew)}")
+                # <<< growth
                 load_compatible(self.model, trainer.model.state_dict())
                 self.model.eval()
         self.trainer = None

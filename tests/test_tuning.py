@@ -22,7 +22,7 @@ import torch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_sleep import QUICK, TOLD, journal, tiny, trainer  # noqa: E402,F401
 
-from brain.agency.tuning import PLANS, Tuner, grow, identity_block, tune, ungrow  # noqa: E402
+from brain.agency.tuning import GROWTH_PLANS, PLANS, Tuner, grow, identity_block, tune, ungrow  # noqa: E402
 
 
 def _workspace_out(model, seed=0):
@@ -119,7 +119,7 @@ def test_it_learns_which_plans_help():
         tried.append(plan)
         tuner.credit(plan, {"kept": True, "learned": 0.5 if plan == "focused" else 0.01,
                             "forgetting": 0.0})
-    assert set(tried) == set(PLANS) - {"grow"}
+    assert set(tried) == set(PLANS) - set(GROWTH_PLANS)
     picks = [tuner.choose(temperature=0.2)[0] for _ in range(50)]
     assert picks.count("focused") > 40
 

@@ -605,8 +605,8 @@ def _practised(ctx: Context, target: str, count: int, rng: random.Random) -> Lis
     return []
 
 
-def _learn(ctx: Context, texts: Sequence[str], minutes: float, plan: Optional[str] = None
-           ) -> Dict[str, object]:
+def _learn(ctx: Context, texts: Sequence[str], minutes: float, plan: Optional[str] = None,
+           budget=None) -> Dict[str, object]:
     """Train the core on ``texts`` through sleep's guard (or the Tuner's ``plan``)."""
     from ..selfhood import SelfModel
     from .sleep import sleep
@@ -623,7 +623,7 @@ def _learn(ctx: Context, texts: Sequence[str], minutes: float, plan: Optional[st
             options["max_steps"] = config.max_steps
         if plan is None:
             return sleep(trainer, material, ctx.corpus, None, SelfModel(), journal_share=0.5, **options)
-        return tune(trainer, plan, material, ctx.corpus, None, SelfModel(), **options)
+        return tune(trainer, plan, material, ctx.corpus, None, SelfModel(), budget=budget, **options)
 
 
 def means_practice(ctx: Context, improver: Improver, target: str, deadline: float) -> Dict[str, object]:
@@ -666,7 +666,8 @@ def means_tune(ctx: Context, improver: Improver, target: str, deadline: float) -
     if not texts:
         return {"ran": False, "detail": "nothing to tune it on yet"}
     plan, why = ctx.tuner.choose(ctx.trainer.model, ctx.trainer.cfg)
-    report = _learn(ctx, texts, (deadline - time.monotonic()) / 60.0 * 0.9, plan=plan)
+    report = _learn(ctx, texts, (deadline - time.monotonic()) / 60.0 * 0.9, plan=plan,
+                    budget=getattr(ctx.tuner, "budget", None))
     if report.get("slept"):
         ctx.tuner.credit(plan, report)
     from .tuning import describe_round
@@ -909,14 +910,9 @@ def settle(ctx: Context, improver: Improver, measure) -> Optional[Dict[str, obje
 
 def _restore(trainer, snapshot, applied: Dict[str, object]) -> None:
     if applied.get("grew"):
-        from .tuning import Growth, ungrow
+        from .tuning import undo_last_growth
 
-        workspace = trainer.model.prefrontal_cortex.workspace
-        block = workspace.layers[-1]
-        target = getattr(trainer, "target", None)
-        replica = (target["prefrontal_cortex"].workspace.layers[-1]
-                   if target is not None and "prefrontal_cortex" in target else None)
-        ungrow(trainer, Growth(block, replica, [p for p in block.parameters() if p.requires_grad]))
+        undo_last_growth(trainer)          # whichever way it grew, as it was before
     snapshot.restore(trainer)
 
 
