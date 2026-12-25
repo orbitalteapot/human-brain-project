@@ -926,7 +926,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         except OSError as error:
             print(f"The visitors file was not written: {error}. {_WRITER_HINT}")
             return 1
-        print(f"{path}: {len(visitors(registry))} people may join under their own name. Copy it to the world PC.")
+        count = len(visitors(registry))
+        print(f"The visitors file: {count} {'person' if count == 1 else 'people'} may join under their own name"
+              if _in_containers() else                # ./hbp takes it to the world, and says where
+              f"{path}: {count} people may join under their own name. Copy it to the world PC.")
         return 0
     if args.command == "show":
         try:

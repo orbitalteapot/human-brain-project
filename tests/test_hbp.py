@@ -389,6 +389,8 @@ def test_in_the_containers_the_registry_says_the_owners_next_command_not_a_path(
     assert participants(common + ["token", "R01"]) == 0
     out = capsys.readouterr().out
     assert "`./hbp participants handover R01 DIR`" in out and "join/R01.token" not in out
+    assert participants(common + ["visitors"]) == 0
+    assert "Copy it to the world PC" not in capsys.readouterr().out             # ./hbp says where it went
     monkeypatch.delenv("HBP_CONTAINER")
     assert participants(common + ["add", "Bo", "--role", "researcher", "--consent-version", "2"]) == 0
     assert "copy that to the world PC" in capsys.readouterr().out          # the accounts' way, as before
