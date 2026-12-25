@@ -105,6 +105,40 @@ def test_the_socket_answers_the_lifes_account_and_refuses_any_other(place):
         server.stop()
 
 
+def test_a_refusal_is_read_even_when_the_request_could_not_be_sent(place):
+    """The server refuses another account at once and closes: a client whose request then meets
+    a closed socket still reads the refusal (and does not report that no one answered)."""
+    server = _server(place, probe=lambda: (True, "held"), credentials=lambda conn: 4242)
+    try:
+        client = _client(place)
+        for _ in range(20):
+            held, why = client.probe()
+            assert held is False and "uid 4242 may not ask" in why, why
+        real_send = sidecar.send
+
+        def refuse_now(conn, why):                      # the server's side keeps its own pace
+            try:
+                real_send(conn, {"ok": False, "error": why}, timeout=2.0)
+            finally:
+                conn.close()
+
+        server._refuse = refuse_now
+
+        def late(conn, value, timeout=sidecar.IO_SECONDS):
+            import time as _time
+            _time.sleep(0.2)                            # the server has answered and closed by now
+            real_send(conn, value, timeout)
+
+        sidecar.send = late
+        try:
+            held, why = client.probe()
+        finally:
+            sidecar.send = real_send
+        assert held is False and "uid 4242 may not ask" in why, why
+    finally:
+        server.stop()
+
+
 def test_a_request_is_read_only_after_who_asked_is_known(place):
     """A refused account's request is never read: the server answers and closes first."""
     server = _server(place, probe=lambda: (True, "held"), credentials=lambda conn: 4242)

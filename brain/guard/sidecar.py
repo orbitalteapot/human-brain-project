@@ -243,7 +243,10 @@ class Sidecar:
         try:
             conn.settimeout(min(seconds, self.answer_seconds))
             conn.connect(str(self.socket_path))
-            send(conn, request)
+            try:
+                send(conn, request)
+            except (BrokenPipeError, ConnectionResetError):
+                pass              # it refused before reading (who asked is read first): its answer is here
             answer = receive(conn, ANSWER_LIMIT, timeout=seconds)
         except (OSError, ValueError) as error:
             raise Unanswered(f"the gate container does not answer at {self.socket_path} ({error})") from None
