@@ -37,6 +37,13 @@ The cues, each a number times its weight (``Weights``; ``docs/research/household
 ``participant``     the speaker takes part in an open research session — a hook: the
                     life passes the names when it has a research record
                     (``Living._session_participants``); otherwise nobody is.
+``aside``           the line is said to no one: a remark that asks nothing, greets or
+                    thanks no one, says neither "you" nor "everyone" and calls no one
+                    ("I'll be in the garden for a while.", "This book is all about
+                    clouds."), from someone it is not talking with (no ``reply``, not
+                    a partner, its name not said), who is neither its owner nor a
+                    participant: 1. Its weight is more than every other cue but its
+                    name can add, so an aside is heard, not answered.
 ==================  ==================================================================
 
 Score = the sum of weight x cue. A line scoring below ``threshold`` is not for it. The
@@ -47,7 +54,11 @@ One person speaking to it as before is answered as before: a line with no cue ag
 it scores about 0, above the threshold. What is no longer answered: a line that calls
 someone else by name, answers someone else, comes from someone far off with their back
 turned to it, or cuts into a conversation it is having with someone else — unless that
-person is close, faces it, or names it.
+person is close, faces it, or names it — and a remark said to the room by someone it is
+not talking with. The household says such things as they go about their day; answering
+each one began a conversation the being had not chosen (``docs/soak.md``, finding A).
+It still starts talking whenever it likes (its own words are its action's, not this
+choice), and a line said to it after that is a reply.
 """
 
 from __future__ import annotations
@@ -65,6 +76,18 @@ _LEADS = ("hey", "hi", "hello", "oh", "ok", "okay", "thanks", "thank you", "good
           "good afternoon", "good evening", "good night", "morning", "evening", "well", "now",
           "look", "listen", "dear", "yes", "no", "so", "and", "please", "sorry", "excuse me")
 _CLAUSES = re.compile(r"[,.!?;:\u2014\u2013]+|\s-\s")
+#: What makes a line said to a listener: a question; a greeting, goodbye, thanks, sorry or
+#: please (in the house's Norwegian too); "you" or "everyone"; a request ("look ...",
+#: "come ...", "let's ..."). A line with none of these is said to the room (``aside``).
+_TO_SOMEONE = re.compile(
+    r"\?\s*$|^\s*(?:\w+\s*,\s*)?(?:what|where|who|whose|when|why|how|which|is|are|am|do|does|did|"
+    r"can|could|will|would|shall|should)\b"
+    r"|\b(?:you|your|yours|yourself|yourselves|you're|you've|you'll|you'd|everyone|everybody|"
+    r"hello|hi|hey|hiya|morning|afternoon|evening|night|bye|goodbye|goodnight|welcome|thank|"
+    r"thanks|sorry|please|congratulations|cheers|god jul|godt nyttår|gratulerer|hurra|takk)\b"
+    r"|^\s*(?:oh\s*,?\s*)?(?:look|watch|listen|come|see|wait|stop|help|let's|let\s+us|tell|show|"
+    r"give|bring|take|try|sit)\b",
+    re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -83,6 +106,7 @@ class Weights:
     recency: float = 0.25
     owner: float = 1.0
     participant: float = 1.0
+    aside: float = -5.0
     threshold: float = -1.0
 
     def to_dict(self) -> Dict[str, float]:
@@ -208,6 +232,11 @@ class Addressee:
         if recent:
             to = recent[-1][1]
             reply = 1.0 if to == speaker else (0.5 if to is None else 0.0)
+        partners = {s for s, t in self._partners.items() if tick - t <= within}
+        is_owner = bool(owner) and speaker == owner
+        aside = 1.0 if (names_it == 0.0 and reply == 0.0 and speaker not in partners
+                        and not is_owner and speaker not in participants
+                        and not _TO_SOMEONE.search(text.replace("\u2019", "'"))) else 0.0
         reply_to_other = 0.0
         low = speaker.lower()
         if low:
@@ -217,14 +246,14 @@ class Addressee:
             for earlier in lines[:index]:
                 if earlier.speaker != speaker and low in self._vocatives(earlier.text, earlier.speaker):
                     reply_to_other = 1.0
-        partners = {s for s, t in self._partners.items() if tick - t <= within}
         engaged = 1.0 if partners and speaker not in partners else 0.0
         loud = max(-1.0, min(1.0, float(line.loudness or 0.0) * (1.0 + distance) - 1.0))
         recency = 1.0 if len(lines) == 1 else index / (len(lines) - 1)
         return {"names_it": names_it, "names_other": names_other, "facing": facing, "near": near,
                 "reply": reply, "reply_to_other": reply_to_other, "engaged": engaged, "loud": loud,
-                "recency": recency, "owner": 1.0 if owner and speaker == owner else 0.0,
-                "participant": 1.0 if speaker and speaker in participants else 0.0}
+                "recency": recency, "owner": 1.0 if is_owner else 0.0,
+                "participant": 1.0 if speaker and speaker in participants else 0.0,
+                "aside": aside}
 
     def explain(self) -> List[Dict[str, object]]:
         """The last moment's lines with their cues and scores (for the record, the page)."""

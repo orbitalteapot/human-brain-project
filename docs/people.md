@@ -187,6 +187,12 @@ model, or the model hosting them):
   answered count). A hosted model's own unasked lines count too, and are refused past
   it ("has said enough for now").
 
+The being's side is its own (`brain/embodiment/addressee.py`): it answers the line most
+likely said to it, if any. A remark one of them makes to the room ("I'll be in the garden
+for a while.") is heard, not answered, unless they are already talking with it. Its
+greetings, questions and conversations are answered as before, and it is free to speak
+first (`docs/soak.md`, finding A's remainder).
+
 The numbers are the constants at the top of `world/conversation.py` (`ANSWERS`,
 `REST_SECONDS`, `LAPSE_SECONDS`, `TURN_SECONDS`, `PER_MINUTE`, `REMARK_CHANCE`). They
 draw on each person's own random stream, so a seeded world plays the same conversations.
