@@ -427,7 +427,6 @@ class Living:
         from brain.embodiment.senses import Perceiver
         from brain.interface import InteractionSession
         from brain.memory import EpisodicStore, MindState
-        from brain.selfhood import Body
 
         self.args, self.cfg, self.device = args, cfg, device
         # >>> research: the record of its life, opened first — a research life that cannot
@@ -472,7 +471,7 @@ class Living:
         from brain.remote import embody
 
         self.nerves = embody()
-        self.body = self.nerves.body if self.nerves.body is not None else Body()
+        self.body = self.nerves.body
         self.body.made_without(absent(cfg))
         self.session.senses_reporter = self.body.sense
         self.mind = None

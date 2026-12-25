@@ -2047,7 +2047,7 @@ def add_here(args) -> int:
 
 # ------------------------------------------------------------------ machines: what each gives
 def devices_status(cfg: dict, home: Path, docker: Docker) -> List[dict]:
-    """The enrolled devices as the life's registry and its coordinator (the life's own process) see them."""
+    """The enrolled devices as the life's registry and the coordinator see them."""
     text = docker.output(as_life_command(cfg, home, docker, ["python", "-m", "brain.distributed", "status", "--json"],
                                          cwd="/opt/hbp/code", interactive=False), check=False)
     try:

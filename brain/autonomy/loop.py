@@ -134,19 +134,20 @@ class AutonomyLoop:
 
     # ------------------------------------------------------------------- awake
     def observe_surprise(self, outputs: Dict[str, torch.Tensor], stream: str = "world",
-                         surprise: Optional[float] = None) -> bool:
+                         surprise: Optional[float] = None, segment: bool = True) -> bool:
         """Feed prediction error to curiosity and segmentation; report a boundary.
 
         ``surprise``: as a live session measured it (how wrong the last moment's prediction
         was about this one, graded as training grades it: ``InteractionSession.last_surprise``).
-        Without one, this moment's passive prediction against its own workspace."""
+        Without one, this moment's passive prediction against its own workspace. ``segment``:
+        False when the segmenter has already heard it (the session's own, which it shares)."""
         if surprise is None:
             predicted = self.model.cerebellum.predict_next_passive(
                 outputs.get("cerebellum_input", outputs["memory"]))  # connectome
             surprise = float(self.model.cerebellum.surprise(predicted, outputs["workspace"]).mean())
         self.last_surprise = float(surprise)
         self.curiosity.observe(stream, self.last_surprise)
-        return self.segmenter.observe(self.last_surprise)
+        return self.segmenter.observe(self.last_surprise) if segment else False
 
     # -------------------------------------------------------------- unprompted
     def _passages(self, text: str) -> List[str]:
@@ -179,11 +180,14 @@ class AutonomyLoop:
         if self.pending_question is not None and transcript > self._asked_at_turn:
             self.pending_question = None           # someone spoke since it asked
         text = self.passages.popleft() if self.passages else ""
-        outputs = session.perceive(text)
+        shared = self.segmenter is getattr(session, "segmenter", None)
+        boundaries = self.segmenter.boundaries
+        outputs = session.perceive(text)          # which writes an episode at a boundary
         if text:
             self.last_heard = text
         surprise = getattr(session, "last_surprise", None)
-        boundary = self.observe_surprise(outputs, surprise=surprise)
+        boundary = self.observe_surprise(outputs, surprise=surprise, segment=not shared)
+        boundary = boundary or self.segmenter.boundaries > boundaries
         if self.last_decision is not None:
             self.curiosity.observe(f"action:{self.last_decision.action}", self.last_surprise)
         if text and self.library is not None and self.reading:

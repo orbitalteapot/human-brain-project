@@ -73,9 +73,10 @@ def _choose(loop, action):
 
 def test_an_unprompted_moment_goes_through_the_session_and_does_what_it_chose(tiny, tmp_path):
     session, loop = _live(tiny, tmp_path)
-    steps = session.state.steps
+    steps, heard = session.state.steps, len(session.segmenter.history)
     done = loop.unprompted(session)
     assert session.state.steps == steps + 1                  # the conversation's own trace
+    assert len(session.segmenter.history) == heard + 1       # its segmenter hears each moment once
     assert done["action"] in ACTIONS and loop.awake_steps == 1
     assert done["action"] not in ("consult", "use_tool", "think")    # what it cannot carry out
     _choose(loop, "read")
