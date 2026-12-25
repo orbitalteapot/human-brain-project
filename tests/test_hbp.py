@@ -479,14 +479,16 @@ def test_restore_on_a_new_machine_brings_the_settings_back_first(tmp_path, monke
 
 
 class FailingBuild(hbp.Docker):
-    """A docker whose builds fail, as a build that could not fetch torch does."""
+    """A docker whose builds fail, as a build that could not fetch torch does (``fail``: the
+    image whose build fails; every build by default)."""
 
-    def __init__(self):
+    def __init__(self, fail=""):
         super().__init__(dry=True)
+        self.fail = fail
 
     def run(self, command, check=True, input=None, capture=False, cwd=None):
         self.ran.append(list(command))
-        code = 1 if command[:2] == ["docker", "build"] else 0
+        code = 1 if command[:2] == ["docker", "build"] and self.fail in command[-1] else 0
         if check and code:
             raise AssertionError("build() must look at the code itself")
         return subprocess.CompletedProcess(command, code, "", "")
@@ -500,12 +502,15 @@ def test_the_worlds_image_is_built_on_the_code_free_stage(monkeypatch):
     hbp.build(_cfg("all", variant="cpu"), docker, ["spark", "world", "gpu"])
     builds = [c for c in docker.ran if c[:2] == ["docker", "build"]]
     tags = [c[c.index("-t") + 1] for c in builds]
-    assert tags == ["hbp:cpu", "hbp-deps:cpu", "hbp-world:cpu"]
+    assert tags == ["hbp:cpu-next", "hbp-deps:cpu-next", "hbp-world:cpu-next"]
     assert builds[1][builds[1].index("--target") + 1] == "deps"
-    assert "HBP_DEPS_IMAGE=hbp-deps:cpu" in builds[2] and "HBP_IMAGE=hbp:cpu" in builds[2]
+    assert "HBP_DEPS_IMAGE=hbp-deps:cpu-next" in builds[2] and "HBP_IMAGE=hbp:cpu-next" in builds[2]
+    # Only when all are built does each take its name.
+    assert [c[2:] for c in docker.ran if c[:2] == ["docker", "tag"]] == [
+        ["hbp:cpu-next", "hbp:cpu"], ["hbp-deps:cpu-next", "hbp-deps:cpu"], ["hbp-world:cpu-next", "hbp-world:cpu"]]
     docker = hbp.Docker(dry=True)
     hbp.build(_cfg("spark", variant="gpu"), docker, ["spark"])          # no world here: no deps image
-    assert [c[c.index("-t") + 1] for c in docker.ran if c[:2] == ["docker", "build"]] == ["hbp:gpu"]
+    assert [c[c.index("-t") + 1] for c in docker.ran if c[:2] == ["docker", "build"]] == ["hbp:gpu-next"]
     world = (REPO / "deploy" / "container" / "Dockerfile.world").read_text()
     stages = [line.split()[1] for line in world.splitlines() if line.startswith("FROM ")]
     assert stages == ["${HBP_IMAGE}", "${HBP_DEPS_IMAGE}", "system"]
@@ -549,6 +554,13 @@ def test_a_build_that_fails_says_what_to_do(monkeypatch):
         assert "--torch-index pypi" not in str(stopped.value) and "--ca-file" in str(stopped.value)
     with pytest.raises(SystemExit, match="hbp-anchors:local did not build"):
         hbp.build(cfg, FailingBuild(), ["anchors"])
+    # The world's image stops (Debian's mirror out of reach): nothing takes its name, the
+    # ones built before it are let go, and what runs stays as it was.
+    docker = FailingBuild(fail="hbp-world")
+    with pytest.raises(SystemExit, match="hbp-world:cpu did not build"):
+        hbp.build(cfg, docker, ["spark", "world"])
+    assert not [c for c in docker.ran if c[:2] == ["docker", "tag"]]
+    assert [c[-1] for c in docker.ran if c[:3] == ["docker", "image", "rm"]] == ["hbp:cpu-next", "hbp-deps:cpu-next"]
 
 
 def test_root_as_the_owner_is_refused_before_a_build_not_after(tmp_path, monkeypatch):

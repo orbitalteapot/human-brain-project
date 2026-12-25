@@ -897,12 +897,19 @@ def build_failed(cfg: dict, image: str, code: int) -> str:
 
 def build(cfg: dict, docker: Docker, roles: Sequence[str], dirty: bool = False, ca_file: Optional[str] = None,
           no_cache: bool = False) -> None:
+    """This machine's images, all or none: each is built under a NEXT tag and takes its own
+    name only when every one has built, so a build that stops half-way (the network, the disk)
+    leaves the images that run, and the next ./hbp up, as they were."""
     var = variant(cfg)
+    built: List[str] = []
 
     def run(command: List[str], image: str) -> None:
-        code = docker.run(command, check=False).returncode
+        code = docker.run([*command, "-t", f"{image}{NEXT}"], check=False).returncode
         if code != 0:
+            for done in built:                       # the ones built before it: not taken into use
+                docker.run(["docker", "image", "rm", f"{done}{NEXT}"], check=False, capture=True)
             raise SystemExit(build_failed(cfg, image, code))
+        built.append(image)
 
     secret = ["--secret", f"id=ca,src={ca_file}"] if ca_file else []
     extra = ["--no-cache"] if no_cache else []
@@ -922,19 +929,26 @@ def build(cfg: dict, docker: Docker, roles: Sequence[str], dirty: bool = False, 
                       "--build-arg", f"BASE={cfg.get('base') or DEFAULT_BASE}",
                       "--build-arg", f"VARIANT={var}", "--build-arg", f"TORCH_INDEX={index}"]
             run(["docker", "build", *extra, *secret, *common, "--build-arg", f"HBP_SOURCE={source}",
-                 "-t", f"hbp:{var}", str(context)], f"hbp:{var}")
+                 str(context)], f"hbp:{var}")
             if "world" in roles:             # the same without the code (cached): the world's base
-                run(["docker", "build", "--quiet", *secret, *common, "--target", "deps", "-t", f"hbp-deps:{var}",
-                     str(context)], f"hbp-deps:{var}")
+                run(["docker", "build", "--quiet", *secret, *common, "--target", "deps", str(context)],
+                    f"hbp-deps:{var}")
         if "world" in roles:
             empty = Path(scratch) / "empty"
             empty.mkdir()
             run(["docker", "build", *extra, *secret, "-f", str(DEPLOY / "container" / "Dockerfile.world"),
-                 "--build-arg", f"HBP_IMAGE=hbp:{var}", "--build-arg", f"HBP_DEPS_IMAGE=hbp-deps:{var}",
-                 "-t", f"hbp-world:{var}", str(empty)], f"hbp-world:{var}")
+                 "--build-arg", f"HBP_IMAGE=hbp:{var}{NEXT}", "--build-arg", f"HBP_DEPS_IMAGE=hbp-deps:{var}{NEXT}",
+                 str(empty)], f"hbp-world:{var}")
         if "anchors" in roles:
-            run(["docker", "build", *extra, "-f", str(DEPLOY / "container" / "Dockerfile.anchors"),
-                 "-t", "hbp-anchors:local", str(DEPLOY)], "hbp-anchors:local")
+            run(["docker", "build", *extra, "-f", str(DEPLOY / "container" / "Dockerfile.anchors"), str(DEPLOY)],
+                "hbp-anchors:local")
+    for image in built:                              # every one built: each takes its name
+        docker.run(["docker", "tag", f"{image}{NEXT}", image])
+        docker.run(["docker", "image", "rm", f"{image}{NEXT}"], check=False, capture=True)
+
+
+#: The suffix an image is built under until every image of the build is there.
+NEXT = "-next"
 
 
 def images_for(cfg: dict) -> List[str]:
