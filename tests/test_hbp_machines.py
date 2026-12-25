@@ -420,3 +420,15 @@ def test_check_says_plainly_that_the_code_writer_is_off():
     cfg["roles"] = ["spark"]
     cfg["spark"]["gateway"] = "gpupc"
     assert hbp.code_writer_off(cfg) == ""                       # the relay's rows say it, from the gateway PC
+
+
+
+def test_a_core_shard_alone_has_no_gpu_plan_row(monkeypatch):
+    """On the rehearsal's shard (--hosts none) ./hbp check said "GPU plan (32gb): : ~0 GB
+    estimated": a plan of no hosts. Its night measures its card itself."""
+    cfg = hbp.defaults()
+    cfg["roles"] = ["gpu"]
+    cfg["gpu"].update(card="32gb", hosts="none")
+    report = hbp.Report()
+    hbp.check_card(cfg, report)
+    assert report.rows == []

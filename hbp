@@ -4354,6 +4354,8 @@ def check_card(cfg: dict, report: "Report") -> None:
     card = gpu_card(cfg)
     world = "world" in roles_of(cfg)
     hosts = gpu_hosts(cfg)
+    if not hosts and not world:          # a core shard alone: its night measures its card itself
+        return
     have = card_memory_gb()
     fits, need, usable = plan.card_fits(card, hosts, world, memory_gb=have)
     what = ", ".join(hosts) + (" and the world" if world else "")
