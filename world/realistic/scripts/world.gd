@@ -988,22 +988,6 @@ func thing_position(t) -> Vector3:
 	return Vector3(t.x, t.y, t.z)
 
 
-func _obj_point(kind: String, obj) -> Vector2:
-	match kind:
-		"thing":
-			var p = thing_position(obj)
-			return Vector2(p.x, p.y)
-		"furniture":
-			return obj["center"]
-		"door", "window", "mirror":
-			return (obj["a"] + obj["b"]) * 0.5
-		"light":
-			return obj["switch"]
-		"agent":
-			return Vector2(obj.x, obj.y)
-	return Vector2.ZERO
-
-
 func reach(a, kind: String, obj) -> Vector2:
 	# (distance from the body's centre, angle from straight ahead) to an object.
 	var p = Vector2(a.x, a.y)
