@@ -98,6 +98,7 @@ import importlib.util
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -2286,6 +2287,9 @@ def _plain_fields(report: Report) -> None:
 
 
 # ------------------------------------------------------------------ two accounts
+#: In containers, the command that runs the life pass in a life container instead of
+#: ``deploy/as_life.py`` (./hbp sets it for the one withdrawal: deploy/container/bridge.py).
+AS_LIFE_ENV = "HBP_AS_LIFE"
 #: Seconds the owner's withdraw waits for one answer of the record's writer (a record
 #: pass rewrites every day file and scans the folder) and the largest answer it reads.
 WRITER_SECONDS = 6 * 3600.0
@@ -2337,8 +2341,14 @@ class LifeRunner:
             raise LifePassFailed(f"there is no account {self.account} to run the life pass as "
                                  f"(--life-account)") from None
         # In this checkout (--cwd), so that -m imports this code, never the life's clone.
-        wrapper = [self.python, str(self.code / "deploy" / "as_life.py"), "--account", self.account,
-                   "--cwd", str(self.code), *([] if self.sandbox else ["--no-sandbox"])]
+        via = os.environ.get(AS_LIFE_ENV, "").strip()
+        if via:
+            # In containers (./hbp participants withdraw): the way to a fresh life container
+            # that ./hbp holds open for this one withdrawal (deploy/container/bridge.py).
+            wrapper = [*shlex.split(via), "--account", self.account, "--cwd", str(self.code)]
+        else:
+            wrapper = [self.python, str(self.code / "deploy" / "as_life.py"), "--account", self.account,
+                       "--cwd", str(self.code), *([] if self.sandbox else ["--no-sandbox"])]
         return [*wrapper, "--", "env", f"HOME={home}", "PYTHONDONTWRITEBYTECODE=1", *args]
 
     def execute(self, command: List[str], payload: str) -> Tuple[int, str]:
