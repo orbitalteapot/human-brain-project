@@ -30,9 +30,9 @@ names stripped, every look-up in the research record (**[docs/computer.md](compu
 
 ```bash
 python system_check.py --role spark --world ws://worldpc:8800 --preset spark-donor \
-    --modalities text,hearing,scene                    # green/red, with the fix for each red
+    --modalities text,hearing,vision,scene                    # green/red, with the fix for each red
 python run_life.py --world ws://worldpc:8800 --checkpoint checkpoints/life.pt \
-    --preset spark-donor --modalities text,hearing,scene --corpora corpora --port 8080
+    --preset spark-donor --modalities text,hearing,vision,scene --corpora corpora --port 8080
 ```
 
 Its infancy (days 0-2) is lived accelerated in the fast reference house — the same rooms,

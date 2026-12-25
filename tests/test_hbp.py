@@ -379,11 +379,14 @@ def test_enrol_says_what_comes_next_whether_the_life_ran_or_not(tmp_path, monkey
     assert "Then: ./hbp up (it knows you from its first moment)" in capsys.readouterr().out
     assert not any(" stop " in " ".join(c) + " " for c in ran)
     assert any("scripts/enrol_owner.py" in c and "--avatar" in c for c in ran)
+    # The door first: the GPU PC's feature host reaches the enrolment's speaker model only through it.
+    door = next(i for i, c in enumerate(ran) if c[-4:] == ["up", "-d", "--no-deps", "door"])
+    assert door < next(i for i, c in enumerate(ran) if "scripts/enrol_owner.py" in c)
     monkeypatch.setattr(hbp, "running", lambda *a: True)
     _, ran = _run(tmp_path, monkeypatch, "enrol", "--voice", str(voice))
     out = capsys.readouterr().out
     assert "Stopping the life" in out and "Start it again: ./hbp up" in out
-    assert any(c[-3:] == ["stop", "coordinator", "life"] for c in ran)
+    assert any(c[-2:] == ["stop", "life"] for c in ran)
 
 
 def test_in_the_containers_the_registry_says_the_owners_next_command_not_a_path(tmp_path, monkeypatch, capsys):
@@ -1127,12 +1130,15 @@ def test_the_composed_services_keep_their_boundaries(tmp_path):
     assert {m["target"]: m["read_only"] for m in services["page"]["volumes"]}["/srv/hbp/research"]
     assert services["door"]["network_mode"] == "host" and services["door"]["user"] == "101:101"
     assert networks["record"]["internal"] is True and set(services["record-jobs"]["networks"]) == {"record"}
-    assert services["coordinator"]["network_mode"] == "service:life"
+    # The life is its own device coordinator (brain/remote.py): nothing else listens on 47475 in its
+    # network namespace, where the life would lose the port, and its teacher with it.
+    assert "coordinator" not in services
+    assert not [n for n, s in services.items() if s.get("network_mode") == "service:life" and n != "owner-live"]
     # Each container its own tokens: only the life mounts the life's home; only the writer,
     # the record's jobs and its tools the record; only the owner's tools the owner's folder.
     mounting = lambda volume: {n for n, s in services.items()                       # noqa: E731
                                for m in s.get("volumes") or [] if m.get("source") == volume}
-    assert mounting("life-home") == {"life", "coordinator", "fetch", "provision-spark"}
+    assert mounting("life-home") == {"life", "fetch", "provision-spark"}
     assert mounting("record") == {"writer", "page", "web-names", "record-jobs", "owner", "owner-live", "record-tool",
                                   "record-net", "provision-spark"}
     assert mounting("record-home") == {"record-jobs", "record-tool", "record-net", "provision-spark"}
@@ -1343,6 +1349,16 @@ def test_fetch_downloads_models_but_nothing_for_the_house(tmp_path, monkeypatch,
     assert any("scripts/fetch_models.py --role spark" in line for line in said)
     assert any("scripts/fetch_models.py --role gpu-pc" in line for line in said)
     assert "./hbp compose restart world" in capsys.readouterr().out
+    # The books its nights replay come with the models (consolidation stops without ordinary
+    # text, brain/agency/sleep.py), as the life's account into its own clone; --corpora adds
+    # the speech, --no-corpora fetches neither.
+    books = [line for line in said if "scripts/fetch_corpora.py" in line]
+    assert books == [line for line in books if f"--user {hbp.LIFE_UID}:{hbp.LIFE_UID}" in line] and len(books) == 1
+    assert books[0].endswith(f"--root {hbp.LIFE_REPO}/corpora --text")
+    for flag, wanted in (("--corpora", ["--all"]), ("--no-corpora", [])):
+        _, ran = _run(tmp_path, monkeypatch, "fetch", flag)
+        assert [line.rsplit(" ", 1)[-1:] for line in (" ".join(w) for w in ran)
+                if "scripts/fetch_corpora.py" in line] == ([wanted] if wanted else [])
 
 
 def test_fetch_with_the_cpu_preset_has_nothing_to_fetch_and_says_so(tmp_path, monkeypatch, capsys):

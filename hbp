@@ -2,7 +2,7 @@
 """The owner's one command: every part of the life as containers (docs/setup.md).
 
     ./hbp setup spark            # once per machine: asks only what it must, builds the images
-    ./hbp fetch                  # once, with the internet: the models (and corpora)
+    ./hbp fetch                  # once, with the internet: the models, and the books its nights read
     ./hbp up                     # folders, owners, tokens and keys, then everything starts
 
 Roles: spark (the DGX Spark: the life, its record, its pages, the schedules), world (the
@@ -108,8 +108,11 @@ def defaults() -> dict:
         "torch_index": "",                   # "" = PyPI (CUDA) for gpu, PyTorch's CPU index for cpu; "pypi"
         "bind": "0.0.0.0",
         # gateway: the PC that runs its computer's gateway (name or address), when not this one.
+        # modalities: its senses. With vision it sees the rendered house (the mirror, a film on the
+        # television) through the GPU PC's DINOv2; the memory plans of the Spark presets count all
+        # three senses (brain/hardware.py).
         "spark": {"address": "", "world": "", "anchors": "", "gateway": "", "preset": "spark-donor",
-                  "modalities": "text,hearing,scene", "life_args": "", "home_names": "",
+                  "modalities": "text,hearing,vision,scene", "life_args": "", "home_names": "",
                   "self_change_sandbox": True, "battery": True,
                   # The life's GPU: through CDI where Docker and the toolkit have it (gpu_cdi, the
                   # default), else NVIDIA's runtime hook; what setup found and why (life_gpu, _why).
@@ -414,6 +417,9 @@ def compose_env(cfg: dict, home: Path, docker_nets: Iterable[str] = ()) -> Dict[
         "HBP_DOOR_HEALTH": DOOR_HEALTH,
         "HBP_ANCHOR_RELAY": ANCHOR_RELAY,
         "HBP_LIFE_CDI_DEVICE": CDI_DEVICE,
+        # The writer judges a night's report by the life's own night (its --window, if the
+        # owner moved it), not the default the two would otherwise each assume.
+        "HBP_NIGHT_WINDOW": life_option(cfg, "--window") or "",
         "HBP_GATE_MEMORY": cfg["spark"].get("gate_memory") or "16g",
         "HBP_GATE_CPUS": cfg["spark"].get("gate_cpus") or "4",
         **relay,
@@ -440,9 +446,26 @@ def world_args(cfg: dict) -> str:
     return " ".join(words)
 
 
+#: The life's senses when the settings name none (hbp.json's spark.modalities).
+LIFE_MODALITIES = "text,hearing,vision,scene"
+
+
+def life_option(cfg: dict, flag: str) -> Optional[str]:
+    """The value the owner's ``--life-args`` give ``flag`` (``--window 23:30-04:00`` or
+    ``--window=...``; the last one counts, as argparse takes it), else None."""
+    value = None
+    words = shlex.split(cfg["spark"].get("life_args") or "")
+    for i, word in enumerate(words):
+        if word == flag and i + 1 < len(words):
+            value = words[i + 1]
+        elif word.startswith(flag + "="):
+            value = word.split("=", 1)[1]
+    return value
+
+
 def life_env(cfg: dict) -> Dict[str, object]:
     spark = cfg["spark"]
-    words = ["--preset", spark.get("preset") or "spark-donor", "--modalities", spark.get("modalities") or "text",
+    words = ["--preset", spark.get("preset") or "spark-donor", "--modalities", spark.get("modalities") or LIFE_MODALITIES,
              "--corpora", "corpora", "--host", "0.0.0.0", "--port", "8080",
              "--owner", cfg["owner"].get("avatar") or "Owner",
              "--being-token-file", "/srv/hbp/life/.config/hbp/world-being-token"]
@@ -2024,7 +2047,7 @@ def add_here(args) -> int:
 
 # ------------------------------------------------------------------ machines: what each gives
 def devices_status(cfg: dict, home: Path, docker: Docker) -> List[dict]:
-    """The enrolled devices as the life's registry and the coordinator see them."""
+    """The enrolled devices as the life's registry and its coordinator (the life's own process) see them."""
     text = docker.output(as_life_command(cfg, home, docker, ["python", "-m", "brain.distributed", "status", "--json"],
                                          cwd="/opt/hbp/code", interactive=False), check=False)
     try:
@@ -2218,7 +2241,7 @@ def withdraw(cfg: dict, home: Path, docker: Docker, words: List[str]) -> int:
     import bridge                                                   # noqa: E402 — deploy/container/bridge.py
 
     if running(cfg, home, docker, "life"):
-        print("The life is running: stop it first (./hbp compose stop life coordinator), keep the writer "
+        print("The life is running: stop it first (./hbp compose stop life), keep the writer "
               "running, then withdraw again.", file=sys.stderr)
         return 1
     with tempfile.TemporaryDirectory(prefix="hbp-bridge-") as folder:
@@ -2275,10 +2298,14 @@ def cmd_enrol(args) -> int:
     was_running = running(cfg, home, docker, "life")
     if was_running:
         print("Stopping the life for the enrolment (it saves itself) ...")
-        docker.run([*compose(cfg, home, role_profiles(cfg)), "stop", "coordinator", "life"])
+        docker.run([*compose(cfg, home, role_profiles(cfg)), "stop", "life"])
     voice = Path(args.voice).expanduser().resolve()
     if not voice.is_file():
         raise SystemExit(f"no recording at {voice} (a WAV of 10-30 s of the person speaking)")
+    # The voice print is made by the speaker model on the GPU PC's feature host, which reaches
+    # the enrolment (in the life's place on its network, port 47476) only through the door:
+    # before the first ./hbp up nothing else would have started it.
+    docker.run([*compose(cfg, home, role_profiles(cfg)), "up", "-d", "--no-deps", "door"], check=False)
     with tempfile.TemporaryDirectory(prefix="hbp-enrol-") as folder:
         os.chmod(folder, 0o755)
         copy = Path(folder) / "voice.wav"
@@ -2623,9 +2650,13 @@ def cmd_fetch(args) -> int:
     if "spark" in roles:
         code |= docker.run([*base, "fetch", "run", "python", "scripts/fetch_models.py", "--role", "spark",
                             "--preset", cfg["spark"].get("preset") or "spark-donor"], check=False).returncode
-        if args.corpora:
+        # The books its nights need: consolidation replays what it knew and measures whether it
+        # forgot on ordinary text, and stops without any (brain/agency/sleep.py); the daily
+        # battery reads it too. --corpora adds the speech; --no-corpora fetches neither.
+        corpora = ["--all"] if args.corpora else [] if args.no_corpora else ["--text"]
+        if corpora:
             code |= docker.run([*base, "--user", f"{LIFE_UID}:{LIFE_UID}", "fetch", "run", "python",
-                                "scripts/fetch_corpora.py", "--root", f"{LIFE_REPO}/corpora", "--all"],
+                                "scripts/fetch_corpora.py", "--root", f"{LIFE_REPO}/corpora", *corpora],
                                check=False).returncode
     if "gpu" in roles:
         hosts = gpu_hosts(cfg)
@@ -2672,7 +2703,7 @@ def cmd_update(args) -> int:
     if note:
         print(f"NOTE: {note}", file=sys.stderr)
     if "spark" in roles_of(cfg):
-        docker.run([*compose(cfg, home, role_profiles(cfg)), "stop", "coordinator", "life"], check=False)
+        docker.run([*compose(cfg, home, role_profiles(cfg)), "stop", "life"], check=False)
         print("What it changed in itself (its newest commits):")
         docker.run(as_life_command(cfg, home, docker, ["git", "-C", LIFE_REPO, "--no-pager", "log", "--oneline",
                                                        "-10"], interactive=False), check=False)
@@ -3563,7 +3594,7 @@ def cmd_check(args) -> int:
         print("\nsystem_check.py in the owner's container" + (" (in the life's network)" if live else "") + ":")
         command = ["python", "/opt/hbp/code/system_check.py", "--role", "spark",
                    "--plan", cfg["spark"].get("preset") or "spark-donor",
-                   "--modalities", cfg["spark"].get("modalities") or "text,hearing,scene",
+                   "--modalities", cfg["spark"].get("modalities") or LIFE_MODALITIES,
                    "--gate-memory", cfg["spark"].get("gate_memory") or "16g", "--record-root", "/srv/hbp/research",
                    "--record-socket", "/run/hbp-record/record.sock", "--web-socket", "/run/hbp-web/web.sock",
                    "--checkpoint", "/srv/hbp/research/.disk", "--no-color"]
@@ -3577,6 +3608,13 @@ def cmd_check(args) -> int:
                     command += [flag, f"/srv/hbp/owner/.config/hbp/{name}"]
         code |= docker.run(owner_command(cfg, home, command, live=live, interactive=False, workdir="/opt/hbp/code"),
                            check=False).returncode
+        if live:
+            # Its devices are the life's (its ~/.brain: the registry, and the status its own
+            # coordinator writes), which no other container sees: their checks run there.
+            print("\nIts devices, as the life sees them (system_check.py in the life's container):")
+            devices = exec_in(cfg, home, docker, "life", life_device_check(cfg))
+            print((devices.stdout or "").rstrip() or (devices.stderr or "").strip()[-2000:])
+            code |= devices.returncode
     if "spark" in roles:
         # The room the core has to grow, measured on the Spark now (brain/growth/budget.py).
         print("\nRoom to grow (python -m brain.growth room):")
@@ -3585,6 +3623,19 @@ def cmd_check(args) -> int:
         print("\n./hbp check: " + ("all green." if not code else
                                     "not green yet: each red line above has its fix under it, or in its words."))
     return code
+
+
+#: The checks of the life's devices: its teacher's host, its feature hosts, its aux brains.
+DEVICE_CHECKS = "teacher host,feature hosts,aux brains"
+
+
+def life_device_check(cfg: dict) -> List[str]:
+    """system_check.py's device checks, run as the life in its container (./hbp check): the
+    registry and the coordinator's status are in its home, where nothing else looks."""
+    return ["python", "/opt/hbp/code/system_check.py", "--role", "spark", "--only", DEVICE_CHECKS,
+            "--preset", cfg["spark"].get("preset") or "spark-donor",
+            "--modalities", cfg["spark"].get("modalities") or LIFE_MODALITIES,
+            "--checkpoint", f"{LIFE_REPO}/checkpoints/life.pt", "--no-color"]
 
 
 # ------------------------------------------------------------------ growing the core
@@ -3634,7 +3685,7 @@ def check_card(cfg: dict, report: "Report") -> None:
 
 
 SERVICES_BY_PROFILE = {
-    "spark": ("life", "coordinator", "writer", "page", "door", "web-names", "record-jobs"),
+    "spark": ("life", "writer", "page", "door", "web-names", "record-jobs"),
     "gateway": ("web-net", "gateway", "searxng"), "web-relay": ("web-relay",),
     "world": ("world",), "people": ("people",), "library": ("library",), "gpu": ("asr",),
     "features": ("features",), "teacher": ("teacher",), "anchors": ("anchors",),
@@ -3680,7 +3731,8 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--address", default="", help="spark: this Spark's name or address for the devices")
     s.add_argument("--preset", default="", help="spark: the brain's preset (spark-donor; spark-max for the "
                                                "largest that fits, with a 32 GB and a 16 GB GPU PC: docs/hardware.md)")
-    s.add_argument("--modalities", default="", help="spark: text,hearing,scene (add ,vision to see)")
+    s.add_argument("--modalities", default="", help=f"spark: its senses ({LIFE_MODALITIES}; leave out vision and "
+                                                     "it does not see)")
     s.add_argument("--life-args", default=None, help="spark: more options for run_life.py")
     s.add_argument("--self-change-sandbox", action=argparse.BooleanOptionalAction, default=None,
                    help="spark: the self-change gate's own sandbox in the life's container (on by default: "
@@ -3748,7 +3800,10 @@ def parser() -> argparse.ArgumentParser:
 
     f = common(sub.add_parser("fetch", help="once, with the internet: models into the models volume; world: "
                                             "your own files in world/realistic/assets/ into its assets volume"))
-    f.add_argument("--corpora", action="store_true", help="spark: the books and speech too (fetch_corpora.py --all)")
+    f.add_argument("--corpora", action="store_true", help="spark: the speech too, beside the books its nights need "
+                                                          "(fetch_corpora.py --all)")
+    f.add_argument("--no-corpora", action="store_true", help="spark: not even the books (its nights then cannot "
+                                                             "consolidate: put a text corpus in its corpora/ yourself)")
     f.add_argument("--ca-file", default=None)
     f.set_defaults(func=cmd_fetch)
 
