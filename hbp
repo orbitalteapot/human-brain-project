@@ -1077,8 +1077,15 @@ def cmd_setup(args) -> int:
         print(f"NOTE: {note}", file=sys.stderr)
     render(cfg, home, docker_subnets(docker))
     if not args.no_build:
-        build(cfg, docker, every + (["anchors"] if "anchors" in roles else []), dirty=args.dirty,
-              ca_file=args.ca_file)
+        # Built when one is missing, or when what goes into them was given now. Setting up
+        # again to change a setting (the life's options, the anchors' machine) builds nothing.
+        missing = missing_images(cfg, docker)
+        if missing or docker.dry or args.dirty or args.base or args.torch_index:
+            build(cfg, docker, every + (["anchors"] if "anchors" in roles else []), dirty=args.dirty,
+                  ca_file=args.ca_file)
+        else:
+            print(f"The images are here already ({', '.join(images_for(cfg))}): not built again (./hbp build "
+                  f"builds them again; ./hbp update takes a new commit into them and the life's clone).")
         # The volumes' folders, tokens and keys now, so that what goes to the other machines
         # (the world's being token, the Spark's anchor key) is there before anything starts.
         provision(cfg, home, docker)

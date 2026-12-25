@@ -332,6 +332,31 @@ def test_setup_again_asks_nothing_it_has_asked_before(tmp_path, monkeypatch):
     assert len(asked) == 1
 
 
+def test_setup_again_builds_nothing_when_the_images_are_there(tmp_path, monkeypatch, capsys):
+    built, ran = [], []
+
+    class Quiet(hbp.Docker):                      # a Docker that runs nothing, and is not a dry run
+        def run(self, command, check=True, input=None, capture=False, cwd=None):
+            ran.append(list(command))
+            return subprocess.CompletedProcess(command, 0, "", "")
+
+        def output(self, command, check=True):
+            return ""
+
+    monkeypatch.setenv("HBP_HOME", str(tmp_path / "hbp"))
+    monkeypatch.setattr(hbp, "Docker", Quiet)
+    monkeypatch.setattr(hbp, "build", lambda *a, **k: built.append(k))
+    monkeypatch.setattr(hbp, "missing_images", lambda cfg, docker: ["hbp:cpu"])
+    assert hbp.main(["setup", "all", "--yes", "--owner-name", "Kari", "--cpu", "--owner-uid", "1000"]) == 0
+    assert len(built) == 1
+    monkeypatch.setattr(hbp, "missing_images", lambda cfg, docker: [])
+    assert hbp.main(["setup", "all", "--life-args", "--accelerated-days 1"]) == 0
+    assert len(built) == 1 and "not built again" in capsys.readouterr().out
+    assert any("provision-spark" in c for c in ran)          # provisioned all the same
+    assert hbp.main(["setup", "all", "--torch-index", "pypi"]) == 0      # what goes into them: built
+    assert len(built) == 2
+
+
 class FailingBuild(hbp.Docker):
     """A docker whose builds fail, as a build that could not fetch torch does."""
 
