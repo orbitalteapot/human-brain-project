@@ -27,6 +27,7 @@
   "tests/test_continuity.py": 54.22,
   "tests/test_conversation.py": 102.31,
   "tests/test_core.py": 3.15,
+  "tests/test_core_night.py": 38.0,
   "tests/test_core_pipeline.py": 12.0,
   "tests/test_data.py": 10.89,
   "tests/test_dead_parameters.py": 57.87,

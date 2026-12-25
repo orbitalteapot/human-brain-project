@@ -174,10 +174,17 @@ def test_the_partition_follows_the_shares():
 def test_the_being_cannot_reach_the_core_across_machines():
     from brain.guard.selfchange import is_protected
 
-    for name in ("pipeline.py", "corelink.py", "__main__.py"):
+    for name in ("pipeline.py", "corelink.py", "lifecore.py", "__main__.py"):
         assert is_protected(f"brain/regionparallel/{name}")
+    # The budget across machines and the growth operations that read it, too.
+    for name in ("budget.py", "ops.py", "owner.py", "cli.py"):
+        assert is_protected(f"brain/growth/{name}")
     for path in sorted((ROOT / "brain" / "agency").rglob("*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if isinstance(node, ast.ImportFrom) and node.module:
                 assert "regionparallel" not in node.module and "distributed" not in node.module, path
+            if isinstance(node, ast.Import):
+                assert not any("regionparallel" in a.name or "distributed" in a.name for a in node.names), path
+        # Nor does it name the pipeline: its nights take undo points through the trainer.
+        assert "core_pipeline" not in path.read_text(encoding="utf-8"), path

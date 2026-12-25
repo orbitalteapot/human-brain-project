@@ -35,7 +35,7 @@ def roles(resources):
 
 
 def test_it_suggests_what_each_machine_can_run():
-    assert roles(PC32) == ["teacher", "encoders", "gateway"]
+    assert roles(PC32) == ["teacher", "encoders", "core", "gateway"]
     assert roles(PC16) == ["encoders", "gateway"]
     assert roles(CPU) == ["aux", "gateway"]
     assert roles(SPARK) == ["teacher", "encoders", "core", "gateway"]
@@ -47,14 +47,15 @@ def test_it_suggests_what_each_machine_can_run():
 
 def test_the_owner_confirms_and_the_gateway_and_a_core_shard_are_never_assumed(monkeypatch):
     assert hbp.choose_roles(PC32, [], yes=True) == ["teacher", "encoders"]
+    assert hbp.choose_roles(PC32, ["core"], yes=True) == ["core"]
     assert hbp.choose_roles(SPARK, [], yes=True) == ["teacher", "encoders"]
     assert hbp.choose_roles(CPU, ["gateway"], yes=True) == ["gateway"]
     with pytest.raises(SystemExit, match="cannot run teacher"):
         hbp.choose_roles(CPU, ["teacher"], yes=True)
     with pytest.raises(SystemExit, match="no such role"):
         hbp.choose_roles(CPU, ["miner"], yes=True)
-    # Asked one by one at a terminal.
-    answers = iter(["n", "", "y"])
+    # Asked one by one at a terminal (a core shard and the gateway only when answered yes).
+    answers = iter(["n", "", "", "y"])
     monkeypatch.setattr(hbp, "tty", lambda: True)
     monkeypatch.setattr("builtins.input", lambda prompt: next(answers))
     assert hbp.choose_roles(PC32, [], yes=False) == ["encoders", "gateway"]
@@ -97,7 +98,9 @@ def test_add_on_the_machine_sets_up_only_what_was_confirmed(tmp_path, monkeypatc
     cfg = hbp.load(tmp_path / "hbp")
     assert cfg["roles"] == ["gpu"]
     assert cfg["gpu"]["features_join"] == join and cfg["gpu"]["teacher_join"] == join
-    assert hbp.role_profiles(cfg) == ["gpu", "features", "teacher"]
+    # Set up for its own card (32 GB: the teacher and the senses; the speech recogniser is the
+    # world PC's), never the 12 GB plan by default.
+    assert cfg["gpu"]["card"] == "32gb" and hbp.role_profiles(cfg) == ["features", "teacher"]
     mine = json.loads((tmp_path / "hbp" / "machines.json").read_text())["this"]
     assert mine["roles"] == ["teacher", "encoders"] and mine["spark"] == "spark.lan:47475"
     out = capsys.readouterr().out
@@ -136,3 +139,155 @@ def test_nothing_here_scans_the_network_or_reaches_a_machine_by_itself():
     for word in ("nmap", "arp", "ping", "connect(", "ssh", "scp", "broadcast", "ip_network(",
                  "subprocess.Popen", "curl", "wget"):
         assert word not in source, word
+
+
+# ------------------------------------------------------------------ a core shard
+CORE = ["--core-link", "192.168.100.0/24", "--core-iface", "enP2p1s0f1np1", "--core-address", "192.168.100.11"]
+
+
+def test_adding_a_core_shard_on_the_spark_gives_the_life_the_core_link(tmp_path, monkeypatch, capsys):
+    _run(tmp_path, monkeypatch, "setup", "spark", "--yes", "--owner-name", "Kari", "--world", "w",
+         "--no-build", "--cpu", "--owner-uid", "1000")
+    code, _ = _run(tmp_path, monkeypatch, "--dry-run", "add", "spark2", "--roles", "core", *CORE)
+    assert code == 0
+    cfg = hbp.load(tmp_path / "hbp")
+    assert cfg["spark"]["core_shards"] == ["spark2"] and cfg["spark"]["core_address"] == "192.168.100.11"
+    assert "compose.core-life.yaml" in [p.name for p in hbp.compose_files(cfg)]
+    life = (tmp_path / "hbp" / "life.env").read_text()
+    assert "--core-shard spark2 --core-link 192.168.100.0/24 --core-address 192.168.100.11" in life
+    env = (tmp_path / "hbp" / "compose.env").read_text()
+    assert "HBP_CORE_IFACE=enP2p1s0f1np1" in env and "HBP_CORE_ADDRESS=192.168.100.11" in env
+    out = capsys.readouterr().out
+    shard_line = next(l for l in out.splitlines() if "--roles core --core-spark" in l)
+    assert "--core-spark 192.168.100.11" in shard_line
+    assert "--core-address 192.168.100.12" in out            # a free address on the link, suggested
+    machines = json.loads((tmp_path / "hbp" / "machines.json").read_text())
+    assert machines["spark2"]["core_address"] == "192.168.100.12"
+    # ./hbp grow --plan counts it (asked over the core link, in the life's container).
+    code, ran = _run(tmp_path, monkeypatch, "--dry-run", "grow", "--plan")
+    words = ran[-1]
+    assert code == 0 and words[words.index("brain.growth"):][:3] == ["brain.growth", "grow", "--plan"]
+    assert words[words.index("--core-shard") + 1] == "spark2" and "192.168.100.0/24" in words
+    # A second shard joins the same link; the first keeps its address.
+    _run(tmp_path, monkeypatch, "--dry-run", "add", "pc32", "--roles", "core")
+    cfg = hbp.load(tmp_path / "hbp")
+    assert cfg["spark"]["core_shards"] == ["spark2", "pc32"]
+    assert json.loads((tmp_path / "hbp" / "machines.json").read_text())["pc32"]["core_address"] == "192.168.100.13"
+
+
+def test_the_core_link_is_a_private_cable_with_room_for_the_containers(tmp_path, monkeypatch):
+    _run(tmp_path, monkeypatch, "setup", "spark", "--yes", "--owner-name", "Kari", "--world", "w",
+         "--no-build", "--cpu", "--owner-uid", "1000")
+    for link, address, why in (("192.168.100.0/30", "192.168.100.1", "holds only the two machines"),
+                               ("8.8.8.0/24", "8.8.8.8", "not a private network"),
+                               ("10.231.0.0/16", "10.231.0.5", "not a private network of the core's own"),
+                               ("192.168.100.0/24", "192.168.7.1", "not an address on")):
+        with pytest.raises(SystemExit, match=why):
+            _run(tmp_path, monkeypatch, "--dry-run", "add", "x", "--roles", "core", "--core-link", link,
+                 "--core-iface", "eth1", "--core-address", address)
+    with pytest.raises(SystemExit, match="needs the core link"):
+        _run(tmp_path, monkeypatch, "--dry-run", "add", "x", "--roles", "core")
+
+
+def test_add_on_a_shard_sets_up_the_core_shard_service_alone(tmp_path, monkeypatch, capsys):
+    from brain.distributed.devices import Registry
+
+    registry = Registry(tmp_path / "devices.json")
+    join = registry.join_code(registry.add("spark2"), "spark.lan:47475")
+    monkeypatch.setattr(hbp, "machine_resources", lambda: dict(SPARK, host="spark2"))
+    code, _ = _run(tmp_path, monkeypatch, "--dry-run", "add", "--join", join, "--roles", "core", "--yes",
+                   "--no-build", "--core-spark", "192.168.100.11", "--core-link", "192.168.100.0/24",
+                   "--core-iface", "enP2p1s0f1np1", "--core-address", "192.168.100.12")
+    assert code == 0
+    cfg = hbp.load(tmp_path / "hbp")
+    assert cfg["roles"] == ["gpu"] and cfg["gpu"]["core_join"] == join and cfg["gpu"]["hosts"] == "none"
+    assert hbp.role_profiles(cfg) == ["core"] and hbp.gpu_hosts(cfg) == []
+    assert "compose.core-shard.yaml" in [p.name for p in hbp.compose_files(cfg)]
+    env = (tmp_path / "hbp" / "compose.env").read_text()
+    assert "HBP_CORE_SPARK=192.168.100.11" in env and "HBP_CORE_ADDRESS=192.168.100.12" in env
+    with pytest.raises(SystemExit, match="--core-spark"):
+        _run(tmp_path / "again", monkeypatch, "--dry-run", "add", "--join", join, "--roles", "core", "--yes",
+             "--no-build")
+
+
+def test_enrolling_the_gpu_pc_offers_the_spark_the_preset_its_card_serves(tmp_path, monkeypatch, capsys):
+    """The 32 GB card serves the 27B teacher and DINOv2-L, which spark-max expects; with
+    spark-donor the life would ask for the 9B, which no device would host. Set with the
+    owner's confirmation; otherwise said, and not changed."""
+    _run(tmp_path, monkeypatch, "setup", "spark", "--yes", "--owner-name", "Kari", "--world", "w",
+         "--no-build", "--cpu", "--owner-uid", "1000")
+    assert hbp.load(tmp_path / "hbp")["spark"]["preset"] == "spark-donor"
+    monkeypatch.setattr(hbp, "tty", lambda: False)
+    code, _ = _run(tmp_path, monkeypatch, "--dry-run", "add", "pc32", "--roles", "teacher,encoders", "--card", "32gb")
+    assert code == 0 and hbp.load(tmp_path / "hbp")["spark"]["preset"] == "spark-donor"     # not asked: not changed
+    out = capsys.readouterr().out
+    assert "Qwen/Qwen3.5-27B" in out and "./hbp setup spark --preset spark-max" in out
+    _run(tmp_path, monkeypatch, "--dry-run", "pair", "pc32", "--card", "32gb", "--yes")
+    cfg = hbp.load(tmp_path / "hbp")
+    assert cfg["spark"]["preset"] == "spark-max"
+    assert "--preset spark-max" in (tmp_path / "hbp" / "life.env").read_text()
+    # Asked at a terminal: the owner says no.
+    _run(tmp_path, monkeypatch, "setup", "spark", "--preset", "spark-donor", "--no-build")
+    monkeypatch.setattr(hbp, "tty", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda prompt: "n")
+    _run(tmp_path, monkeypatch, "--dry-run", "pair", "pc32", "--card", "32gb")
+    assert hbp.load(tmp_path / "hbp")["spark"]["preset"] == "spark-donor"
+    monkeypatch.setattr("builtins.input", lambda prompt: "")          # Enter: yes
+    _run(tmp_path, monkeypatch, "--dry-run", "pair", "pc32", "--card", "32gb")
+    assert hbp.load(tmp_path / "hbp")["spark"]["preset"] == "spark-max"
+    # The 16 GB world PC serves no teacher: the preset does not follow it.
+    capsys.readouterr()
+    _run(tmp_path, monkeypatch, "--dry-run", "pair", "pc16", "--card", "16gb", "--yes")
+    assert "not the teacher" in capsys.readouterr().out
+    # And on the GPU PC, ./hbp add --join sets its hosts up for its own card, and says what the Spark wants.
+    from brain.distributed.devices import Registry
+
+    registry = Registry(tmp_path / "devices.json")
+    join = registry.join_code(registry.add("pc32"), "spark.lan:47475")
+    monkeypatch.setattr(hbp, "machine_resources", lambda: dict(PC32))
+    _run(tmp_path / "pc", monkeypatch, "--dry-run", "add", "--join", join, "--roles", "teacher,encoders", "--yes",
+         "--no-build")
+    assert hbp.load(tmp_path / "pc" / "hbp")["gpu"]["card"] == "32gb"
+    assert "./hbp pair NAME --card 32gb" in capsys.readouterr().out
+
+
+def test_check_says_reachable_authenticated_and_speed_and_warns_when_slow(tmp_path, monkeypatch):
+    cfg = hbp.defaults()
+    cfg.update(roles=["spark"], variant="cpu")
+    cfg["owner"].update(uid=1000, gid=1000)
+    cfg["nets"] = hbp.choose_nets([])
+    cfg["spark"].update(core_shards=["spark2", "pc32", "gone"], core_link="192.168.100.0/24",
+                        core_iface="eth1", core_address="192.168.100.11")
+    rows = [{"name": "spark2", "reachable": True, "authenticated": True, "speed_gbps": 92.4,
+             "verdict": "a step at the Spark preset would spend ~0.03 s on it per stage boundary (0% of a ~24 s step)"},
+            {"name": "pc32", "reachable": True, "authenticated": True, "speed_gbps": 0.94,
+             "verdict": "too slow to pay: a step at the Spark preset would spend ~3.18 s on it per stage boundary"},
+            {"name": "gone", "reachable": False, "authenticated": False, "detail": "it did not knock within 20 s"}]
+    monkeypatch.setattr(hbp, "core_check_rows", lambda cfg, home, docker: rows)
+    report = hbp.Report()
+    hbp.check_core(cfg, tmp_path, hbp.Docker(dry=True), report)
+    seen = {name: (state, detail) for name, state, detail in report.rows}
+    assert seen["core link to spark2"][0] == "ok"
+    assert seen["core link to spark2"][1].startswith("reachable / authenticated / speed 92.40 Gb/s")
+    assert seen["core link to pc32"][0] == "note" and "WARNING" in seen["core link to pc32"][1]
+    assert "too slow to pay" in seen["core link to pc32"][1]
+    assert seen["core link to gone"][0] == "FAIL" and "not reachable" in seen["core link to gone"][1]
+
+
+def test_status_shows_each_core_shards_stage_and_memory(tmp_path, monkeypatch, capsys):
+    cfg = hbp.defaults()
+    cfg.update(roles=["spark"], variant="cpu")
+    cfg["owner"].update(uid=1000, gid=1000)
+    cfg["nets"] = hbp.choose_nets([])
+    cfg["spark"].update(core_shards=["spark2"], core_link="192.168.100.0/24", core_iface="eth1",
+                        core_address="192.168.100.11")
+    night = {"night": {"decision": "pipeline", "why": "across this Spark and spark2",
+                       "stages": [{"where": "this Spark", "layers": "0-3"}, {"where": "spark2", "layers": "4-27"}],
+                       "shards": [{"name": "spark2", "memory_gb": 128.0, "gpu": True, "unified": True,
+                                   "link": "192.168.100.12"}], "missing": []}}
+    docker = hbp.Docker(dry=True)
+    monkeypatch.setattr(docker, "output", lambda command, check=True: json.dumps(night))
+    lines = hbp.core_status_lines(cfg, tmp_path, docker)
+    text = "\n".join(lines)
+    assert "this Spark          workspace layers 0-3" in text
+    assert "spark2             workspace layers 4-27, 128.0 GB unified GPU" in text

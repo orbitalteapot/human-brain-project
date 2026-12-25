@@ -118,13 +118,20 @@ def defaults() -> dict:
                   # default), else NVIDIA's runtime hook; what setup found and why (life_gpu, _why).
                   "gpu_cdi": True, "life_gpu": "", "life_gpu_why": "", "cdi_dir": "",
                   # The gate container's limits (deploy/compose.yaml, service gate).
-                  "gate_memory": "16g", "gate_cpus": "4"},
+                  "gate_memory": "16g", "gate_cpus": "4",
+                  # Its core shards (./hbp add NAME --roles core): their names, and the core link
+                  # the life reaches them on (deploy/compose.core-life.yaml): the direct cable's
+                  # subnet, this Spark's interface on it and the life's own address there.
+                  "core_shards": [], "core_link": "", "core_iface": "", "core_address": ""},
         "world": {"kind": "godot", "render": "", "asr": "", "library": "", "people": False, "display": "",
                   "args": ""},
         # The GPU PC's card ("32gb", "16gb", "12gb": brain/machines.py GPU_PCS, what each serves)
         # and the GPU hosts it runs ("" = its card's: features, teacher, asr).
         "gpu": {"features_join": "", "teacher_join": "", "teacher_args": "", "asr_args": "", "device": "",
-                "media": "", "card": "", "hosts": "", "preset": ""},
+                "media": "", "card": "", "hosts": "", "preset": "",
+                # A core shard here (deploy/compose.core-shard.yaml): its join code, the Spark's
+                # address on the core link, the link, this machine's interface and address on it.
+                "core_join": "", "core_spark": "", "core_link": "", "core_iface": "", "core_address": ""},
         "anchors": {"key": "", "from": "", "port": 2222},
         # The gateway PC: the Spark's address(es), the only ones it answers (from the join code).
         "gateway": {"from": [], "spark": ""},
@@ -423,6 +430,8 @@ def compose_env(cfg: dict, home: Path, docker_nets: Iterable[str] = ()) -> Dict[
         "HBP_GATE_MEMORY": cfg["spark"].get("gate_memory") or "16g",
         "HBP_GATE_CPUS": cfg["spark"].get("gate_cpus") or "4",
         **relay,
+        # The core link (a core shard here, or the life's way to its shards on the Spark).
+        **core_env(cfg),
         # The gateway PC: its one port, and the Spark's address(es), the only ones it answers.
         "HBP_GATEWAY_PORT": GATEWAY_PORT,
         "HBP_GATEWAY_FROM": ",".join(cfg["gateway"].get("from") or []) if gateway_mode(cfg) == "remote" else "",
@@ -471,6 +480,11 @@ def life_env(cfg: dict) -> Dict[str, object]:
              "--being-token-file", "/srv/hbp/life/.config/hbp/world-being-token"]
     if spark.get("life_args"):
         words += shlex.split(spark["life_args"])
+    if core_on_spark(cfg):
+        # Its nights across its core shards, on the core link only (brain/regionparallel/lifecore.py).
+        for name in spark.get("core_shards") or []:
+            words += ["--core-shard", name]
+        words += ["--core-link", spark["core_link"], "--core-address", spark["core_address"]]
     return {
         "WORLD": "ws://world:8800",
         "CHECKPOINT": "checkpoints/life.pt",
@@ -721,7 +735,157 @@ def compose_files(cfg: dict) -> List[Path]:
         files.append(DEPLOY / "compose.selfchange.yaml")
     if gateway_mode(cfg) == "remote":
         files.append(DEPLOY / "compose.gateway.yaml")
+    if core_on_spark(cfg):
+        files.append(DEPLOY / "compose.core-life.yaml")
+    if core_shard_here(cfg):
+        files.append(DEPLOY / "compose.core-shard.yaml")
     return files
+
+
+# ------------------------------------------------------------------ the core link
+#: The ports the core uses on its link (brain/regionparallel/corelink.py): the Spark's door,
+#: where shards are admitted over TLS-PSK, and the night's rendezvous.
+CORE_PORTS = (47478, 47479)
+
+
+def core_on_spark(cfg: dict) -> bool:
+    """This Spark has core shards, and a core link to reach them on."""
+    spark = cfg["spark"]
+    return "spark" in roles_of(cfg) and bool(spark.get("core_shards")) and bool(spark.get("core_link"))
+
+
+def core_shard_here(cfg: dict) -> bool:
+    return "gpu" in roles_of(cfg) and bool(cfg["gpu"].get("core_join"))
+
+
+def core_env(cfg: dict) -> Dict[str, object]:
+    """HBP_CORE_*: a core shard's settings where one runs here, else the Spark's core link."""
+    if core_shard_here(cfg):
+        gpu = cfg["gpu"]
+        return {"HBP_CORE_JOIN": gpu["core_join"], "HBP_CORE_SPARK": gpu.get("core_spark") or "",
+                "HBP_CORE_LINK": gpu.get("core_link") or "", "HBP_CORE_IFACE": gpu.get("core_iface") or "",
+                "HBP_CORE_ADDRESS": gpu.get("core_address") or ""}
+    spark = cfg["spark"]
+    return {"HBP_CORE_LINK": spark.get("core_link") or "", "HBP_CORE_IFACE": spark.get("core_iface") or "",
+            "HBP_CORE_ADDRESS": spark.get("core_address") or ""}
+
+
+def core_words(cfg: dict) -> List[str]:
+    """The Spark's core shards and link, as python -m brain.growth takes them."""
+    if not core_on_spark(cfg):
+        return []
+    spark = cfg["spark"]
+    words = [w for name in spark.get("core_shards") or [] for w in ("--core-shard", name)]
+    return words + ["--core-link", spark["core_link"], "--core-address", spark["core_address"]]
+
+
+def core_link_settings(link: str, iface: str, address: str, what: str = "this machine") -> Tuple[str, str, str]:
+    """The owner's core link checked: a private network of its own (CIDR), the interface the
+    cable is on, and an address in it — never the life's own networks."""
+    if not link or not iface or not address:
+        raise SystemExit("A core shard needs the core link: --core-link CIDR (the direct cable's own subnet, "
+                         "room for the containers' addresses: a /29 or larger), --core-iface IFACE (the cable's "
+                         f"interface on {what}) and --core-address IP ({what}'s container on it)")
+    try:
+        net = ipaddress.ip_network(link.strip(), strict=False)
+        ip = ipaddress.ip_address(address.strip())
+    except ValueError as error:
+        raise SystemExit(f"the core link: {error}") from None
+    if not (net.is_private or net.is_link_local) or net.overlaps(POOL):
+        raise SystemExit(f"{net} is not a private network of the core's own (and not the containers' {POOL})")
+    if ip not in net or ip in (net.network_address, net.broadcast_address):
+        raise SystemExit(f"{ip} is not an address on {net}")
+    if net.num_addresses < 8:
+        raise SystemExit(f"{net} holds only the two machines; the containers need addresses of their own "
+                         "on the cable too: give it a /29 or larger (192.168.100.0/24, say)")
+    return str(net), iface.strip(), str(ip)
+
+
+def suggest_core_address(link: str, taken: Sequence[str]) -> str:
+    """A free address on the core link for a new shard's container (the owner may give another)."""
+    net = ipaddress.ip_network(link, strict=False)
+    used = {str(a) for a in taken}
+    for host in list(net.hosts())[10:] + list(net.hosts())[:10]:
+        if str(host) not in used:
+            return str(host)
+    raise SystemExit(f"no free address left on {net}")
+
+
+def enrol_core_shard(cfg: dict, home: Path, name: str, args) -> str:
+    """On the Spark: NAME is a core shard; the core link is the owner's (given now, or as set
+    before). Saved and rendered (the life's command line and its core network); returns the
+    address suggested for the shard's container."""
+    spark = cfg["spark"]
+    link, iface, address = core_link_settings(args.core_link or spark.get("core_link") or "",
+                                              args.core_iface or spark.get("core_iface") or "",
+                                              args.core_address or spark.get("core_address") or "", "this Spark")
+    spark.update(core_link=link, core_iface=iface, core_address=address)
+    spark["core_shards"] = list(dict.fromkeys([*(spark.get("core_shards") or []), name]))
+    save(cfg, home)
+    render(cfg, home)
+    taken = [address] + [m.get("core_address", "") for m in load_machines(home).values() if isinstance(m, dict)]
+    return args.shard_address or suggest_core_address(link, taken)
+
+
+def setup_core_shard(gpu: dict, args) -> None:
+    """``./hbp setup gpu --core-join CODE ...``: this machine's core shard service."""
+    if not args.core_join:
+        return
+    link, iface, address = core_link_settings(args.core_link or gpu.get("core_link") or "",
+                                              args.core_iface or gpu.get("core_iface") or "",
+                                              args.core_address or gpu.get("core_address") or "")
+    spark = (args.core_spark or gpu.get("core_spark") or "").strip()
+    try:
+        if ipaddress.ip_address(spark) not in ipaddress.ip_network(link):
+            raise ValueError(spark)
+    except ValueError:
+        raise SystemExit(f"--core-spark: the Spark's (its life's) address on {link}, as ./hbp add printed it") from None
+    gpu.update(core_join=args.core_join, core_spark=spark, core_link=link, core_iface=iface, core_address=address)
+
+
+# ------------------------------------------------------------------ the Spark's preset follows the card
+def propose_preset(cfg: dict, home: Path, card: str, yes: bool) -> str:
+    """Enrolling a GPU PC whose card is known: the Spark's preset should ask for the teacher
+    and senses that card serves (brain/machines.py PRESET_FOR_CARD) — the 32 GB card serves
+    the 27B and DINOv2-L, which spark-max expects; spark-donor asks for the 9B, which no
+    device would then host, and the life would learn without its teacher. Set with the
+    owner's confirmation (asked at a terminal, or --yes); otherwise said, not changed.
+    Returns the preset it is set to now ("" if nothing changed)."""
+    plan = machines()
+    if card not in plan.GPU_PCS:
+        raise SystemExit(f"--card: one of {', '.join(plan.GPU_PCS)}")
+    serves = plan.GPU_PCS[card]
+    want = plan.PRESET_FOR_CARD.get(card, "")
+    have = cfg["spark"].get("preset") or "spark-donor"
+    if "teacher" not in serves["hosts"] or not want:
+        print(f"Its {card} card serves {serves['serves']}: not the teacher, so the Spark's preset ({have}) "
+              f"does not follow it.")
+        return ""
+    if want == have:
+        print(f"The Spark's preset ({have}) already asks for what its {card} card serves ({serves['teacher']}).")
+        return ""
+    from_teacher = ""
+    try:
+        from brain.teachers import RECOMMENDED
+
+        from_teacher = RECOMMENDED[have].name if have in RECOMMENDED else ""
+    except Exception:  # noqa: BLE001 — the question is asked all the same
+        pass
+    question = (f"Its {card} card serves the teacher {serves['teacher']} and the senses {serves.get('vision')}, "
+                f"which the {want} preset expects. This Spark is set to {have}"
+                + (f", which asks for {from_teacher}: no device would host it, and the life would learn "
+                   f"without its teacher" if from_teacher else "") +
+                f".\nSet the Spark's preset to {want}? (A life already born keeps the brain it has; the "
+                f"preset is what a new life is made as, and what ./hbp fetch brings.)")
+    if (yes or tty()) and confirm(question, True, yes):
+        cfg["spark"]["preset"] = want
+        save(cfg, home)
+        render(cfg, home)
+        print(f"The Spark's preset is {want} now: ./hbp fetch, then ./hbp up apply it.")
+        return want
+    print(f"{question.splitlines()[0]}\nNot changed: ./hbp setup spark --preset {want} sets it "
+          f"(./hbp check says so until it is).")
+    return ""
 
 
 # ------------------------------------------------------------------ the gate's sandbox in the life
@@ -858,6 +1022,8 @@ def gpu_card(cfg: dict) -> str:
 def gpu_hosts(cfg: dict) -> List[str]:
     """The GPU hosts this machine runs: features, teacher, asr (its card's, by default)."""
     given = [h.strip() for h in (cfg["gpu"].get("hosts") or "").split(",") if h.strip()]
+    if given == ["none"]:                     # a core shard alone: no GPU host here
+        return []
     return given or list(machines().GPU_PCS[gpu_card(cfg)]["hosts"])
 
 
@@ -999,6 +1165,8 @@ def role_profiles(cfg: dict) -> List[str]:
             out.append("features")
         if cfg["gpu"].get("teacher_join") and "teacher" in hosts:
             out.append("teacher")
+        if core_shard_here(cfg):
+            out.append("core")
     if "anchors" in roles:
         out.append("anchors")
     return out
@@ -1229,7 +1397,7 @@ def cmd_setup(args) -> int:
         if args.card:
             gpu["card"] = args.card
         if args.hosts is not None:
-            unknown = sorted({h.strip() for h in args.hosts.split(",") if h.strip()} - {"features", "teacher", "asr"})
+            unknown = sorted({h.strip() for h in args.hosts.split(",") if h.strip()} - {"features", "teacher", "asr", "none"})
             if unknown:
                 raise SystemExit(f"--hosts: {', '.join(unknown)} is not a GPU host (features, teacher, asr)")
             gpu["hosts"] = args.hosts
@@ -1301,6 +1469,7 @@ def cmd_setup(args) -> int:
                 gpu[key] = value
         if args.media is not None:
             gpu["media"] = str(Path(args.media).expanduser().resolve()) if args.media else ""
+        setup_core_shard(gpu, args)                     # a core shard here (--core-join)
     if gateway_mode(cfg) == "remote":
         setup_gateway(cfg, home, gateway_codes[0] if gateway_codes else "", args.spark_address, yes)
     if "anchors" in roles:
@@ -1616,6 +1785,8 @@ def cmd_status(args) -> int:
         mine = machines["this"]
         print(f"\nThis machine gives the brain: {', '.join(mine.get('roles') or [])} "
               f"(added {mine.get('added', '?')}; the Spark at {mine.get('spark', '?')})")
+    for line in core_status_lines(cfg, home, docker):     # each core shard's stage and memory
+        print(line)
     behind = images_behind(cfg, docker)
     if behind:
         print(f"\n{behind}")
@@ -1763,6 +1934,7 @@ def cmd_grow(args) -> int:
         words = ["grow", *(["--plan"] if args.plan else []), "--per-night", str(args.per_night)]
         if args.memory_budget_gb:
             words += ["--memory-budget-gb", str(args.memory_budget_gb)]
+        words += core_words(cfg)          # every core shard that answers the core door now counts
     return docker.run(growth_command(cfg, home, docker, words), check=False).returncode
 
 
@@ -1772,9 +1944,12 @@ def cmd_pair(args) -> int:
         return pair_gateway(cfg, home, args)
     address = args.address or (net_hosts(cfg["nets"]["life"])[1] if single(cfg) else
                                 (cfg["spark"].get("address") or socket.gethostname()))
-    return docker.run(as_life_command(cfg, home, docker, [
+    done = docker.run(as_life_command(cfg, home, docker, [
         "python", "-m", "brain.distributed", "pair", "--name", args.name, "--address", f"{address}:47475"],
         cwd="/opt/hbp/code"), check=False).returncode
+    if not done and getattr(args, "card", ""):
+        propose_preset(cfg, home, args.card, getattr(args, "yes", False))
+    return done
 
 
 # ------------------------------------------------------------------ machines: ./hbp add
@@ -1795,7 +1970,7 @@ MACHINE_ROLES = {
 #: house's way to the internet, and a core shard needs a direct cable (docs/region-parallel.md).
 ASK_FIRST = ("gateway", "core")
 #: The GPU memory each role needs, in GiB (estimates; the hosts measure themselves when they start).
-TEACHER_GIB, ENCODERS_GIB, CORE_GIB, AUX_RAM_GIB = 20.0, 6.0, 48.0, 8.0
+TEACHER_GIB, ENCODERS_GIB, CORE_GIB, AUX_RAM_GIB = 20.0, 6.0, 24.0, 8.0
 
 
 def machines_path(home: Path) -> Path:
@@ -1870,7 +2045,8 @@ def suggest_roles(resources: dict) -> List[Tuple[str, str]]:
         out.append(("encoders", f"its {gpu:.0f} GB GPU serves the frozen encoders (~2 GB in fp16)"))
     if gpu >= CORE_GIB:
         out.append(("core", f"its {gpu:.0f} GB {'unified pool' if unified else 'GPU'} could hold part of "
-                            f"the core's workspace — only over a direct link of 10 Gb/s or more"))
+                            f"the core's workspace at night — only over a direct cable of 10 Gb/s or more"
+                            + ("" if unified else "; beside the teacher it holds what the card has free")))
     if not gpus and ram >= AUX_RAM_GIB:
         out.append(("aux", f"{ram:.0f} GB and {resources.get('cores', 0)} cores: a 1-8B model in Q4 "
                            f"(1-5 GB) under llama.cpp or Ollama"))
@@ -1936,6 +2112,48 @@ def choose_roles(resources: dict, given: Sequence[str], yes: bool) -> List[str]:
     return chosen
 
 
+def card_of(resources: dict) -> str:
+    """The GPU PC plan this machine's largest card is (brain/machines.py: 32gb, 16gb, 12gb)."""
+    gpus = [g for g in resources.get("gpus") or [] if not g.get("unified")]
+    if not gpus:
+        return ""
+    return machines().card_for(max(float(g.get("memory_gib") or 0.0) for g in gpus) * 2**30 / 1e9)
+
+
+def say_card(card: str, join: str) -> None:
+    plan = machines()
+    want = plan.PRESET_FOR_CARD.get(card, "")
+    if want:
+        print(f"\nIts card is {card}: it serves {plan.GPU_PCS[card]['serves']}, for the Spark's {want} preset. "
+              f"On the Spark, ./hbp pair NAME --card {card} (or ./hbp setup spark --preset {want}) makes the "
+              f"life ask for this teacher; ./hbp check there flags it until then.")
+
+
+def core_setup_words(args, gpu_roles: Sequence[str]) -> List[str]:
+    """``./hbp setup gpu``'s words for a core shard from ``./hbp add --join``'s options."""
+    words = ["--core-join", args.join]
+    for flag, value in (("--core-spark", args.core_spark), ("--core-link", args.core_link),
+                        ("--core-iface", args.core_iface), ("--core-address", args.core_address)):
+        if not value:
+            raise SystemExit(f"A core shard needs {flag}: ./hbp add on the Spark printed the line to run here")
+        words += [flag, value]
+    if not gpu_roles:
+        words += ["--hosts", "none"]                    # the core shard alone: no GPU host here
+    return words
+
+
+def say_core_shard(cfg: dict, name: str, code: str, address: str) -> None:
+    spark = cfg["spark"]
+    print(f"\n{name} is a core shard: part of the workspace trains there at night, over the core link "
+          f"{spark['core_link']} alone (this Spark's {spark['core_iface']}, the life at {spark['core_address']}).\n"
+          f"On {name}, with the cable up:\n\n"
+          f"  ./hbp add --join {code} --roles core --core-spark {spark['core_address']} \\\n"
+          f"      --core-link {spark['core_link']} --core-address {address} --core-iface ITS_INTERFACE_ON_THE_CABLE\n\n"
+          f"Then ./hbp up here (the life joins the core link) and there; ./hbp check on both says whether "
+          f"the link is reachable, the shard admitted, and how fast it is (docs/region-parallel.md: on "
+          f"1 GbE it does not pay); ./hbp grow --plan shows the larger brain it allows.")
+
+
 def _join_code(text: str) -> str:
     for word in text.split():
         if word.startswith("brain1."):
@@ -1971,13 +2189,20 @@ def cmd_add(args) -> int:
     code = _join_code(done.stdout or "") or "<the join code>"
     machines = load_machines(home)
     machines[args.name] = {"roles": roles, "paired": dt.datetime.now().isoformat(timespec="seconds"),
-                           "address": "", "resources": {}}
+                           "address": "", "resources": {}, **({"card": args.card} if args.card else {})}
+    shard_address = enrol_core_shard(cfg, home, args.name, args) if "core" in roles else ""
+    if shard_address:
+        machines[args.name]["core_address"] = shard_address
     save_machines(home, machines)
+    if args.card:
+        propose_preset(cfg, home, args.card, args.yes)
     print(f"Enrolled {args.name}. On it, as its owner, in its copy of this repository, run:\n\n"
           f"  ./hbp add --join {code}" + (f" --roles {','.join(roles)}" if roles else "") + "\n\n"
           f"It reads what it has (GPU, memory, cores), suggests what it can run, and asks you. "
           f"The code is a password for {args.name} until `python -m brain.distributed revoke "
           f"{args.name}` (as the life); it is shown once. ./hbp status lists it once it is running.")
+    if shard_address:
+        say_core_shard(cfg, args.name, code, shard_address)
     return 0
 
 
@@ -2009,14 +2234,19 @@ def add_here(args) -> int:
     if (gpu or "gateway" in chosen) and shutil.which("docker") is None and not getattr(args, "dry_run", False):
         raise SystemExit("Docker is not installed here, and the hosts run in containers (docs/setup.md: "
                          "Docker with Compose v2 and the NVIDIA Container Toolkit)")
-    if gpu:
-        setup = ["setup", "gpu", *flags]
+    card = card_of(resources)
+    if gpu or "core" in chosen:
+        setup = ["setup", "gpu", *flags, *(["--card", card] if card else [])]
         if "encoders" in gpu:
             setup += ["--features-join", args.join]
         if "teacher" in gpu:
             setup += ["--teacher-join", args.join]
-        print(f"\nSetting up {' and '.join(gpu)} (./hbp setup gpu):")
+        if "core" in chosen:
+            setup += core_setup_words(args, gpu)
+        print(f"\nSetting up {' and '.join(gpu + (['a core shard'] if 'core' in chosen else []))} (./hbp setup gpu):")
         code |= main(setup)
+        if card and "teacher" in gpu:
+            say_card(card, args.join)
     if "gateway" in chosen:
         if "gateway" in ROLES:
             # Its own key, not this machine's join code: the Spark's web relay and the gateway
@@ -2034,12 +2264,9 @@ def add_here(args) -> int:
               "  python -m brain.distributed worker --join - --aux small=ollama:qwen2.5:1.5b < code.txt\n"
               "  (or --aux small=llamacpp:http://127.0.0.1:8080; docs/distributed.md, Aux brains)")
     if "core" in chosen:
-        print("\nA core shard needs a direct link to the Spark (a cable between them, its own subnet; "
-              "docs/region-parallel.md, The core across machines). On this machine, with that link up:\n\n"
-              "  python -m brain.regionparallel shard --join - --spark SPARKS_ADDRESS_ON_THE_LINK \\\n"
-              "      --link THIS_MACHINES_ADDRESS_ON_THE_LINK --core-link THE_LINKS_CIDR < code.txt\n\n"
-              "and on the Spark your training run names it (train.py --core-shard NAME --core-link CIDR "
-              "--core-address ADDRESS). Nothing binds anywhere but that link.")
+        print("\nIts core shard (deploy/compose.core-shard.yaml) waits at the Spark's core door on the core "
+              "link alone, from ./hbp up on. ./hbp check here says whether the link is up, and the "
+              "Spark's ./hbp check whether it is reachable, admitted, and how fast.")
     print(f"\nDone here: {', '.join(chosen)}. On the Spark ({host}), ./hbp status lists this machine "
           "and what it gives the brain.")
     return code
@@ -2055,6 +2282,104 @@ def devices_status(cfg: dict, home: Path, docker: Docker) -> List[dict]:
     except ValueError:
         return []
     return [r for r in rows if isinstance(r, dict)]
+
+
+def core_status_lines(cfg: dict, home: Path, docker: Docker) -> List[str]:
+    """./hbp status: on the Spark, what its last night found of its core shards (each one's
+    stage and memory); on a core shard, what its service is doing."""
+    if core_on_spark(cfg):
+        text = docker.output(as_life_command(cfg, home, docker, ["python", "-m", "brain.regionparallel", "status",
+                                                                 "--json"], cwd="/opt/hbp/code", interactive=False),
+                             check=False)
+        try:
+            found = json.loads(text) if text.strip() else {}
+        except ValueError:
+            found = {}
+        night = found.get("night") or {}
+        if not night:
+            return ["", f"Core shards: {', '.join(cfg['spark']['core_shards'])} on {cfg['spark']['core_link']} "
+                        "(no night across them yet)"]
+        lines = ["", f"Core, last night: {night.get('decision')} — {night.get('why')}"]
+        stages = {s.get("where"): s.get("layers") for s in night.get("stages") or []}
+        if "this Spark" in stages:
+            lines.append(f"  this Spark          workspace layers {stages['this Spark']}")
+        for shard in night.get("shards") or []:
+            lines.append(f"  {shard['name']:18s} workspace layers {stages.get(shard['name'], '-')}, "
+                         f"{shard.get('memory_gb')} GB{' unified' if shard.get('unified') else ''}"
+                         f"{' GPU' if shard.get('gpu') else ''}, link {shard.get('link')}")
+        for name in night.get("missing") or []:
+            lines.append(f"  {name:18s} did not come")
+        return lines
+    if core_shard_here(cfg):
+        text = docker.output([*compose(cfg, home, role_profiles(cfg)), "exec", "-T", "core-shard", "cat",
+                              "/srv/hbp/host/core/status.json"], check=False)
+        try:
+            found = json.loads(text) if text.strip() else {}
+        except ValueError:
+            found = {}
+        if not found:
+            return ["", "Core shard: no status yet (./hbp up starts it; ./hbp logs core-shard)"]
+        probe = found.get("last_probe") or {}
+        return ["", f"Core shard: {found.get('state')}; {found.get('memory_gb')} GB"
+                    f"{' unified' if found.get('unified') else ''}; the Spark at {found.get('spark')} on the core link"
+                    + (f"; last probe {probe.get('speed_gbps')} Gb/s" if probe else "")]
+    return []
+
+
+def core_check_rows(cfg: dict, home: Path, docker: Docker) -> List[dict]:
+    """The core link from this side, as python -m brain.regionparallel check measures it: in
+    the life's container on the Spark (its door, the shards' knocks, a probe of each), in
+    the core shard's container on a shard (the Spark's door reached, its last probe)."""
+    if core_on_spark(cfg):
+        spark = cfg["spark"]
+        words = ["python", "-m", "brain.regionparallel", "check", "--json", "--core-link", spark["core_link"],
+                 "--core-address", spark["core_address"]]
+        for name in spark.get("core_shards") or []:
+            words += ["--core-shard", name]
+        command = as_life_command(cfg, home, docker, words, cwd="/opt/hbp/code", interactive=False)
+    elif core_shard_here(cfg):
+        gpu = cfg["gpu"]
+        command = [*compose(cfg, home, role_profiles(cfg)), "exec", "-T", "core-shard", "python", "-m",
+                   "brain.regionparallel", "check", "--side", "shard", "--json", "--spark", gpu["core_spark"],
+                   "--link", gpu["core_address"], "--status", "/srv/hbp/host/core/status.json"]
+    else:
+        return []
+    text = docker.output(command, check=False)
+    try:
+        rows = json.loads(text.strip().splitlines()[-1]) if text.strip() else []
+    except (ValueError, IndexError):
+        return []
+    return [r for r in rows if isinstance(r, dict)]
+
+
+def check_core(cfg: dict, home: Path, docker: Docker, report: "Report") -> None:
+    """core link: reachable / authenticated / speed N Gb/s, and a warning where the link is
+    too slow to pay (docs/region-parallel.md)."""
+    if not (core_on_spark(cfg) or core_shard_here(cfg)):
+        return
+    rows = core_check_rows(cfg, home, docker)
+    if not rows:
+        report.add("core link", None if docker.dry else False,
+                   "no answer: is the " + ("life" if core_on_spark(cfg) else "core-shard service") + " running?")
+        return
+    for row in rows:
+        name = f"core link to {row['name']}" if row.get("name") else "core link"
+        if row.get("busy"):
+            report.note(name, str(row.get("detail")))
+            continue
+        parts = ["reachable" if row.get("reachable") else "not reachable",
+                 "authenticated" if row.get("authenticated") else "not authenticated"]
+        if row.get("speed_gbps") is not None:
+            parts.append(f"speed {float(row['speed_gbps']):.2f} Gb/s")
+        detail = " / ".join(parts)
+        for key in ("verdict", "detail", "error", "door", "state"):
+            if row.get(key):
+                detail += f"; {row[key]}"
+        ok = bool(row.get("reachable") and row.get("authenticated"))
+        if ok and str(row.get("verdict") or "").startswith("too slow"):
+            report.note(name, f"WARNING: {detail}")      # it works, and does not pay
+        else:
+            report.add(name, ok, detail)
 
 
 def gives(row: dict, roles: Sequence[str]) -> str:
@@ -3569,6 +3894,7 @@ def cmd_check(args) -> int:
         check_spark(cfg, home, docker, report)
     if "gpu" in roles:
         check_card(cfg, report)
+    check_core(cfg, home, docker, report)               # the core link, from this side
     if gateway_mode(cfg) in ("local", "remote"):
         check_gateway(cfg, home, docker, report)
     elif gateway_mode(cfg) == "relay":
@@ -3688,7 +4014,7 @@ SERVICES_BY_PROFILE = {
     "spark": ("life", "writer", "page", "door", "web-names", "record-jobs"),
     "gateway": ("web-net", "gateway", "searxng"), "web-relay": ("web-relay",),
     "world": ("world",), "people": ("people",), "library": ("library",), "gpu": ("asr",),
-    "features": ("features",), "teacher": ("teacher",), "anchors": ("anchors",),
+    "features": ("features",), "teacher": ("teacher",), "anchors": ("anchors",), "core": ("core-shard",),
 }
 
 
@@ -3773,6 +4099,12 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--teacher-args", default=None, help="gpu: the teacher worker's options")
     s.add_argument("--asr-args", default=None, help="gpu: more options for the ASR host (--language no)")
     s.add_argument("--media", default=None, help="gpu: the feature host's copy of the video corpus (read-only)")
+    s.add_argument("--core-join", default="", help="gpu: a core shard here, its join code (./hbp add NAME --roles core "
+                                                  "on the Spark)")
+    s.add_argument("--core-spark", default="", help="gpu: the Spark's (its life's) address on the core link")
+    s.add_argument("--core-link", default="", help="gpu: the core link's network, CIDR (the direct cable's subnet)")
+    s.add_argument("--core-iface", default="", help="gpu: this machine's interface on the core link's cable")
+    s.add_argument("--core-address", default="", help="gpu: the core shard's address on the core link")
     s.add_argument("--key", default="", help="anchors: the Spark's anchor key (ssh-ed25519 ...)")
     s.add_argument("--anchor-from", default=None, help="anchors: take the key only from this address (the Spark's)")
     s.add_argument("--anchor-port", type=int, default=0, help="anchors: its port (2222)")
@@ -3895,6 +4227,14 @@ the Spark, the world PC, the anchors' machine; not the gateway PC."""))
     ad.add_argument("--yes", action="store_true", help="take the suggested roles (never the gateway or a core shard "
                                                        "unless --roles names them)")
     ad.add_argument("--no-build", action="store_true", help="only write the settings")
+    ad.add_argument("--card", choices=("32gb", "16gb", "12gb"), default="",
+                    help="on the Spark: a GPU PC's card (the Spark's preset is offered to follow it)")
+    ad.add_argument("--core-link", default="", help="a core shard: the direct cable's own subnet, CIDR (a /29 or larger)")
+    ad.add_argument("--core-iface", default="", help="a core shard: the cable's interface on this machine")
+    ad.add_argument("--core-address", default="", help="on the Spark: the life's address on the core link; on the "
+                                                       "shard: the shard's (./hbp add on the Spark suggests one)")
+    ad.add_argument("--shard-address", default="", help="on the Spark: the address to give the shard on the link")
+    ad.add_argument("--core-spark", default="", help="on the shard: the Spark's (its life's) address on the link")
     ad.set_defaults(func=cmd_add, docker=False)      # --detect and an aux brain need no Docker
     gr = common(sub.add_parser("grow", help="after adding hardware: grow the core to the largest it now "
                                             "allows, over the next nights (--plan: show only)"))
@@ -3909,6 +4249,9 @@ the Spark, the world PC, the anchors' machine; not the gateway PC."""))
     pr.add_argument("name", help="the device's name; gateway: the gateway PC")
     pr.add_argument("--address", default="", help="this Spark's address as the device (or the gateway PC) sees it")
     pr.add_argument("--new", action="store_true", help="gateway: a new key (the old one stops at the next ./hbp up)")
+    pr.add_argument("--card", choices=("32gb", "16gb", "12gb"), default="",
+                    help="a GPU PC's card: the Spark's preset is offered to follow it")
+    pr.add_argument("--yes", action="store_true", help="take the preset its card serves without asking")
     pr.set_defaults(func=cmd_pair)
     r = common(sub.add_parser("resume", help="lift the welfare pause (the reason is kept in the record)"))
     r.add_argument("--reason", required=True)

@@ -794,14 +794,28 @@ class Living:
         self.save()
         args, cfg = self.args, self.cfg
         learnable = self._night_begins()                                # research
-        trainer = LifespanTrainer(Brain(cfg), cfg, self.device, total_steps=args.total_steps,
-                                  curriculum=Curriculum(cfg), features=self.features)  # life
-        if args.checkpoint.exists():
-            trainer.load(args.checkpoint)
-        with self.lock:
-            trainer.model.load_state_dict(self.model.state_dict(), strict=False)
+        # >>> core across machines: decided at the night's start (brain/regionparallel/lifecore.py)
+        from brain.regionparallel.lifecore import make_trainer, night_for
+
+        self.core = night_for(args, cfg, self.device, life_copy=True, batch=4)
+        if self.core is not None and self.research is not None:
+            self.research.night("core", **self.core.record())
+        trainer = None
+        if self.core is not None and self.core.waits:
+            phases = dict(self.core.waiting())          # nothing trains tonight; each says why
+        else:
+            trainer = make_trainer(self.core, cfg, lambda model: LifespanTrainer(
+                model, cfg, self.device, total_steps=args.total_steps, curriculum=Curriculum(cfg),
+                features=self.features))                                # life
+            if args.checkpoint.exists():
+                trainer.load(args.checkpoint)
+            with self.lock:
+                # (By day it learns its policy, never its workspace: the shards' layers are
+                # the checkpoint's.)
+                trainer.model.load_state_dict(self.model.state_dict(), strict=False)
+            phases = {"relive": relive_phase(trainer, self.recorder)}
+        # <<< core
         self.trainer = trainer
-        phases = {"relive": relive_phase(trainer, self.recorder)}
         # >>> life memory: the day's diary entry, first thing at night (brain/memory/diary.py)
         life = getattr(self.session, "life", None)
         if life is not None:
@@ -814,7 +828,7 @@ class Living:
                 life, args.checkpoint, lock=self.lock, speak=own_speech(self.session, self.lock),
                 voice=(lambda prompt: voice.word(prompt, purpose="reply")) if voice else None)
         # <<< life memory
-        corpus = text_root(args.corpora) if args.corpora.exists() else None
+        corpus = text_root(args.corpora) if args.corpora.exists() and trainer is not None else None
         if corpus is not None:
             from brain.agency.build import load_tuner
 
@@ -858,7 +872,7 @@ class Living:
             # <<< improve
         # >>> life: growing up at night — accelerated days in the reference house
         schedule = getattr(args, "grow_schedule", None)
-        if schedule is not None and schedule.growing and schedule.grow_when == "night":
+        if schedule is not None and schedule.growing and schedule.grow_when == "night" and trainer is not None:
             from brain.embodiment.growing import grow_phase, reference_worlds
 
             phases["grow"] = grow_phase(
@@ -950,6 +964,7 @@ class Living:
                        phases=[{k: p.get(k) for k in ("phase", "minutes", "summary", "kept", "cut_short")
                                 if k != "cut_short" or p.get(k)} for p in report.phases],
                        cut_short=report.cut_short, abandoned=report.abandoned or None,
+                       lost=getattr(report, "lost", "") or None,                # core across machines
                        provenance=provenance(checkpoint=self.args.checkpoint))
 
     def _night_moved(self, before: str, now: str) -> None:
@@ -1002,16 +1017,25 @@ class Living:
         from brain.checkpoint import load_compatible
 
         trainer = getattr(self, "trainer", None)
+        core = getattr(self, "core", None)                              # core across machines
         if trainer is None:
+            if core is not None:
+                core.close()
             self._night_report(report)                                  # research
             return
         self.nights.append(report)                                      # life
         if report.abandoned:
-            # The night ended on time without it (brain/agency/night.py): the night's brain
-            # may still be changing, so nothing of it is taken; the living brain stays as
-            # it was, and so do the tuner's records.
+            # The night ended on time without it (brain/agency/night.py), or lost a core
+            # shard in it: the night's brain may still be changing, or is half-changed across
+            # machines, so nothing of it is taken; the living brain stays as it was, and so do
+            # the tuner's records.
+            if core is not None and getattr(report, "lost", ""):
+                core.close()                    # (a phase left behind still holds it otherwise)
             print(f"[night] {report.abandoned} was left behind still running when the night had "
-                  f"to end: nothing of tonight is taken; the living brain stays as it was")
+                  f"to end: nothing of tonight is taken; the living brain stays as it was"
+                  if not getattr(report, "lost", "") else
+                  f"[night] abandoned in {report.abandoned}: {report.lost}; nothing of tonight is "
+                  f"taken; the living brain stays as it was")
             if self.mind is not None:
                 remember_night(self.mind.self_model, report)
             self.trainer = None
@@ -1031,17 +1055,28 @@ class Living:
             saved = trainer.save(self.args.checkpoint)
             print(f"[night] saved: {saved.get('saved')}")
             with self.lock:
-                # >>> growth: a core that grew tonight gives the living brain its shape first
-                # (brain/growth/ops.py), so every grown weight loads into it
-                from brain.growth.ops import follow
+                if core is not None and core.across and saved.get("saved"):
+                    # >>> core across machines: the night's brain was cut across them and saved
+                    # whole; the living brain takes its shape and weights from that checkpoint
+                    grew = core.living_takes(self.model, self.args.checkpoint, trainer.cfg,
+                                             stores=[getattr(self.session, "episodic", None)])
+                    if grew:
+                        print(f"[night] the living brain grew: {', '.join(grew)}")
+                    # <<< core
+                elif core is None or not core.across:
+                    # >>> growth: a core that grew tonight gives the living brain its shape first
+                    # (brain/growth/ops.py), so every grown weight loads into it
+                    from brain.growth.ops import follow
 
-                grew = follow(self.model, trainer.model, trainer.cfg,
-                              stores=[getattr(self.session, "episodic", None)])
-                if grew:
-                    print(f"[night] the living brain grew: {', '.join(grew)}")
-                # <<< growth
-                load_compatible(self.model, trainer.model.state_dict())
+                    grew = follow(self.model, trainer.model, trainer.cfg,
+                                  stores=[getattr(self.session, "episodic", None)])
+                    if grew:
+                        print(f"[night] the living brain grew: {', '.join(grew)}")
+                    # <<< growth
+                    load_compatible(self.model, trainer.model.state_dict())
                 self.model.eval()
+        if core is not None:
+            core.close()
         self.trainer = None
         self._night_report(report, saved=None if saved is None else bool(saved.get("saved")))  # research
 
@@ -1603,6 +1638,9 @@ def build_parser() -> argparse.ArgumentParser:
                         help="the body it lives in: world/bodies/NAME.json (default human_adult, the "
                              "reference body; optimus_like: a humanoid robot's, whose skills take "
                              "time and can fail; docs/body.md)")
+    from brain.regionparallel.lifecore import add_arguments as core_arguments  # core across machines
+
+    core_arguments(parser)
     parser.add_argument("--window", default="01:00-05:00", help="its night, the house's local time (world/locale.json)")
     parser.add_argument("--night-minutes", type=float, default=0.0,
                         help="compress a night into this many real minutes (0: the window)")

@@ -121,6 +121,17 @@ features)
     exec python -m brain.regionparallel host --join "${HBP_FEATURES_JOIN:?the feature host's join code (./hbp setup gpu)}" \
         --device "${HBP_DEVICE:-cuda}" "$@"
     ;;
+core-shard)
+    # A core shard (deploy/compose.core-shard.yaml): it waits at the Spark's core door on the
+    # core link, serves its nights there and waits again (brain/regionparallel/lifecore.py);
+    # its status for ./hbp check, and its stage on the way into the Spark's checkpoint, pass
+    # through the GPU hosts' own folder.
+    umask 077
+    mkdir -p /srv/hbp/host/core/spool
+    exec python -m brain.regionparallel shard --join env:HBP_CORE_JOIN --spark "${HBP_CORE_SPARK:?the Spark's address on the core link}" \
+        --link "${HBP_CORE_ADDRESS:?this machine's address on the core link}" --core-link "${HBP_CORE_LINK:?the core link's network}" \
+        --forever --status /srv/hbp/host/core/status.json --spool /srv/hbp/host/core/spool "$@"
+    ;;
 teacher)
     # shellcheck disable=SC2086
     exec python -m brain.distributed worker --join "${HBP_TEACHER_JOIN:?the teacher host's join code (./hbp setup gpu)}" \
@@ -162,7 +173,7 @@ help|*)
     cat <<EOF
 This image is run by ./hbp (deploy/compose.yaml); its roles: life, as-life, gate, writer, page,
 web-net, gateway, web-relay, web-names, clock, provision, features, teacher, asr,
-library, people, reference-world, world, run COMMAND. See docs/setup.md.
+library, people, reference-world, world, core-shard, run COMMAND. See docs/setup.md.
 EOF
     [ "$role" = help ] || exit 2
     ;;

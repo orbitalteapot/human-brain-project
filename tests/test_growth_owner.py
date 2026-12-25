@@ -198,3 +198,38 @@ def test_hbp_grow_runs_in_the_lifes_container_with_the_images_code(tmp_path, mon
     assert "/opt/hbp/code" in words                       # the image's code, not its clone
     _, ran = _run(tmp_path, monkeypatch, "grow", "--status")
     assert ran[-1][ran[-1].index("brain.growth") + 1] == "status"
+
+
+# ------------------------------------------------------------------ across machines
+def test_plan_counts_the_shards_that_answer_and_shows_the_cut(grown_up, capsys, monkeypatch):
+    """``./hbp grow --plan`` with a core shard: one that answers the core door raises the
+    target and the plan says how it is cut; one that does not is shown, not counted."""
+    from brain.regionparallel import lifecore
+
+    trainer, path = grown_up
+
+    def answered(memory):
+        def check(settings, seconds=0, megabytes=0, log=None):
+            return [{"name": "pc32", "reachable": True, "authenticated": True, "memory": memory,
+                     "gpu": True, "unified": False}] if memory else \
+                [{"name": "pc32", "reachable": False, "authenticated": False, "detail": "it did not knock"}]
+        return check
+
+    words = ["grow", "--checkpoint", str(path), "--plan", "--device", "cpu", "--no-life",
+             "--core-shard", "pc32", "--core-link", "192.168.100.0/24", "--core-address", "192.168.100.11",
+             "--memory-budget-gb", "0.2"]
+    monkeypatch.setattr(lifecore, "check_spark", answered(0))
+    assert cli.main(words) == 0
+    offline = capsys.readouterr().out
+    monkeypatch.setattr(lifecore, "check_spark", answered(32e9))
+    assert cli.main(words) == 0
+    online = capsys.readouterr().out
+    assert "Not counted (not reachable now): pc32" in offline and "it did not knock" in offline
+    assert "Cut at the target:" in online and "on pc32" in online
+    target = lambda text: int(text.split("Target: ")[1].split(" workspace layers")[0])  # noqa: E731
+    assert target(online) >= target(offline)
+    assert not owner.plan_path(path).exists()                  # --plan changes nothing
+    # Or as the owner describes a machine not added yet: what adding it would give.
+    assert cli.main(["grow", "--checkpoint", str(path), "--plan", "--device", "cpu", "--no-life",
+                     "--shard-memory", "pc32=32:gpu", "--memory-budget-gb", "0.2"]) == 0
+    assert "on pc32" in capsys.readouterr().out

@@ -366,21 +366,54 @@ def moments_step(trainer, tokens: torch.Tensor, gate: float, params: Sequence[to
     params = list(params)
     model = trainer.model
     model.train()
+    # The workspace's later layers on core shards (brain/regionparallel/pipeline.py): what a
+    # growth is trying there is in ``params`` as the pipeline's anchor, and is stepped there.
+    pipe = getattr(trainer, "core_pipeline", None)
+    pipe = pipe if pipe is not None and getattr(pipe, "installed", False) else None
+    remote = pipe is not None and any(p is pipe.anchor for p in params)
+    if pipe is not None:
+        # This machine's workspace layers run inside the pipeline's autograd node: their
+        # gradients land on ``.grad`` (the node's own backward), not in autograd.grad's answer.
+        trainer.optimizer.zero_grad(set_to_none=True)
     with (probing(model, probe) if probe is not None else _quiet(model)):
         loss, terms, _ = moments(trainer, tokens, gate, objective)
         scale = trainer.scaler.get_scale() if trainer.scaler.is_enabled() else 1.0
         inputs = params + (list(probe.tapped) if probe is not None else [])
         grads = torch.autograd.grad(loss * scale, inputs, allow_unused=True)
     grads = [None if g is None else g / scale for g in grads[:len(params)]]
-    if not all(g is None or bool(torch.isfinite(g).all()) for g in grads):
+    if pipe is not None:
+        grads = [g if g is not None or p is pipe.anchor or p.grad is None else p.grad.detach() / scale
+                 for p, g in zip(params, grads)]
+    elsewhere = pipe.trial_norm() if remote else 0.0
+    if not all(g is None or bool(torch.isfinite(g).all()) for g in grads) or not math.isfinite(elsewhere):
+        if pipe is not None:
+            pipe.clear()
         return {"moments": float(loss.detach()), "skipped": 1.0}
     optimizer = trainer.optimizer
     optimizer.zero_grad(set_to_none=True)
     for param, grad in zip(params, grads):
         param.grad = None if grad is None else grad.to(param.dtype)
-    torch.nn.utils.clip_grad_norm_(params, trainer.cfg.grad_clip)
-    optimizer.step()
-    optimizer.zero_grad(set_to_none=True)
+    if pipe is None:
+        torch.nn.utils.clip_grad_norm_(params, trainer.cfg.grad_clip)
+        optimizer.step()
+        optimizer.zero_grad(set_to_none=True)
+    else:
+        # One clip over everything trained, here and on the shards.
+        here = [p for p in params if p is not pipe.anchor]
+        total = math.sqrt(sum(float(p.grad.detach().float().pow(2).sum()) for p in here
+                              if p.grad is not None) + elsewhere)
+        coefficient = min(trainer.cfg.grad_clip / (total + 1e-6), 1.0)
+        for param in here:
+            if param.grad is not None:
+                param.grad.mul_(coefficient)
+        rates = [group["lr"] for group in optimizer.param_groups]
+        pipe.anchor.grad = None
+        optimizer.step()
+        optimizer.zero_grad(set_to_none=True)
+        if remote:
+            pipe.trial_step(coefficient, rates)
+        else:
+            pipe.clear()                     # what the shards computed is not asked for
     return {"moments": float(loss.detach()), **{f"moments_{k}": v for k, v in terms.items()}}
 
 

@@ -1,13 +1,15 @@
 """Growing the main brain: how much room it has, how it grows, and who may grow it.
 
-The core — workspace, memory, self, choosing, drives — trains on one machine, and a
-brain that grows itself must never grow past that machine. Everything here is about
+The core — workspace, memory, self, choosing, drives — trains on the Spark, and at night
+on the core shards the owner added too (``brain/regionparallel/lifecore.py``); a brain
+that grows itself must never grow past the machines it has. Everything here is about
 keeping growth inside what the hardware really holds, and keeping who the being is
 while it grows. ``docs/hardware.md`` ("Growing the main brain") is the long version.
 
 ``budget``  what the training state may reach on the core's device, measured: the
             device's memory, less what stays resident beside it and a headroom.
-            Re-measured at every start and every night, so new hardware raises it.
+            Re-measured at every start and every night, so new hardware raises it;
+            across the Spark and its core shards, ``CoreBudget``.
 ``ops``     the kinds of growth, each function-preserving at the moment it happens:
             a workspace layer born as the identity (deeper), new feed-forward units
             whose outgoing weights start at zero (wider), and a larger episodic store

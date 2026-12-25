@@ -90,9 +90,25 @@ def grow_now(args, own, cfg, device, schedule, log=print, research=None) -> bool
     from brain.training import LifespanTrainer
 
     args.checkpoint.parent.mkdir(parents=True, exist_ok=True)
-    trainer = LifespanTrainer(Brain(cfg), cfg, device, total_steps=args.total_steps,
-                              curriculum=Curriculum(cfg),
-                              features=live_in_world.feature_source(args, cfg, device))
+    # >>> core across machines: its days and nights train on this Spark and the core shards
+    # named (brain/regionparallel/lifecore.py), decided now; a brain that fits neither the
+    # shards that came nor this Spark alone waits for them, and says so.
+    from brain.regionparallel.lifecore import make_trainer, night_for
+
+    rows = max(int(getattr(args, "beings", 4) or 4), 4)
+    core = night_for(args, cfg, device, life_copy=False, batch=rows, log=log)
+    while core is not None and core.waits:
+        if research is not None:
+            research.night("core", accelerated=True, **core.record())
+        log(f"[grow] waits: {core.why}; asking again in 5 minutes")
+        time.sleep(300)
+        core = night_for(args, cfg, device, life_copy=False, batch=rows, log=log)
+    if core is not None and research is not None:
+        research.night("core", accelerated=True, **core.record())
+    trainer = make_trainer(core, cfg, lambda model: LifespanTrainer(
+        model, cfg, device, total_steps=args.total_steps, curriculum=Curriculum(cfg),
+        features=live_in_world.feature_source(args, cfg, device)))
+    # <<< core
     if args.checkpoint.exists():
         trainer.load(args.checkpoint)
     else:
@@ -125,13 +141,29 @@ def grow_now(args, own, cfg, device, schedule, log=print, research=None) -> bool
         from brain.agency.build import load_instrument
 
         voice = load_instrument(args.voice, str(device))
+    from brain.regionparallel.pipeline import ShardLost
+
+    def lost(where: str, why: str) -> bool:
+        """A core shard lost: nothing since the last saved day is kept; the next start
+        decides again (this Spark alone if the brain fits it, or it waits)."""
+        log(f"[grow] {where}: {why}; nothing since the last saved day is kept")
+        if research is not None:
+            research.night("report", summary=f"{where}: {why}", kept=False, saved=False,
+                           accelerated=True, day=schedule.days_done + 1, abandoned=where, lost=why)
+        if core is not None:
+            core.close()
+        return False
+
     while schedule.growing:
         began = time.monotonic()
         log(f"[grow] {schedule.describe()}")
         from world.homes import revary                # --vary: the house varied anew each day
 
         revary(worlds, live_in_world.house_options(args), schedule.days_done + 1)
-        metrics = live_day(life, schedule, log=log, log_every=max(args.log_every, 1))
+        try:
+            metrics = live_day(life, schedule, log=log, log_every=max(args.log_every, 1))
+        except ShardLost as error:
+            return lost("the accelerated day", str(error))
         phases = night_phases(trainer, args.checkpoint, args.corpora, args.journal, tuner,
                               state=args.state, measure=budget,
                               record=(lambda row: research.night("growth", accelerated=True, **row))
@@ -144,6 +176,8 @@ def grow_now(args, own, cfg, device, schedule, log=print, research=None) -> bool
                 log=log, batch_size=4, max_forgetting=0.02, research=research)
         report = compressed_night(trainer, phases, own.accelerated_night_minutes, log=log)
         log(report.describe())
+        if getattr(report, "lost", ""):
+            return lost(f"its night ({report.abandoned})", report.lost)
         saved = save_everything(trainer, args.checkpoint, tuner)
         if research is not None:                                        # research
             from brain.research.record import provenance
@@ -160,6 +194,8 @@ def grow_now(args, own, cfg, device, schedule, log=print, research=None) -> bool
         end_of_day(schedule, metrics, time.monotonic() - began)
         log(f"[grow] day {schedule.days_done} done in {time.monotonic() - began:.0f} s; saved "
             f"{args.checkpoint}")
+    if core is not None:
+        core.close()
     return True
 
 

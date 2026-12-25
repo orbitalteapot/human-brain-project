@@ -141,6 +141,7 @@ Paths are `file:line`. `hbp` is the `./hbp` script; `compose` is `deploy/compose
 | `./hbp add`, `./hbp status` | `hbp:1946`, `hbp:1606`: the devices from the life's registry and the status its own coordinator writes | **Wired, but only unit-tested** |
 | Backup and restore | `hbp:2737` `cmd_backup`, `hbp:2786` `cmd_restore` | **Wired, but only unit-tested** |
 | One machine for everything (`./hbp setup all`) | `deploy/compose.all.yaml`: the world and the GPU hosts on the life's network | **Wired and tested on the deployed path** |
+| The core across machines: core shards at night (`./hbp add NAME --roles core`) | `deploy/compose.core-shard.yaml` (the `core-shard` service: the GPU, one macvlan network on the cable, no port) → `entry: core-shard` `brain.regionparallel shard --forever`; `deploy/compose.core-life.yaml` (the life on the same link) → the life's `--core-shard/--core-link/--core-address` (`hbp` `life_env`) → `brain/regionparallel/lifecore.py` `night_for` in `live_in_world.py`, `night.py`, `run_life.py` | **Wired and tested on the deployed path** (`test_wiring`: the shard service and the core-link binding only, its process and the life's command line parsed); the night itself across two gloo processes (`test_core_night`); NCCL and the macvlan link only on real machines |
 
 ### Measures of its self
 
