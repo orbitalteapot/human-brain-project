@@ -244,6 +244,21 @@ def test_add_on_a_shard_passes_the_build_options_on_and_cpu_images_ask_for_no_gp
     assert "compose.core-shard-gpu.yaml" in [p.name for p in hbp.compose_files(cfg)]
 
 
+def test_check_counts_the_core_link_as_the_life_s_own_internal_network():
+    """Found in the two-machine rehearsal: with a core shard the life is on the core link
+    too, and ./hbp check said its networks were NOT internal (the macvlan had a gateway)."""
+    cfg = hbp.defaults()
+    cfg["roles"] = ["spark"]
+    assert hbp.life_network_row(cfg, ["hbp_life"], True)[0]
+    assert not hbp.life_network_row(cfg, ["hbp_core", "hbp_life"], True)[0]      # no shard: not its own
+    cfg["spark"].update(core_shards=["shard1"], core_link="192.168.100.0/24", core_iface="eth1",
+                        core_address="192.168.100.11")
+    ok, words = hbp.life_network_row(cfg, ["hbp_core", "hbp_life"], True)
+    assert ok and "the core link" in words
+    assert not hbp.life_network_row(cfg, ["hbp_core", "hbp_life"], False)[0]     # one with a way out
+    assert not hbp.life_network_row(cfg, ["hbp_core", "hbp_life", "hbp_web"], True)[0]
+
+
 def test_enrolling_the_gpu_pc_offers_the_spark_the_preset_its_card_serves(tmp_path, monkeypatch, capsys):
     """The 32 GB card serves the 27B teacher and DINOv2-L, which spark-max expects; with
     spark-donor the life would ask for the 9B, which no device would host. Set with the
@@ -306,6 +321,29 @@ def test_check_says_reachable_authenticated_and_speed_and_warns_when_slow(tmp_pa
     assert seen["core link to pc32"][0] == "note" and "WARNING" in seen["core link to pc32"][1]
     assert "too slow to pay" in seen["core link to pc32"][1]
     assert seen["core link to gone"][0] == "FAIL" and "not reachable" in seen["core link to gone"][1]
+
+
+def test_a_shard_not_admitted_yet_is_not_red_on_its_own_side(tmp_path, monkeypatch):
+    """Found in the two-machine rehearsal: ./hbp check on the shard before the Spark's said
+    FAIL "reachable / not authenticated": it is waiting at the Spark's door, and only the
+    Spark's check (or a night) admits it."""
+    cfg = hbp.defaults()
+    cfg.update(roles=["gpu"], variant="cpu")
+    cfg["gpu"].update(hosts="none", core_join="brain1.x", core_spark="192.168.100.11",
+                      core_link="192.168.100.0/24", core_iface="cable0", core_address="192.168.100.12")
+    waiting = {"spark": "192.168.100.11", "link": "192.168.100.12", "reachable": True, "authenticated": False,
+               "door": "closed (it opens at night, or for ./hbp check there)", "state": "waiting at the Spark's door"}
+    monkeypatch.setattr(hbp, "core_check_rows", lambda cfg, home, docker: [waiting])
+    report = hbp.Report()
+    hbp.check_core(cfg, tmp_path, hbp.Docker(dry=True), report)
+    (_, state, detail), = report.rows
+    assert state == "note" and "./hbp check on the Spark admits it" in detail
+    # Unreachable is red still.
+    monkeypatch.setattr(hbp, "core_check_rows", lambda cfg, home, docker: [
+        dict(waiting, reachable=False, detail="OSError: No route to host")])
+    report = hbp.Report()
+    hbp.check_core(cfg, tmp_path, hbp.Docker(dry=True), report)
+    assert report.rows[0][1] == "FAIL"
 
 
 def test_status_shows_each_core_shards_stage_and_memory(tmp_path, monkeypatch, capsys):

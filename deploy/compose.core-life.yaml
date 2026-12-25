@@ -19,6 +19,9 @@ services:
 networks:
   core:
     driver: macvlan
+    # No gateway: the cable's other machines and nothing past them (a macvlan's default route
+    # would otherwise be the link's first address). Internal, it is still on the cable.
+    internal: true
     driver_opts:
       parent: ${HBP_CORE_IFACE:?the interface of the direct cable to the core shards (--core-iface)}
     ipam:

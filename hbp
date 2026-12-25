@@ -2381,6 +2381,12 @@ def check_core(cfg: dict, home: Path, docker: Docker, report: "Report") -> None:
             if row.get(key):
                 detail += f"; {row[key]}"
         ok = bool(row.get("reachable") and row.get("authenticated"))
+        if core_shard_here(cfg) and row.get("reachable") and not row.get("authenticated") \
+                and str(row.get("state") or "").startswith("waiting"):
+            # A shard the Spark has not admitted yet: nothing is wrong on this side.
+            report.note(name, f"{detail}; not admitted yet: ./hbp check on the Spark admits it and measures "
+                              "the link (so does its first night), then this says authenticated")
+            continue
         if ok and str(row.get("verdict") or "").startswith("too slow"):
             report.note(name, f"WARNING: {detail}")      # it works, and does not pay
         else:
@@ -3206,8 +3212,7 @@ def check_spark(cfg: dict, home: Path, docker: Docker, report: Report) -> None:
         networks = sorted((life["NetworkSettings"].get("Networks") or {}).keys())
         internal = all(json.loads(docker.output(["docker", "network", "inspect", n]))[0].get("Internal")
                        for n in networks) if networks else False
-        report.add("life's network", internal and networks == [f"{project}_life"],
-                   f"{', '.join(networks)}: {'internal, no route out' if internal else 'NOT internal'}")
+        report.add("life's network", *life_network_row(cfg, networks, internal))
         mounts = mounts_of(life)
         bad = [d for d, (name, _) in mounts.items() if name.endswith(("_record", "_record-home", "_web-state",
                                                                       "_web-config", "_search-sock"))]
@@ -3267,6 +3272,14 @@ def check_spark(cfg: dict, home: Path, docker: Docker, report: Report) -> None:
     status = http_status("http://127.0.0.1:8080/api/state")
     report.add("page: through the door", status in (401, 502, None),
                f"{status}: home, and a token is wanted" if status == 401 else f"{status}")
+
+
+def life_network_row(cfg: dict, networks: Sequence[str], internal: bool) -> Tuple[bool, str]:
+    """./hbp check's "life's network": its own internal network, and with core shards the core
+    link too (a macvlan on the cable, internal as well: no gateway, nothing past the cable)."""
+    want = sorted([f"{cfg['project']}_life"] + ([f"{cfg['project']}_core"] if core_on_spark(cfg) else []))
+    words = "internal, no route out" + (" (the core link: the cable alone)" if len(want) > 1 else "")
+    return internal and sorted(networks) == want, f"{', '.join(networks)}: {words if internal else 'NOT internal'}"
 
 
 def seccomp_of(life: dict) -> Optional[dict]:
@@ -3963,9 +3976,13 @@ DEVICE_CHECKS = "teacher host,feature hosts,aux brains"
 def life_device_check(cfg: dict) -> List[str]:
     """system_check.py's device checks, run as the life in its container (./hbp check): the
     registry and the coordinator's status are in its home, where nothing else looks."""
+    words = shlex.split(cfg["spark"].get("life_args") or "")
+    sets = [w for i, word in enumerate(words) for w in
+            (("--set", words[i + 1]) if word == "--set" and i + 1 < len(words) else
+             ("--set", word.split("=", 1)[1]) if word.startswith("--set=") else ())]
     return ["python", "/opt/hbp/code/system_check.py", "--role", "spark", "--only", DEVICE_CHECKS,
             "--preset", cfg["spark"].get("preset") or "spark-donor",
-            "--modalities", cfg["spark"].get("modalities") or LIFE_MODALITIES,
+            "--modalities", cfg["spark"].get("modalities") or LIFE_MODALITIES, *sets,   # the life's own --set
             "--checkpoint", f"{LIFE_REPO}/checkpoints/life.pt", "--no-color"]
 
 

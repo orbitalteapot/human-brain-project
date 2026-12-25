@@ -492,6 +492,7 @@ def _core_network(cfg: dict, name: str, env: Dict[str, str]) -> dict:
     """The core link's network as Compose would make it from ``name``."""
     data = interpolate(yaml.safe_load((ROOT / "deploy" / name).read_text(encoding="utf-8")), env)
     net = data["networks"]["core"]
+    assert net.get("internal") is True, "the core link gives no route out (no gateway)"
     return {"driver": net["driver"], "parent": net["driver_opts"]["parent"],
             "subnet": net["ipam"]["config"][0]["subnet"]}
 
@@ -544,6 +545,11 @@ def test_the_life_s_device_checks_run_where_its_devices_are():
     its registry and its coordinator's status are: anywhere else they read nothing."""
     command = hbp.life_device_check(_cfg("spark"))
     assert command[command.index("--only") + 1] == hbp.DEVICE_CHECKS
+    # The life's own --set (borrowed senses, say) reach them too: found in the two-machine
+    # rehearsal, where they said "senses are grown here" of a life whose senses were borrowed.
+    life = _cfg("spark", spark={"life_args": "--window 23:30-04:00 --set senses=pretrained --set=image_size=56"})
+    command = hbp.life_device_check(life)
+    assert [command[i + 1] for i, w in enumerate(command) if w == "--set"] == ["senses=pretrained", "image_size=56"]
     names = set(hbp.DEVICE_CHECKS.split(","))
     source = (ROOT / "system_check.py").read_text()
     assert all(f'_guard(checklist, "{n}"' in source for n in names)
