@@ -402,3 +402,21 @@ def test_pairing_in_the_life_s_container_names_the_owner_s_commands(tmp_path, mo
     monkeypatch.delenv("HBP_CONTAINER")
     assert devices(["--devices", str(tmp_path / "devices.json"), "pair", "--name", "phone"]) == 0
     assert "python -m brain.distributed worker --join brain1." in capsys.readouterr().out
+
+
+
+def test_check_says_plainly_that_the_code_writer_is_off():
+    """With the code writer off (no key, no model) ./hbp check on one machine said nothing of
+    it: found when the two-machine rehearsal took the code writer's merge."""
+    cfg = hbp.defaults()
+    cfg["roles"] = ["all"]
+    assert hbp.code_writer_off(cfg).startswith("off: its nights change no code")
+    assert "./hbp setup all --code-writer-key-file" in hbp.code_writer_off(cfg)
+    cfg["roles"] = ["gpu", "gateway"]
+    assert "./hbp setup gateway --code-writer-key-file" in hbp.code_writer_off(cfg)
+    cfg["gateway"]["code_writer"].update(enabled=True, model="a-model")
+    assert hbp.code_writer_off(cfg) == ""                       # on: its own rows say the rest
+    cfg = hbp.defaults()
+    cfg["roles"] = ["spark"]
+    cfg["spark"]["gateway"] = "gpupc"
+    assert hbp.code_writer_off(cfg) == ""                       # the relay's rows say it, from the gateway PC

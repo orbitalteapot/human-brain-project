@@ -3919,6 +3919,16 @@ def check_code_writer(cfg: dict, home: Path, docker: Docker, report: Report, key
 RELAY_CODE_PROBE = ["python", "-m", "world.code_relay", "probe", "--config", "/etc/hbp/code-relay.toml"]
 
 
+def code_writer_off(cfg: dict) -> str:
+    """./hbp check's word where the code writer could run and does not (beside its gateway, no
+    key or model given), and no relay asks another PC's: "" anywhere else."""
+    if code_writer_on(cfg) or code_relay_on(cfg) or "gateway" not in roles_of(cfg):
+        return ""
+    return ("off: its nights change no code (they still practise, tune and write the helpers it knows); "
+            f"./hbp setup {'all' if single(cfg) else 'gateway'} --code-writer-key-file PATH --code-writer-model "
+            "MODEL turns it on (docs/self-change.md)")
+
+
 def check_code_relay(cfg: dict, home: Path, docker: Docker, report: Report, key: bool = False) -> None:
     """The Spark's code relay: its boundaries; the code writer reached (through the door, or its
     socket on one machine), configured, and with ``key`` its key accepted; what a night costs."""
@@ -4238,6 +4248,9 @@ def cmd_check(args) -> int:
         check_code_writer(cfg, home, docker, report, key=getattr(args, "code_writer", False))
     if code_relay_on(cfg):
         check_code_relay(cfg, home, docker, report, key=getattr(args, "code_writer", False))
+    off = code_writer_off(cfg)
+    if off:
+        report.note("code writer", off)
     if not args.no_internet_check:
         check_offline(cfg, home, docker, report)
     for service in [s for p in role_profiles(cfg) for s in SERVICES_BY_PROFILE.get(p, ())]:
