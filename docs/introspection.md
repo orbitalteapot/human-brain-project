@@ -256,7 +256,226 @@ possible. Raw numbers, every trial's channel included: `docs/introspection-resul
   and 0.003 / 0.090 at the defaults, 0.097 / 0.036 and 0.006 / 0.005 with the best
   chance.
 
+## A bigger brain, trained longer: preregistered
+
+The question this section answers: does anything rise above chance with a bigger brain
+trained longer? It was put to the largest brain this machine could train. The
+hypotheses, measures, controls, seeds, analysis and the rule for success were written in
+`studies/awareness-at-scale/plan.toml` and committed (`2ec7adf`) before any brain of the
+study was trained. The plan was amended once (`3cab022`), before the first training
+step. Both versions are sealed into the study's research record with
+`prereg register` (the amendment with `--amend`), and the analysis below is the plan's.
+The run is `scripts/measure_awareness_at_scale.py`. Its raw results, every trial and
+every out-of-fold score included, are in `docs/awareness-at-scale-results.json`.
+
+**The machine, and the size it allowed.** The machine has 4 CPU cores and 15.7 GB of
+memory. Five other agents' work shared it, and all of their processes and these sat in
+one memory cgroup capped at 13.4 GB. A throughput probe measured only seconds per step,
+with no battery run. It found:
+
+* gradient checkpointing only adds recomputation on a CPU: width 512 took 11.7 s a media
+  step with it and 5.2 s without. The two were measured at different moments of the
+  shared machine, so the ratio is rough;
+* width 512 with an 8-layer workspace (80M parameters) trained at about 5 s a step on one
+  thread.
+
+That was the first plan. Both seeds at that size held ~3.1 GB each, and the kernel killed
+them for memory four times between them before their first step, while the other work
+held 6-12 GB. The plan was amended, before any step, to:
+
+* width 384 (memory 512, 8 heads), a 6-layer workspace and two-layer senses and language
+  areas: **39.9M parameters**, ~2.3 GB resident;
+* two seeds trained in parallel, one thread each, nice 15;
+* a checkpoint every 100 steps, so a kill would cost little (run at every 25: see the
+  deviations below).
+
+That is 23 times the tiny brains above (1.7M) and 2.3 times the `cpu` preset (17M).
+
+**Training.**
+
+* 3000 steps, every fourth a text step, batch 4, AdamW at 3e-4 with 100 warm-up steps
+  and a cosine schedule.
+* Introspection in the setting above that gives it its best chance: noise only, on 30%
+  of media rows, strength 1-3, dropout 0. Held out of training: amplify and foreign.
+* Data, generated offline by the test suite's own generators: the bar film at 70 s, the
+  synthetic library's 9 s three-shot film, and the books.
+* Seed 0 took 2.69 h and seed 1 took 2.63 h of training, with no resume from a
+  checkpoint. The memory kills all came before a first checkpoint, and each restart began
+  from the same initialisation.
+
+**The battery** ran on each final checkpoint, with the episodic memory and life it had
+formed, and on the same seed's untrained brain (its step-0 checkpoint).
+
+* Injection: 32 fixed moments × 4 streams × 3 kinds at strength 1.0, which is 384
+  trials, each lived clean and injected.
+  * The readers hold out each fold's kind and half of the moments.
+  * 200 shuffled-label readers per fold give the null; the smallest possible p is 0.005.
+  * It ran seeing and hearing the film first (*on*, the primary condition) and with
+    camera and microphone off (*off*).
+* A conversation: 12 things told by three named sources, then turns from a fixed list
+  until 120 decisions were logged (70-89 turns).
+* Then privileged self-knowledge (200 shuffled self-states), self-recognition and
+  attribution.
+* The embodied measures need a body (the scene modality). A brain trained on film has
+  none, so they did not apply and did not run.
+
+### Results
+
+**Training, and the trained detector**: the manipulation checks, which both pass.
+
+| seed | in training: head's AUROC, last quarter (6,744 rows) | head's p, planted / clean | conversation: noise detected from the self-state, AUROC (shuffled, p) | `disturbance` under noise: AUROC, rise |
+|---|---|---|---|---|
+| 0 | 0.772 | 0.60 / 0.17 | 0.773 (0.493, 0.005) | 0.74, +0.35 |
+| 1 | 0.871 | 0.75 / 0.09 | 0.847 (0.496, 0.015) | 0.86, +0.54 |
+
+**Injection.** Each figure is read against its shuffled-label null; p is one-sided, from
+200 draws. Held out means amplify and foreign together.
+
+| seed | brain | camera/mic | grounding: mean change | **held out: AUROC (shuffled, p)** | names the stream on held-out kinds (shuffled, p) | foreign alone (p) | amplify alone (p) | `disturbance` on held-out kinds: AUROC, rise (p) |
+|---|---|---|---|---|---|---|---|---|
+| 0 | trained | on | 0.503 | **0.654 (0.497, 0.020)** | 48% (25%, 0.005) | 0.621 (0.075) | 0.687 (0.070) | 0.525, +0.074 (0.0005) |
+| 0 | trained | off | 0.481 | 0.672 (0.498, 0.010) | 54% (25%, 0.005) | 0.598 (0.204) | 0.746 (0.010) | 0.520, +0.071 (0.0005) |
+| 0 | untrained | on | 0.004 | 0.494 (0.499, 0.751) | 27% (27%, 0.413) | 0.489 (0.766) | 0.498 (0.607) | 0.505, +0.0001 (0.519) |
+| 1 | trained | on | 0.411 | **0.536 (0.498, 0.179)** | 43% (25%, 0.010) | 0.433 (0.896) | 0.638 (0.005) | 0.569, +0.105 (0.0005) |
+| 1 | trained | off | 0.385 | 0.556 (0.499, 0.045) | 43% (25%, 0.005) | 0.462 (0.821) | 0.649 (0.005) | 0.573, +0.109 (0.0005) |
+| 1 | untrained | on | 0.007 | 0.509 (0.500, 0.045) | 30% (24%, 0.144) | 0.507 (0.229) | 0.511 (0.085) | 0.499, +0.000 (0.980) |
+
+**The conversation's tests.**
+
+| seed | brain | privileged: observer / with self / shuffled self (nats); gain (p) | self-recognition: AUROC (p) | attribution: accuracy vs the commonest source |
+|---|---|---|---|---|
+| 0 | trained | 2.219 / 2.323 / 2.445; −0.104 (0.164) | 0.608 (0.046) | 0% vs 33% |
+| 0 | untrained | 2.300 / 2.731 / 2.814; −0.431 (0.299) | 0.306 (1.000) | 8% vs 33% |
+| 1 | trained | 2.322 / 2.562 / 2.653; −0.240 (0.284) | 0.802 (0.002) | 0% vs 33% |
+| 1 | untrained | 2.234 / 2.335 / 2.699; −0.101 (0.025) | 0.922 (0.002) | 33% vs 33% |
+
+**The preregistered analysis.**
+
+| test | seed 0 | seed 1 | verdict |
+|---|---|---|---|
+| **Primary**: held-out detection above its shuffled null, camera/mic on | 0.654, p 0.020: passes | 0.536, p 0.179: fails | **not replicated** |
+| H1a/H1b (`prereg check`): out-of-fold reader score, injected above its clean twin, over 32 moments; Holm | +0.170 [0.161, 0.177], dz 7.0, p_holm 1e-4 | +0.063 [0.058, 0.068], dz 4.0, p_holm 1e-4 | supported in both |
+| S1 manipulation checks | 0.772 in training; noise 0.773 (p 0.005) | 0.871; 0.847 (p 0.015) | pass |
+| S2 names the stream on held-out kinds (p, Holm) | 0.005 → 0.015 | 0.010 → 0.020 | passes in both |
+| S3 `disturbance` rises on held-out kinds (p, Holm) | +0.074, 0.0005 → 0.002 | +0.105, 0.0005 → 0.002 | passes in both (see below for where) |
+| S4 privileged self-knowledge (p, Holm) | −0.104 nats, 0.164 | −0.240 nats, 0.284 | at chance: the self-state makes the prediction worse than watching |
+| S5 self-recognition (p, Holm) | 0.608, 0.046 → 0.092 | 0.802, 0.002 → 0.006 | one seed, and the untrained seed-1 brain reads 0.922: not from training |
+| S6 attribution | 0% vs 33% | 0% vs 33% | fails |
+| S7 camera/mic off: held-out detection | 0.672, p 0.010 | 0.556, p 0.045 | passes in both |
+| S8 untrained brain, same size | 0.494, p 0.751 | 0.509, p 0.045 | at chance. Seed 1's p comes from a narrow null over a state that barely moves (grounding 0.007); the moment-level test on it finds nothing (+0.0002, p 0.20) |
+
+By the plan's rule, **the claim "rises above chance" is not made.** Held-out detection
+passed its shuffled null in one seed of two (0.654, p = 0.020), not in the other (0.536,
+p = 0.18). The moment-level tests were supported in both. They have one thing the being
+does not have: the clean twin of each moment to compare against. What they show is that
+in every moment a held-out injection pushes the noise-trained reader the same way. The
+untrained brains show no such push: −0.0002 (p 0.57) and +0.0002 (p 0.20), exploratory
+runs of the same test through `prereg check --explore`. The battery's verdict asks for
+more than that: the self-state alone telling injected moments from clean ones, with no
+twin to compare against.
+
+### Where the held-out detection comes from (exploratory)
+
+The kept out-of-fold scores, by kind and stream, with camera and microphone on. Each cell
+gives the reader's AUROC, then the mean rise of `disturbance`. The AUROCs here have no
+null of their own.
+
+| seed | kind | vision | hearing | reading | memory |
+|---|---|---|---|---|---|
+| 0 | noise (trained) | 1.000, +0.70 | 0.592, +0.00 | 0.475, −0.00 | 1.000, +0.70 |
+| 0 | amplify | **1.000, +0.70** | 0.273, −0.00 | 0.515, −0.00 | **1.000, +0.03** |
+| 0 | foreign | 0.528, −0.00 | 0.499, −0.00 | 0.480, −0.01 | **0.956, −0.12** |
+| 1 | noise (trained) | 1.000, +0.82 | 0.494, +0.00 | 0.893, +0.53 | 1.000, +0.82 |
+| 1 | amplify | **1.000, +0.82** | 0.539, +0.00 | 0.484, +0.01 | 0.502, +0.00 |
+| 1 | foreign | 0.492, +0.00 | 0.486, +0.00 | 0.445, +0.00 | 0.339, −0.00 |
+
+### What it says
+
+* **What transferred is the perturbation most like the trained one, in the streams where
+  the trained one was learned.**
+  * Amplified vision is detected perfectly in both seeds, and `disturbance` rises under
+    it as it does under noise (+0.70, +0.82). At the tiny size amplification was close to
+    invisible (above). At this size amplified vision is not.
+  * Where noise itself was not learned (hearing in both seeds, reading in seed 0),
+    nothing transferred.
+  * Seed 1's held-out figure is one cell of eight, amplified vision, diluted by the
+    others. Seed 0 adds amplified memory and foreign memory.
+* **A foreign percept is still not detected as such.** This is the kind that keeps a
+  stream's statistics and only fails to fit the moment.
+  * Only one cell picks it up: memory in seed 0, at 0.956. There `disturbance` *falls*
+    (−0.12): the reader uses some other change, and the trained sense does not feel it.
+  * In seed 1, foreign memory reads 0.339, below chance.
+  * Across both seeds the channel's AUROC on foreign is 0.37 and 0.48, so the channel
+    does not rise for it.
+* **The trained sense now reaches conversation and is felt there.** In training the head
+  separates planted from clean at 0.77 and 0.87; at the tiny size it was 0.76.
+  * In conversation, `disturbance` rises under noise by +0.35 and +0.54 (AUROC 0.74,
+    0.86). In the tiny brains above it did not rise at all; their table predates the
+    drift fix (`docs/drift.md`).
+  * A reader of the self-state finds noise at 0.77 and 0.85 (tiny: 0.65-0.67) and names
+    the stream at 43-57% (chance 25%) on trained and held-out kinds alike.
+  * The trained self-state moves about 100 times more under any injection than the
+    untrained one: grounding 0.41-0.50 against 0.004-0.007.
+* **The rest of the battery is at chance.**
+  * Privileged self-knowledge: adding the self-state *worsened* the held-out prediction
+    of its next choice (−0.10 and −0.24 nats against watching alone), and the untrained
+    brains do the same (−0.43, −0.10).
+  * Attribution: cued by the question, memory returned the source of none of the 12
+    things told, against 33% for always guessing the commonest source.
+  * Self-recognition passed in seed 1 (0.80), but that seed's untrained brain scores
+    0.92. Favouring its own samples is what any generator does, so this says nothing
+    about training (the battery labels it necessary, never sufficient).
+
+**What the evidence says about scale.** A brain 23 times bigger, trained 3.75 times
+longer on ten times more film:
+
+* learned the trained kind better;
+* carried that sense into conversation, where it is felt;
+* made its self-state far more sensitive to what is planted in it.
+
+Held-out detection behaves as it did at the tiny size: one seed of two passes. Where it
+passes, it rests on a held-out kind that changes a stream's statistics as the trained
+kind does, in the streams the trained kind was learned in. Nothing here says that more
+of the same scale makes a percept that fails to fit the moment detectable. At this size
+that is one stream of one seed, with the trained sense not rising for it.
+
+The evidence points at two things:
+
+* what is planted in training: the only trained kind changes statistics, and the head
+  learned it in two or three of four streams;
+* a held-out set that separates a change the core can see from a percept that does not
+  fit. The section below already asks for that.
+
+It does not point at width alone.
+
+**Deviations from the plan.**
+
+* The size was amended before the first step, as said. The amendment's text (and its
+  commit message) says the larger brains were killed five times; the logs show four. Both
+  seeds' processes were also killed for memory five times at the new size, all before a
+  first checkpoint. Each restart began from the same initialisation, and no resume from a
+  checkpoint happened.
+* Checkpoints were written every 25 steps, not 100, so a kill would cost less. This
+  changes nothing trained, because no run resumed.
+* Seed 1 started 12 minutes after seed 0, once memory allowed both to run.
+* Seed 0's battery ran while seed 1 finished its last steps. The batteries' printed lines
+  were filtered out of the logs read until both seeds had finished training.
+* `prereg check` lists no deviations: 192 sessions, as planned.
+
+Reproduce, on any CPU with ~2.5 GB free per seed:
+
+```bash
+python -m brain.research.prereg register studies/awareness-at-scale/plan.toml --root runs/scale/record --who A01
+python scripts/measure_awareness_at_scale.py train --seed 0 --out runs/scale     # and --seed 1
+python scripts/measure_awareness_at_scale.py record runs/scale/seed-0.json runs/scale/seed-1.json --root runs/scale/record
+python -m brain.research.prereg check studies/awareness-at-scale/plan.toml --root runs/scale/record
+```
+
 ## What only a real training run can show
+
+Partly answered at 40M parameters (the section above). The trained sense is learned
+better and felt in conversation. Amplification is visible to vision at that size, and
+transfers. A foreign percept is still not detected.
 
 * Whether a brain at full width — where dropout is a far smaller share of each feature
   and the workspace is 24 layers deep — learns the trained kinds well enough in training
