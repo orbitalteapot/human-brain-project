@@ -243,6 +243,38 @@ def test_time_place_and_person_queries(life, clock):
     assert salt[0]["name"] == "Marit" and salt[0]["text"] == "The soup needs more salt."
 
 
+def test_where_it_lives_is_learned_from_what_it_is_told(tmp_path, clock):
+    """Nothing in the brain says where it lives (the house is in Norway: docs/people.md).
+    It asks in the house, Marit tells it, and the line reaches its life memory from the
+    world's observations as any other words do (``LifeMemory.observe``, every tick of its
+    life): kept verbatim across a restart, and what it recalls when asked."""
+    import math
+
+    from world import Action, World
+
+    clock.t = dt.datetime(2026, 12, 24, 9, 0).timestamp()
+    life = LifeMemory(tmp_path / "memory", clock=clock, block=256, lists=16)
+    assert life.recall("Where do I live?", k=3) == []          # nothing until it is told
+    world = World(seed=0, start="09:00", date="2026-12-24")
+    world.join("Kit")
+    heard = []
+    for i in range(400):
+        marit = world.person("Marit").agent
+        world.place_agent("Kit", marit.x + 0.8, marit.y, math.pi)
+        obs = world.act("Kit", Action(say="Where do I live?" if i == 150 else None))
+        clock.t += 0.2
+        life.observe(obs)
+        heard += [(h.speaker, h.text) for h in obs.heard if not h.own]
+    told = "You live here with us in Oslo, Norway."
+    assert ("Marit", told) in heard
+    life.close()
+    again = LifeMemory(tmp_path / "memory", clock=clock, block=256, lists=16)
+    for question in ("Where do I live?", "What country do I live in?", "What did Marit say about Norway?"):
+        found = again.recall(question, k=1)
+        assert found and found[0]["text"] == told and found[0]["name"] == "Marit", (question, found)
+    again.close()
+
+
 def test_time_words_become_windows():
     now = dt.datetime(2026, 1, 8, 10, 0).timestamp()                             # Thursday
     t0, t1 = parse_time("on Tuesday evening", now)
