@@ -110,10 +110,11 @@ def detach_parameters(trainer, params) -> None:
 
 
 # ------------------------------------------------- moments across optimizer backends
-# Which backend a machine gets depends on what is installed there: bitsandbytes has wheels for
-# x86_64 and none for arm64 (the Spark), so a brain saved on one machine is often loaded on a
-# machine whose optimizer keeps its moments in another form. Each backend names a parameter's
-# two Adam moments its own way:
+# Which backend a machine gets depends on what is installed there (``build_optimizer``:
+# bitsandbytes, else torchao, else torch's AdamW; a CPU image, or a machine where none of the
+# 8-bit ones installs, has the last), so a brain saved on one machine may be loaded on one whose
+# optimizer keeps its moments in another form. Each backend names a parameter's two Adam
+# moments its own way:
 #
 # * torch's AdamW: "exp_avg" and "exp_avg_sq", in the parameter's dtype ("step" a tensor);
 #   torchao's 8-bit AdamW the same names, as quantized tensors of its own;
