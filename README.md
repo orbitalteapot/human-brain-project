@@ -322,10 +322,11 @@ three commands each. Its **first-day checklist** is the way through. In short:
    (`world` on the world PC, `gpu gateway` on the 32 GB GPU PC, with the join codes `./hbp
    pair gpu-pc` and `./hbp pair gateway` print on the Spark, `anchors` on the anchors'
    machine, or `all` on one GPU machine): it asks only what it must and builds the images there. Then
-   `./hbp fetch` (the models, once) and `./hbp up`, until `./hbp check` is green on each.
+   `./hbp fetch` (the models, once) and `./hbp up`, until `./hbp check` is green on each (on
+   the Spark, enrol yourself first, step 2: its first `./hbp up` is its first moment).
    The phones serve the people's models as apps (Termux's `llama-server`).
-2. **Enrol the owner** on the Spark, before its first day, so it knows you from its first
-   moment (your name, your visitor name in the world, your voice): record 20 s of yourself
+2. **Enrol the owner** on the Spark, before its first day (before its first `./hbp up`), so it
+   knows you from its first moment (your name, your visitor name in the world, your voice): record 20 s of yourself
    (`me.wav`), then `./hbp enrol --voice me.wav`, which runs, as the life in its container,
 
    ```bash

@@ -1111,10 +1111,13 @@ def check_disk(checklist: Checklist, checkpoints: Path, needed_gb: float = 60.0)
     target = checkpoints if checkpoints.exists() else (checkpoints.parent if checkpoints.parent.exists()
                                                          else Path.cwd())
     free = shutil.disk_usage(target).free / 2 ** 30
+    # In the containers the life's volumes are on Docker's disk: --checkpoint moves nothing.
+    fix = ("Free space on Docker's disk (docker system df; docker info -f '{{.DockerRootDir}}' says where "
+           "it is), or move Docker's data root to a larger disk." if in_containers() else
+           "Free space there, or put the checkpoints on a larger disk (--checkpoint).")
     checklist.add("disk", OK if free >= needed_gb else FAIL,
                   f"{free:.0f} GiB free on {target} (a life needs ~{needed_gb:.0f})",
-                  "" if free >= needed_gb else "Free space there, or put the checkpoints on "
-                                               "a larger disk (--checkpoint).")
+                  "" if free >= needed_gb else fix)
 
 
 def machine_memory_gb() -> float:

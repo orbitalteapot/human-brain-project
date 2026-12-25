@@ -126,12 +126,17 @@ def test_a_local_command_never_begins_a_new_record_beside_the_records_writer(tmp
     assert main(["begin", "--title", "prepared"]) == 0 and (tmp_path / "research" / "days").is_dir()
 
 
-def test_the_pause_names_the_owners_commands_that_lift_it():
+def test_the_pause_names_the_owners_commands_that_lift_it(monkeypatch):
     from brain.research.record import _pause
 
+    monkeypatch.delenv("HBP_CONTAINER", raising=False)
     message = _pause({"seq": 3, "t": 0.0, "data": {"rule": "pain", "sessions": ["s"]}})["message"]
     assert "python -m brain.research.recorder resume --reason TEXT" in message
     assert "python -m brain.research resume --life http://127.0.0.1:8080 --reason TEXT" in message
+    # In the containers (the writer's image): the owner's own command, ./hbp resume.
+    monkeypatch.setenv("HBP_CONTAINER", "1")
+    message = _pause({"seq": 3, "t": 0.0, "data": {"rule": "pain", "sessions": ["s"]}})["message"]
+    assert "on the Spark: ./hbp resume --reason TEXT" in message and "--life http" not in message
 
 
 def test_an_account_the_gateway_refuses_is_told_so_not_a_broken_pipe(tmp_path):

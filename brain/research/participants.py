@@ -67,6 +67,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import errno
 import json
 import os
 import stat
@@ -102,6 +103,12 @@ WITHDRAWN_NAMES = "withdrawn_names"
 
 class RegistryError(ValueError):
     """A registry entry that cannot be made or found as asked."""
+
+
+def _in_containers() -> bool:
+    """Run by ./hbp in a container (the image sets HBP_CONTAINER): the record's files are inside
+    volumes, and what the owner does next is an ./hbp command, not a path to copy."""
+    return bool(os.environ.get("HBP_CONTAINER"))
 
 
 def today_utc() -> str:
@@ -829,7 +836,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             print(f"Someone called {args.name} withdrew before. This is a new registration with a new "
                   f"pseudonym: what was forgotten stays forgotten, and nothing here ties {entry['pseudonym']} "
                   f"to the old one. The name is no longer refused.")
-        if args.role in VISITS:
+        if args.role in VISITS and _in_containers():
+            print(f"Their join token stays in the record: `./hbp participants handover {entry['pseudonym']} DIR` "
+                  f"gives it to you, with the research token, to hand to them.")
+        elif args.role in VISITS:
             print(f"Their join token: {path} (readable only by the record's account; give them the file, "
                   f"for the visit client's --join-token-file). The world learns it from {written}: "
                   f"copy that to the world PC (world/visitors.json there).")
@@ -880,8 +890,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         except OSError as error:
             print(f"No new token, nothing changed: {error}. {_WRITER_HINT}")
             return 1
-        print(f"A new join token: {path} (readable only by the record's account; give them the file). "
-              f"The old one stops working once {written} is copied to the world PC.")
+        if _in_containers():
+            who = registry.find(args.who)[1]["pseudonym"]
+            print(f"A new join token for {who}: `./hbp participants handover {who} DIR` gives it to you to hand "
+                  f"over. The old one stops working once the world has the new visitors file.")
+        else:
+            print(f"A new join token: {path} (readable only by the record's account; give them the file). "
+                  f"The old one stops working once {written} is copied to the world PC.")
         return 0
     if args.command == "refuse":
         try:
@@ -911,7 +926,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         except OSError as error:
             print(f"The visitors file was not written: {error}. {_WRITER_HINT}")
             return 1
-        print(f"{path}: {len(visitors(registry))} people may join under their own name. Copy it to the world PC.")
+        count = len(visitors(registry))
+        print(f"The visitors file: {count} {'person' if count == 1 else 'people'} may join under their own name"
+              if _in_containers() else                # ./hbp takes it to the world, and says where
+              f"{path}: {count} people may join under their own name. Copy it to the world PC.")
         return 0
     if args.command == "show":
         try:
@@ -977,11 +995,20 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         try:
             path = write_visitors_file(Registry.at(root), args.visitors_file)
         except OSError as error:
-            print(f"The visitors file was not written ({error}): python -m brain.research.participants "
-                  f"--root {root} visitors, then copy it to the world PC. {_WRITER_HINT}")
+            if _in_containers() and error.errno == errno.EROFS:
+                # ./hbp withdraw runs this in the owner's container, where the record is read-only:
+                # ./hbp writes the file next, as the record's account.
+                print("The visitors file is the record's account's to write: ./hbp writes it again without them.")
+            else:
+                print(f"The visitors file was not written ({error}): python -m brain.research.participants "
+                      f"--root {root} visitors, then copy it to the world PC. {_WRITER_HINT}")
         else:
-            print(f"Their join token is gone, and so is their name from {path}: copy it to the world PC "
-                  f"(world/visitors.json there) so it leaves there too.")
+            if _in_containers():
+                print(f"Their join token is gone, and so is their name from the visitors file: `./hbp "
+                      f"visitors` takes it to the world, so it leaves there too.")
+            else:
+                print(f"Their join token is gone, and so is their name from {path}: copy it to the world PC "
+                      f"(world/visitors.json there) so it leaves there too.")
     if args.report is not None:
         args.report.parent.mkdir(parents=True, exist_ok=True)
         args.report.write_text(json.dumps(report.as_dict(), indent=1))

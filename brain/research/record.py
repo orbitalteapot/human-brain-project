@@ -890,11 +890,14 @@ def _pause(row: Dict[str, Any]) -> Dict[str, Any]:
     data = row.get("data") or {}
     when = time.strftime("%Y-%m-%d %H:%M", time.gmtime(float(row.get("t") or 0.0)))
     said = f" ({data['message']})" if data.get("message") else ""
+    # In the containers (the writer's image sets HBP_CONTAINER) the owner's command is ./hbp's.
+    how = ("./hbp resume --reason TEXT (it runs python -m brain.research.recorder resume --reason TEXT "
+           "in the owner's container)" if os.environ.get("HBP_CONTAINER") else
+           "python -m brain.research.recorder resume --reason TEXT where the record has its own writer, else "
+           "python -m brain.research resume --life http://127.0.0.1:8080 --reason TEXT")
     message = (f"No research session may begin until after its next night: the welfare rule "
                f"{data.get('rule', '?')!r} ended the research sessions at {when} UTC{said}. "
-               f"The owner can lift this sooner, on the Spark: python -m brain.research.recorder resume "
-               f"--reason TEXT where the record has its own writer, else python -m brain.research "
-               f"resume --life http://127.0.0.1:8080 --reason TEXT (docs/operations.md, section 5)")
+               f"The owner can lift this sooner, on the Spark: {how} (docs/operations.md, section 5)")
     return {"seq": row.get("seq"), "t": row.get("t"), "rule": data.get("rule"),
             "sessions": data.get("sessions"), "message": message}
 

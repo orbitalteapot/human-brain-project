@@ -42,6 +42,7 @@ agreed that their voice may be recorded, and anyone who withdrew is refused.
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 import wave
 from pathlib import Path
@@ -142,6 +143,10 @@ def speaker_source(args, log=print):
         from brain.distributed.devices import Registry
 
         if not [d for d in Registry().devices() if not d.revoked]:
+            if os.environ.get("HBP_CONTAINER"):      # ./hbp enrol: the owner's commands are ./hbp's
+                return None, nothing, ("no feature host is enrolled to serve it yet (on the Spark "
+                                       "`./hbp pair gpu-pc`, then `./hbp setup gpu --join CODE` and "
+                                       "`./hbp up` on the GPU PC; then `./hbp enrol` again)")
             return None, nothing, ("no device is enrolled to serve it (pair one, start "
                                    "`python -m brain.regionparallel host` there, or pass "
                                    "--encode-on-coordinator)")

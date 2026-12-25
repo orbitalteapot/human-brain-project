@@ -664,6 +664,8 @@ class Docker:
         self.say(command)
         if self.dry:
             return subprocess.CompletedProcess(command, 0, "", "")
+        sys.stdout.flush()                       # ours before its own, in a pipe or a file too
+        sys.stderr.flush()
         done = subprocess.run(command, input=input, text=True, cwd=cwd,
                               stdout=subprocess.PIPE if capture else None,
                               stderr=subprocess.PIPE if capture else None)
@@ -993,14 +995,27 @@ def tty() -> bool:
 
 
 # ------------------------------------------------------------------ building
+def git_out(repo: Path, *words: str) -> str:
+    """git's output in the owner's checkout; what git said, and what to do, if it would not."""
+    done = subprocess.run(["git", "-C", str(repo), *words], capture_output=True, text=True)
+    if done.returncode != 0:
+        said = (done.stderr or done.stdout).strip()
+        hint = ""
+        if "dubious ownership" in said:
+            hint = ("\nThe checkout is another account's: run ./hbp as the account that cloned it (yours, in the "
+                    "docker group), not through sudo or as root.")
+        elif "not a git repository" in said:
+            hint = "\nThe images are built from a git clone of the repository: git clone it, then ./hbp there."
+        raise SystemExit(f"git {' '.join(words)} in {repo}: {said[-600:]}{hint}")
+    return done.stdout
+
+
 def bundle(repo: Path, dest: Path, dirty: bool = False) -> str:
     """A git bundle of the owner's commit (with its history) at ``dest``; with ``dirty`` the
     working tree as it is, as one more commit on it (nothing in the owner's repository
     changes). Returns what it holds, for the image's /opt/hbp/source."""
-    head = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True,
-                          check=True).stdout.strip()
-    status = subprocess.run(["git", "-C", str(repo), "status", "--porcelain"], capture_output=True, text=True,
-                            check=True).stdout
+    head = git_out(repo, "rev-parse", "HEAD").strip()
+    status = git_out(repo, "status", "--porcelain")
     ref = "refs/hbp/build"
     commit = head
     if dirty and status.strip():
@@ -1030,9 +1045,41 @@ def bundle(repo: Path, dest: Path, dirty: bool = False) -> str:
     return commit + (" (working tree)" if commit != head else "")
 
 
+def build_failed(cfg: dict, image: str, code: int) -> str:
+    """What to do when an image did not build: docker's own lines above say at which step; the
+    usual causes on a first day are the network, a proxy, and the disk."""
+    var = variant(cfg)
+    index = cfg.get("torch_index") or ("" if var == "gpu" else CPU_TORCH_INDEX)
+    lines = [f"The image {image} did not build (exit {code}; docker's lines above say at which step). Your "
+             f"settings are kept: once the cause is fixed, the same command again asks nothing it has."]
+    if index == CPU_TORCH_INDEX:
+        lines.append(f"- It stopped fetching torch? The CPU images take it from PyTorch's own index ({index}). "
+                     "Where that cannot be reached, --torch-index pypi takes PyPI's (a CUDA build: the image is "
+                     "about 4 GB larger, and works on the CPU).")
+    lines.append("- Could not resolve, or connect? Building fetches from Debian's mirrors, PyPI and GitHub (the "
+                 "world's Godot and VirtualGL): the machine needs the internet while it builds.")
+    lines.append("- CERTIFICATE_VERIFY_FAILED? A proxy here inspects TLS: --ca-file FILE gives its CA to the build "
+                 "alone (it is not kept in the image).")
+    lines.append("- No space left on device? Building wants about 20 GB free for a while (docker system df).")
+    return "\n".join(lines)
+
+
 def build(cfg: dict, docker: Docker, roles: Sequence[str], dirty: bool = False, ca_file: Optional[str] = None,
           no_cache: bool = False) -> None:
+    """This machine's images, all or none: each is built under a NEXT tag and takes its own
+    name only when every one has built, so a build that stops half-way (the network, the disk)
+    leaves the images that run, and the next ./hbp up, as they were."""
     var = variant(cfg)
+    built: List[str] = []
+
+    def run(command: List[str], image: str) -> None:
+        code = docker.run([*command, "-t", f"{image}{NEXT}"], check=False).returncode
+        if code != 0:
+            for done in built:                       # the ones built before it: not taken into use
+                docker.run(["docker", "image", "rm", f"{done}{NEXT}"], check=False, capture=True)
+            raise SystemExit(build_failed(cfg, image, code))
+        built.append(image)
+
     secret = ["--secret", f"id=ca,src={ca_file}"] if ca_file else []
     extra = ["--no-cache"] if no_cache else []
     with tempfile.TemporaryDirectory(prefix="hbp-build-") as scratch:
@@ -1040,26 +1087,37 @@ def build(cfg: dict, docker: Docker, roles: Sequence[str], dirty: bool = False, 
         context.mkdir()
         if any(r in roles for r in ("spark", "world", "gpu", "gateway")):
             source = bundle(REPO, context / "code.bundle", dirty=dirty)
-            requirements = subprocess.run(["git", "-C", str(REPO), "show", "HEAD:requirements.txt"],
-                                          capture_output=True, text=True, check=True).stdout
+            requirements = git_out(REPO, "show", "HEAD:requirements.txt")
             if dirty:
                 requirements = (REPO / "requirements.txt").read_text()
             (context / "requirements.txt").write_text(requirements)
             index = cfg.get("torch_index") or ("" if var == "gpu" else CPU_TORCH_INDEX)
             if index == "pypi":
                 index = ""
-            docker.run(["docker", "build", *extra, *secret, "-f", str(DEPLOY / "container" / "Dockerfile"),
-                        "--build-arg", f"BASE={cfg.get('base') or DEFAULT_BASE}",
-                        "--build-arg", f"VARIANT={var}", "--build-arg", f"TORCH_INDEX={index}",
-                        "--build-arg", f"HBP_SOURCE={source}", "-t", f"hbp:{var}", str(context)])
+            common = ["-f", str(DEPLOY / "container" / "Dockerfile"),
+                      "--build-arg", f"BASE={cfg.get('base') or DEFAULT_BASE}",
+                      "--build-arg", f"VARIANT={var}", "--build-arg", f"TORCH_INDEX={index}"]
+            run(["docker", "build", *extra, *secret, *common, "--build-arg", f"HBP_SOURCE={source}",
+                 str(context)], f"hbp:{var}")
+            if "world" in roles:             # the same without the code (cached): the world's base
+                run(["docker", "build", "--quiet", *secret, *common, "--target", "deps", str(context)],
+                    f"hbp-deps:{var}")
         if "world" in roles:
             empty = Path(scratch) / "empty"
             empty.mkdir()
-            docker.run(["docker", "build", *extra, *secret, "-f", str(DEPLOY / "container" / "Dockerfile.world"),
-                        "--build-arg", f"HBP_IMAGE=hbp:{var}", "-t", f"hbp-world:{var}", str(empty)])
+            run(["docker", "build", *extra, *secret, "-f", str(DEPLOY / "container" / "Dockerfile.world"),
+                 "--build-arg", f"HBP_IMAGE=hbp:{var}{NEXT}", "--build-arg", f"HBP_DEPS_IMAGE=hbp-deps:{var}{NEXT}",
+                 str(empty)], f"hbp-world:{var}")
         if "anchors" in roles:
-            docker.run(["docker", "build", *extra, "-f", str(DEPLOY / "container" / "Dockerfile.anchors"),
-                        "-t", "hbp-anchors:local", str(DEPLOY)])
+            run(["docker", "build", *extra, "-f", str(DEPLOY / "container" / "Dockerfile.anchors"), str(DEPLOY)],
+                "hbp-anchors:local")
+    for image in built:                              # every one built: each takes its name
+        docker.run(["docker", "tag", f"{image}{NEXT}", image])
+        docker.run(["docker", "image", "rm", f"{image}{NEXT}"], check=False, capture=True)
+
+
+#: The suffix an image is built under until every image of the build is there.
+NEXT = "-next"
 
 
 def images_for(cfg: dict) -> List[str]:
@@ -1097,6 +1155,9 @@ def cmd_setup(args) -> int:
     home = hbp_home()
     cfg = load(home, required=False)
     docker = Docker(dry=args.dry_run, verbose=args.verbose)
+    # The roles set up before: a question answered then ("Enter for none yet" too) is not asked
+    # again; the option changes it (--anchors HOST, --asr HOST).
+    before = roles_of(cfg)
     roles = list(dict.fromkeys([*(cfg.get("roles") or []), *args.roles]))
     if "all" in roles:
         roles = ["all"] + [r for r in roles if r == "anchors"]
@@ -1124,9 +1185,11 @@ def cmd_setup(args) -> int:
     if args.owner_uid:
         uid, _, gid = args.owner_uid.partition(":")
         cfg["owner"]["uid"], cfg["owner"]["gid"] = int(uid), int(gid or uid)
-    if cfg["owner"]["uid"] == 0:
-        print("NOTE: the owner's tools would run as root: run ./hbp as your own account (in the docker "
-              "group), or give --owner-uid", file=sys.stderr)
+    problem = owner_problem(cfg)
+    if problem and not args.no_build:                 # before a build that would end in provisioning refused
+        raise SystemExit(problem)
+    if problem:
+        print(f"NOTE: {problem}", file=sys.stderr)
     yes = args.yes
     if not cfg.get("variant"):
         cfg["variant"] = "cpu" if args.cpu else ("gpu" if args.gpu or has_nvidia(docker) else "cpu")
@@ -1156,14 +1219,20 @@ def cmd_setup(args) -> int:
         if not single(cfg):
             spark["world"] = args.world or spark["world"] or ask(
                 "The world PC's address on the home network (name or address)", yes=yes, required=True)
-        spark["anchors"] = args.anchors if args.anchors is not None else spark["anchors"] or ask(
-            "The anchors' other machine (name or address; Enter for none yet)", yes=yes)
+        if args.anchors is not None:
+            spark["anchors"] = args.anchors
+        elif not spark["anchors"] and "spark" not in before:
+            spark["anchors"] = ask(
+                "The anchors' other machine: a NAS or another PC at home that keeps the record's daily "
+                "fingerprint, so a rewritten history shows (name or address; Enter for none yet)", yes=yes)
         spark["address"] = args.address or spark["address"] or ask(
-            "This Spark's name or address, as the GPU PC and phones reach it", socket.gethostname(), yes=yes)
+            "This machine's name or address on the home network (the pages' links; the phones reach it there)"
+            if single(cfg) else "This Spark's name or address, as the GPU PC and phones reach it",
+            socket.gethostname(), yes=yes)
         if "gateway" not in every:
             if args.gateway is not None:
                 spark["gateway"] = args.gateway.strip()
-            elif not spark.get("gateway"):
+            elif not spark.get("gateway") and "spark" not in before:      # asked once, Enter included
                 spark["gateway"] = ask("The PC that runs its computer's gateway, its one way to the internet (the "
                                        "32 GB GPU PC by default): its name or address (Enter for none yet)", yes=yes)
         for key in ("preset", "modalities"):
@@ -1191,7 +1260,7 @@ def cmd_setup(args) -> int:
             world["display"] = args.display
         if args.asr is not None:
             world["asr"] = args.asr
-        elif ("gpu" not in every or "asr" not in gpu_hosts(cfg)) and not world["asr"]:
+        elif ("gpu" not in every or "asr" not in gpu_hosts(cfg)) and not world["asr"] and "world" not in before:
             world["asr"] = ask("The GPU PC's address for visitors' speech (its ASR host; Enter for none yet)",
                                yes=yes)
         if args.library is not None:
@@ -1232,17 +1301,38 @@ def cmd_setup(args) -> int:
         print(f"NOTE: {note}", file=sys.stderr)
     render(cfg, home, docker_subnets(docker))
     if not args.no_build:
-        build(cfg, docker, every + (["anchors"] if "anchors" in roles else []), dirty=args.dirty,
-              ca_file=args.ca_file)
+        # Built when one is missing, or when what goes into them was given now. Setting up
+        # again to change a setting (the life's options, the anchors' machine) builds nothing.
+        missing = missing_images(cfg, docker)
+        if missing or docker.dry or args.dirty or args.base or args.torch_index:
+            build(cfg, docker, every + (["anchors"] if "anchors" in roles else []), dirty=args.dirty,
+                  ca_file=args.ca_file)
+        else:
+            print(f"The images are here already ({', '.join(images_for(cfg))}): not built again (./hbp build "
+                  f"builds them again; ./hbp update takes a new commit into them and the life's clone).")
         # The volumes' folders, tokens and keys now, so that what goes to the other machines
         # (the world's being token, the Spark's anchor key) is there before anything starts.
         provision(cfg, home, docker)
         say_after_up(cfg, home)
     say_gateway(cfg, home)
+    if before and set(every) <= set(before):            # set up again: a setting changed
+        print("\nNext: ./hbp up   # applies it: what it touches starts again")
+        return 0
     print("\nNext:\n  ./hbp fetch        # once, with the internet: models"
+          + ("\n  ./hbp enrol --voice me.wav   # you, before its first moment: 10-30 s of you speaking "
+             "(docs/setup.md, step 7)" if "spark" in every else "")
           + "\n  ./hbp up           # then: ./hbp status, ./hbp check (docs/setup.md)"
           + ("\n  ./hbp offline      # then: how to cut this machine off the internet" if offline_wanted(cfg) else ""))
     return 0
+
+def owner_problem(cfg: dict) -> str:
+    """Why the owner's tools cannot be the owner's: "" when they can. Root's (./hbp run as root,
+    not under sudo) are refused by provisioning, which never makes the owner's files root's."""
+    if int(cfg["owner"].get("uid") or 0) == 0:
+        return ("./hbp runs as root here, so the owner's files and tools would be root's, which provisioning "
+                "refuses. Run it as your own account in the docker group (sudo usermod -aG docker $USER, then log "
+                "in again), or name your account: ./hbp setup ROLE --owner-uid UID[:GID] (id -u, id -g).")
+    return ""
 
 
 # ------------------------------------------------------------------ its computer's gateway on another PC
@@ -1403,8 +1493,26 @@ def prepared(args) -> Tuple[dict, Path, Docker]:
 def provision(cfg: dict, home: Path, docker: Docker, extra: Sequence[str] = ()) -> None:
     for role in ("world", "gpu", "gateway", "spark"):
         if role in roles_of(cfg):
+            if owner_problem(cfg):
+                raise SystemExit(owner_problem(cfg))
             docker.run([*compose(cfg, home, [f"provision-{role}"]), "run", "--rm", "--no-deps", *extra,
                         f"provision-{role}"])
+
+
+def images_behind(cfg: dict, docker: Docker) -> str:
+    """A note when this machine's images hold another commit than the checkout (a git pull
+    since the last build: ./hbp update takes it in), else ""."""
+    if docker.dry or not any(i.startswith("hbp:") for i in images_for(cfg)):
+        return ""
+    label = docker.output(["docker", "image", "inspect", "--format", '{{index .Config.Labels "org.hbp.source"}}',
+                           f"hbp:{variant(cfg)}"], check=False).strip()
+    if not label or label.startswith("<") or "(working tree)" in label:     # older images, --dirty builds
+        return ""
+    head = subprocess.run(["git", "-C", str(REPO), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    if not head or label.split()[0] == head:
+        return ""
+    return (f"NOTE: the images hold commit {label[:12]}, your checkout is at {head[:12]}: ./hbp update takes it "
+            f"into the images and the life's clone.")
 
 
 def missing_images(cfg: dict, docker: Docker) -> List[str]:
@@ -1420,6 +1528,9 @@ def cmd_up(args) -> int:
     if missing:
         print(f"Building what is missing: {', '.join(missing)}")
         build(cfg, docker, roles_of(cfg) + (["anchors"] if "anchors" in cfg["roles"] else []), ca_file=args.ca_file)
+    behind = images_behind(cfg, docker)
+    if behind:
+        print(behind, file=sys.stderr)
     problem = ensure_apparmor(cfg, docker, interactive=tty())
     if problem:
         raise SystemExit(f"Not starting: {problem}")
@@ -1432,6 +1543,7 @@ def cmd_up(args) -> int:
                 *(["--wait"] if args.wait else [])])
     say_after_up(cfg, home)
     say_visit(cfg, home)
+    print("Starting takes a minute or two: then ./hbp status names anything that keeps failing, and why.")
     return 0
 
 
@@ -1443,8 +1555,13 @@ def say_after_up(cfg: dict, home: Path) -> None:
         print(f"The life's page: http://{name}:8080/mind (your page token: {home / 'page-token'})")
         print(f"The research page: http://{name}:8090 · its log: ./hbp logs life -f")
         key = home / "anchor-key.pub"
-        if key.exists():
+        if key.exists() and cfg["spark"].get("anchors"):
             print(f"The anchors' key, for ./hbp setup anchors --key '...' on that machine:\n  {key.read_text().strip()}")
+        elif key.exists():
+            role = "all" if single(cfg) else "spark"
+            print(f"No anchors' machine yet (./hbp check stays red on the daily anchor until there is one). On it: "
+                  f"./hbp setup anchors --key '{key.read_text().strip()}'; then here: ./hbp setup {role} --anchors "
+                  f"HOST and ./hbp up.")
         if not (home / "world-being-token").exists():
             print("NOTE: no world-being-token yet: copy the world PC's ~/.config/hbp/world-being-token here "
                   "(chmod 600), then ./hbp up again")
@@ -1476,7 +1593,60 @@ def cmd_status(args) -> int:
         mine = machines["this"]
         print(f"\nThis machine gives the brain: {', '.join(mine.get('roles') or [])} "
               f"(added {mine.get('added', '?')}; the Spark at {mine.get('spark', '?')})")
-    return 0
+    behind = images_behind(cfg, docker)
+    if behind:
+        print(f"\n{behind}")
+    stopped: List[str] = []
+    unwell = troubles(cfg, home, docker, stopped)
+    if stopped:
+        print(f"\nStopped: {', '.join(stopped)} (./hbp up starts {'it' if len(stopped) == 1 else 'them'} again)")
+    if unwell:
+        print("\nNot well:\n" + "\n".join(unwell) + "\n(more: ./hbp logs SERVICE --tail 100)")
+    return 1 if unwell else 0
+
+
+def last_words(docker: Docker, container: str, lines: int = 3) -> List[str]:
+    """What a container said last (its errors first: docker logs gives them on stderr)."""
+    done = docker.run(["docker", "logs", "--tail", "20", container], check=False, capture=True)
+    said = [line.strip() for text in (done.stderr or "", done.stdout or "") for line in text.splitlines()
+            if line.strip() and not line.startswith("[clock]")]
+    return [line if len(line) <= 240 else line[:237] + "..." for line in said[-lines:]]
+
+
+def troubles(cfg: dict, home: Path, docker: Docker, stopped: Optional[List[str]] = None) -> List[str]:
+    """The services that keep starting again, are unhealthy, or stopped with an error, each
+    with its last words: what `docker compose ps` shows as "Up 10 seconds (healthy)" between
+    two failed starts. One stopped on purpose (its restart policy would have started it
+    again otherwise: ./hbp compose stop, ./hbp enrol) goes to ``stopped`` instead."""
+    if docker.dry:
+        return []
+    ids = docker.output([*compose(cfg, home, role_profiles(cfg)), "ps", "-a", "-q"], check=False).split()
+    try:
+        found = json.loads(docker.output(["docker", "inspect", *ids], check=False) or "[]") if ids else []
+    except ValueError:
+        return []
+    out: List[str] = []
+    for info in found:
+        service = ((info.get("Config") or {}).get("Labels") or {}).get("com.docker.compose.service", info.get("Name"))
+        state = info.get("State") or {}
+        restarts = int(info.get("RestartCount") or 0)
+        health = (state.get("Health") or {}).get("Status") if state.get("Running") else None
+        policy = (((info.get("HostConfig") or {}).get("RestartPolicy")) or {}).get("Name")
+        if state.get("Status") == "exited" and policy in ("unless-stopped", "always") and not state.get("Restarting"):
+            if stopped is not None:
+                stopped.append(str(service))
+            continue
+        why = []
+        if restarts or state.get("Restarting"):
+            why.append(f"started again {restarts} time{'s' if restarts != 1 else ''}")
+        if health == "unhealthy":
+            why.append("unhealthy")
+        if state.get("Status") == "exited" and state.get("ExitCode"):
+            why.append(f"stopped (exit {state.get('ExitCode')})")
+        if why:
+            out.append(f"  {service}: {', '.join(why)}; it said last:")
+            out += [f"      {line}" for line in last_words(docker, info.get("Id", ""))] or ["      (nothing)"]
+    return out
 
 
 def cmd_logs(args) -> int:
@@ -2029,8 +2199,14 @@ def handover(cfg: dict, home: Path, docker: Docker, words: List[str]) -> int:
     if not docker.dry:
         write_private(folder / f"{who}.token", join)
         write_private(folder / "research.token", research)
+    entry = registry_entry(cfg, home, docker, who) if not docker.dry else None
+    name = str((entry or {}).get("key") or "NAME")
+    spark = cfg["spark"].get("address") or socket.gethostname()
+    world = (spark if "world" in roles_of(cfg) else cfg["spark"].get("world")) or "WORLDPC"    # from their PC
     print(f"{folder / (who + '.token')} and {folder / 'research.token'}: give them to the researcher, then "
-          f"delete {folder}.")
+          f"delete {folder}.\nThey visit from their PC, the repository cloned there, the two files in one folder "
+          f"(docs/research/visiting.md):\n  ./hbp visit {world} --name {shlex.quote(name)} --token DIR/{who}.token "
+          f"--research http://{spark}:8080")
     return 0
 
 
@@ -2079,15 +2255,25 @@ def withdraw(cfg: dict, home: Path, docker: Docker, words: List[str]) -> int:
             stop.set()
             server.close()
     if code == 0 and "--dry-run" not in words:
-        print("Then: ./hbp visitors (the visitors file without them, to the world PC), ./hbp up, and "
-              "./hbp as-life python -m brain.research.fork deposit (docs/operations.md, section 6).")
+        # The visitors file without them: the record's account writes it (the owner's container
+        # reads the record only), then it goes to the world.
+        done = docker.run(record_command(cfg, home, [*participants_base(), "visitors"], interactive=False),
+                          check=False, capture=True)
+        if done.returncode == 0:
+            fetch_visitors(cfg, home, docker)
+        else:
+            print(f"NOTE: the visitors file was not written again ({((done.stdout or '') + (done.stderr or '')).strip()[-300:]}): "
+                  f"./hbp visitors", file=sys.stderr)
+        print("Then: ./hbp up, and ./hbp as-life python -m brain.research.fork deposit (docs/operations.md, "
+              "section 6).")
     return code
 
 
 def cmd_enrol(args) -> int:
     """Enrol a voice into the life's people memory, as the life, with the life stopped."""
     cfg, home, docker = prepared(args)
-    if running(cfg, home, docker, "life"):
+    was_running = running(cfg, home, docker, "life")
+    if was_running:
         print("Stopping the life for the enrolment (it saves itself) ...")
         docker.run([*compose(cfg, home, role_profiles(cfg)), "stop", "coordinator", "life"])
     voice = Path(args.voice).expanduser().resolve()
@@ -2111,7 +2297,8 @@ def cmd_enrol(args) -> int:
                                                 interactive=False))
             life += ["--role", args.role, "--registry", "-", "--state", "checkpoints/world.state"]
             code = docker.run(life, input=entry, check=False).returncode
-    print("Start it again: ./hbp up")
+    print("Start it again: ./hbp up" if was_running else
+          "Then: ./hbp up (it knows you from its first moment)" if args.role == "owner" else "Then: ./hbp up")
     return code
 
 
@@ -2365,8 +2552,11 @@ def find_godot(given: str = "", fetch: bool = True) -> str:
     version = godot_version()
     print(f"Fetching Godot {version} for the visit client, once (into {REALISTIC / 'bin'}, checked against its "
           f"published SHA-512) ...", flush=True)
-    found = installed() if subprocess.run([sys.executable, str(GET_GODOT), "--version", version]).returncode == 0 \
-        else ""
+    fetched = subprocess.run([sys.executable, str(GET_GODOT), "--version", version], stdout=subprocess.PIPE, text=True)
+    for line in (fetched.stdout or "").splitlines():
+        if not line.startswith("Run the world:"):          # the world's own command: not this visit's
+            print(line, flush=True)
+    found = installed() if fetched.returncode == 0 else ""
     if not found:
         raise SystemExit("Godot was not fetched (above). Fetch it by hand (python world/realistic/get_godot.py), "
                          "or give one: ./hbp visit --godot PATH")
@@ -2403,7 +2593,8 @@ def cmd_visit(args) -> int:
             raise SystemExit(f"No research token at {research_token}: the owner's handover gives it beside your "
                              f"join token (research.token), or give it: --research-token FILE")
     godot = find_godot(args.godot, fetch=not args.dry_run)
-    command = visit_command(godot or "GODOT", address, name, token, mic=args.mic, tts=args.tts, vr=args.vr,
+    command = visit_command(godot or "GODOT", address, name, token, mic=args.mic and not args.headless,
+                            tts=args.tts and not args.headless, vr=args.vr,
                             research=args.research, research_token=research_token, headless=args.headless,
                             extra=args.client)
     if args.dry_run:
@@ -2422,6 +2613,9 @@ def cmd_visit(args) -> int:
 def cmd_fetch(args) -> int:
     cfg, home, docker = prepared(args)
     roles = roles_of(cfg)
+    behind = images_behind(cfg, docker)              # the fetch runs the images' scripts, not the checkout's
+    if behind:
+        print(behind, file=sys.stderr)
     ca = ["-v", f"{Path(args.ca_file).resolve()}:/hbp-ca.pem:ro", "-e", "SSL_CERT_FILE=/hbp-ca.pem",
           "-e", "REQUESTS_CA_BUNDLE=/hbp-ca.pem", "-e", "PIP_CERT=/hbp-ca.pem"] if args.ca_file else []
     base = [*compose(cfg, home, ["tools"]), "run", "--rm", "--no-deps", *ca]
@@ -2513,17 +2707,22 @@ def cmd_backup(args) -> int:
     """A stopped life's volumes and your settings into DIR (docs/operations.md, section 9)."""
     cfg, home, docker = prepared(args)
     target = Path(args.dir).expanduser().resolve() / f"hbp-{dt.date.today().isoformat()}"
+    if target.exists():                                  # a second backup today: beside the first
+        target = target.with_name(f"{target.name}-{dt.datetime.now():%H%M%S}")
     target.mkdir(parents=True, exist_ok=False)
     os.chmod(target, 0o700)
+    uid, gid = cfg["owner"]["uid"], cfg["owner"]["gid"]
     services = docker.output([*compose(cfg, home, role_profiles(cfg)), "ps", "--status", "running", "--services"],
                              check=False).split()
     docker.run([*compose(cfg, home, role_profiles(cfg)), "stop"], check=False)
     try:
         image = images_for(cfg)[0] if images_for(cfg) else "hbp-anchors:local"
         for volume in backup_volumes(cfg):
+            # Read as root (every account's files), written as the owner's alone.
             docker.run(["docker", "run", "--rm", "--network", "none", "-v", f"{cfg['project']}_{volume}:/v:ro",
-                        "-v", f"{target}:/backup", "--entrypoint", "tar", image,
-                        "-C", "/v", "--numeric-owner", "--xattrs", "-cpf", f"/backup/{volume}.tar", "."])
+                        "-v", f"{target}:/backup", "--entrypoint", "sh", image, "-c",
+                        f"tar -C /v --numeric-owner --xattrs -cpf /backup/{volume}.tar . && "
+                        f"chown {int(uid)}:{int(gid)} /backup/{volume}.tar && chmod 0600 /backup/{volume}.tar"])
         with tarfile.open(target / "settings.tar", "w") as tar:
             tar.add(str(home), arcname="hbp")
         os.chmod(target / "settings.tar", 0o600)
@@ -2535,27 +2734,60 @@ def cmd_backup(args) -> int:
     return 0
 
 
+def restore_settings(source: Path, home: Path) -> bool:
+    """The backup's settings and tokens (settings.tar) into ``home``, when it has none (a new
+    machine after a lost disk): the owner's files only, never through a link. True if done."""
+    archive = source / "settings.tar"
+    if (home / "hbp.json").exists() or not archive.is_file():
+        return False
+    home.mkdir(parents=True, exist_ok=True)
+    os.chmod(home, 0o700)
+    with tarfile.open(archive) as tar:
+        for member in tar.getmembers():
+            name = member.name[len("hbp/"):] if member.name.startswith("hbp/") else ""
+            if not member.isfile() or not name or "/" in name or name in (".", ".."):
+                continue                                 # its own folder's files, nothing else
+            text = tar.extractfile(member).read().decode("utf-8", errors="replace")
+            write_private(home / name, text, 0o644 if member.mode & 0o044 == 0o044 else 0o600)
+    return (home / "hbp.json").exists()
+
+
 def cmd_restore(args) -> int:
-    cfg, home, docker = prepared(args)
+    home = hbp_home()
     source = Path(args.dir).expanduser().resolve()
-    docker.run([*compose(cfg, home, role_profiles(cfg)), "stop"], check=False)
+    if not source.is_dir() or not any(source.glob("*.tar")):
+        raise SystemExit(f"No backup at {source}: give the folder ./hbp backup wrote (DIR/hbp-YYYY-MM-DD).")
+    if restore_settings(source, home):
+        print(f"Your settings and tokens are back in {home} (from the backup's settings.tar).")
+    cfg, home, docker = prepared(args)
+    missing = missing_images(cfg, docker)
+    if missing:
+        raise SystemExit(f"The images are not here yet ({', '.join(missing)}): ./hbp build first (it takes your "
+                         f"settings as they are), then ./hbp restore {args.dir} again.")
     image = images_for(cfg)[0] if images_for(cfg) else "hbp-anchors:local"
-    for volume in backup_volumes(cfg):
-        archive = source / f"{volume}.tar"
-        if not archive.exists():
-            continue
+    volumes = [v for v in backup_volumes(cfg) if (source / f"{v}.tar").exists()]
+    # Looked at first, while everything still runs: a refusal stops nothing.
+    taken = [] if args.force else [
+        f"{cfg['project']}_{v}" for v in volumes
+        if docker.run(["docker", "volume", "inspect", f"{cfg['project']}_{v}"], check=False, capture=True).returncode
+        == 0 and docker.output(["docker", "run", "--rm", "--network", "none", "-v", f"{cfg['project']}_{v}:/v:ro",
+                                "--entrypoint", "sh", image, "-c", "ls -A /v | head -1"], check=False).strip()]
+    if taken:
+        raise SystemExit(f"Not restored, nothing stopped: {', '.join(taken)} hold a life already. --force replaces "
+                         f"them with the backup's (everything lived since the backup is lost).")
+    docker.run([*compose(cfg, home, role_profiles(cfg)), "stop"], check=False)
+    for volume in volumes:
         name = f"{cfg['project']}_{volume}"
-        docker.run(["docker", "volume", "create", name], capture=True)
-        empty = docker.output(["docker", "run", "--rm", "--network", "none", "-v", f"{name}:/v", "--entrypoint",
-                               "sh", image, "-c", "ls -A /v | head -1"], check=False).strip()
-        if empty and not args.force:
-            raise SystemExit(f"{name} is not empty: --force replaces it (the life since the backup is lost)")
+        # As compose makes it (its labels), so that ./hbp up takes it as its own on a new machine.
+        docker.run(["docker", "volume", "create", "--label", f"com.docker.compose.project={cfg['project']}",
+                    "--label", f"com.docker.compose.volume={volume}", name], capture=True)
         docker.run(["docker", "run", "--rm", "--network", "none", "-v", f"{name}:/v", "-v", f"{source}:/backup:ro",
                     "--entrypoint", "sh", image, "-c",
                     f"find /v -mindepth 1 -delete && tar -C /v --numeric-owner --xattrs -xpf /backup/{volume}.tar"])
-    print("Restored. Before the life starts: run every withdrawal made since that backup again, and re-baseline the "
-          "anchors (docs/operations.md, section 9: ./hbp record --net python -m brain.research.anchor rebase ...). "
-          "Then ./hbp up.")
+    anchors = (", and re-baseline the anchors (./hbp record --net python -m brain.research.anchor rebase ...)"
+               if cfg["spark"].get("anchors") else "")
+    print(f"Restored. Before the life starts: run every withdrawal made since that backup again{anchors} "
+          f"(docs/operations.md, section 9). Then ./hbp up.")
     return 0
 
 
@@ -2571,12 +2803,13 @@ class Report:
         """Something for the owner to do, not a fault (the internet still open, say)."""
         self.rows.append((name, "note", detail))
 
-    def show(self) -> int:
+    def show(self, where: str = "") -> int:
         for name, state, detail in self.rows:
             mark = {"ok": "[ ok ]", "skip": "[skip]", "FAIL": "[FAIL]", "note": "[note]"}[state]
             print(f"{mark} {name}: {detail}")
         reds = sum(1 for _, state, _ in self.rows if state == "FAIL")
-        print(f"\n{'All green.' if not reds else f'{reds} red.'}")
+        verdict = "all green." if not reds else f"{reds} red."
+        print(f"\n{where}{verdict}" if where else f"\n{verdict[0].upper()}{verdict[1:]}")
         return 1 if reds else 0
 
 
@@ -3278,6 +3511,22 @@ def http_status(url: str, headers: Optional[Dict[str, str]] = None) -> Optional[
         return None
 
 
+def life_growing(cfg: dict, home: Path, docker: Docker) -> str:
+    """Where the running life is in its infancy ("growing up: accelerated day 1 of 2 ..."), or ""
+    when it is not growing up (its page is up then, or should be)."""
+    if docker.dry or not running(cfg, home, docker, "life"):
+        return ""
+    done = exec_in(cfg, home, docker, "life", ["sh", "-c", f'cd {LIFE_REPO} && cat "${{CHECKPOINT:-checkpoints/life.pt}}.life.json"'])
+    try:
+        state = json.loads(done.stdout or "")
+    except ValueError:
+        return "starting: no schedule yet" if done.returncode else ""
+    days, today, steps = state.get("accelerated_days"), state.get("days_done"), state.get("steps_today", 0)
+    if state.get("stage") == "accelerated" and isinstance(days, int) and isinstance(today, int) and today < days:
+        return (f"growing up: accelerated day {today + 1} of {days} ({steps}/{state.get('day_steps', '?')} steps)")
+    return ""
+
+
 def cmd_check(args) -> int:
     cfg, home, docker = prepared(args)
     report = Report()
@@ -3303,8 +3552,13 @@ def cmd_check(args) -> int:
         health = state.get("Health", {}).get("Status")
         report.add(f"{service}", bool(state.get("Running")) and health in (None, "healthy", "starting"),
                    f"{'running' if state.get('Running') else 'not running'}{', ' + health if health else ''}")
-    code = report.show()
-    if "spark" in roles and not args.no_system_check:
+    growing = life_growing(cfg, home, docker) if "spark" in roles else ""
+    if growing:
+        report.add("life's page", None, f"not yet: it is {growing}; its page opens when it moves into real "
+                                        f"time (./hbp logs life -f)")
+    inside = "spark" in roles and not args.no_system_check
+    code = report.show("From the host: " if inside else "")
+    if inside:
         live = running(cfg, home, docker, "life")
         print("\nsystem_check.py in the owner's container" + (" (in the life's network)" if live else "") + ":")
         command = ["python", "/opt/hbp/code/system_check.py", "--role", "spark",
@@ -3314,8 +3568,10 @@ def cmd_check(args) -> int:
                    "--record-socket", "/run/hbp-record/record.sock", "--web-socket", "/run/hbp-web/web.sock",
                    "--checkpoint", "/srv/hbp/research/.disk", "--no-color"]
         if live:
-            command += ["--world", "ws://world:8800", "--life", "http://127.0.0.1:8080",
-                        "--page-token-file", "/srv/hbp/owner/.config/hbp/page-token"]
+            command += ["--world", "ws://world:8800"]
+            if not growing:                      # its page is up only once it lives in real time
+                command += ["--life", "http://127.0.0.1:8080", "--page-token-file",
+                            "/srv/hbp/owner/.config/hbp/page-token"]
             for flag, name in (("--admin-token-file", "world-admin-token"), ("--being-token-file", "world-being-token")):
                 if (home / name).exists():
                     command += [flag, f"/srv/hbp/owner/.config/hbp/{name}"]
@@ -3325,6 +3581,9 @@ def cmd_check(args) -> int:
         # The room the core has to grow, measured on the Spark now (brain/growth/budget.py).
         print("\nRoom to grow (python -m brain.growth room):")
         docker.run(growth_command(cfg, home, docker, ["room"], interactive=False), check=False)
+    if inside:                                       # one verdict, the last line
+        print("\n./hbp check: " + ("all green." if not code else
+                                    "not green yet: each red line above has its fix under it, or in its words."))
     return code
 
 

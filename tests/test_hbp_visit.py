@@ -89,7 +89,8 @@ def test_hbp_visit_joins_the_godot_world_with_the_owners_own_join_token(tmp_path
                                  capture_output=True, text=True, timeout=60)
         assert printed.returncode == 0, printed.stdout + printed.stderr
         line = printed.stdout.strip().splitlines()[-1]
-        assert f"--visit {address} --name Owner --join-token-file {home / 'owner.token'} --mic --tts" in line, line
+        # Headless: only the join, no microphone and no voices.
+        assert f"--visit {address} --name Owner --join-token-file {home / 'owner.token'} --quit-after" in line, line
         owner = Visit(home, [address, "--headless", *client], tmp_path / "owner.log")
         impostor = Visit(home, [address, "--headless", "--token", str(wrong), *client], tmp_path / "impostor.log")
         owner.wait_for("you are in the world as Owner", 180)
