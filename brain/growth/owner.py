@@ -18,6 +18,11 @@ they can ask for the largest brain the resources now allow:
   sleep's guard; the guard may undo the round's weights, never the growth, and no lesion
   judges it: the owner asked for it, and a grown part at birth computes nothing new. The
   life's days train it further.
+* **Across the machines the owner added.** Where core shards are enrolled
+  (``./hbp add NAME --roles core``), the budget is the machines' (``budget.CoreBudget``):
+  every shard that answers counts its own memory, one that does not is shown and not
+  counted, and the plan says how the target would be cut across them. Each night's step is
+  checked against the machines that came that night.
 * **Never shrinks.** A plan's target is never below the brain's current size in any
   dimension, and nothing here takes anything away.
 * **Keeps its identity.** The brain is the same brain, grown: the checks of
@@ -82,10 +87,51 @@ def layer_parameters(budget: Budget, cfg, hidden: int, now_hidden: int) -> int:
     return int(budget.per_layer + 3 * cfg.model_dim * (hidden - now_hidden))
 
 
+def largest_across(cfg, budget, memory_filling: bool = True, max_layers: int = MAX_LAYERS,
+                   spend: float = SPEND) -> Shape:
+    """``largest`` across the Spark and its core shards (``budget.CoreBudget``): memory
+    first when the stores are filling (it stays on the Spark), then depth and width
+    alternately while the machines can still cut it so every stage holds its own, the
+    living brain's weights still fit the Spark's day, and the owner's limit holds; each
+    machine's room counted at ``spend``."""
+    now = shape_of(cfg, budget)
+    target = Shape(now.layers, now.hidden, now.capacity, now.parameters)
+    resident = 0.0
+    if memory_filling and budget.episode_bytes > 0:
+        counts = budget.counts(now.layers, now.hidden)
+        spare = max(counts[0] - budget.bounds()[1], 0) * budget.spark_layer_cost(now.hidden)
+        best = target.capacity
+        while True:
+            more = ops.memory_step(best)
+            cost = (more - now.capacity) * budget.episode_bytes
+            if cost > spare * spend * MEMORY_SHARE or not budget.fits(now.layers, now.hidden, spend, cost)[0]:
+                break
+            best = more
+        resident = (best - now.capacity) * budget.episode_bytes
+        target.capacity = best
+    ceiling = int(ops.MAX_WIDTH_RATIO * ops.default_hidden(cfg.model_dim))
+    deeper, stuck = True, 0
+    while stuck < 2:
+        if deeper and target.layers < max_layers and budget.fits(target.layers + 1, target.hidden, spend, resident)[0]:
+            target.layers += 1
+            stuck = 0
+        elif not deeper and target.hidden + ops.widen_step(target.hidden) <= ceiling and \
+                budget.fits(target.layers, target.hidden + ops.widen_step(target.hidden), spend, resident)[0]:
+            target.hidden += ops.widen_step(target.hidden)
+            stuck = 0
+        else:
+            stuck += 1
+        deeper = not deeper
+    target.parameters = budget.parameters_at(target.layers, target.hidden)
+    return target.at_least(now)
+
+
 def largest(cfg, budget: Budget, memory_filling: bool = True, max_layers: int = MAX_LAYERS,
             spend: float = SPEND) -> Shape:
     """The largest shape the budget allows from ``cfg``'s brain: depth and width added
     alternately while they fit, memory first when its stores are filling."""
+    if hasattr(budget, "fits"):
+        return largest_across(cfg, budget, memory_filling, max_layers, spend)
     now = shape_of(cfg, budget)
     target = Shape(now.layers, now.hidden, now.capacity, now.parameters)
     room = budget.room * spend
@@ -188,12 +234,20 @@ def describe_plan(cfg, budget: Budget, target: Shape, per_night: int = 1) -> Lis
     now = shape_of(cfg, budget)
     steps = steps_between(now, target)
     nights = -(-len(steps) // max(per_night, 1)) if steps else 0
-    lines = ["Room on this machine (measured now):", *[f"  {line}" for line in budget.lines()],
+    across = hasattr(budget, "fits")
+    lines = [("Room across this Spark and its core shards (measured now):" if across else
+              "Room on this machine (measured now):"), *[f"  {line}" for line in budget.lines()],
              f"Now:    {now.describe()}",
              f"Target: {target.describe()}"]
+    if across:
+        lines.append(f"Cut at the target: {budget.describe_cut(target.layers, target.hidden)}")
+        offline = [s.name for s in budget.shards if not s.online]
+        if offline:
+            lines.append(f"Not counted (not reachable now): {', '.join(offline)} — when they answer, "
+                         f"ask again for the larger brain they allow")
     if not steps:
-        lines.append("Nothing to grow: it is already the largest this machine allows "
-                     "(add memory or a machine, then ask again).")
+        lines.append("Nothing to grow: it is already the largest " + ("these machines allow" if across else
+                     "this machine allows") + " (add memory or a machine, then ask again).")
         return lines
     added = target.parameters - now.parameters
     lines.append(f"Growth: +{added / 1e6:.0f}M parameters, ~{budget.cost(added) / GB:.1f} GB of "
@@ -227,7 +281,7 @@ def _current(trainer) -> Shape:
     if ffn is not None:
         trial = ffn._modules.get("extra")
         hidden = ffn.down_proj.in_features + (trial.down_proj.in_features if trial is not None else 0)
-    return Shape(len(stack.layers), hidden, int(trainer.cfg.episodic_capacity),
+    return Shape(ops.layer_count(trainer.model), hidden, int(trainer.cfg.episodic_capacity),
                  sum(p.numel() for p in trainer._trainable))
 
 
