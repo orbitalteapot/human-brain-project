@@ -407,18 +407,20 @@ def transcode(params: dict, body: bytes, workdir: Path, limits: Limits
     timeout = p.integer("timeout", 1, 86_400, 7_200)
     relative = p.text("path", max_length=4096)
     p.done()
+    # A request wrong everywhere is refused as such on every worker, ffmpeg or not; a
+    # missing ffmpeg is this worker's alone (not permanent: another may have it).
+    if relative is not None and body:
+        raise Invalid("give either a path or a body, not both")
+    if relative is None and not body:
+        raise Invalid("nothing to transcode: no body and no path")
 
     ffmpeg = shutil.which("ffmpeg")
     if ffmpeg is None:
         raise TaskError("ffmpeg is not installed on this worker", permanent=False)
     if relative is not None:
-        if body:
-            raise Invalid("give either a path or a body, not both")
         source = shared_path(limits, relative)
         size = source.stat().st_size
     else:
-        if not body:
-            raise Invalid("nothing to transcode: no body and no path")
         size = len(body)
         if limits.max_disk is not None and size > limits.max_disk:
             # Not permanent: another device's owner may allow more.

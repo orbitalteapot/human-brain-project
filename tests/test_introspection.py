@@ -469,7 +469,10 @@ def test_the_new_head_costs_no_other_parameter_its_optimizer_moments(tiny, video
     names = dict(fresh.model.named_parameters())
     kept = names["prefrontal_cortex.cls"]
     before = dict(trainer.model.named_parameters())["prefrontal_cortex.cls"]
-    assert torch.equal(fresh.optimizer.state[kept]["exp_avg"], trainer.optimizer.state[before]["exp_avg"])
+    from brain.optim import adam_moments
+
+    assert torch.equal(adam_moments(fresh.optimizer.state[kept])[0],
+                       adam_moments(trainer.optimizer.state[before])[0])
     head = names["self_system.introspection.head.0.weight"]
     assert not fresh.optimizer.state.get(head)
 

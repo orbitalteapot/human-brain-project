@@ -708,6 +708,7 @@ class LifespanTrainer:
             + ([(state["optimizer_names"], state["optimizer"])] if state.get("optimizer") else []),
             names)
         self.optimizer.load_state_dict(merged)
+        drop_mismatched_moments(self.optimizer)          # the host's backend may not be this one's
         self._group_names = names
         self._trainable = groups[0]["params"] + groups[1]["params"]
         self.scheduler = warmup_cosine(

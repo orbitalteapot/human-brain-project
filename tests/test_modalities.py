@@ -35,6 +35,7 @@ from brain.data import (
     LivedReadingDataset, MediaWindowDataset, MixedCorpusSampler, SpeechCorpusDataset,
     TextCorpusDataset,
 )
+from brain.optim import adam_moments
 from brain.training import LifespanTrainer
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -401,8 +402,7 @@ def test_a_brain_trained_without_vision_can_gain_it(tmp_path, video_file, text_d
         mine, theirs = _moments(before, name), _moments(after, name)
         if mine:
             assert theirs is not None, f"{name} lost its optimizer moments"
-            assert torch.equal(mine["exp_avg"], theirs["exp_avg"]), name
-            assert torch.equal(mine["exp_avg_sq"], theirs["exp_avg_sq"]), name
+            assert all(torch.equal(a, b) for a, b in zip(adam_moments(mine)[:2], adam_moments(theirs)[:2])), name
     assert sum(1 for n in _core_names(before) if _moments(before, n)) > 50
     for name, value in fresh.items():                 # vision: fresh, no moments yet
         assert torch.equal(new[name], value) and _moments(after, name) is None
@@ -439,7 +439,7 @@ def test_a_brain_can_lose_a_sense_and_keep_its_core(tmp_path, video_file, text_d
         assert torch.equal(old[name], new[name]), name
         mine, theirs = _moments(before, name), _moments(after, name)
         if mine:
-            assert torch.equal(mine["exp_avg"], theirs["exp_avg"]), name
+            assert torch.equal(adam_moments(mine)[0], adam_moments(theirs)[0]), name
     assert after.model.visual_cortex is None and after.model.auditory_cortex is None
     assert "visual_cortex" not in after.target
     batch = next(iter(DataLoader(LivedReadingDataset(text_dir, reading, sequence_length=3),

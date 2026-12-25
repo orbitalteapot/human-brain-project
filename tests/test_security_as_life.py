@@ -18,6 +18,7 @@ import os
 import pwd
 import re
 import shlex
+import shutil
 import stat
 import subprocess
 import sys
@@ -351,8 +352,12 @@ def test_the_dry_run_prints_the_line_and_runs_nothing(fakes, monkeypatch, capfd)
     assert as_life.main(["--dry-run", "--unit-file", str(UNIT), "--", "git", "log", "a b"]) == 0
     out, err = capfd.readouterr()
     words = shlex.split(out)
-    assert words[words.index("--") + 1:] == ["git", "log", "a b"] and "-p" in words
-    assert "it would refuse" in err and fakes("systemd-run") == []
+    # Through sudo unless this is root (a CI runner is not): `sudo -- systemd-run ... -- git ...`.
+    start = next(i for i, word in enumerate(words) if Path(word).name == "systemd-run")
+    assert words[:start] == ([] if os.geteuid() == 0 else [shutil.which("sudo"), "--"])
+    run = words[start:]
+    assert run[run.index("--") + 1:] == ["git", "log", "a b"] and "-p" in run
+    assert "it would refuse" in err and fakes("systemd-run") == [] and fakes("sudo") == []
 
 
 # ------------------------------------------------------------------ the life pass of a withdrawal

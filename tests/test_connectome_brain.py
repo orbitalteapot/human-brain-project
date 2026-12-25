@@ -36,6 +36,7 @@ from brain.regions.connectome import (  # noqa: E402
     SOURCE_REGIONS, TARGET_REGIONS, anatomy, key,
 )
 from brain.selfhood import InteroceptiveState  # noqa: E402
+from brain.optim import adam_moments  # noqa: E402
 from brain.training import LifespanTrainer  # noqa: E402
 
 #: One pathway into every target, each from a source present in a media step.
@@ -236,7 +237,8 @@ def test_what_formed_survives_a_checkpoint_and_an_old_one_loads_with_none(traine
     for name in mine.pathways:
         for a, b in zip(mine.pathways[name].parameters(), theirs.pathways[name].parameters()):
             assert torch.equal(a, b)
-            assert torch.equal(trainer.optimizer.state[a]["exp_avg"], again.optimizer.state[b]["exp_avg"])
+            assert torch.equal(adam_moments(trainer.optimizer.state[a])[0],
+                               adam_moments(again.optimizer.state[b])[0])
     assert torch.equal(mine.evidence, theirs.evidence)
 
     # Any loader that reads the weights (talk.py, chat.py, live.py) gets them too, and

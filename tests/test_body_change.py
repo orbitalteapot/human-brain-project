@@ -42,6 +42,7 @@ from brain.embodiment.change_body import (body_of, change_body, config_after, ma
 from brain.embodiment.fake_world import FakeWorld
 from brain.embodiment.life import Life
 from brain.embodiment.senses import EFFERENCE
+from brain.optim import adam_moments
 from brain.training import LifespanTrainer
 from world.api import Action
 
@@ -298,7 +299,7 @@ def test_a_change_keeps_every_non_body_weight_and_records_itself(tmp_path):
         if body_specific(name):
             assert name not in kept, name
         else:
-            assert torch.equal(kept[name]["exp_avg"], state["exp_avg"]), name
+            assert torch.equal(adam_moments(kept[name])[0], adam_moments(state)[0]), name
 
     # It survives the trainer's saves, and a second change is appended.
     assert again.save(path)["saved"]
@@ -359,7 +360,7 @@ def test_moments_survive_a_change_with_formed_connections_and_an_older_checkpoin
         if body_specific(name):
             assert name not in kept, name
         else:
-            assert torch.equal(kept[name]["exp_avg"], state["exp_avg"]), name
+            assert torch.equal(adam_moments(kept[name])[0], adam_moments(state)[0]), name
     assert any(n.startswith("connectome.pathways.") for n in kept)
 
 

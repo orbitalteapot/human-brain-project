@@ -197,11 +197,15 @@ def test_the_lifes_service_uses_both_profiles_and_keeps_everything_else():
     # Of the life, only its profiles change, and it is given the gate container's stage and socket.
     assert list(life) == ["security_opt", "environment", "volumes"]
     options = life["security_opt"]
-    assert options == ["no-new-privileges:true", "seccomp=./container/seccomp-life.json", "apparmor=hbp-life",
-                       "systempaths=unconfined"]
+    assert options == ["seccomp=./container/seccomp-life.json", "apparmor=hbp-life", "systempaths=unconfined"]
     assert not any("unconfined" in o for o in options if o.startswith(("seccomp", "apparmor")))
+    # no-new-privileges stays, from compose.yaml (Compose adds these to it; repeated here, it
+    # was refused by a Compose that keeps the repeat: tests/test_compose_files.py).
+    base = yaml.safe_load((REPO / "deploy" / "compose.yaml").read_text())
+    assert base["services"]["life"]["security_opt"] == base["services"]["gate"]["security_opt"] \
+        == ["no-new-privileges:true"]
     # compose reads the profile relative to the first file's folder (deploy/).
-    assert (REPO / "deploy" / options[1].split("=", 1)[1]).resolve() == (CONTAINER / "seccomp-life.json")
+    assert (REPO / "deploy" / options[0].split("=", 1)[1]).resolve() == (CONTAINER / "seccomp-life.json")
     assert life["environment"] == {"HBP_GATE_SOCKET": "/run/hbp-gate/gate.sock", "HBP_GATE_STAGE": "/srv/hbp/gate-stage"}
     assert life["volumes"] == ["gate-stage:/srv/hbp/gate-stage", "gate-sock:/run/hbp-gate:ro"]   # its socket: read-only
     # The gate container runs under exactly the life's profiles, and nothing else of it is changed here.

@@ -295,6 +295,11 @@ def _trial(dim: int, new_gate: torch.Tensor, new_up: torch.Tensor, grad: bool) -
     return units
 
 
+#: Adam's second moments, as torch's AdamW and bitsandbytes (its fp32 state, for a small
+#: tensor) name them.
+SECOND_MOMENTS = ("exp_avg_sq", "max_exp_avg_sq", "state2")
+
+
 def _carry_moments(optimizer, main: nn.Parameter, old: torch.Size, extra: Optional[nn.Parameter],
                    source: torch.Tensor, dim: int) -> bool:
     """``main``'s Adam moments laid out for its new shape: its own entries kept; the new
@@ -319,11 +324,11 @@ def _carry_moments(optimizer, main: nn.Parameter, old: torch.Size, extra: Option
             continue
         mine = theirs.get(key) if theirs else None
         if torch.is_tensor(mine) and mine.dim() == value.dim():
-            beta = betas[1] if key in ("exp_avg_sq", "max_exp_avg_sq") else betas[0]
+            beta = betas[1] if key in SECOND_MOMENTS else betas[0]
             own = float(theirs.get("step", 0) or 0)
             scale = (1 - beta ** step) / (1 - beta ** own) if own > 0 and step > 0 else 1.0
             state[key] = torch.cat([value, (mine * scale).to(value.dtype)], dim=dim)
-        elif key in ("exp_avg_sq", "max_exp_avg_sq"):
+        elif key in SECOND_MOMENTS:
             state[key] = _extend_rows(value, source, dim)        # the copied unit's scale
         else:
             shape = list(value.shape)

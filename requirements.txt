@@ -21,6 +21,8 @@ accelerate     # device placement for a quantized core
 fastapi        # live session + training dashboard
 uvicorn        # ASGI server
 websockets     # the world's socket: world/server.py (through uvicorn) and world/client.py
+pillow         # JPEG frames from the world's library (world/library.py, ?format=jpg); the
+#              # owner's own textures in the tests (tests/test_realistic_world.py)
 
 # Research: the record's tables, exports and reports (brain/research/analysis.py).
 # Exports also write Parquet when pyarrow (below) is installed.
