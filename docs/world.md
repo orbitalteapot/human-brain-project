@@ -439,7 +439,8 @@ directly and in the mirror; the eyes draw its skin, a cap of blond hair and, whe
 the eye, blue eyes; the owner's view and the snapshots carry `look` (the words and their
 colours) beside `color`. Its clothes and `color` are as before. The look-alike copies it.
 The people of the house keep their own looks (no `look`), and a being in a robot body
-(`"look": "robot"` in its body file) keeps the robot's look: no `look`, drawn as before.
+(`"look": "robot"` in its body file) keeps the robot's look: no `look`, and the eyes draw
+it as the realistic world does, a white shell with a black face plate.
 `tests/test_being_look.py` checks both worlds read the same file and agree.
 
 **Mirrors.** A mirror is a vertical glass rectangle (width along its wall, height z0
