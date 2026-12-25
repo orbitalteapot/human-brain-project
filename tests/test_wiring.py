@@ -534,6 +534,8 @@ def _code_writer_wired(cfg: dict, deployed: dict, home: Path, monkeypatch) -> No
         assert relay["environment"]["HBP_NIGHT_WINDOW"] == night
         # The names: the web relay's, and the registry's alone, which refuse a request.
         assert relay["volumes"]["/run/hbp-web-names"] == {"source": "web-names", "read_only": True}
+        names_group = services["web-names"]["user"].split(":")[1]          # the names files' group (0640)
+        assert names_group in [str(g) for g in relay.get("group_add") or []]
         assert "/run/hbp-web-names/participants.txt" in settings["participants"]
         assert "--out /run/hbp-web-names/participants.txt" in entry_block("web-names")
         if hbp.gateway_mode(cfg) == "relay":

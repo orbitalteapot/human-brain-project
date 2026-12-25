@@ -719,6 +719,24 @@ def test_by_day_the_nights_code_means_is_not_feasible(tmp_path):
         one.close()
 
 
+def test_without_a_code_writer_set_up_its_voice_writes_and_without_either_it_says_why():
+    from brain.agency import improve as I
+
+    class Missing:
+        def present(self):
+            return False
+
+        def unavailable(self):
+            return "the code writer is unavailable: not configured on the gateway PC"
+
+    ctx = SimpleNamespace(gate=SimpleNamespace(mode="auto"), voice=object(), code_writer=Missing(), trainer=None,
+                          corpus=None, toolbox=SimpleNamespace(self_approval=False), config=I.ImproveConfig())
+    assert I.feasibility(ctx, I.Improver(), "practice:arithmetic", 60.0)["code"] == ""     # its voice, as before
+    assert I._writer(ctx) is None
+    ctx.voice = None
+    assert "not configured on the gateway PC" in I.feasibility(ctx, I.Improver(), "practice:arithmetic", 60.0)["code"]
+
+
 # ------------------------------------------------------------------ the boundaries in the source
 def test_the_new_code_is_protected_and_the_agency_reaches_it_only_at_night_through_world():
     import ast

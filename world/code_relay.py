@@ -476,6 +476,13 @@ class CodeWriterClient:
         self._status = (time.monotonic(), out)
         return out
 
+    def present(self) -> bool:
+        """Whether the relay reaches a code writer that is set up (else its voice writes, if it
+        has one), asked at most once a minute."""
+        at, kept = self._status
+        status = kept if time.monotonic() - at < 60.0 else self.status()
+        return bool(status.get("reachable") and status.get("configured"))
+
     def unavailable(self) -> str:
         """Why it cannot write a change now ("" when it can), asked at most once a minute."""
         at, kept = self._status

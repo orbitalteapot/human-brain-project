@@ -849,7 +849,7 @@ def install_helper(ctx: Context, improver: Improver, applied: Dict[str, object],
 def means_code(ctx: Context, improver: Improver, target: str, reason: str, deadline: float,
                measured: Optional[Dict[str, float]] = None) -> Dict[str, object]:
     gate, mind = ctx.gate, ctx.mind
-    writer = getattr(ctx, "code_writer", None)
+    writer = _writer(ctx)
     if gate is None or (mind.instruments.voice is None and writer is None):
         return {"ran": False, "detail": "no gate or no voice to write code with"}
     previous_timeout, propose = gate.timeout, gate.propose
@@ -875,6 +875,13 @@ def means_code(ctx: Context, improver: Improver, target: str, reason: str, deadl
     if change is None:
         return {"ran": False, "detail": said}
     return {"ran": True, "detail": said, "change": change.id, "status": change.status}
+
+
+def _writer(ctx: Context):
+    """The owner's code writer, where the night has one that is set up (else its voice writes
+    its code changes, if it has one)."""
+    writer = getattr(ctx, "code_writer", None)
+    return writer if writer is not None and writer.present() else None
 
 
 def _code_writer_change(ctx: Context, writer, target: str, reason: str, deadline: float,
@@ -921,11 +928,12 @@ def feasibility(ctx: Context, improver: Improver, target: str, minutes_left: flo
     else:
         out["helper"] = ""
     out["tune"] = "" if core and ctx.tuner is not None else "no core or tuner here"
-    writer = getattr(ctx, "code_writer", None)
+    writer = _writer(ctx) if ctx.gate is not None else None
     if ctx.gate is None:
         out["code"] = "no gate to change its code through"
     elif ctx.voice is None and writer is None:
-        out["code"] = "no voice to write code with"
+        given = getattr(ctx, "code_writer", None)
+        out["code"] = given.unavailable() if given is not None else "no voice to write code with"
     elif getattr(ctx.gate, "mode", "off") == "off":
         out["code"] = "the owner has switched self-change off"
     elif improver.awaiting:

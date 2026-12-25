@@ -383,6 +383,8 @@ services:
     <<: *service
     profiles: [code-relay]
     user: "10006:10006"
+    # The web names' group: the names it strips and the registry's it refuses (web-names).
+    group_add: ["10003"]
     command: ["code-relay"]
     environment:
       TZ: Europe/Oslo
