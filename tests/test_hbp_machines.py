@@ -210,6 +210,40 @@ def test_add_on_a_shard_sets_up_the_core_shard_service_alone(tmp_path, monkeypat
              "--no-build")
 
 
+def test_add_on_a_shard_passes_the_build_options_on_and_cpu_images_ask_for_no_gpu(tmp_path, monkeypatch, capsys):
+    """Found in the two-machine rehearsal: ./hbp add --join builds the images (it runs ./hbp
+    setup gpu), and a failed build says to give --ca-file, which ./hbp add did not take; and a
+    shard with CPU images asked Docker for an NVIDIA device all the same ("could not select
+    device driver nvidia")."""
+    from brain.distributed.devices import Registry
+
+    registry = Registry(tmp_path / "devices.json")
+    join = registry.join_code(registry.add("shard1"), "spark.lan:47475")
+    monkeypatch.setattr(hbp, "machine_resources", lambda: dict(SPARK, host="shard1"))
+    seen = []
+    real = hbp.main
+
+    def main(argv=None):
+        seen.append(list(argv or []))
+        return real([*argv, "--cpu"] if argv and argv[0] == "setup" else argv)
+
+    monkeypatch.setattr(hbp, "main", main)
+    code, _ = _run(tmp_path, monkeypatch, "--dry-run", "add", "--join", join, "--roles", "core", "--yes",
+                   "--no-build", "--core-spark", "192.168.100.11", "--core-link", "192.168.100.0/24",
+                   "--core-iface", "cable0", "--core-address", "192.168.100.12",
+                   "--ca-file", "/home/kari/proxy-ca.pem", "--torch-index", "pypi", "--base", "my-base:1")
+    assert code == 0
+    setup = next(argv for argv in seen if argv and argv[0] == "setup")
+    for flag, value in (("--ca-file", "/home/kari/proxy-ca.pem"), ("--torch-index", "pypi"), ("--base", "my-base:1")):
+        assert setup[setup.index(flag) + 1] == value
+    cfg = hbp.load(tmp_path / "hbp")
+    assert cfg["variant"] == "cpu" and cfg["torch_index"] == "pypi" and cfg["base"] == "my-base:1"
+    names = [p.name for p in hbp.compose_files(cfg)]
+    assert "compose.core-shard.yaml" in names and "compose.core-shard-gpu.yaml" not in names
+    cfg["variant"] = "gpu"
+    assert "compose.core-shard-gpu.yaml" in [p.name for p in hbp.compose_files(cfg)]
+
+
 def test_enrolling_the_gpu_pc_offers_the_spark_the_preset_its_card_serves(tmp_path, monkeypatch, capsys):
     """The 32 GB card serves the 27B teacher and DINOv2-L, which spark-max expects; with
     spark-donor the life would ask for the 9B, which no device would host. Set with the

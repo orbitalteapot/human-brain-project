@@ -1,0 +1,13 @@
+# A core shard's GPU (./hbp adds this file beside compose.core-shard.yaml where the images are
+# GPU images): NVIDIA's container runtime, as compose.gpu.yaml gives the other GPU hosts. With
+# CPU images (a machine without the NVIDIA runtime, or a rehearsal on a CPU) it is left out, and
+# the shard trains its stage on the CPU.
+services:
+  core-shard:
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu, compute, utility]

@@ -264,6 +264,8 @@ MACHINES = {
     "spark, with a core shard": _cfg("spark", spark={"gateway": "gpupc", "preset": "spark-max", **CORE_SPARK}),
     "GPU PC (32 GB), hosts and a core shard": _cfg("gpu", gpu={"card": "32gb", **JOINS, **CORE_SHARD}),
     "second Spark, a core shard alone": _cfg("gpu", gpu={"hosts": "none", **CORE_SHARD}),
+    # The two-machine rehearsal's shard: CPU images (Docker without the NVIDIA runtime).
+    "a core shard on CPU images": _cfg("gpu", variant="cpu", gpu={"hosts": "none", **CORE_SHARD}),
     "all": _cfg("all", gpu=dict(JOINS), world={"library": "/srv/library", "people": True}),
     "all, cpu, tiny": _cfg("all", "anchors", variant="cpu", spark={"preset": "cpu", "modalities": "text,scene"},
                            anchors={"key": "ssh-ed25519 AAAA test"}),
@@ -452,8 +454,11 @@ def test_every_machine_is_wired_as_its_capabilities_need(machine, tmp_path, monk
         assert not shard.get("ports") and "network_mode" not in shard
         assert _core_network(cfg, "compose.core-shard.yaml", env) == {
             "driver": "macvlan", "parent": gpu["core_iface"], "subnet": gpu["core_link"]}
-        devices = shard["deploy"]["resources"]["reservations"]["devices"]
-        assert devices[0]["driver"] == "nvidia" and "gpu" in devices[0]["capabilities"]
+        if hbp.variant(cfg) == "gpu":
+            devices = shard["deploy"]["resources"]["reservations"]["devices"]
+            assert devices[0]["driver"] == "nvidia" and "gpu" in devices[0]["capabilities"]
+        else:                         # CPU images: no NVIDIA device asked of a daemon without one
+            assert "deploy" not in shard
         assert shard["command"] == ["core-shard"] and shard["user"] == f"{provision.HOST}:{provision.HOST}"
         assert shard["volumes"]["/srv/hbp/host"]["source"] == "host-home"
         assert shard["environment"]["HBP_CORE_JOIN"] == gpu["core_join"]

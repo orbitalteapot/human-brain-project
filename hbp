@@ -739,6 +739,8 @@ def compose_files(cfg: dict) -> List[Path]:
         files.append(DEPLOY / "compose.core-life.yaml")
     if core_shard_here(cfg):
         files.append(DEPLOY / "compose.core-shard.yaml")
+        if variant(cfg) == "gpu":
+            files.append(DEPLOY / "compose.core-shard-gpu.yaml")
     return files
 
 
@@ -2229,6 +2231,9 @@ def add_here(args) -> int:
     host = spark.rsplit(":", 1)[0]
     flags = [*(["--dry-run"] if getattr(args, "dry_run", False) else []),
              *(["--yes"] if args.yes else []), *(["--no-build"] if args.no_build else [])]
+    for flag in ("ca_file", "torch_index", "base"):          # the build's own options, passed on
+        if getattr(args, flag, None):
+            flags += [f"--{flag.replace('_', '-')}", getattr(args, flag)]
     code = 0
     gpu = [r for r in chosen if r in ("encoders", "teacher")]
     if (gpu or "gateway" in chosen) and shutil.which("docker") is None and not getattr(args, "dry_run", False):
@@ -4235,6 +4240,9 @@ the Spark, the world PC, the anchors' machine; not the gateway PC."""))
                                                        "shard: the shard's (./hbp add on the Spark suggests one)")
     ad.add_argument("--shard-address", default="", help="on the Spark: the address to give the shard on the link")
     ad.add_argument("--core-spark", default="", help="on the shard: the Spark's (its life's) address on the link")
+    for flag, what in (("--ca-file", "a CA a proxy that inspects TLS needs, for the build only"),
+                       ("--torch-index", "where torch comes from (pypi: PyPI's)"), ("--base", "the images' base")):
+        ad.add_argument(flag, default=None, help=f"on the new machine, as ./hbp setup takes it: {what}")
     ad.set_defaults(func=cmd_add, docker=False)      # --detect and an aux brain need no Docker
     gr = common(sub.add_parser("grow", help="after adding hardware: grow the core to the largest it now "
                                             "allows, over the next nights (--plan: show only)"))

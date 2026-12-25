@@ -41,13 +41,8 @@ services:
         ipv4_address: ${HBP_CORE_ADDRESS:?this machine's address on the core link (--core-address)}
     shm_size: 2g
     stop_grace_period: 30s
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: all
-              capabilities: [gpu, compute, utility]
+    # Its GPU: compose.core-shard-gpu.yaml, on a machine with GPU images (as compose.gpu.yaml
+    # gives the other hosts theirs); with CPU images it trains its stage on the CPU.
 
 networks:
   core:
