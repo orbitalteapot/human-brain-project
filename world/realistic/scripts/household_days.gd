@@ -178,16 +178,22 @@ static func talk(date: String) -> Array:
 	return lines
 
 
+static func weekend(date: String) -> bool:
+	# Saturday or Sunday ("YYYY-MM-DD"): no work, no school.
+	var weekday := int(Time.get_datetime_dict_from_datetime_string(date + "T12:00:00", true)["weekday"])
+	return weekday == 0 or weekday == 6
+
+
 static func schedule_on(person_name: String, usual: Array, date: String) -> Array:
-	# A person's day on date: a kept day's schedule for them, else on a public holiday their
-	# card's "holiday", else their usual one (always without a date).
+	# A person's day on date: a kept day's schedule for them, else on a public holiday or a
+	# weekend their card's "holiday", else their usual one (always without a date).
 	if date == "":
 		return usual
 	for pair in kept(date):
 		var mine = pair[1].get("schedule", {}).get(person_name, null)
 		if mine is Array:
 			return mine
-	if public_holiday(date):
+	if public_holiday(date) or weekend(date):
 		for card in data().get("household", []):
 			if str(card.get("name", "")) == person_name and card.get("holiday", []) is Array \
 					and not card.get("holiday", []).is_empty():

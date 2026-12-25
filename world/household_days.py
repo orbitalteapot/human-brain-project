@@ -150,15 +150,15 @@ def talk(data: Dict[str, object], date: Optional[dt.date], here: Optional[Locale
 def schedule_on(data: Dict[str, object], name: str, usual: Sequence[Tuple[float, str]],
                 date: Optional[dt.date]) -> List[Tuple[float, str]]:
     """A person's day on ``date``: the schedule a kept day gives them, else on a public
-    holiday their card's ``holiday`` schedule, else ``usual`` (and ``usual`` without a
-    date)."""
+    holiday or a weekend (Saturday, Sunday: no work, no school) their card's ``holiday``
+    schedule, else ``usual`` (and ``usual`` without a date)."""
     if date is None:
         return list(usual)
     for _, spec in kept(data, date):
         mine = dict(spec.get("schedule") or {}).get(name)
         if mine is not None:
             return [(float(h), str(p)) for h, p in mine]
-    if public_holiday(date):
+    if public_holiday(date) or date.weekday() >= 5:
         for card in data.get("household") or []:
             if card.get("name") == name and card.get("holiday"):
                 return [(float(h), str(p)) for h, p in card["holiday"]]

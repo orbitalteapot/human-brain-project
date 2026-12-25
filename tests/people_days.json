@@ -1,5 +1,5 @@
 {
-  "about": "The household's days in Norway, as test vectors both worlds are checked against: the reference world's world/household_days.py, people.py and minds.py (tests/test_household_days.py) and the realistic world's household_days.gd, people.gd and minds.gd (tests/godot_people_checks.gd 'days', run by the same test with Godot). A date of null is a world whose clock keeps no calendar: nothing of the days. 'answers': what the household answers (null: not a question about where it lives, the day or the season, or no date to answer it from). 'greetings': what their first greeting of the day adds; 'greeted': the whole line Marit greets Ada with. 'schedules': whose schedule a person keeps that day ('usual', 'holiday', or the kept day's name). 'routines': where everyone is, and in which part of their day, in a world started then (at times away from a part's start, as each world's jitter is its own). 'context': what a model playing them is told of the day and the place. 'midnight': a world started late on New Year's Eve; Marit's line after midnight.",
+  "about": "The household's days in Norway, as test vectors both worlds are checked against: the reference world's world/household_days.py, people.py and minds.py (tests/test_household_days.py) and the realistic world's household_days.gd, people.gd and minds.gd (tests/godot_people_checks.gd 'days', run by the same test with Godot). A date of null is a world whose clock keeps no calendar: nothing of the days. 'answers': what the household answers (null: not a question about where it lives, the day or the season, or no date to answer it from). 'greetings': what their first greeting of the day adds; 'greeted': the whole line Marit greets Ada with. 'schedules': whose schedule a person keeps that day ('usual', 'holiday' on a public holiday or a weekend, or the kept day's name). 'routines': where everyone is, and in which part of their day, in a world started then (at times away from a part's start, as each world's jitter is its own). 'context': what a model playing them is told of the day and the place. 'midnight': a world started late on New Year's Eve; Marit's line after midnight.",
   "where": "Oslo, Norway",
   "answers": [
     {"date": null, "text": "Where do I live?", "expect": "You live here with us in Oslo, Norway."},
@@ -59,7 +59,11 @@
     {"date": "2027-06-23", "person": "Tobias", "from": "Midsummer Eve"},
     {"date": "2026-12-31", "person": "Marit", "from": "New Year's Eve"},
     {"date": "2027-01-01", "person": "Nora", "from": "New Year's Day"},
-    {"date": "2027-05-06", "person": "Nora", "from": "holiday"}
+    {"date": "2027-05-06", "person": "Nora", "from": "holiday"},
+    {"date": "2027-03-06", "person": "Nora", "from": "holiday"},
+    {"date": "2027-03-07", "person": "Tobias", "from": "holiday"},
+    {"date": "2027-03-06", "person": "Marit", "from": "usual"},
+    {"date": "2027-03-08", "person": "Nora", "from": "usual"}
   ],
   "routines": [
     {"date": null, "start": "17:40", "expect": {"Marit": ["light_fire", "living room"], "Tobias": ["tobias_living", "living room"], "Ingrid": ["ingrid_afternoon", "kitchen"], "Nora": ["nora_home", "kitchen"]}},

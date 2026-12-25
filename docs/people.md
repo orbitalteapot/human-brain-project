@@ -429,7 +429,7 @@ Godot, runner) uses another file.
   `speed`.
 - `schedule`: `[hour, plan]` pairs, in order through the day; `plans` say what each part of
   the day is (`doing` is how they would describe it; `present` whether they are in the
-  house; `steps` what they do). `holiday`: their day on a public holiday, if it differs.
+  house; `steps` what they do). `holiday`: their day on a public holiday or a weekend (no work, no school), if it differs.
 - `home`, `days`, `seasons`: where they live, the days the year keeps in Norway and what
   they say and do on them (a day's `greeting`, `today`, `talk` and `schedule` per person),
   and the season's talk ("Their days in Norway", above).
