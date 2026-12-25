@@ -925,9 +925,12 @@ holds lets it be the gateway PC, which it already is; it does not let it reach t
 Spark offline**: after `./hbp fetch` and `./hbp up`, `./hbp offline --apply` (nftables,
 `hbp-offline.service`; or the router) leaves the Spark, the world PC and the GPU PC's hosts
 the home network only; `./hbp check` on each says whether it can still reach the internet
-("you can close it now") or is closed. Not tested here: the published port and the firewall's
-exception on two real machines in Docker (the rules were checked by `nft` in a network
-namespace of their own, the link and its refusals on loopback: `tests/test_web_remote.py`).
+("you can close it now") or is closed. Tested: the link and its refusals on loopback
+(`tests/test_web_remote.py`); the namespace's firewall with its exception and the listener in
+Docker, the Spark and another address as containers on one network
+(`tests/test_gateway_containers.py`); the rules by `nft` in a namespace of their own. Not
+tested here: the published port reached from another machine, and `./hbp offline` on a real
+machine (rehearsal.md's checklist).
 
 **New with containers.** Anyone in the `docker` group is root on that machine (they can
 start a container with the host's root mounted): only the owner, as only the owner had

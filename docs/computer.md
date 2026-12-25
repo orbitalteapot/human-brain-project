@@ -359,9 +359,14 @@ the relay before anything left; a gateway PC that does not answer read as a refu
 probe `./hbp check` runs; `system_check` through the relay; both halves as processes
 (`python -m world.web_gateway serve`). `tests/test_hbp.py`: the role, the settings each
 machine gets, the door's upstreams, the join code, the pairing, the checks, the firewall's
-rules (checked by `nft` in a namespace of their own) and `./hbp offline`. Not tested here: the
-gateway PC's published port and firewall in Docker on two real machines (rehearsal.md's
-checklist).
+rules (checked by `nft` in a namespace of their own) and `./hbp offline`. In Docker
+(`tests/test_gateway_containers.py`, `HBP_DOCKER_TESTS=1`; run here with a stand-in image
+holding this checkout's code, Python 3.13 and `nft`): the namespace's own firewall and the
+gateway's listener, with the Spark and another PC of the house as containers on one network:
+the Spark answered over TLS with the key and a wrong key refused, the other PC dropped by the
+firewall (its counter grew) with the right key, the namespace unable to reach either, the
+names stripped, the log without the query. Not tested here: Docker's published port reached
+from another machine (rehearsal.md's checklist).
 
 **What was tested here** for the gateway itself (`tests/test_computer.py`, no real internet: every server a fake on
 loopback, reached through a resolver and an allow-list given to the gateway for the test,
