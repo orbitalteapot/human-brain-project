@@ -378,11 +378,18 @@ def test_hbp_check_is_green_on_the_boundaries(stack):
 
 
 # ------------------------------------------------------------------ the Godot world in its container
-def test_the_godot_world_renders_the_beings_eyes_in_its_container_on_the_cpu(tmp_path):
+@pytest.mark.parametrize("render", ["cpu", "gpu"])
+def test_the_godot_world_renders_the_beings_eyes_in_its_container_on_the_cpu(tmp_path, render):
     """The world PC's container (hbp-world:cpu): Godot under Xvfb with Mesa's llvmpipe, the
-    fallback of the GPU path (deploy/container/world.sh); a being joins and sees."""
+    fallback of the GPU path (deploy/container/world.sh); a being joins and sees. ``gpu``:
+    the GPU mode's whole path (Xvfb, VirtualGL's EGL back end, Godot through it), with
+    Mesa's software EGL device standing in for NVIDIA's, which this machine has not."""
     stack = Stack(tmp_path / "hbp")
-    _images(stack, roles=("spark", "world"))
+    torch_index = os.environ.get("HBP_DOCKER_TORCH_INDEX", "")
+    stack.hbp("setup", "world", "--yes", "--no-build", "--cpu", "--project", f"{PROJECT}-godot", "--asr", "",
+              *(["--torch-index", torch_index] if torch_index else []))
+    if any(_docker("image", "inspect", i, check=False).returncode for i in ("hbp:cpu", "hbp-world:cpu")):
+        _images(stack, roles=("spark", "world"))
     name = f"{PROJECT}-godot"
     volume = f"{PROJECT}-godot-home"
     token = "b" * 48
@@ -392,7 +399,7 @@ def test_the_godot_world_renders_the_beings_eyes_in_its_container_on_the_cpu(tmp
                 f"umask 077; printf '%s\\n' {token} > /w/being-token; printf '%s\\n' {'a' * 48} > /w/admin-token; "
                 "mkdir -p /w/godot-import; chown -R 10010:10010 /w")
         _docker("run", "-d", "--name", name, "--user", "10010:10010", "--read-only", "--tmpfs", "/tmp",
-                "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true", "-e", "HBP_RENDER=cpu",
+                "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true", "-e", f"HBP_RENDER={render}",
                 "-e", "WORLD_ARGS=--clock sim --start 12:00 --pace lockstep",
                 "-v", f"{volume}:/srv/hbp/world", "-p", "127.0.0.1:18800:8800", "hbp-world:cpu", "world")
         sys.path.insert(0, str(REPO))
@@ -414,7 +421,11 @@ def test_the_godot_world_renders_the_beings_eyes_in_its_container_on_the_cpu(tmp
         finally:
             world.close()
         logs = _docker("logs", name, check=False)
-        assert "rendering: cpu" in logs.stderr + logs.stdout
+        assert f"rendering: {render}" in logs.stderr + logs.stdout
+        if render == "gpu":
+            faked = _docker("exec", name, "sh", "-c", "grep -c vglfaker /proc/1/maps /proc/[0-9]*/maps 2>/dev/null "
+                            "| grep -v ':0$' | head -1", check=False).stdout
+            assert faked.strip(), "Godot did not run through VirtualGL"
     finally:
         print(_docker("logs", "--tail", "40", name, check=False).stderr[-4000:])
         _docker("rm", "-f", name, check=False)
