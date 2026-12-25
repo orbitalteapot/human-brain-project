@@ -769,7 +769,12 @@ living on its clone as it was (the rest runs your new images): undo that change 
 brain.guard.selfchange undo ID --repo /srv/hbp/life/human-brain-project`), then `./hbp
 update` again. Changes to `deploy/` or `./hbp` itself come in the same way. `./hbp update`
 merges commits: commit your change first (`--dirty` builds take the working tree as it is, for
-trying something, and two of them from different working trees do not merge cleanly).
+trying something, and two of them from different working trees do not merge cleanly). A
+`git pull` of the project's own changes is the same: `./hbp update` after it (`./hbp up`,
+`fetch` and `status` say when the images hold an older commit than your checkout). The images
+are built all or none: if one does not build (the network, the disk), nothing changes and
+what runs keeps running; only your commit is rebuilt (the world's X, VirtualGL and Godot are
+not fetched again).
 
 **Without containers:**
 
@@ -818,10 +823,13 @@ What makes up the life, should the Spark's disk fail:
 machine's volumes (the life's home with its clone, checkpoints and memories; the record; the
 record's home with the anchor key; the gateway's state and settings; the world's) as a tar
 archive, and your `~/.config/hbp` (settings and tokens), into `/mnt/backup/hbp-YYYY-MM-DD/`
-(0700), and starts them again. `./hbp restore DIR` puts them back (it refuses a volume that
-is not empty without `--force`); then re-baseline the anchors (below, with `./hbp record
---net python -m brain.research.anchor ...`) before the life starts. Everything below about
-forgetting and restoring holds the same.
+(0700, each archive yours and 0600; a second backup the same day goes beside it), and starts
+them again. `./hbp restore DIR` puts them back (it refuses a volume that is not empty without
+`--force`); then re-baseline the anchors (below, with `./hbp record --net python -m
+brain.research.anchor ...`) before the life starts. On a new machine (the disk was lost):
+clone the repository, `./hbp restore DIR` (it brings your settings and tokens back first,
+when there are none), `./hbp build` (it says so), `./hbp restore DIR` again, then `./hbp up`.
+Everything below about forgetting and restoring holds the same.
 
 Back up a stopped life, so its stores agree with each other: in a maintenance window,
 `sudo systemctl stop hbp-life hbp-record`, copy (for example `sudo rsync -aHAX /srv/hbp/
