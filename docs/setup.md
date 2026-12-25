@@ -380,16 +380,24 @@ own use (never the admin token: a copy an earlier run gave it is taken back, and
 `/etc/hbp/life.env`'s `--admin-token-file` becomes `--being-token-file`), makes the anchor
 key and prints the line for the other machine, and installs the system units
 (`deploy/systemd/system/`). `--devices FILE` gives the life its own device registry (the
-GPU PC's hosts, aux phones; or pair them again as `hbp-life`). Log out and in once: you
-joined `hbp-research`. The life's code changes only in its own clone; you bring your
-changes to it with `sudo -u hbp-life git -C /srv/hbp/life/human-brain-project -c
+GPU PC's hosts, aux phones; or pair them again as `hbp-life`, as below). Log out and in
+once: you joined `hbp-research`.
+
+**Whatever you run as the life's account goes through `deploy/as_life.py`**, never `sudo
+-u hbp-life`: it runs the command as `hbp-life` in a transient systemd unit with
+`hbp-life.service`'s own sandbox (home addresses only, no home folders, nothing writable but
+`/srv/hbp/life`, `umask 077`, its environment), in its clone, your terminal its input and
+output (`docs/operations.md`, "Three shorthands"; `docs/security-review.md`, H1). Without
+systemd it refuses; `--no-sandbox` then runs it through `sudo -u` as before, said and
+logged. The life's code changes only in its own clone; you bring your changes to it with
+`/srv/hbp/code/deploy/as_life.py git -C /srv/hbp/life/human-brain-project -c
 user.name=Owner -c user.email=owner@localhost pull --no-rebase --no-edit` (once the life
 has commits of its own, git makes a merge commit and needs a name for it), and read its
-own with `sudo -u hbp-life git -C ... log` (never run git in its clone as yourself: its
-`.git` is the life's to write). git reads `/srv/hbp/code`, which is yours, for the life
-only because `accounts.sh` lists it as trusted in the life's own `~/.gitconfig`
-(`safe.directory`; a `-c safe.directory=...` on the command line does not reach a local
-clone or pull).
+own with `/srv/hbp/code/deploy/as_life.py git -C ... --no-pager log` (never run git in its
+clone as yourself, nor through `sudo -u`: its `.git`, hooks and config, is the life's to
+write). git reads `/srv/hbp/code`, which is yours, for the life only because `accounts.sh`
+lists it as trusted in the life's own `~/.gitconfig` (`safe.directory`; a `-c
+safe.directory=...` on the command line does not reach a local clone or pull).
 
 **The anchors' other machine** (any Linux box but the Spark: the GPU PC, a NAS): an
 account that keeps an append-only log, and the Spark's key, which may only append to it
@@ -441,7 +449,8 @@ sudo systemctl start hbp-life hbp-battery.timer hbp-night.timer
 ```
 
 The record pass runs inside the writer, which lets only your account ask. The life pass
-runs as `hbp-life` through `sudo -u hbp-life` (sudo may ask for your password). It finds
+runs as `hbp-life` through `deploy/as_life.py`, in the life's service's sandbox (sudo may
+ask for your password; where systemd does not run, `withdraw --no-sandbox`). It finds
 the life's stores from the life's own settings (`/etc/hbp/life.env`) in its clone, its
 forks under `experiments/` included. Nothing runs as root, and nothing is lent. If it stops
 part-way, the report says which pass, and the same command finishes it. Forgetting keeps
@@ -460,9 +469,8 @@ entry on its standard input:
 ```bash
 sudo install -o hbp-life -m 0600 anna.wav /srv/hbp/life/anna.wav
 .venv/bin/python -m brain.research.participants --root /srv/hbp/research show Anna --as-registry \
-  | sudo -u hbp-life sh -c 'umask 077 && cd /srv/hbp/life/human-brain-project && exec env HOME=/srv/hbp/life \
-      /srv/hbp/code/.venv/bin/python /srv/hbp/code/scripts/enrol_owner.py --role researcher --name Anna \
-      --registry - --voice /srv/hbp/life/anna.wav --state checkpoints/world.state'
+  | /srv/hbp/code/deploy/as_life.py /srv/hbp/code/.venv/bin/python /srv/hbp/code/scripts/enrol_owner.py \
+      --role researcher --name Anna --registry - --voice /srv/hbp/life/anna.wav --state checkpoints/world.state
 sudo rm /srv/hbp/life/anna.wav
 ```
 

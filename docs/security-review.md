@@ -30,7 +30,7 @@ the internet"). Everywhere else in this review, "nothing reaches the internet" n
 
 | ID | Severity | Finding | Status |
 |----|----------|---------|--------|
-| H1 | high | The being's own code runs uncontained in the living process: the protected set is enforced on diffs, not at run time | mitigated (owner's decision): the life runs as its own account `hbp-life`; the record is written by another (`hbp-record`); the code it runs in the life stays uncontained there |
+| H1 | high | The being's own code runs uncontained in the living process: the protected set is enforced on diffs, not at run time | mitigated (owner's decision): the life runs as its own account `hbp-life`; the record is written by another (`hbp-record`); the code it runs in the life stays uncontained there. What the owner runs as `hbp-life` runs in its service's sandbox (`deploy/as_life.py`): fixed, pending a check on a machine with systemd |
 | H2 | high | Self-change gate: a path git quotes (`"world/\303\251.py"`) passed the protected-path check | fixed |
 | H3 | high | Containment: host `/dev/shm` writable, `/run` sockets (session bus, user systemd) and host processes visible, only `/` read-only | fixed |
 | H4 | high | Forgetting unpickled any small file beside the checkpoint that held the person's name: a file the being's code wrote ran as the owner | fixed |
@@ -118,22 +118,68 @@ and `brain/research/anchor.py` (`docs/setup.md`, step 5):
 What remains: the being's code still runs uncontained *inside the life's account* — it can
 do anything `hbp-life` can (its own files, the world's being token, the home network, its
 devices; a `night` report row it writes lifts the welfare pause early, since the writer
-cannot know the night happened). And it runs outside its units' sandbox whenever the owner
-runs a command as `hbp-life` from its clone (`sudo -u hbp-life sh -c 'cd
-/srv/hbp/life/human-brain-project && ...'`: a fork, a live protocol with `measure` steps,
-`fork deposit`, a fork's `resume`; `docs/operations.md`, sections 5 to 7): the `cd` puts its
-own code first on `sys.path`, and `sudo` applies none of `IPAddressDeny` (the internet is
-open to that run), `ProtectHome` (file modes still keep the owner's home closed) or
-`NoNewPrivileges`. Found in the deployment rehearsal (`docs/rehearsal.md`); until such runs
-go through a transient unit with the life's unit's settings (`systemd-run --uid=hbp-life
---gid=hbp-life -p IPAddressDeny=any -p IPAddressAllow=... -p ProtectHome=yes -p
-NoNewPrivileges=yes ...`), run them only while you watch. Recommendation 4 below stands, and matters more now:
+cannot know the night happened).
+
+**The owner's commands as the life (found in the deployment rehearsal; fixed, pending a
+check on a machine with systemd).** The being's code also ran outside its units' sandbox
+whenever the owner ran a command as `hbp-life` from its clone (then `sudo -u hbp-life sh -c
+'cd /srv/hbp/life/human-brain-project && ...'`: a fork, a live protocol with `measure`
+steps, `fork deposit`, a fork's `resume`, git in its clone, whose hooks and config are the
+life's, and the life pass of a withdrawal, which unpickles the life's files): the `cd` put
+its own code first on `sys.path`, and `sudo` applied none of `IPAddressDeny` (the internet
+was open to that run), `ProtectHome` (file modes still kept the owner's home closed) or
+`NoNewPrivileges`. Now every such command goes through `deploy/as_life.py`
+(`docs/operations.md`, "Three shorthands"): it runs the command as `hbp-life` in a
+transient unit, `systemd-run --uid=hbp-life --gid=hbp-life --pipe --wait --collect`, with
+one `-p` for every setting of `hbp-life.service` but how a service starts, restarts and is
+scheduled (`ExecStart`, `Restart`, `Type`, `Nice`, ...): `IPAddressDeny=any` and its
+`IPAddressAllow` (home addresses only), `ProtectSystem=strict`, `ProtectHome=yes`,
+`ReadWritePaths=/srv/hbp/life`, `InaccessiblePaths`, `NoNewPrivileges`, `PrivateTmp`,
+`UMask=0077`, the kernel protections, its environment and settings file. It reads them from
+the unit as systemd has it (`systemctl cat`: the file and its drop-ins) each time, so the
+two cannot drift; a new directive in the unit reaches the owner's runs without a change
+here. The command's words reach the run as words: no shell reads them, and PID 1's own
+reading of `$VAR` in a command line is turned off (`--expand-environment=no`, systemd 254
+and later) or undone (`$$`, before). Ctrl-C stops the run's unit too. Where systemd is
+not PID 1 it refuses and runs nothing; `--no-sandbox` runs the command through `sudo -u`
+as before, with a warning, logged in the owner's `~/.local/state/hbp/as-life.log` and
+syslog (the program and module only: an argument may be a person's name). The tests
+(`tests/test_security_as_life.py`) check the call against the unit with a stand-in
+`systemd-run`, since systemd is not PID 1 where they ran; whether systemd holds the run to
+it (the internet refused, the home network not) is on `docs/rehearsal.md`'s checklist for
+the Spark. Until that is ticked, treat these runs as you did before: only while you watch.
+
+Two things the life's account was given or could fill, narrowed with it:
+
+* **The admin token lent to a live protocol with measures** (run as the life's account,
+  since its checkpoint is the life's) was lent through the environment: every process of
+  the account, the living life included, could read it from `/proc` for the whole run, and
+  it cannot be taken back. Now it is lent as a file of the life's own, 0600, written through
+  the wrapper from the owner's copy on its standard input (never a command line, an
+  environment or a unit's settings, which every account can read). The run
+  (`--lent-admin-token-file`, `brain/research/targets.py`, `take_lent`) refuses it unless it
+  is the running account's own and no one else's to read, reads it once and deletes it as
+  it starts, before its first step, keeps it only in the world's connection, and closes that
+  connection once the protocol's last `say`, `scenario` or `household` step has run with the
+  household back to normal: before the measures, whose fork runs the life's own code in that
+  process. What remains: until then, code of the life's in that process (its clone's
+  `brain/__init__.py` is imported) could read it and use it on the world PC, which is on the
+  home network: lend it only for a run you watch. `tests/test_security_life_account.py`.
+* **Forks' records deposited on the research side** had a cap of 8 GiB per deposit and none
+  in all: the life's account could deposit until the record's disk was full. Now the writer
+  keeps them only while all of them together stay under 32 GiB (`--deposits-max`,
+  `HBP_DEPOSITS_MAX` in `/etc/hbp/record.env`), counting those being sent; a deposit past it
+  is refused in words and dropped, and a later deposit of the same fork (a withdrawal's
+  redacted copy) replaces its own bytes rather than adding to them.
+  `tests/test_security_life_account.py`.
+
+Recommendation 4 below stands, and matters more now:
 whoever loads the life's files runs what the life wrote. So forgetting, which spans both
 accounts' stores, is split into two passes, one per account
 (`docs/research/governance.md`, "Two passes, one plan"). The record pass runs inside the
 writer, under its own account, as an operation only the owner's account may ask for
-(`SO_PEERCRED`). The life pass runs as `hbp-life` (`sudo -u hbp-life`), on the life's
-files only. Governance unpickles a file only when the account running it owns that file
+(`SO_PEERCRED`). The life pass runs as `hbp-life` (through `deploy/as_life.py`, in the
+life's sandbox), on the life's files only. Governance unpickles a file only when the account running it owns that file
 (`governance._loadable`), so neither the owner, nor the writer, nor root ever loads what
 the life wrote; the writer cannot even see those files. Nothing is lent, and nothing runs
 as root. Enrolling runs as `hbp-life` with the person's registry entry piped to it
@@ -882,6 +928,21 @@ not see) is caught and located, a push then refused; the accounts script passes 
 (and `shellcheck` where installed) and its dry run never touches the life's files as root;
 the system units confine each account and pass `systemd-analyze verify`; `system_check`
 sees the accounts, the writer and the anchor's age.
+
+The owner's commands as the life (H1, after the rehearsal): `tests/test_security_as_life.py` —
+with a stand-in `systemd-run`, `sudo` and `systemctl` on `PATH`, the run gets exactly the
+life unit's settings, in its order, but how it starts and restarts, and follows a changed
+unit and its drop-ins; a unit of another account, or one needing specifiers, is refused;
+the command's words arrive as typed (spaces, quotes, `$HOME`, `$(...)`, `;`), with systemd
+before and after 254; standard input and output pass through (the life pass's plan and
+answer); Ctrl-C stops the run's unit; without systemd it refuses and runs nothing, and
+`--no-sandbox` runs it with the unit's umask, folder and environment, warns, and logs it
+without the arguments; the life pass's command goes through it in the owner's checkout; no
+documented command runs as the life another way. `tests/test_security_life_account.py` —
+the lent admin token (taken once and deleted, refused unless the account's own and 0600,
+never the owner's own copy, let go before the measures and kept while a later step needs
+it) and the deposits' cap (refused past it, at the start and while sent, a fork's own
+earlier copy not counted twice).
 
 The verified prefix (M8): `tests/test_research_verified.py` — closed days are confirmed by
 their digest and only the rest walked, with the same verdict as the whole walk; without an

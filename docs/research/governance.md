@@ -147,7 +147,8 @@ The same command works in both setups. It looks for the record's writer (`--sock
 - **Two accounts** (`deploy/accounts.sh`: the life as `hbp-life`, the record written by
   `hbp-record`'s writer): run it as yourself, the owner, with the life stopped and the
   writer running (`docs/operations.md`, section 6). Nothing runs as root, and no account
-  touches the other's files.
+  touches the other's files. Where systemd does not run the machine, add `--no-sandbox`
+  (below).
 
 ### Two passes, one plan
 
@@ -161,7 +162,7 @@ the writer's socket and on the life pass's standard input.
 |---|---|---|
 | 1. Plan | the writer (`hbp-record`) | Finds them in the registry and gathers their words from the record. From now until step 4 ends, it **refuses any new row that names them**, whoever sends it. |
 | 2. Gather | the life pass (`hbp-life`) | Adds every alias the people memory has for them, and their words from the life's stores. The writer then gathers the record's words again for the new names. |
-| 3. **The life pass** | `hbp-life`, through `sudo -u hbp-life` | The life's own stores and its forks (the table below, all but the record and the registry). Then their checks and a scan of their bytes. It never touches the record's folder. |
+| 3. **The life pass** | `hbp-life`, through `deploy/as_life.py`: in a transient unit with the life's service's sandbox | The life's own stores and its forks (the table below, all but the record and the registry). Then their checks and a scan of their bytes. It never touches the record's folder. |
 | 4. **The record pass** | inside the writer process, under the record's lock | Rows, redacted copies, session files, world snapshots (`replay.py`, when present), the forks' records it keeps (`research/experiments/<id>/`), other files in `research/`. Each closed day it rewrites is walked again and gets a new entry in the verified prefix, said in a `record.verified` row. Then the `forget` row, carrying the life pass's counts, and only then the registry and their join token. Then the chain, the redactions and a scan of `research/`. |
 
 The writer's `forget` operation (`brain/research/recorder.py`) is the owner's alone: the
@@ -206,7 +207,12 @@ whatever its code put in it. So governance unpickles a file only when the accoun
 it owns that file (`_loadable`; anything else is refused). Between two accounts that is
 the life pass, as `hbp-life`. Neither you, nor the writer, nor root ever loads them, and
 the writer cannot even see them. Every other file is read as text, JSON or bytes, or
-through `torch.load(weights_only=True)`.
+through `torch.load(weights_only=True)`. And since loading one runs what the life's code put
+there, the life pass runs inside the life's own sandbox (`deploy/as_life.py`, a transient
+unit with `hbp-life.service`'s settings: no internet, no home folders), so it can do no more
+than the life itself. Where systemd does not run, the wrapper refuses and `withdraw`
+says so; `withdraw ... --no-sandbox` runs the life pass through `sudo -u` as before, which
+the wrapper says and logs.
 
 **Where the life's stores are.** Between two accounts the life pass reads the life's own
 settings, which only its account can read (`/etc/hbp/life.env`: `CHECKPOINT`, `CORPORA`

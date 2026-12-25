@@ -46,6 +46,7 @@ import json
 import os
 import shutil
 import socket
+import stat
 import subprocess
 import time
 from collections import deque
@@ -987,9 +988,16 @@ class ForkTarget:
 
 
 # ------------------------------------------------------------------ on the live life
+#: The steps that speak to the life's world with its admin token.
+WORLD_STEPS = ("say", "scenario", "household")
+
+
 class LiveTarget:
     """A protocol on the running life: its research API, its world's admin messages, and
-    measures on a fork of its newest checkpoint."""
+    measures on a fork of its newest checkpoint. The world's connection, which holds the
+    admin token, is closed and the token let go once the protocol's last step that speaks
+    to the world has run and the household is as on any day (``_done_with_world``): before
+    what follows, a measure on a fork of the life, whose own code runs in this process."""
 
     mode = "live"
 
@@ -1005,6 +1013,7 @@ class LiveTarget:
         self.protocol = None
         self.sid = ""
         self.poll = float(poll)
+        self.household_mode = ""                # the mode this protocol last set ("": none)
 
     def problems(self, protocol) -> List[str]:
         """What the live life cannot be asked for ``protocol``, said before anything runs."""
@@ -1033,7 +1042,26 @@ class LiveTarget:
         return self.client.row(kind, data, who=who)
 
     def step_row(self, protocol, step) -> None:
+        self._done_with_world(protocol, step)
         self.write("protocol.step", _step_data(protocol, step), who=str(step.get("who", "")))
+
+    def _done_with_world(self, protocol, step) -> None:
+        """Before ``step``: past the last step that speaks to the world, with the household
+        as on any day (else a stop would need the token to put it back), close the world's
+        connection and let its admin token go (lent or yours: docs/operations.md, section 7)."""
+        if self.world is None or step.do in WORLD_STEPS or self.household_mode not in ("", "normal"):
+            return
+        if step.index <= max((s.index for s in protocol.steps if s.do in WORLD_STEPS), default=-1):
+            return
+        world, self.world = self.world, None
+        try:
+            world.close()
+        except Exception:  # noqa: BLE001 — it is let go either way
+            pass
+        if hasattr(world, "admin_token"):
+            world.admin_token = ""
+        self.log(f"[live] no step from {step.index} on speaks to the world: its connection is closed and its "
+                 f"admin token let go")
 
     def begin(self, protocol, step) -> str:
         self.sid = self.client.begin(str(step.get("title")), protocol=protocol.ident,
@@ -1109,6 +1137,7 @@ class LiveTarget:
     def household(self, protocol, step, why: str = "") -> Dict[str, Any]:
         """The life's household, through its world's admin message (the admin token)."""
         data = _household(self._world(), protocol, step, fork=False, why=why)
+        self.household_mode = str(step.get("mode") or "")
         self.write("household", data)
         return data
 
@@ -1200,9 +1229,59 @@ def fork_target(args, protocol) -> ForkTarget:
                       deposit_to=getattr(args, "record_socket", None))
 
 
+def take_lent(path: os.PathLike) -> str:
+    """The owner's admin token, lent for one live run as the life's account
+    (``--lent-admin-token-file``; docs/operations.md, section 7): read once and deleted at
+    once. It must be this account's own file that no one else may read (0600 or 0400, not
+    a link), as ``deploy/as_life.py`` writes it. Not the environment, as before: every
+    process of the account reads a process's environment for as long as it runs, the life
+    included, and it cannot be taken back. ``ValueError`` if it is not lent so; deleted all
+    the same where it can be, but for what looks like the owner's own copy."""
+    path = Path(path)
+    if path.name in ("world-admin-token", ".admin-token"):
+        raise ValueError(f"{path} looks like the owner's own copy of the admin token, which taking a lent "
+                         f"one deletes: lend a copy (docs/operations.md, section 7)")
+    problem, token = "", ""
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    except OSError as error:
+        problem = "it is a link" if path.is_symlink() else f"it could not be read ({error.strerror or error})"
+    else:
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode):
+                problem = "it is not a plain file"
+            elif info.st_uid != os.geteuid():
+                problem = (f"it is uid {info.st_uid}'s, not this account's (uid {os.geteuid()}), which runs "
+                           f"the protocol")
+            elif info.st_mode & 0o077:
+                problem = f"its mode is {stat.S_IMODE(info.st_mode):04o}: others could read it (0600)"
+            else:
+                token = os.read(fd, 4096).decode("utf-8", "replace").strip()
+        finally:
+            os.close(fd)
+    try:
+        path.unlink()
+        gone = True
+    except OSError:
+        gone = not os.path.lexists(path)
+    if problem or not token:
+        raise ValueError(f"the lent admin token {path} was not taken: {problem or 'it is empty'}"
+                         + ("; it was deleted" if gone else "; delete it"))
+    return token
+
+
 def live_target(args) -> LiveTarget:
     from .client import ResearchClient, token_from
 
+    lent = None
+    if getattr(args, "lent_admin_token_file", None) is not None:
+        from .protocol import ProtocolError
+
+        try:                                # taken first: deleted whatever happens next
+            lent = take_lent(args.lent_admin_token_file)
+        except ValueError as error:
+            raise ProtocolError([str(error)]) from None
     client = ResearchClient(args.life, token_from(args.token_file, args.token))
     world = None
     if args.live_world:
@@ -1210,7 +1289,9 @@ def live_target(args) -> LiveTarget:
         from world.realistic_client import RealisticWorld, admin_token_from
 
         check_url(args.live_world if "://" in args.live_world else f"ws://{args.live_world}", "life's world")
-        world = RealisticWorld(args.live_world, admin_token=admin_token_from(args.admin_token_file), timeout=60)
+        token = lent if lent is not None else admin_token_from(args.admin_token_file)
+        world = RealisticWorld(args.live_world, admin_token=token, timeout=60)
+    lent = None
     source = _source(args) if Path(args.checkpoint).exists() else None
     return LiveTarget(client, world, source, args.experiments, args.device, args.corpora,
                       save_timeout=float(getattr(args, "save_timeout", SAVE_SECONDS)))

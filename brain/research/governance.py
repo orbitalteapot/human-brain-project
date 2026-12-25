@@ -74,7 +74,8 @@ Where they run (``withdraw``):
   writer (``recorder.py``, the owner-only ``forget`` operation) to plan and later to do
   the record pass inside its own process, under the record's lock; between the two it
   runs the life pass as ``hbp-life`` (``python -m brain.research.governance life ...``,
-  through ``sudo -u hbp-life``) while the life is stopped. From the plan to the end of
+  through ``deploy/as_life.py``: inside the life's service's sandbox, since it loads what the
+  life wrote) while the life is stopped. From the plan to the end of
   the record pass the writer refuses new rows that name the person.
 
 **Pickles are loaded only by the account that wrote them.** The Mind's state, the
@@ -2294,21 +2295,25 @@ WRITER_REPLY = 512 << 20
 class LifeRunner:
     """Runs the life pass as the life's account: ``python -m brain.research.governance
     life STEP`` from this code's checkout (which the life cannot change), with the plan on
-    its standard input, through ``sudo -u ACCOUNT`` unless this process is that account
-    already. Its log lines go to this terminal (its standard error); its one answer, a
-    JSON line, comes back on its standard output. ``paths``: where the life's stores are
-    (``LifePaths``: by default, as the life's own settings name them)."""
+    its standard input, through ``deploy/as_life.py`` unless this process is that account
+    already: in a transient unit with the life's service's sandbox (it unpickles what the
+    life's code wrote, so it gets no more than the life has: no internet, no home folders).
+    ``sandbox=False`` (``withdraw --no-sandbox``, where systemd does not run): through
+    ``sudo -u`` as before, which the wrapper says and logs. Its log lines go to this
+    terminal (its standard error); its one answer, a JSON line, comes back on its standard
+    output. ``paths``: where the life's stores are (``LifePaths``: by default, as the life's
+    own settings name them)."""
 
     def __init__(self, paths: Optional["LifePaths"] = None, account: str = LIFE_ACCOUNT,
                  python: str = sys.executable, code: Optional[PathLike] = None, home: Optional[str] = None,
-                 household_quiet: float = HOUSEHOLD_QUIET, sudo: str = "sudo"):
+                 household_quiet: float = HOUSEHOLD_QUIET, sandbox: bool = True):
         self.paths = paths if paths is not None else LifePaths(life_dir=LIFE_DIR, life_env=LIFE_ENV)
         self.account = account
         self.python = python
         self.code = Path(code) if code is not None else Path(__file__).resolve().parents[2]
         self.home = home
         self.household_quiet = household_quiet
-        self.sudo = sudo
+        self.sandbox = sandbox
 
     def _is_me(self) -> bool:
         import pwd
@@ -2331,7 +2336,10 @@ class LifeRunner:
         except KeyError:
             raise LifePassFailed(f"there is no account {self.account} to run the life pass as "
                                  f"(--life-account)") from None
-        return [self.sudo, "-u", self.account, "--", "env", f"HOME={home}", "PYTHONDONTWRITEBYTECODE=1", *args]
+        # In this checkout (--cwd), so that -m imports this code, never the life's clone.
+        wrapper = [self.python, str(self.code / "deploy" / "as_life.py"), "--account", self.account,
+                   "--cwd", str(self.code), *([] if self.sandbox else ["--no-sandbox"])]
+        return [*wrapper, "--", "env", f"HOME={home}", "PYTHONDONTWRITEBYTECODE=1", *args]
 
     def execute(self, command: List[str], payload: str) -> Tuple[int, str]:
         """Run ``command`` with ``payload`` on its standard input: (exit code, its output)."""
@@ -2350,7 +2358,8 @@ class LifeRunner:
             answer = json.loads(lines[-1])
         except (IndexError, ValueError):
             raise LifePassFailed(f"the life pass ended ({code}) without an answer"
-                                 + (" (sudo refused?)" if command[0] == self.sudo else "")) from None
+                                 + (" (refused by deploy/as_life.py or sudo? its reason is above)"
+                                    if "deploy/as_life.py" in " ".join(command[:2]) else "")) from None
         if answer.get("ok"):
             return answer.get("result") or {}
         error = answer.get("error") or {}
