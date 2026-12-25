@@ -4,7 +4,7 @@
     # the reference house, then it moves into the realistic world on the world PC and
     # lives there, sleeping 01:00-05:00. Talk to it from day 2.
     python run_life.py --checkpoint checkpoints/life.pt --preset spark-donor \\
-        --modalities text,hearing,scene --world ws://worldpc:8800 --corpora corpora --port 8080
+        --modalities text,hearing,vision,scene --world ws://worldpc:8800 --corpora corpora --port 8080
 
     # The same, but every accelerated day is lived inside the night window instead, and
     # by day it already lives in the realistic world:
@@ -232,7 +232,8 @@ def live(args, cfg, device, research=None) -> int:
 
         root = getattr(living.research, "root", None) or DEFAULT_ROOT
         app = create_app(session=living.session, mode="live", mind=living.mind,
-                         checkpoint=args.checkpoint, research=living.research, page_token=page_token(root))
+                         checkpoint=args.checkpoint, research=living.research, page_token=page_token(root),
+                         learn_every=args.learn_every)     # the page's turns train it as the world's do
         print(f"The owner's page token: {Path(root) / PAGE_TOKEN_NAME} (readable only by you)")
         threading.Thread(target=serve, args=(app, args.host, args.port), daemon=True).start()
 
