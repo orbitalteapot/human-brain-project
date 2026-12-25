@@ -896,7 +896,9 @@ class Living:
 
     def _recorded_phase(self, name: str, run):
         """A night phase that writes a ``night`` row when it ends: its summary, whether
-        what it did was kept, its minutes and its report's numbers."""
+        what it did was kept, its minutes and its report's numbers, and ``cut_short`` (what
+        its time cut short) when it says so. One the night left behind still running gets
+        its row when it ends, ``late`` (the night's ``report`` row said it was left)."""
         def recorded(minutes: float):
             began = time.monotonic()
             try:
@@ -907,6 +909,10 @@ class Living:
                 raise
             out = dict(result or {})
             extra = {"report": out["report"]} if isinstance(out.get("report"), dict) else {}
+            if out.get("cut_short"):
+                extra["cut_short"] = str(out["cut_short"])
+            if self.night.late or (self.night.report is not None and self.night.report.abandoned == name):
+                extra["late"] = True
             self.research.night(name, summary=str(out.get("summary", "")), kept=bool(out.get("kept")),
                                 minutes=round((time.monotonic() - began) / 60, 3),
                                 budget=round(float(minutes), 3), **extra)
@@ -928,8 +934,9 @@ class Living:
                                tool_inventory(getattr(self.args, "workspace", Path("workspace"))))
         research.night("report", summary=report.describe(), kept=bool(report.changed),
                        saved=saved, window=report.window, began=report.began, ended=report.ended,
-                       phases=[{k: p.get(k) for k in ("phase", "minutes", "summary", "kept")}
-                               for p in report.phases],
+                       phases=[{k: p.get(k) for k in ("phase", "minutes", "summary", "kept", "cut_short")
+                                if k != "cut_short" or p.get(k)} for p in report.phases],
+                       cut_short=report.cut_short, abandoned=report.abandoned or None,
                        provenance=provenance(checkpoint=self.args.checkpoint))
 
     def _night_moved(self, before: str, now: str) -> None:
@@ -940,8 +947,13 @@ class Living:
         self.research.night(now, **{"from": before})
         if before == "sleeping" and not self._night_reported:
             self._night_reported = True
-            self.research.night("report", summary="the night wrote no report (see the log)",
-                                kept=False)
+            if self.night.late:                  # it woke on time, without its night
+                self.research.night("report", summary="the night was still running when its window "
+                                    "closed: it woke without it, and nothing of it is taken",
+                                    kept=False, cut_short=["the night"], abandoned="the night")
+            else:
+                self.research.night("report", summary="the night wrote no report (see the log)",
+                                    kept=False)
         if now in ("bedtime", "awake"):
             # The night ends every open research session before it learns (at bedtime),
             # and one begun while it slept as it wakes: no session, and no ``learn: false``,
@@ -981,6 +993,17 @@ class Living:
             self._night_report(report)                                  # research
             return
         self.nights.append(report)                                      # life
+        if report.abandoned:
+            # The night ended on time without it (brain/agency/night.py): the night's brain
+            # may still be changing, so nothing of it is taken; the living brain stays as
+            # it was, and so do the tuner's records.
+            print(f"[night] {report.abandoned} was left behind still running when the night had "
+                  f"to end: nothing of tonight is taken; the living brain stays as it was")
+            if self.mind is not None:
+                remember_night(self.mind.self_model, report)
+            self.trainer = None
+            self._night_report(report, saved=False)                     # research
+            return
         remember_night(trainer.self_model, report)
         if self.mind is not None:                # the self it talks as knows it slept
             remember_night(self.mind.self_model, report)

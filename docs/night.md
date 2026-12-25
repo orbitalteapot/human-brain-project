@@ -16,8 +16,41 @@ window closes.
 
 Each phase gets its share of the time *left*, so a phase that runs long leaves the
 others less, not the morning. The last 15 minutes are kept for measuring and saving. A
-phase with under a minute left is skipped and says so. A phase that fails is reported,
-and the night goes on.
+phase with under a minute left is skipped and says so, and none starts once the night's
+time is up. A phase that fails is reported, and the night goes on.
+
+## Ending on time, whatever the brain's size
+
+Every phase looks at its own deadline between the items of its work, never after a
+batch of them, so its time is kept on a small brain and on the largest the Spark holds
+alike. Where its time cuts its work short, it uses what it did and says how much:
+
+* **improve** surveys every family by turns, an item of each, until its deadline (a third
+  of its time): a survey cut short has nearly as many items of every family, the report
+  says how many of how many (`3-4 of 24 items per family scored, in 5 of 5 families`),
+  only a domain with enough items can be its target, and before and after a means are
+  compared on the items both measurements scored. Its lived tool session, the measuring
+  of an earlier code change and the gate's test run each have a deadline of their own
+  (the gate's suite gets what is left once its voice has written the change);
+* **practice** does not begin learning with less than a second left (sleep's measuring
+  before and after would only run past it), and says so;
+* **relive** relives the day as far as its time goes and says how many of its stretches
+  that was; **connect**, **consolidate** and **tune** stop training at their budget and
+  keep time for their measuring; the **diary** is one entry.
+
+A phase that does not keep to its time anyway (a bug, a stuck process) cannot keep the
+night past its end: each phase runs in a thread of its own while the night watches the
+clock, and one still running when half the margin is left (and at least half a minute of
+real time after that) is **left behind**. Nothing starts after it, nothing of that night
+is saved (what it was changing may be half changed: `night.py` saves nothing and exits 1,
+the life keeps the brain it has), and the night ends. The life wakes its body when the
+window closes even if the night has not ended, and does not take what that night does
+afterwards. An accelerated day's night (`run_life.py`) waits for a late phase instead
+(its next day trains the same weights at once) and starts nothing after the end.
+
+What was cut short is in the night's report beside the phase (`cut short: ...`), in its
+`night` row in the research record (`cut_short`), and in the night's `report` row
+(`cut_short`: the phases; `abandoned`: the phase left behind).
 
 ## Practice
 

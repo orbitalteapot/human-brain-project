@@ -88,8 +88,19 @@ a Unix socket.
   everything stays owner-only.
 * **A writer that does not answer**: the life refuses to start, as with a record it
   cannot open; once living, a request that the writer does not answer is a row not
-  written (counted, as always) and the next request connects again. A request is never
-  retried, so no row is written twice.
+  written (counted by kind, and said in the life's log at least once a minute for each
+  kind) and the next request connects again.
+* **A connection the writer closed, and never a row twice.** The writer closes a
+  connection idle for an hour. The next request finds it closed and connects again
+  first; a request whose send fails because the connection was already closed (EPIPE,
+  ECONNRESET) is sent once more on a new one: the writer had read none of it. A row
+  (`event`, `mark`, `note`) carries an id, random, that the writer keeps in the row
+  (`request`, outside the hash, as the salts are) and checks: when the request went and
+  its answer never came (the writer died mid-request), the client sends it once more, and
+  the writer answers with the row it already wrote instead of writing it again, also after
+  it was started again (it reads the ids back from the end of the record). Other requests
+  whose answer was lost (`begin`, `end`) are not sent again: they raise, saying they may
+  have been carried out. The chain never gets a row twice.
 
 Each day `hbp-anchor.timer` appends the record's newest `{seq, hash, t, day}` to a log on
 another machine (`brain/research/anchor.py`), and `python -m brain.research.anchor check`
@@ -264,12 +275,18 @@ body, asleep, night, place, posture, holding): the brain is not running. In `tal
   night will not learn from — see below);
 * one row per phase as it ends (`relive`, `diary`, `consolidate`, `practice`, `connect`,
   `tune`, `improve`, `grow`): `summary`, `kept` **+** `minutes`, `budget`, `report` (the
-  phase's numbers);
+  phase's numbers), `cut_short` (what its time cut short, in words: an improve survey's
+  items per family, a day not wholly relived; absent when nothing was), `late: true` for a
+  phase the night left behind, whose row comes when it ends (docs/night.md, "Ending on
+  time");
 * `phase: "report"` after the morning's save: `summary` (the whole night), `kept` (did
   anything kept change the brain), `provenance` (of the checkpoint it saved) **+** `saved`,
-  `window`, `began`, `ended`, `phases`; an accelerated night (`run_life.py`) **+**
-  `accelerated: true`, `day`. A night that ended without its report (it failed) gets a
-  `report` row saying so.
+  `window`, `began`, `ended`, `phases` (each with its `cut_short`), `cut_short` (the phases
+  whose work was cut short), `abandoned` (the phase left behind still running when the
+  night had to end, or null: then nothing of that night was saved); an accelerated night
+  (`run_life.py`) **+** `accelerated: true`, `day`. A night that ended without its report
+  (it failed) gets a `report` row saying so, and one the body woke from with the night
+  still running (its window closed) a `report` row with `abandoned: "the night"`.
 
 **`selfchange`** — every decision the self-change gate records: `id`, `status`
 (`refused`, `failed`, `new` (waiting for the owner), `applied`, `undone`), `files`,

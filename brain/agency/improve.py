@@ -47,6 +47,15 @@ did and did not are logged (``<checkpoint>.tooluse.jsonl``). By day a helper is 
 catalogue, and with no voice to propose a call its policy's ``use_tool`` calls its
 helpers directly with what it heard.
 
+**It keeps to its time.** Every part of a cycle has a deadline cut from the phase's budget,
+and looks at it between items, whatever the brain's size: the survey a third of what is left
+(an item of each family in turn, so a survey cut short still covers them all, and before and
+after are compared on the items both scored), the lived tool session and the measurement of
+an earlier code change a share each, the means what is left but the time to measure again,
+and the gate's test run what is left when the change is proposed. What the deadline cut short
+is said in the report (``cut_short``) and its summary: how many items per family the survey
+scored, of how many.
+
 **What it cannot touch.** The measurement, the item families and the judgement are in
 ``brain/eval/``, which the gate will not let it change; the night that runs this phase
 and practice's scoring are protected too. This module — how it chooses — is its own to
@@ -72,6 +81,11 @@ from . import practice as P
 PROCESS_STARTED = time.time()
 
 MEANS: Tuple[str, ...] = ("practice", "helper", "tune", "code")
+#: Shares of what is left of a cycle's time: measuring an earlier code change, living with
+#: its helpers, and the survey of where it is weakest (the rest: a means, and measuring again).
+SETTLE_SHARE, LIVED_SHARE, SURVEY_SHARE = 0.15, 0.1, 1.0 / 3.0
+#: Less than this many seconds to train in is no time to train: nothing is started.
+MIN_LEARN_SECONDS = 1.0
 DESCRIBED = {"practice": "practise it", "helper": "write a helper for it",
              "tune": "tune its core on it", "code": "change its own code for it"}
 #: Lived domains with no measure at night: read and reported, never a target here.
@@ -613,6 +627,8 @@ def _learn(ctx: Context, texts: Sequence[str], minutes: float, plan: Optional[st
     from .tuning import tune
 
     trainer, config = ctx.trainer, ctx.config
+    if minutes * 60.0 < MIN_LEARN_SECONDS and config.max_steps is None:
+        return {"slept": False, "kept": False, "reason": "no time was left to train"}
     with tempfile.TemporaryDirectory(prefix="improve-") as directory:
         material = Path(directory) / "material.txt"
         material.write_text(P.pack(list(texts), trainer.cfg), encoding="utf-8")
@@ -799,14 +815,22 @@ def means_code(ctx: Context, improver: Improver, target: str, reason: str, deadl
     gate, mind = ctx.gate, ctx.mind
     if gate is None or mind.instruments.voice is None:
         return {"ran": False, "detail": "no gate or no voice to write code with"}
-    left = deadline - time.monotonic()
-    previous_timeout = gate.timeout
-    gate.timeout = max(min(previous_timeout, left), 1.0)
+    previous_timeout, propose = gate.timeout, gate.propose
+
+    def within_time(why, diff):
+        # Its voice took its time writing the change: the whole suite gets what is left
+        # now, not what was left before it began.
+        gate.timeout = max(min(previous_timeout, deadline - time.monotonic()), 1.0)
+        return propose(why, diff)
+
+    gate.propose = within_time
     mind.selfchange = gate
     try:
         said = mind.write_change(f"I want to get better at {target}: {reason}")
     finally:
         gate.timeout = previous_timeout
+        if vars(gate).get("propose") is within_time:
+            del gate.propose
     change = mind.last_change
     if change is None:
         return {"ran": False, "detail": said}
@@ -853,12 +877,19 @@ def feasibility(ctx: Context, improver: Improver, target: str, minutes_left: flo
 
 def _score_from(row: Dict[str, object]) -> M.Score:
     return M.Score(str(row["domain"]), float(row["value"]), float(row.get("chance", 0.0)),
-                   int(row.get("n", 0)), True, list(row.get("outcomes") or []))
+                   int(row.get("n", 0)), True, list(row.get("outcomes") or []),
+                   items=[str(k) for k in row.get("items") or []])
 
 
-def settle(ctx: Context, improver: Improver, measure) -> Optional[Dict[str, object]]:
+def _kept_row(score: M.Score) -> Dict[str, object]:
+    """A score as an awaiting code change keeps it: its row, outcomes and which items."""
+    return {**score.row(), "outcomes": score.outcomes, "items": score.keys()}
+
+
+def settle(ctx: Context, improver: Improver, measure, deadline: Optional[float] = None
+           ) -> Optional[Dict[str, object]]:
     """A code change from an earlier night, measured now that it runs — undone if it
-    made things worse than the control."""
+    made things worse than the control. ``deadline``: the measurement's (monotonic)."""
     waiting = improver.awaiting
     if not waiting or ctx.gate is None:
         return None
@@ -877,11 +908,12 @@ def settle(ctx: Context, improver: Improver, measure) -> Optional[Dict[str, obje
         return {"settled": "waiting", "detail": f"change {change.id} was kept during this run; "
                                                 f"it is measured from the next start"}
     control = str(waiting.get("control") or "")
-    now = measure([d for d in (domain, control) if d], int(waiting["seed"]))
+    now = measure([d for d in (domain, control) if d], int(waiting["seed"]), deadline)
     before = _score_from(waiting["before"])
     control_before = _score_from(waiting["control_before"]) if waiting.get("control_before") else None
     if domain not in now.scores:
-        return {"settled": "waiting", "detail": f"{domain} cannot be measured tonight"}
+        return {"settled": "waiting", "detail": f"{domain} cannot be measured tonight"
+                + (f" (its measurement was {now.coverage()})" if now.cut else ""), "cut": now.coverage()}
     verdict = M.judge(before, now.scores[domain], control_before,
                       now.scores.get(control) if control_before is not None else None)
     worse = verdict.net < 0
@@ -901,7 +933,7 @@ def settle(ctx: Context, improver: Improver, measure) -> Optional[Dict[str, obje
         state=ctx.mind.state(), salience=0.7)
     row = {"time": M.stamp(), "settled": "measured", "change": change.id, "target": domain,
            "means": "code", "verdict": asdict(verdict), "kept": not worse, "credited": outcome,
-           "detail": undone,
+           "detail": undone, "cut": now.coverage(),
            "summary": f"measured its code change {change.id} for {domain} a night later: "
                       f"{verdict.describe().rsplit(' — ', 1)[0]} — {undone}"}
     improver.history.append(row)
@@ -916,9 +948,11 @@ def _restore(trainer, snapshot, applied: Dict[str, object]) -> None:
     snapshot.restore(trainer)
 
 
-def lived_tool_session(ctx: Context, improver: Improver, deadline: float) -> Dict[str, Dict[str, float]]:
+def lived_tool_session(ctx: Context, improver: Improver, deadline: float,
+                       cut: Optional[List[str]] = None) -> Dict[str, Dict[str, float]]:
     """A few questions of every family it has a helper for, lived with ``use_tool``
-    offered: its policy learns from outcomes whether to reach for the helper."""
+    offered: its policy learns from outcomes whether to reach for the helper. ``cut``:
+    told when the deadline came before every question was lived."""
     helpers = helper_families(improver, ctx.toolbox)
     if not helpers:
         return {}
@@ -930,6 +964,8 @@ def lived_tool_session(ctx: Context, improver: Improver, deadline: float) -> Dic
     rng.shuffle(items)
     lived = practise_lived(ctx.mind, items, helpers=helpers, where="improve:lived", deadline=deadline,
                            correctness=getattr(ctx.trainer, "correctness", None))
+    if cut is not None and len(lived) < len(items):
+        cut.append(f"it lived {len(lived)} of {len(items)} questions with its helpers")
     if lived:
         ctx.mind.improve(minimum=1)
     rows = [l.row() for l in lived]
@@ -943,13 +979,20 @@ def lived_tool_session(ctx: Context, improver: Improver, deadline: float) -> Dic
 
 
 def _survey(ctx: Context, domains: Optional[Sequence[str]], seed: int, toolbox,
-            helpers: Dict[str, str]) -> M.Survey:
-    """The protected survey, plus any registered probe, on ``domains`` (None: all)."""
+            helpers: Dict[str, str], deadline: Optional[float] = None,
+            limits: Optional[Dict[str, int]] = None) -> M.Survey:
+    """The protected survey, plus any registered probe, on ``domains`` (None: all), within
+    ``deadline`` (monotonic; looked at between items) and ``limits`` (domain -> items:
+    those an earlier survey it is compared with scored)."""
     measured = M.survey(ctx.mind, ctx.material, n=ctx.config.n, seed=seed, domains=domains,
                         families=ctx.config.families, toolbox=toolbox, helpers=helpers,
-                        texts=ctx.texts)
+                        texts=ctx.texts, deadline=deadline, limits=limits)
     for domain, (probe, _) in PROBES.items():
         if domains is None or domain in domains:
+            if deadline is not None and time.monotonic() >= deadline:
+                measured.cut = True
+                measured.missing[domain] = "its deadline came before it"
+                continue
             score = probe(ctx)
             if score is not None:
                 measured.scores[domain] = score
@@ -963,31 +1006,46 @@ def cycle(ctx: Context, improver: Improver, minutes: float) -> Dict[str, object]
     started = time.monotonic()
     deadline = started + max(float(minutes), 0.0) * 60.0
     config, say = ctx.config, ctx.log
+    cut: List[str] = []                    # what its deadline cut short, said in the report
 
-    def measure(domains: Optional[Sequence[str]], seed: int) -> M.Survey:
-        return _survey(ctx, domains, seed, ctx.toolbox, helper_families(improver, ctx.toolbox))
+    def share(of: float) -> float:
+        """A deadline ``of`` what is left of the cycle's time."""
+        now = time.monotonic()
+        return now + of * max(deadline - now, 0.0)
+
+    def measure(domains: Optional[Sequence[str]], seed: int, by: Optional[float] = None,
+                limits: Optional[Dict[str, int]] = None) -> M.Survey:
+        return _survey(ctx, domains, seed, ctx.toolbox, helper_families(improver, ctx.toolbox),
+                       deadline=by, limits=limits)
 
     report: Dict[str, object] = {"time": M.stamp(), "cycle": improver.cycles + 1, "kept": False,
                                  "changed_brain": False}
     improver.cycles += 1
-    settled = settle(ctx, improver, measure)
+    settled = settle(ctx, improver, measure, share(SETTLE_SHARE))
     if settled is not None:
         report["settled"] = settled
+        if settled.get("cut"):
+            cut.append(f"measuring its earlier code change was {settled['cut']}")
 
     # 1. using what it made
-    lived = lived_tool_session(ctx, improver, started + 0.1 * (deadline - started))
+    lived = lived_tool_session(ctx, improver, share(LIVED_SHARE), cut)
     if lived:
         report["tool_use"] = lived
 
     # 2. what to improve
     began = time.monotonic()
     seed = ctx.seed
-    measured = measure(None, seed)
+    measured = measure(None, seed, share(SURVEY_SHARE))
+    report["surveyed"] = measured.scored()                 # items per family it scored
+    report["survey"] = measured.coverage() or f"all {config.n} items per family"
+    if measured.cut:
+        cut.append(f"its survey was {measured.coverage()}")
     found = weaknesses(measured, ctx.mind.self_model)
     report["measured"] = {d: round(s.value, 4) for d, s in measured.scores.items()}
     target, reason = improver.choose_target(found, min_n=min(6, config.n))
     if target is None:
         report["summary"] = f"nothing to aim at: {reason}"
+        _cut_short(report, cut)
         improver.history.append({k: v for k, v in report.items() if k != "settled"})
         return report
     report.update(target=target.domain, reason=reason)
@@ -1001,6 +1059,7 @@ def cycle(ctx: Context, improver: Improver, minutes: float) -> Dict[str, object]
     report.update(means=means, why=why, feasible={m: w or "yes" for m, w in feasible.items()})
     if means is None:
         report["summary"] = f"aimed at {target.domain}; {why}"
+        _cut_short(report, cut)
         improver.history.append(dict(report))
         return report
     say(f"[improve] means: {means} ({why})")
@@ -1016,8 +1075,9 @@ def cycle(ctx: Context, improver: Improver, minutes: float) -> Dict[str, object]
     before = measured.scores[target.domain]
     control_before = measured.scores.get(control) if control else None
 
-    # 4. try it
-    reserve = min(measuring * 1.2 + 2.0, 0.4 * (deadline - time.monotonic()))
+    # 4. try it, leaving the time to measure again (as long as the survey took, and a
+    # little more, at most half of what is left)
+    reserve = min(measuring * 1.2 + 2.0, 0.5 * (deadline - time.monotonic()))
     means_deadline = deadline - max(reserve, 0.0)
     snapshot = _Snapshot(ctx.trainer) if means in ("practice", "tune") and ctx.trainer is not None else None
     if means == "practice":
@@ -1036,6 +1096,7 @@ def cycle(ctx: Context, improver: Improver, minutes: float) -> Dict[str, object]
         improver.credit(target.domain, means, 0.0, False)
         report["summary"] = (f"aimed at {target.domain}; chose to {DESCRIBED[means]} ({why}): "
                              f"{applied.get('detail', '')}")
+        _cut_short(report, cut)
         _finish(ctx, improver, report, target.domain, False)
         return report
 
@@ -1043,9 +1104,8 @@ def cycle(ctx: Context, improver: Improver, minutes: float) -> Dict[str, object]
         status = applied.get("status")
         if status in ("applied", "new"):
             improver.awaiting = {"change": applied["change"], "domain": target.domain, "control": control,
-                                 "seed": seed, "before": {**before.row(), "outcomes": before.outcomes},
-                                 "control_before": ({**control_before.row(), "outcomes": control_before.outcomes}
-                                                    if control_before else None),
+                                 "seed": seed, "before": _kept_row(before),
+                                 "control_before": _kept_row(control_before) if control_before else None,
                                  "since": M.stamp()}
             report["summary"] = (f"aimed at {target.domain}; changed its own code ({status}): "
                                  f"{applied['detail']} — measured from the next start")
@@ -1053,14 +1113,19 @@ def cycle(ctx: Context, improver: Improver, minutes: float) -> Dict[str, object]
         else:
             improver.credit(target.domain, "code", 0.0, False)
             report["summary"] = f"aimed at {target.domain}; its code change was {status}: {applied['detail']}"
+        _cut_short(report, cut)
         _finish(ctx, improver, report, target.domain, False)
         return report
 
-    # 5. measure everything again on the same items, judge, keep or undo
+    # 5. measure everything again on the same items (those the survey scored), judge on
+    # the items both scored, keep or undo
     trial_helpers: Dict[str, object] = dict(helper_families(improver, ctx.toolbox))
     if means == "helper":
         trial_helpers[applied["family"]] = (applied["box"], applied["trial"])
-    after = _survey(ctx, None, seed, ctx.toolbox, trial_helpers)
+    after = _survey(ctx, None, seed, ctx.toolbox, trial_helpers, deadline=deadline,
+                    limits=measured.scored())
+    if after.cut:
+        cut.append(f"measuring again after it was {after.coverage()}")
     if target.domain not in after.scores:
         verdict = None
     else:
@@ -1086,8 +1151,16 @@ def cycle(ctx: Context, improver: Improver, minutes: float) -> Dict[str, object]
     else:
         improver.credit(target.domain, means, 0.0, False)
         report["summary"] = f"aimed at {target.domain}; chose to {DESCRIBED[means]}; could not measure it after"
+    _cut_short(report, cut)
     _finish(ctx, improver, report, target.domain, kept)
     return report
+
+
+def _cut_short(report: Dict[str, object], cut: Sequence[str]) -> None:
+    """What the cycle's deadline cut short, in its report and at the end of its summary."""
+    if cut:
+        report["cut_short"] = "; ".join(cut)
+        report["summary"] = f"{report.get('summary', '')} (cut short by its time: {report['cut_short']})"
 
 
 def _finish(ctx: Context, improver: Improver, report: Dict[str, object], domain: str, kept: bool) -> None:
@@ -1206,8 +1279,11 @@ def improve_phase(trainer, journal, corpus, episodic=None, self_model=None, *, c
         finally:
             save_improver(improver, checkpoint)
         changed = bool(report.get("changed_brain") or report.get("tool_use"))
-        return {"summary": str(report.get("summary", "")), "kept": changed,
-                "report": {k: v for k, v in report.items() if isinstance(v, (int, float, str, bool))}}
+        result = {"summary": str(report.get("summary", "")), "kept": changed,
+                  "report": {k: v for k, v in report.items() if isinstance(v, (int, float, str, bool))}}
+        if report.get("cut_short"):
+            result["cut_short"] = str(report["cut_short"])       # brain/agency/night.py says so
+        return result
     return run
 
 

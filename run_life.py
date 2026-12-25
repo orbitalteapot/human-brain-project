@@ -150,8 +150,9 @@ def grow_now(args, own, cfg, device, schedule, log=print, research=None) -> bool
 
             research.night("report", summary=report.describe(), kept=bool(report.changed),
                            saved=bool(saved), accelerated=True, day=schedule.days_done + 1,
-                           phases=[{k: p.get(k) for k in ("phase", "minutes", "summary", "kept")}
-                                   for p in report.phases],
+                           phases=[{k: p.get(k) for k in ("phase", "minutes", "summary", "kept", "cut_short")
+                                    if k != "cut_short" or p.get(k)} for p in report.phases],
+                           cut_short=report.cut_short,
                            provenance=provenance(checkpoint=args.checkpoint))
         if not saved:
             log("[grow] NOT saved: the brain went non-finite; stopping here.")

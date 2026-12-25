@@ -125,11 +125,13 @@ def test_the_life_writes_through_the_writer_the_rows_it_would_write_itself(tmp_p
     assert here["open"] == there["open"] == ["first visit"]
     assert here["missing"] == there["missing"] == "KeyError"
     assert here["paused"] is None and there["paused"] is None
-    # What the writer answers is the row as written, without its salts.
+    # What the writer answers is the row as written, without its salts; the writer's rows
+    # also keep the id of the request each answered (outside the hash: never a row twice).
     for name in ("heard", "said", "mark", "note"):
         assert "salt" not in there[name] and "salt" in here[name]
+        assert "request" not in here[name] and re.fullmatch(r"[0-9a-f]{32}", there[name]["request"])
         assert {k: v for k, v in here[name].items() if k not in ("salt", "hash", "prev", "seq", "t", "session")} == \
-               {k: v for k, v in there[name].items() if k not in ("hash", "prev", "seq", "t", "session")}
+               {k: v for k, v in there[name].items() if k not in ("hash", "prev", "seq", "t", "session", "request")}
     assert there["end"]["end_reason"] == "done" and there["end"]["participants"][0]["name"] == "Anna"
     # The connection is named in the record: its pid and uid from the socket itself.
     opened = [r["data"] for r in rows(tmp_path / "record", kinds=["record.open"])]
@@ -475,6 +477,139 @@ def test_a_dead_writer_fails_the_request_and_the_next_one_connects_again(tmp_pat
     assert texts == ["one", "two"] and verify(tmp_path / "record").ok
     with pytest.raises(RecorderUnavailable):
         RemoteRecord(tmp_path / "nobody.sock", provenance_of={})
+
+
+def test_a_row_sent_after_the_writer_closed_an_idle_connection_is_written_once(tmp_path):
+    """The writer closes a connection idle for IDLE_SECONDS. The next row on it was lost:
+    the client found the connection closed as it sent, and dropped the request. Now it
+    connects again and sends it, once: nothing of it had reached the writer."""
+    writer = _writer(tmp_path, idle_seconds=0.3)
+    try:
+        remote = _remote(tmp_path)
+        remote.note("the day")
+        _until(lambda: not writer._clients)                  # an idle hour, shortened
+        assert not writer._clients
+        row = remote.event("night", {"phase": "begin", "held_back": {}}, who="entity")
+        assert row["kind"] == "night" and row["data"]["phase"] == "begin"
+        assert len(row["request"]) == 32                     # the id the writer checks, in the row
+        _until(lambda: not writer._clients)                  # and once more, for a note
+        assert remote.note("the morning")["data"]["text"] == "the morning"
+        remote.close()
+    finally:
+        writer.stop()
+    found = list(rows(tmp_path / "record"))
+    assert [r["data"]["phase"] for r in found if r["kind"] == "night"] == ["begin"]
+    assert [r["data"]["text"] for r in found if r["kind"] == "note"] == ["the day", "the morning"]
+    assert sum(r["kind"] == "record.open" and r["data"].get("via") == "recorder" for r in found) == 3
+    assert verify(tmp_path / "record").ok
+
+
+def _answer_lost(monkeypatch, kind: str, then=None):
+    """The writer writes the first row of ``kind`` and dies before the answer to that
+    request leaves (``then`` runs first: a writer started again, say). Returns the rows
+    whose answers were lost."""
+    from brain.research import recorder
+
+    real = recorder.send_message
+    lost = []
+
+    def send(conn, message, timeout=recorder.IO_SECONDS):
+        written = [r for r in (message.get("rows") or []) if r.get("kind") == kind] \
+            if isinstance(message, dict) and "ok" in message else []
+        if written and not lost:
+            lost.extend(written)
+            if then is not None:
+                then()
+            raise BrokenPipeError(32, "the writer died before it answered")
+        return real(conn, message, timeout=timeout)
+
+    monkeypatch.setattr(recorder, "send_message", send)
+    return lost
+
+
+def test_a_writer_that_dies_mid_request_does_not_write_the_row_twice(tmp_path, monkeypatch):
+    """The row was written and the answer never came: the client cannot know whether it
+    was written. The request carries an id the writer checks; sent again, it is answered
+    with the row already written, and the chain has it once."""
+    writer = _writer(tmp_path)
+    try:
+        lost = _answer_lost(monkeypatch, "night")
+        remote = _remote(tmp_path)
+        said = []
+        remote.listeners.append(said.append)
+        row = remote.event("night", {"phase": "report", "summary": "slept"}, who="entity")
+        assert lost and row["seq"] == lost[0]["seq"] and row["request"] == lost[0]["request"]
+        assert [r["seq"] for r in said if r["kind"] == "night"] == [row["seq"]]
+        # A request without an id is not sent again when its answer is lost: it raises, and
+        # says that it may have been carried out.
+        lost = _answer_lost(monkeypatch, "session.begin")
+        with pytest.raises(RecorderUnavailable, match="may or may not have been carried out"):
+            remote.begin("a visit")
+        assert lost and remote.note("after")["data"]["text"] == "after"
+        remote.close()
+    finally:
+        writer.stop()
+    found = list(rows(tmp_path / "record"))
+    assert [r["data"]["phase"] for r in found if r["kind"] == "night"] == ["report"]
+    assert sum(r["kind"] == "session.begin" for r in found) == 1
+    assert verify(tmp_path / "record").ok
+
+
+def test_a_writer_that_dies_and_starts_again_still_does_not_write_the_row_twice(tmp_path, monkeypatch):
+    """The writer's process ends after the row reached its file and before the answer left,
+    and its service starts it again: the new writer reads the ids back from the end of the
+    record, and the request sent again is answered with that row."""
+    writers = [_writer(tmp_path)]
+
+    def die_and_start_again():
+        old = writers[-1]
+        old.interrupt()                                  # it stops accepting ...
+        old._server.close()
+        with old.record._lock:
+            old.record.close()                           # ... its rows are in the file ...
+        old.socket_path.unlink()
+        old._stopped = True                              # ... and it is gone
+        writers.append(_writer(tmp_path))                # started again, as its unit would
+
+    lost = _answer_lost(monkeypatch, "night", then=die_and_start_again)
+    try:
+        remote = _remote(tmp_path)
+        row = remote.event("night", {"phase": "report", "summary": "slept"}, who="entity")
+        assert lost and len(writers) == 2
+        assert row["seq"] == lost[0]["seq"] and row["hash"] == lost[0]["hash"]
+        assert remote.note("after the restart")["data"]["text"] == "after the restart"
+        remote.close()
+    finally:
+        writers[-1].stop()
+    found = list(rows(tmp_path / "record"))
+    assert [r["data"]["phase"] for r in found if r["kind"] == "night"] == ["report"]
+    assert verify(tmp_path / "record").ok
+
+
+def test_the_writer_checks_the_request_ids_it_is_given(tmp_path):
+    writer = _writer(tmp_path)
+    try:
+        conn = _raw(_socket(tmp_path))
+
+        def ask(**request):
+            body = json.dumps(request).encode()
+            conn.sendall(struct.pack(">I", len(body)) + body)
+            return _read_reply(conn)
+
+        assert ask(op="hello", provenance={})["ok"]
+        bad = ask(op="note", text="x", request="not an id")
+        assert bad["ok"] is False and bad["error"]["type"] == "ValueError"
+        first = ask(op="note", text="once", request="a" * 32)
+        again = ask(op="note", text="once", request="a" * 32)
+        assert first["ok"] and again["ok"] and again.get("again") is True
+        assert again["result"]["seq"] == first["result"]["seq"] and again["rows"] == first["rows"]
+        other = ask(op="note", text="once", request="b" * 32)        # another request: another row
+        assert other["result"]["seq"] == first["result"]["seq"] + 1
+        conn.close()
+    finally:
+        writer.stop()
+    assert [r["data"]["text"] for r in rows(tmp_path / "record", kinds=["note"])] == ["once", "once"]
+    assert verify(tmp_path / "record").ok
 
 
 def test_open_writer_follows_the_environment(tmp_path, monkeypatch):

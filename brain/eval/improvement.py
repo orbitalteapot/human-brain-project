@@ -33,6 +33,14 @@ answer — using a tool is reading what the tool said. A helper that does not ap
 returns nothing and the answer is its own. Items are generated from a seed per domain,
 so the same seed gives the same items: before and after are **paired**.
 
+**A survey keeps to its time.** Given a ``deadline`` it looks at the time between items
+and stops when it has come, whatever the brain's size. It takes the families in turn, an
+item of each, so a survey cut short has scored nearly as many items of every family
+(``Survey.scored``, ``Survey.cut``, ``Survey.coverage``), and each score says on how many
+items it stands. A measurement after a means is limited to the items the one before it
+scored (``limits``), and before and after are compared on the items both scored
+(:func:`paired`), never on different ones.
+
 **The judgement** (:func:`judge`). A means is tried on a *target* domain, and the same
 measurement is taken of a *control* domain it was not aimed at, before and after. The
 net effect is the target's change minus the control's: training that lifts everything a
@@ -58,10 +66,12 @@ by how much more it rose than the same domain rose in the twin that never target
 
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 import json
 import math
 import random
+import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple, Union
@@ -269,6 +279,7 @@ class Score:
     used: float = 0.0          # fraction of items a helper answered
     note: str = ""
     confidences: List[float] = field(default_factory=list) # per item (calibration only)
+    items: List[str] = field(default_factory=list)         # which item each outcome is
 
     @property
     def normalized(self) -> float:
@@ -279,8 +290,40 @@ class Score:
         row = asdict(self)
         row.pop("outcomes")
         row.pop("confidences")
+        row.pop("items")
         row["normalized"] = round(self.normalized, 4)
         return row
+
+    def keys(self) -> List[str]:
+        """Which item each outcome is: its own ids, else its place (an older score)."""
+        return list(self.items) if len(self.items) == len(self.outcomes) else \
+            [str(i) for i in range(len(self.outcomes))]
+
+    def only(self, keys: Sequence[str]) -> "Score":
+        """This measurement on ``keys`` alone, in their order: value and n recomputed."""
+        mine = self.keys()
+        place = {key: i for i, key in enumerate(mine)}
+        picks = [place[key] for key in keys if key in place]
+        outcomes = [self.outcomes[i] for i in picks]
+        confidences = [self.confidences[i] for i in picks] if self.confidences else []
+        if confidences:
+            value = confidence_auroc(confidences, outcomes)
+        else:
+            value = sum(outcomes) / len(outcomes) if outcomes else self.chance
+        return dataclasses.replace(self, value=value, n=len(picks), outcomes=outcomes,
+                                   confidences=confidences, items=[mine[i] for i in picks])
+
+
+def paired(before: Score, after: Score) -> Tuple[Score, Score]:
+    """``before`` and ``after`` on the items both scored, in ``before``'s order. A survey
+    cut short by the night's deadline scores fewer items than the one it is compared
+    with; a change is judged on the same items, never on different ones."""
+    first, second = before.keys(), after.keys()
+    if first == second:
+        return before, after
+    both = set(second)
+    common = [key for key in first if key in both]
+    return before.only(common), after.only(common)
 
 
 @dataclass
@@ -290,9 +333,32 @@ class Survey:
     scores: Dict[str, Score] = field(default_factory=dict)
     missing: Dict[str, str] = field(default_factory=dict)    # domain -> why not measured
     helper_calls: int = 0
+    #: Items each domain was to score and how many it answered (the families and held-out
+    #: text; self-prediction and calibration are made of the families'), and whether the
+    #: deadline came before they all were.
+    planned: Dict[str, int] = field(default_factory=dict)
+    answered: Dict[str, int] = field(default_factory=dict)
+    cut: bool = False
 
     def table(self) -> Dict[str, Dict[str, object]]:
         return {d: s.row() for d, s in sorted(self.scores.items())}
+
+    def scored(self) -> Dict[str, int]:
+        """domain -> items answered: the ``limits`` a later survey it is compared with takes."""
+        return {d: int(self.answered.get(d, 0)) for d in self.planned}
+
+    def coverage(self) -> str:
+        """How much of it was scored, in words: "" when all of it was."""
+        if not self.cut:
+            return ""
+        families = [(self.scored()[d], self.planned[d]) for d in self.planned if d != CONVERSATION]
+        if not families:
+            return "cut short by its deadline"
+        least, most = min(n for n, _ in families), max(n for n, _ in families)
+        planned = max(p for _, p in families)
+        span = f"{least}" if least == most else f"{least}-{most}"
+        return (f"cut short by its deadline: {span} of {planned} items per family scored, in "
+                f"{sum(1 for n, _ in families if n)} of {len(families)} families")
 
 
 def _seeded(seed: int, domain: str) -> random.Random:
@@ -302,7 +368,8 @@ def _seeded(seed: int, domain: str) -> random.Random:
 def survey(mind, material: Optional[P.Material] = None, *, n: int = 24, seed: int = 0,
            families: Optional[Sequence[str]] = None, domains: Optional[Iterable[str]] = None,
            toolbox=None, helpers: Optional[Dict[str, str]] = None,
-           texts: Sequence[str] = (), config: Optional[P.PracticeConfig] = None) -> Survey:
+           texts: Sequence[str] = (), config: Optional[P.PracticeConfig] = None,
+           deadline: Optional[float] = None, limits: Optional[Dict[str, int]] = None) -> Survey:
     """Measure every domain it can be scored on, from one restored starting state.
 
     ``families``: practice and tool families to measure (default: all of both, minus
@@ -310,78 +377,120 @@ def survey(mind, material: Optional[P.Material] = None, *, n: int = 24, seed: in
     items are still generated, so a partial survey pairs with a full one of the same
     seed). ``helpers`` maps a family to the helper it uses for it. ``texts``: held-out
     text for ``grounded_production``. Leaves the session as it found it.
+
+    ``deadline`` (a ``time.monotonic()`` value): looked at before every item; once it has
+    come, nothing more is asked and what was answered is scored (``Survey.cut``; each
+    score's ``n`` says on how many items). The families are taken in turn, an item of
+    each, so a survey cut short has nearly as many items of each. ``limits``: domain ->
+    the most items to answer (``Survey.scored()`` of the survey this one will be compared
+    with: the same seed gives the same items, so the first ones are the same).
     """
     config = config or P.PracticeConfig()
     material = material or P.Material()
     wanted = set(domains) if domains is not None else None
     families = [f for f in (families or (*P.FAMILIES, *TOOL_FAMILIES)) if f != "self_prediction"]
+    limits = dict(limits or {})
     session = mind.session
     if session.last_outputs is None:
         session.perceive("")
     calls = HelperCalls(toolbox, helpers)
     out = Survey(seed=int(seed), n=int(n))
-    pooled: List[Tuple[float, float]] = []          # (confidence, correct) for calibration
-    predicted: List[float] = []                     # self-prediction right?
     needs_all = wanted is None or bool(wanted & {SELF_PREDICTION, CALIBRATION})
 
+    # What it is asked, made first (cheap): (domain, items or texts, held out, family or "").
+    plan: List[Tuple[str, list, bool, str]] = []
+    for family in families:
+        domain = domain_of(family)
+        items = family_items(family, material, n, _seeded(seed, domain), held=True,
+                             config=config)
+        held = True
+        if not items and not is_tool_family(family):
+            items = family_items(family, material, n, _seeded(seed, domain + ":p"),
+                                 held=False, config=config)
+            held = False
+        if not items:
+            out.missing[domain] = "no material to make its questions from yet"
+            continue
+        if not (needs_all or domain in wanted):
+            continue
+        plan.append((domain, items[:max(int(limits.get(domain, len(items))), 0)], held, family))
+    if texts and (wanted is None or CONVERSATION in wanted):
+        chosen = list(texts)[:max(int(limits.get(CONVERSATION, len(texts))), 0)]
+        plan.append((CONVERSATION, chosen, True, ""))
+    elif not texts:
+        out.missing.setdefault(CONVERSATION, "no held-out text to measure it on")
+    out.planned = {domain: len(items) for domain, items, _, _ in plan}
+
+    # Answered in turn, an item of each, until all are or the deadline comes.
+    answers: Dict[str, list] = {domain: [] for domain, _, _, _ in plan}
     start = P.SessionSnapshot(session)
     with P.quiet(session):
         try:
-            for family in families:
-                domain = domain_of(family)
-                items = family_items(family, material, n, _seeded(seed, domain), held=True,
-                                     config=config)
-                held = True
-                if not items and not is_tool_family(family):
-                    items = family_items(family, material, n, _seeded(seed, domain + ":p"),
-                                         held=False, config=config)
-                    held = False
-                if not items:
-                    out.missing[domain] = "no material to make its questions from yet"
-                    continue
-                if not (needs_all or wanted is None or domain in wanted):
-                    continue
-                outcomes, used = [], 0
-                for item in items:
+            for index in range(max((len(items) for _, items, _, _ in plan), default=0)):
+                for domain, items, _, family in plan:
+                    if index >= len(items):
+                        continue
+                    if deadline is not None and time.monotonic() >= deadline:
+                        out.cut = True
+                        break
                     start.restore()
+                    if not family:                               # held-out text
+                        session.perceive(items[index])
+                        understood = session.last_understanding
+                        answers[domain].append(None if understood is None else float(understood))
+                        continue
+                    item = items[index]
                     P.perceive_item(session, item)
                     right = P.predict_self(session, item)["will_be_right"] if needs_all else 0.5
                     result = answer_item(session, item, tool_value=calls.value(item))
-                    outcomes.append(result["correct"])
-                    used += int(result["used"])
-                    pooled.append((float(result["confidence"]), result["own_correct"]))
-                    predicted.append(float((right > 0.5) == bool(result["own_correct"])))
-                if wanted is None or domain in wanted:
-                    out.scores[domain] = Score(
-                        domain, sum(outcomes) / len(outcomes),
-                        sum(i.chance for i in items) / len(items), len(items), held,
-                        outcomes=outcomes, used=used / len(items),
-                        note="" if held else "no held-out material: measured on practised structures")
-            if predicted and (wanted is None or SELF_PREDICTION in wanted):
-                out.scores[SELF_PREDICTION] = Score(SELF_PREDICTION, sum(predicted) / len(predicted),
-                                                    0.5, len(predicted), True, predicted)
-            if wanted is None or CALIBRATION in wanted:
-                if len({c for _, c in pooled}) == 2:
-                    auroc = confidence_auroc([c for c, _ in pooled], [r for _, r in pooled])
-                    out.scores[CALIBRATION] = Score(CALIBRATION, auroc, 0.5, len(pooled), True,
-                                                    outcomes=[r for _, r in pooled],
-                                                    confidences=[c for c, _ in pooled])
-                else:
-                    out.missing[CALIBRATION] = "all right or all wrong: nothing to separate"
-            if texts and (wanted is None or CONVERSATION in wanted):
-                understood = []
-                for text in texts:
-                    start.restore()
-                    session.perceive(text)
-                    if session.last_understanding is not None:
-                        understood.append(float(session.last_understanding))
-                if understood:
-                    out.scores[CONVERSATION] = Score(CONVERSATION, sum(understood) / len(understood),
-                                                     0.0, len(understood), True, understood)
-            elif not texts:
-                out.missing.setdefault(CONVERSATION, "no held-out text to measure it on")
+                    answers[domain].append((result["correct"], int(result["used"]),
+                                            float(result["confidence"]), result["own_correct"],
+                                            float((right > 0.5) == bool(result["own_correct"]))))
+                if out.cut:
+                    break
         finally:
             start.restore()
+
+    # Scored in the families' order, each item with its id, so surveys pair item by item.
+    pooled: List[Tuple[float, float]] = []          # (confidence, correct) for calibration
+    predicted: List[float] = []                     # self-prediction right?
+    keys: List[str] = []
+    for domain, items, held, family in plan:
+        done = answers[domain]
+        out.answered[domain] = len(done)
+        if not done:
+            if wanted is None or domain in wanted:
+                out.missing[domain] = "its deadline came before any of its items"
+            continue
+        if not family:
+            understood = [(str(i), v) for i, v in enumerate(done) if v is not None]
+            if understood:
+                out.scores[domain] = Score(domain, sum(v for _, v in understood) / len(understood),
+                                           0.0, len(understood), True, [v for _, v in understood],
+                                           items=[k for k, _ in understood])
+            continue
+        pooled += [(confidence, own) for _, _, confidence, own, _ in done]
+        predicted += [right for *_, right in done]
+        keys += [f"{family}:{i}" for i in range(len(done))]
+        if wanted is None or domain in wanted:
+            outcomes = [correct for correct, *_ in done]
+            out.scores[domain] = Score(
+                domain, sum(outcomes) / len(outcomes),
+                sum(i.chance for i in items[:len(done)]) / len(done), len(done), held,
+                outcomes=outcomes, used=sum(used for _, used, *_ in done) / len(done),
+                note="" if held else "no held-out material: measured on practised structures",
+                items=[str(i) for i in range(len(done))])
+    if predicted and (wanted is None or SELF_PREDICTION in wanted):
+        out.scores[SELF_PREDICTION] = Score(SELF_PREDICTION, sum(predicted) / len(predicted),
+                                            0.5, len(predicted), True, predicted, items=list(keys))
+    if wanted is None or CALIBRATION in wanted:
+        if len({c for _, c in pooled}) == 2:
+            auroc = confidence_auroc([c for c, _ in pooled], [r for _, r in pooled])
+            out.scores[CALIBRATION] = Score(CALIBRATION, auroc, 0.5, len(pooled), True,
+                                            outcomes=[r for _, r in pooled],
+                                            confidences=[c for c, _ in pooled], items=list(keys))
+        else:
+            out.missing[CALIBRATION] = "all right or all wrong: nothing to separate"
     out.helper_calls = calls.calls
     return out
 
@@ -451,7 +560,10 @@ def harms(before: Survey, after: Survey, exclude: Sequence[str] = ()) -> Dict[st
     fallen: Dict[str, float] = {}
     for domain, then in before.scores.items():
         now = after.scores.get(domain)
-        if domain in exclude or now is None or now.value >= then.value:
+        if domain in exclude or now is None:
+            continue
+        then, now = paired(then, now)                    # on the items both scored
+        if not now.outcomes or now.value >= then.value:
             continue
         if then.confidences:
             p = auroc_test(now, then)
@@ -472,9 +584,15 @@ def judge(before: Score, after: Score, control_before: Optional[Score] = None,
     instead be significant on its own (p < ``ALPHA``, paired over the same items). Given
     the whole survey before and after (``surveyed``, ``resurveyed``), it is also undone
     if any other domain fell significantly (:func:`harms`): a gain bought with a loss
-    elsewhere is not an improvement."""
-    gain = after.value - before.value
+    elsewhere is not an improvement.
+
+    Each pair is compared on the items both measurements scored (:func:`paired`): a
+    survey the night's deadline cut short is judged on what it measured, item by item."""
+    before, after = paired(before, after)
     controlled = control_before is not None and control_after is not None
+    if controlled:
+        control_before, control_after = paired(control_before, control_after)
+    gain = after.value - before.value
     control_gain = control_after.value - control_before.value if controlled else 0.0
     net = gain - control_gain
     if before.confidences:
