@@ -219,7 +219,7 @@ and the probabilities go into `<checkpoint>.requests.jsonl` (the Mind's logs) an
 **Its own initiative.** When it feels well enough, wants something, and someone it cares
 about is near, it proposes things itself:
 
-- "Do you want to watch with me, Mara?"
+- "Do you want to watch with me, Marit?"
 - "Will you help me with …?"
 
 Its goals persist, and a request does not replace them. It only competes with them.

@@ -115,7 +115,7 @@ HDRIS: Dict[str, dict] = {
     "day":   {"try": ["kloofendal_48d_partly_cloudy_puresky", "qwantani_puresky"], "search": "sky"},
 }
 
-HUMAN_NAMES = ("being", "visitor", "Mara", "Teo", "Ilse", "Nell", "default")
+HUMAN_NAMES = ("being", "visitor", "Marit", "Tobias", "Ingrid", "Nora", "default")
 
 LICENCE_PAGES = (
     ("Poly Haven (CC0)", "https://polyhaven.com/license"),
@@ -128,10 +128,10 @@ LICENCE_PAGES = (
 ROCKETBOX = {
     "being": "Adults/Female_Adult_01",
     "visitor": "Adults/Male_Adult_02",
-    "Mara": "Adults/Female_Adult_05",
-    "Ilse": "Adults/Female_Adult_09",
-    "Nell": "Adults/Female_Adult_03",
-    "Teo": "Children/Child_Male_01",
+    "Marit": "Adults/Female_Adult_05",
+    "Ingrid": "Adults/Female_Adult_09",
+    "Nora": "Adults/Female_Adult_03",
+    "Tobias": "Children/Child_Male_01",
 }
 ROCKETBOX_RAW = "https://github.com/microsoft/Microsoft-Rocketbox/raw/master/Assets/Avatars/{path}/Export/{name}.fbx"
 
@@ -456,10 +456,10 @@ Realistic CC0 people with MakeHuman's MPFB2 (Blender), about 10 minutes per pers
      in MPFB's asset library settings, download the system assets pack (CC0).
   2. New human -> adjust age, gender, proportions; pick skin (a 'young/middle/old' CC0 skin), eyes,
      eyebrows, hair and clothes from the CC0 system assets. Heights: being 1.70, visitor 1.75,
-     Mara 1.68, Teo 1.30 (a child), Ilse 1.60, Nell 1.72.
+     Marit 1.68, Tobias 1.30 (a child), Ingrid 1.60, Nora 1.72.
   3. Rig: Add rig -> 'Game engine' (or 'Default'), then apply the rig modifier settings MPFB suggests.
   4. File -> Export -> glTF 2.0 (.glb), 'Include: selected', 'Apply modifiers', skinning on, +Y up.
-  5. Save as world/realistic/assets/humans/<name>.glb, name one of: being visitor Mara Teo Ilse Nell default
+  5. Save as world/realistic/assets/humans/<name>.glb, name one of: being visitor Marit Tobias Ingrid Nora default
      ('default' is used for anyone without their own figure; give the look-alike scenario the 'being' one).
   6. Run:  python world/realistic/fetch_assets.py --scan
 

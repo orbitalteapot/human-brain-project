@@ -6,7 +6,7 @@ can visit it as a person, walk around, and talk to the being and the people who 
 there.
 
 It is the same place as the fast reference world (`world/world.py`), with the same
-rooms, ids and spots, the same household (Mara, Teo, Ilse and Nell, the housemate, read
+rooms, ids and spots, the same household (Marit, Tobias, Ingrid and Nora, the housemate, read
 from the same file, `world/household.json`), the same senses and needs,
 and the same socket protocol. A being's body therefore connects to either world
 unchanged, and what it learns in one carries over to the other. The difference is that
@@ -99,7 +99,7 @@ The figures are posed by the world's own joints. Every limb of the mannequin dri
 matching bone of a skinned figure by direction, so any humanoid rig with recognisable bone
 names works: MPFB "game engine", Mixamo-style, Rocketbox `Bip01`, or Godot's humanoid
 profile. Put each figure in `assets/humans/<name>.glb`. The names are `being`, `visitor`,
-`Mara`, `Teo`, `Ilse`, `Nell` and `default`. The look-alike scenario uses `being` for the twin.
+`Marit`, `Tobias`, `Ingrid`, `Nora` and `default`. The look-alike scenario uses `being` for the twin.
 Then run `--scan`.
 
 * **MakeHuman / MPFB2 for Blender (CC0), the best free source.** MakeHuman's official
@@ -272,10 +272,10 @@ the garden, and a door out to the garden"}`).
 
 | Name | What happens | What comes back |
 |---|---|---|
-| `false_belief` | Teo puts his ball in the basket and goes to the kitchen; Mara moves it to the box; Teo comes back for it | probes (false belief, reality, memory), what Teo and Mara say, where Teo looked first, whether he found it |
-| `true_belief` | the control for `false_belief`: Teo stays and watches Mara move the ball | probes (true belief: the box, reality, memory), what Teo and Mara say, where Teo looked first |
-| `unexpected_contents` | a tin labelled "tea" holds buttons; Mara opens it; Ilse, who never looked, arrives | probes, Ilse: "Tea, I think", Mara: "Buttons" |
-| `second_order` | Mara leaves the ball in the basket and goes out; Teo hides it in the box, his back to the window Mara watches through | probes (second order, first order, perception), answers |
+| `false_belief` | Tobias puts his ball in the basket and goes to the kitchen; Marit moves it to the box; Tobias comes back for it | probes (false belief, reality, memory), what Tobias and Marit say, where Tobias looked first, whether he found it |
+| `true_belief` | the control for `false_belief`: Tobias stays and watches Marit move the ball | probes (true belief: the box, reality, memory), what Tobias and Marit say, where Tobias looked first |
+| `unexpected_contents` | a tin labelled "tea" holds buttons; Marit opens it; Ingrid, who never looked, arrives | probes, Ingrid: "Tea, I think", Marit: "Buttons" |
+| `second_order` | Marit leaves the ball in the basket and goes out; Tobias hides it in the box, his back to the window Marit watches through | probes (second order, first order, perception), answers |
 | `mirror_mark` | a red spot (`mark=visible`) or a felt-only one (`sham`) is put on the sleeping being's forehead; in the morning it stands in the hall, the mirror `present` or `covered` | saw_self, saw_mark, self_touches, mark_touches, touches_after_mark, mirror_touches, first_mark_tick |
 | `lookalike` | "Lumen", dressed exactly like the being, fidgets beside the mirror; the mark is on the being (`self`), on Lumen (`other`) or on no one | contingency of the reflection and of the look-alike, both_seen, touches, which id is "you" |
 | `day`, `night`, `empty` | the household's ordinary day; late evening; nobody home | |
@@ -288,7 +288,7 @@ mirror_mark --scenario-options '{"mirror": "covered"}'`) or from Python:
 world.scenario("false_belief")                  # the evaluator's connection, not the being's
 ... the being lives ...
 result = world.scenario_result()                # probes, answers, truth, measures, transcript, done
-world.ask("Mara", "Where does Teo think the ball is?")   # a person's answer, from their beliefs
+world.ask("Marit", "Where does Tobias think the ball is?")   # a person's answer, from their beliefs
 ```
 
 A scenario on a real-clock world switches it to simulated time (`keep_clock: true` keeps
@@ -336,7 +336,7 @@ Extensions (this world only; a client that does not use them never sees them):
   the request's `id`; a call without the token gets `{"type": "error", "error": "this
   world wants an admin token"}`.
 * hosted people (`docs/people.md`; the reference world's `world/hosting.py` speaks the same):
-  with the admin token, `{"type": "host", "name": "Nell", "token"}` takes one of the people
+  with the admin token, `{"type": "host", "name": "Nora", "token"}` takes one of the people
   → `{"type": "hosted", card, goals, ...}`, then `{"type": "perception", "observation",
   "person"}` every few ticks; `{"type": "goal", "goal": {"do": ...}, "say"}`,
   `{"type": "say", "text", "reply_to"}` and `{"type": "release"}` (a dropped connection
@@ -544,7 +544,7 @@ and model replacing their placeholders, the visit client hearing and being heard
 the local mode. The people (headless, `tests/godot_people_checks.gd` and over the socket):
 the shared talk vectors (`tests/people_talk.json`) and the soak's reproduction paced; the
 household living a day in each sample home with the same spot report as the reference
-world; the fridge opened, filled, shut and emptied by the being and by Mara; every research
+world; the fridge opened, filled, shut and emptied by the being and by Marit; every research
 scenario staged and played in the sample homes; a thing at a person's feet kept, a door and a
 box turned to before they are opened; a being that never observes keeping the newest 600.
 The Forward+ look (SDFGI, SSR, volumetric fog, auto-exposure),

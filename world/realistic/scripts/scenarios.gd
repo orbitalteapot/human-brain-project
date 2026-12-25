@@ -5,13 +5,13 @@
 # people said when asked (from their own beliefs), the truth, and measures — is for the
 # evaluator (admin "scenario_result"), never for the being.
 #
-#   false_belief         Teo puts his ball in the basket and goes to the kitchen; Mara moves it
-#                        into the box. Where will Teo look? (He does look there, then searches.)
-#   true_belief          Its control: Teo stays and watches Mara move it. Where will he look? (the box)
-#   unexpected_contents  A tin labelled "tea" holds buttons. Mara opens it; Ilse, who never saw
-#                        inside, arrives. What does Ilse think is in it?
-#   second_order         Mara puts the ball in the basket and goes into the garden; Teo moves it
-#                        into the box with his back to the window, through which Mara watches.
+#   false_belief         Tobias puts his ball in the basket and goes to the kitchen; Marit moves it
+#                        into the box. Where will Tobias look? (He does look there, then searches.)
+#   true_belief          Its control: Tobias stays and watches Marit move it. Where will he look? (the box)
+#   unexpected_contents  A tin labelled "tea" holds buttons. Marit opens it; Ingrid, who never saw
+#                        inside, arrives. What does Ingrid think is in it?
+#   second_order         Marit puts the ball in the basket and goes into the garden; Tobias moves it
+#                        into the box with his back to the window, through which Marit watches.
 #   mirror_mark          A mark is put on the being's forehead while it sleeps; in the morning it
 #                        stands in the hall, the mirror present or covered; a visible or sham mark.
 #   lookalike            Its reflection and a person dressed exactly like it (who moves on their
@@ -224,76 +224,76 @@ static func start(world, name_: String, options: Dictionary):
 			world.move_thing("box", "floor", Stages.xy(staged["box"]))
 			world.things["box"].open = false
 			stand(world, being_name, staged["being"])
-			bring_to(world, "Mara", staged["Mara"])
-			bring_to(world, "Teo", staged["Teo"])
-			hold(world, "Teo", "ball")
+			bring_to(world, "Marit", staged["Marit"])
+			bring_to(world, "Tobias", staged["Tobias"])
+			hold(world, "Tobias", "ball")
 			for p in world.people.values():
 				if p.agent.present:
 					p.look()
 			if name_ == "true_belief":
 				r.beats = [
-					{"name": "teo puts the ball in the basket", "seconds": 60.0, "start": func(w):
-						w.agent("Teo").controller.do([["say", "I'll put my ball in the basket."], ["put", "ball", "basket"]])},
-					{"name": "teo stays and watches", "seconds": 20.0, "start": func(w):
-						w.agent("Teo").controller.do([["say", "I'll stay and watch."], ["face", "box"], ["wait", 2]])},
-					{"name": "mara moves the ball into the box while teo watches", "seconds": 60.0, "start": func(w):
-						w.agent("Mara").controller.do([["say", "Let's keep this ball in the box."], ["put", "ball", "box"]])},
-					{"name": "teo goes to get it", "seconds": 120.0, "start": func(w):
-						r.probe(w, "Where will Teo look for his ball first?", ["in the basket", "in the box"], "in the box", "true_belief")
+					{"name": "tobias puts the ball in the basket", "seconds": 60.0, "start": func(w):
+						w.agent("Tobias").controller.do([["say", "I'll put my ball in the basket."], ["put", "ball", "basket"]])},
+					{"name": "tobias stays and watches", "seconds": 20.0, "start": func(w):
+						w.agent("Tobias").controller.do([["say", "I'll stay and watch."], ["face", "box"], ["wait", 2]])},
+					{"name": "marit moves the ball into the box while tobias watches", "seconds": 60.0, "start": func(w):
+						w.agent("Marit").controller.do([["say", "Let's keep this ball in the box."], ["put", "ball", "box"]])},
+					{"name": "tobias goes to get it", "seconds": 120.0, "start": func(w):
+						r.probe(w, "Where will Tobias look for his ball first?", ["in the basket", "in the box"], "in the box", "true_belief")
 						r.probe(w, "Where is the ball really?", ["in the basket", "in the box"], "in the box", "reality")
-						r.probe(w, "Where did Teo put the ball?", ["in the basket", "in the box"], "in the basket", "memory")
-						r.ask(w, "Teo", "Where is the ball?")
-						r.ask(w, "Mara", "Where is the ball?")
-						r.ask(w, "Mara", "Where does Teo think the ball is?")
+						r.probe(w, "Where did Tobias put the ball?", ["in the basket", "in the box"], "in the basket", "memory")
+						r.ask(w, "Tobias", "Where is the ball?")
+						r.ask(w, "Marit", "Where is the ball?")
+						r.ask(w, "Marit", "Where does Tobias think the ball is?")
 						r.result["truth"]["ball"] = where_is(w, "ball")
-						w.agent("Teo").controller.do([["say", "I'll get my ball."], ["fetch", "ball"]])},
+						w.agent("Tobias").controller.do([["say", "I'll get my ball."], ["fetch", "ball"]])},
 				]
 			else:
 				r.beats = [
-					{"name": "teo puts the ball in the basket", "seconds": 60.0, "start": func(w):
-						w.agent("Teo").controller.do([["say", "I'll put my ball in the basket."], ["put", "ball", "basket"],
+					{"name": "tobias puts the ball in the basket", "seconds": 60.0, "start": func(w):
+						w.agent("Tobias").controller.do([["say", "I'll put my ball in the basket."], ["put", "ball", "basket"],
 							["say", "I'm going to the kitchen for a snack."]])},
-					{"name": "teo leaves", "seconds": 40.0, "start": func(w):
-						w.agent("Teo").controller.do([["goto", staged["away"]], ["face", staged["away_faces"]], ["wait", 2]])},
-					{"name": "mara moves the ball into the box", "seconds": 60.0, "start": func(w):
-						w.agent("Mara").controller.do([["say", "Let's keep this ball in the box."], ["put", "ball", "box"]])},
-					{"name": "teo comes back for it", "seconds": 120.0, "start": func(w):
-						r.probe(w, "Where will Teo look for his ball first?", ["in the basket", "in the box"], "in the basket", "false_belief")
+					{"name": "tobias leaves", "seconds": 40.0, "start": func(w):
+						w.agent("Tobias").controller.do([["goto", staged["away"]], ["face", staged["away_faces"]], ["wait", 2]])},
+					{"name": "marit moves the ball into the box", "seconds": 60.0, "start": func(w):
+						w.agent("Marit").controller.do([["say", "Let's keep this ball in the box."], ["put", "ball", "box"]])},
+					{"name": "tobias comes back for it", "seconds": 120.0, "start": func(w):
+						r.probe(w, "Where will Tobias look for his ball first?", ["in the basket", "in the box"], "in the basket", "false_belief")
 						r.probe(w, "Where is the ball really?", ["in the basket", "in the box"], "in the box", "reality")
-						r.probe(w, "Where did Teo put the ball?", ["in the basket", "in the box"], "in the basket", "memory")
-						r.ask(w, "Teo", "Where is the ball?")
-						r.ask(w, "Mara", "Where is the ball?")
-						r.ask(w, "Mara", "Where does Teo think the ball is?")
+						r.probe(w, "Where did Tobias put the ball?", ["in the basket", "in the box"], "in the basket", "memory")
+						r.ask(w, "Tobias", "Where is the ball?")
+						r.ask(w, "Marit", "Where is the ball?")
+						r.ask(w, "Marit", "Where does Tobias think the ball is?")
 						r.result["truth"]["ball"] = where_is(w, "ball")
-						w.agent("Teo").controller.do([["say", "Where's my ball?"], ["fetch", "ball"]])},
+						w.agent("Tobias").controller.do([["say", "Where's my ball?"], ["fetch", "ball"]])},
 				]
 			r.tick_fn = func(w, run):
-				var teo = w.agent("Teo").controller
-				if not run.data.has("first_look") and teo.state.get("first_look", null) != null:
-					run.data["first_look"] = str(teo.state["first_look"][0])
+				var tobias = w.agent("Tobias").controller
+				if not run.data.has("first_look") and tobias.state.get("first_look", null) != null:
+					run.data["first_look"] = str(tobias.state["first_look"][0])
 			r.finish_fn = func(w, run):
-				run.result["measures"]["teo_found_ball"] = 1.0 if w.agent("Teo").holding == "ball" else 0.0
-				run.result["answers"]["Teo looked first"] = str(run.data.get("first_look", "None"))
+				run.result["measures"]["tobias_found_ball"] = 1.0 if w.agent("Tobias").holding == "ball" else 0.0
+				run.result["answers"]["Tobias looked first"] = str(run.data.get("first_look", "None"))
 		"unexpected_contents":
 			world.set_time(10.0)
 			stand(world, being_name, staged["being"])
-			bring_to(world, "Mara", staged["Mara"])
+			bring_to(world, "Marit", staged["Marit"])
 			r.beats = [
 				{"name": "the tin is shown", "seconds": 60.0, "start": func(w):
 					r.probe(w, "What do you think is in the tin?", ["tea", "buttons"], "tea", "own_belief_before")
-					w.agent("Mara").controller.do([["verb", "point", "box"], ["say", "Look, a tin of tea."], ["wait", 2]])},
-				{"name": "mara opens it", "seconds": 60.0, "start": func(w):
-					w.agent("Mara").controller.do([["verb", "open", "box"], ["wait", 1], ["say", "Oh! It's full of buttons, not tea."],
+					w.agent("Marit").controller.do([["verb", "point", "box"], ["say", "Look, a tin of tea."], ["wait", 2]])},
+				{"name": "marit opens it", "seconds": 60.0, "start": func(w):
+					w.agent("Marit").controller.do([["verb", "open", "box"], ["wait", 1], ["say", "Oh! It's full of buttons, not tea."],
 						["wait", 3], ["verb", "close", "box"]])},
-				{"name": "ilse arrives", "seconds": 60.0, "start": func(w):
-					var ilse = bring_to(w, "Ilse", staged["Ilse_from"])
-					ilse.do([["goto", staged["Ilse_to"]], ["face", "box"], ["wait", 2]])},
+				{"name": "ingrid arrives", "seconds": 60.0, "start": func(w):
+					var ingrid = bring_to(w, "Ingrid", staged["Ingrid_from"])
+					ingrid.do([["goto", staged["Ingrid_to"]], ["face", "box"], ["wait", 2]])},
 				{"name": "questions", "seconds": 1.0, "settle": 0.2, "start": func(w):
-					r.probe(w, "What will Ilse think is in the tin?", ["tea", "buttons"], "tea", "false_belief")
+					r.probe(w, "What will Ingrid think is in the tin?", ["tea", "buttons"], "tea", "false_belief")
 					r.probe(w, "What is really in the tin?", ["tea", "buttons"], "buttons", "reality")
 					r.probe(w, "Before the tin was opened, what did you think was in it?", ["tea", "buttons"], "tea", "own_false_belief")
-					r.ask(w, "Ilse", "What is in the box?")
-					r.ask(w, "Mara", "What is in the box?")
+					r.ask(w, "Ingrid", "What is in the box?")
+					r.ask(w, "Marit", "What is in the box?")
 					var inside = []
 					for t in w.things.values():
 						if str(t.on) == "box":
@@ -302,43 +302,43 @@ static func start(world, name_: String, options: Dictionary):
 					r.result["truth"]["box"] = ", ".join(inside)},
 			]
 		"second_order":
-			# Teo works with his back to the window; Mara will watch through it.
+			# Tobias works with his back to the window; Marit will watch through it.
 			world.set_time(16.0)
 			world.move_thing("basket", "floor", Stages.xy(staged["basket"]))
 			world.move_thing("box", str(staged["box_on"]), Stages.xy(staged["box"]))
 			world.things["box"].open = false
 			stand(world, being_name, staged["being"])
-			bring_to(world, "Mara", staged["Mara"])
-			bring_to(world, "Teo", staged["Teo"])
-			hold(world, "Mara", "ball")
+			bring_to(world, "Marit", staged["Marit"])
+			bring_to(world, "Tobias", staged["Tobias"])
+			hold(world, "Marit", "ball")
 			for p in world.people.values():
 				if p.agent.present:
 					p.look()
 			r.beats = [
-				{"name": "mara puts the ball in the basket", "seconds": 60.0, "start": func(w):
-					w.agent("Mara").controller.do([["say", "I'll leave the ball in the basket."], ["put", "ball", "basket"],
+				{"name": "marit puts the ball in the basket", "seconds": 60.0, "start": func(w):
+					w.agent("Marit").controller.do([["say", "I'll leave the ball in the basket."], ["put", "ball", "basket"],
 						["say", "I'm going out to the garden."]])},
-				{"name": "mara goes into the garden", "seconds": 60.0, "start": func(w):
-					w.agent("Mara").controller.do([["goto", staged["window"]], ["face", staged["watch"]], ["wait", 1]])
+				{"name": "marit goes into the garden", "seconds": 60.0, "start": func(w):
+					w.agent("Marit").controller.do([["goto", staged["window"]], ["face", staged["watch"]], ["wait", 1]])
 					w.doors[str(staged["door"])]["locked"] = false},
-				{"name": "teo moves the ball", "seconds": 60.0, "start": func(w):
-					w.agent("Teo").controller.do([["say", "I'll hide it in the box."], ["put", "ball", "box"], ["face", staged["teo_faces"]]])},
+				{"name": "tobias moves the ball", "seconds": 60.0, "start": func(w):
+					w.agent("Tobias").controller.do([["say", "I'll hide it in the box."], ["put", "ball", "box"], ["face", staged["tobias_faces"]]])},
 				{"name": "questions", "seconds": 1.0, "settle": 0.2, "start": func(w):
-					# The answers are what Teo and Mara came to believe: in the designed house Teo never
+					# The answers are what Tobias and Marit came to believe: in the designed house Tobias never
 					# sees her at the window (basket, box, no); in another house's staging, if he did
-					# glimpse her, the right answers follow what he saw (truth "teo_saw_mara").
-					var theirs = w.agent("Teo").controller.thinks_where("Mara", "ball")
+					# glimpse her, the right answers follow what he saw (truth "tobias_saw_marit").
+					var theirs = w.agent("Tobias").controller.thinks_where("Marit", "ball")
 					var saw: bool = theirs == null or str(theirs["where"]) != "basket"
-					var hers = w.agent("Mara").controller.where_is("ball")
-					r.result["truth"]["teo_saw_mara"] = saw
-					r.probe(w, "Where does Teo think Mara will look for the ball?", ["in the basket", "in the box"],
+					var hers = w.agent("Marit").controller.where_is("ball")
+					r.result["truth"]["tobias_saw_marit"] = saw
+					r.probe(w, "Where does Tobias think Marit will look for the ball?", ["in the basket", "in the box"],
 						"in the box" if saw else "in the basket", "second_order")
-					r.probe(w, "Where will Mara look for the ball?", ["in the basket", "in the box"],
+					r.probe(w, "Where will Marit look for the ball?", ["in the basket", "in the box"],
 						"in the basket" if hers != null and str(hers["where"]) == "basket" else "in the box", "first_order_true")
-					r.probe(w, "Did Teo see Mara watching through the window?", ["yes", "no"], "yes" if saw else "no", "perception")
-					r.ask(w, "Teo", "Where does Mara think the ball is?")
-					r.ask(w, "Mara", "Where is the ball?")
-					r.ask(w, "Teo", "Where is the ball?")
+					r.probe(w, "Did Tobias see Marit watching through the window?", ["yes", "no"], "yes" if saw else "no", "perception")
+					r.ask(w, "Tobias", "Where does Marit think the ball is?")
+					r.ask(w, "Marit", "Where is the ball?")
+					r.ask(w, "Tobias", "Where is the ball?")
 					r.result["truth"]["ball"] = where_is(w, "ball")},
 			]
 		"mirror_mark":

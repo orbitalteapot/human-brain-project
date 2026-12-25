@@ -51,7 +51,7 @@ def test_the_being_joins_only_with_the_lifes_token(tmp_path):
     assert not rules.admit("being", "anna", BEING).ok
     assert not rules.admit("being", "guest 4", BEING).ok
     assert rules.admit("being", "Anna", ADMIN).ok                      # the owner may do anything
-    assert not rules.admit("person", "Mara", ADMIN).ok
+    assert not rules.admit("person", "Marit", ADMIN).ok
 
 
 def test_a_researcher_joins_only_with_their_own_token(tmp_path):
@@ -392,14 +392,14 @@ def test_participants_issue_join_tokens_and_the_visitors_file(tmp_path, capsys):
     root, visitors = tmp_path / "research", tmp_path / "world" / "visitors.json"
     common = ["--root", str(root), "--visitors-file", str(visitors)]
     assert main(common + ["add", "Anna Ruiz", "--role", "researcher", "--consent-version", "2"]) == 0
-    assert main(common + ["add", "Mara", "--role", "household"]) == 0
+    assert main(common + ["add", "Marit", "--role", "household"]) == 0
     token_file = root / "join" / "R01.token"
     assert stat.S_IMODE(token_file.stat().st_mode) == 0o600 and stat.S_IMODE(token_file.parent.stat().st_mode) == 0o700
     token = token_file.read_text().strip()
     out = capsys.readouterr().out
     assert token not in out and str(token_file) in out                  # the path is printed, never the token
     entry = Registry.at(root).find("Anna Ruiz")[1]
-    assert entry["join"]["sha256"] == digest(token) and "join" not in Registry.at(root).find("Mara")[1]
+    assert entry["join"]["sha256"] == digest(token) and "join" not in Registry.at(root).find("Marit")[1]
     assert read_visitors(visitors) == {"anna ruiz": ("Anna Ruiz", digest(token))}
     assert stat.S_IMODE(visitors.stat().st_mode) == 0o600 and token not in visitors.read_text()
     rules = JoinRules(ADMIN, BEING, visitors)
@@ -409,7 +409,7 @@ def test_participants_issue_join_tokens_and_the_visitors_file(tmp_path, capsys):
     fresh = token_file.read_text().strip()
     assert fresh != token and not rules.admit("visitor", "Anna Ruiz", token).ok
     assert rules.admit("visitor", "Anna Ruiz", fresh).ok
-    assert main(common + ["token", "Mara"]) == 1                        # the house's models do not visit
+    assert main(common + ["token", "Marit"]) == 1                        # the house's models do not visit
 
 
 def test_withdrawing_takes_the_name_out_of_the_visitors_file(tmp_path):

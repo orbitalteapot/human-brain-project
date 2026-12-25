@@ -42,7 +42,7 @@ A file still open when the life stops is sealed then, and gets its row before
       "withdrawn": null
     },
     "Owner": {"pseudonym": "O01", "role": "owner", "consent": {...}, "withdrawn": null},
-    "Mara":  {"pseudonym": "H01", "role": "household", "consent": null, "withdrawn": null},
+    "Marit":  {"pseudonym": "H01", "role": "household", "consent": null, "withdrawn": null},
     "[forgotten] R02": {"pseudonym": "R02", "role": "researcher", "consent": {...}, "withdrawn": "2027-02-01"}
   },
   "withdrawn_names": {"salt": "9f1c...", "names": ["4be0..."]}

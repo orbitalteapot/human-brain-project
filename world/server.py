@@ -50,7 +50,7 @@ A visitor (the owner's page)::
 
 People hosted by a person-runner (``python -m world.people_host``; ``world/hosting.py``)::
 
-    -> {"type": "host", "name": "Mara", "token": T}    the owner's admin token (--admin-token, or the
+    -> {"type": "host", "name": "Marit", "token": T}    the owner's admin token (--admin-token, or the
                                                        one written to --admin-token-file at start)
     <- {"type": "hosted", ...}   then {"type": "perception", ...} every few ticks
     -> {"type": "goal", "goal": {...}, "say": "..."} | {"type": "say", "text", "reply_to"} | {"type": "release"}

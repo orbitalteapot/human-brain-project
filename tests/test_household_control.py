@@ -35,7 +35,7 @@ MINUTE = 300                        # ticks of 0.2 s
 
 # ------------------------------------------------------------------ the reference world --
 def _house(start: str = "18:00", where: str = "kitchen", seed: int = 5) -> World:
-    """The evening house (Mara and Teo in the living room, Ilse and Nell in the kitchen),
+    """The evening house (Marit and Tobias in the living room, Ingrid and Nora in the kitchen),
     and Ada, the being, in ``where``."""
     world = World(seed=seed, start=start)
     world.join("Ada")
@@ -68,21 +68,21 @@ def test_quiet_they_stay_start_nothing_and_answer_only_the_being():
     world = _house()
     reply = set_household(world, "quiet", by="R03")
     assert reply["ok"] and reply["event"]["mode"] == "quiet" and reply["event"]["by"] == "R03"
-    assert reply["event"]["people"] == ["Mara", "Teo", "Ilse", "Nell"]
+    assert reply["event"]["people"] == ["Marit", "Tobias", "Ingrid", "Nora"]
     heard, _, zones = _live(world, MINUTE)
     assert heard == [], heard                                    # no greeting, no routine line
-    assert zones[-1]["Nell"] == "kitchen" and zones[-1]["Mara"] == "living room"   # they stay
+    assert zones[-1]["Nora"] == "kitchen" and zones[-1]["Marit"] == "living room"   # they stay
     assert not any(p.playing for p in world.activities.screens.values()), "nothing was put on"
     # A visitor's question to one of them goes unanswered; the being's is answered.
     world.join("Anna", "visitor")
-    nell = world.agent("Nell")
-    world.place_agent("Anna", nell.x + 1.0, nell.y, 3.14)
-    world.say("Anna", "Nell, what are you cooking?")
+    nora = world.agent("Nora")
+    world.place_agent("Anna", nora.x + 1.0, nora.y, 3.14)
+    world.say("Anna", "Nora, what are you cooking?")
     heard, _, _ = _live(world, 40)
     assert not [h for h in heard if "cooking" not in h[2]], heard
-    world.place_agent("Ada", nell.x - 1.0, nell.y, 0.0)
-    heard, _, _ = _live(world, 40, say={2: "Nell, where is the ball?"})
-    answers = [text for _, who, text in heard if who in ("Nell", "")]
+    world.place_agent("Ada", nora.x - 1.0, nora.y, 0.0)
+    heard, _, _ = _live(world, 40, say={2: "Nora, where is the ball?"})
+    answers = [text for _, who, text in heard if who in ("Nora", "")]
     assert answers and "ball" in answers[0], heard
     # Back to normal: they talk again.
     set_household(world, "normal")
@@ -92,22 +92,22 @@ def test_quiet_they_stay_start_nothing_and_answer_only_the_being():
 def test_quiet_people_do_not_talk_over_a_visitor_speaking_to_the_being():
     world = _house()
     set_household(world, "quiet")
-    nell = world.agent("Nell")
-    world.place_agent("Ada", nell.x + 1.0, nell.y, 3.14)
+    nora = world.agent("Nora")
+    world.place_agent("Ada", nora.x + 1.0, nora.y, 3.14)
     world.join("Anna", "visitor")
-    world.place_agent("Anna", nell.x + 1.0, nell.y + 0.8, 3.14)
+    world.place_agent("Anna", nora.x + 1.0, nora.y + 0.8, 3.14)
     lines = []
     for i in range(120):
         if i == 2:
             world.say("Anna", "Ada, now I will tell you a long story about the garden and the "
                               "apple trees, so please listen to me for a little while.")
-        obs = world.act("Ada", Action(say="Nell, where is the ball?") if i == 0 else Action())
+        obs = world.act("Ada", Action(say="Nora, where is the ball?") if i == 0 else Action())
         lines += [(obs.tick, h.speaker or "?", h.text) for h in obs.heard if not h.own]
     anna = world.agent("Anna")
     story = next(t for t, who, text in lines if "long story" in text)
     answer = [t for t, who, text in lines if "ball" in text and who != "Anna"]
     assert answer, lines
-    assert answer[0] > anna.speaking_until, "Nell waited until the visitor had finished"
+    assert answer[0] > anna.speaking_until, "Nora waited until the visitor had finished"
     assert answer[0] > story
 
 
@@ -120,16 +120,16 @@ def test_elsewhere_they_leave_the_room_and_keep_out_of_it():
     assert out < MINUTE, "out of the kitchen within a minute"
     assert not any("kitchen" in z.values() for z in zones[out:]), "nobody came back in"
     assert all(v != "away" for v in zones[-1].values()), "they are still at home"
-    assert sum("left the kitchen" in e for e in events) == 2, events      # Ilse and Nell
+    assert sum("left the kitchen" in e for e in events) == 2, events      # Ingrid and Nora
     moved = [e for e in household_status(world)["events"] if e["kind"] == "moved"]
-    assert {e["person"] for e in moved if e["from"] == "kitchen"} == {"Ilse", "Nell"}
-    # Nell's dinner is cooked in the kitchen: her steps there were skipped, and a model
+    assert {e["person"] for e in moved if e["from"] == "kitchen"} == {"Ingrid", "Nora"}
+    # Nora's dinner is cooked in the kitchen: her steps there were skipped, and a model
     # hosting her cannot send her in either.
-    nell = world.person("Nell")
-    nell.host(True)
-    ok, why = nell.host_goal({"do": "go", "to": "kitchen"})
+    nora = world.person("Nora")
+    nora.host(True)
+    ok, why = nora.host_goal({"do": "go", "to": "kitchen"})
     assert not ok and "kitchen" in why
-    nell.host(False)
+    nora.host(False)
     # Back to normal: someone comes back in, and the being notices.
     set_household(world, "normal")
     _, events, zones = _live(world, 5 * MINUTE)
@@ -139,16 +139,16 @@ def test_elsewhere_they_leave_the_room_and_keep_out_of_it():
 
 def test_elsewhere_immediate_names_a_room_for_some_people_only():
     world = _house(where="living")
-    reply = set_household(world, "elsewhere", people=["Mara"], room="living", immediate=True)
-    assert reply["event"]["room"] == "living room" and reply["event"]["people"] == ["Mara"]
-    assert world.place.zone_at(world.agent("Mara").x, world.agent("Mara").y) != "living room"
+    reply = set_household(world, "elsewhere", people=["Marit"], room="living", immediate=True)
+    assert reply["event"]["room"] == "living room" and reply["event"]["people"] == ["Marit"]
+    assert world.place.zone_at(world.agent("Marit").x, world.agent("Marit").y) != "living room"
     obs = world.act("Ada", Action())
     assert any("left the living room" in e for e in obs.events), obs.events
     people = household_status(world)["people"]
-    assert people["Mara"]["mode"] == "elsewhere" and people["Teo"]["mode"] == "normal"
+    assert people["Marit"]["mode"] == "elsewhere" and people["Tobias"]["mode"] == "normal"
     assert household_status(world)["mode"] == "mixed"
     _, _, zones = _live(world, MINUTE)
-    assert all(z["Mara"] != "living room" for z in zones) and zones[-1]["Teo"] == "living room"
+    assert all(z["Marit"] != "living room" for z in zones) and zones[-1]["Tobias"] == "living room"
 
 
 def test_away_they_walk_out_and_stay_out_until_normal():
@@ -160,26 +160,26 @@ def test_away_they_walk_out_and_stay_out_until_normal():
     assert not any(v != "away" for z in zones[gone:] for v in z.values()), "nobody came back"
     assert heard == [], heard
     assert any(e.endswith("left the kitchen") for e in events)
-    # Nell's evening at home (17:30) begins without her while the household is away.
+    # Nora's evening at home (17:30) begins without her while the household is away.
     world.run(15 * 60)
-    assert not world.agent("Nell").present and world.person("Nell").routine == "nell_home"
+    assert not world.agent("Nora").present and world.person("Nora").routine == "nora_home"
     set_household(world, "normal")
     _, events, zones = _live(world, 5 * MINUTE)
-    assert zones[-1]["Nell"] != "away" and zones[-1]["Ilse"] != "away", zones[-1]
-    assert world.person("Nell").mode == "normal"
+    assert zones[-1]["Nora"] != "away" and zones[-1]["Ingrid"] != "away", zones[-1]
+    assert world.person("Nora").mode == "normal"
 
 
 def test_away_immediate_for_one_person():
     world = _house()
-    reply = set_household(world, "away", people="Teo", immediate=True)
-    assert reply["event"]["people"] == ["Teo"]
-    assert not world.agent("Teo").present and world.agent("Mara").present
-    teo = world.person("Teo")
-    teo.host(True)
-    assert teo.host_goal({"do": "go", "to": "garden"})[0] is False
-    teo.host(False)
-    set_household(world, "normal", people=["Teo"], immediate=True)
-    assert world.agent("Teo").present
+    reply = set_household(world, "away", people="Tobias", immediate=True)
+    assert reply["event"]["people"] == ["Tobias"]
+    assert not world.agent("Tobias").present and world.agent("Marit").present
+    tobias = world.person("Tobias")
+    tobias.host(True)
+    assert tobias.host_goal({"do": "go", "to": "garden"})[0] is False
+    tobias.host(False)
+    set_household(world, "normal", people=["Tobias"], immediate=True)
+    assert world.agent("Tobias").present
 
 
 def test_bad_requests_are_refused():
@@ -198,33 +198,33 @@ def test_bad_requests_are_refused():
 def test_a_hosted_person_in_quiet_speaks_only_to_answer_the_being():
     world = _house()
     set_household(world, "quiet")
-    nell = world.person("Nell")
-    nell.host(True)
-    ok, why, _ = nell.host_say("Shall we put a film on?")
+    nora = world.person("Nora")
+    nora.host(True)
+    ok, why, _ = nora.host_say("Shall we put a film on?")
     assert not ok and "quiet" in why
-    ok, why = nell.host_goal({"do": "talk", "to": "Ilse"})
+    ok, why = nora.host_goal({"do": "talk", "to": "Ingrid"})
     assert not ok and "quiet" in why
-    nell.host(False)
+    nora.host(False)
 
 
 def test_a_scenarios_script_outranks_the_mode():
     world = _house()
     set_household(world, "quiet")
-    world.person("Nell").do([("say", "Look what I found!")])
+    world.person("Nora").do([("say", "Look what I found!")])
     heard, _, _ = _live(world, 10)
     assert any("Look what I found!" in text for _, _, text in heard)
 
 
 def test_a_protocol_step():
     assert check_step({"mode": "quiet"}) == []
-    assert check_step({"mode": "elsewhere", "room": "living room", "people": ["Mara"]}, ["Mara", "Teo"]) == []
-    problems = check_step({"mode": "loud", "room": "kitchen", "people": ["Bob"], "extra": 1}, ["Mara"])
+    assert check_step({"mode": "elsewhere", "room": "living room", "people": ["Marit"]}, ["Marit", "Tobias"]) == []
+    problems = check_step({"mode": "loud", "room": "kitchen", "people": ["Bob"], "extra": 1}, ["Marit"])
     assert len(problems) == 4, problems
     assert check_step({}) and check_step({"mode": "quiet", "immediate": "yes"})
     world = _house()
-    row = run_step(world, {"mode": "away", "people": ["Teo"], "immediate": True}, by="protocol")
-    assert row["kind"] == "household" and row["data"]["event"]["people"] == ["Teo"]
-    assert row["data"]["household"]["people"]["Teo"]["mode"] == "away"
+    row = run_step(world, {"mode": "away", "people": ["Tobias"], "immediate": True}, by="protocol")
+    assert row["kind"] == "household" and row["data"]["event"]["people"] == ["Tobias"]
+    assert row["data"]["household"]["people"]["Tobias"]["mode"] == "away"
 
 
 # ---------------------------------------------------------------- over the socket --
@@ -266,10 +266,10 @@ def test_the_admin_message_wants_the_token():
             set_household(url, "quiet", token="wrong")
         with pytest.raises(PermissionError):
             set_household(url, "quiet", token="")
-        assert world.person("Mara").mode == "normal"
-        reply = set_household(url, "quiet", people=["Mara", "Teo"], token=token, by="R01")
-        assert reply["ok"] and reply["event"]["people"] == ["Mara", "Teo"]
-        assert world.person("Mara").mode == "quiet" and world.person("Nell").mode == "normal"
+        assert world.person("Marit").mode == "normal"
+        reply = set_household(url, "quiet", people=["Marit", "Tobias"], token=token, by="R01")
+        assert reply["ok"] and reply["event"]["people"] == ["Marit", "Tobias"]
+        assert world.person("Marit").mode == "quiet" and world.person("Nora").mode == "normal"
         status = household_status(url, token=token)
         assert status["mode"] == "mixed" and status["events"][-1]["by"] == "R01"
         with pytest.raises(ValueError, match="no household mode"):
@@ -280,7 +280,7 @@ def test_the_admin_message_wants_the_token():
         local = urllib.request.build_opener(urllib.request.ProxyHandler({}))     # never a proxy
         state = json.loads(local.open(url.replace("ws://", "http://").replace("/ws", "/api/state"),
                                       timeout=10).read())
-        assert state["household_modes"]["people"]["Mara"]["mode"] == "quiet"
+        assert state["household_modes"]["people"]["Marit"]["mode"] == "quiet"
 
 
 # -------------------------------------------------------------------- addressee --
@@ -297,15 +297,15 @@ def _person(name, bearing, distance, facing):
 def test_a_researchers_line_naming_it_beats_later_household_chatter():
     ears = Addressee()
     anna = Heard("Anna", "Nova, what colour is the cup?", 0.3, 1.0, 0.5)
-    mara = Heard("Mara", "The tomatoes are coming along.", -1.2, 3.5, 0.22)
-    seen = [_person("Anna", 0.3, 1.0, 0.1), _person("Mara", -1.2, 3.5, 2.8)]
-    said = ears.choose(_obs(10, [anna, mara], seen), name="Nova", owner="Owner")
+    marit = Heard("Marit", "The tomatoes are coming along.", -1.2, 3.5, 0.22)
+    seen = [_person("Anna", 0.3, 1.0, 0.1), _person("Marit", -1.2, 3.5, 2.8)]
+    said = ears.choose(_obs(10, [anna, marit], seen), name="Nova", owner="Owner")
     assert said is anna
     scores = {s["speaker"]: s for s in ears.explain()}
     assert scores["Anna"]["chosen"] and scores["Anna"]["cues"]["names_it"] == 1.0
     # The chatter goes on in the next moments; it is heard, not answered.
     for tick in (11, 15, 30):
-        assert ears.choose(_obs(tick, [Heard("Mara", "I like the house when it's quiet.", -1.2, 3.5, 0.22)], seen),
+        assert ears.choose(_obs(tick, [Heard("Marit", "I like the house when it's quiet.", -1.2, 3.5, 0.22)], seen),
                            name="Nova", owner="Owner") is None
     # Anna goes on without its name: still answered (a reply to it).
     assert ears.choose(_obs(40, [Heard("Anna", "And the other one?", 0.3, 1.0, 0.5)], seen),
@@ -314,18 +314,18 @@ def test_a_researchers_line_naming_it_beats_later_household_chatter():
 
 def test_a_line_between_two_people_is_not_answered():
     ears = Addressee()
-    seen = [_person("Mara", 1.0, 4.0, 2.6), _person("Teo", 1.3, 4.5, 2.9)]
-    ears.choose(_obs(1, [Heard("Teo", "I found a beetle in the garden.", 1.3, 4.5, 0.18)], seen), name="Nova")
-    assert ears.choose(_obs(5, [Heard("Mara", "Teo, shall we play ball?", 1.0, 4.0, 0.2)], seen),
-                       name="Nova") is None                       # calls Teo
-    assert ears.choose(_obs(9, [Heard("Teo", "Yes! I'll get it.", 1.3, 4.5, 0.18)], seen),
-                       name="Nova") is None                       # answers Mara
+    seen = [_person("Marit", 1.0, 4.0, 2.6), _person("Tobias", 1.3, 4.5, 2.9)]
+    ears.choose(_obs(1, [Heard("Tobias", "I found a beetle in the garden.", 1.3, 4.5, 0.18)], seen), name="Nova")
+    assert ears.choose(_obs(5, [Heard("Marit", "Tobias, shall we play ball?", 1.0, 4.0, 0.2)], seen),
+                       name="Nova") is None                       # calls Tobias
+    assert ears.choose(_obs(9, [Heard("Tobias", "Yes! I'll get it.", 1.3, 4.5, 0.18)], seen),
+                       name="Nova") is None                       # answers Marit
     # With no name said, a speaker far off with their back turned is not talking to it.
-    assert ears.choose(_obs(200, [Heard("Mara", "Where did I put my gloves?", 1.0, 5.0, 0.17)],
-                            [_person("Mara", 1.0, 5.0, 3.1)]), name="Nova") is None
+    assert ears.choose(_obs(200, [Heard("Marit", "Where did I put my gloves?", 1.0, 5.0, 0.17)],
+                            [_person("Marit", 1.0, 5.0, 3.1)]), name="Nova") is None
     # "the owner" in a line is no one's name: the deflection answering it is for it.
     ears.names.add("owner")
-    deflection = Heard("Mara", "That's a question for the owner.", 0.0, 1.5, 0.4)
+    deflection = Heard("Marit", "That's a question for the owner.", 0.0, 1.5, 0.4)
     assert ears.choose(_obs(900, [deflection]), name="Nova") is deflection
 
 
@@ -338,23 +338,23 @@ def test_the_owners_line_wins_ties_and_one_speaker_is_answered_as_before():
     assert equal.choose(_obs(1, [owner, guest]), owner="Owner") is owner
     # One person speaking, as before: answered, whoever they are, named or not.
     for line in (Heard("Ada", "hello", 0.4, 3.0, 0.25), Heard("", "is anyone there?", 0.0, 6.0, 0.14),
-                 Heard("Mara", "Good morning!", 0.0, 2.0, 0.66)):
+                 Heard("Marit", "Good morning!", 0.0, 2.0, 0.66)):
         assert Addressee().choose(_obs(3, [line]), name=None, owner="Owner") is line
     # Deterministic: the same moments, the same choices.
     def run():
         ears = Addressee()
         return [getattr(ears.choose(_obs(t, lines), name="Nova", owner="Owner"), "text", None)
-                for t, lines in ((1, [owner, guest]), (2, [Heard("Mara", "Teo, come here", 0, 3, 0.25)]))]
+                for t, lines in ((1, [owner, guest]), (2, [Heard("Marit", "Tobias, come here", 0, 3, 0.25)]))]
     assert run() == run()
 
 
 def test_session_participants_come_from_the_open_sessions():
     record = SimpleNamespace(open_sessions={"s-1": {"participants": [
-        {"name": "Anna", "role": "researcher"}, {"name": "Mara", "role": "household"}]}})
+        {"name": "Anna", "role": "researcher"}, {"name": "Marit", "role": "household"}]}})
     assert session_participants(SimpleNamespace(record=record)) == {"Anna"}
     assert session_participants(None) == set()
     ears = Addressee()
-    lines = [Heard("Anna", "what do you see?", 0.0, 2.5, 0.28), Heard("Ilse", "what do you see?", 0.0, 2.5, 0.28)]
+    lines = [Heard("Anna", "what do you see?", 0.0, 2.5, 0.28), Heard("Ingrid", "what do you see?", 0.0, 2.5, 0.28)]
     assert ears.choose(_obs(1, lines), owner="Owner", participants={"Anna"}).speaker == "Anna"
 
 
@@ -370,9 +370,9 @@ def test_a_life_answers_the_line_said_to_it(tmp_path, monkeypatch):
     from test_embodiment import tiny
 
     script = {2: [Heard("Anna", "Kit, look at the cup.", 0.2, 1.0, 0.5),
-                  Heard("Mara", "The tomatoes are coming along.", 2.0, 4.0, 0.2)],
-              4: [Heard("Teo", "I found a beetle.", 2.2, 4.5, 0.18)],
-              60: [Heard("Mara", "Teo, shall we play ball?", 2.0, 4.0, 0.2)]}
+                  Heard("Marit", "The tomatoes are coming along.", 2.0, 4.0, 0.2)],
+              4: [Heard("Tobias", "I found a beetle.", 2.2, 4.5, 0.18)],
+              60: [Heard("Marit", "Tobias, shall we play ball?", 2.0, 4.0, 0.2)]}
 
     class House(FakeWorld):
         n = 0
@@ -398,7 +398,7 @@ def test_a_life_answers_the_line_said_to_it(tmp_path, monkeypatch):
     living = live_in_world.Living(args, tiny("text,scene"), torch.device("cpu"))
     living.run(ticks=64)
     answered = [speaker for _, _, speaker, _ in living.replies]
-    assert "Anna" in answered and "Mara" not in answered, living.replies
+    assert "Anna" in answered and "Marit" not in answered, living.replies
 
 
 # ------------------------------------------------------------- the realistic world --
@@ -416,16 +416,16 @@ def godot_evening():
 
 
 def _godot_in_kitchen(client):
-    """The day as usual, and Ada in the kitchen beside Nell (who is cooking)."""
+    """The day as usual, and Ada in the kitchen beside Nora (who is cooking)."""
     import math
 
     client.scenario("day")
     set_household(client, "normal")
     client.join("Ada")
-    nell = next(a for a in client.snapshot()["agents"] if a["name"] == "Nell")
-    assert nell["zone"] == "kitchen"
-    client.place("Ada", nell["x"] - 1.0, nell["y"], 0.0)
-    return nell
+    nora = next(a for a in client.snapshot()["agents"] if a["name"] == "Nora")
+    assert nora["zone"] == "kitchen"
+    client.place("Ada", nora["x"] - 1.0, nora["y"], 0.0)
+    return nora
 
 
 def _godot_live(client, ticks, say=None, every=10):
@@ -449,8 +449,8 @@ def test_godot_quiet(godot_evening):
     assert {p["mode"] for p in client.household()["people"]} == {"quiet"}
     heard, _, zones = _godot_live(client, MINUTE)
     assert heard == [], heard
-    assert zones[-1]["Nell"] == "kitchen" and zones[-1]["Mara"] == "living room"
-    heard, _, _ = _godot_live(client, 40, say={2: "Nell, where is the ball?"})
+    assert zones[-1]["Nora"] == "kitchen" and zones[-1]["Marit"] == "living room"
+    heard, _, _ = _godot_live(client, 40, say={2: "Nora, where is the ball?"})
     assert any("ball" in text for _, _, text in heard), heard
     set_household(client, "normal")
     client.leave("Ada")
@@ -473,7 +473,7 @@ def test_godot_elsewhere(godot_evening):
     assert sum("left the kitchen" in e for e in events) == 2, events
     status = household_status(client)
     assert status["mode"] == "elsewhere"
-    assert {e["person"] for e in status["events"] if e["kind"] == "moved" and e["from"] == "kitchen"} == {"Ilse", "Nell"}
+    assert {e["person"] for e in status["events"] if e["kind"] == "moved" and e["from"] == "kitchen"} == {"Ingrid", "Nora"}
     set_household(client, "normal")
     _, events, zones = _godot_live(client, 5 * MINUTE)
     assert any("kitchen" in z.values() for z in zones)

@@ -109,7 +109,7 @@ class TemplateMind:
         return None
 
     def place_words(self, person, belief) -> str:
-        """'on the sofa in the living room', 'in the basket', 'with Teo', ..."""
+        """'on the sofa in the living room', 'in the basket', 'with Tobias', ..."""
         world = person.world
         where = belief.where
         zone = belief.zone
@@ -173,7 +173,7 @@ class TemplateMind:
         me = person.agent
         world = person.world
         thing = self.thing_in(person, words)
-        # second order: "where does Teo think the ball is?", "where will Teo look for it?"
+        # second order: "where does Tobias think the ball is?", "where will Tobias look for it?"
         match = re.search(r"where (?:does|do|would|will) (\w+) (?:think|believe|look)", joined)
         if match and thing:
             other = self.agent_in(person, [match.group(1)])
@@ -319,8 +319,8 @@ class TemplateMind:
         return {
             "read": "reading my book", "garden": "working in the garden", "lunch": "having lunch",
             "light_fire": "keeping the fire going", "evening": "tidying the kitchen",
-            "mara_morning": "putting the bread away", "teo_home": "playing with my ball",
-            "teo_living": "resting", "ilse_visit": "visiting", "ilse_afternoon": "having tea",
+            "marit_morning": "putting the bread away", "tobias_home": "playing with my ball",
+            "tobias_living": "resting", "ingrid_visit": "visiting", "ingrid_afternoon": "having tea",
             "scripted": "busy", "idle": "nothing much",
         }.get(person.doing, "nothing much")
 

@@ -203,10 +203,10 @@ def test_a_being_alone_chooses_a_film_and_people_put_films_on(library):
     assert history[1:4] == ("Ada", "play", film)
     assert world.act("Ada", Action(verb="watch", target="tv:film-nothing")).events == ["there is no film called film-nothing"]
     house = _house(library, people=True, start="17:05", seed=1)
-    house.run(35 * 60)                                                      # Teo is home, sits, puts a film on
-    assert ("Teo", "play", film) in [h[1:4] for h in house.activities.history]
+    house.run(35 * 60)                                                      # Tobias is home, sits, puts a film on
+    assert ("Tobias", "play", film) in [h[1:4] for h in house.activities.history]
     assert house.activities.screens["tv"].played == [film]
-    assert any(text.startswith("Let's put a film on") for _, who, text in house.transcript if who == "Teo")
+    assert any(text.startswith("Let's put a film on") for _, who, text in house.transcript if who == "Tobias")
 
 
 def test_reading_turns_pages(library):
@@ -378,7 +378,7 @@ def test_cooking_makes_a_meal_that_gives_more_energy(library):
     before = agent.needs.energy
     assert world.act("Ada", Action(verb="eat", target="meal")).events == ["you ate the meal"]
     assert agent.needs.energy - before > 0.25 + 0.2                        # more than the two raw
-    assert set(world.restock()) >= {"eggs", "potatoes"}                     # Mara brings more
+    assert set(world.restock()) >= {"eggs", "potatoes"}                     # Marit brings more
 
 
 def test_the_new_verbs_are_appended_and_a_world_without_them_says_so():

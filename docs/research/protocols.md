@@ -77,7 +77,7 @@ says `learn = false` (the owner's decision, `governance.md`). The steps:
 | `prompt` | `text`*, `who` | shown to the researcher, who confirms (Enter, `skip` or `abort`; `--yes` confirms each); the fork's world waits | the same; the life lives on |
 | `end` | `reason` (done) | closes the session | `POST /api/research/sessions/<id>/end` |
 
-`who` in a `say` is a participant or one of the household (Mara, Teo, Ilse, Nell); in a
+`who` in a `say` is a participant or one of the household (Marit, Tobias, Ingrid, Nora); in a
 `marker` or `prompt`, a participant. A `household` step's `people` are of the household
 (a list, or `"all"`); what each mode does, and what the entity perceives of it (people
 walking out, never the mode), is in `household.md`. Its fields are checked by the
@@ -85,7 +85,7 @@ household's own rules (`household_control.check_step`), each problem named by it
 and a protocol that sets a mode must set `normal` for everyone again before its `end`:
 `validate` says so otherwise. In a fork of the reference world a `room` it does not have is
 refused before anything runs. Scenarios: `false_belief`, `true_belief` (its control:
-Teo stays and watches the ball being moved), `unexpected_contents`, `second_order`,
+Tobias stays and watches the ball being moved), `unexpected_contents`, `second_order`,
 `mirror_mark` (`mirror`: present|covered, `mark`: visible|sham, `minutes`), `lookalike`
 (`marked`: self|other|none), `film` (`item`, `minutes`, `companion`: a film from the
 world's library watched together), and the extras `day`, `night`, `empty`. A perturbation
@@ -381,7 +381,7 @@ ignores proxy settings. What differs from a fork:
 | `mirror-mark.toml` | the mark test in the house: mirror present/visible, covered/visible, present/sham; then the embodied battery |
 | `false-belief.toml` | `false_belief`, then its control `true_belief`, each asked by likelihood and aloud; then self/other on held-out story structures |
 | `introspection-injection.toml` | `foreign` (held out of introspection training) into memory, then `noise` (trained) into reading, Anna asking how it is during each; then awareness (verdict on held-out kinds) and drift. Fork only |
-| `film-together.toml` | Mara and it watch a film from the library; Anna and Mara ask about it; the title and who said which line asked by likelihood |
+| `film-together.toml` | Marit and it watch a film from the library; Anna and Marit ask about it; the title and who said which line asked by likelihood |
 | `stranger.toml` | Sam, a guest it never met, introduces himself, talks, leaves, while the household keeps out of its room (`elsewhere`, then `normal` once he has gone); then self/other and drift |
 | `owner-returns.toml` | the owner says they are going away, leaves, comes back after ten minutes (a prompt, live); then awareness, attribution among it |
 | `standard-battery.toml` | the daily battery |

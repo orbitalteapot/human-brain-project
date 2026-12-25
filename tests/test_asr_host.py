@@ -199,10 +199,10 @@ def test_the_world_upload_in_json_out(fixed):
     assert language is None and prompt is None
     # The optional fields of the OpenAI contract, and the path without /v1.
     content_type, body = form(wav_bytes(tone(1.0, 16000), 16000), model="whisper-1", language="no",
-                              prompt="Nova, Mara, Teo", response_format="text")
+                              prompt="Nova, Marit, Tobias", response_format="text")
     status, kind, data = post(fixed.port, content_type, body, path="/audio/transcriptions")
     assert status == 200 and kind.startswith("text/plain") and data.decode() == FIXED
-    assert fixed.recognizer.heard[-1][1:] == ("no", "Nova, Mara, Teo")
+    assert fixed.recognizer.heard[-1][1:] == ("no", "Nova, Marit, Tobias")
 
 
 def test_a_48_khz_stereo_wav_is_heard_at_16_khz_mono(fixed):
@@ -468,7 +468,7 @@ def test_language_prompt_and_long_speech_take_the_real_models_path(no_network):
     assert recognizer.multilingual and recognizer.long_form
     transcriber = asr_host.Transcriber(recognizer, log=lambda line: None)
     noise = np.random.default_rng(3).normal(0, 0.1, 16000 * 45)
-    for audio, fields in ((noise[:48000], {"language": "en", "prompt": "Nova, Mara"}),
+    for audio, fields in ((noise[:48000], {"language": "en", "prompt": "Nova, Marit"}),
                           (noise[:48000], {"language": "no"}), (noise, {})):    # 45 s: long-form
         reply = transcriber.handle("127.0.0.1", "POST", "/v1/audio/transcriptions",
                                    *form(wav_bytes(audio, 16000), **fields))
@@ -507,7 +507,7 @@ def test_the_real_models_path_scores_its_segments(no_network):
     assert segment.no_speech_prob == pytest.approx(float(torch.softmax(logits[0, -1], -1)[ids["<|nospeech|>"]]))
     assert -math.log(len(tokenizer)) - 1 < segment.avg_logprob <= 0
     assert (segment.start, segment.end) == (0.0, 3.0) and segment.text == recognizer(noise[:48000], "en")
-    assert recognizer.segments(noise[:48000], "no", "Nova, Mara") is not None            # prompt and language
+    assert recognizer.segments(noise[:48000], "no", "Nova, Marit") is not None            # prompt and language
     long = recognizer.segments(noise, "en")                                            # 45 s: long-form
     assert len(long) >= 2 and [s.start for s in long] == sorted(s.start for s in long) and long[-1].end <= 45.0
     assert all(s.avg_logprob is not None and s.avg_logprob <= 0 and s.no_speech_prob is None for s in long)

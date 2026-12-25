@@ -162,15 +162,15 @@ def test_with_no_model_served_a_voice_is_known_by_its_signature_said_once(tmp_pa
     holder = Holder()
     life.voices.attach(holder)
     rng, low, high = _speakers()
-    life.heard("Mara", "I'm Mara.", waveform=voices.utterance(low, rng))
+    life.heard("Marit", "I'm Marit.", waveform=voices.utterance(low, rng))
     life.heard("", "Hello again.", waveform=voices.utterance(low, rng))
     assert len(said) == 1 and "no machine serves" in said[0], "said once, not every time"
-    record = life.people.by_name("Mara")
+    record = life.people.by_name("Marit")
     assert "voice" in life.people.banks[record.pid] and not life.people.prints.prints
 
     # The model comes (here: this machine, as --encode-on-coordinator would allow).
     holder.feature_source = LocalFeatures({"speaker": SPEC}, "cpu")
-    life.heard("Mara", "Me again.", waveform=voices.utterance(low, rng))
+    life.heard("Marit", "Me again.", waveform=voices.utterance(low, rng))
     assert len(said) == 2 and "served again" in said[1]
     cue = cue_for(stand_in.digest())
     assert life.people.prints.has(cue, record.pid), "her print starts the moment it is served"
@@ -246,19 +246,19 @@ def test_not_sure_is_unknown_and_a_print_decides_over_the_signature():
     rng, low, high = _speakers()
     from brain.memory.voice import signature
 
-    mara = memory.perceive({cue: a, "voice": signature(voices.utterance(low, rng))}, name="Mara", when=0.0)
-    teo = memory.perceive({cue: b}, name="Teo", when=10.0)
-    assert memory.prints.has(cue, mara.person.pid) and memory.prints.has(cue, teo.person.pid)
-    assert memory.identify({cue: a}).person.pid == mara.person.pid
+    marit = memory.perceive({cue: a, "voice": signature(voices.utterance(low, rng))}, name="Marit", when=0.0)
+    tobias = memory.perceive({cue: b}, name="Tobias", when=10.0)
+    assert memory.prints.has(cue, marit.person.pid) and memory.prints.has(cue, tobias.person.pid)
+    assert memory.identify({cue: a}).person.pid == marit.person.pid
     # Exactly between the two, above both bars: the other fits as well — not sure, nobody.
     halfway = memory.identify({cue: voiceprint.unit(a + b)})
     assert halfway.person is None and halfway.margin < memory.margin
-    assert min(halfway.cues.values()) > memory.prints.threshold(cue, mara.person.pid)
+    assert min(halfway.cues.values()) > memory.prints.threshold(cue, marit.person.pid)
     # Far from both: below every threshold — nobody.
     far = np.zeros(8, np.float32)
     far[5] = 1.0
     assert memory.identify({cue: far}).person is None
-    # Her signature would say Mara; her print says a stranger: the print decides.
+    # Her signature would say Marit; her print says a stranger: the print decides.
     found = memory.identify({cue: far, "voice": signature(voices.utterance(low, rng))})
     assert found.person is None and "voice" not in found.cues
 
@@ -345,18 +345,18 @@ def test_prints_survive_a_restart_and_follow_a_merge(tmp_path):
     memory = PeopleMemory(tmp_path)
     rng = np.random.default_rng(0)
     base = voiceprint.unit(rng.normal(size=16))
-    mara = memory.perceive({cue: base}, name="Mara", when=0.0).person
+    marit = memory.perceive({cue: base}, name="Marit", when=0.0).person
     split = memory._new(5.0)                             # met unnamed, a split
     memory._learn(split, {cue: base + 0.01 * rng.normal(size=16)}, "", False, when=5000.0)
-    memory.prints.calibration_for(cue).record(mara.pid, 0.9, {split.pid: 0.5})
+    memory.prints.calibration_for(cue).record(marit.pid, 0.9, {split.pid: 0.5})
     memory.save()
     loaded = PeopleMemory.load(tmp_path)
-    assert np.allclose(loaded.prints.vector(cue, mara.pid), memory.prints.vector(cue, mara.pid))
+    assert np.allclose(loaded.prints.vector(cue, marit.pid), memory.prints.vector(cue, marit.pid))
     assert loaded.prints.prints[cue][split.pid].last == 5000.0
-    assert loaded.prints.threshold(cue, mara.pid) == pytest.approx(memory.prints.threshold(cue, mara.pid))
-    loaded.heard(split.pid, "Oh, it's Mara.", when=6000.0)          # the name: one person
+    assert loaded.prints.threshold(cue, marit.pid) == pytest.approx(memory.prints.threshold(cue, marit.pid))
+    loaded.heard(split.pid, "Oh, it's Marit.", when=6000.0)          # the name: one person
     assert split.pid not in loaded.people and not loaded.prints.has(cue, split.pid)
-    assert loaded.prints.prints[cue][mara.pid].counts.tolist() == [1.0, 1.0]
+    assert loaded.prints.prints[cue][marit.pid].counts.tolist() == [1.0, 1.0]
 
 
 # ------------------------------------------------------------------ isolation

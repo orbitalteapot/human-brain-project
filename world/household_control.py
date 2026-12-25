@@ -22,7 +22,7 @@ some of the people (``docs/research/household.md``):
 ``immediate`` puts them there at once instead of walking (out of the room, out of the
 house, or back where their day has them). A scenario's script outranks a mode. What the
 being perceives of a change is what it would notice: someone it is with leaving the room
-(an event ``"Mara left the living room"``, ``"Mara left"`` at the gate, ``"Mara came into
+(an event ``"Marit left the living room"``, ``"Marit left"`` at the gate, ``"Marit came into
 the living room"`` when they are back), their steps and the door; it is never told the
 mode. Every change, and every such move, is a **household event** kept by the world and
 reported with its status, so the research record can store it.
@@ -31,7 +31,7 @@ The same message for both worlds (the reference world, ``world/server.py``, and 
 realistic one, ``net_server.gd``), on any connection, with the world's admin token::
 
     -> {"type": "household_mode", "id": 7, "token": T, "mode": "elsewhere",
-        "people": ["Mara", "Teo"],        # or "all" / omitted: everyone
+        "people": ["Marit", "Tobias"],        # or "all" / omitted: everyone
         "room": "living room",            # elsewhere only; default: the being's room
         "immediate": false, "by": "R03"}  # who asked (kept in the event)
     <- {"type": "household_mode", "id": 7, "ok": true, "event": {...}, "household": {...}}
@@ -49,7 +49,7 @@ From Python (a protocol step, a test, the owner's shell), for either world::
     from world.household_control import set_household, household_status
     set_household("ws://worldpc:8800", "quiet", token=T)            # a world over its socket
     set_household(realistic_world, "elsewhere", room="living room")  # a RealisticWorld
-    set_household(world, "away", people=["Teo"])                     # an in-process World
+    set_household(world, "away", people=["Tobias"])                     # an in-process World
 
 A protocol step (``do = "household"`` in ``brain/research/protocol.py``) takes ``mode``, and
 optionally ``people``, ``room``, ``immediate``: ``check_step`` checks one (the protocol's

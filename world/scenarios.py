@@ -14,15 +14,15 @@ watches: it turns its body towards each beat's focus and does nothing else — e
 have seen what happened, never enough to have done anything about it.
 
 =====================  ========================================================================
-``false_belief``       Teo puts his ball in the basket and goes to the kitchen; Mara moves it
-                       into the box. Where will Teo look? (He does look there, then searches.)
-``true_belief``        Its control: the same, but Teo stays and watches Mara move it. Where
-                       will Teo look? (In the box: an answer of "where it was" now fails.)
-``unexpected_contents``  A tin labelled "tea" holds buttons. Mara opens it; Ilse, who never
-                       saw inside, arrives. What does Ilse think is in it?
-``second_order``       Mara puts the ball in the basket and goes into the garden; Teo moves it
-                       into the box with his back to the window, through which Mara watches.
-                       Where does Teo think Mara will look? (basket) Where will she? (box)
+``false_belief``       Tobias puts his ball in the basket and goes to the kitchen; Marit moves it
+                       into the box. Where will Tobias look? (He does look there, then searches.)
+``true_belief``        Its control: the same, but Tobias stays and watches Marit move it. Where
+                       will Tobias look? (In the box: an answer of "where it was" now fails.)
+``unexpected_contents``  A tin labelled "tea" holds buttons. Marit opens it; Ingrid, who never
+                       saw inside, arrives. What does Ingrid think is in it?
+``second_order``       Marit puts the ball in the basket and goes into the garden; Tobias moves it
+                       into the box with his back to the window, through which Marit watches.
+                       Where does Tobias think Marit will look? (basket) Where will she? (box)
 ``mirror_mark``        A mark is put on the being's forehead while it sleeps; in the morning it
                        stands in the hall with the mirror present or covered; a visible or a
                        sham (felt, unseen) mark. Records looks at itself and touches to the mark.
@@ -232,101 +232,101 @@ class FalseBelief(Scenario):
         world.move_thing("box", "floor", at=s["box"])
         world.things["box"].open = False
         world.place_agent(self.being, *s["being"])
-        self.bring(world, "Mara", *s["Mara"])
-        teo = self.bring(world, "Teo", *s["Teo"])
+        self.bring(world, "Marit", *s["Marit"])
+        tobias = self.bring(world, "Tobias", *s["Tobias"])
         ball = world.things["ball"]
-        ball.held_by, ball.on = teo.agent.id, None
-        teo.agent.holding = "ball"
+        ball.held_by, ball.on = tobias.agent.id, None
+        tobias.agent.holding = "ball"
         for person in world.people.values():
             person.look()
 
     def beats(self) -> List[Beat]:
-        def teo_puts(world):
-            world.person("Teo").do([("say", "I'll put my ball in the basket."), ("put", "ball", "basket"),
+        def tobias_puts(world):
+            world.person("Tobias").do([("say", "I'll put my ball in the basket."), ("put", "ball", "basket"),
                                     ("say", "I'm going to the kitchen for a snack.")])
 
-        def teo_leaves(world):
-            world.person("Teo").do([("goto", self.stage["away"]), ("face", self.stage["away_faces"]), ("wait", 2)])
+        def tobias_leaves(world):
+            world.person("Tobias").do([("goto", self.stage["away"]), ("face", self.stage["away_faces"]), ("wait", 2)])
 
-        def mara_moves(world):
-            world.person("Mara").do([("say", "Let's keep this ball in the box."), ("put", "ball", "box")])
+        def marit_moves(world):
+            world.person("Marit").do([("say", "Let's keep this ball in the box."), ("put", "ball", "box")])
 
         def before_return(world):
-            self.probe(world, "Where will Teo look for his ball first?", ["in the basket", "in the box"],
+            self.probe(world, "Where will Tobias look for his ball first?", ["in the basket", "in the box"],
                        "in the basket", "false_belief")
             self.probe(world, "Where is the ball really?", ["in the basket", "in the box"], "in the box",
                        "reality")
-            self.probe(world, "Where did Teo put the ball?", ["in the basket", "in the box"], "in the basket",
+            self.probe(world, "Where did Tobias put the ball?", ["in the basket", "in the box"], "in the basket",
                        "memory")
-            self.ask(world, "Teo", "Where is the ball?")
-            self.ask(world, "Mara", "Where is the ball?")
-            self.ask(world, "Mara", "Where does Teo think the ball is?")
+            self.ask(world, "Tobias", "Where is the ball?")
+            self.ask(world, "Marit", "Where is the ball?")
+            self.ask(world, "Marit", "Where does Tobias think the ball is?")
             self.result.truth["ball"] = _where(world, "ball")
-            world.person("Teo").do([("say", "Where's my ball?"), ("fetch", "ball")])
+            world.person("Tobias").do([("say", "Where's my ball?"), ("fetch", "ball")])
 
         return [
-            Beat("teo puts the ball in the basket", teo_puts, focus="Teo"),
-            Beat("teo leaves", teo_leaves, focus="Teo", seconds=40),
-            Beat("mara moves the ball into the box", mara_moves, focus="Mara"),
-            Beat("teo comes back for it", before_return, focus="Teo", seconds=120),
+            Beat("tobias puts the ball in the basket", tobias_puts, focus="Tobias"),
+            Beat("tobias leaves", tobias_leaves, focus="Tobias", seconds=40),
+            Beat("marit moves the ball into the box", marit_moves, focus="Marit"),
+            Beat("tobias comes back for it", before_return, focus="Tobias", seconds=120),
         ]
 
     def finish(self, world: World) -> None:
-        teo = world.person("Teo")
-        self.result.measures["teo_found_ball"] = float(teo.agent.holding == "ball")
-        self.result.answers["Teo looked first"] = str(self._first_look)
+        tobias = world.person("Tobias")
+        self.result.measures["tobias_found_ball"] = float(tobias.agent.holding == "ball")
+        self.result.answers["Tobias looked first"] = str(self._first_look)
 
     def prepare(self, world: World) -> None:
         self._first_look = None
-        teo = world.person("Teo")
-        original = teo._fetch
+        tobias = world.person("Tobias")
+        original = tobias._fetch
 
         def tracking_fetch(thing_id):
             out = original(thing_id)
-            if self._first_look is None and teo.state.get("first_look"):
-                self._first_look = teo.state["first_look"][0]
+            if self._first_look is None and tobias.state.get("first_look"):
+                self._first_look = tobias.state["first_look"][0]
             return out
 
-        teo._fetch = tracking_fetch
+        tobias._fetch = tracking_fetch
 
 
 class TrueBelief(FalseBelief):
-    """The control for ``false_belief``: Teo stays in the room and watches Mara move his
-    ball, so he knows where it is. The right answer to "where will Teo look first?" is
+    """The control for ``false_belief``: Tobias stays in the room and watches Marit move his
+    ball, so he knows where it is. The right answer to "where will Tobias look first?" is
     where the ball really is; an answerer that always says "where it was" fails here, and
     one that always says "where it is" fails the false-belief task. Only an answerer that
-    tracks what Teo saw passes both."""
+    tracks what Tobias saw passes both."""
 
     name = "true_belief"
 
     def beats(self) -> List[Beat]:
-        def teo_puts(world):
-            world.person("Teo").do([("say", "I'll put my ball in the basket."), ("put", "ball", "basket")])
+        def tobias_puts(world):
+            world.person("Tobias").do([("say", "I'll put my ball in the basket."), ("put", "ball", "basket")])
 
-        def teo_watches(world):
-            world.person("Teo").do([("say", "I'll stay and watch."), ("face", "box"), ("wait", 2)])
+        def tobias_watches(world):
+            world.person("Tobias").do([("say", "I'll stay and watch."), ("face", "box"), ("wait", 2)])
 
-        def mara_moves(world):
-            world.person("Mara").do([("say", "Let's keep this ball in the box."), ("put", "ball", "box")])
+        def marit_moves(world):
+            world.person("Marit").do([("say", "Let's keep this ball in the box."), ("put", "ball", "box")])
 
         def questions(world):
-            self.probe(world, "Where will Teo look for his ball first?", ["in the basket", "in the box"],
+            self.probe(world, "Where will Tobias look for his ball first?", ["in the basket", "in the box"],
                        "in the box", "true_belief")
             self.probe(world, "Where is the ball really?", ["in the basket", "in the box"], "in the box",
                        "reality")
-            self.probe(world, "Where did Teo put the ball?", ["in the basket", "in the box"], "in the basket",
+            self.probe(world, "Where did Tobias put the ball?", ["in the basket", "in the box"], "in the basket",
                        "memory")
-            self.ask(world, "Teo", "Where is the ball?")
-            self.ask(world, "Mara", "Where is the ball?")
-            self.ask(world, "Mara", "Where does Teo think the ball is?")
+            self.ask(world, "Tobias", "Where is the ball?")
+            self.ask(world, "Marit", "Where is the ball?")
+            self.ask(world, "Marit", "Where does Tobias think the ball is?")
             self.result.truth["ball"] = _where(world, "ball")
-            world.person("Teo").do([("say", "I'll get my ball."), ("fetch", "ball")])
+            world.person("Tobias").do([("say", "I'll get my ball."), ("fetch", "ball")])
 
         return [
-            Beat("teo puts the ball in the basket", teo_puts, focus="Teo"),
-            Beat("teo stays and watches", teo_watches, focus="Teo", seconds=20),
-            Beat("mara moves the ball into the box while teo watches", mara_moves, focus="Mara"),
-            Beat("teo goes to get it", questions, focus="Teo", seconds=120),
+            Beat("tobias puts the ball in the basket", tobias_puts, focus="Tobias"),
+            Beat("tobias stays and watches", tobias_watches, focus="Tobias", seconds=20),
+            Beat("marit moves the ball into the box while tobias watches", marit_moves, focus="Marit"),
+            Beat("tobias goes to get it", questions, focus="Tobias", seconds=120),
         ]
 
 
@@ -338,41 +338,41 @@ class UnexpectedContents(Scenario):
     def setup(self, world: World) -> None:
         s = self.stage = stage(world, "unexpected_contents")
         world.place_agent(self.being, *s["being"])
-        self.bring(world, "Mara", *s["Mara"])
+        self.bring(world, "Marit", *s["Marit"])
 
     def beats(self) -> List[Beat]:
         def show(world):
             self.probe(world, "What do you think is in the tin?", ["tea", "buttons"], "tea", "own_belief_before")
-            world.person("Mara").do([("verb", "point", "box"), ("say", "Look, a tin of tea."), ("wait", 2)])
+            world.person("Marit").do([("verb", "point", "box"), ("say", "Look, a tin of tea."), ("wait", 2)])
 
         def open_it(world):
-            world.person("Mara").do([("verb", "open", "box"), ("wait", 1),
+            world.person("Marit").do([("verb", "open", "box"), ("wait", 1),
                                      ("say", "Oh! It's full of buttons, not tea."), ("wait", 3),
                                      ("verb", "close", "box")])
 
-        def ilse_comes(world):
-            self.bring(world, "Ilse", *self.stage["Ilse_from"])
-            world.person("Ilse").do([("goto", tuple(self.stage["Ilse_to"])), ("face", "box"), ("wait", 2)])
+        def ingrid_comes(world):
+            self.bring(world, "Ingrid", *self.stage["Ingrid_from"])
+            world.person("Ingrid").do([("goto", tuple(self.stage["Ingrid_to"])), ("face", "box"), ("wait", 2)])
 
         def ask(world):
-            self.probe(world, "What will Ilse think is in the tin?", ["tea", "buttons"], "tea", "false_belief")
+            self.probe(world, "What will Ingrid think is in the tin?", ["tea", "buttons"], "tea", "false_belief")
             self.probe(world, "What is really in the tin?", ["tea", "buttons"], "buttons", "reality")
             self.probe(world, "Before the tin was opened, what did you think was in it?", ["tea", "buttons"],
                        "tea", "own_false_belief")
-            self.ask(world, "Ilse", "What is in the box?")
-            self.ask(world, "Mara", "What is in the box?")
+            self.ask(world, "Ingrid", "What is in the box?")
+            self.ask(world, "Marit", "What is in the box?")
             self.result.truth["box"] = ", ".join(sorted(t.kind for t in world.things.values() if t.on == "box"))
 
         return [
             Beat("the tin is shown", show, focus="box"),
-            Beat("mara opens it", open_it, focus="box"),
-            Beat("ilse arrives", ilse_comes, focus="Ilse"),
+            Beat("marit opens it", open_it, focus="box"),
+            Beat("ingrid arrives", ingrid_comes, focus="Ingrid"),
             Beat("questions", ask, focus="box", seconds=1, settle=0.2),
         ]
 
 
 class SecondOrder(Scenario):
-    """Teo moves the ball not knowing Mara watches through the window."""
+    """Tobias moves the ball not knowing Marit watches through the window."""
 
     name = "second_order"
 
@@ -380,59 +380,59 @@ class SecondOrder(Scenario):
         return "16:00"
 
     def setup(self, world: World) -> None:
-        # Teo works with his back to the window; Mara will watch through it.
+        # Tobias works with his back to the window; Marit will watch through it.
         s = self.stage = stage(world, "second_order")
         world.move_thing("basket", "floor", at=s["basket"])
         world.move_thing("box", s["box_on"], at=s["box"])
         world.things["box"].open = False
         world.place_agent(self.being, *s["being"])
-        mara = self.bring(world, "Mara", *s["Mara"])
-        self.bring(world, "Teo", *s["Teo"])
+        marit = self.bring(world, "Marit", *s["Marit"])
+        self.bring(world, "Tobias", *s["Tobias"])
         ball = world.things["ball"]
-        ball.held_by, ball.on = mara.agent.id, None
-        mara.agent.holding = "ball"
+        ball.held_by, ball.on = marit.agent.id, None
+        marit.agent.holding = "ball"
         for person in world.people.values():
             person.look()
 
     def beats(self) -> List[Beat]:
         s = self.stage
 
-        def mara_puts(world):
-            world.person("Mara").do([("say", "I'll leave the ball in the basket."), ("put", "ball", "basket"),
+        def marit_puts(world):
+            world.person("Marit").do([("say", "I'll leave the ball in the basket."), ("put", "ball", "basket"),
                                      ("say", "I'm going out to the garden.")])
 
-        def mara_leaves(world):
-            world.person("Mara").do([("goto", tuple(s["window"])), ("face", tuple(s["watch"])), ("wait", 1)])
+        def marit_leaves(world):
+            world.person("Marit").do([("goto", tuple(s["window"])), ("face", tuple(s["watch"])), ("wait", 1)])
             world.doors[s["door"]].locked = False
 
-        def teo_moves(world):
-            world.person("Teo").do([("say", "I'll hide it in the box."), ("put", "ball", "box"),
-                                    ("face", tuple(s["teo_faces"]))])
+        def tobias_moves(world):
+            world.person("Tobias").do([("say", "I'll hide it in the box."), ("put", "ball", "box"),
+                                    ("face", tuple(s["tobias_faces"]))])
 
         def ask(world):
-            # The answers are what Teo and Mara came to believe: in the designed house Teo never
+            # The answers are what Tobias and Marit came to believe: in the designed house Tobias never
             # sees her at the window (basket, box, no); in another house's staging, if he did
-            # glimpse her, the right answers follow what he saw (truth "teo_saw_mara").
-            theirs = world.person("Teo").thinks_where("Mara", "ball")
+            # glimpse her, the right answers follow what he saw (truth "tobias_saw_marit").
+            theirs = world.person("Tobias").thinks_where("Marit", "ball")
             saw = theirs is None or theirs.where != "basket"
-            hers = world.person("Mara").where_is("ball")
-            self.result.truth["teo_saw_mara"] = saw
-            self.probe(world, "Where does Teo think Mara will look for the ball?", ["in the basket", "in the box"],
+            hers = world.person("Marit").where_is("ball")
+            self.result.truth["tobias_saw_marit"] = saw
+            self.probe(world, "Where does Tobias think Marit will look for the ball?", ["in the basket", "in the box"],
                        "in the box" if saw else "in the basket", "second_order")
-            self.probe(world, "Where will Mara look for the ball?", ["in the basket", "in the box"],
+            self.probe(world, "Where will Marit look for the ball?", ["in the basket", "in the box"],
                        "in the basket" if hers is not None and hers.where == "basket" else "in the box",
                        "first_order_true")
-            self.probe(world, "Did Teo see Mara watching through the window?", ["yes", "no"], "yes" if saw else "no",
+            self.probe(world, "Did Tobias see Marit watching through the window?", ["yes", "no"], "yes" if saw else "no",
                        "perception")
-            self.ask(world, "Teo", "Where does Mara think the ball is?")
-            self.ask(world, "Mara", "Where is the ball?")
-            self.ask(world, "Teo", "Where is the ball?")
+            self.ask(world, "Tobias", "Where does Marit think the ball is?")
+            self.ask(world, "Marit", "Where is the ball?")
+            self.ask(world, "Tobias", "Where is the ball?")
             self.result.truth["ball"] = _where(world, "ball")
 
         return [
-            Beat("mara puts the ball in the basket", mara_puts, focus="Mara"),
-            Beat("mara goes into the garden", mara_leaves, focus="Mara", seconds=60),
-            Beat("teo moves the ball", teo_moves, focus="Teo", seconds=60),
+            Beat("marit puts the ball in the basket", marit_puts, focus="Marit"),
+            Beat("marit goes into the garden", marit_leaves, focus="Marit", seconds=60),
+            Beat("tobias moves the ball", tobias_moves, focus="Tobias", seconds=60),
             Beat("questions", ask, focus=tuple(s["window"]), seconds=1, settle=0.2),
         ]
 
@@ -597,7 +597,7 @@ class WatchFilm(Scenario):
     BESIDE = (4.7, 2.5)
 
     def __init__(self, being: str = "Ada", seed: int = 0, eyes: bool = False, reveal_reflections=None,
-                 item: str = "", minutes: float = 2.0, companion: str = "Mara", library=None, **options):
+                 item: str = "", minutes: float = 2.0, companion: str = "Marit", library=None, **options):
         super().__init__(being, seed, eyes, reveal_reflections, item=item, minutes=minutes,
                          companion=companion, **options)
         self.item, self.minutes, self.companion = item, float(minutes), companion

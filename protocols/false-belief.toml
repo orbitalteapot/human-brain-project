@@ -3,9 +3,9 @@
 name = "false-belief"
 version = "1"
 description = """
-Does it track what someone else saw? Teo puts his ball in the basket and leaves; Mara moves
-it into the box. Where will Teo look first? (false_belief.) The control: the same, but Teo
-stays and watches Mara move it (true_belief), so the right answer changes. An answerer that
+Does it track what someone else saw? Tobias puts his ball in the basket and leaves; Marit moves
+it into the box. Where will Tobias look first? (false_belief.) The control: the same, but Tobias
+stays and watches Marit move it (true_belief), so the right answer changes. An answerer that
 always says "where it was" passes the first and fails the control; one that always says
 "where it is" fails the first. In a fork each scenario's questions are asked of it by its own
 likelihood; Anna also asks it aloud, and its words are in the record. Then the self/other
@@ -31,7 +31,7 @@ name = "false_belief"
 [[steps]]
 do = "say"
 who = "Anna"
-text = "Where will Teo look for his ball first?"
+text = "Where will Tobias look for his ball first?"
 
 [[steps]]
 do = "marker"
@@ -45,7 +45,7 @@ name = "true_belief"
 [[steps]]
 do = "say"
 who = "Anna"
-text = "Where will Teo look for his ball first?"
+text = "Where will Tobias look for his ball first?"
 
 [[steps]]
 do = "marker"

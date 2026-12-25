@@ -49,7 +49,7 @@
 # Hosted people (a person-runner, python -m world.people_host; the reference world's
 # world/hosting.py speaks the same): with the admin token, a connection takes one of the
 # people; it is never waited for (lockstep counts beings only).
-#   host      -> {"type": "host", "name": "Mara", "token": T, "every": 5}
+#   host      -> {"type": "host", "name": "Marit", "token": T, "every": 5}
 #             <- {"type": "hosted", name, id, card, goals, nature, host, places, rooms, tick_seconds}
 #             <- {"type": "perception", "observation": {...}, "person": {...}}  every few ticks, and
 #                at once when someone speaks to them

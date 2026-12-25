@@ -11,7 +11,7 @@ through (``LifeMemory.heard`` / ``observe``), on a simulated clock, with its con
                  like a language model's context window); meaning only (no words, names
                  or times — the ablation).
 ``attribution``  several people say similar things about the same objects: "what did
-                 Teo say about the ball?" and "who said the ball is in the box?".
+                 Tobias say about the ball?" and "who said the ball is in the box?".
                  Control: the same recall blind to who spoke.
 ``where``        things are moved about the house all day, sometimes in its view: "where
                  is the cup?" scored against its own last observation (what it can know)
@@ -57,7 +57,7 @@ DAY = 86400.0
 #: Monday 5 January 2026, 08:00 local time: where simulated lives begin.
 START = dt.datetime(2026, 1, 5, 8, 0).timestamp()
 
-PEOPLE = ("Mara", "Teo", "Ilse", "Jonas", "Ruth")
+PEOPLE = ("Marit", "Tobias", "Ingrid", "Jonas", "Ruth")
 OBJECTS = ("ball", "cup", "book", "key", "lamp", "apple", "scarf", "phone", "torch", "map",
            "kettle", "basket", "brush", "candle", "spoon", "box")
 CONTAINERS = ("drawer", "cupboard", "garden shed", "blue pot", "red tin", "car", "attic",
@@ -367,7 +367,7 @@ def recognition(people: int = 16, strangers: int = 16, lookalikes: int = 16, see
         for _ in range(first_utterances):
             found = meet(speak(speaker), name, clock)
             truth.setdefault(found.person.pid, set()).add(name)
-    for name, speaker in zip(names, cast):             # meeting 2: "it's Mara again"
+    for name, speaker in zip(names, cast):             # meeting 2: "it's Marit again"
         clock += DAY / people
         found = meet(speak(speaker), name, clock)
         truth.setdefault(found.person.pid, set()).add(name)

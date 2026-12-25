@@ -10,7 +10,7 @@ simulated house. It learns from what happens to it, by day and at night. You vis
 that world, through an avatar, to see how it reacts to you. Afterwards the researchers
 analyse the record of what happened.
 
-The other people in the house (Mara, Teo, Ilse, Nell) are small AI models playing a
+The other people in the house (Marit, Tobias, Ingrid, Nora) are small AI models playing a
 role. They are not people.
 
 ## What is recorded
@@ -39,7 +39,7 @@ with your words and movement only.)
   are there, when each session starts and ends, and the researchers' markers and notes.
   Those notes may describe you.
 
-What you tell it about yourself ("my sister is called Ilse") is kept as something you
+What you tell it about yourself ("my sister is called Ingrid") is kept as something you
 said about yourself. It will remember you from one visit to the next. That is the point.
 It may also mention you, or what you said, to other researchers and to the household.
 

@@ -36,7 +36,7 @@ REGISTRY = {
                 "consent": {"date": "2027-01-05", "text_version": "2", "recorded": ["words", "movement"]},
                 "withdrawn": None},
         "Owner": {"pseudonym": "O01", "role": "owner", "consent": None, "withdrawn": None},
-        "Mara": {"pseudonym": "H01", "role": "household", "consent": None, "withdrawn": None},
+        "Marit": {"pseudonym": "H01", "role": "household", "consent": None, "withdrawn": None},
     },
 }
 
@@ -111,7 +111,7 @@ def _visit(record: ResearchRecord, clock: Clock, rng: np.random.Generator, day: 
     said(120 + fluency, "ball", to=first)
     heard(150, first, "Do you like it?")
     said(150 + fluency * 0.8, "yes ball", to=first)
-    heard(300, "Mara", "Dinner will be ready soon.")
+    heard(300, "Marit", "Dinner will be ready soon.")
     heard(420, first, "Can you give me the ball?")
     said(420 + fluency, "ball for you", to=first)
     heard(640, first, "Well done. Let's stop here for today.")

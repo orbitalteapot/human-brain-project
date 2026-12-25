@@ -297,7 +297,7 @@ func grounded(person, _asker, question: String) -> String:
 	var thing = _find_thing(world, w)
 	if w.has("where") and thing != "":
 		var kind: String = world.things[thing].kind if world.things.has(thing) else thing
-		# Second order: "where does Teo think the ball is?"
+		# Second order: "where does Tobias think the ball is?"
 		for other in world.agents.values():
 			if other.id == me.id:
 				continue

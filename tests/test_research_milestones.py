@@ -142,8 +142,8 @@ def test_a_single_lucky_day_does_not_count(life, tmp_path):
     root = tmp_path / "research"
     rows = [(0, 1, "life.start", {"name": "Nova"}, "")]
     for day in range(12):
-        rows.append((day, 10, "heard", {"text": "look at the ball", "speaker": "Mara"}, "Mara"))
-        rows.append((day, 12, "said", {"text": "ball" if day == 5 else "ga ga", "kind": "reply", "to": "Mara"},
+        rows.append((day, 10, "heard", {"text": "look at the ball", "speaker": "Marit"}, "Marit"))
+        rows.append((day, 12, "said", {"text": "ball" if day == 5 else "ga ga", "kind": "reply", "to": "Marit"},
                      "entity"))
     _write(root, rows)
     words = _by_id(ms.assess(an.load(root)))["first_words"]
@@ -228,13 +228,13 @@ def test_what_the_record_lacks_is_not_computable_with_a_reason(tmp_path):
 def test_a_tool_it_wrote_and_used_on_two_days_is_reached(tmp_path):
     root = tmp_path / "research"
     rows = [(0, 1, "life.start", {"name": "Nova"}, ""),
-            (0, 5, "tool", {"name": "lent", "event": "used", "ok": True, "approved_by": "Mara"}, "entity"),
+            (0, 5, "tool", {"name": "lent", "event": "used", "ok": True, "approved_by": "Marit"}, "entity"),
             (3, 5, "tool", {"name": "beads", "event": "written", "ok": True}, "entity"),
-            (4, 5, "tool", {"name": "beads", "event": "approved", "ok": True, "approved_by": "Mara"}, ""),
+            (4, 5, "tool", {"name": "beads", "event": "approved", "ok": True, "approved_by": "Marit"}, ""),
             (4, 9, "tool", {"name": "beads", "event": "used", "ok": False, "error": "boom"}, "entity"),
             (6, 5, "tool", {"name": "beads", "event": "used", "ok": True}, "entity"),
             (9, 5, "tool", {"name": "beads", "event": "used", "ok": True}, "entity"),
-            (12, 5, "heard", {"text": "hi", "speaker": "Mara"}, "Mara")]
+            (12, 5, "heard", {"text": "hi", "speaker": "Marit"}, "Marit")]
     _write(root, rows)
     tool = _by_id(ms.assess(an.load(root)))["tool_used"]
     assert tool.status == ms.REACHED and (tool.first_seen_age, tool.reached_age, tool.confirmed_age) == (6, 6, 9)
@@ -352,7 +352,7 @@ def test_the_report_is_self_contained_and_renders(life, tmp_path):
     for words in ("Reached robustly", "Glimpsed, not robust", "Not yet", "Can&#x27;t be computed from this record",
                   "Milestones over its life", "Pseudonymised", rec.verify(root).head):
         assert words in html, words
-    assert not re.search(r"\b(Mara|Anna)\b", html)                       # pseudonymised: O01, R01
+    assert not re.search(r"\b(Marit|Anna)\b", html)                       # pseudonymised: O01, R01
     shots = Path(os.environ.get("RESEARCH_SHOTS", tmp_path))
     shots.mkdir(parents=True, exist_ok=True)
     for scheme in ("light", "dark"):
@@ -386,6 +386,6 @@ def test_the_page_serves_the_milestones_report_with_the_token_only(life, tmp_pat
     assert TestClient(app, client=("8.8.8.8", 1)).get("/api/milestones/report",
                                                       headers={"Authorization": "Bearer " + "t" * 40}).status_code == 403
     page = home.get("/api/milestones/report", headers={"Authorization": "Bearer " + "t" * 40})
-    assert page.status_code == 200 and "<h2>Timeline</h2>" in page.text and "Mara" not in page.text
+    assert page.status_code == 200 and "<h2>Timeline</h2>" in page.text and "Marit" not in page.text
     assert "default-src 'none'" in page.headers["content-security-policy"]
     assert 'id="milestones"' in home.get("/").text

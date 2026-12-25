@@ -12,7 +12,7 @@ model is slow, the person follows their routine; the world never waits.
 
 The protocol (the reference world's ``/ws`` and the realistic world's socket alike)::
 
-    -> {"type": "host", "name": "Mara", "token": T, "every": 5}       the owner's admin token
+    -> {"type": "host", "name": "Marit", "token": T, "every": 5}       the owner's admin token
     <- {"type": "hosted", "name", "id", "card", "goals", "nature", "host", "places", "tick_seconds"}
     <- {"type": "perception", "observation": {...}, "person": {...}}   every ``every`` ticks, and
                                                                        at once when spoken to

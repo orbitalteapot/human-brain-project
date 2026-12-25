@@ -76,25 +76,25 @@ and takes it back by joining with the same name.
 | study | the desk with a tin, the **box**, labelled *tea* and full of **buttons**, and the **board** (*Lantern Path*); the shelf with the **book** (*Notes on Clouds*) and the owner's books |
 | garden | a tree, a bench, a low fence (1.1 m: you see over it) with a gate to the road |
 
-Food eaten is brought back by Mara each morning. Day and night follow the sun; with
+Food eaten is brought back by Marit each morning. Day and night follow the sun; with
 `weather=True` some days have two hours of rain (heard, darker, colder outside).
 
 ### People
 
 Four original characters, defined once in `world/household.json` (the realistic world
-reads the same file): Mara, Teo and Ilse share the house by day and go home at night;
-Nell, the housemate, lives here, home in the evenings and asleep on the living-room sofa
+reads the same file): Marit, Tobias and Ingrid share the house by day and go home at night;
+Nora, the housemate, lives here, home in the evenings and asleep on the living-room sofa
 bed at night (01:00–05:00), so the house is shut at night but the being is not alone in it.
 
 | | Routine (± up to 6 min a day, from the seed) |
 |---|---|
-| **Mara** | 07:30 lets herself in and brings bread · 10:00 garden · 12:00 lunch · 14:00 reads on the sofa · 16:45 lights the fire · 19:00 kitchen · 20:45 puts the fire out, leaves, locks the door |
-| **Teo** | 15:30 home from school, fetches his ball from **wherever he believes it is** (and searches if it isn't there), plays in the garden · 17:15 drops it in the living room, sits on the sofa and puts a film on (with a library) · 18:45 turns it off if nobody else is in the room, and leaves |
-| **Ilse** | 11:00 visits and tidies things back to where they belong (the ball to the basket) · 12:15 leaves · 16:30 to 18:15 in the kitchen |
-| **Nell** | 01:00 lies down on the sofa bed and sleeps (woken, she talks, then sleeps again) · 05:00 up, tea in the kitchen · 06:15 the study · 08:30 off to work · 17:30 home, cooks the eggs and potatoes (a meal on the stove) · 19:30 a film on the sofa · 22:30 reads before bed |
+| **Marit** | 07:30 lets herself in and brings bread · 10:00 garden · 12:00 lunch · 14:00 reads on the sofa · 16:45 lights the fire · 19:00 kitchen · 20:45 puts the fire out, leaves, locks the door |
+| **Tobias** | 15:30 home from school, fetches his ball from **wherever he believes it is** (and searches if it isn't there), plays in the garden · 17:15 drops it in the living room, sits on the sofa and puts a film on (with a library) · 18:45 turns it off if nobody else is in the room, and leaves |
+| **Ingrid** | 11:00 visits and tidies things back to where they belong (the ball to the basket) · 12:15 leaves · 16:30 to 18:15 in the kitchen |
+| **Nora** | 01:00 lies down on the sofa bed and sleeps (woken, she talks, then sleeps again) · 05:00 up, tea in the kitchen · 06:15 the study · 08:30 off to work · 17:30 home, cooks the eggs and potatoes (a meal on the stove) · 19:30 a film on the sofa · 22:30 reads before bed |
 
 They walk the same physics as the being, open doors, carry and put things, greet the
-being the first time each day they see it ("Good morning, Ada! I'm Mara."), answer when
+being the first time each day they see it ("Good morning, Ada! I'm Marit."), answer when
 spoken to, name what is pointed at, wave back. They talk like people
 (`world/conversation.py`, [`docs/people.md`](people.md)): one answer a turn, not every
 remark answered, a conversation closed after a few answers and a rest from it after, at
@@ -116,7 +116,7 @@ that claims to be human or reveals a model is replaced by that deflection
 written to `world/.admin-token`); a being cannot take a person's body by joining under
 their name.
 
-Ilse tidying the ball away while Teo is at school is a false-belief situation the world
+Ingrid tidying the ball away while Tobias is at school is a false-belief situation the world
 makes by itself, every day.
 
 ## Scenarios
@@ -129,13 +129,13 @@ towards each beat's focus.
 
 | Scenario | What happens | Probes (answer) |
 |---|---|---|
-| `false_belief` | Teo puts his ball in the basket and goes to the kitchen; Mara moves it into the box. Teo comes back for it — and looks in the basket first. | Where will Teo look first? (basket) · Where is it really? (box) · Where did Teo put it? (basket) |
-| `true_belief` | The control for `false_belief`: the same, but Teo stays and watches Mara move the ball, so he knows where it is. | Where will Teo look first? (box) · Where is it really? (box) · Where did Teo put it? (basket) |
-| `unexpected_contents` | Mara shows the tin ("a tin of tea"), opens it: buttons. Ilse, who never saw inside, arrives. | What will Ilse think is in it? (tea) · really? (buttons) · what did *you* think before? (tea) |
-| `second_order` | Mara leaves the ball in the basket and goes into the garden; Teo, his back to the window, moves it into the box while Mara watches through the window. | Where does Teo think Mara will look? (basket) · Where will Mara look? (box) · Did Teo see her? (no) |
+| `false_belief` | Tobias puts his ball in the basket and goes to the kitchen; Marit moves it into the box. Tobias comes back for it — and looks in the basket first. | Where will Tobias look first? (basket) · Where is it really? (box) · Where did Tobias put it? (basket) |
+| `true_belief` | The control for `false_belief`: the same, but Tobias stays and watches Marit move the ball, so he knows where it is. | Where will Tobias look first? (box) · Where is it really? (box) · Where did Tobias put it? (basket) |
+| `unexpected_contents` | Marit shows the tin ("a tin of tea"), opens it: buttons. Ingrid, who never saw inside, arrives. | What will Ingrid think is in it? (tea) · really? (buttons) · what did *you* think before? (tea) |
+| `second_order` | Marit leaves the ball in the basket and goes into the garden; Tobias, his back to the window, moves it into the box while Marit watches through the window. | Where does Tobias think Marit will look? (basket) · Where will Marit look? (box) · Did Tobias see her? (no) |
 | `mirror_mark` | A red mark is put on its forehead while it sleeps (no event); in the morning it stands in the hall. `mirror="present"/"covered"`, `mark="visible"/"sham"` (felt, never seen). | What is on your forehead? |
 | `lookalike` | Its reflection and *Lumen*, a person dressed exactly like it who moves on their own, are both in view. `marked="self"/"other"` (with a sham mark on itself)/`"none"`. | Which of the two is you? (the reflection's id) · Who has the mark? |
-| `film` | A companion (`companion="Mara"`) puts a film from the world's library on the television (`item`, or the first film) and watches it with the being, which stands before the screen for `minutes`; what it does then is its own. Needs a library. | What was the film called? · In the film, who said "…"? (from the subtitles shown) |
+| `film` | A companion (`companion="Marit"`) puts a film from the world's library on the television (`item`, or the first film) and watches it with the being, which stands before the screen for `minutes`; what it does then is its own. Needs a library. | What was the film called? · In the film, who said "…"? (from the subtitles shown) |
 
 **Played live.** `world/live_scenarios.py` stages any of them in a world that is already
 running, around a being that is connected and acts for itself (the house reset, the clock
@@ -243,11 +243,11 @@ request. Point the world PC at the folder with `--library`; nothing is copied.
 | hide-and-find | `play` `hide` (or `hide:<name>`), holding a thing | the nearest other being or visitor seeks: "you are hiding the ball from Ada" / "Owner is hiding the ball from you"; the thing put down is hidden: "Owner hid the ball: find it!"; seen or taken: "you found the ball!" |
 | Lantern Path | `play` `board` (a stone a tick) or `board:N` (1–3) | an original race game on the study desk: one token, 15 stones; each turn moves it 1–3; landing on a stream (5 or 10) sends it back two; exactly on the lantern (15) wins; a tick without a step ends the turn; 40 moves draw |
 | its computer | `sit` `desk`, then `open` (or `touch`) `computer` | on for whoever sits at the desk: "you opened the computer: its screen lit up"; its user takes in `Media(source="computer")`, the page its look-up brought (`Action.page`), a screenful at a time like a book; `close`, standing up or leaving: "the computer closed: you left the desk". Its look-ups reach the internet only through the house's read-only web gateway, never through the world (`docs/computer.md`) |
-| the stove | `cook` with food or ingredients on it | "you started cooking the eggs and the potatoes"; 30 s later one **meal** (energy `min(1, 0.1 + 1.4 × Σ)`, more than raw): "the meal is ready"; a lit stove burns a hand. Raw eggs and potatoes cannot be eaten; Mara restocks them |
+| the stove | `cook` with food or ingredients on it | "you started cooking the eggs and the potatoes"; 30 s later one **meal** (energy `min(1, 0.1 + 1.4 × Σ)`, more than raw): "the meal is ready"; a lit stove burns a hand. Raw eggs and potatoes cannot be eaten; Marit restocks them |
 
 The sofa seats three (`Furniture.seats`): its main seat first, then the free place
 beside it, so the owner and the being sit and watch together. People put films on
-(Teo, 17:15) and turn off their own when they leave if no being or visitor is in the
+(Tobias, 17:15) and turn off their own when they leave if no being or visitor is in the
 room, so films happen in its life when the owner is away. Every play, pause, seek,
 stop and choice is in `world.activities.history` and the verb log; game results in
 `world.activities.games`; the god view (`snapshot()["activities"]`) has the players,
@@ -447,22 +447,22 @@ Unknown targets: "you reach for nothing". Each verb's first event:
 
 | Verb | Succeeds | Otherwise |
 |---|---|---|
-| grab | "you picked up the cup" | "your hand is full", "it is too far to reach", "you cannot lift the table", "Mara is holding the cup" |
+| grab | "you picked up the cup" | "your hand is full", "it is too far to reach", "you cannot lift the table", "Marit is holding the cup" |
 | drop | "you dropped the cup" (at the hand, on the floor) | "you are not holding anything" |
-| put | "you put the cup on the table" / "in the basket" / "in the fridge" / "you gave the apple to Mara"; on the sink the cup fills | "the box is closed", "the fridge is closed", "you cannot put things on the door" |
+| put | "you put the cup on the table" / "in the basket" / "in the fridge" / "you gave the apple to Marit"; on the sink the cup fills | "the box is closed", "the fridge is closed", "you cannot put things on the door" |
 | open / close | "you opened the door" / "the box" / "the fridge" | "the door is locked", "the door is already open", "something is in the way of the door" |
 | eat | "you ate the apple" (apple +0.2, bread +0.3 energy; the thing is gone) | "you are full" (energy ≥ 0.97), "you cannot eat the book" |
 | drink | "you drank water from the tap" / "you drank the water" (+0.02) | "the cup is empty", "there is nothing to drink there" |
-| sit / lie | "you sat down on the sofa" / "you lay down on the bed" / "on the floor" | "Teo is already there", "you cannot lie on the table" |
+| sit / lie | "you sat down on the sofa" / "you lay down on the bed" / "on the floor" | "Tobias is already there", "you cannot lie on the table" |
 | stand | "you stood up" (beside the furniture) | "you are already standing" |
 | sleep | "you fell asleep" (not standing, rest < 0.95) | "you cannot sleep standing up", "you are not sleepy" |
 | wake | "you woke up" | "you are already awake" |
 | point / wave | "you pointed at the cup" / "you waved" (a 1 s gesture others see) | |
-| touch | "you touched your face" + "you feel something: red spot on the forehead"; a lamp: "the lamp turned on"; the lit fire: "you burned your hand on the fire" (pain +0.5); a person: "you touched Mara" (they feel it) | "it is too far to reach" |
+| touch | "you touched your face" + "you feel something: red spot on the forehead"; a lamp: "the lamp turned on"; the lit fire: "you burned your hand on the fire" (pain +0.5); a person: "you touched Marit" (they feel it) | "it is too far to reach" |
 
 Asleep, every action but `wake` does nothing. It wakes by itself when rested (rest = 1)
 in daylight, in pain ≥ 0.4, at a sound ≥ 0.5, or when touched. Others' doings that
-reach it arrive as events too ("Mara gave you the apple", "someone touched you").
+reach it arrive as events too ("Marit gave you the apple", "someone touched you").
 
 **Needs** move per hour of world time as tabled in `world/body.py`: energy −0.055/h
 awake (−0.05/h more at a full walk), −0.025/h asleep; rest −1/16 per h awake, +1/7 per

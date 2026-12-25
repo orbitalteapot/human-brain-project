@@ -338,11 +338,11 @@ def _name_files(tmp_path: Path):
 def test_the_sanitiser_strips_names_emails_and_phones(tmp_path):
     registry, household, extra = _name_files(tmp_path)
     assert set(names_in(registry)) == {"Anna Berg", "Owner"}
-    assert set(names_in(household)) >= {"Mara", "Teo", "Ilse", "Nell"}
+    assert set(names_in(household)) >= {"Marit", "Tobias", "Ingrid", "Nora"}
     sanitiser = Sanitiser([registry, household, extra])
-    cleaned = sanitiser.clean("Did Anna's sister and Mara visit Jonas? Write to anna.berg@example.org or "
+    cleaned = sanitiser.clean("Did Anna's sister and Marit visit Jonas? Write to anna.berg@example.org or "
                               "call +44 20 7946 0958 or (555) 123-4567; Berg said 1999 and 2024-12-24. Kim!")
-    assert "Anna" not in cleaned.text and "Berg" not in cleaned.text and "Mara" not in cleaned.text
+    assert "Anna" not in cleaned.text and "Berg" not in cleaned.text and "Marit" not in cleaned.text
     assert "Jonas" not in cleaned.text and "Kim" not in cleaned.text and "@" not in cleaned.text
     assert "7946" not in cleaned.text and "4567" not in cleaned.text
     assert "1999" in cleaned.text and "2024-12-24" in cleaned.text            # years and dates stay
@@ -350,8 +350,8 @@ def test_the_sanitiser_strips_names_emails_and_phones(tmp_path):
     assert cleaned.removed == {"names": 5, "emails": 1, "phones": 2} and cleaned.changed
     assert sanitiser.clean("Annaberg and Berger").text == "Annaberg and Berger"   # not inside other words
     assert not sanitiser.clean("how do clouds form").changed
-    url = sanitiser.clean_url("https://Anna.example/wiki/Anna_Berg?q=call+Mara&x=1#Teo")
-    assert url.changed and "Anna.example" in url.text and "Mara" not in url.text and "Teo" not in url.text
+    url = sanitiser.clean_url("https://Anna.example/wiki/Anna_Berg?q=call+Marit&x=1#Tobias")
+    assert url.changed and "Anna.example" in url.text and "Marit" not in url.text and "Tobias" not in url.text
     assert "Anna_Berg" not in url.text
     # The names-only file the Spark's gateway reads (written from the registry): no forgotten names.
     out = write_names([registry, household, extra], tmp_path / "out" / "names.txt")
@@ -370,9 +370,9 @@ def test_names_are_stripped_before_a_look_up_leaves_the_house(servers, tmp_path)
     assert result["sanitised"] is True and result["removed"] == {"names": 2, "emails": 1}
     assert result["query"] == FakeSearx.asked[-1]["q"]
     FakeWeb.seen.clear()
-    opened = gateway.open(_url(servers, "/about?who=Mara"))
-    assert opened["sanitised"] is True and "Mara" not in opened["url"]
-    assert not any("Mara" in path for path, _ in FakeWeb.seen)
+    opened = gateway.open(_url(servers, "/about?who=Marit"))
+    assert opened["sanitised"] is True and "Marit" not in opened["url"]
+    assert not any("Marit" in path for path, _ in FakeWeb.seen)
     # the audit log keeps what left the house, never what was removed
     log = tmp_path / "web.jsonl"
     audited = _gateway(servers, names=[str(registry)], audit_log=str(log))

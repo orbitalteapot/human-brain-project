@@ -2,7 +2,7 @@
 
     python -m world.people_host --world ws://127.0.0.1:8800/ws                  # every person with a 'mind'
     python -m world.people_host --world ws://worldpc:8800/ws --mind http://192.168.1.40:8080/v1 \\
-        --model qwen2.5-1.5b-instruct --only Nell,Mara                         # a default endpoint for some
+        --model qwen2.5-1.5b-instruct --only Nora,Marit                         # a default endpoint for some
     python -m world.people_host --world ... --household world/household.json --memory world/.people
 
 Each person of the household (``world/household.json``) is driven by a small model — an

@@ -3,7 +3,7 @@
 The household is defined once, in ``world/household.json`` (``load_household``): role
 cards, routines, plans, the goals a model may choose, the rule about what they are, and
 each person's model endpoint. The realistic world reads the same file. Four people:
-Mara, Teo and Ilse by day, and Nell, the housemate, who lives here (evenings, nights on
+Marit, Tobias and Ingrid by day, and Nora, the housemate, who lives here (evenings, nights on
 the sofa bed). Each may be **hosted**: played by a small model through a person-runner
 (``world/people_host.py``); the world then runs the goals the model chooses with this
 module's own steps (``host_goal``), speaks its words through the guard about what they
@@ -42,7 +42,7 @@ start no conversation, put nothing on, and answer only the being), ``elsewhere``
 leave the session's room and keep out of it) or ``away`` (they walk out of the house and
 stay out); per person or all (``Person.set_mode``). A scenario's script outranks a mode.
 In ``quiet`` and ``elsewhere`` nobody talks over a visitor who is speaking near the being.
-Beings and visitors in a room someone leaves are told so (``"Mara left the living
+Beings and visitors in a room someone leaves are told so (``"Marit left the living
 room"``), as they would notice it.
 """
 
@@ -125,7 +125,7 @@ def character_of(card: Dict[str, object]) -> Character:
 
 def household(path: Optional[os.PathLike] = None) -> List[Character]:
     """The people of the house, from the household file (four original characters:
-    Mara, Teo and Ilse by day, and Nell, the housemate, evenings and nights)."""
+    Marit, Tobias and Ingrid by day, and Nora, the housemate, evenings and nights)."""
     return [character_of(card) for card in load_household(path).get("household", [])]
 
 

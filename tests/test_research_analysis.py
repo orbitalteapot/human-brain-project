@@ -35,7 +35,7 @@ from brain.research import synthetic  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 #: Names of people in the synthetic record (Zed is added by a test, unregistered).
-NAMES = ("Anna", "Ben", "Mara", "Zed")
+NAMES = ("Anna", "Ben", "Marit", "Zed")
 
 
 class Clock:
@@ -295,7 +295,7 @@ def _heard_from(root: Path) -> None:
         (30, "heard", {"text": "thank you for watching", "speaker": "Anna", "source": "speech",
                        "confidence": 0.21}, "Anna"),
         (31, "heard", {"text": "maybe", "speaker": "Anna", "source": "speech"}, "Anna"),      # no confidence given
-        (40, "heard", {"text": "tea?", "speaker": "Mara", "source": "household"}, "Mara"),
+        (40, "heard", {"text": "tea?", "speaker": "Marit", "source": "household"}, "Marit"),
         (50, "heard", {"text": "I typed this", "speaker": "Anna", "source": "typed"}, "Anna"),
         (52, "said", {"text": "I read it", "to": "Anna", "kind": "reply"}, "entity"),
         (60, "heard", {"text": "of all the gin joints", "speaker": "Rick", "media": True, "source": "world"}, ""),

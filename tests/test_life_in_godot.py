@@ -122,7 +122,7 @@ def test_a_life_in_the_godot_world(tmp_path):
             head.bias[ACTIONS.index("think")] -= 30.0
 
         # ---- its name: only its owner gives it one, and it keeps it
-        world.say_as("Mara", "your name is Bob")
+        world.say_as("Marit", "your name is Bob")
         living.run(6)
         assert living.identity.name is None
         owner.say("your name is Nova")
