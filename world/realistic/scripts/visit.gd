@@ -791,6 +791,7 @@ func _make_ui() -> void:
 	if args.has("research"):
 		help.text += ("\nResearch: F2 observer panel%s, F3 begin a session, F4 end it (twice)" % (" (off: blind)" if args.has("blind") else "") +
 			"\nF5 marker (then 1-9, or 0 to type one), F6 note")
+	help.visible = not args.has("screenshot")      # a picture for the docs: the help put away (F1)
 	layer.add_child(help)
 	if DisplayServer.get_name() != "headless":
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED

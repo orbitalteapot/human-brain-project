@@ -12,7 +12,8 @@ The core is chosen with ``--core``:
 
 An open core is what makes the capability real today. A scratch core is what makes it
 yours, and it will be markedly worse at answering until it has seen far more text
-than one GPU can deliver quickly. Both are supported deliberately; see the README.
+than one GPU can deliver quickly. Both are supported deliberately; see docs/films.md,
+"On borrowing weights".
 """
 
 from __future__ import annotations

@@ -1,6 +1,6 @@
 """Find the largest brain that actually fits, by measuring rather than guessing.
 
-Replaces a hand-maintained table in the README that was written for a different card.
+Replaces a hand-maintained table (now docs/hardware.md) that was written for a different card.
 
 Worth knowing before reading the output: filling VRAM with *parameters* is the wrong
 optimization here. Training state costs roughly 11 bytes per parameter (fp32 weights,

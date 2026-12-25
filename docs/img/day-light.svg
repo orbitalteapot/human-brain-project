@@ -1,0 +1,156 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="750" viewBox="0 0 960 750" role="img" aria-labelledby="t d"><title id="t">A day in its life</title><desc id="d">A 24-hour timeline of the being's day in its house in Oslo, from 05:00 to 05:00: it wakes at 05:00 and lives in the house; Marit brings fresh bread at 07:30, works in the garden, lights the fire at 16:45 and locks up at 20:45; Tobias comes after school at 15:30 and watches a film at 17:15; Ingrid visits at 11:00 and has coffee from 16:30; Nora has tea at 05:00, works in town from 08:30, cooks dinner at 17:30 and sleeps on the sofa bed from 01:00. The lamps are lit when the rooms are dark, from about four on a January afternoon. The being goes to bed at 01:00, and its night runs until 05:00: diary, relive, consolidate, practice, connect, tune, improve, then every change is checked, kept or undone.</desc><style>text{font-family:-apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;}</style>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#818b98"/></marker><pattern id="asleep" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#ffffff"/><line x1="0" y1="0" x2="0" y2="6" stroke="#818b98" stroke-width="2"/></pattern></defs>
+<rect x="0.5" y="0.5" width="959" height="749" rx="14" fill="#f6f8fa" stroke="#d1d9e0" stroke-width="1"/>
+<text x="32" y="46" font-size="24" font-weight="700" fill="#1f2328" text-anchor="start">A day in its life</text>
+<text x="32" y="72" font-size="14" fill="#59636e" text-anchor="start">The house's clock (Oslo), on 21 January. The household's days: world/household.json; its night: docs/night.md.</text>
+<line x1="178" y1="108" x2="178" y2="452" stroke="#d1d9e0" stroke-width="1"/>
+<text x="178" y="100" font-size="13" fill="#59636e" text-anchor="middle">05:00</text>
+<line x1="271.75" y1="108" x2="271.75" y2="452" stroke="#d1d9e0" stroke-width="1"/>
+<text x="271.75" y="100" font-size="13" fill="#59636e" text-anchor="middle">08:00</text>
+<line x1="365.5" y1="108" x2="365.5" y2="452" stroke="#d1d9e0" stroke-width="1"/>
+<text x="365.5" y="100" font-size="13" fill="#59636e" text-anchor="middle">11:00</text>
+<line x1="459.25" y1="108" x2="459.25" y2="452" stroke="#d1d9e0" stroke-width="1"/>
+<text x="459.25" y="100" font-size="13" fill="#59636e" text-anchor="middle">14:00</text>
+<line x1="553" y1="108" x2="553" y2="452" stroke="#d1d9e0" stroke-width="1"/>
+<text x="553" y="100" font-size="13" fill="#59636e" text-anchor="middle">17:00</text>
+<line x1="646.75" y1="108" x2="646.75" y2="452" stroke="#d1d9e0" stroke-width="1"/>
+<text x="646.75" y="100" font-size="13" fill="#59636e" text-anchor="middle">20:00</text>
+<line x1="740.5" y1="108" x2="740.5" y2="452" stroke="#d1d9e0" stroke-width="1"/>
+<text x="740.5" y="100" font-size="13" fill="#59636e" text-anchor="middle">23:00</text>
+<line x1="834.25" y1="108" x2="834.25" y2="452" stroke="#d1d9e0" stroke-width="1"/>
+<text x="834.25" y="100" font-size="13" fill="#59636e" text-anchor="middle">02:00</text>
+<line x1="928" y1="108" x2="928" y2="452" stroke="#d1d9e0" stroke-width="1"/>
+<text x="928" y="100" font-size="13" fill="#59636e" text-anchor="middle">05:00</text>
+<rect x="803" y="108" width="125" height="344" rx="6" fill="#2a3654" fill-opacity="0.1"/>
+<linearGradient id="sky" x1="0" x2="1" y1="0" y2="0"><stop offset="0.0000" stop-color="#2a3654" stop-opacity="1"/><stop offset="0.1208" stop-color="#2a3654" stop-opacity="1"/><stop offset="0.1667" stop-color="#7d93b8"/><stop offset="0.2208" stop-color="#cfe2f6" stop-opacity="1"/><stop offset="0.3583" stop-color="#cfe2f6" stop-opacity="1"/><stop offset="0.4250" stop-color="#7d93b8"/><stop offset="0.4833" stop-color="#2a3654" stop-opacity="1"/><stop offset="1.0000" stop-color="#2a3654" stop-opacity="1"/></linearGradient>
+<text x="32" y="134" font-size="14" font-weight="650" fill="#1f2328" text-anchor="start">Outside</text>
+<rect x="178" y="118" width="750" height="24" rx="12" fill="url(#sky)"/>
+<text x="221.75" y="134.5" font-size="13" fill="#f0f3f8" text-anchor="middle">dark</text>
+<text x="396.75" y="134.5" font-size="13" fill="#1f2328" text-anchor="middle">daylight</text>
+<text x="678" y="134.5" font-size="13" fill="#f0f3f8" text-anchor="middle">dark by four: whoever is in a dark room lights its lamp</text>
+<text x="32" y="183" font-size="15" font-weight="650" fill="#1f2328" text-anchor="start">The being</text>
+<text x="32" y="200" font-size="13" fill="#59636e" text-anchor="start">lives here</text>
+<rect x="178" y="172" width="625" height="12" rx="6" fill="#257de0"/>
+<rect x="803" y="172" width="125" height="12" rx="6" fill="#2a3654" stroke="#257de0" stroke-width="1.5"/>
+<circle cx="179.562" cy="178" r="3.2" fill="#ffffff" stroke="#1f2328" stroke-width="1.2"/>
+<text x="176.562" y="166" font-size="13" fill="#1f2328" text-anchor="start">wakes, gets up</text>
+<circle cx="259.25" cy="178" r="3.2" fill="#ffffff" stroke="#1f2328" stroke-width="1.2"/>
+<text x="256.25" y="200" font-size="13" fill="#59636e" text-anchor="start">lives: looks, walks, eats, plays, watches, asks</text>
+<circle cx="409.25" cy="178" r="3.2" fill="#ffffff" stroke="#1f2328" stroke-width="1.2"/>
+<text x="406.25" y="166" font-size="13" fill="#1f2328" text-anchor="start">visited: you, researchers (any time)</text>
+<circle cx="803" cy="178" r="3.2" fill="#ffffff" stroke="#1f2328" stroke-width="1.2"/>
+<text x="800" y="166" font-size="13" fill="#1f2328" text-anchor="start">to bed</text>
+<circle cx="807.687" cy="178" r="3.2" fill="#ffffff" stroke="#1f2328" stroke-width="1.2"/>
+<text x="804.687" y="200" font-size="13" fill="#59636e" text-anchor="start">asleep: its night</text>
+<text x="32" y="241" font-size="15" font-weight="650" fill="#1f2328" text-anchor="start">Marit</text>
+<text x="32" y="258" font-size="13" fill="#59636e" text-anchor="start">keeps the house</text>
+<rect x="256.125" y="230" width="414.062" height="12" rx="6" fill="#00b894"/>
+<circle cx="256.125" cy="236" r="3.2" fill="#ffffff" stroke="#1f2328" stroke-width="1.2"/>
+<text x="253.125" y="224" font-size="13" fill="#1f2328" text-anchor="start">fresh bread</text>
+<circle cx="334.25" cy="236" r="3.2" fill="#ffffff" stroke="#1f2328" stroke-width="1.2"/>
+<text x="331.25" y="258" font-size="13" fill="#59636e" text-anchor="start">garden</text>
+<circle cx="396.75" cy="236" r="3.2" fill="#ffffff" stroke="#1f2328" stroke-width="1.2"/>
+<text x="393.75" y="224" font-size="13" fill="#1f2328" text-anchor="start">lunch</text>
+<circle cx="459.25" cy="236" r="3.2" fill="#ffffff" stroke="#1f2328" stroke-width="1.2"/>
+<text x="456.25" y="258" font-size="13" fill="#59636e" text-anchor="start">reads</text>
+<circle cx="545.188" cy="236" r="3.2" fill="#ffffff" stroke="#1f2328" stroke-width="1.2"/>
+<text x="542.188" y="224" font-size="13" fill="#1f2328" text-anchor="start">lights the fire</text>
+<circle cx="615.5" cy="236" r="3.2" fill="#ffffff" stroke="#1f2328" stroke-width="1.2"/>
+<text x="612.5" y="258" font-size="13" fill="#59636e" text-anchor="start">kitchen</text>
+<circle cx="670.188" cy="236" r="3.2" fill="#ffffff" stroke="#1f2328" stroke-width="1.2"/>
+<text x="667.188" y="224" font-size="13" fill="#1f2328" text-anchor="start">locks up</text>
+<text x="32" y="299" font-size="15" font-weight="650" fill="#1f2328" text-anchor="start">Tobias</text>
+<text x="32" y="316" font-size="13" fill="#59636e" text-anchor="start">nine, down the road</text>
+<rect x="506.125" y="288" width="101.562" height="12" rx="6" fill="#f47230"/>
+<circle cx="506.125" cy="294" r="3.2" fill="#ffffff" stroke="#1f2328" stroke-width="1.2"/>
+<text x="503.125" y="282" font-size="13" fill="#1f2328" text-anchor="start">after school: ball in the garden</text>
+<circle cx="560.812" cy="294" r="3.2" fill="#ffffff" stroke="#1f2328" stroke-width="1.2"/>
+<text x="557.812" y="316" font-size="13" fill="#59636e" text-anchor="start">a film on the sofa</text>
+<text x="32" y="357" font-size="15" font-weight="650" fill="#1f2328" text-anchor="start">Ingrid</text>
+<text x="32" y="374" font-size="13" fill="#59636e" text-anchor="start">the neighbour</text>
+<rect x="365.5" y="346" width="39.0625" height="12" rx="6" fill="#6a4ce2"/>
+<rect x="537.375" y="346" width="54.6875" height="12" rx="6" fill="#6a4ce2"/>
+<circle cx="365.5" cy="352" r="3.2" fill="#ffffff" stroke="#1f2328" stroke-width="1.2"/>
+<text x="362.5" y="340" font-size="13" fill="#1f2328" text-anchor="start">visits, tidies</text>
+<circle cx="537.375" cy="352" r="3.2" fill="#ffffff" stroke="#1f2328" stroke-width="1.2"/>
+<text x="534.375" y="340" font-size="13" fill="#1f2328" text-anchor="start">coffee in the kitchen</text>
+<text x="32" y="415" font-size="15" font-weight="650" fill="#1f2328" text-anchor="start">Nora</text>
+<text x="32" y="432" font-size="13" fill="#59636e" text-anchor="start">the housemate</text>
+<rect x="178" y="404" width="109.375" height="12" rx="6" fill="#f2a600"/>
+<rect x="288.375" y="405" width="279.25" height="10" rx="5" fill="none" stroke="#f2a600" stroke-width="1.5" stroke-dasharray="5 4"/>
+<rect x="568.625" y="404" width="234.375" height="12" rx="6" fill="#f2a600"/>
+<rect x="803" y="404" width="125" height="12" rx="6" fill="url(#asleep)" stroke="#f2a600" stroke-width="1.2"/>
+<circle cx="179.562" cy="410" r="3.2" fill="#ffffff" stroke="#1f2328" stroke-width="1.2"/>
+<text x="176.562" y="398" font-size="13" fill="#1f2328" text-anchor="start">tea</text>
+<circle cx="217.062" cy="410" r="3.2" fill="#ffffff" stroke="#1f2328" stroke-width="1.2"/>
+<text x="214.062" y="432" font-size="13" fill="#59636e" text-anchor="start">study</text>
+<circle cx="309.25" cy="410" r="3.2" fill="#ffffff" stroke="#1f2328" stroke-width="1.2"/>
+<text x="306.25" y="398" font-size="13" fill="#1f2328" text-anchor="start">at work in town: fixes bicycles</text>
+<circle cx="568.625" cy="410" r="3.2" fill="#ffffff" stroke="#1f2328" stroke-width="1.2"/>
+<text x="565.625" y="432" font-size="13" fill="#59636e" text-anchor="start">cooks dinner</text>
+<circle cx="631.125" cy="410" r="3.2" fill="#ffffff" stroke="#1f2328" stroke-width="1.2"/>
+<text x="628.125" y="398" font-size="13" fill="#1f2328" text-anchor="start">a film</text>
+<circle cx="724.875" cy="410" r="3.2" fill="#ffffff" stroke="#1f2328" stroke-width="1.2"/>
+<text x="721.875" y="432" font-size="13" fill="#59636e" text-anchor="start">reads</text>
+<circle cx="807.687" cy="410" r="3.2" fill="#ffffff" stroke="#1f2328" stroke-width="1.2"/>
+<text x="804.687" y="432" font-size="13" fill="#59636e" text-anchor="start">asleep on the sofa bed</text>
+<path d="M865.5,448 L865.5,474" fill="none" stroke="#818b98" stroke-width="1.5" marker-end="url(#arrow)" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="32" y="494" font-size="17" font-weight="700" fill="#1f2328" text-anchor="start">The night, 01:00–05:00: it sleeps, and learns from the day</text>
+<text x="32" y="516" font-size="13" fill="#59636e" text-anchor="start">Each phase gets its share of the time left. Every change is measured that night, and kept or undone before 05:00.</text>
+<rect x="32" y="532" width="215" height="82" rx="10" fill="#ffffff" stroke="#d1d9e0" stroke-width="1"/>
+<rect x="33" y="542" width="4" height="62" rx="2" fill="#2a3654"/>
+<text x="46" y="557" font-size="15" font-weight="650" fill="#1f2328" text-anchor="start">1  diary</text>
+<text x="46" y="579" font-size="13" fill="#59636e" text-anchor="start">the day, written from</text>
+<text x="46" y="597" font-size="13" fill="#59636e" text-anchor="start">its life memory</text>
+<rect x="259" y="532" width="215" height="82" rx="10" fill="#ffffff" stroke="#d1d9e0" stroke-width="1"/>
+<rect x="260" y="542" width="4" height="62" rx="2" fill="#2a3654"/>
+<text x="273" y="557" font-size="15" font-weight="650" fill="#1f2328" text-anchor="start">2  relive</text>
+<text x="273" y="579" font-size="13" fill="#59636e" text-anchor="start">the day, replayed</text>
+<text x="273" y="597" font-size="13" fill="#59636e" text-anchor="start">through the world</text>
+<rect x="486" y="532" width="215" height="82" rx="10" fill="#ffffff" stroke="#d1d9e0" stroke-width="1"/>
+<rect x="487" y="542" width="4" height="62" rx="2" fill="#2a3654"/>
+<text x="500" y="557" font-size="15" font-weight="650" fill="#1f2328" text-anchor="start">3  consolidate</text>
+<text x="689" y="557" font-size="13" fill="#59636e" text-anchor="end">20%</text>
+<text x="500" y="579" font-size="13" fill="#59636e" text-anchor="start">what it was told,</text>
+<text x="500" y="597" font-size="13" fill="#59636e" text-anchor="start">into its weights</text>
+<rect x="713" y="532" width="215" height="82" rx="10" fill="#ffffff" stroke="#d1d9e0" stroke-width="1"/>
+<rect x="714" y="542" width="4" height="62" rx="2" fill="#2a3654"/>
+<text x="727" y="557" font-size="15" font-weight="650" fill="#1f2328" text-anchor="start">4  practice</text>
+<text x="916" y="557" font-size="13" fill="#59636e" text-anchor="end">25%</text>
+<text x="727" y="579" font-size="13" fill="#59636e" text-anchor="start">checkable questions,</text>
+<text x="727" y="597" font-size="13" fill="#59636e" text-anchor="start">then the right answers</text>
+<rect x="32" y="626" width="215" height="82" rx="10" fill="#ffffff" stroke="#d1d9e0" stroke-width="1"/>
+<rect x="33" y="636" width="4" height="62" rx="2" fill="#2a3654"/>
+<text x="46" y="651" font-size="15" font-weight="650" fill="#1f2328" text-anchor="start">5  connect</text>
+<text x="235" y="651" font-size="13" fill="#59636e" text-anchor="end">25%</text>
+<text x="46" y="673" font-size="13" fill="#59636e" text-anchor="start">new connections where</text>
+<text x="46" y="691" font-size="13" fill="#59636e" text-anchor="start">the day says they help</text>
+<rect x="259" y="626" width="215" height="82" rx="10" fill="#ffffff" stroke="#d1d9e0" stroke-width="1"/>
+<rect x="260" y="636" width="4" height="62" rx="2" fill="#2a3654"/>
+<text x="273" y="651" font-size="15" font-weight="650" fill="#1f2328" text-anchor="start">6  tune</text>
+<text x="462" y="651" font-size="13" fill="#59636e" text-anchor="end">15%</text>
+<text x="273" y="673" font-size="13" fill="#59636e" text-anchor="start">trains its core,</text>
+<text x="273" y="691" font-size="13" fill="#59636e" text-anchor="start">or grows it a layer</text>
+<rect x="486" y="626" width="215" height="82" rx="10" fill="#ffffff" stroke="#d1d9e0" stroke-width="1"/>
+<rect x="487" y="636" width="4" height="62" rx="2" fill="#2a3654"/>
+<text x="500" y="651" font-size="15" font-weight="650" fill="#1f2328" text-anchor="start">7  improve</text>
+<text x="689" y="651" font-size="13" fill="#59636e" text-anchor="end">15%</text>
+<text x="500" y="673" font-size="13" fill="#59636e" text-anchor="start">its weakest skill; a change</text>
+<text x="500" y="691" font-size="13" fill="#59636e" text-anchor="start">to its code, through the gate</text>
+<rect x="713" y="626" width="215" height="82" rx="10" fill="#ffffff" stroke="#d1d9e0" stroke-width="1"/>
+<rect x="714" y="636" width="4" height="62" rx="2" fill="#2a3654"/>
+<text x="727" y="651" font-size="15" font-weight="650" fill="#1f2328" text-anchor="start">8  measure and save</text>
+<text x="727" y="673" font-size="13" fill="#59636e" text-anchor="start">the last 15 minutes,</text>
+<text x="727" y="691" font-size="13" fill="#59636e" text-anchor="start">kept for it</text>
+<rect x="32" y="722" width="12" height="12" rx="3" fill="#257de0"/>
+<text x="50" y="732" font-size="13" fill="#59636e" text-anchor="start">the being</text>
+<rect x="130.1" y="722" width="12" height="12" rx="3" fill="#00b894"/>
+<text x="148.1" y="732" font-size="13" fill="#59636e" text-anchor="start">Marit</text>
+<rect x="200.6" y="722" width="12" height="12" rx="3" fill="#f47230"/>
+<text x="218.6" y="732" font-size="13" fill="#59636e" text-anchor="start">Tobias</text>
+<rect x="278" y="722" width="12" height="12" rx="3" fill="#6a4ce2"/>
+<text x="296" y="732" font-size="13" fill="#59636e" text-anchor="start">Ingrid</text>
+<rect x="355.4" y="722" width="12" height="12" rx="3" fill="#f2a600"/>
+<text x="373.4" y="732" font-size="13" fill="#59636e" text-anchor="start">Nora</text>
+<text x="928" y="732" font-size="13" fill="#59636e" text-anchor="end">solid: in the house · dashed: away · hatched: asleep</text>
+</svg>
