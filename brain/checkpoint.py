@@ -264,8 +264,12 @@ def drop_mismatched_moments(optimizer) -> int:
     ``Optimizer.load_state_dict`` checks group sizes, never tensor shapes, so a moment
     for a parameter that has since grown loads silently and then fails at the first
     step — or, worse, broadcasts. Dropping it restarts that one parameter's statistics
-    and leaves every other parameter's intact.
+    and leaves every other parameter's intact. Moments in another optimizer backend's form
+    are then rewritten in this one's (``optim.adopt_moments``). Returns how many parameters
+    start fresh.
     """
+    from .optim import adopt_moments
+
     dropped = 0
     keys = ("exp_avg", "exp_avg_sq", "state1", "state2", "momentum_buffer")
     for group in optimizer.param_groups:
@@ -279,7 +283,13 @@ def drop_mismatched_moments(optimizer) -> int:
                     optimizer.state.pop(parameter)
                     dropped += 1
                     break
-    return dropped
+    # Moments another optimizer backend wrote (bitsandbytes' on one machine, torch's on one
+    # without it) are rewritten in this one's form; they would fail its first step otherwise.
+    rewritten, unreadable = adopt_moments(optimizer)
+    if rewritten:
+        print(f"Optimizer moments of {rewritten} parameter(s) came from another optimizer backend; "
+              f"carried into this one's form.")
+    return dropped + unreadable
 
 
 def load_compatible(model: nn.Module, state_dict: Dict[str, torch.Tensor]) -> Tuple[int, List[str], List[str]]:

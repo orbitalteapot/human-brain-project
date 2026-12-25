@@ -14,7 +14,7 @@ instead of 8. Weights and compute stay in fp32/bf16.
 
 from __future__ import annotations
 
-from typing import Iterable, List, Tuple
+from typing import Iterable, List, Optional, Tuple
 
 import torch
 import torch.nn as nn
@@ -107,3 +107,137 @@ def detach_parameters(trainer, params) -> None:
         trainer._trainable = [p for p in trainer._trainable if id(p) not in gone]
     if hasattr(trainer, "_name_groups"):
         trainer._group_names = trainer._name_groups(trainer.optimizer.param_groups)
+
+
+# ------------------------------------------------- moments across optimizer backends
+# Which backend a machine gets depends on what is installed there: bitsandbytes has wheels for
+# x86_64 and none for arm64 (the Spark), so a brain saved on one machine is often loaded on a
+# machine whose optimizer keeps its moments in another form. Each backend names a parameter's
+# two Adam moments its own way:
+#
+# * torch's AdamW: "exp_avg" and "exp_avg_sq", in the parameter's dtype ("step" a tensor);
+#   torchao's 8-bit AdamW the same names, as quantized tensors of its own;
+# * bitsandbytes: "state1" and "state2" ("step" an int) — 8-bit codes (uint8) into "qmap1" and
+#   "qmap2", each block of the parameter scaled by "absmax1"/"absmax2" (by "max1"/"max2" for
+#   the whole parameter before block-wise quantization), or fp32 for a parameter too small to
+#   quantize (no "qmap1" then). Its ``state_dict`` puts all but "step" under one key of their
+#   own (BNB_WRAPPED), and torch's ``load_state_dict`` turns the codes into floats.
+#
+# ``Optimizer.load_state_dict`` takes either without a word, and the first step then fails
+# (KeyError: 'exp_avg', or 'state1'). ``adopt_moments`` rewrites what was loaded in the
+# optimizer's own form, so every parameter keeps its moments wherever it is trained next.
+
+#: Where bitsandbytes' ``state_dict`` keeps a parameter's quantized state.
+BNB_WRAPPED = "__bnb_optimizer_quant_state__"
+
+
+def _bitsandbytes(optimizer) -> bool:
+    return type(optimizer).__module__.startswith("bitsandbytes") and hasattr(optimizer, "init_state")
+
+
+def _blocksize(numel: int, blocks: int) -> int:
+    """The block size an 8-bit state of ``numel`` codes and ``blocks`` scales was made with:
+    bitsandbytes' 256, else the power of two that gives that many blocks."""
+    if blocks <= 1:
+        return max(numel, 1)
+    if -(-numel // 256) == blocks:
+        return 256
+    size = 1
+    while -(-numel // size) > blocks:
+        size *= 2
+    return size
+
+
+def _dequantized(codes: torch.Tensor, qmap, scale) -> Optional[torch.Tensor]:
+    if qmap is None:                                    # fp32 state: the moments themselves
+        return codes.detach().float() if codes.is_floating_point() else None
+    if scale is None:
+        return None
+    flat = qmap.float().to(codes.device)[codes.reshape(-1).long()]
+    scale = scale.float().reshape(-1).to(codes.device)
+    per = scale.repeat_interleave(_blocksize(flat.numel(), scale.numel()))[:flat.numel()]
+    return (flat * per).reshape(codes.shape)
+
+
+def _quantized(values: torch.Tensor, qmap: torch.Tensor, scale: torch.Tensor) -> torch.Tensor:
+    """``values`` as codes into the sorted ``qmap``, block by block as ``scale`` is laid out;
+    ``scale`` is filled with each block's largest magnitude."""
+    flat = values.detach().float().reshape(-1)
+    size = _blocksize(flat.numel(), scale.numel())
+    padded = torch.zeros(scale.numel() * size, device=flat.device)
+    padded[:flat.numel()] = flat
+    blocks = padded.reshape(scale.numel(), size)
+    largest = blocks.abs().amax(dim=1)
+    scale.copy_(largest.to(scale.dtype))
+    normal = (blocks / largest.clamp_min(torch.finfo(torch.float32).tiny)[:, None]).reshape(-1)
+    table = qmap.float().to(flat.device)
+    codes = torch.bucketize(normal, (table[1:] + table[:-1]) / 2)
+    return codes[:flat.numel()].to(torch.uint8).reshape(values.shape)
+
+
+def adam_moments(entry) -> Optional[Tuple[torch.Tensor, torch.Tensor, float]]:
+    """A parameter's first and second Adam moments, in fp32, and its step count, whichever
+    backend wrote ``entry`` (one parameter's optimizer state); None if it holds none."""
+    if not isinstance(entry, dict):
+        return None
+    if isinstance(entry.get(BNB_WRAPPED), dict):
+        entry = {**{k: v for k, v in entry.items() if k != BNB_WRAPPED}, **entry[BNB_WRAPPED]}
+    if "exp_avg" in entry and "exp_avg_sq" in entry:
+        first, second = (entry[k].dequantize().detach().float() for k in ("exp_avg", "exp_avg_sq"))
+    elif "state1" in entry and "state2" in entry:
+        first = _dequantized(entry["state1"], entry.get("qmap1"), entry.get("absmax1", entry.get("max1")))
+        second = _dequantized(entry["state2"], entry.get("qmap2"), entry.get("absmax2", entry.get("max2")))
+        if first is None or second is None:
+            return None
+    else:
+        return None
+    step = entry.get("step", 0)
+    return first, second, float(step.item() if torch.is_tensor(step) else step)
+
+
+def _own_form(optimizer, group: dict, gindex: int, pindex: int, parameter, moments) -> dict:
+    first, second, step = moments
+    first = first.reshape(parameter.shape).to(parameter.device)
+    second = second.reshape(parameter.shape).to(parameter.device)
+    if _bitsandbytes(optimizer):
+        optimizer.state[parameter] = {}
+        optimizer.init_state(group, parameter, gindex, pindex)       # its own buffers, as it makes them
+        state = optimizer.state[parameter]
+        for key, values in (("1", first), ("2", second)):
+            buffer = state["state" + key]
+            if buffer.dtype == torch.uint8:
+                buffer.copy_(_quantized(values, state["qmap" + key], state["absmax" + key]))
+            else:
+                buffer.copy_(values.to(buffer.dtype))
+        state["step"] = int(round(step))
+        return state
+    on_device = group.get("capturable") or group.get("fused")
+    state = {"step": torch.tensor(step, dtype=torch.get_default_dtype(),
+                                  device=parameter.device if on_device else "cpu"),
+             "exp_avg": first.to(parameter.dtype), "exp_avg_sq": second.to(parameter.dtype)}
+    if group.get("amsgrad"):
+        state["max_exp_avg_sq"] = state["exp_avg_sq"].clone()
+    return state
+
+
+def adopt_moments(optimizer) -> Tuple[int, int]:
+    """Every parameter's loaded moments in ``optimizer``'s own form (see above): rewritten
+    from another backend's where they came from one, left as they are where they did not.
+    Returns (rewritten, dropped): a state no backend here can read starts fresh."""
+    own = "state1" if _bitsandbytes(optimizer) else "exp_avg"
+    rewritten = dropped = 0
+    for gindex, group in enumerate(optimizer.param_groups):
+        for pindex, parameter in enumerate(group["params"]):
+            entry = optimizer.state.get(parameter)
+            if not entry or own in entry or not ({"exp_avg", "state1", BNB_WRAPPED} & set(entry)):
+                continue
+            moments = adam_moments(entry)
+            try:
+                if moments is None or moments[0].numel() != parameter.numel():
+                    raise ValueError("unreadable moments")
+                optimizer.state[parameter] = _own_form(optimizer, group, gindex, pindex, parameter, moments)
+                rewritten += 1
+            except Exception:
+                optimizer.state.pop(parameter, None)
+                dropped += 1
+    return rewritten, dropped

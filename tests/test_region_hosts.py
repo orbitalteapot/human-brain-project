@@ -61,6 +61,10 @@ def tiny(**changes) -> Config:
         text_tokens=32, param_dtype="fp32", sequence_length=WINDOWS,
         negative_queue_size=64, warmup_steps=2, lifetime_experience_hours=1.0,
         dropout=0.0, visual_mask_ratio=0.0, audio_mask_ratio=0.0, introspection_rate=0.0,
+        # Adam's moments in fp32 on every side, wherever bitsandbytes is installed too: the
+        # tests compare them (through them, the gradients) to within float noise, and noise
+        # that small can flip an 8-bit code by a whole step.
+        use_8bit_optimizer=False,
     )
     return dataclasses.replace(cfg, **changes)
 
@@ -188,12 +192,13 @@ def moments(trainer) -> dict:
     optimizer state as a checkpoint would hold it. After a step it is a fixed linear
     function of the gradients, so comparing it compares the gradients themselves —
     the ones on the host included, which never leave it otherwise."""
+    from brain.optim import adam_moments
     from brain.regionparallel import assemble
 
     _, _, optimizer = trainer._whole_state()
     names = [n for group in assemble.layout(trainer.cfg) for n in group]
-    return {names[i]: entry["exp_avg"].clone()
-            for i, entry in optimizer["state"].items() if "exp_avg" in entry}
+    found = {names[i]: adam_moments(entry) for i, entry in optimizer["state"].items()}
+    return {name: kept[0] for name, kept in found.items() if kept is not None}
 
 
 def assert_same_training(reference, apart):
