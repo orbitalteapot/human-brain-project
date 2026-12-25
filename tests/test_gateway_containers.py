@@ -75,8 +75,12 @@ def house(tmp_path):
     names = []
 
     def run(name, *args):
+        """A container of the test's: its options, then IMAGE, then its command (the image's own
+        entry point, entry.sh, is passed over: the command's first word is the entry point)."""
+        at = args.index(IMAGE)
         names.append(f"{tag}-{name}")
-        docker("run", "-d", "--name", f"{tag}-{name}", *args)
+        docker("run", "-d", "--name", f"{tag}-{name}", *args[:at], "--entrypoint", args[at + 1], IMAGE,
+               *args[at + 2:])
 
     try:
         # The gateway PC's namespace and its wall (as compose.gateway.yaml: the Spark's address, the port).

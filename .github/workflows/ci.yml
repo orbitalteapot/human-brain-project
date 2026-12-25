@@ -145,12 +145,12 @@ jobs:
             sudo install -D -m 0644 deploy/container/apparmor-hbp-life /etc/apparmor.d/hbp-life
             sudo apparmor_parser -r /etc/apparmor.d/hbp-life
           fi
-      - name: The containers, for real (tests/test_containers.py, tests/test_selfchange_container.py)
+      - name: The containers, for real (tests/test_containers.py, tests/test_selfchange_container.py, tests/test_gateway_containers.py)
         env:
           HBP_DOCKER_TESTS: "1"
         run: |
           python -m pytest -q -rs --durations=25 --basetemp="$RUNNER_TEMP/pt" --junitxml=junit-docker.xml \
-            tests/test_containers.py tests/test_selfchange_container.py
+            tests/test_containers.py tests/test_selfchange_container.py tests/test_gateway_containers.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
