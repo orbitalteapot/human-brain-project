@@ -15,23 +15,29 @@ What the owner decided:
 | When | whenever it is at its computer, with no permission asked for each look-up |
 | During research sessions | available too; the record shows each look-up, and a protocol may switch it off |
 | What is kept | every look-up, in the research record |
+| Where it runs | on one of your PCs, the 32 GB GPU PC by default, not the Spark: the Spark and the other machines are cut off the internet after set-up ("Where it runs", below) |
 
 ## How it works
 
 ```
- the being (hbp-life)                       hbp-web                         hbp-searxng
- ┌──────────────────────────┐  Unix socket  ┌──────────────────────┐  Unix   ┌──────────┐
- │ Mind: use_tool           │──────────────▶│ web gateway          │────────▶│ SearXNG  │──▶ search engines
- │   look_up / open_page    │ SO_PEERCRED:  │ names stripped,      │ socket  │ safe     │
- │ (only at its computer)   │ the life and  │ private refused,     │         │ search 2 │
- │                          │ the owner     │ blocklist, robots,   │──────────────────────▶ public web pages
- │ Action.page ─▶ the world │               │ limits; audit log    │  (GET, text only)
- └──────────┬───────────────┘               └──────────────────────┘
-            │ ws (home network only)
- ┌──────────▼───────────────┐
- │ the world: the screen    │  Media(source="computer") ─▶ it reads it like a book
- └──────────────────────────┘
+ ── the Spark (no internet) ─────────────────────────────    ── the gateway PC (the 32 GB GPU PC) ──────────
+ the being (hbp-life)          web-relay (hbp-web)              web-net: the public internet only
+ ┌───────────────────────┐Unix ┌─────────────────────┐  door   ┌──────────────────────┐ Unix ┌──────────┐
+ │ Mind: use_tool        │────▶│ names, emails and   │────────▶│ web gateway          │─────▶│ SearXNG  │──▶ engines
+ │  look_up / open_page  │sock │ phones stripped,    │ TLS 1.3 │ the Spark's address  │ sock │ safe     │
+ │ (only at its computer)│SO_  │ your blocklist,     │ with a  │ alone; private       │      │ search 2 │
+ │                       │PEER │ home addresses      │ pre-    │ refused, blocklist,  │──────────────────▶ web pages
+ │ Action.page ─▶ world  │CRED │ refused; audit log  │ shared  │ robots, limits; no   │ (GET, text only)
+ └──────────┬────────────┘     └─────────────────────┘ key     │ query in its log     │
+            │ ws (through the door, home network only)  :47480 └──────────────────────┘
+ ┌──────────▼────────────┐
+ │ the world: its screen │  Media(source="computer") ─▶ it reads it like a book
+ └───────────────────────┘
 ```
+
+On one machine (`./hbp setup all`), or with the gateway on the Spark itself (`./hbp setup
+spark gateway`), there is no relay: the life asks the gateway on its socket directly, as the
+picture had it before.
 
 1. **It sits at the desk and opens the computer** (`sit` `desk`, then `open` or `touch`
    `computer`; in both worlds). The computer is open for whoever sits at it; standing up,
@@ -49,7 +55,8 @@ What the owner decided:
    (curiosity), else the goal it is pursuing (its want). Alone with a results page and no
    voice, it opens the next result it has not opened.
 3. **The gateway does the look-up** (`world/web_gateway.py`), under its own rules (below),
-   while the being goes on living. The look-up is asked on a thread of its own, so the
+   while the being goes on living. Its client asks the gateway's socket on the Spark, where the
+   web relay answers: it strips the names there and asks the gateway PC ("Where it runs"). The look-up is asked on a thread of its own, so the
    world's tick never waits for the internet (a page may take the gateway 20 s): the tool
    answers the Mind at once ("your computer is looking up 'how clouds form': the results
    will be on its screen"), and the being keeps seeing, hearing, moving and talking. One
@@ -77,11 +84,49 @@ page goes on it with the next action, and the observation carries it, at reading
 real screen at the desk shows the same when the robot's configuration names one
 (`[computer] screen`). Nothing moves for it, and the bridge never reaches the internet.
 
+## Where it runs
+
+**On one of your PCs, not the Spark** (your decision): the 32 GB GPU PC by default, which
+runs only frozen models (the feature and teacher hosts) and keeps nothing of the being's. Not
+the world PC: it holds the world, the household's memories and the visitors file. So the
+Spark, the world PC and the rest of the GPU PC can be cut off the internet once they are set
+up (setup.md, "Cutting the machines off"), and the one machine with a way out holds as
+little as can be.
+
+| | |
+|---|---|
+| **The gateway PC** (`./hbp setup gpu gateway --join CODE`; the role `gateway`, which any machine can take) | `web-net`, `gateway`, `searxng`, as before: one network namespace whose firewall (`deploy/container/fence.py`) lets them reach the public internet and never the house. One port more, **47480**, published from that namespace (`deploy/compose.gateway.yaml`): the firewall lets the Spark's address alone reach it and the namespace answer that connection and nothing else (it still cannot open one to the house, the Spark included); the gateway closes any other address's connection before it reads a byte; the Spark's must complete a **TLS 1.3 handshake with a pre-shared key** (the device links' handshake, `brain/distributed/transport.py`: no certificates, forward secrecy, a wrong key or identity fails it). Then the gateway's own requests (`search`, `open`, `status`), under every rule below (`world/web_remote.py`) |
+| **The Spark** (`./hbp setup spark --gateway gpupc`) | `web-relay` (the gateway's account, 10003) answers on the gateway's own socket, `/run/hbp-web/web.sock`, exactly as the gateway did: the life's account and yours (`SO_PEERCRED`), anyone else refused before a byte is read. It strips the names, emails and phone numbers **on the Spark** (the same sanitiser and name sources: the registry's names through `web-names`, the household's, `web-names.txt`), refuses your blocklist and literal home addresses itself, keeps the audit log on the Spark as before, and asks the gateway PC for the rest. It sits on an internal network of its own; its one way out is the door |
+| **The door** | one more upstream: on the relay's network only, port 47480, to the gateway PC's address and that port. The life's network has no route there: the life reaches the gateway PC only by asking the relay on its socket. The door now reaches the world PC, the anchors' machine and the gateway PC, and nothing else |
+| **The key** | `./hbp pair gateway` on the Spark makes it (32 random bytes and an identity) and prints a join code that carries it with the Spark's address (the one the gateway PC will see it come from); `./hbp setup gpu gateway --join CODE` there keeps it. Each machine's copy: `~/.config/hbp/gateway.key` (yours, 0600) and, through `./hbp up`, `/etc/hbp/gateway.key` in the relay's or the gateway's settings volume (root's, its group's to read). Both read it again at every connection: `./hbp pair gateway --new`, then `--join` there and `./hbp up` on both, changes it with no other restart |
+| **What stays the same** | the life's client (`brain/agency/computer.py`) and its socket; look-ups asynchronous; every `web` row in the record, sealed; names, emails and phones stripped before anything leaves the Spark (and again on the gateway PC, with the household's names and any list you put there); every SSRF rule (private addresses, DNS rebinding, redirects, ports, schemes, credentials), the blocklist, robots.txt, safe search, the limits |
+
+**What the gateway PC holds**: the key and the Spark's address, the gateway's settings
+(`web-gateway.toml`: `listen`, `listen_from`, `audit_detail = "minimal"`), the blocklist (the
+shipped one and `web-blocklist.txt` there), SearXNG's settings with its secret key, and the
+image's code. Not the registry, not the participants' names (they are stripped on the
+Spark), not the record, not the being.
+
+**What it logs**: its audit log (`/var/lib/hbp-web/web.jsonl`) keeps when, which operation,
+who asked (`spark-life`, `spark-admin`), refused or not and its code, how many results or
+characters came back, and how many details were stripped; **never a query, an address, a
+host, a refusal's reason or a page's hash**. Its container log says when it started, which
+addresses it refused a connection from, and a failure's kind (never its message, which may
+carry an address). SearXNG's container keeps no log at all (`logging: none`: an engine's
+error names the address it asked, the search in it). The look-ups themselves are in the
+Spark's record, sealed, and in the relay's audit log on the Spark, as before. What is left
+outside the house is what always was (the public address, the pages read, the searches as
+SearXNG passes them on), and whatever your router or ISP logs of DNS.
+
+**If the gateway PC is down**, or does not let the Spark in, a look-up is a refusal with its
+reason ("its computer's connection is down: the gateway PC (gpupc:47480) did not answer"),
+which the being reads on its screen and the record keeps, like any other.
+
 ## The gateway's rules
 
 | | |
 |---|---|
-| Who may ask | the life's account (`hbp-life`) and the owner's, read from the socket (`SO_PEERCRED`); anyone else is refused before a byte is read |
+| Who may ask | the life's account (`hbp-life`) and the owner's, read from the socket (`SO_PEERCRED`); anyone else is refused before a byte is read. On the gateway PC: the Spark's address alone, then its pre-shared key (anyone else's connection closed before a byte is read) |
 | Search | the house's own SearXNG, JSON API, `safesearch=2` (strict) with every query; results on the blocklist are dropped; 10 results |
 | Pages | HTTP `GET` only; https preferred (an address without a scheme is tried as https first), http allowed; HTML and plain text only (a PDF is refused: there is no reliable standard-library way to read one) |
 | Never | cookies (none sent, none kept), JavaScript (never run), forms, posting, uploads, logins, downloads of anything to run |
@@ -94,7 +139,7 @@ real screen at the desk shows the same when the robot's configuration names one
 | Blocklist | `world/web-blocklist.txt` (shipped: adult content) and `/etc/hbp/web-blocklist.txt` (yours): `example.com` (and its subdomains), `.suffix`, `keyword:word`; read again when either changes |
 | robots.txt | respected (RFC 9309: missing allows all; unreadable because the server failed allows nothing) |
 | Rate | a safety valve only, 120 look-ups a minute (you chose free use) |
-| Audit | its own log (`/var/lib/hbp-web/web.jsonl`), which the being's code cannot write: each look-up, who asked, what left the house, refused and why, how much came back and its SHA-256; never the page's text |
+| Audit | its own log (`/var/lib/hbp-web/web.jsonl`), which the being's code cannot write: each look-up, who asked, what left the house, refused and why, how much came back and its SHA-256; never the page's text. On the gateway PC (`audit_detail = "minimal"`): when, what kind, who, refused and its code, how much; never what |
 
 A refusal is not an error: it comes back as a result with its reason ("192.168.1.1 is a
 private address: the home network: it reads the public web only", "it is a PDF: the
@@ -103,7 +148,8 @@ computer reads web pages as text only"), the being reads it, and the record keep
 ## Privacy: what leaves the house
 
 Before a search or an address leaves the house, the gateway strips from it
-(`world/web_privacy.py`):
+(`world/web_privacy.py`; with the gateway on another PC, the Spark's web relay does, before
+it leaves the Spark, and the gateway PC once more with the names it has):
 
 * **names**: everyone in the participants registry (the owner, researchers, guests, the
   household), the household file's, and your own list (`/etc/hbp/web-names.txt`: your full
@@ -197,18 +243,47 @@ is off.
 Researchers are told in the consent form that its searches are logged and that names are
 stripped from them (`docs/research/consent.md`).
 
-## Setting it up (the Spark)
+## Setting it up
 
-**In containers** (the way: [setup.md](setup.md)) there is nothing to do: `./hbp up` on the
-Spark starts the gateway (`gateway`, account 10003) and the house's SearXNG (`searxng`,
-SearXNG's own image, pinned), sharing one network namespace whose firewall lets them reach
-the public internet only (`web-net`, `deploy/container/fence.py`: the same ranges as the
-unit's `IPAddressDeny`); SearXNG listens on a Unix socket in a volume only the gateway
-mounts, safe search strict, JSON on (`deploy/searxng/settings.yml`, with a secret key of its
-own). Your names and blocklist: `~/.config/hbp/web-names.txt` and `web-blocklist.txt`, then
-`./hbp up`. Ask it yourself: `./hbp owner python -m world.web_gateway search "how do clouds
-form"`; `./hbp check` probes its wall. The registry's names reach it through `web-names`,
-which writes them again whenever the registry changes.
+**In containers** (the way: [setup.md](setup.md)), on the gateway PC (the 32 GB GPU PC) and
+the Spark:
+
+```bash
+./hbp setup spark --gateway gpupc          # on the Spark (setup asks, if you leave it out)
+./hbp pair gateway                         # on the Spark: prints a join code (the key, and this Spark's address)
+./hbp setup gpu gateway --join <CODE>      # on the gateway PC (world gateway on the world PC; gateway alone)
+./hbp fetch && ./hbp up                    # on both (the gateway PC pulls SearXNG's image)
+./hbp check                                # on both: below
+```
+
+On the gateway PC `./hbp up` starts the gateway (`gateway`, account 10003) and the house's
+SearXNG (`searxng`, SearXNG's own image, pinned), sharing one network namespace whose
+firewall lets them reach the public internet only, and lets the Spark's address alone reach
+port 47480 (`web-net`, `deploy/container/fence.py`: the same ranges as the unit's
+`IPAddressDeny`); SearXNG listens on a Unix socket in a volume only the gateway mounts, safe
+search strict, JSON on (`deploy/searxng/settings.yml`, with a secret key of its own). On the
+Spark it starts the web relay. Your names: `~/.config/hbp/web-names.txt` on the Spark; your
+blocklist: `web-blocklist.txt` on either (the Spark's refuses before anything leaves it, the
+gateway PC's also on the way, through redirects); then `./hbp up`. Ask it yourself, on the
+Spark: `./hbp owner python -m world.web_gateway search "how do clouds form"`.
+
+`./hbp check` on the Spark: "web relay" (its account, its internal network, nothing of the
+life's or the record's), **"gateway PC: reachable"** and **"gateway PC: authenticated"** (the
+relay's own probe: a status over TLS with the key, and a wrong key refused), "life: the
+gateway PC" (no way of its own there), and in `system_check.py` "web gateway" (it names the
+gateway PC), "web: private", "searxng". On the gateway PC: "gateway's wall", **"searxng"**
+(it answers on its socket), **"gateway: the house"** (its rules refuse home addresses, the
+Spark's among them), "gateway: the internet", "gateway: its port", **"gateway: who it
+answers"** (its firewall lets the Spark's address alone in, and a connection from the gateway
+PC itself is dropped), "gateway: what it keeps", "searxng's log". The registry's names reach
+the relay through `web-names`, which writes them again whenever the registry changes.
+
+**On one machine** (`./hbp setup all`) the gateway stays beside the life, on its socket, as
+before; **on the Spark itself**: `./hbp setup spark gateway` (then the Spark keeps its
+internet). A Spark set up before the gateway had a role of its own keeps it on the Spark
+until `./hbp setup spark --gateway ADDRESS` moves it. If the Spark's address changes (give it
+a fixed one), pair again, or on the gateway PC `./hbp setup gateway --spark-address
+ADDRESS` and `./hbp up`.
 
 **Without containers** the gateway runs beside the life, as its own account; SearXNG on the
 same machine, on a Unix socket only the gateway's account can open.
@@ -273,7 +348,27 @@ connection"), and the record says so. A fork's computer (a protocol's copy of th
 `$HBP_WEB_SOCKET` too, else the gateway's own socket, `/run/hbp-web/web.sock`, when it is
 there (`docs/research/protocols.md`, "Forks").
 
-**What was tested here** (`tests/test_computer.py`, no real internet: every server a fake on
+**What was tested here** for the gateway on another PC (`tests/test_web_remote.py`, all on
+loopback: the Spark and anyone else are addresses of this machine): the life's own client
+through the relay's socket to a gateway answering on TCP with TLS and the key, a search and a
+page, the names and email stripped before they left the "Spark", the `web` rows sealed, the
+gateway PC's log without a query, an address or a host; another address refused before a byte
+was read (no handshake tried), with the right key too; a wrong key or identity refused, a new
+key taken without a restart; home addresses, the blocklist, schemes and credentials refused by
+the relay before anything left; a gateway PC that does not answer read as a refusal; the
+probe `./hbp check` runs; `system_check` through the relay; both halves as processes
+(`python -m world.web_gateway serve`). `tests/test_hbp.py`: the role, the settings each
+machine gets, the door's upstreams, the join code, the pairing, the checks, the firewall's
+rules (checked by `nft` in a namespace of their own) and `./hbp offline`. In Docker
+(`tests/test_gateway_containers.py`, `HBP_DOCKER_TESTS=1`; run here with a stand-in image
+holding this checkout's code, Python 3.13 and `nft`): the namespace's own firewall and the
+gateway's listener, with the Spark and another PC of the house as containers on one network:
+the Spark answered over TLS with the key and a wrong key refused, the other PC dropped by the
+firewall (its counter grew) with the right key, the namespace unable to reach either, the
+names stripped, the log without the query. Not tested here: Docker's published port reached
+from another machine (rehearsal.md's checklist).
+
+**What was tested here** for the gateway itself (`tests/test_computer.py`, no real internet: every server a fake on
 loopback, reached through a resolver and an allow-list given to the gateway for the test,
 every other private address still refused): reading pages, refusals of every private
 range and of a name resolving into the house, a redirect into the home network, size and

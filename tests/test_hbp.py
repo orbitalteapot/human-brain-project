@@ -99,7 +99,7 @@ def test_a_token_copied_in_is_checked_and_owner_only(tmp_path):
 
 def test_render_writes_what_compose_reads_with_modes_that_keep_secrets(tmp_path):
     home = tmp_path / "hbp"
-    cfg = _cfg("spark")
+    cfg = _cfg("spark", spark={"gateway": "gpupc"})
     written = hbp.render(cfg, home, ["172.18.0.0/16"])
     names = {p.name for p in written}
     assert {"compose.env", "life.env", "door.conf", "web-gateway.toml", "welfare.toml", "web-names.txt",
@@ -194,13 +194,16 @@ def test_on_one_machine_the_door_relays_no_world_and_the_life_finds_it_on_its_ne
     assert [f.name for f in hbp.compose_files(cfg)][-2:] == ["compose.all.yaml", "compose.selfchange.yaml"]
     # The gate container comes with the gate's sandbox (it runs the gate's contained work where the
     # life's own sandbox does not hold).
-    assert hbp.role_profiles(cfg) == ["spark", "gate", "world", "gpu"]
+    # Its computer's gateway stays beside the life on one machine (its socket, no port, no relay).
+    assert hbp.role_profiles(cfg) == ["spark", "gate", "gateway", "world", "gpu"]
+    assert hbp.gateway_mode(cfg) == "local" and "compose.gateway.yaml" not in [f.name for f in hbp.compose_files(cfg)]
+    assert ":47480" not in conf
     cfg["spark"]["self_change_sandbox"] = False
-    assert hbp.role_profiles(cfg) == ["spark", "world", "gpu"]
+    assert hbp.role_profiles(cfg) == ["spark", "gateway", "world", "gpu"]
 
 
 def test_the_gateways_settings_let_the_life_and_the_owner_ask():
-    toml = hbp.gateway_toml(_cfg("spark"))
+    toml = hbp.gateway_toml(_cfg("spark", "gateway"))
     import tomllib
 
     data = tomllib.loads(toml)
@@ -325,6 +328,14 @@ def test_setup_again_asks_nothing_it_has_asked_before(tmp_path, monkeypatch):
     assert hbp.load(tmp_path / "hbp")["spark"]["anchors"] == "nas.lan" and asked == []
     _run(tmp_path, monkeypatch, "setup", "all", "--no-build", "--anchors", "")
     assert hbp.load(tmp_path / "hbp")["spark"]["anchors"] == "" and asked == []
+    # A Spark of its own: the gateway PC left for later is not asked again either.
+    asked.clear()
+    _run(tmp_path / "s", monkeypatch, "setup", "spark", "--no-build", "--cpu", "--owner-uid", "1000",
+         "--world", "worldpc")
+    assert any(q.startswith("The PC that runs its computer's gateway") for q in asked)
+    asked.clear()
+    _run(tmp_path / "s", monkeypatch, "setup", "spark", "--no-build", "--life-args=--fast")
+    assert asked == []
     # A world PC set up again is not asked for the GPU PC's ASR host either.
     asked.clear()
     _run(tmp_path / "w", monkeypatch, "setup", "world", "--no-build", "--cpu", "--owner-uid", "1000")
@@ -1073,6 +1084,9 @@ def _compose_config(home: Path, cfg: dict) -> subprocess.CompletedProcess:
     (("anchors",), {"anchors": {"key": "ssh-ed25519 AAAA test"}}),
     (("all",), {}),
     (("all", "anchors"), {"variant": "cpu"}),
+    (("spark",), {"spark": {"gateway": "gpupc"}}),
+    (("gpu", "gateway"), {"gateway": {"from": ["192.168.1.10"]}}),
+    (("world", "gateway"), {"variant": "cpu", "gateway": {"from": ["192.168.1.10", "fd00::5"]}}),
 ])
 def test_docker_compose_takes_every_machines_configuration(tmp_path, roles, changes):
     cfg = _cfg(*roles, **changes)
@@ -1086,7 +1100,8 @@ def test_the_composed_services_keep_their_boundaries(tmp_path):
     cfg = _cfg("all", variant="gpu")
     home = tmp_path / "hbp"
     hbp.render(cfg, home)
-    profiles = hbp.role_profiles(cfg) + ["tools", "live", "anchors", "provision-spark", "provision-world", "provision-gpu"]
+    profiles = hbp.role_profiles(cfg) + ["tools", "live", "anchors", "provision-spark", "provision-world", "provision-gpu",
+                                         "provision-gateway"]
     command = hbp.compose(cfg, home, profiles) + ["config", "--format", "json"]
     env = {k: v for k, v in os.environ.items() if k != "DOCKER_HOST"}
     data = json.loads(subprocess.run(command, capture_output=True, text=True, env=env, check=True).stdout)
@@ -1121,15 +1136,19 @@ def test_the_composed_services_keep_their_boundaries(tmp_path):
     assert mounting("record") == {"writer", "page", "web-names", "record-jobs", "owner", "owner-live", "record-tool",
                                   "record-net", "provision-spark"}
     assert mounting("record-home") == {"record-jobs", "record-tool", "record-net", "provision-spark"}
-    assert mounting(str(home)) == {"owner", "owner-live", "provision-spark", "provision-world", "provision-gpu"}
+    assert mounting(str(home)) == {"owner", "owner-live", "provision-spark", "provision-world", "provision-gpu",
+                                   "provision-gateway"}
     # Ports go to IPv4 only (Docker's proxy, which hides a client's address, is not used for IPv6).
     for name in ("world", "asr", "anchors"):
         for port in services[name].get("ports") or []:
             assert port["host_ip"] == "0.0.0.0"
-    # Logs are capped.
+    # Logs are capped; SearXNG's Docker keeps none (an engine's error names the address it asked).
     for name, service in services.items():
-        if service.get("logging"):
+        if service.get("logging", {}).get("driver") == "none":
+            assert name == "searxng"
+        elif service.get("logging"):
             assert service["logging"]["options"]["max-size"] and service["logging"]["options"]["max-file"]
+    assert services["searxng"]["logging"]["driver"] == "none"
     assert project
 
 
@@ -1324,3 +1343,349 @@ def test_fetch_downloads_models_but_nothing_for_the_house(tmp_path, monkeypatch,
     assert any("scripts/fetch_models.py --role spark" in line for line in said)
     assert any("scripts/fetch_models.py --role gpu-pc" in line for line in said)
     assert "./hbp compose restart world" in capsys.readouterr().out
+
+
+# ------------------------------------------------------------------ its computer's gateway on another PC
+def test_where_its_computers_gateway_runs_follows_the_roles():
+    """docs/computer.md, "Where it runs": on one machine beside the life; on the gateway PC for a
+    Spark that asks it through its web relay; nowhere until the owner says where."""
+    relay = _cfg("spark", spark={"gateway": "gpupc"})
+    remote = _cfg("gpu", "gateway", gateway={"from": ["192.168.1.10"]})
+    assert [hbp.gateway_mode(c) for c in (_cfg("all"), _cfg("spark", "gateway"), relay, remote, _cfg("spark"),
+                                          _cfg("gpu"), _cfg("world", "gateway"))] == \
+        ["local", "local", "relay", "remote", "", "", "remote"]
+    assert hbp.role_profiles(relay) == ["spark", "gate", "web-relay"]
+    assert hbp.role_profiles(remote) == ["gateway", "gpu"]
+    assert hbp.role_profiles(_cfg("spark")) == ["spark", "gate"]                  # the Spark no longer runs it
+    assert hbp.role_profiles(_cfg("gateway", gateway={"from": ["192.168.1.10"]})) == ["gateway"]
+    assert hbp.images_for(_cfg("gateway")) == ["hbp:gpu"]
+    assert hbp.backup_volumes(_cfg("all")) == ["life-home", "record", "record-home", "web-state", "web-config",
+                                               "world-home", "people-home", "host-home", "search-config"]
+    assert hbp.backup_volumes(remote) == ["host-home", "web-state", "web-config", "search-config"]
+    assert hbp.compose_files(remote)[-1].name == "compose.gateway.yaml"
+    assert "compose.gateway.yaml" not in [f.name for f in hbp.compose_files(relay)]
+    assert "gateway" in hbp.SERVICES_BY_PROFILE["gateway"] and "gateway" not in hbp.SERVICES_BY_PROFILE["spark"]
+    assert [hbp.machine_name(c) for c in (relay, remote, _cfg("gateway"), _cfg("world"), _cfg("all"))] == \
+        ["the Spark", "the GPU PC", "the gateway PC", "the world PC", "this machine"]
+
+
+def test_the_life_reaches_the_gateway_pc_through_the_relay_and_the_door_alone():
+    import re
+    import tomllib
+
+    cfg = _cfg("spark", spark={"gateway": "gpupc"})
+    nets = cfg["nets"]
+    life_gw, life_ip = hbp.net_hosts(nets["life"])
+    _, page_ip = hbp.net_hosts(nets["page"])
+    relay_gw, _ = hbp.net_hosts(nets["relay"])
+    conf = hbp.door_conf(cfg)
+    # One more upstream: the gateway PC's one port, from the web relay's network alone.
+    assert f"listen {relay_gw}:47480; allow {nets['relay']}; deny all; proxy_pass gpupc:47480;" in conf
+    assert f"listen {life_gw}:47480" not in conf                         # never from the life's network
+    upstreams = set(re.findall(r"proxy_pass (?:http://)?([^;]+);", conf))
+    assert upstreams == {f"{life_ip}:8080", f"{page_ip}:8090", f"{life_ip}:47475", f"{life_ip}:47476",
+                         "worldpc:8800", "nas.lan:2222", "gpupc:47480"}  # the world PC, the anchors, the gateway PC
+    assert hbp.gateway_target(_cfg("spark", spark={"gateway": "gpupc:5000"})) == "gpupc:5000"
+    assert hbp.gateway_target(_cfg("spark", spark={"gateway": "fd00::5"})) == "[fd00::5]:47480"
+    assert hbp.gateway_target(_cfg("spark", spark={"gateway": "[fd00::5]"})) == "[fd00::5]:47480"
+    assert hbp.gateway_target(_cfg("spark", "gateway", spark={"gateway": "gpupc"})) == ""
+    # The relay's settings: the names stripped here (the registry's among them), the gateway PC there.
+    data = tomllib.loads(hbp.gateway_toml(cfg))
+    sys.path.insert(0, str(REPO))
+    from world.web_gateway import DEFAULTS
+
+    assert set(data) <= set(DEFAULTS)
+    assert data["remote"] == "web-gateway:47480" and data["remote_key"] == "/etc/hbp/gateway.key"
+    assert data["life_user"] == ["10001"] and data["admin_user"] == ["1000"]
+    assert "/run/hbp-web-names/names.txt" in data["names"] and "listen" not in data
+    env = hbp.compose_env(cfg, Path("/x"))
+    assert env["HBP_NET_RELAY"] == nets["relay"] and env["HBP_RELAY_GW"] == relay_gw and env["HBP_GATEWAY_FROM"] == ""
+
+
+def test_the_gateway_pc_answers_the_spark_alone_and_keeps_no_query(tmp_path):
+    import tomllib
+
+    cfg = _cfg("gpu", "gateway", gateway={"from": ["192.168.1.10"]})
+    home = tmp_path / "hbp"
+    written = {p.name for p in hbp.render(cfg, home)}
+    assert written == {"compose.env", "web-gateway.toml", "web-blocklist.txt"}   # nothing of the being's
+    data = tomllib.loads((home / "web-gateway.toml").read_text())
+    from world.web_gateway import DEFAULTS
+
+    assert set(data) <= set(DEFAULTS)
+    assert data["listen"] == "0.0.0.0:47480" and data["listen_from"] == ["192.168.1.10"]
+    assert data["listen_key"] == "/etc/hbp/gateway.key" and data["audit_detail"] == "minimal"
+    assert data["life_user"] == [] and data["admin_user"] == ["1000"]
+    assert "/run/hbp-web-names/names.txt" not in data["names"]                 # the registry's names stay on the Spark
+    assert "remote" not in data
+    env = hbp.compose_env(cfg, home)
+    assert env["HBP_GATEWAY_FROM"] == "192.168.1.10" and env["HBP_GATEWAY_PORT"] == 47480
+    rules = fence.ruleset(fence.spark_from("192.168.1.10"), 47480)
+    assert "ip saddr { 192.168.1.10 } tcp dport 47480 accept" in rules and "tcp dport 47480 counter drop" in rules
+    assert "ip daddr { 192.168.1.10 } tcp sport 47480 ct state established accept" in rules
+    assert rules.index("tcp sport 47480 ct state established accept") < rules.index("ip daddr { 0.0.0.0/8")
+    with pytest.raises(ValueError):
+        fence.spark_from("192.168.1.0/24")                                     # an address, never a range
+    assert "47480" not in fence.ruleset()                                       # beside the life: no way in at all
+
+
+def test_the_gateway_join_code_carries_the_key_and_the_sparks_address():
+    key = bytes(range(32))
+    code = hbp.encode_gateway_code("hbp-spark-1234abcd", key, ["192.168.1.10", "fd00::5"])
+    assert code.startswith("hbpgw1.") and not code.startswith("brain1.")
+    assert hbp.decode_gateway_code(code[:20] + " \n" + code[20:]) == ("hbp-spark-1234abcd", key,
+                                                                      ["192.168.1.10", "fd00::5"])
+    broken = code[:-3] + ("A" if code[-3] != "A" else "B") + code[-2:]
+    with pytest.raises(SystemExit, match="does not read"):
+        hbp.decode_gateway_code(broken)
+    with pytest.raises(SystemExit, match="Not a gateway join code"):
+        hbp.decode_gateway_code("brain1.AAAA")
+    with pytest.raises(ValueError):
+        hbp.encode_gateway_code("x", key, ["spark.lan"])                        # addresses, not names
+
+
+def test_pairing_the_spark_and_the_gateway_pc(tmp_path, monkeypatch, capsys):
+    spark, pc = tmp_path / "spark", tmp_path / "pc"
+    common = ["--yes", "--no-build", "--cpu", "--owner-uid", "1000"]
+    code, _ = _run(spark, monkeypatch, "setup", "spark", "--owner-name", "Kari", "--world", "worldpc", "--anchors", "",
+                   "--gateway", "gpupc", *common)
+    assert code == 0 and hbp.gateway_mode(hbp.load(spark / "hbp")) == "relay"
+    assert "Pair them: ./hbp pair gateway" in capsys.readouterr().out
+    _run(spark, monkeypatch, "pair", "gateway", "--address", "192.168.1.10")
+    said = capsys.readouterr().out
+    join = next(w for w in said.split() if w.startswith("hbpgw1."))
+    key = spark / "hbp" / "gateway.key"
+    assert stat.S_IMODE(key.stat().st_mode) == 0o600 and "It will answer this Spark (192.168.1.10) alone" in said
+    _run(spark, monkeypatch, "pair", "gateway", "--address", "192.168.1.10")
+    assert join in capsys.readouterr().out                                      # the key is kept
+    # The gateway PC (the 32 GB GPU PC): the code is told apart from a device's by itself.
+    with pytest.raises(SystemExit, match="give this machine the role too"):
+        _run(pc, monkeypatch, "setup", "gpu", "--join", join, *common)
+    code, _ = _run(pc, monkeypatch, "setup", "gpu", "gateway", "--join", join, *common)
+    cfg = hbp.load(pc / "hbp")
+    assert code == 0 and cfg["roles"] == ["gpu", "gateway"] and cfg["gateway"]["from"] == ["192.168.1.10"]
+    assert cfg["gpu"]["features_join"] == ""                                    # not taken for the hosts' code
+    assert (pc / "hbp" / "gateway.key").read_text() == key.read_text()
+    assert "answers the Spark (192.168.1.10) on port 47480" in capsys.readouterr().out
+    code, _ = _run(pc, monkeypatch, "setup", "gpu", "gateway", "--join", "brain1.DEVICE", "--gateway-join", join,
+                   "--spark-address", "192.168.1.11", *common)
+    cfg = hbp.load(pc / "hbp")
+    assert cfg["gpu"]["features_join"] == "brain1.DEVICE" and cfg["gateway"]["from"] == ["192.168.1.11"]
+    # With its card (brain/machines.py): the 32 GB PC runs the senses, the teacher and the
+    # gateway, and leaves the speech recogniser to the 16 GB world PC.
+    code, _ = _run(pc, monkeypatch, "setup", "gpu", "gateway", "--card", "32gb", "--join", "brain1.DEVICE",
+                   "--gateway-join", join, "--spark-address", "192.168.1.11", *common)
+    cfg = hbp.load(pc / "hbp")
+    assert code == 0 and cfg["gpu"]["card"] == "32gb" and cfg["roles"] == ["gpu", "gateway"]
+    assert hbp.role_profiles(cfg) == ["gateway", "features", "teacher"]
+    assert "Qwen/Qwen3.5-27B" in hbp.compose_env(cfg, pc / "hbp")["HBP_TEACHER_ARGS"]
+    # ./hbp up there: its folders and key first, then its containers, its one port open.
+    _, ran = _run(pc, monkeypatch, "up")
+    words = [" ".join(c) for c in ran]
+    first = next(i for i, w in enumerate(words) if "run --rm --no-deps provision-gateway" in w)
+    up = next(i for i, w in enumerate(words) if " up -d " in w + " ")
+    assert first < up and "--profile gateway" in words[up] and "compose.gateway.yaml" in words[up]
+    assert "--profile spark" not in words[up] and "provision-spark" not in " ".join(words)
+    # ./hbp up on the Spark: the relay, not the gateway.
+    _, ran = _run(spark, monkeypatch, "up")
+    up = next(w for w in (" ".join(c) for c in ran) if " up -d " in w + " ")
+    assert "--profile web-relay" in up and "--profile gateway" not in up
+    # A new key on the Spark: another code.
+    _run(spark, monkeypatch, "pair", "gateway", "--new", "--address", "192.168.1.10")
+    assert join not in capsys.readouterr().out
+
+
+def test_an_older_spark_keeps_its_gateway_until_the_owner_moves_it(tmp_path, monkeypatch, capsys):
+    home = tmp_path / "hbp"
+    cfg = _cfg("spark")
+    cfg["version"] = 2
+    del cfg["nets"]["relay"]
+    hbp.save(cfg, home)
+    again = hbp.load(home)
+    assert again["roles"] == ["spark", "gateway"] and hbp.gateway_mode(again) == "local"
+    # The web relay's network, added beside the others, overlapping none.
+    assert hbp.ensure_nets(again, hbp.Docker(dry=True)) and not hbp.ensure_nets(again, hbp.Docker(dry=True))
+    assert {k: v for k, v in again["nets"].items() if k != "relay"} == {k: v for k, v in cfg["nets"].items()}
+    chosen = [ipaddress.ip_network(n) for n in again["nets"].values()]
+    assert not any(a.overlaps(b) for i, a in enumerate(chosen) for b in chosen[i + 1:])
+    hbp.save(again, home)
+    common = ["--yes", "--no-build", "--cpu", "--owner-uid", "1000"]
+    _run(tmp_path, monkeypatch, "setup", "spark", "--gateway", "gpupc", *common)
+    moved = hbp.load(home)
+    assert moved["roles"] == ["spark"] and hbp.gateway_mode(moved) == "relay"
+    assert "moves to gpupc" in capsys.readouterr().out
+    with pytest.raises(SystemExit, match="not both"):
+        _run(tmp_path, monkeypatch, "setup", "spark", "gateway", "--gateway", "gpupc", *common)
+    _run(tmp_path, monkeypatch, "setup", "spark", "gateway", *common)                 # back on the Spark
+    back = hbp.load(home)
+    assert hbp.gateway_mode(back) == "local" and back["spark"]["gateway"] == ""
+    _, _ = _run(tmp_path, monkeypatch, "pair", "gateway")
+    assert "nothing to pair" in capsys.readouterr().out
+
+
+class _Checked:
+    """What ./hbp check sees of the containers, given: inspect and exec answered from tables."""
+
+    def __init__(self, monkeypatch, inspected, said):
+        self.ran = []
+        monkeypatch.setattr(hbp, "inspect", lambda docker, cfg, home, service: inspected.get(service))
+        monkeypatch.setattr(hbp, "exec_in", lambda cfg, home, docker, service, command: self.exec(service, command,
+                                                                                                  said))
+
+    def exec(self, service, command, said):
+        self.ran.append((service, command))
+        for (who, word), answer in said.items():
+            if who == service and any(word in str(part) for part in command):
+                text = answer() if callable(answer) else answer
+                return subprocess.CompletedProcess(command, 0 if "FAIL" not in text else 1, text, "")
+        return subprocess.CompletedProcess(command, 1, "", "no answer")
+
+
+def _running(**extra):
+    return {"State": {"Running": True}, "HostConfig": {}, "Config": {}, "NetworkSettings": {"Networks": {}}, **extra}
+
+
+def _rows(report):
+    return {name: (state, detail) for name, state, detail in report.rows}
+
+
+def test_check_on_the_spark_shows_the_gateway_pc_reachable_and_authenticated(tmp_path, monkeypatch):
+    cfg = _cfg("spark", spark={"gateway": "gpupc"})
+    home = tmp_path / "hbp"
+    hbp.render(cfg, home)
+    docker = hbp.Docker(dry=True)
+    relay = _running(Config={"User": "10003:10003"}, NetworkSettings={"Networks": {"hbp_relay": {}}},
+                     Mounts=[{"Destination": "/run/hbp-web", "Name": "hbp_web-sock", "RW": True}])
+    monkeypatch.setattr(docker, "output", lambda command, check=True: json.dumps([{"Internal": True}]))
+    verdict = {"remote": "web-gateway:47480", "reachable": True, "authenticated": True, "wrong_key_refused": True,
+               "status": {"safe_search": "strict", "blocklist": 45}}
+    _Checked(monkeypatch, {"web-relay": relay, "life": _running()},
+             {("web-relay", "world.web_remote"): json.dumps(verdict),
+              ("life", "create_connection"): "refused 10.231.6.1\nrefused gpupc\n"})
+    report = hbp.Report()
+    hbp.check_relay(cfg, home, docker, report)
+    assert _rows(report)["gateway PC"][0] == "FAIL"                           # not paired yet
+    hbp.write_gateway_key(home, "hbp-spark-1", bytes(32))
+    report = hbp.Report()
+    hbp.check_relay(cfg, home, docker, report)
+    rows = _rows(report)
+    assert rows["web relay"][0] == "ok" and rows["gateway PC: reachable"][0] == "ok"
+    assert rows["gateway PC: authenticated"] == ("ok", "TLS 1.3 with the pre-shared key; a wrong key is refused; "
+                                                       "safe search strict, 45 blocklist entries there")
+    assert rows["life: the gateway PC"][0] == "ok"
+    # A gateway PC that let a wrong key in, or the life with a way of its own there: red.
+    verdict["wrong_key_refused"] = False
+    _Checked(monkeypatch, {"web-relay": relay, "life": _running()},
+             {("web-relay", "world.web_remote"): json.dumps(verdict),
+              ("life", "create_connection"): "reached 10.231.6.1\nrefused gpupc\n"})
+    report = hbp.Report()
+    hbp.check_relay(cfg, home, docker, report)
+    rows = _rows(report)
+    assert rows["gateway PC: authenticated"][0] == "FAIL" and rows["life: the gateway PC"][0] == "FAIL"
+
+
+def test_check_on_the_gateway_pc_shows_its_wall_searxng_and_that_it_refuses_the_house(tmp_path, monkeypatch):
+    cfg = _cfg("gpu", "gateway", gateway={"from": ["192.168.1.10"]})
+    home = tmp_path / "hbp"
+    hbp.render(cfg, home)
+    drops = [3]
+    rules = lambda: ("table inet hbp_fence {\n chain input {\n  ip saddr 192.168.1.10 tcp dport 47480 accept\n"   # noqa: E731
+                     f"  tcp dport 47480 counter packets {drops[0]} bytes 180 drop\n }}\n}}\n")
+    inspected = {"gateway": _running(HostConfig={"NetworkMode": "container:abc"}),
+                 "searxng": _running(HostConfig={"NetworkMode": "container:abc", "LogConfig": {"Type": "none"}}),
+                 "web-net": _running(HostConfig={"PortBindings": {"47480/tcp": [{"HostIp": "0.0.0.0",
+                                                                                 "HostPort": "47480"}]}})}
+    said = {("gateway", "fence.py"): "", ("gateway", "_UnixHTTP"): "/healthz 200",
+            ("gateway", "g.open"): json.dumps({"http://192.168.1.1/": "private",
+                                                                           "http://192.168.1.10:8080/": "private"}),
+            ("gateway", "create_connection"): "reached", ("web-net", "nft"): rules}
+    _Checked(monkeypatch, inspected, said)
+    monkeypatch.setattr(hbp, "source_address", lambda host, port=47480: "192.168.1.20")
+
+    def dropped(host, port, wait=4.0):
+        drops[0] += 1                                       # its firewall counts the try and drops it
+        return "no answer"
+
+    monkeypatch.setattr(hbp, "probe_port", dropped)
+    report = hbp.Report()
+    hbp.check_gateway(cfg, home, hbp.Docker(dry=True), report)
+    rows = _rows(report)
+    for name in ("gateway's network", "searxng's network", "gateway's wall", "searxng", "gateway: the house",
+                 "gateway: the internet", "searxng's log", "gateway: its port", "gateway: who it answers",
+                 "gateway: what it keeps"):
+        assert rows[name][0] == "ok", (name, rows[name])
+    assert "the Spark (192.168.1.10) alone" in rows["gateway: who it answers"][1]
+    assert "dropped by its firewall" in rows["gateway: who it answers"][1]
+    # Its firewall letting in someone else, or a connection from here waited on: red.
+    monkeypatch.setattr(hbp, "probe_port", lambda host, port, wait=4.0: "waited")
+    report = hbp.Report()
+    hbp.check_gateway(cfg, home, hbp.Docker(dry=True), report)
+    assert _rows(report)["gateway: who it answers"][0] == "FAIL"
+
+
+def test_check_says_when_a_machine_can_still_reach_the_internet(tmp_path, monkeypatch):
+    home = tmp_path / "hbp"
+    docker = hbp.Docker(dry=True)
+    _Checked(monkeypatch, {}, {})
+    for cfg, name in ((_cfg("spark", spark={"gateway": "gpupc"}), "the Spark"), (_cfg("world"), "the world PC")):
+        report = hbp.Report()
+        hbp.check_offline(cfg, home, docker, report, reached=lambda: ["1.1.1.1:443"])
+        state, detail = _rows(report)[f"{name}: the internet"]
+        assert state == "note" and detail.startswith(f"{name} can still reach the internet (1.1.1.1:443): you can "
+                                                     "close it now")
+        assert "./hbp offline" in detail
+        report = hbp.Report()
+        hbp.check_offline(cfg, home, docker, report, reached=lambda: [])
+        assert _rows(report)[f"{name}: the internet"][0] == "ok"
+    report = hbp.Report()
+    hbp.check_offline(_cfg("gpu", "gateway"), home, docker, report, reached=lambda: ["9.9.9.9:443"])
+    assert "its computer's gateway keeps its own way out" in _rows(report)["the GPU PC: the internet"][1]
+    assert report.show() == 0                                                  # a note is not a fault
+
+
+def test_check_runs_with_the_gateway_rows_on_each_machine(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(hbp, "internet_reached", lambda: ["1.1.1.1:443"])
+    common = ["--yes", "--no-build", "--cpu", "--owner-uid", "1000"]
+    _run(tmp_path, monkeypatch, "setup", "spark", "--owner-name", "Kari", "--world", "worldpc", "--anchors", "",
+         "--gateway", "gpupc", *common)
+    capsys.readouterr()
+    _run(tmp_path, monkeypatch, "check", "--no-system-check")
+    out = capsys.readouterr().out
+    assert "[FAIL] web relay: not running" in out
+    assert "[note] the Spark: the internet: the Spark can still reach the internet (1.1.1.1:443): you can close it now" in out
+
+
+def test_offline_closes_everything_but_the_house_and_the_gateways_own_way_out(tmp_path, monkeypatch, capsys):
+    spark = hbp.offline_rules(_cfg("spark", spark={"gateway": "gpupc"}))
+    for chain in ("chain output", "chain forward"):
+        assert chain in spark
+    assert spark.count("counter reject with icmpx admin-prohibited") == 2
+    assert "192.168.0.0/16" in spark and "fc00::/7" in spark and "saddr" not in spark and "dport 53" not in spark
+    cfg = _cfg("gpu", "gateway", gateway={"from": ["192.168.1.10"]})
+    pc = hbp.offline_rules(cfg, dns=["192.168.1.1", "1.1.1.1"], ntp=True)
+    assert f"ip saddr {cfg['nets']['web']} accept" in pc                     # the gateway's namespace keeps its way
+    assert "ip daddr { 1.1.1.1 } meta l4proto { udp, tcp } th dport 53 accept" in pc
+    assert "192.168.1.1 }" not in pc.split("dport 53")[0].rsplit("\n", 1)[-1]  # the router is home already
+    assert "udp dport 123 accept" in pc
+    if shutil.which("nft") and shutil.which("unshare") and os.geteuid() == 0:
+        for rules in (spark, pc, fence.ruleset(fence.spark_from("192.168.1.10,fd00::5"), 47480)):
+            path = tmp_path / "rules.nft"
+            path.write_text(rules)
+            done = subprocess.run(["unshare", "-n", "nft", "-c", "-f", str(path)], capture_output=True, text=True)
+            assert done.returncode == 0, done.stderr
+    assert hbp.upstream_dns([str(tmp_path / "none")]) == []
+    (tmp_path / "resolv.conf").write_text("nameserver 127.0.0.53\nnameserver 9.9.9.9 # public\nsearch lan\n")
+    assert hbp.upstream_dns([str(tmp_path / "resolv.conf")]) == ["9.9.9.9"]
+    # ./hbp offline: the help, then --apply (as root, through sudo where ./hbp is not).
+    common = ["--yes", "--no-build", "--cpu", "--owner-uid", "1000"]
+    _run(tmp_path, monkeypatch, "setup", "world", "--asr", "", *common)
+    capsys.readouterr()
+    code, _ = _run(tmp_path, monkeypatch, "offline")
+    out = capsys.readouterr().out
+    assert code == 0 and "How to cut the world PC off the internet" in out and "./hbp offline --apply" in out
+    assert "router" in out and (tmp_path / "hbp" / "offline.nft").exists()
+    code, ran = _run(tmp_path, monkeypatch, "offline", "--apply")
+    script = ran[-1][-1]
+    assert code == 0 and "nft -f /etc/hbp/offline.nft" in script and "/etc/hbp/offline.nft" in script
+    code, ran = _run(tmp_path, monkeypatch, "offline", "--undo")
+    assert "delete table inet hbp_offline" in ran[-1][-1]

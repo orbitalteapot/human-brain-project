@@ -74,13 +74,16 @@ RUN --mount=type=secret,id=ca,required=false set -eu; \
 ARG VARIANT=gpu
 ENV HBP_VARIANT=${VARIANT}
 COPY requirements.txt /tmp/requirements.txt
-# The rest of requirements.txt. bitsandbytes has no wheel for some machines (arm64 before
-# it published one): without it the optimizer keeps fp32 moments and says so (requirements.txt).
+# The rest of requirements.txt. bitsandbytes publishes arm64 wheels too (0.51.0: CUDA 13
+# kernels for the Spark's sm_121); where none installs, torchao (pure Python) is the second
+# 8-bit optimizer, and without either the optimizer keeps bf16 moments and says so
+# (requirements.txt; brain.hardware.life_plan sizes the Spark both ways).
 RUN --mount=type=secret,id=ca,required=false set -eu; \
     if [ -s /run/secrets/ca ]; then export PIP_CERT=/run/secrets/ca SSL_CERT_FILE=/run/secrets/ca; fi; \
     grep -v -E '^[[:space:]]*(torch|bitsandbytes)([[:space:]]|#|$)' /tmp/requirements.txt > /tmp/rest.txt; \
     pip install -r /tmp/rest.txt cryptography; \
-    if [ "$VARIANT" != cpu ]; then pip install bitsandbytes || echo "no bitsandbytes for $(uname -m): fp32 optimizer moments"; fi; \
+    if [ "$VARIANT" != cpu ]; then pip install bitsandbytes || { echo "no bitsandbytes for $(uname -m): torchao instead"; \
+        pip install torchao || echo "no 8-bit optimizer for $(uname -m): bf16 moments"; }; fi; \
     rm -f /tmp/rest.txt /tmp/requirements.txt
 
 # Accounts: one per role, distinct ids, no logins. The record's readers are a group. The

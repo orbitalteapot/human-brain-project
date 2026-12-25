@@ -281,18 +281,36 @@ did not count. <b>Demo data</b>: milestones planted on known days in a made-up l
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/where-it-runs-dark.svg">
-  <img alt="Where it runs: on the DGX Spark, the containers life, writer, page, record-jobs and the gateway with SearXNG, behind the door (nginx); on the world PC, world (Godot), people and library; on the GPU PC, features (DINOv2-B, Whisper's encoder), teacher (Qwen3.5-9B) and asr; an anchors' machine with an append-only log; phones running the people's small models as apps; you with a browser and the visit client. Only the gateway reaches the internet." src="docs/img/where-it-runs-light.svg" width="100%">
+  <img alt="Where it runs: on the DGX Spark (128 GB), the containers life (the brain, 8 billion parameters with spark-max), writer, page, record-jobs and web-relay (its computer's way to the gateway, names stripped there), behind the door (nginx); on the world PC (a 16 GB GPU), world (Godot), asr (Whisper large-v3), people and library; on the 32 GB GPU PC, features (DINOv2-L, Whisper's encoder), teacher (Qwen3.5-27B in 4-bit), and the gateway with SearXNG, answering the Spark alone over TLS with a pre-shared key; an anchors' machine with an append-only log; phones running the people's small models as apps; you with a browser and the visit client. Only the gateway reaches the internet." src="docs/img/where-it-runs-light.svg" width="100%">
 </picture>
 
 One life across your machines, all on the home network: the brain on a **DGX Spark**,
 the realistic house on a **world PC**, its senses' frozen encoders and its teacher on a
 **GPU PC**, the people's small models on **phones**, and the record's daily anchors on
-**another machine**. Nothing reaches the internet but the being's own computer on the
-study desk, and only through its read-only web gateway. Its infancy runs on the Spark in
+**another machine**. The Spark holds only what is trained, so the brain gets all of it:
+with a 32 GB GPU PC for the teacher and the senses and a 16 GB one as the world PC,
+`--preset spark-max` is an 8-billion-parameter brain, twice `spark-donor`, the largest
+whose day and night fit the Spark's 128 GB with its headroom
+([docs/hardware.md](docs/hardware.md): computed and measured parts, and what nothing here
+could measure). Nothing reaches the internet but the being's own computer on the
+study desk, and only through its read-only web gateway, which runs on the 32 GB GPU PC: the
+Spark strips the house's names from each look-up and asks it over TLS with a pre-shared key,
+so the Spark and the other machines can be cut off the internet once set up (`./hbp
+offline`). Its infancy runs on the Spark in
 the fast reference house; `tests/test_life_in_godot.py` runs a life end to end in the
 Godot world. Machine by machine, with the first-day checklist:
 **[docs/setup.md](docs/setup.md)**; the owner's daily running:
 [docs/operations.md](docs/operations.md).
+
+**Adding machines and growing it.** `./hbp add NAME` on the Spark and `./hbp add --join CODE`
+on the new machine enrol it, read what it has and set up the roles you confirm (encoders,
+teacher, aux brain, internet gateway, core shard); `./hbp status` lists every machine and
+what it gives. The core grows only inside a memory budget measured on the Spark every night
+— deeper, wider, or remembering more, each without changing what it computes at that moment
+— and after new hardware `./hbp grow --plan` shows the largest brain it now allows and
+`./hbp grow` asks for it, over the next nights. Its workspace can also be pipelined over a
+second Spark on the direct cable. Built and tested here on a CPU; nothing of it has run on
+real Sparks ([docs/hardware.md](docs/hardware.md#growing-the-main-brain)).
 
 ## Start here
 
@@ -301,8 +319,9 @@ says: Docker on each machine (with the NVIDIA Container Toolkit where there is a
 three commands each. Its **first-day checklist** is the way through. In short:
 
 1. **Every machine.** Clone the repository, then `./hbp setup spark` on the DGX Spark
-   (`world` on the world PC, `gpu` on the GPU PC, `anchors` on the anchors' machine, or
-   `all` on one GPU machine): it asks only what it must and builds the images there. Then
+   (`world` on the world PC, `gpu gateway` on the 32 GB GPU PC, with the join codes `./hbp
+   pair gpu-pc` and `./hbp pair gateway` print on the Spark, `anchors` on the anchors'
+   machine, or `all` on one GPU machine): it asks only what it must and builds the images there. Then
    `./hbp fetch` (the models, once) and `./hbp up`, until `./hbp check` is green on each (on
    the Spark, enrol yourself first, step 2: its first `./hbp up` is its first moment).
    The phones serve the people's models as apps (Termux's `llama-server`).
@@ -315,7 +334,7 @@ three commands each. Its **first-day checklist** is the way through. In short:
    ```
 
 3. **Start the life.** `./hbp up` on the Spark: the life, its record's writer, its pages, its
-   computer's gateway and its schedules start, each in a container of its own
+   computer's web relay and its schedules start, each in a container of its own
    (`./hbp status`, `./hbp logs life -f`). The first time, it also registers you as the
    owner, under your visitor name, with a join token of your own, and writes the world's
    visitors file: copy that to the world PC's `~/.config/hbp/` and run `./hbp visitors
@@ -383,8 +402,10 @@ several machines, and the commands at its terminal are in
 
 - **No internet, but one read-only door.** The life, its world, the people's models and the
   code it writes stay on the home network. Its computer may search and read pages through
-  a gateway that strips names, email addresses and phone numbers first, refuses private
-  addresses, and records every look-up ([docs/computer.md](docs/computer.md)).
+  a gateway on the 32 GB GPU PC; names, email addresses and phone numbers are stripped on
+  the Spark first, private addresses refused, and every look-up recorded
+  ([docs/computer.md](docs/computer.md)). After set-up the other machines can be cut off
+  the internet (`./hbp offline`).
 - **A record it cannot rewrite.** Rows go to one writer process with no network; each is
   chained by hash to the one before, and the chain is anchored daily on another machine
   ([docs/research/capture.md](docs/research/capture.md)).

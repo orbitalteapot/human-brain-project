@@ -1,9 +1,156 @@
 # Hardware
 
-*Moved here from the README, word for word: what size of brain each machine trains, and
-what to watch for. The machines the life runs on (the DGX Spark, the world PC, the GPU PC,
-the phones) are in [setup.md](setup.md); the training they serve is
+*What size of brain each machine holds, and what to watch for. First the owner's
+machines and the largest life they hold, part by part (computed, measured or estimated,
+each said); then, moved here from the README, the sizes each card trains. Setting the
+machines up is [setup.md](setup.md); the training they serve is
 [training.md](training.md).*
+
+## The owner's machines, and the largest brain they hold
+
+A DGX Spark (128 GB of memory shared by its CPU and GPU), a PC with a 32 GB card, a PC with
+a 16 GB card, and phones. **The Spark holds only what is trained**, so the brain gets all
+of it: every borrowed model that is not trained there runs on a GPU PC (the senses' frozen
+encoders, the speaker model, the teacher, the speech recogniser), and the phones run the
+people's small models. The donor is the one exception, because its layers *become* the
+brain's at the run's start. Set up with `./hbp setup spark --preset spark-max`, `./hbp setup
+gpu --card 32gb` and `./hbp setup world gpu --card 16gb` ([setup.md](setup.md)).
+
+| Machine | What runs there | Memory each part takes (GB) | Total | Headroom |
+|---|---|---|---|---|
+| **DGX Spark**, 128 GB | the life with `spark-max`: an 8.06B-parameter brain (the Qwen3.5-4B base model's layers as its language, the self grown), its record's writer, its pages, the gate container | **by night**: the living brain 16.1, the night's trainer (weights, gradients, 8-bit moments, EMA target) 55.6, a relived day's activations (4 x 16 windows) 22.3, two episodic stores at half a million episodes each 6.4, allocator slack 5.0; **by day**: the living brain 16.1, a fork for the daily battery or a protocol and the checkpoint it loads 35.4, the session's store 3.2, the gate container's limit 16 | night 127, day 97 | 21 kept in every phase (the OS 6, the other containers 3, the life's runtime 4, page cache 8), and 1 more at the peak |
+| **GPU PC**, 32 GB card | `features`: DINOv2 ViT-L/14, Whisper large-v3-turbo's encoder, the speaker model; `teacher`: Qwen3.5-27B in 4-bit; the being's web gateway (`web-net`, `gateway`, `searxng`: the `gateway` role, moved off the Spark so it can be cut off the internet) | on the card: DINOv2-L 2.1, Whisper's encoder 1.8, speaker model 0.4, the teacher 21.9 (18.9 of weights, 3 for a 4,096-token row), two CUDA contexts 1.2; in the PC's own memory: the gateway ~1-2, a little CPU, no GPU | card 27.4 | card 4.6 (14%) |
+| **World PC**, 16 GB card | `world` (Godot: the house, the being's eyes), `asr`: Whisper large-v3 (the full model), `people`, `library` | the world 6 (medium quality), Whisper large-v3 4.6, a CUDA context 0.6 | 11.2 | 4.8 (30%) |
+| **Phones** | the people's small models (llama.cpp), aux brains | a 1.7B model in 4-bit ~1.1 each | | |
+
+The same machines with `spark-donor` (the 2B base model's layers, as before): 4.08B
+parameters, peak 89 GB (infancy) of 128 — and it fits without the
+8-bit optimizer too. One GPU PC of 12 GB for every host (`--card 12gb`, the default, as
+the project began) is over its card by these estimates once the teacher scores a
+4,096-token row (~16.6 GB of parts on a 12 GB card): with two PCs the teacher belongs on
+the 32 GB one.
+
+### What is computed, what is measured, what is estimated
+
+* **Computed** (exact for the configuration): every parameter count, on PyTorch's meta
+  device (no memory, no download; `brain.hardware.meta_counts`), and so the weights,
+  gradients, EMA target and the episodic stores' tensors. The donors' shapes are the Qwen3.5
+  configurations *as recalled* (`brain.hardware.DONOR_SHAPES`: the 2B's reproduces the
+  3.99B this project counted for `spark-donor`, the 9B's equals `transformers`' own
+  defaults); the run reads the real `config.json` and the plan is recomputed from it by
+  `./hbp check` and `scripts/preflight.py` once the donor is fetched.
+* **Measured here, on this repository's 4-core CPU**: the optimizer's state (torchao's
+  8-bit AdamW holds 2.03 bytes a parameter for its two moments; plain AdamW keeps its
+  moments in the weights' dtype, 4 bytes on bf16 weights), Python's memory per stored
+  episode (~0.6 KB, 1 KB counted), and the **activations** of a training step:
+  `scripts/vram_probe.py --activations` runs the preset's brain with every depth, token
+  count, head count and head size real and only its residual, feed-forward and memory
+  widths scaled down (widths 32 and 64 at two and four windows with an 8,192-token
+  vocabulary; widths 128 and 256 with the full 248,320 for the vocabulary's own term, on
+  the 2B's structure, whose lexicon the 4B's shares), each point in a process of its own
+  under 1.5 GB, and fits what it holds as linear in each (`brain.hardware.ACTIVATION_FITS`).
+  At the life's 4 x 16 windows a step holds ~14.8 GB at `spark-donor`'s width and ~22.3 GB
+  at `spark-max`'s. Held out, the point at width 128, four windows and the full vocabulary
+  was predicted to 0.01% (516.73 MB against 516.66). That is a 10-40x extrapolation in
+  width: on a GPU flash attention holds less than the CPU's, so it leans high, and
+  `scripts/vram_probe.py` on the Spark, at full width, is the authority.
+* **Estimated**: the headroom (the OS, the other containers, the life's runtime, the page
+  cache), the allocator's slack (5%), the working memory of the life by day (2 GB), and
+  everything on the GPU PCs (the frozen models' published parameter counts at their
+  precision, plus an allowance for one request; the world's from
+  [realistic-world.md](realistic-world.md)'s VRAM table). **Nothing has run on the Spark
+  or on the two PCs.**
+
+### The Spark, phase by phase
+
+`brain.hardware.life_plan` holds the life to the Spark in each part of its day and night
+(`python scripts/preflight.py --preset spark-max` prints it; `./hbp check` on the Spark holds
+the machine to it). GB, with the 21 GB of headroom and the allocator's slack inside every
+figure:
+
+| Phase | what it holds beyond the headroom | `spark-donor` | `spark-max` | `spark-max`, no 8-bit optimizer |
+|---|---|---|---|---|
+| day | the living brain, a fork and its checkpoint, the gate | 76 | 97 | 97 |
+| infancy | the trainer, 4 x 16 windows, the gate | 89 | 123 | 139 |
+| night | the living brain beside the trainer, a relived day, two stores | 87 | 127 | 143 |
+| night, self-change | the same at rest, the gate | 87 | 119 | 136 |
+| night, start | the checkpoint loading beside the living brain | 75 | 110 | 127 |
+| pipeline | the trainer at the preset's batch | 87 | 113 | 130 |
+
+* **Day**: the living brain (bf16, no gradient) and its working memory, the session's
+  episodic store, a fork (the daily battery at 05:30, or a researcher's protocol: its
+  weights, its copy of the store, and the checkpoint it is loading), the gate container at
+  its limit (a self-change the owner asked for).
+* **Infancy**: the accelerated days, a trainer stepping 4 beings x 16 windows and its
+  compressed nights; no living copy beside it.
+* **Night**: the living brain kept for the page and the Mind, the night's trainer, a
+  relived day's activations (4 rows x 16 windows), both episodic stores (the session's
+  and the trainer's).
+* **Night, self-change**: the improve phase testing a change to its code in the gate
+  container (at its 16 GB limit) beside the trainer at rest.
+* **Night, start**: the trainer loading the checkpoint (weights, EMA target and moments)
+  beside the living brain.
+* **Pipeline**: `run_pipeline.py` training on a recorded life, the life stopped, at the
+  preset's batch (`spark-max`: 6 x 16 windows; `spark-donor`: 10 x 16).
+
+### Why not bigger
+
+* **The 9B donor does not fit.** Its decoder alone is 9B parameters (untied embeddings,
+  32 layers at 4,096): with 8 workspace layers the brain counts 15.2B, whose training
+  state is ~102 GB before a living copy, an activation or a store.
+* **A deeper workspace on the 4B donor** (24 layers: 8.94B) is over the night by
+  8 GB.
+* **A million episodes a store**, as `spark-donor` keeps, puts `spark-max`'s night 6 GB
+  over (the session's store and the night trainer's, 6.4 GB each at width 2,560), so it
+  keeps half a million: full in three weeks to half a year of life rather than six weeks
+  to a year, and the nights' consolidation and pruning are what keep it from filling.
+  The margin left is thin (~1 GB beyond the 21 GB of headroom): if the Spark's own measure
+  of the night is higher, a smaller `--set episodic_capacity=` gives it back before the
+  brain has to shrink.
+* **Without an 8-bit optimizer** `spark-max` is over by 15 GB at night. The 8-bit
+  path is expected on the Spark: bitsandbytes 0.51.0 publishes a manylinux aarch64 wheel
+  whose CUDA 13.0-13.5 libraries carry sm_121 code (the GB10's), read from the wheel itself
+  where this was written, and the image installs it (torchao, pure Python, is the second
+  8-bit backend). `scripts/preflight.py` says which backend loads; if neither does, run
+  `spark-donor`.
+* **With undo snapshots in memory** `spark-max` would not fit either: a night's phases
+  snapshot the weights and the EMA target to undo a change that made it forget, up to two
+  at a time (23 GB each). Where the GPU shares the CPU's memory there is no "off the
+  device", so `brain/agency/sleep.py` now writes them to disk there (`~/.cache/hbp/snapshots`
+  in the life's home, or `$HBP_SNAPSHOT_DIR`), a few seconds each.
+
+### Found while sizing
+
+* **The fallback optimizer was over-counted.** Plain AdamW keeps its moments in the
+  weights' dtype: 9.4 bytes a parameter on bf16 weights, not the 13.4 the planner assumed
+  (it took them for fp32). Measured, and `brain.hardware.optimizer_state_bytes` corrected.
+* **The night holds two brains.** The living brain stays for the page while the night's
+  trainer (a second copy, with gradients, moments and EMA target) trains; the earlier
+  sizing counted one training run only.
+* **The life had no teacher.** A new life (`run_life.py`) never asked for its preset's
+  teacher, so a `spark-donor` life stopped at its start (a donor needs its teacher's
+  vocabulary) and its nights had nothing to distil. It now takes the preset's teacher and
+  vocabulary as the trainers do (`--teacher`, `auto` by default).
+* **The Spark was suggested a card's preset.** `scripts/preflight.py` read its 128 GB as a
+  card and suggested `32gb`; a unified machine is now held to the life's plan.
+
+### Still to verify on the machines
+
+* that `Qwen/Qwen3.5-4B-Base`, `Qwen/Qwen3.5-27B`, `facebook/dinov2-large` and
+  `openai/whisper-large-v3` are on Hugging Face under those names (it was not reachable
+  from here; the 27B is named by the installed `transformers`' Qwen3.5 configuration), and
+  the 4B's real shape (`./hbp fetch` on the Spark, then `./hbp check`);
+* the activations at full width on the GPU (`scripts/vram_probe.py --preset spark-max` on
+  the Spark), the seconds per step, and whether PyPI's PyTorch wheels carry GB10 kernels;
+* that bitsandbytes' 8-bit optimizer loads in the Spark's image, and its 4-bit teacher on
+  the 32 GB PC (the teacher prints what it holds when it loads);
+* the world's VRAM at the being's 512 x 512 eyes, and Whisper large-v3's latency on the 16
+  GB card (`docs/realistic-world.md` estimates turbo's; large-v3's decoder is eight times
+  deeper);
+* what the OS and the containers really take beside the life (`./hbp check`'s memory row
+  holds the Spark to the plan with them counted as estimated).
+
+## Training on one machine, by its memory
 
 The brain's cortices use a current transformer block — RMSNorm, grouped-query
 attention, SwiGLU, and rotary positions where the sequence is one-dimensional. That
@@ -54,13 +201,15 @@ python run_pipeline.py --days 60 --preset spark --gpu-decode --workers 8
 ## Watch for the silent optimizer fallback
 
 `build_optimizer` tries bitsandbytes, then torchao, then plain AdamW — and plain AdamW
-keeps fp32 moments, **13.4 bytes per parameter instead of 7.4**. Every figure above
-assumes the 8-bit path. On aarch64, where a bitsandbytes wheel may not exist, that
-fallback pushes the 8, 16, 24 and 32 GB entries past their card. The trainer now prints
-which backend it got and what the state costs; believe it over the table. `pip install
-torchao` is usually the fix.
+keeps its moments in the weights' dtype, **9.4 bytes per parameter instead of 7.45** on
+bf16 weights (measured; an earlier revision of this page took them for fp32, 13.4). Every
+figure above assumes the 8-bit path. The trainer prints which backend it got and what the
+state costs; believe it over the table. bitsandbytes publishes aarch64 wheels (0.51.0's
+CUDA 13 libraries carry the GB10's sm_121 code, read from the wheel), and the image falls
+back to torchao where it cannot install it.
 
-The 128 GB entry is the only one where the fallback still fits, at about 92 GB.
+On the Spark, `spark-donor` fits without the 8-bit path and `spark-max` does not (the
+table above).
 
 ## Two cards
 
@@ -81,3 +230,93 @@ Or grow two cortices at once, which one card cannot do:
 python train_reading.py corpora/text  --preset 32gb --device cuda:0
 python train_vision.py  corpora/video --preset 16gb --device cuda:1
 ```
+
+## Growing the main brain
+
+The core — workspace, memory, self, choosing, drives — trains on the Spark. It can grow,
+and the owner can give it more to grow into. What decides how far is measured, not set.
+
+**The room to grow** (`brain/growth/budget.py`). Every start and every night the budget is
+measured on the core's device: its memory as the driver reports it, less what is not the
+brain and what stays resident beside the training state. On the Spark it is built on the
+life's plan (`brain/machines.py`, `brain.hardware.life_plan`): the system, the other
+containers, the life's runtime and the page cache kept free; the larger of a step's
+activations (the plan's measured fits) and the self-change gate at its 16 GB limit (the gate
+runs while the trainer rests); both episodic stores at full capacity; the life's own copy of
+the weights while the night trains a second; and 5% allocator slack. Elsewhere the headroom is
+the machine's reserve, and undo snapshots kept in memory count too. What is left is what
+weights, gradients, Adam moments and the slow copy may take, at the bytes per parameter of
+the optimizer *actually built* (the trainer records it). Before this, every tuner was built
+without a budget and growth was bounded only by 48 layers. A tuner nobody measured a budget
+for does not grow now, and `--memory-budget-gb` can only lower the measured figure;
+`HBP_NEIGHBOURS_GB` says what other processes take.
+
+```bash
+python -m brain.growth room --checkpoint checkpoints/life.pt     # ./hbp check prints it too
+```
+
+What the budget computes on a GB10's 128 GB (a simulated device: the plan's estimates and
+counts on the meta device, not a measurement on a Spark):
+
+| preset | optimizer | the state may reach | state now | room to grow | `./hbp grow --plan` |
+|---|---|---|---|---|---|
+| `spark-donor` (3.48B) | 8-bit | 71.6 GB | 27.3 GB | 44.3 GB, ~77 layers | 16 → 28 layers, 5,632 → 21,504 units: 6.84B |
+| `spark-donor` | plain AdamW | 71.6 GB | 34.5 GB | 37.1 GB | 16 → 26 layers, → 17,216 units: 5.86B |
+| `spark-max` (7.29B) | 8-bit | 65.5 GB | 57.0 GB | 8.5 GB, ~7 layers | 16 → 19 layers, 6,912 → 8,640 units: 7.86B |
+| `spark-max` | plain AdamW | 65.5 GB | 72.1 GB | **none** | nothing to grow |
+
+So the largest preset leaves little room on one Spark, and none at all on the silent
+optimizer fallback above (9.4 bytes a parameter against 7.5): growth past it needs more
+machine — the core across machines below.
+
+**Three ways to grow, each keeping what it computes** (`brain/growth/ops.py`):
+
+* **deeper** — a workspace layer appended with its output projections at zero: an exact
+  identity until training moves them;
+* **wider** — new feed-forward units in every workspace layer, Net2Net-style: each copies an
+  existing unit's incoming weights with a little noise and starts with outgoing weights of
+  zero, so the outputs are unchanged at the moment of growth (to float rounding) and the new
+  units diverge from the copies from the first step (Net2Net's split of outgoing weights
+  leaves copies that never diverge under Adam). Adam's moments are extended in place: old
+  entries kept, new first moments zero, second moments the copied unit's;
+* **remembering more** — the episodic stores' capacity raised by half, every episode kept
+  and found as before (taken only when the stores are nearly full).
+
+Each refuses past the budget, which it measures itself (a budget a caller passes can only
+make it stricter), and can be undone; the night checks the brain it ends with and undoes
+whatever grew past the budget, whoever grew it. The model's width (`model_dim`) is the whole
+brain's residual stream and does not grow; a grown brain rebuilds from its config sidecar
+(`transformer_layers`, `workspace_ffn_hidden`, `episodic_capacity`), and its Adam moments
+load by parameter name (`optimizer_names` in the checkpoint).
+
+**The night chooses** among them (`brain/agency/tuning.py`: `grow`, `widen`, `remember`)
+once practice has stopped paying, with the same credit it gives every plan: untried first,
+then by what each did for it. What grew is trained on the night's rows read as moments and
+kept only if held-out moments are better with it than without it
+([night.md](night.md#growing-inside-the-budget)); new units are tried as a feed-forward of
+their own beside each layer's until then, and folded in when they stay.
+
+**The owner asks** after adding hardware:
+
+```bash
+./hbp grow --plan      # the largest brain the Spark now allows; changes nothing
+./hbp grow             # asked: the next nights grow it, one step each, in the night's tune phase
+./hbp grow --status    # how far it has come
+```
+
+The plan is measured again and spends most of the room (85%: the rest is for the estimates'
+error) on a deeper and wider workspace, alternately, and on memory when it is filling. Each
+night takes the next step, checked against that night's budget (one that no longer fits
+waits, and says so). It never shrinks. Each step is a `growth` episode in its autobiography
+("I grew, as my owner asked: …") and a `night` row with phase `growth` in the research
+record, and `brain/eval/growth.py` holds the continuity checks `body_change.py` holds for a
+new body: every tensor carried, the autobiography kept with the growth told, self-predictions
+unchanged, every memory found (tests/test_growth_*.py).
+
+**Beyond one machine** the workspace can be pipelined over core shards
+([region-parallel.md](region-parallel.md#the-core-across-machines)): a second Spark on the
+direct cable, or a large GPU on its own link.
+
+What only the real machine can show: the activation and neighbour figures (the probe and
+`free` measure what they can; the budget refuses past what the device reports free right
+now), whether 85% is the right share to spend, and how a grown workspace trains.

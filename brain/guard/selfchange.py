@@ -37,6 +37,8 @@ because a self that can edit these can make any claim about itself true:
   tests by changing them, and report feelings by fiat;
 * the device layer — enrolment, keys, the distributed and region-parallel code — which
   holds the keys to your other machines;
+* how much it may grow (``brain/growth/``): the measured memory budget, the growth
+  operations that refuse past it, and the owner's growth plan;
 * its isolation — ``brain/hub.py``, which reads every borrowed model from the cache
   with the hub offline, and ``scripts/fetch_models.py``, the one download;
 * what keeps people safe when it lives in a robot — the hard safety layer
@@ -73,6 +75,7 @@ from . import containment
 ONLINE: Tuple[str, ...] = (
     "world/web_gateway.py",
     "world/web_privacy.py",
+    "world/web_remote.py",
     "world/web-blocklist.txt",
     "deploy/web-gateway.toml.example",
     "deploy/searxng/",
@@ -104,6 +107,10 @@ PROTECTED: Tuple[str, ...] = (
     "brain/selfhood/interoception.py",
     "brain/distributed/",
     "brain/regionparallel/",
+    # How much it may grow, and growing: the measured memory budget, the growth operations
+    # that refuse past it, and the owner's growth plan (brain/growth/). A self that could
+    # edit these could grow itself past its machine.
+    "brain/growth/",
     "brain/remote.py",
     "brain/regions/frozen.py",
     "brain/regions/sources.py",

@@ -13,7 +13,10 @@ not be able to acquire machines. So:
   that code. Nothing scans the network, logs into a device, or installs itself anywhere.
 - **The being cannot reach this layer.** Nothing under `brain/agency/` imports
   `brain.distributed`; a test enforces it. Scheduling is ordinary code in the owner's
-  processes, not something the policy chooses.
+  processes, not something the policy chooses. The same holds for the core across machines
+  (`brain/regionparallel/pipeline.py`, `corelink.py`) and for growing the core
+  (`brain/growth/`, protected from its own changes): nothing under `brain/agency/` imports
+  the pipeline, and only protected code reaches the owner's growth plan (tested).
 - **Workers run only registered task kinds**, with validated parameters: no shell, no
   arbitrary code, no paths outside the worker's declared shared folder.
 - **Everything on the wire is authenticated and encrypted.** The data is someone's whole
@@ -31,8 +34,8 @@ transcoding.
 | Device | Contributes | Cannot |
 |---|---|---|
 | DGX Spark | trains the brain; coordinates | — |
-| 32 GB GPU PC | **hosts the teacher** (Qwen3.5-9B bf16, ~20 GB). Top-64 targets are 15.7 MB per text step (0.13 s on 1 GbE). Run alongside training, text steps go ~42 s → ~24 s (1.77×) and ~20 GB is freed on the Spark. Also voice and consult models, and transcription | hold a full-size brain replica: training state alone is ~29 GB before activations |
-| 16 GB GPU PC | transcription, a small consult model, evaluation | the same |
+| 32 GB GPU PC | **hosts the teacher** (Qwen3.5-9B bf16, ~20 GB; with `spark-max` Qwen3.5-27B in 4-bit, ~19 GB) and the frozen senses (`./hbp setup gpu --card 32gb`: [hardware.md](hardware.md)). Top-64 targets are 15.7 MB per text step (0.13 s on 1 GbE). Run alongside training, text steps go ~42 s → ~24 s (1.77×) and ~20 GB is freed on the Spark. Also voice and consult models, and transcription | hold a full-size brain replica: training state alone is ~29 GB before activations |
+| 16 GB GPU PC | the world PC with `spark-max` (Godot and the speech recogniser: `./hbp setup world gpu --card 16gb`); transcription, a small consult model, evaluation | the same |
 | CPU-only PC | transcoding and decoding, vocabulary counting, indexing; **an aux brain**: a 1–8B model in Q4 under Ollama or llama.cpp (~1–5 GB RAM; a few to ~15 tokens/s on 4–8 cores) | GPU work |
 | Android phone (Termux) | light CPU tasks, while charging only (vocabulary counting, short transcodes); **an aux brain**: a 0.5–3B model in Q4 under llama.cpp (~0.4–2 GB RAM; a few to ~10 tokens/s), charging-only by default | sustained work: it throttles and drains; PyTorch, so no `teacher_targets` / `generate` |
 | iPhone | nothing: iOS does not allow a background Python worker | — |
@@ -56,7 +59,45 @@ bottleneck.
 
 **Training the brain across these devices does not pay at full size.** A replica does
 not fit on a 16 or 32 GB card, and one bf16 gradient sync is 7.9 GB, which takes 63 s
-on 1 GbE every step. It is not built.
+on 1 GbE every step. It is not built. What is built instead, for a core larger than the
+Spark, is the workspace *pipelined* over core shards: only activations and their gradients
+cross, ~187 MB each way a step at the Spark preset, on a dedicated link
+([region-parallel.md](region-parallel.md#the-core-across-machines)).
+
+## Adding a machine, and what each gives
+
+One command, two halves (`./hbp add`, [setup.md](setup.md#adding-a-machine)):
+
+```bash
+./hbp add pc32                    # on the Spark: enrols it (pair, as the life) and prints its code
+./hbp add --join brain1.…         # on pc32: what it has, what it can run, you confirm each
+./hbp status                      # on the Spark: every machine, its roles, what it gives
+```
+
+On the machine it reads its cores, memory and NVIDIA GPUs (a unified pool counts the
+machine's memory), suggests the roles it can run and why, and sets up only what its owner
+confirms:
+
+| role | needs (estimates) | set up as |
+|---|---|---|
+| `encoders` — the frozen encoders' feature host | a GPU of 6 GB or more | `./hbp setup gpu --features-join` |
+| `teacher` — the 9B language teacher | a GPU of 20 GB or more | `./hbp setup gpu --teacher-join` |
+| `aux` — a small model the self may consult | no GPU, 8 GB of memory | the worker command with `--aux` (llama.cpp or Ollama there) |
+| `gateway` — its computer's one way to the internet | the internet | the gateway role (`./hbp setup gateway` where this hbp has it) |
+| `core` — part of the main brain's workspace | 48 GB of GPU or unified memory, a direct link | `python -m brain.regionparallel shard` |
+
+The gateway and a core shard are never assumed (only one machine is the house's way online;
+a core shard needs a dedicated cable): `--yes` takes neither unless `--roles` names it.
+`./hbp add --detect` only shows. The boundary is this document's first section: a machine
+takes part only because its owner ran `./hbp add` on the Spark *and* on it; nothing scans,
+logs in or installs itself (tests/test_hbp_machines.py reads the source for it).
+
+What is modular, then: devices join by pairing; frozen encoders are served by any number of
+hosts, sharded by measured throughput; aux brains run on phones and PCs; a trainable sense
+can train elsewhere (`train.py --split`); the core's workspace can be pipelined over core
+shards (`train.py --core-shard`); the body schema knows each device; and the core grows
+into whatever memory the Spark has, measured every night (`./hbp grow`,
+[hardware.md](hardware.md#growing-the-main-brain)).
 
 ## Pairing and transport
 

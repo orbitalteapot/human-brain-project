@@ -3,23 +3,28 @@
 # machine's roles; `docker compose` by hand works the same with those two:
 #   docker compose -f deploy/compose.yaml --env-file ~/.config/hbp/compose.env --profile spark ps
 #
-# Profiles: spark (the life, its record, its pages, its computer's gateway, the schedules),
-# world (the Godot world server; people, library), gpu (features, teacher, asr), anchors (the
+# Profiles: spark (the life, its record, its pages, the schedules), gateway (its computer's
+# gateway and the house's SearXNG: on the gateway PC, or beside the life on one machine),
+# web-relay (on the Spark when the gateway runs on another PC: the life's way to it), world
+# (the Godot world server; people, library), gpu (features, teacher, asr), anchors (the
 # anchors' log on another machine), tools (the owner's commands, run one at a time) and the
 # provision-* services ./hbp runs before `up` (folders, owners, modes, tokens, keys).
+# deploy/compose.gateway.yaml opens the gateway PC's one port to the Spark.
 # deploy/compose.gpu.yaml gives the GPU to the services that use one; deploy/compose.all.yaml
 # joins the world and the GPU hosts to the life's network when one machine runs everything.
 #
 # The boundaries the accounts kept (docs/security-review.md, "In containers"):
 # * the life is on an internal network (no route out); the door (nginx, host network) is the
 #   only way in, from the home network only, and the only way out, to the world PC (and, for
-#   the record's jobs, to the anchors' machine);
+#   the record's jobs, to the anchors' machine; for the web relay, to the gateway PC's one port);
 # * the record is written by the writer alone (network: none); the life reaches it only by
 #   its socket (record-sock), and the writer reads the peer's uid from that socket;
 # * each container mounts its own tokens only; the life's code is its own clone (a volume),
 #   everything else runs this image's code, which no role can change;
 # * its computer's gateway and SearXNG are the only containers that reach the internet, behind
-#   a firewall in their own network namespace (web-net) that refuses the house.
+#   a firewall in their own network namespace (web-net) that refuses the house; on the gateway
+#   PC that namespace answers the Spark's address alone, on one port, over TLS with a
+#   pre-shared key (world/web_remote.py), and the Spark itself needs no internet.
 
 name: ${HBP_PROJECT:-hbp}
 
@@ -234,12 +239,15 @@ services:
       interval: 30s
       timeout: 5s
 
+  # ------------------------------------------------------------------ its computer's gateway
+  # (profile gateway: on the gateway PC, ./hbp setup gpu gateway; on one machine, with the life)
   web-net:
     # Root, once: the gateway's and SearXNG's firewall in the network namespace they share
     # (the public internet only, never the house: what hbp-web-gateway.service's
-    # IPAddressDeny was). Then it only holds the namespace.
+    # IPAddressDeny was). Then it only holds the namespace. On the gateway PC
+    # (compose.gateway.yaml) the Spark's address alone may reach the gateway's one port.
     <<: *service
-    profiles: [spark]
+    profiles: [gateway]
     user: "0:0"
     command: ["web-net"]
     cap_add: [NET_ADMIN]
@@ -252,7 +260,7 @@ services:
 
   gateway:
     <<: *service
-    profiles: [spark]
+    profiles: [gateway]
     user: "10003:10003"
     group_add: ["977"]
     command: ["gateway"]
@@ -277,9 +285,10 @@ services:
 
   searxng:
     # The house's own SearXNG (docs/computer.md): its socket only the gateway mounts; safe
-    # search strict, no request log. Behind the same firewall as the gateway.
+    # search strict, no request log. Behind the same firewall as the gateway. Docker keeps no
+    # log of it: an engine's error names the address it asked, the search in it.
     image: ${HBP_SEARXNG_IMAGE:-searxng/searxng:2026.12.25-06c57d66c}
-    profiles: [spark]
+    profiles: [gateway]
     init: true
     restart: unless-stopped
     user: "977:977"
@@ -287,7 +296,7 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     tmpfs: ["/tmp:size=64m", "/var/cache/searxng:size=64m,uid=977,gid=977"]
-    logging: *logging
+    logging: {driver: none}
     network_mode: service:web-net
     entrypoint: ["/bin/sh", "-c", "/usr/local/searxng/.venv/bin/python /hbp/fence.py --check && exec /usr/local/searxng/entrypoint.sh"]
     environment:
@@ -306,6 +315,33 @@ services:
       interval: 30s
       timeout: 5s
       start_period: 2m
+
+  web-relay:
+    # On the Spark, when its computer's gateway runs on another PC (./hbp setup spark --gateway
+    # ADDRESS): the life's way to it (world/web_remote.py). It answers on the gateway's own
+    # socket (the life's account and the owner's, SO_PEERCRED; anyone else refused before a byte
+    # is read), strips the house's names, emails and phone numbers there (the registry's names
+    # never leave the Spark), and asks the gateway PC over TLS with the pre-shared key from
+    # ./hbp pair gateway, through the door: its own internal network, no route anywhere else.
+    <<: *service
+    profiles: [web-relay]
+    user: "10003:10003"
+    command: ["web-relay"]
+    environment:
+      TZ: Europe/Oslo
+      HOME: /var/lib/hbp-web
+    volumes:
+      - web-sock:/run/hbp-web
+      - web-state:/var/lib/hbp-web
+      - web-config:/etc/hbp:ro
+      - web-names:/run/hbp-web-names:ro
+    networks: [relay]
+    extra_hosts: ["web-gateway:${HBP_RELAY_GW:-10.231.6.1}"]
+    healthcheck:
+      test: ["CMD", "python", "/opt/hbp/code/deploy/container/health.py", "socket", "/run/hbp-web/web.sock"]
+      interval: 30s
+      timeout: 10s
+      start_period: 60s
 
   web-names:
     <<: *service
@@ -585,10 +621,22 @@ services:
       - web-sock:/run/hbp-web
       - web-state:/var/lib/hbp-web
       - web-config:/etc/hbp-web
-      - search-config:/etc/hbp-searxng
       - web-names:/run/hbp-web-names
-      - search-sock:/run/hbp-searxng
       - models:/srv/hbp/models
+      - ${HBP_CONFIG}:/hbp-config
+
+  provision-gateway:
+    <<: *provision
+    profiles: [provision-gateway]
+    command: ["provision", "gateway"]
+    environment:
+      HBP_OWNER_UID: ${HBP_OWNER_UID}
+    volumes:
+      - web-sock:/run/hbp-web
+      - web-state:/var/lib/hbp-web
+      - web-config:/etc/hbp-web
+      - search-config:/etc/hbp-searxng
+      - search-sock:/run/hbp-searxng
       - ${HBP_CONFIG}:/hbp-config
 
   provision-world:
@@ -627,6 +675,11 @@ networks:
     internal: true
     ipam:
       config: [{subnet: "${HBP_NET_RECORD:-10.231.3.0/24}", gateway: "${HBP_RECORD_GW:-10.231.3.1}"}]
+  relay:
+    # The web relay's (no route out): the door listens on its gateway address for the gateway PC.
+    internal: true
+    ipam:
+      config: [{subnet: "${HBP_NET_RELAY:-10.231.6.0/24}", gateway: "${HBP_RELAY_GW:-10.231.6.1}"}]
   web:
     ipam:
       config: [{subnet: "${HBP_NET_WEB:-10.231.4.0/24}"}]

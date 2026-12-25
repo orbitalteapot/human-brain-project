@@ -93,6 +93,18 @@ class Occluders:
         self.segment_tags = list(segment_tags or [""] * len(self.seg))
         self.box_tags = list(box_tags or [""] * len(self.box))
         self.active = np.ones(len(self.seg), dtype=bool)
+        self._shown: Optional[Tuple[bytes, Tuple[np.ndarray, ...]]] = None
+
+    def _active_rows(self) -> Tuple[np.ndarray, ...]:
+        """The active segments as the test reads them (a, s = b - a, the band), kept while
+        the same ones are active (``active`` may be set or replaced: it is what is read)."""
+        key = self.active.tobytes()
+        if self._shown is None or self._shown[0] != key:
+            seg = self.seg[self.active]
+            self._shown = (key, (seg, seg[:, 0][None, :], seg[:, 1][None, :],
+                                 (seg[:, 2] - seg[:, 0])[None, :], (seg[:, 3] - seg[:, 1])[None, :],
+                                 seg[:, 4][None, :], seg[:, 5][None, :]))
+        return self._shown[1]
 
     def set_active(self, tag: str, active: bool) -> None:
         for index, name in enumerate(self.segment_tags):
@@ -115,12 +127,10 @@ class Occluders:
         out = np.zeros(n, dtype=bool)
         if n == 0:
             return out
-        seg = self.seg[self.active]
+        seg, ax, ay, sx, sy, z0, z1 = self._active_rows()
         if len(seg):
             px, py, pz = start[:, 0:1], start[:, 1:2], start[:, 2:3]
             rx, ry, rz = end[:, 0:1] - px, end[:, 1:2] - py, end[:, 2:3] - pz
-            ax, ay = seg[:, 0][None, :], seg[:, 1][None, :]
-            sx, sy = (seg[:, 2] - seg[:, 0])[None, :], (seg[:, 3] - seg[:, 1])[None, :]
             denom = rx * sy - ry * sx
             safe = np.where(np.abs(denom) < 1e-12, np.inf, denom)
             qpx, qpy = ax - px, ay - py
@@ -128,7 +138,7 @@ class Occluders:
             u = (qpx * ry - qpy * rx) / safe
             z = pz + t * rz
             hit = (t > EPS) & (t < 1.0 - EPS) & (u >= -EPS) & (u <= 1.0 + EPS)
-            hit &= (z >= seg[:, 4][None, :]) & (z <= seg[:, 5][None, :])
+            hit &= (z >= z0) & (z <= z1)
             out |= hit.any(axis=1)
         if len(self.box):
             box = self.box

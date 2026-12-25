@@ -65,6 +65,18 @@ from .optim import build_optimizer, parameter_groups
 from .schedule import warmup_cosine
 
 
+def _all_training(model: torch.nn.Module) -> bool:
+    """Whether every module of ``model`` is in training mode (what ``model.train()`` would
+    leave it in): a plain walk of the module tree, without ``modules()``' names and memo."""
+    stack = [model]
+    while stack:
+        module = stack.pop()
+        if not module.training:
+            return False
+        stack.extend(child for child in module._modules.values() if child is not None)
+    return True
+
+
 def experience_seconds(source: str, batch: Dict[str, object], cfg: Config) -> float:
     """How much lived time one batch represents, whatever corpus it came from.
 
@@ -247,6 +259,9 @@ class LifespanTrainer:
         self.optimizer, optimizer_name = build_optimizer(
             groups, cfg.learning_rate, cfg.weight_decay, cfg.use_8bit_optimizer
         )
+        # What its state costs per parameter follows this, not the presets' assumption
+        # (``brain/growth/budget.py``: the room it has to grow).
+        self.optimizer_name = optimizer_name
         self.scheduler = warmup_cosine(
             self.optimizer, cfg.warmup_steps, total_steps, cfg.min_learning_rate_ratio
         )
@@ -266,10 +281,10 @@ class LifespanTrainer:
                     "without --split here.")
             regions.attach(initial_regions, total_steps, steps=0)
         # Say what the state actually costs. build_optimizer falls back silently from
-        # bitsandbytes to torchao to plain AdamW, and plain AdamW keeps fp32 moments —
-        # 13.4 bytes per parameter against 7.4. The presets are sized for the 8-bit
-        # path, so on a machine where no 8-bit backend loads (aarch64 often has no
-        # bitsandbytes wheel) a configuration that fits on paper overflows in practice.
+        # bitsandbytes to torchao to plain AdamW, and plain AdamW keeps its moments in the
+        # weights' dtype — 9.4 bytes per parameter on bf16 weights against 7.45. The
+        # presets are sized for the 8-bit path, so on a machine where no 8-bit backend
+        # loads a configuration that fits on paper can overflow in practice.
         # Reporting it is the difference between a puzzling OOM and an obvious one.
         count = sum(p.numel() for p in trainable)
         eight_bit = "8bit" in optimizer_name.lower()
@@ -282,8 +297,10 @@ class LifespanTrainer:
             f"Training state: {bytes_each:.1f} bytes/param -> "
             f"{count*bytes_each/2**30:.1f} GiB"
             + ("" if eight_bit else
-               "  !! no 8-bit optimizer backend loaded; the presets are sized for 7.4 "
-               "bytes/param, so expect ~80% more state than the preset note claims")
+               f"  !! no 8-bit optimizer backend loaded; the presets are sized for "
+               f"{optimizer_state_bytes(True, cfg.param_dtype):.1f} bytes/param, so expect "
+               f"~{bytes_each / optimizer_state_bytes(True, cfg.param_dtype) - 1:.0%} more state "
+               f"than the preset note claims")
         )
 
         self.steps = 0
@@ -484,6 +501,8 @@ class LifespanTrainer:
     def _optimize(self, loss: torch.Tensor) -> float:
         if self.regions is not None:
             return self._optimize_split(loss)
+        if getattr(self, "core_pipeline", None) is not None:
+            return self._optimize_pipelined(loss)
         self.optimizer.zero_grad(set_to_none=True)
         self.scaler.scale(loss).backward()
         # Unscale before clipping, or the clip threshold is applied to scaled gradients
@@ -528,6 +547,30 @@ class LifespanTrainer:
         self.regions.step(min(coefficient, 1.0), self.steps)
         return total
 
+    def _optimize_pipelined(self, loss: torch.Tensor) -> float:
+        """``_optimize`` with the workspace's later layers on core shards
+        (``brain/regionparallel/pipeline.py``): the same global clip — the norm over this
+        machine's gradients and every shard's — and one step everywhere, with this
+        step's learning rates and the slow copy's momentum."""
+        from .regionparallel.pipeline import clip_coefficient, squared_norm
+
+        pipeline = self.core_pipeline
+        self.optimizer.zero_grad(set_to_none=True)
+        loss.backward()
+        total = math.sqrt(squared_norm(self._trainable) + pipeline.squared_norm())
+        coefficient = clip_coefficient(self.cfg.grad_clip, total)
+        if coefficient < 1.0:
+            for param in self._trainable:
+                if param.grad is not None:
+                    param.grad.mul_(coefficient)
+        rates = [group["lr"] for group in self.optimizer.param_groups]
+        self.optimizer.step()
+        self.scheduler.step()
+        self.target.update(self.model)
+        self.steps += 1
+        pipeline.step(coefficient, rates, self.target.momentum)
+        return total
+
     def _autocast(self):
         return torch.autocast(
             device_type=self.device.type,
@@ -545,7 +588,10 @@ class LifespanTrainer:
         }.get(source)
         if handler is None:
             raise ValueError(f"no training step for corpus {source!r}")
-        self.model.train()
+        # Into training mode, where any part is not in it already (nearly always every part
+        # is, step after step: setting it again walked the whole brain for nothing).
+        if not _all_training(self.model):
+            self.model.train()
         if source == "media" and self.media_rows is not None:
             metrics = self._in_parts(handler, batch)
         else:
@@ -1883,13 +1929,23 @@ class LifespanTrainer:
         """
         path = Path(path)
         write_config_sidecar(self.cfg, path)
-        model_state, target_state, optimizer_state = self._whole_state()
+        whole_names = self._group_names
+        if getattr(self, "core_pipeline", None) is not None:
+            # The workspace's layers on core shards, gathered by name: saved whole.
+            model_state, target_state, optimizer_state, whole_names = self.core_pipeline.whole_state(self)
+        else:
+            model_state, target_state, optimizer_state = self._whole_state()
         payload = {
             "config": asdict(self.cfg),
             "model": model_state,
             "narrative": self.narrative.state_dict(),
             "target": target_state,
             "optimizer": optimizer_state,
+            # The optimizer's groups by parameter name, so its moments load by name: a
+            # brain that grew (brain/growth/ops.py) has its new parameters at the end of
+            # the groups, where a fresh trainer of the grown shape has them in place.
+            **({"optimizer_names": [list(g) for g in whole_names]}
+               if self.regions is None or not self.regions.names() else {}),
             "scheduler": self.scheduler.state_dict(),
             "scaler": self.scaler.state_dict(),
             "curriculum": self.curriculum.state(),
@@ -2049,6 +2105,20 @@ class LifespanTrainer:
         # checkpoint's order) before their weights and moments load
         connectomics.adopt(self, checkpoint)
         # <<< connectome
+        # >>> growth: moments by name when the saved groups were laid out otherwise (a
+        # brain that grew appended its new parameters; this trainer has them in place)
+        saved_names = checkpoint.get("optimizer_names")
+        if (saved_names and checkpoint.get("optimizer") and saved_names != self._group_names
+                and (self.regions is None or not self.regions.names())
+                and "senses_replaced" not in checkpoint and "modalities_changed" not in checkpoint):
+            from .regionparallel import assemble
+
+            try:
+                checkpoint["optimizer"] = assemble.merge_optimizer_states(
+                    [(saved_names, checkpoint["optimizer"])], self._group_names)
+            except ValueError as error:
+                print(f"Optimizer moments not re-laid by name ({error}).")
+        # <<< growth
         if ("senses_replaced" in checkpoint or "modalities_changed" in checkpoint) \
                 and checkpoint.get("optimizer"):
             # The core keeps its Adam moments: matched by parameter name against the
@@ -2133,5 +2203,5 @@ class LifespanTrainer:
         if not store_path.exists():
             store_path = path.with_suffix(path.suffix + ".episodes")
         if store_path.exists():
-            self.episodic = EpisodicStore.load(store_path)
+            self.episodic = EpisodicStore.load(store_path, capacity=self.cfg.episodic_capacity)
             print(f"Recalled {len(self.episodic)} episodes.")

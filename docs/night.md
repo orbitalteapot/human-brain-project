@@ -11,7 +11,7 @@ window closes.
 | **consolidate** | 20% | What it was told reaches the weights, mixed with replay of what it already knew | Held-out text got no worse than 2% |
 | **practice** | 25% | It answers checkable questions — who said it, how it knows, what it was told (asked or not, and by whom), what it read, what someone who did not see believes — by its own likelihood, then learns the right answers, its self-predictions, and when its confidence is right | As above; its confidence training only if its error on held-back items did not rise |
 | **connect** | 25% | **New connections form between regions** where the evidence says they would help; mature ones that never came to matter are pruned | As above, for the round that trained them |
-| **tune** | 15% | It trains its core the way it has learned works for it, or grows a workspace layer (trained on the night's text read as moments, as connect trains its pathways) | As above; a grown layer only if held-out moments are better with it than without it |
+| **tune** | 15% | It trains its core the way it has learned works for it, or grows it — a layer deeper, its feed-forward wider (both trained on the night's text read as moments, as connect trains its pathways), or its memory larger — inside the memory budget measured that night; a step of the owner's growth plan (`./hbp grow`) comes first | As above; a grown layer or units only if held-out moments are better with them than without them; growth past the budget is undone whoever grew it |
 | **improve** | 15% | It aims at its weakest measured domain and chooses how to get better: practise it, write a helper tool, change its own code, or tune its core (`brain/agency/improve.py`, [self-change.md](self-change.md#improving-itself-every-night)) | The target rose more than a control domain did (or, with no control, beyond chance); a code change is measured the next night and undone if it made things worse |
 
 Each phase gets its share of the time *left*, so a phase that runs long leaves the
@@ -78,6 +78,42 @@ Night 17:15-17:36: slept 17:15 to 17:17
 On the Spark, four hours is roughly 10–40 thousand text steps, or a few thousand media
 steps, depending on the batch. That figure is an estimate; the first real night will
 measure it.
+
+## Growing, inside the budget
+
+The tune phase measures the room the core has to grow before it chooses
+(`brain/growth/budget.py`: the device's memory, less what stays resident and a headroom —
+[hardware.md](hardware.md#growing-the-main-brain)), every night, so a machine with more
+memory raises it by itself. Its summary ends with the figure, e.g. `room to grow: 8.5 GB, about
+7 more workspace layers on NVIDIA GB10`.
+
+* **What it may choose.** Once ordinary tuning has stopped paying (three rounds that
+  learned under 0.01 nats), the growth plans that fit are offered first: `grow` (a layer
+  deeper), `widen` (a quarter more feed-forward units in every workspace layer) and
+  `remember` (half again the episodic stores' capacity, only when they are nearly full).
+  Untried ones first, then by the same credit as every plan. Each is function-preserving at
+  the moment it happens (`brain/growth/ops.py`) and refuses past the budget it measures
+  itself. The night's text steps never pass through the workspace, so after every text step
+  the round takes a step on the same rows read as *moments* (as the connect phase does) that
+  moves only what grew: the new layer, or the new units, tried as a feed-forward of their own
+  beside each layer's. What grew stays only if the round is kept **and** held-out moments are
+  better with it than without it (a lesion); new units are then folded into the
+  feed-forward, their Adam moments with them. More memory has nothing to train and stays if
+  the round is kept. A tuner without a measured budget does not grow (a conversation's
+  `/tune` measures one at its start).
+* **What it must end with.** After the round, the night checks the brain against the
+  budget it measured and undoes any growth that does not fit, whatever code grew it.
+* **The owner's plan first.** When the owner asked (`./hbp grow`, `<checkpoint>.growth.json`),
+  the phase takes the plan's next step before it chooses — one layer, a quarter more width
+  or more memory, as the plan orders them — and the round (`steady`) trains what it added
+  on its moments, as above. No lesion judges it and the guard may undo the round's weights,
+  never the growth: the owner asked, and a grown part at birth computes nothing new. A step
+  that no longer fits waits and says so.
+* **Told as growth.** A kept growth is a `growth` episode in its autobiography ("I grew in
+  the night: its workspace grew from 24 to 25 layers." / "I grew, as my owner asked: …"),
+  and in a life with a research record a `night` row with phase `growth` (who asked, what,
+  how many parameters, before and after). The living brain takes the grown shape in the
+  morning before the night's weights load into it (`ops.follow`).
 
 ## New connections
 

@@ -875,7 +875,7 @@ accounts, units and sandboxes this review asked for (H1, M8, H5, M10, its comput
 earlier way ([setup-without-containers.md](setup-without-containers.md)) and still work.
 Each boundary they drew is kept by a container boundary, as below. Every container but two
 runs as an account of its own (distinct uids: the life 10001, the record 10002, the
-gateway 10003, the research page 10004, the gate container 10005, the world 10010, the GPU
+gateway and its relay 10003, the research page 10004, the gate container 10005, the world 10010, the GPU
 hosts 10011, the person-runner 10012, the library 10013, the anchors' log 10020; the owner's
 tools as the owner's own uid), with no capabilities (`cap_drop: ALL`), `no-new-privileges` and a
 read-only root; the two are root for one thing each, briefly (provisioning the volumes;
@@ -891,6 +891,7 @@ setting the gateway's firewall). Probed end to end in `tests/test_containers.py`
 | Only the writer writes the record; it has no network (M8) | `hbp-record` owns it; `PrivateNetwork=yes` | the record's volume is mounted read-write by the writer, and by the record's own account's containers (its jobs, its tools: participants add, the anchors); the writer has `network_mode: none`; the research page and the owner's tools mount it read-only | equal, with one exception: `hbp-anchor.service` saw the record read-only but for its two files (`ReadOnlyPaths`); a volume cannot be read-only file by file, so the anchor job mounts the record read-write. It is the same account and the image's code, as the writer is: no other party can write it |
 | The life's page and the research API answer the home network only, by each client's own address (M3, M4, M10) | the page's own check on the socket's peer | the **door** (nginx on the host's network, so it sees every client's own address; nothing is published through Docker's proxy) lets in the home ranges after denying every Docker network on the machine, and hands the page `X-Forwarded-For` with the client's address. The page believes that header from the door's address only (`HBP_TRUSTED_PROXY`; uvicorn's own default, which trusted it from 127.0.0.1, is off) and never counts Docker's ranges as home (`HBP_NOT_HOME`): a client the door did not vouch for, the host reaching the page through Docker's bridge, a container on another Docker network, appears in a Docker range and is refused (tested) | equal, with a second wall (the door) that the life's code cannot change. Docker's userland proxy, which would make every client appear as the bridge's gateway, is never in the way: the door is not behind it, and the world's and the ASR host's published ports are IPv4 only (the proxy serves IPv6 and loopback). Accepted, as before: a process on the Spark itself reaches the life's container through Docker's bridge from the same address the door uses, so it can name any address in that header; every local account on the Spark counted as home before (127.0.0.1), and the page token is wanted all the same |
 | Its computer's gateway: one door to the internet, refusing the house (its computer, above) | `hbp-web`; `IPAddressDeny` of the home ranges; SearXNG on a socket only `hbp-web` may open | the gateway (10003) and SearXNG (977) share one network namespace, held by `web-net`, which sets an nftables firewall there once as root (the same list as `UNIT_DENIED`: the house, the host, every private, loopback, link-local, overlay, benchmarking, multicast and reserved range) and then holds nothing; neither has `CAP_NET_ADMIN`. Each checks the wall before it starts (a datagram to a home address must be refused by the kernel) and does not start without it. SearXNG listens on a Unix socket in a volume only the gateway mounts. The gateway's own checks (SSRF, DNS rebinding, redirects, ports) are its code, unchanged | equal |
+| Its computer's gateway on another PC (the owner's decision, after the review: the Spark without internet) | (the accounts' way: on the Spark, beside the life) | the role `gateway` on the 32 GB GPU PC (`world/web_remote.py`, `deploy/compose.gateway.yaml`). **There**: the same namespace and wall, and one port (47480) published from it; its firewall lets the Spark's address alone reach that port (and drops every other address of the house, and anyone else at that port), and lets the namespace answer that connection only (`ct state established`): it still cannot open one to the house, the Spark included. The gateway closes any other address's connection before it reads a byte, then wants a TLS 1.3 handshake with the pre-shared key (the device links' handshake: no certificates, forward secrecy; an unknown identity or a wrong key fails it), then serves `search`, `open`, `status` under every rule it had. **On the Spark**: `web-relay` (the gateway's account) answers on the gateway's socket as it did (`SO_PEERCRED`: the life and the owner), strips the names, emails and phones there, refuses the blocklist and literal home addresses itself, and asks the gateway PC through the door; it is on an internal network of its own, and the door's one port for it (on that network's gateway, from that network only) leads to the gateway PC's port alone. The life's network has no route to it, and the key is not in the life's container | stronger for the house: the Spark, the world PC and the GPU PC's hosts can be cut off the internet (`./hbp offline`), and the machine that keeps a way out holds no record, no names of the registry, nothing of the being. A new boundary to keep: the link between the two, authenticated both ways by the key, encrypted, answered for one address; the key is the owner's to keep (it is in the join code) |
 | Each account holds its own tokens (H1, H5, M10) | modes; `accounts.sh` | provisioning (`deploy/container/provision.py`, root in a container with no network) writes each copy into its owner's volume as that account (`setpriv`, never through a link): the research token (the record's 0640, the life's 0600), the page token (yours, the life's), the being token (the life's 0600; it holds no admin token), the world's tokens (the world's 0600, the person-runner's), the anchor key (the record's). Each container mounts its own volume only | equal |
 | The life's code is its own clone; everything else runs the owner's (H1, M7) | `/srv/hbp/life/human-brain-project`; `/srv/hbp/code` with its venv, read-only to it | its clone is its own volume, made from the image's code (with the owner's history) at its first start; the image's code and Python environment are root's and the root is read-only. The owner's changes come in as merges (`./hbp update`), its self-changes kept. The protected paths are unchanged, and `hbp` is added | equal |
 | The life's settings: it reads them, cannot change them | `/etc/hbp/life.env` root:hbp-life 0640 | its environment, and the same file mounted read-only | equal |
@@ -900,6 +901,36 @@ setting the gateway's firewall). Probed end to end in `tests/test_containers.py`
 | The anchors' other machine (M8) | `hbp-anchor`, forced command, `chattr +a`, the Spark's key | a small sshd container: the Spark's key (made by provisioning, as the record's account) is its one authorized key, with `restrict` and the forced command, in a file root owns (the log's account cannot change what its key may run); the log is that account's, append-only (`chattr +a`, where the volume's file system keeps it; it says so where not). The Spark's record jobs reach it through the door's relay from their own internal network only | equal, a little stronger (`authorized_keys` root's) |
 | The schedules keep the house's clock | timers with `Europe/Oslo` | `deploy/container/clock.py` reads the zone from `world/locale.json` (the image's): the battery at 05:30 in the life's own container, the anchor at 06:10 and the walk on Sundays in `record-jobs`; the night inside the life as before | equal |
 | Logs | the journal | each container's `json-file` log, capped (20 MB × 5) | |
+
+**The internet-facing machine, and the Spark offline** (added with the gateway's role). The
+one machine with a way to the internet is the gateway PC, and on it only the gateway's
+namespace has one: the gateway (10003, no capabilities, read-only root) and SearXNG (977),
+behind a firewall they cannot change. **What it holds**: the pre-shared key and the Spark's
+address, the gateway's settings, the blocklists, SearXNG's settings and secret key, the
+image's code, and the frozen models of the GPU hosts beside it (in their own containers,
+without the internet once `./hbp offline` is applied). Not the record, not the registry's
+names (stripped on the Spark, before anything leaves it), not the being, not the world.
+**What it logs**: the gateway's audit log there is minimal (`audit_detail = "minimal"`: when,
+the kind, who, refused and its code, how much; never a query, an address, a host, a refusal's
+reason or a page's hash); its container log says when it started and which addresses it
+refused a connection from, and a failure's kind but not its message; SearXNG's container
+keeps no log (`logging: none`: an engine's error carries the address it asked, the search in
+it). The relay's audit log on the Spark keeps what left the house, as the gateway's did, and
+the record keeps every look-up sealed. **If it is taken over** (a page that exploits the
+gateway's reader, say): it reaches the internet, as it did on the Spark; it can answer the
+Spark's relay on a connection the relay opened, and nothing more of the house (the firewall
+refuses every new connection from its namespace to the house, the Spark included); the relay
+reads its answers as data, bounded (32 MiB), and the life reads them as a page. The key it
+holds lets it be the gateway PC, which it already is; it does not let it reach the Spark. **The
+Spark offline**: after `./hbp fetch` and `./hbp up`, `./hbp offline --apply` (nftables,
+`hbp-offline.service`; or the router) leaves the Spark, the world PC and the GPU PC's hosts
+the home network only; `./hbp check` on each says whether it can still reach the internet
+("you can close it now") or is closed. Tested: the link and its refusals on loopback
+(`tests/test_web_remote.py`); the namespace's firewall with its exception and the listener in
+Docker, the Spark and another address as containers on one network
+(`tests/test_gateway_containers.py`); the rules by `nft` in a namespace of their own. Not
+tested here: the published port reached from another machine, and `./hbp offline` on a real
+machine (rehearsal.md's checklist).
 
 **New with containers.** Anyone in the `docker` group is root on that machine (they can
 start a container with the host's root mounted): only the owner, as only the owner had

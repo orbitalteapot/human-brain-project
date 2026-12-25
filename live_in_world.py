@@ -172,7 +172,14 @@ def embodied_config(args):
     from brain import modalities
     from brain.cli import load_config
 
-    cfg = load_config(args.checkpoint, args.set, args.preset)
+    # A new life takes its preset's teacher (``brain/teachers.py``; on the Spark, served by
+    # the GPU PC) and that teacher's vocabulary, as the trainers do: without one a brain
+    # that inherits language has no vocabulary to speak, and its nights nothing to
+    # distil. A life that already has a brain keeps its own (its sidecar).
+    vocabulary = Path(args.checkpoint).parent / "vocabulary.json"
+    cfg = load_config(args.checkpoint, args.set, args.preset,
+                      teacher=getattr(args, "teacher", None) or "auto",
+                      vocabulary=vocabulary if vocabulary.exists() else None)
     if not modalities.embodied(cfg):
         made = ",".join(modalities.present(cfg)) + ",scene"
         print(f"This brain was made with {modalities.text(modalities.present(cfg))}; to live "
@@ -449,7 +456,8 @@ class Living:
         # <<< life
         state = MindState.load_or_new(args.state, device)
         episodes = args.state.with_suffix(".episodes")
-        episodic = EpisodicStore.load(episodes) if episodes.exists() else None
+        episodic = (EpisodicStore.load(episodes, capacity=cfg.episodic_capacity)
+                    if episodes.exists() else None)
         self.session = InteractionSession(model, cfg, device, state=state, episodic=episodic,
                                           ear_backend="learned", state_path=args.state)
         self.body = Body()
@@ -804,12 +812,28 @@ class Living:
             self.tuner = Tuner()
             load_tuner(self.tuner, args.checkpoint)
             # <<< life
+            # The room its core has to grow, measured tonight on this machine
+            # (brain/growth/budget.py) — with the life's own copy of the weights resident
+            # beside the copy the night trains.
+            from brain.growth import measure
+
+            trainer.growth_measure = dict(batch=4, life_copy=True,
+                                          cap_gb=getattr(args, "memory_budget_gb", None))
+
+            def budget():
+                return measure(trainer, **trainer.growth_measure)
+
+            self.tuner.set_budget(budget())
             phases["consolidate"] = consolidate_phase(trainer, journal, corpus, None,
                                                       trainer.self_model, **common)
             phases["practice"] = practice_phase(trainer, journal, corpus, None, trainer.self_model,
                                                 state=learnable, logs=args.checkpoint, **common)
-            phases["tune"] = tune_phase(trainer, journal, corpus, self.tuner, None,
-                                        trainer.self_model, since=began, **common)
+            research = self.research
+            phases["tune"] = tune_phase(
+                trainer, journal, corpus, self.tuner, None, trainer.self_model, since=began,
+                measure=budget, checkpoint=args.checkpoint,
+                record=(lambda row: research.night("growth", **row)) if research is not None else None,
+                **common)
             connect = connect_phase(trainer, journal, corpus, since=began, **common)
             if connect is not None:
                 phases["connect"] = connect
@@ -971,6 +995,15 @@ class Living:
             saved = trainer.save(self.args.checkpoint)
             print(f"[night] saved: {saved.get('saved')}")
             with self.lock:
+                # >>> growth: a core that grew tonight gives the living brain its shape first
+                # (brain/growth/ops.py), so every grown weight loads into it
+                from brain.growth.ops import follow
+
+                grew = follow(self.model, trainer.model, trainer.cfg,
+                              stores=[getattr(self.session, "episodic", None)])
+                if grew:
+                    print(f"[night] the living brain grew: {', '.join(grew)}")
+                # <<< growth
                 load_compatible(self.model, trainer.model.state_dict())
                 self.model.eval()
         self.trainer = None
@@ -1579,6 +1612,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--save-every", type=int, default=500)
     parser.add_argument("--log-every", type=int, default=20)
     parser.add_argument("--total-steps", type=int, default=200_000)
+    parser.add_argument("--memory-budget-gb", type=float, default=None,
+                        help="the most training memory growing its core may reach (measured on "
+                             "this machine every night, brain/growth/budget.py; this can only "
+                             "lower it)")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--home", default=None,
                         help="live in an imported home (world/realistic/homes/NAME, made by python -m "
@@ -1590,6 +1627,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--vary-level", type=float, default=0.5, help="0 (as drawn) .. 1 (the full ranges)")
     parser.add_argument("--device", default="auto")
     parser.add_argument("--preset", default=None)
+    parser.add_argument("--teacher", default="auto",
+                        help="a new life's teacher: auto (its preset's, brain/teachers.py), none, "
+                             "or a model; a living brain keeps its own")
     parser.add_argument("--set", action="append", metavar="field=value")
     modalities.add_argument(parser)
     from brain.regionparallel.launch import add_feature_arguments
