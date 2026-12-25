@@ -540,10 +540,40 @@ each shard sends its squared gradient norm, the Spark clips by the norm over all
 (the one-machine global clip) and sends the coefficient, the schedule's learning rates and
 the slow copy's momentum; each side steps AdamW and its part of the slow copy.
 
-**Growth re-partitions.** `CorePipeline.grow` gathers the stack back to the Spark, grows it
-as one machine grows it (`brain/growth/ops.py`), and cuts it again in proportion to each
-stage's share. The cut follows each process's memory (the Spark at half its own, since it
-also runs the rest), or `--core-bounds 0,8,24`.
+**Growth where the layers are.** A night grows the split workspace without gathering it
+(`brain/growth/ops.py` across machines): a layer is appended on the last stage as a copy of
+the last layer, its outputs at zero; new feed-forward units are drawn on every stage from
+the same seeded generator in the same order (`ops.Widening`, the one implementation, used on
+the Spark and on a shard: a shard first draws, and drops, what the layers before its own
+drew), so the weights are the one machine's. What grew is tried as one machine tries it —
+the moments steps move only it, on every stage (`CorePipeline.trial_step`, one clip over
+everything trained), a lesion silences it everywhere, settling folds the units in with their
+Adam moments, undoing takes it out — and then **the stages are cut again** (`recut`): whole
+layers, with their slow copy and moments, move one at a time between neighbouring stages
+(through the Spark when both are shards) until each machine holds its share of its room;
+nothing about what the brain computes changes. `train.py` still has `CorePipeline.grow`,
+which gathers the stack back to the Spark, grows it there and cuts it again — for a
+workspace the Spark can hold whole. The cut follows each machine's room as the budget
+measures it (`brain/growth/budget.py`, `CoreBudget`), or `--core-bounds 0,8,24` for
+`train.py`.
+
+**The life's nights on it** (`brain/regionparallel/lifecore.py`). By day the living brain
+runs whole on the Spark, inference only, its weights in bf16: a tick never waits on the
+network. At night its training is spread over the Spark and its shards, every phase
+through the pipeline ([night.md](night.md#across-machines)). Each night decides at its
+start and never starts one it cannot finish: the core door opens, the shards that come
+are admitted (they wait at it all day), and the budget is measured from them — across them
+if the brain fits; on the Spark alone if no shard came and it fits there; otherwise the
+night waits, and each training phase and the research record's `core` row say why. Across
+machines the night's brain is built with only the Spark's stage (`cut_workspace`), each
+shard builds its own (`attach`), and the checkpoint, mapped rather than read, gives each
+stage its part by name (`load_stages`): nothing of a shard's stage is ever on the Spark,
+which is what lets the workspace be larger than the Spark could train. Undo points are
+taken on every stage, each on its own machine (`hold`/`restore`: in memory, or on disk where
+the GPU's memory is the machine's). After the night the brain is saved whole, the shards'
+parts coming through files on disk (`spool`), and the living brain takes its shape and
+weights from that checkpoint. A shard that stops answering raises `ShardLost`, which
+abandons the night: nothing of it is saved, and the report says why.
 
 **Saved whole.** A checkpoint is the one-machine checkpoint: the shards' layers, their slow
 copies and their Adam moments gathered by parameter name, the optimizer's groups saved by
@@ -554,12 +584,12 @@ shard its part.
 encryption and cannot sit behind the device layer's TLS-PSK (NCCL and gloo open their own
 sockets). So (`corelink.py`):
 
-* a core shard is an enrolled device (`./hbp add NAME`) the owner names for the run
+* a core shard is an enrolled device (`./hbp add NAME --roles core`) the owner names
   (`--core-shard NAME`); it is admitted at the Spark's core port (47478) over TLS-PSK as
   that device — unknown, revoked or unnamed devices fail the handshake — and is given its
   rank, the rendezvous address and a one-time session token inside that channel;
 * the rendezvous (47479) and every tensor bind only to the core link the owner declared
-  (`--core-link 192.168.100.0/30`): an IP literal of this machine, private or link-local,
+  (`--core-link 192.168.100.0/24`): an IP literal of this machine, private or link-local,
   inside that network — never a wildcard, a hostname or a public address — and
   `GLOO_SOCKET_IFNAME`/`NCCL_SOCKET_IFNAME` pin both backends to its interface;
 * every process proves the token (an HMAC of its rank) before a weight moves.
@@ -569,13 +599,29 @@ read or alter activations. It must be a link nobody else is on — the direct ca
 two Sparks (their 200 Gb/s ports), or a GPU PC on its own subnet — which is also why a home
 LAN is refused unless declared as the core link.
 
+**In containers** ([setup.md](setup.md#adding-a-core-shard)). On a shard, `./hbp add --join
+CODE --roles core` sets up the `core-shard` service (`deploy/compose.core-shard.yaml`): the
+GPU reserved, and one network — a macvlan on the cable's interface, on the cable's subnet,
+at its own address there; no other network and no published port. It waits at the Spark's
+door, serves each night, and waits again. On the Spark the life joins the same kind of
+network on its side of the cable (`deploy/compose.core-life.yaml`) and nothing else about
+its networks changes. Because each container has its own address on the cable, the core
+link's subnet needs room for them beside the two machines: a /29 or larger, not a /30.
+`./hbp check` on either side prints `core link: reachable / authenticated / speed N Gb/s`
+(the Spark opens its door for a moment, each shard that knocks is admitted and sent 64 MB
+over a plain TCP stream on the link — the kind of socket the tensors use, so a single
+stream's speed, a floor on what NCCL with several gets), and warns when the link is too
+slow to pay (below).
+
 ```bash
-# on the shard (enrolled with ./hbp add core2 on the Spark; the code on stdin):
-python -m brain.regionparallel shard --join - --spark 192.168.100.1 --link 192.168.100.2 \
-    --core-link 192.168.100.0/30 < code.txt
-# on the Spark:
-python train.py corpora/ --preset spark --core-shard core2 --core-link 192.168.100.0/30 \
-    --core-address 192.168.100.1
+# by hand, outside the containers — on the shard (enrolled with ./hbp add core2 --roles core):
+python -m brain.regionparallel shard --join - --spark 192.168.100.11 --link 192.168.100.12 \
+    --core-link 192.168.100.0/24 --forever < code.txt
+# on the Spark, the life's nights (live_in_world.py / run_life.py / night.py take the same):
+python night.py --core-shard core2 --core-link 192.168.100.0/24 --core-address 192.168.100.11 ...
+# or an owner's training run:
+python train.py corpora/ --preset spark --core-shard core2 --core-link 192.168.100.0/24 \
+    --core-address 192.168.100.11
 ```
 
 **When it pays.** It is for a workspace larger than one machine, not for speed: windows
@@ -596,7 +642,9 @@ every gradient every step — 7.9 GB, 63 s on 1 GbE ([distributed.md](distribute
 which is why the core is pipelined, not replicated. Over 1 GbE the pipeline would cost an
 eighth of every step, and the home network is shared, not the core's own link: use 10 GbE
 or better on a dedicated link; the direct cable between two Sparks is the case it is built
-for.
+for. `./hbp check` computes the same from the speed it measures and warns when a stage
+boundary would take more than a tenth of a step (`lifecore.link_verdict`): it does at
+1 GbE (~3.0 s a step both ways, 12%), not at 10 GbE (~0.3 s, 1%).
 
 **Held equal to one machine** (`tests/test_core_pipeline.py`): two gloo processes on this
 CPU, the shard admitted over TLS-PSK on loopback (loopback is allowed only in tests), a
@@ -605,11 +653,30 @@ gradient on both sides within 2×10⁻⁷ of the largest gradient, the weights a
 (slow copy and Adam included) within 1% of one learning-rate step; the same after growing
 one layer deeper and 64 units wider and cutting the four layers again (0–1 here, 2–3
 there); the whole checkpoint loaded on one process with identical weights and moments,
-and training on. Not run: NCCL, two real GPUs or Sparks, bf16 autocast across the link, the
-8-bit optimizer's state moved between machines, the throughput and the overlap the
-micro-batches buy on real hardware, the life's own nights on shards (they grow and train
-on one machine; the owner's `train.py` runs are where shards are wired today), and a brain
-whose workspace is too large to gather on the Spark for growth.
+and training on.
+
+**A whole night held equal to one machine** (`tests/test_core_night.py`): a shard service
+and the Spark, two gloo processes; the same night lived twice from one checkpoint — relive,
+consolidate, connect, and tune with the owner's growth plan (one layer deeper on the last
+stage, 64 units wider on both) trained as moments and settled, then the stages cut again
+so a layer moves from the shard to the Spark. Every phase measures the same losses; the
+saved checkpoint's weights are within 7×10⁻⁷ of the largest weight and the slow copy's
+within 10⁻⁸ (micro-batches change the order of sums, nothing else differs); the living
+brain takes it, grows its shape and lives the same next moment (5×10⁻⁶); an undo point
+holds on the shard (a step taken and undone leaves every layer exactly as it was); a shard
+killed in the middle of the next night abandons it (nothing saved, the report naming the
+shard), and the night after trains on the Spark alone (the brain fits there) or waits and
+says so (the owner's limit says it does not). Writing it found one real fault: the
+Spark's own workspace layers run inside the pipeline's autograd node, so a pass that asks
+only for some gradients (`torch.autograd.grad`, the moments steps) got none for them, and
+the Spark's share of a growth was never trained; `moments_step` now reads them where the
+node leaves them.
+
+Not run: NCCL, two real GPUs or Sparks, the core link inside containers (macvlan), bf16
+autocast across the link, the 8-bit optimizer's state moved between machines (the moments
+are adopted by `brain.optim.adopt_moments`, tested on its own), real link speeds, the
+throughput and the overlap the micro-batches buy, real memory against the budget's
+estimates, and how a brain larger than one Spark learns.
 
 ## Only on the real machines
 

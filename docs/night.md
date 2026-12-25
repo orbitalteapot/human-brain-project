@@ -148,6 +148,54 @@ memory raises it by itself. Its summary ends with the figure, e.g. `room to grow
   how many parameters, before and after). The living brain takes the grown shape in the
   morning before the night's weights load into it (`ops.follow`).
 
+## Across machines
+
+Where the owner added core shards (`./hbp add NAME --roles core`; the life is started with
+`--core-shard NAME --core-link CIDR --core-address IP`, as `./hbp` writes them into its
+settings), the night trains the workspace on the Spark and the shards at once
+(`brain/regionparallel/lifecore.py`; [hardware.md](hardware.md#adding-machines-raises-the-ceiling),
+[region-parallel.md](region-parallel.md#the-core-across-machines)). The living brain stays
+whole on the Spark all night, as by day; the night's trainer holds only the Spark's stage.
+
+**At its start, it decides** — and never starts a night it cannot finish. The Spark's core
+door opens on the core link and waits up to two minutes (`--core-wait`) for the shards,
+which wait at it all day; the budget across the machines is measured from those that came.
+
+* **Across them**, when the brain as it is fits the Spark and the shards that came: each
+  shard builds its stage and is given its part of the checkpoint by name; a shard that came
+  but is not needed is let go.
+* **On the Spark alone**, when no shard came (or none can hold a layer) and the brain fits
+  the Spark: as every night did before shards; it grows only within the Spark's room.
+* **It waits**, when neither: nothing trains tonight, each training phase says why
+  (`waits: its training state needs …; spark2 did not come: nothing trains tonight`), and
+  the research record has a `core` night row with the decision, the shards that came and
+  the cut. The diary is still written.
+
+A shard that is offline shrinks that night's budget: the night trains on what is there if
+the brain still fits (the owner's next growth step waits, and says so), or it waits.
+
+**What each phase does with the shards:**
+
+| Phase | With core shards |
+|---|---|
+| **relive** | Through the pipeline: the day's world steps run the workspace stage by stage, each stage training its own layers, one clip over all of them. |
+| **consolidate** | Its text steps never pass through the workspace, so the shards' layers rest; their slow copies follow every step as one machine's do, and its undo point is taken on every shard too (a round that forgot is undone there as well). |
+| **practice** | The same: text steps and its own heads on the Spark; answering its questions runs the workspace through the pipeline without gradients; undo points on every stage. |
+| **connect** | Through the pipeline: the moments it replays run every stage; its new pathways are on the Spark, and what the shards computed for a pass that trains only them is dropped. |
+| **tune** | Grows where the layers are — a layer on the last stage, units on every stage from the same draws — trains what grew on moments on every stage, lesions it everywhere, and **cuts the stages again** after it, so each machine holds its share of its room. The owner's step comes first, checked against the machines that came. |
+| **improve** | Uses all of these (practise, tune, undo points); a code change is measured on the brain wherever its layers are. |
+
+**A shard lost in the middle ends the night.** The brain is then half-changed across the
+machines, so the night is abandoned as when a phase is left behind: nothing of it is saved,
+the living brain keeps the brain it had, and the report says why (`abandoned in tune: core
+shard spark2 (rank 1) stopped answering: …`; the research record's `report` row has
+`abandoned` and `lost`). The next night decides again. An accelerated run
+(`run_life.py`) stops at its last saved day and decides again when it starts.
+
+**In the morning** the brain is saved whole by parameter name (the shards' stages come
+through files on disk, never all into the Spark's memory) and the living brain takes its
+grown shape and its weights from that checkpoint.
+
 ## New connections
 
 The region wiring is no longer fixed. `brain/regions/connectome.py` lets any region grow a

@@ -260,10 +260,14 @@ counts on the meta device, not a measurement on a Spark):
 
 | preset | optimizer | the state may reach | state now | room to grow | `./hbp grow --plan` |
 |---|---|---|---|---|---|
-| `spark-donor` (3.48B) | 8-bit | 71.6 GB | 27.3 GB | 44.3 GB, ~77 layers | 16 → 28 layers, 5,632 → 21,504 units: 6.84B |
-| `spark-donor` | plain AdamW | 71.6 GB | 34.5 GB | 37.1 GB | 16 → 26 layers, → 17,216 units: 5.86B |
-| `spark-max` (7.29B) | 8-bit | 65.5 GB | 57.0 GB | 8.5 GB, ~7 layers | 16 → 19 layers, 6,912 → 8,640 units: 7.86B |
+| `spark-donor` (3.48B) | 8-bit | 71.6 GB | 27.3 GB | 44.3 GB, ~77 layers | 16 → 33 layers, 6,144 → 18,816 units: 6.95B |
+| `spark-donor` | plain AdamW | 71.6 GB | 34.5 GB | 37.1 GB | 16 → 25 layers, → 18,816 units: 5.90B |
+| `spark-max` (7.29B) | 8-bit | 65.5 GB | 57.0 GB | 8.5 GB, ~7 layers | 16 → 19 layers, 9,216 → 11,520 units: 7.95B |
 | `spark-max` | plain AdamW | 65.5 GB | 72.1 GB | **none** | nothing to grow |
+
+(The plan starts from the width the workspace really has — a donor's is its donor's, 6,144
+and 9,216 units here; it used to start from the block's default and plan a smaller brain
+than the one that lives.)
 
 So the largest preset leaves little room on one Spark, and none at all on the silent
 optimizer fallback above (9.4 bytes a parameter against 7.5): growth past it needs more
@@ -313,9 +317,67 @@ record, and `brain/eval/growth.py` holds the continuity checks `body_change.py` 
 new body: every tensor carried, the autobiography kept with the growth told, self-predictions
 unchanged, every memory found (tests/test_growth_*.py).
 
-**Beyond one machine** the workspace can be pipelined over core shards
-([region-parallel.md](region-parallel.md#the-core-across-machines)): a second Spark on the
-direct cable, or a large GPU on its own link.
+### Adding machines raises the ceiling
+
+The owner grows the living brain by adding hardware: `./hbp add NAME --roles core` enrols a
+**core shard** (a second Spark on the direct cable, or a GPU PC on a link of its own), and
+`./hbp grow` grows the brain into it over the next nights
+([region-parallel.md](region-parallel.md#the-core-across-machines),
+[setup.md](setup.md#adding-a-core-shard)).
+
+**By day and by night.** By day the living brain runs whole on the Spark, inference only,
+its weights in bf16, so a tick never waits on the network. At night its training — the
+workspace's layers with their weights, gradients, optimizer moments and slow copy — is cut
+into stages over the Spark and its shards (`brain/regionparallel/lifecore.py`), every
+growth happens where the layers are, and the stages are cut again after it; in the morning
+the brain is saved whole by parameter name and the living brain takes it as it always has.
+So the brain's size is bounded by:
+
+* **the night's training state across the machines** — each shard holds a stage of whole
+  layers at ~8 bytes a parameter (weights, gradients, 8-bit moments and a whole slow copy),
+  less what its machine keeps (a second Spark its system, runtime and page cache, 18 GB; a
+  card its CUDA context, and on a card that also serves the teacher only what is free when
+  the night starts);
+* **the Spark's own share** — everything that is not the workspace (the readers, speech,
+  memory, self: 5.6B of `spark-max`'s 7.3B) stays there with its training state, the
+  activations and both stores, plus **the living brain's whole copy** (2 bytes for every
+  parameter, wherever its layer trains), and at least one workspace layer;
+* **the Spark's day** — the living brain, a fork for the daily battery and the checkpoint
+  that fork loads: three copies of the weights (6.3 bytes a parameter with slack) beside
+  the gate container; `spark-max` leaves 36 GB of that day. When the weights themselves would
+  outgrow it, `./hbp grow --plan` says so: the next step, inference across machines by day,
+  is not built;
+* the owner's limit, if given (`--memory-budget-gb`).
+
+`./hbp grow --plan` counts every shard that answers the core door now (one that does not is
+shown, not counted) and says how the target is cut. What the plan computes for `spark-max`
+(the 8-bit optimizer; a simulated GB10 of 128 GB; estimates, not measurements):
+
+| machines | room now | the plan's target | trainable | cut at the target | what stops it |
+|---|---|---|---|---|---|
+| one Spark | 8.5 GB, 7 layers | 19 layers × 11,520 units | 7.95B (+9%) | all on the Spark | the Spark's night |
+| two Sparks, their 200 Gb/s direct cable | 117 GB | 31 layers × 22,464 units | **12.05B (+65%)** | layers 0–2 on the Spark, 3–30 on the second | the Spark's day (its living brain, a fork and its checkpoint) |
+| the Spark + the 32 GB PC beside its teacher | 13 GB | 18 layers × 14,400 units | 8.22B (+13%) | 0–13 on the Spark, 14–17 on the PC | the PC's card: 5 GB free beside the 27B teacher and the senses |
+| the Spark + a 32 GB card as a shard alone | 42 GB | 24 layers × 22,464 units | 10.59B (+45%) | 0–7 on the Spark, 8–23 on the card | the card (a 32 GB card holds ~16 such layers) |
+
+Without the day's bound two Sparks would reach the 48 layers the plan allows (15.6B); the
+Spark's own share — the rest of the brain and the living copy — is what stops them then.
+A third Spark adds little more: the day on the first binds first.
+
+**The 32 GB PC as a shard may not pay.** On a home network's 1 GbE a step moves ~187 MB each
+way across a stage boundary: ~3 s of a ~24 s step (12%), more than the four layers it holds
+are worth; it pays on a direct 10 Gb/s or faster cable (0.3 s, 1%), and its own subnet is
+needed anyway (the core's tensors are not encrypted: [region-parallel.md](region-parallel.md#the-core-across-machines)).
+`./hbp check` measures the link and warns when it is too slow to pay. And beside the 27B
+teacher its card has ~5 GB free: it adds a few layers, not a second brain's worth; a card
+that only holds a shard (the teacher served elsewhere) holds ~16.
+
+**What is tested here and what only real hardware shows.** On this CPU with gloo
+(`tests/test_core_night.py`): a life's night across two processes gives the one-machine
+night's losses and weights, through a growth and a re-cut; a lost shard abandons the night;
+an offline shard shrinks the budget (`tests/test_growth_budget.py`). Only real machines show
+NCCL between two Sparks, the link's real speed in containers, the real memory each night
+takes against these estimates, and how a brain larger than one Spark learns.
 
 What only the real machine can show: the activation and neighbour figures (the probe and
 `free` measure what they can; the budget refuses past what the device reports free right

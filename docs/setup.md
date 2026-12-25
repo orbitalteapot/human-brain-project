@@ -479,18 +479,60 @@ One command for any machine you add later — a GPU PC, a CPU PC, a second Spark
 On the new machine `./hbp add --join` reads what it has (cores, memory, NVIDIA GPUs),
 suggests what it can run — the senses' encoders, the teacher, an aux brain, its computer's
 internet gateway, a core shard — says why, and asks you about each; it sets up the ones you
-confirm (`./hbp setup gpu` for the encoders and the teacher, the gateway's own role) and
-prints the exact command for an aux brain or a core shard. `--roles encoders,teacher` instead
+confirm (`./hbp setup gpu` for the encoders, the teacher and a core shard, for its own card;
+the gateway's own role) and prints the exact command for an aux brain. `--roles encoders,teacher` instead
 of being asked; `--yes` takes the suggestions but never the gateway or a core shard unless
 named; `--detect` only shows. Then `./hbp up` there, and on the Spark `./hbp status` lists
 every machine, its roles and what it gives the brain (its GPU, cores and memory, its aux
 brains, its measured link).
 
-After adding memory or a machine, `./hbp grow --plan` shows the largest brain the Spark now
-allows and `./hbp grow` asks for it: the next nights grow it in steps
-([hardware.md](hardware.md#growing-the-main-brain)). A core shard (part of the main brain's
-workspace on another machine) needs a dedicated link — the direct cable between two Sparks
-— and is started from a training run ([region-parallel.md](region-parallel.md#the-core-across-machines)).
+**The Spark's preset follows the GPU PC's card.** The 32 GB card serves the 27B teacher and
+DINOv2-L, which `spark-max` expects; the default `spark-donor` asks for the 9B, which nothing
+would then host, and the life would learn without its teacher. Tell the Spark the card when
+you enrol the PC — `./hbp add pc32 --card 32gb` (or `./hbp pair pc32 --card 32gb`) — and it
+offers the matching preset and sets it when you say yes (`--yes` takes it without asking;
+asked nowhere, it only says so). A life already born keeps the brain it has; the preset is
+what a new life is made as and what `./hbp fetch` brings. `./hbp check` flags a mismatch.
+
+After adding memory or a machine, `./hbp grow --plan` shows the largest brain the machines
+now allow and `./hbp grow` asks for it: the next nights grow it in steps
+([hardware.md](hardware.md#growing-the-main-brain)).
+
+## Adding a core shard
+
+A core shard holds part of the main brain's workspace at night, so the brain can grow past
+what the Spark alone can train ([hardware.md](hardware.md#adding-machines-raises-the-ceiling)).
+By day the brain still lives whole on the Spark. It needs a **direct cable** between the
+Spark and the shard on a subnet of its own — the core's tensors are not encrypted, so never
+the home network — with room for the containers' own addresses beside the two machines (a
+/29 or larger; `192.168.100.0/24` below). A second Spark on the Spark's 200 Gb/s port is
+the case it is built for; a GPU PC works over 10 Gb/s or faster, and on 1 GbE it does not
+pay (`./hbp check` says so).
+
+```bash
+# 1. The cable up on both machines (their own addresses on it, e.g. .1 and .2).
+# 2. On the Spark: enrol it as a core shard, and say which link (its interface on the cable,
+#    the life's own address there):
+./hbp add spark2 --roles core --core-link 192.168.100.0/24 --core-iface enP2p1s0f1np1 \
+    --core-address 192.168.100.11
+#    It prints the line to run on spark2, with an address suggested for its container.
+# 3. On spark2, in its clone of this repository:
+./hbp add --join brain1.… --roles core --core-spark 192.168.100.11 \
+    --core-link 192.168.100.0/24 --core-address 192.168.100.12 --core-iface ITS_INTERFACE
+# 4. ./hbp up on both (the life joins the core link; the core-shard service starts), then:
+./hbp check            # both sides: core link: reachable / authenticated / speed N Gb/s
+./hbp grow --plan      # on the Spark: the larger brain the machines now allow, and its cut
+./hbp grow             # asked: the next nights grow it, cutting the stages again after each step
+./hbp status           # on the Spark: each shard's stage and memory after a night
+```
+
+On a GPU PC that also hosts the teacher and the senses, add `core` to its roles: its shard
+holds what the card has free beside them when a night starts (about 5 GB on the 32 GB card).
+On a machine that is only a shard (a second Spark), the shard is all that runs there. The
+shard waits at the Spark's door all day; each night the Spark decides at its start whether
+to train across the shards that came, on itself alone, or to wait, and says which
+([night.md](night.md#across-machines)). A shard lost in the middle of a night ends that
+night: nothing of it is saved, and the next night decides again.
 
 Nothing joins on its own: a machine takes part only because you ran `./hbp add` on the Spark
 and on it ([distributed.md](distributed.md#boundary-first)).
