@@ -393,6 +393,21 @@ def test_in_the_containers_the_registry_says_the_owners_next_command_not_a_path(
     assert "copy that to the world PC" in capsys.readouterr().out          # the accounts' way, as before
 
 
+def test_handover_says_how_the_researcher_visits(tmp_path, capsys):
+    cfg, home, record, world, docker = _owner_world(tmp_path, "spark")
+    docker.run(hbp.record_command(cfg, home, [*hbp.participants_base(), "add", "Anna Berg", "--role", "researcher",
+                                              "--consent-version", "2"], interactive=False))
+    (record / ".token").write_text("r" * 48 + "\n")             # the research token (provisioning's)
+    capsys.readouterr()
+    assert hbp.handover(cfg, home, docker, ["R01", str(tmp_path / "out")]) == 0
+    out = capsys.readouterr().out
+    assert "./hbp visit worldpc --name 'Anna Berg' --token DIR/R01.token --research http://spark:8080" in out
+    assert (tmp_path / "out" / "R01.token").read_text().strip() == (record / "join" / "R01.token").read_text().strip()
+    cfg["roles"] = ["all"]                                    # the world is here: they visit this machine
+    hbp.handover(cfg, home, docker, ["R01", str(tmp_path / "out")])
+    assert "./hbp visit spark --name 'Anna Berg'" in capsys.readouterr().out
+
+
 class FailingBuild(hbp.Docker):
     """A docker whose builds fail, as a build that could not fetch torch does."""
 

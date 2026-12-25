@@ -1394,8 +1394,14 @@ def handover(cfg: dict, home: Path, docker: Docker, words: List[str]) -> int:
     if not docker.dry:
         write_private(folder / f"{who}.token", join)
         write_private(folder / "research.token", research)
+    entry = registry_entry(cfg, home, docker, who) if not docker.dry else None
+    name = str((entry or {}).get("key") or "NAME")
+    spark = cfg["spark"].get("address") or socket.gethostname()
+    world = (spark if "world" in roles_of(cfg) else cfg["spark"].get("world")) or "WORLDPC"    # from their PC
     print(f"{folder / (who + '.token')} and {folder / 'research.token'}: give them to the researcher, then "
-          f"delete {folder}.")
+          f"delete {folder}.\nThey visit from their PC, the repository cloned there, the two files in one folder "
+          f"(docs/research/visiting.md):\n  ./hbp visit {world} --name {shlex.quote(name)} --token DIR/{who}.token "
+          f"--research http://{spark}:8080")
     return 0
 
 
