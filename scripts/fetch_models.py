@@ -2,6 +2,8 @@
 
     python scripts/fetch_models.py --role gpu-pc     # the senses, the speaker model, the teacher
     python scripts/fetch_models.py --role spark --preset spark-donor   # the teacher's tokenizer, the donor
+    python scripts/fetch_models.py --role features --role teacher --preset spark-max  # the 32 GB PC
+    python scripts/fetch_models.py --role asr --asr openai/whisper-large-v3            # the 16 GB PC
     python scripts/fetch_models.py Qwen/Qwen3.5-9B   # named models, whole
     python scripts/fetch_models.py --tokenizer Qwen/Qwen3.5-9B   # a tokenizer and config only
     python scripts/fetch_models.py --role gpu-pc --list          # what it would fetch, nothing more
@@ -23,7 +25,12 @@ Roles:
   PC, but the brain speaks its vocabulary), and the donor's weights when the preset
   inherits language (``--preset spark-donor``: Qwen3.5-2B-Base, the plain pretrained
   model; ``--preset spark-donor-chat``: the chat model Qwen3.5-2B — docs/friendship.md).
-* ``all``: both, for a single machine that serves everything.
+* ``features``, ``teacher``, ``asr``: one GPU host each, for a GPU PC that runs only some
+  of them (``./hbp setup gpu --card``: the 32 GB PC the senses and the teacher, the 16 GB
+  PC the speech recogniser beside the world). ``gpu-pc`` is all three. The senses follow
+  the preset the Spark runs (``--preset spark-max``: DINOv2-L) and the recogniser
+  ``--asr`` (default Whisper large-v3-turbo).
+* ``all``: everything, for a single machine that serves everything.
 """
 
 from __future__ import annotations
@@ -62,29 +69,51 @@ def donor_model(preset: Optional[str]) -> Optional[str]:
     return init.split(":", 1)[1] if init.startswith("donor:") else None
 
 
-def plan(role: str, preset: Optional[str] = None,
-         teacher: Optional[str] = None) -> List[Tuple[str, str, str]]:
-    """``(name, what, why)`` for each model the role needs, in fetch order."""
-    from brain.config import Config
+#: What each role fetches: ``gpu-pc`` is the three GPU hosts together.
+GPU_HOSTS = ("features", "teacher", "asr")
+ROLES = ("gpu-pc", "spark", "all") + GPU_HOSTS
+
+
+def hosts_of(roles) -> Tuple[set, bool]:
+    """``(GPU hosts, spark)`` the given roles mean."""
+    roles = [roles] if isinstance(roles, str) else list(roles or [])
+    hosts = set()
+    for role in roles:
+        if role in ("gpu-pc", "all"):
+            hosts.update(GPU_HOSTS)
+        elif role in GPU_HOSTS:
+            hosts.add(role)
+    return hosts, any(role in ("spark", "all") for role in roles)
+
+
+def plan(role, preset: Optional[str] = None, teacher: Optional[str] = None,
+         asr: Optional[str] = None) -> List[Tuple[str, str, str]]:
+    """``(name, what, why)`` for each model the role(s) need, in fetch order."""
+    from brain.config import Config, apply_preset
     from brain.regions.frozen import SPEAKER_MODEL
 
-    cfg = Config()
+    cfg = apply_preset(Config(), preset) if preset else Config()
+    hosts, spark = hosts_of(role)
     wanted: List[Tuple[str, str, str]] = []
     model = teacher_model(preset, teacher)
-    if role in ("gpu-pc", "all"):
+    if "features" in hosts:
+        wanted += [(cfg.vision_encoder, WHOLE, "vision (frozen sense, feature host)"),
+                   (cfg.hearing_encoder, WHOLE, "hearing (frozen sense, feature host)"),
+                   (SPEAKER_MODEL, WHOLE, "voice prints (people memory, feature host)")]
+    if "asr" in hosts:
         from world.asr_host import MODEL as ASR_MODEL
 
         words = "visitors' spoken words (ASR host)"
-        same = cfg.hearing_encoder == ASR_MODEL
-        wanted += [(cfg.vision_encoder, WHOLE, "vision (frozen sense, feature host)"),
-                   (cfg.hearing_encoder, WHOLE, "hearing (frozen sense, feature host)"
-                    + (f"; {words}" if same else "")),
-                   (SPEAKER_MODEL, WHOLE, "voice prints (people memory, feature host)")]
-        if not same:
-            wanted.append((ASR_MODEL, WHOLE, words))
-        if model:
-            wanted.append((model, WHOLE, "the teacher (teacher host)"))
-    if role in ("spark", "all"):
+        name = asr or ASR_MODEL
+        same = [i for i, (n, _, _) in enumerate(wanted) if n == name]
+        if same:
+            n, what, why = wanted[same[0]]
+            wanted[same[0]] = (n, what, f"{why}; {words}")
+        else:
+            wanted.append((name, WHOLE, words))
+    if "teacher" in hosts and model:
+        wanted.append((model, WHOLE, "the teacher (teacher host)"))
+    if spark:
         if model and not any(name == model for name, _, _ in wanted):
             wanted.append((model, TOKENIZER, "the teacher's vocabulary (the brain speaks it)"))
         donor = donor_model(preset)
@@ -142,8 +171,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0],
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("names", nargs="*", help="models to fetch whole, by hub name")
-    parser.add_argument("--role", choices=("gpu-pc", "spark", "all"),
-                        help="what this machine serves")
+    parser.add_argument("--role", action="append", choices=ROLES,
+                        help="what this machine serves (repeat for several GPU hosts)")
+    parser.add_argument("--asr", default=None,
+                        help="the speech recogniser's model (default Whisper large-v3-turbo)")
     parser.add_argument("--preset", default=None,
                         help="the brain's preset (the Spark's teacher and donor follow it)")
     parser.add_argument("--teacher", default=None, help="the teacher, if not the preset's")
@@ -152,7 +183,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--list", action="store_true", help="say what would be fetched, and stop")
     args = parser.parse_args(argv)
 
-    wanted = plan(args.role, args.preset, args.teacher) if args.role else []
+    wanted = plan(args.role, args.preset, args.teacher, args.asr) if args.role else []
     wanted += [(name, WHOLE, "asked for") for name in args.names]
     wanted += [(name, TOKENIZER, "asked for") for name in args.tokenizer]
     whole = {name for name, what, _ in wanted if what == WHOLE}
