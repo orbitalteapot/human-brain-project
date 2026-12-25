@@ -88,6 +88,7 @@ real screen at the desk shows the same when the robot's configuration names one
 | As text | the title; headings as `#` lines; paragraphs and list items; every link as a numbered reference `[n]`, its address in a list the being can `open_page` next; scripts, styles, forms, frames passed over |
 | Addresses refused | loopback, private (RFC 1918), link-local, `100.64.0.0/10` (carrier NAT and the house's private overlay), multicast, reserved, documentation and benchmarking ranges, Teredo and 6to4, IPv4-mapped and NAT64 addresses of any of those, the home network, and the owner's own list (`refuse`: the house's public address, say) |
 | How | a name is resolved once; every address it resolves to is checked (one private address refuses the name: DNS rebinding); the connection is made to a checked address, never to the name again; every redirect is checked the same way, 5 at most |
+| Names | `resolver = "system"` (default): this machine's resolver, systemd-resolved's stub where there is one; without it, `"resolv.conf"` (the gateway asks the nameservers there itself) or a list of DNS servers (`["9.9.9.9", "149.112.112.112"]`). Its own DNS client asks over UDP (TCP when the answer is cut) from a random port with a random id, takes only the asked server's answer to the very question, follows CNAMEs (8 at most), within 5 s; every address it is told is checked as above |
 | Ports | 80, 443, 8080, 8443; no user name or password in an address |
 | Limits | 2 MB read of one page (the rest cut, and said so), 200,000 characters of text kept, 20 seconds a look-up |
 | Blocklist | `world/web-blocklist.txt` (shipped: adult content) and `/etc/hbp/web-blocklist.txt` (yours): `example.com` (and its subdomains), `.suffix`, `keyword:word`; read again when either changes |
@@ -218,8 +219,16 @@ python system_check.py --role spark                        # "web gateway", "web
   `ProtectSystem=strict`, `ProtectHome=yes`, `NoNewPrivileges`, no access to the record,
   the life's folders or their settings; `IPAddressDeny` for the private and home ranges
   as a second wall behind its own checks (allowing only systemd-resolved's stub resolver,
-  `127.0.0.53`: if your names are resolved elsewhere, allow that one address with
-  `sudo systemctl edit hbp-web-gateway`). Settings: `/etc/hbp/web-gateway.toml`
+  `127.0.0.53`). **Without systemd-resolved** (a plain `/etc/resolv.conf`): give the gateway
+  DNS servers in its settings, `resolver = ["9.9.9.9", "149.112.112.112"]` (public ones:
+  nothing to allow), or `resolver = "resolv.conf"` and allow your resolver's address (the
+  router's) with `sudo systemctl edit hbp-web-gateway` (`[Service]`,
+  `IPAddressAllow=192.168.1.1/32`). `python -m world.web_gateway resolver` says where names
+  go and the exact line to allow, and the gateway says the same at start. Avoid allowing a
+  resolver on this machine other than the stub: the wall would then let it reach every
+  service on that address. SearXNG resolves the search engines' names itself: its unit
+  (`deploy/searxng/hbp-searxng.service`) allows the stub too, and without systemd-resolved
+  needs the same allowance. Settings: `/etc/hbp/web-gateway.toml`
   (`deploy/web-gateway.toml.example` says every one).
 * **SearXNG** (`deploy/searxng/`): `install.sh` makes the account `hbp-searxng`, clones
   SearXNG into `/srv/hbp/searxng/searxng-src` (`--ref` for a commit you checked), builds
@@ -256,7 +265,10 @@ loopback, reached through a resolver and an allow-list given to the gateway for 
 every other private address still refused): reading pages, refusals of every private
 range and of a name resolving into the house, a redirect into the home network, size and
 time limits, no cookies, the blocklist, robots.txt, safe search sent to SearXNG, the
-sanitiser, a third account refused at the socket, the being using its computer in the
+sanitiser, names resolved without systemd-resolved (a fake DNS server: UDP, TCP for a cut
+answer, CNAMEs, a dead server passed over, a guessed answer ignored, every address still
+checked; resolv.conf read as the C library reads it; the start-up note and the unit's wall
+agreeing), a third account refused at the socket, the being using its computer in the
 reference world, a slow gateway that never holds up its world's tick (the answer arriving
 later, its row then, not shown once it left the desk, written as unanswered when its life
 closes first), the robot bridge's computer (`tests/test_robot_bridge.py`), its `web` rows

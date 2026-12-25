@@ -236,6 +236,171 @@ def test_the_gateway_refuses_every_private_target(servers):
     assert not any(path == "/admin" for path, _ in FakeWeb.seen)
 
 
+# ------------------------------------------------------------------ names, without systemd-resolved
+def _dns_wire(name: str) -> bytes:
+    return b"".join(bytes([len(part)]) + part.encode() for part in name.split(".")) + b"\0"
+
+
+def _dns_reply(query: bytes, records, rcode: int = 0, truncated: bool = False, ident=None) -> bytes:
+    """An answer to ``query``: its question, then ``records`` [(owner, type, value)], the
+    first owner written as a pointer to the question's name when it is that name."""
+    import struct
+
+    end = 12
+    while query[end]:
+        end += query[end] + 1
+    end += 5
+    asked = query[12:end - 4]
+    qid = struct.unpack(">H", query[:2])[0] if ident is None else ident
+    flags = 0x8180 | rcode | (0x0200 if truncated else 0)
+    body = b""
+    for owner, kind, value in records:
+        if kind == 1:
+            data = socket.inet_aton(value)
+        elif kind == 28:
+            data = socket.inet_pton(socket.AF_INET6, value)
+        else:
+            data = _dns_wire(value)
+        wire = b"\xc0\x0c" if _dns_wire(owner) == asked else _dns_wire(owner)
+        body += wire + struct.pack(">HHIH", kind, 1, 60, len(data)) + data
+    return struct.pack(">HHHHHH", qid, flags, 1, len(records) if not truncated else 0, 0, 0) + query[12:end] + body
+
+
+class FakeDns:
+    """A DNS server on loopback (UDP, and TCP on the same port): the test's own names."""
+
+    ZONE = {("web.test", 1): [("web.test", 1, "127.0.0.1")],
+            ("alias.test", 1): [("alias.test", 5, "web.test"), ("web.test", 1, "127.0.0.1")],
+            ("hop.test", 1): [("hop.test", 5, "web.test")],                 # the address asked for after
+            ("home.test", 1): [("home.test", 1, "10.0.0.5")],
+            ("rebind.test", 1): [("rebind.test", 1, "93.184.216.34"), ("rebind.test", 1, "192.168.1.10")],
+            ("six.test", 28): [("six.test", 28, "::1")],
+            ("big.test", 1): [("big.test", 1, "127.0.0.1")],
+            ("spoof.test", 1): [("spoof.test", 1, "127.0.0.1")],
+            ("sneaky.test", 1): [("other.test", 1, "127.0.0.1")]}           # an answer for another name
+
+    def __init__(self):
+        self.udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.udp.bind(("127.0.0.1", 0))
+        self.port = self.udp.getsockname()[1]
+        self.tcp = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.tcp.bind(("127.0.0.1", self.port))
+        self.tcp.listen(4)
+        self.asked: list = []
+        self.closed = False
+        for loop in (self._udp, self._tcp):
+            threading.Thread(target=loop, daemon=True).start()
+
+    def answer(self, query: bytes, over_tcp: bool = False) -> list:
+        import struct
+
+        labels, at = [], 12
+        while query[at]:
+            labels.append(query[at + 1:at + 1 + query[at]].decode())
+            at += query[at] + 1
+        name, qtype = ".".join(labels), struct.unpack(">H", query[at + 1:at + 3])[0]
+        self.asked.append((name, qtype, struct.unpack(">H", query[:2])[0], over_tcp))
+        if name == "missing.test":
+            return [_dns_reply(query, [], rcode=3)]
+        records = self.ZONE.get((name, qtype), [])
+        if name == "big.test" and qtype == 1 and not over_tcp:
+            return [_dns_reply(query, records, truncated=True)]
+        if name == "spoof.test":                                            # a guess first, then the answer
+            wrong = (struct.unpack(">H", query[:2])[0] + 1) % 65536
+            return [_dns_reply(query, [("spoof.test", 1, "10.0.0.9")], ident=wrong), _dns_reply(query, records)]
+        return [_dns_reply(query, records)]
+
+    def _udp(self) -> None:
+        while not self.closed:
+            try:
+                query, peer = self.udp.recvfrom(4096)
+            except OSError:
+                return
+            for reply in self.answer(query):
+                self.udp.sendto(reply, peer)
+
+    def _tcp(self) -> None:
+        import struct
+
+        while not self.closed:
+            try:
+                conn, _ = self.tcp.accept()
+            except OSError:
+                return
+            with conn:
+                size = struct.unpack(">H", conn.recv(2))[0]
+                reply = self.answer(conn.recv(size), over_tcp=True)[-1]
+                conn.sendall(struct.pack(">H", len(reply)) + reply)
+
+    def close(self) -> None:
+        self.closed = True
+        self.udp.close()
+        self.tcp.close()
+
+
+def test_names_resolve_without_systemd_resolved_and_stay_checked(servers, tmp_path):
+    """Without systemd-resolved, the gateway asks DNS servers itself (``resolver``: a list,
+    or ``"resolv.conf"``'s nameservers): UDP, TCP when the answer is cut, CNAMEs followed,
+    a dead server passed over, a guessed answer ignored. Every address it is told is still
+    checked: a name that leads into the house, or to this machine, or that has one private
+    address among public ones (rebinding), is refused; an answer for another name is not
+    taken. The start-up note says what the unit must allow."""
+    from world.web_gateway import (UNIT_DENIED, DnsResolver, make_resolver, nameservers, resolver_note,
+                                   resolver_servers)
+
+    dns = FakeDns()
+    dead = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    dead.bind(("127.0.0.1", 0))
+    dead_port = dead.getsockname()[1]
+    dead.close()                                                     # a server that does not answer
+    try:
+        settings = {"searxng": f"http://127.0.0.1:{servers.searx}", "ports": None, "timeout": 5.0,
+                    "blocklist": [str(REPO / "world" / "web-blocklist.txt")], "robots": True,
+                    "resolver": [f"127.0.0.1:{dead_port}", f"127.0.0.1:{dns.port}"]}
+        gateway = Gateway(settings, allow=("127.0.0.1/32",), log=lambda text: None)
+        assert isinstance(gateway.resolver, DnsResolver)
+        assert gateway.status()["resolver"] == f"dns 127.0.0.1:{dead_port}, 127.0.0.1:{dns.port}"
+        for host in ("web.test", "alias.test", "hop.test", "big.test", "spoof.test"):
+            result = gateway.open(_url(servers, "/page", host=host))
+            assert result["refused"] is False and result["title"] == "Clouds & Rain", (host, result)
+        for host, code, why in (("home.test", "private", "home network"), ("rebind.test", "private", "home network"),
+                                ("six.test", "private", "loopback"), ("missing.test", "resolve", "does not resolve"),
+                                ("sneaky.test", "resolve", "does not resolve")):
+            result = gateway.open(_url(servers, "/page", host=host))
+            assert result["refused"] is True and result["code"] == code and why in result["reason"], (host, result)
+        assert ("big.test", 1) in {(n, t) for n, t, _, tcp in dns.asked if tcp}          # cut: asked again over TCP
+        assert len({ident for _, _, ident, _ in dns.asked}) > len(dns.asked) // 2       # random query ids
+        assert not any(path == "/admin" for path, _ in FakeWeb.seen)
+    finally:
+        dns.close()
+
+    # resolv.conf, read as the C library reads it.
+    conf = tmp_path / "resolv.conf"
+    conf.write_text("# from the router\nsearch lan\nnameserver 192.168.1.1\nnameserver fe80::1%lo ; comment\n"
+                    "nameserver not-an-address\noptions edns0\nnameserver 9.9.9.9\nnameserver 1.1.1.1\n")
+    assert nameservers(conf) == ["192.168.1.1", "fe80::1%lo", "9.9.9.9"]
+    assert make_resolver("resolv.conf", conf).names == ["192.168.1.1", "fe80::1%lo", "9.9.9.9"]
+    assert make_resolver("system", conf).__name__ == "system_resolver"
+    with pytest.raises(ValueError, match="names no nameserver"):
+        make_resolver("resolv.conf", tmp_path / "absent.conf")
+    with pytest.raises(ValueError):
+        make_resolver({"servers": 1})
+    assert resolver_servers("system", conf) == nameservers(conf)
+    note = resolver_note("system", conf)
+    assert "IPAddressAllow=192.168.1.1/32 fe80::1/128" in note and "9.9.9.9" in note
+    stub = tmp_path / "stub.conf"
+    stub.write_text("nameserver 127.0.0.53\n")
+    assert resolver_note("system", stub) is None and resolver_note(["9.9.9.9", "149.112.112.112"], conf) is None
+    assert "IPAddressAllow=127.0.0.1/32" in resolver_note(["127.0.0.1"], conf)
+
+    # The unit's wall and the note agree on what it refuses.
+    unit = (REPO / "deploy" / "systemd" / "system" / "hbp-web-gateway.service").read_text()
+    denied = next(line for line in unit.splitlines() if line.startswith("IPAddressDeny="))
+    import ipaddress
+
+    assert {ipaddress.ip_network(n) for n in denied.split("=", 1)[1].split()} == set(UNIT_DENIED)
+
+
 def test_redirects_are_checked_at_every_hop_and_limited(servers):
     gateway = _gateway(servers)
     followed = gateway.open(_url(servers, "/to-page"))

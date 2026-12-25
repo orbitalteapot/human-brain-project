@@ -41,7 +41,18 @@ network (``world/home_network.HOME_RANGES``) or the owner's own list (``refuse``
 house's public address, say). A name is resolved once, every address it resolves to is
 checked (one private address refuses the name: DNS rebinding), and the connection is
 made to a checked address, never to the name again. Every redirect is checked the same
-way, at most ``redirects`` (5) of them. Ports other than ``ports`` (80, 443, 8080, 8443),
+way, at most ``redirects`` (5) of them.
+
+**Names** (``resolver``). ``"system"`` (the default) asks this machine's resolver (the C
+library: systemd-resolved's stub on Ubuntu, the one home address the unit lets it reach).
+Without systemd-resolved, it asks DNS servers itself (``DnsResolver``: UDP, TCP when the
+answer is cut, a random query id from a random port, only the server's own answer to the
+question asked taken, CNAMEs followed, within ``DNS_SECONDS``): ``"resolv.conf"`` asks
+the ``nameserver`` lines of ``resolv_conf`` (``/etc/resolv.conf``), and a list asks those
+servers (``["9.9.9.9", "149.112.112.112"]``: public ones need nothing allowed in the unit).
+Whichever answers, every address is checked as above. ``resolver_note`` says at start,
+and ``python -m world.web_gateway resolver`` on demand, when the servers are on the home
+network or this machine, which the unit refuses unless they are allowed. Ports other than ``ports`` (80, 443, 8080, 8443),
 addresses with a user name or password in them, and schemes other than http(s) are
 refused. Pages are read up to ``max_bytes`` (the rest is cut, and said so), each
 operation within ``timeout`` seconds. A **blocklist** (domains and their subdomains,
@@ -81,6 +92,7 @@ import ipaddress
 import json
 import os
 import re
+import secrets
 import signal
 import socket
 import ssl
@@ -150,6 +162,8 @@ DEFAULTS: Dict[str, Any] = {
     "robots": True,
     "audit_log": "",
     "user_agent": USER_AGENT,
+    "resolver": "system",            # "system" | "resolv.conf" | ["9.9.9.9", ...] (DnsResolver)
+    "resolv_conf": "/etc/resolv.conf",
 }
 
 
@@ -229,6 +243,290 @@ def system_resolver(host: str, port: int) -> List[Tuple[int, Tuple]]:
             seen.add((family, where[0]))
             out.append((family, where))
     return out
+
+
+# ------------------------------------------------------------------ names, without systemd-resolved
+#: systemd-resolved's stub resolver: the one home address the gateway's unit allows.
+RESOLVED_STUB = "127.0.0.53"
+#: What the gateway's unit refuses (``IPAddressDeny`` in
+#: ``deploy/systemd/system/hbp-web-gateway.service``; a test keeps the two the same): a DNS
+#: server in these ranges must be allowed by address in a drop-in.
+UNIT_DENIED = tuple(ipaddress.ip_network(n) for n in (
+    "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12",
+    "192.168.0.0/16", "198.18.0.0/15", "224.0.0.0/4", "240.0.0.0/4", "::1/128", "fc00::/7", "fe80::/10",
+    "ff00::/8"))
+#: Seconds for one name, every server and both address families together.
+DNS_SECONDS = 5.0
+DNS_A, DNS_CNAME, DNS_AAAA = 1, 5, 28
+_DNS_HEADER = struct.Struct(">HHHHHH")
+_DNS_MAX = 65535
+_CNAME_HOPS = 8
+
+
+def nameservers(path: PathLike = "/etc/resolv.conf") -> List[str]:
+    """The ``nameserver`` addresses of a resolv.conf, at most three, as the C library reads
+    them (comments and other lines passed over; an address that is not one, left out)."""
+    out: List[str] = []
+    try:
+        lines = Path(path).read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return out
+    for line in lines:
+        words = line.split("#", 1)[0].split(";", 1)[0].split()
+        if len(words) >= 2 and words[0] == "nameserver":
+            try:
+                ipaddress.ip_address(words[1].split("%", 1)[0])
+            except ValueError:
+                continue
+            if words[1] not in out:
+                out.append(words[1])
+    return out[:3]
+
+
+def _server(text: str) -> Tuple[int, Tuple]:
+    """``(family, sockaddr)`` of a DNS server given as ``1.2.3.4``, ``1.2.3.4:5353``,
+    ``2001:db8::1``, ``[2001:db8::1]:5353`` or ``fe80::1%eth0``."""
+    text = str(text).strip()
+    port = 53
+    if text.startswith("["):
+        host, _, rest = text[1:].partition("]")
+        if rest.startswith(":"):
+            port = int(rest[1:])
+    elif text.count(":") == 1:
+        host, _, number = text.partition(":")
+        port = int(number)
+    else:
+        host = text
+    address = ipaddress.ip_address(host.split("%", 1)[0])
+    if not 0 < port < 65536:
+        raise ValueError(f"{text}: no such port")
+    if address.version == 6:
+        scope = socket.if_nametoindex(host.split("%", 1)[1]) if "%" in host else 0
+        return socket.AF_INET6, (str(address), port, 0, scope)
+    return socket.AF_INET, (str(address), port)
+
+
+def _dns_name(host: str) -> bytes:
+    """A host name as DNS writes it (labels, IDNA for letters beyond ASCII)."""
+    name = host.rstrip(".").lower()
+    if not name or len(name) > 253:
+        raise UnicodeError(f"{host!r} is not a host name")
+    out = b""
+    for label in name.split("."):
+        raw = label.encode("idna")
+        if not 0 < len(raw) <= 63:
+            raise UnicodeError(f"{host!r} is not a host name")
+        out += bytes([len(raw)]) + raw
+    return out + b"\0"
+
+
+def _read_name(data: bytes, offset: int) -> Tuple[str, int]:
+    """A (possibly compressed) name at ``offset``: the name, and where it ends in place."""
+    labels: List[str] = []
+    end, jumps = None, 0
+    while True:
+        if offset >= len(data):
+            raise ValueError("a name runs past the answer")
+        length = data[offset]
+        if length & 0xC0 == 0xC0:
+            if offset + 1 >= len(data) or jumps > 32:
+                raise ValueError("a bad name pointer")
+            if end is None:
+                end = offset + 2
+            offset, jumps = ((length & 0x3F) << 8) | data[offset + 1], jumps + 1
+            continue
+        if length & 0xC0:
+            raise ValueError("a bad label")
+        offset += 1
+        if length == 0:
+            break
+        if offset + length > len(data):
+            raise ValueError("a label runs past the answer")
+        labels.append(data[offset:offset + length].decode("ascii", "replace").lower())
+        offset += length
+    return ".".join(labels), (end if end is not None else offset)
+
+
+def _dns_answer(data: bytes, ident: int, name: bytes, qtype: int) -> Tuple[int, bool, List[Tuple[str, int, str]]]:
+    """``(rcode, truncated, [(owner, type, value)])`` of an answer to exactly the question
+    asked (``ident``, ``name``, ``qtype``), else ValueError: an answer to another question,
+    or from someone guessing, is not taken."""
+    if len(data) < _DNS_HEADER.size:
+        raise ValueError("a short answer")
+    got, flags, questions, answers, _, _ = _DNS_HEADER.unpack_from(data)
+    if got != ident or not flags & 0x8000 or (flags >> 11) & 0xF:
+        raise ValueError("not the answer to its question")
+    if questions != 1:
+        raise ValueError("an answer to another question")
+    offset = _DNS_HEADER.size
+    end = offset + len(name)
+    if data[offset:end].lower() != name or data[end:end + 4] != struct.pack(">HH", qtype, 1):
+        raise ValueError("an answer to another question")
+    offset = end + 4
+    records: List[Tuple[str, int, str]] = []
+    for _ in range(answers):
+        owner, offset = _read_name(data, offset)
+        if offset + 10 > len(data):
+            raise ValueError("a record runs past the answer")
+        kind, klass, _, length = struct.unpack_from(">HHIH", data, offset)
+        offset += 10
+        if offset + length > len(data):
+            raise ValueError("a record runs past the answer")
+        if klass == 1 and kind == DNS_A and length == 4:
+            records.append((owner, kind, str(ipaddress.IPv4Address(data[offset:offset + 4]))))
+        elif klass == 1 and kind == DNS_AAAA and length == 16:
+            records.append((owner, kind, str(ipaddress.IPv6Address(data[offset:offset + 16]))))
+        elif klass == 1 and kind == DNS_CNAME:
+            records.append((owner, kind, _read_name(data, offset)[0]))
+        offset += length
+    return flags & 0xF, bool(flags & 0x0200), records
+
+
+class DnsResolver:
+    """Names resolved by asking DNS servers itself (``resolver``: ``"resolv.conf"`` or a
+    list of servers), for a machine without systemd-resolved: UDP, TCP when the answer is
+    cut, a random query id from a random port on a socket connected to the server (the
+    kernel drops datagrams from anyone else), only an answer to the very question asked,
+    CNAMEs followed (``_CNAME_HOPS``), all within ``timeout``. A server that fails or
+    refuses, the next is asked. It returns what it was told; ``Gateway._addresses``
+    checks every address (a private one refuses the name), as with the system's."""
+
+    def __init__(self, servers: Sequence[str], timeout: float = DNS_SECONDS):
+        self.servers = [_server(s) for s in servers]
+        if not self.servers:
+            raise ValueError("no DNS server to ask")
+        self.names = [str(s) for s in servers]
+        self.timeout = float(timeout)
+
+    def __call__(self, host: str, port: int) -> List[Tuple[int, Tuple]]:
+        deadline = time.monotonic() + self.timeout
+        found: List[Tuple[int, Tuple]] = []
+        for qtype in (DNS_A, DNS_AAAA):
+            for address in self._lookup(host, qtype, deadline):
+                if qtype == DNS_A:
+                    entry = (socket.AF_INET, (address, port))
+                else:
+                    entry = (socket.AF_INET6, (address, port, 0, 0))
+                if entry not in found:
+                    found.append(entry)
+        if not found:
+            raise socket.gaierror(f"{host} has no address")
+        return found
+
+    def _lookup(self, host: str, qtype: int, deadline: float) -> List[str]:
+        name = host.rstrip(".").lower()
+        for _ in range(_CNAME_HOPS):
+            rcode, records = self._ask(name, qtype, deadline)
+            if rcode == 3:                                         # no such name
+                return []
+            chain, followed = {name}, False
+            for owner, kind, value in records:                     # the chain, in the order given
+                if kind == DNS_CNAME and owner in chain:
+                    name = value.rstrip(".")
+                    chain.add(name)
+                    followed = True
+            addresses = [value for owner, kind, value in records if kind == qtype and owner in chain]
+            if addresses or not followed:
+                return addresses
+            # The chain ends at a name this answer gave no address for: ask for that one.
+        raise socket.gaierror(f"{host}: more than {_CNAME_HOPS} names in a row")
+
+    def _ask(self, name: str, qtype: int, deadline: float) -> Tuple[int, List[Tuple[str, int, str]]]:
+        wire = _dns_name(name)
+        last: Exception = socket.gaierror(f"{name}: no DNS server answered")
+        for family, where in self.servers:
+            if time.monotonic() >= deadline:
+                break
+            ident = secrets.randbits(16)
+            query = _DNS_HEADER.pack(ident, 0x0100, 1, 0, 0, 0) + wire + struct.pack(">HH", qtype, 1)
+            try:
+                rcode, truncated, records = self._udp(family, where, query, ident, wire, qtype, deadline)
+                if truncated:
+                    rcode, _, records = self._tcp(family, where, query, ident, wire, qtype, deadline)
+            except (OSError, ValueError) as error:
+                last = error if isinstance(error, OSError) else socket.gaierror(f"{name}: {error}")
+                continue
+            if rcode in (0, 3):
+                return rcode, records
+            last = socket.gaierror(f"{name}: the DNS server {where[0]} answered with code {rcode}")
+        raise last if isinstance(last, OSError) else socket.gaierror(str(last))
+
+    @staticmethod
+    def _udp(family: int, where: Tuple, query: bytes, ident: int, wire: bytes, qtype: int,
+             deadline: float) -> Tuple[int, bool, List[Tuple[str, int, str]]]:
+        with socket.socket(family, socket.SOCK_DGRAM) as sock:
+            sock.connect(where)                              # only the server's datagrams arrive
+            sock.send(query)
+            while True:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    raise socket.timeout("the DNS server took too long")
+                sock.settimeout(left)
+                data = sock.recv(_DNS_MAX)
+                try:
+                    return _dns_answer(data, ident, wire, qtype)
+                except ValueError:
+                    continue                                 # not its answer: keep waiting
+
+    @staticmethod
+    def _tcp(family: int, where: Tuple, query: bytes, ident: int, wire: bytes, qtype: int,
+             deadline: float) -> Tuple[int, bool, List[Tuple[str, int, str]]]:
+        with socket.socket(family, socket.SOCK_STREAM) as sock:
+            sock.settimeout(max(deadline - time.monotonic(), 0.01))
+            sock.connect(where)
+            sock.sendall(struct.pack(">H", len(query)) + query)
+            size = struct.unpack(">H", _exactly(sock, 2, deadline))[0]
+            return _dns_answer(_exactly(sock, size, deadline), ident, wire, qtype)
+
+
+def make_resolver(setting: Any = "system", resolv_conf: PathLike = "/etc/resolv.conf",
+                  timeout: float = DNS_SECONDS) -> Callable[[str, int], List[Tuple[int, Tuple]]]:
+    """The resolver the settings name: ``"system"`` (this machine's), ``"resolv.conf"``
+    (its ``nameserver`` lines, asked by ``DnsResolver``), or a list of DNS servers."""
+    if setting in (None, "", "system"):
+        return system_resolver
+    if setting == "resolv.conf":
+        servers = nameservers(resolv_conf)
+        if not servers:
+            raise ValueError(f"resolver = \"resolv.conf\", but {resolv_conf} names no nameserver")
+        return DnsResolver(servers, timeout)
+    if isinstance(setting, str):
+        setting = [setting]
+    if isinstance(setting, (list, tuple)) and all(isinstance(s, str) for s in setting):
+        return DnsResolver(list(setting), timeout)
+    raise ValueError(f"resolver is \"system\", \"resolv.conf\" or a list of DNS servers, not {setting!r}")
+
+
+def resolver_servers(setting: Any = "system", resolv_conf: PathLike = "/etc/resolv.conf") -> List[str]:
+    """The addresses names are sent to under ``setting`` (for ``"system"``: what
+    ``resolv_conf`` names, as the C library would ask)."""
+    if setting in (None, "", "system", "resolv.conf"):
+        return nameservers(resolv_conf)
+    return [str(s) for s in ([setting] if isinstance(setting, str) else setting)]
+
+
+def resolver_note(setting: Any = "system", resolv_conf: PathLike = "/etc/resolv.conf") -> Optional[str]:
+    """What the owner must do for names to resolve inside the gateway's unit, or None: the
+    unit refuses the home network and this machine (``IPAddressDeny``) but systemd-resolved's
+    stub, so a DNS server there must be allowed by address in a drop-in, or a public one
+    given (``resolver = ["9.9.9.9", "149.112.112.112"]``, nothing to allow)."""
+    blocked = []
+    for text in resolver_servers(setting, resolv_conf):
+        try:
+            host = _server(text)[1][0]
+        except (ValueError, OSError):
+            continue
+        address = ipaddress.ip_address(host)
+        if host != RESOLVED_STUB and any(address in n for n in UNIT_DENIED if n.version == address.version):
+            blocked.append(host)
+    if not blocked:
+        return None
+    allow = " ".join(f"{h}/{32 if ':' not in h else 128}" for h in blocked)
+    where = f"the nameservers of {resolv_conf}" if setting in (None, "", "system", "resolv.conf") else "its resolver setting"
+    return (f"names are resolved by {', '.join(blocked)} ({where}), which the gateway's unit refuses (the "
+            f"home network, or this machine): allow it with `sudo systemctl edit hbp-web-gateway` ([Service] "
+            f"IPAddressAllow={allow}), or give public DNS servers in its settings (resolver = "
+            f"[\"9.9.9.9\", \"149.112.112.112\"]: nothing to allow)")
 
 
 # ------------------------------------------------------------------ the blocklist
@@ -529,14 +827,15 @@ class Gateway:
     the resolver and its address to ``allow``; nothing else private is."""
 
     def __init__(self, config: Optional[Dict[str, Any]] = None, *,
-                 resolver: Callable[[str, int], List[Tuple[int, Tuple]]] = system_resolver,
+                 resolver: Optional[Callable[[str, int], List[Tuple[int, Tuple]]]] = None,
                  allow: Sequence[str] = (), clock: Callable[[], float] = time.monotonic,
                  log: Callable[[str], None] = print):
         self.config = {**DEFAULTS, **(config or {})}
         cfg = self.config
         if cfg["safe_search"] not in SAFE_SEARCH:
             raise ValueError(f"safe_search is one of {', '.join(SAFE_SEARCH)}, not {cfg['safe_search']!r}")
-        self.resolver = resolver
+        # Names: this machine's resolver, or DNS servers it asks itself (no systemd-resolved).
+        self.resolver = resolver if resolver is not None else make_resolver(cfg["resolver"], cfg["resolv_conf"])
         self.allow = _networks(allow)
         self.refuse = _networks(cfg["refuse"])
         self.ports = None if cfg["ports"] in (None, "any") else {int(p) for p in cfg["ports"]}
@@ -601,6 +900,8 @@ class Gateway:
     def status(self) -> Dict[str, Any]:
         return {"protocol": PROTOCOL, "safe_search": self.config["safe_search"],
                 "searxng": _where(self.config["searxng"]), "blocklist": len(self.blocklist),
+                "resolver": ("dns " + ", ".join(self.resolver.names)) if isinstance(self.resolver, DnsResolver)
+                else "system" if self.resolver is system_resolver else "given",
                 "names": self.sanitiser.count, "robots": bool(self.config["robots"]),
                 "rate_per_minute": int(self.config["rate_per_minute"]), "counts": dict(self.counts)}
 
@@ -1276,6 +1577,9 @@ def _serve(args) -> int:
         return 1
     signal.signal(signal.SIGTERM, lambda *_: server.interrupt())
     signal.signal(signal.SIGINT, lambda *_: server.interrupt())
+    note = resolver_note(config["resolver"], config["resolv_conf"])
+    if note:
+        print(f"[web] {note}", flush=True)
     status = gateway.status()
     print(f"[web] serving {config['socket']} for uid(s) {sorted(server.life_uids)} (the life) and "
           f"{sorted(server.admin_uids)} (the owner); search: {status['searxng']}, safe search "
@@ -1311,7 +1615,7 @@ def _ask(args) -> int:
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
-    command = argv.pop(0) if argv and argv[0] in ("serve", "search", "open", "status") else "serve"
+    command = argv.pop(0) if argv and argv[0] in ("serve", "search", "open", "status", "resolver") else "serve"
     parser = argparse.ArgumentParser(prog=f"python -m world.web_gateway {command}",
                                      description="The being's read-only web gateway (docs/computer.md).")
     parser.add_argument("--socket", default=None, help=f"the gateway's Unix socket (default {DEFAULT_SOCKET})")
@@ -1323,6 +1627,20 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         parser.add_argument("--socket-mode", default="666",
                             help="the socket's mode, octal (default 666: the peer's account decides)")
         return _serve(parser.parse_args(argv))
+    if command == "resolver":                       # where names go, and what the unit must allow
+        parser.add_argument("--config", default=DEFAULT_CONFIG, help=f"its settings (default {DEFAULT_CONFIG})")
+        args = parser.parse_args(argv)
+        try:
+            config = load_config(args.config)
+            make_resolver(config["resolver"], config["resolv_conf"])
+        except (ValueError, OSError, tomllib.TOMLDecodeError) as error:
+            print(f"The resolver setting does not work: {error}")
+            return 1
+        servers = resolver_servers(config["resolver"], config["resolv_conf"])
+        print(f"resolver = {config['resolver']!r}: names go to {', '.join(servers) or 'nothing it can see'}")
+        note = resolver_note(config["resolver"], config["resolv_conf"])
+        print(note or "nothing to allow in the gateway's unit")
+        return 0
     if command == "search":
         parser.add_argument("query")
     if command == "open":
