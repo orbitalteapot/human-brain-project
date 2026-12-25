@@ -377,3 +377,19 @@ def test_the_life_says_at_its_start_where_its_changes_are_tested(monkeypatch):
     monkeypatch.setattr(containment, "choose", lambda: containment.Where("", covered + "; and the gate container: ..."))
     assert live_in_world.say_self_change(args, log=said.append) == "propose"
     assert said[-1].startswith("[self-change] containment does NOT hold here (") and "waits for the owner" in said[-1]
+
+
+def test_system_check_counts_the_gate_containers_containment(monkeypatch):
+    import system_check
+
+    covered = "it cannot mount a /proc of its own here: ... /proc/driver/nvidia is mounted over it"
+    monkeypatch.setattr(system_check, "in_containers", lambda: True)
+    monkeypatch.setattr(system_check.os, "getuid", lambda: 10001)
+    monkeypatch.setattr(containment, "available", lambda: (False, covered))
+    monkeypatch.setattr(containment, "choose", lambda: containment.Where(containment.GATE, "held there"))
+    checklist = system_check.Checklist()
+    system_check.check_containment(checklist)
+    assert checklist.checks[-1].state == system_check.OK and "in the gate container" in checklist.checks[-1].detail
+    monkeypatch.setattr(containment, "choose", lambda: containment.Where("", covered + "; and the gate container: no"))
+    system_check.check_containment(checklist)
+    assert checklist.checks[-1].state == system_check.FAIL and "and the gate container: no" in checklist.checks[-1].detail

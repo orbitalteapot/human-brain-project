@@ -321,6 +321,7 @@ class Server:
         self._slots = threading.BoundedSemaphore(connections)
         self._job = threading.Lock()
         self._server: Optional[socket.socket] = None
+        self._thread: Optional[threading.Thread] = None
         self._stopping = threading.Event()
 
     # ------------------------------------------------------------ serving
@@ -372,11 +373,17 @@ class Server:
         """Bind and serve in a thread (tests)."""
         if self._server is None:
             self.bind()
-        threading.Thread(target=self.serve_forever, daemon=True, name="gate").start()
+        self._thread = threading.Thread(target=self.serve_forever, daemon=True, name="gate")
+        self._thread.start()
         return self
 
     def stop(self) -> None:
+        """Stop accepting. The serving loop ends before its socket is closed: a descriptor
+        closed under a thread still in ``accept`` could be reused by the next socket, and that
+        thread would answer for it."""
         self._stopping.set()
+        if self._thread is not None and self._thread is not threading.current_thread():
+            self._thread.join(timeout=5)
         if self._server is not None:
             try:
                 self._server.close()

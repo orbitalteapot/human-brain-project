@@ -499,14 +499,22 @@ def in_containers() -> bool:
 
 
 def check_containment(checklist: Checklist) -> None:
-    from brain.guard.containment import available
+    from brain.guard import containment
 
     if in_containers() and os.getuid() != 10001:
         checklist.add("containment", SKIP, "in containers the self-change sandbox is the life's own: "
                       "./hbp check probes it in the life's container")
         return
 
-    held, why = available()
+    held, why = containment.available()
+    if not held and in_containers():
+        # The life's own does not hold (a GPU driver's mount over its /proc): the gate container
+        # beside it takes the gate's contained runs where its own holds.
+        where = containment.choose()
+        if where:
+            checklist.add("containment", OK, f"in the gate container: {where.why}")
+            return
+        why = where.why
     if in_containers():
         hint = ("The life's container needs the gate's sandbox profiles: ./hbp setup spark (on by default: "
                 "deploy/compose.selfchange.yaml), then ./hbp up; ./hbp check says what is missing "
