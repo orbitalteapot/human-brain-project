@@ -1345,6 +1345,45 @@ def test_fetch_downloads_models_but_nothing_for_the_house(tmp_path, monkeypatch,
     assert "./hbp compose restart world" in capsys.readouterr().out
 
 
+def test_fetch_with_the_cpu_preset_has_nothing_to_fetch_and_says_so(tmp_path, monkeypatch, capsys):
+    """A Spark on the cpu preset needs no model (no teacher, no donor): fetch_models.py says
+    there is nothing to fetch and succeeds, so ./hbp fetch succeeds too. It stopped with
+    "give --role, model names, or --tokenizer NAME" (exit 2) before."""
+    fetch_models = _load("fetch_models_cpu", REPO / "scripts" / "fetch_models.py")
+    assert fetch_models.plan("spark", "cpu") == []
+    assert fetch_models.main(["--role", "spark", "--preset", "cpu"]) == 0
+    assert "Nothing to fetch for --role spark --preset cpu" in capsys.readouterr().out
+    assert fetch_models.main(["--role", "spark", "--preset", "cpu", "--list"]) == 0
+    assert "Nothing to fetch" in capsys.readouterr().out
+    with pytest.raises(SystemExit) as nothing_asked:                 # no role, no name: still a mistake
+        fetch_models.main([])
+    assert nothing_asked.value.code == 2
+    capsys.readouterr()
+
+    _run(tmp_path, monkeypatch, "setup", "spark", "--yes", "--owner-name", "Kari", "--world", "worldpc",
+         "--anchors", "", "--no-build", "--cpu", "--preset", "cpu", "--owner-uid", "1000:1000")
+    dry = hbp.Docker.run
+    scripts = []
+
+    def run(self, command, check=True, **kwargs):            # the fetch script runs here, for real
+        command = list(command)
+        if "scripts/fetch_models.py" not in command:
+            return dry(self, command, check=check, **kwargs)
+        words = command[command.index("scripts/fetch_models.py") + 1:]
+        scripts.append(words)
+        try:
+            code = fetch_models.main(words)
+        except SystemExit as stopped:
+            code = stopped.code
+        return subprocess.CompletedProcess(command, code, "", "")
+
+    monkeypatch.setattr(hbp.Docker, "run", run)
+    code, _ = _run(tmp_path, monkeypatch, "fetch")
+    out = capsys.readouterr().out
+    assert scripts == [["--role", "spark", "--preset", "cpu"]]
+    assert code == 0 and "Nothing to fetch" in out and "Fetched." in out
+
+
 # ------------------------------------------------------------------ its computer's gateway on another PC
 def test_where_its_computers_gateway_runs_follows_the_roles():
     """docs/computer.md, "Where it runs": on one machine beside the life; on the gateway PC for a
