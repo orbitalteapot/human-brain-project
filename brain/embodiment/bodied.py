@@ -44,6 +44,7 @@ import random
 from typing import Dict, Optional, Tuple
 
 from world.api import Action, Observation, WorldClient
+from world.geometry import wrap as _wrap
 
 from . import bodies
 
@@ -63,10 +64,6 @@ def native_body(world) -> bodies.BodyDescriptor:
         return bodies.load(spec)
     except ValueError:
         return bodies.HUMAN
-
-
-def _wrap(angle: float) -> float:
-    return (angle + math.pi) % (2 * math.pi) - math.pi
 
 
 class BodiedWorld(WorldClient):

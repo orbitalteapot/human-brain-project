@@ -48,6 +48,7 @@ from typing import Deque, Dict, List, Optional, Tuple
 
 from world.api import (TICK_SECONDS, VERBS, Action, Body, Heard, Observation, Seen, Sound,
                        WorldClient)
+from world.geometry import wrap as _wrap
 from world.moods import Mood
 
 #: Where this fake had to choose a convention the contract does not fix. Each one is a
@@ -98,10 +99,6 @@ WALK = 1.0 * TICK_SECONDS         # metres per tick at forward=1
 SIDESTEP = 0.5 * TICK_SECONDS
 TURN = 1.5 * TICK_SECONDS         # radians per tick at turn=1
 LOOK = 0.2                        # largest gaze change per tick
-
-
-def _wrap(angle: float) -> float:
-    return (angle + math.pi) % (2 * math.pi) - math.pi
 
 
 @dataclass
