@@ -312,13 +312,23 @@ three commands each. Its **first-day checklist** is the way through. In short:
 
 3. **Start the life.** `./hbp up` on the Spark: the life, its record's writer, its pages, its
    computer's gateway and its schedules start, each in a container of its own
-   (`./hbp status`, `./hbp logs life -f`).
+   (`./hbp status`, `./hbp logs life -f`). The first time, it also registers you as the
+   owner, under your visitor name, with a join token of your own, and writes the world's
+   visitors file: copy that to the world PC's `~/.config/hbp/` and run `./hbp visitors
+   --install` there (on one machine it goes to the world by itself).
 4. **Two accelerated days.** Its infancy runs in the fast reference house, an hour or two on
    the Spark, until the log says `living in real time (2 accelerated day(s) behind it)`.
 5. **Visit it.** Walk up to it in the house with the Godot visit client on your PC (a desktop
-   program, not a container) and say hello:
-   `$GODOT --path world/realistic -- --visit worldpc:8800 --name Owner --mic --tts`
-   (`GODOT=$(python world/realistic/get_godot.py --print)`). Or type to it on
+   program, not a container) and say hello. `./hbp up` on the Spark registered you as the
+   owner and wrote a join token of your own to `~/.config/hbp/owner.token` (it lets you in
+   under your name and nothing more). With the repository cloned on your PC:
+
+   ```bash
+   mkdir -p ~/.config/hbp && scp spark:.config/hbp/owner.token ~/.config/hbp/   # once
+   ./hbp visit worldpc        # the visit client, Godot fetched the first time; hold V to speak
+   ```
+
+   On one machine, or on the world PC itself, `./hbp visit` is all. Or type to it on
    `http://spark:8080/mind`, with the page token in `~/.config/hbp/page-token`. It has no
    name until you give it one: "your name is …".
 
