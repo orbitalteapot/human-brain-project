@@ -87,6 +87,12 @@ class PrefrontalCortex(nn.Module):
         self.workspace = (donor.stack_for(cfg, "workspace")
                           or build_encoder(cfg, cfg.transformer_layers, rotary=True))
         # <<< donor
+        # A workspace widened by growth (brain/growth/ops.py) rebuilds at its width.
+        hidden = int(getattr(cfg, "workspace_ffn_hidden", 0) or 0)
+        if hidden:
+            from ..nn import resize_feedforward
+
+            resize_feedforward(self.workspace, hidden)
         self.norm = nn.LayerNorm(dim)
 
     def _tagged(self, tokens: torch.Tensor, stream: str) -> torch.Tensor:

@@ -198,6 +198,10 @@ class Config:
 
     # Depth of each cortical area (number of transformer blocks).
     transformer_layers: int = 7          # prefrontal / global workspace
+    # The workspace's feed-forward width (its SwiGLU's hidden units). 0: the block's own
+    # default (8/3 of model_dim, rounded up to 256). Set only by growth (brain/growth/ops.py),
+    # which widens it without changing what the brain computes, so a grown brain rebuilds.
+    workspace_ffn_hidden: int = 0
     frame_encoder_layers: int = 8        # per-frame visual cortex
     temporal_encoder_layers: int = 3     # visual temporal integration
     auditory_layers: int = 7             # auditory cortex (hearing)

@@ -259,6 +259,9 @@ class LifespanTrainer:
         self.optimizer, optimizer_name = build_optimizer(
             groups, cfg.learning_rate, cfg.weight_decay, cfg.use_8bit_optimizer
         )
+        # What its state costs per parameter follows this, not the presets' assumption
+        # (``brain/growth/budget.py``: the room it has to grow).
+        self.optimizer_name = optimizer_name
         self.scheduler = warmup_cosine(
             self.optimizer, cfg.warmup_steps, total_steps, cfg.min_learning_rate_ratio
         )
@@ -498,6 +501,8 @@ class LifespanTrainer:
     def _optimize(self, loss: torch.Tensor) -> float:
         if self.regions is not None:
             return self._optimize_split(loss)
+        if getattr(self, "core_pipeline", None) is not None:
+            return self._optimize_pipelined(loss)
         self.optimizer.zero_grad(set_to_none=True)
         self.scaler.scale(loss).backward()
         # Unscale before clipping, or the clip threshold is applied to scaled gradients
@@ -540,6 +545,30 @@ class LifespanTrainer:
         self.target.update(self.model)
         self.steps += 1
         self.regions.step(min(coefficient, 1.0), self.steps)
+        return total
+
+    def _optimize_pipelined(self, loss: torch.Tensor) -> float:
+        """``_optimize`` with the workspace's later layers on core shards
+        (``brain/regionparallel/pipeline.py``): the same global clip — the norm over this
+        machine's gradients and every shard's — and one step everywhere, with this
+        step's learning rates and the slow copy's momentum."""
+        from .regionparallel.pipeline import clip_coefficient, squared_norm
+
+        pipeline = self.core_pipeline
+        self.optimizer.zero_grad(set_to_none=True)
+        loss.backward()
+        total = math.sqrt(squared_norm(self._trainable) + pipeline.squared_norm())
+        coefficient = clip_coefficient(self.cfg.grad_clip, total)
+        if coefficient < 1.0:
+            for param in self._trainable:
+                if param.grad is not None:
+                    param.grad.mul_(coefficient)
+        rates = [group["lr"] for group in self.optimizer.param_groups]
+        self.optimizer.step()
+        self.scheduler.step()
+        self.target.update(self.model)
+        self.steps += 1
+        pipeline.step(coefficient, rates, self.target.momentum)
         return total
 
     def _autocast(self):
@@ -1901,13 +1930,23 @@ class LifespanTrainer:
         """
         path = Path(path)
         write_config_sidecar(self.cfg, path)
-        model_state, target_state, optimizer_state = self._whole_state()
+        whole_names = self._group_names
+        if getattr(self, "core_pipeline", None) is not None:
+            # The workspace's layers on core shards, gathered by name: saved whole.
+            model_state, target_state, optimizer_state, whole_names = self.core_pipeline.whole_state(self)
+        else:
+            model_state, target_state, optimizer_state = self._whole_state()
         payload = {
             "config": asdict(self.cfg),
             "model": model_state,
             "narrative": self.narrative.state_dict(),
             "target": target_state,
             "optimizer": optimizer_state,
+            # The optimizer's groups by parameter name, so its moments load by name: a
+            # brain that grew (brain/growth/ops.py) has its new parameters at the end of
+            # the groups, where a fresh trainer of the grown shape has them in place.
+            **({"optimizer_names": [list(g) for g in whole_names]}
+               if self.regions is None or not self.regions.names() else {}),
             "scheduler": self.scheduler.state_dict(),
             "scaler": self.scaler.state_dict(),
             "curriculum": self.curriculum.state(),
@@ -2067,6 +2106,20 @@ class LifespanTrainer:
         # checkpoint's order) before their weights and moments load
         connectomics.adopt(self, checkpoint)
         # <<< connectome
+        # >>> growth: moments by name when the saved groups were laid out otherwise (a
+        # brain that grew appended its new parameters; this trainer has them in place)
+        saved_names = checkpoint.get("optimizer_names")
+        if (saved_names and checkpoint.get("optimizer") and saved_names != self._group_names
+                and (self.regions is None or not self.regions.names())
+                and "senses_replaced" not in checkpoint and "modalities_changed" not in checkpoint):
+            from .regionparallel import assemble
+
+            try:
+                checkpoint["optimizer"] = assemble.merge_optimizer_states(
+                    [(saved_names, checkpoint["optimizer"])], self._group_names)
+            except ValueError as error:
+                print(f"Optimizer moments not re-laid by name ({error}).")
+        # <<< growth
         if ("senses_replaced" in checkpoint or "modalities_changed" in checkpoint) \
                 and checkpoint.get("optimizer"):
             # The core keeps its Adam moments: matched by parameter name against the
@@ -2151,5 +2204,5 @@ class LifespanTrainer:
         if not store_path.exists():
             store_path = path.with_suffix(path.suffix + ".episodes")
         if store_path.exists():
-            self.episodic = EpisodicStore.load(store_path)
+            self.episodic = EpisodicStore.load(store_path, capacity=self.cfg.episodic_capacity)
             print(f"Recalled {len(self.episodic)} episodes.")

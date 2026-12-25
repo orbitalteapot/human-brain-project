@@ -302,6 +302,16 @@ Godot world. Machine by machine, with the first-day checklist:
 **[docs/setup.md](docs/setup.md)**; the owner's daily running:
 [docs/operations.md](docs/operations.md).
 
+**Adding machines and growing it.** `./hbp add NAME` on the Spark and `./hbp add --join CODE`
+on the new machine enrol it, read what it has and set up the roles you confirm (encoders,
+teacher, aux brain, internet gateway, core shard); `./hbp status` lists every machine and
+what it gives. The core grows only inside a memory budget measured on the Spark every night
+— deeper, wider, or remembering more, each without changing what it computes at that moment
+— and after new hardware `./hbp grow --plan` shows the largest brain it now allows and
+`./hbp grow` asks for it, over the next nights. Its workspace can also be pipelined over a
+second Spark on the direct cable. Built and tested here on a CPU; nothing of it has run on
+real Sparks ([docs/hardware.md](docs/hardware.md#growing-the-main-brain)).
+
 ## Start here
 
 The life runs as containers, set up machine by machine as [docs/setup.md](docs/setup.md)

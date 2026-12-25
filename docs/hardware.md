@@ -230,3 +230,93 @@ Or grow two cortices at once, which one card cannot do:
 python train_reading.py corpora/text  --preset 32gb --device cuda:0
 python train_vision.py  corpora/video --preset 16gb --device cuda:1
 ```
+
+## Growing the main brain
+
+The core — workspace, memory, self, choosing, drives — trains on the Spark. It can grow,
+and the owner can give it more to grow into. What decides how far is measured, not set.
+
+**The room to grow** (`brain/growth/budget.py`). Every start and every night the budget is
+measured on the core's device: its memory as the driver reports it, less what is not the
+brain and what stays resident beside the training state. On the Spark it is built on the
+life's plan (`brain/machines.py`, `brain.hardware.life_plan`): the system, the other
+containers, the life's runtime and the page cache kept free; the larger of a step's
+activations (the plan's measured fits) and the self-change gate at its 16 GB limit (the gate
+runs while the trainer rests); both episodic stores at full capacity; the life's own copy of
+the weights while the night trains a second; and 5% allocator slack. Elsewhere the headroom is
+the machine's reserve, and undo snapshots kept in memory count too. What is left is what
+weights, gradients, Adam moments and the slow copy may take, at the bytes per parameter of
+the optimizer *actually built* (the trainer records it). Before this, every tuner was built
+without a budget and growth was bounded only by 48 layers. A tuner nobody measured a budget
+for does not grow now, and `--memory-budget-gb` can only lower the measured figure;
+`HBP_NEIGHBOURS_GB` says what other processes take.
+
+```bash
+python -m brain.growth room --checkpoint checkpoints/life.pt     # ./hbp check prints it too
+```
+
+What the budget computes on a GB10's 128 GB (a simulated device: the plan's estimates and
+counts on the meta device, not a measurement on a Spark):
+
+| preset | optimizer | the state may reach | state now | room to grow | `./hbp grow --plan` |
+|---|---|---|---|---|---|
+| `spark-donor` (3.48B) | 8-bit | 71.6 GB | 27.3 GB | 44.3 GB, ~77 layers | 16 → 28 layers, 5,632 → 21,504 units: 6.84B |
+| `spark-donor` | plain AdamW | 71.6 GB | 34.5 GB | 37.1 GB | 16 → 26 layers, → 17,216 units: 5.86B |
+| `spark-max` (7.29B) | 8-bit | 65.5 GB | 57.0 GB | 8.5 GB, ~7 layers | 16 → 19 layers, 6,912 → 8,640 units: 7.86B |
+| `spark-max` | plain AdamW | 65.5 GB | 72.1 GB | **none** | nothing to grow |
+
+So the largest preset leaves little room on one Spark, and none at all on the silent
+optimizer fallback above (9.4 bytes a parameter against 7.5): growth past it needs more
+machine — the core across machines below.
+
+**Three ways to grow, each keeping what it computes** (`brain/growth/ops.py`):
+
+* **deeper** — a workspace layer appended with its output projections at zero: an exact
+  identity until training moves them;
+* **wider** — new feed-forward units in every workspace layer, Net2Net-style: each copies an
+  existing unit's incoming weights with a little noise and starts with outgoing weights of
+  zero, so the outputs are unchanged at the moment of growth (to float rounding) and the new
+  units diverge from the copies from the first step (Net2Net's split of outgoing weights
+  leaves copies that never diverge under Adam). Adam's moments are extended in place: old
+  entries kept, new first moments zero, second moments the copied unit's;
+* **remembering more** — the episodic stores' capacity raised by half, every episode kept
+  and found as before (taken only when the stores are nearly full).
+
+Each refuses past the budget, which it measures itself (a budget a caller passes can only
+make it stricter), and can be undone; the night checks the brain it ends with and undoes
+whatever grew past the budget, whoever grew it. The model's width (`model_dim`) is the whole
+brain's residual stream and does not grow; a grown brain rebuilds from its config sidecar
+(`transformer_layers`, `workspace_ffn_hidden`, `episodic_capacity`), and its Adam moments
+load by parameter name (`optimizer_names` in the checkpoint).
+
+**The night chooses** among them (`brain/agency/tuning.py`: `grow`, `widen`, `remember`)
+once practice has stopped paying, with the same credit it gives every plan: untried first,
+then by what each did for it. What grew is trained on the night's rows read as moments and
+kept only if held-out moments are better with it than without it
+([night.md](night.md#growing-inside-the-budget)); new units are tried as a feed-forward of
+their own beside each layer's until then, and folded in when they stay.
+
+**The owner asks** after adding hardware:
+
+```bash
+./hbp grow --plan      # the largest brain the Spark now allows; changes nothing
+./hbp grow             # asked: the next nights grow it, one step each, in the night's tune phase
+./hbp grow --status    # how far it has come
+```
+
+The plan is measured again and spends most of the room (85%: the rest is for the estimates'
+error) on a deeper and wider workspace, alternately, and on memory when it is filling. Each
+night takes the next step, checked against that night's budget (one that no longer fits
+waits, and says so). It never shrinks. Each step is a `growth` episode in its autobiography
+("I grew, as my owner asked: …") and a `night` row with phase `growth` in the research
+record, and `brain/eval/growth.py` holds the continuity checks `body_change.py` holds for a
+new body: every tensor carried, the autobiography kept with the growth told, self-predictions
+unchanged, every memory found (tests/test_growth_*.py).
+
+**Beyond one machine** the workspace can be pipelined over core shards
+([region-parallel.md](region-parallel.md#the-core-across-machines)): a second Spark on the
+direct cable, or a large GPU on its own link.
+
+What only the real machine can show: the activation and neighbour figures (the probe and
+`free` measure what they can; the budget refuses past what the device reports free right
+now), whether 85% is the right share to spend, and how a grown workspace trains.

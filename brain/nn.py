@@ -125,7 +125,30 @@ class SwiGLU(nn.Module):
         self.dropout = nn.Dropout(dropout)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        return self.dropout(self.down_proj(F.silu(self.gate_proj(x)) * self.up_proj(x)))
+        out = self.down_proj(F.silu(self.gate_proj(x)) * self.up_proj(x))
+        # Units a night is still trying (brain/growth/ops.py's widen): their own SwiGLU,
+        # added until they are folded into this one or taken out again.
+        extra = self._modules.get("extra")
+        if extra is not None:
+            out = out + extra.down_proj(F.silu(extra.gate_proj(x)) * extra.up_proj(x))
+        return self.dropout(out)
+
+
+def resize_feedforward(stack: nn.Module, hidden: int) -> int:
+    """Give every block of ``stack`` a feed-forward of ``hidden`` units (a fresh SwiGLU
+    where the width differs: its weights come from a checkpoint). How a brain whose
+    workspace was widened (``brain/growth/ops.py``) is rebuilt; returns how many changed."""
+    changed = 0
+    for layer in getattr(stack, "layers", ()):
+        ffn = getattr(layer, "ffn", None)
+        if not isinstance(ffn, SwiGLU) or ffn.down_proj.in_features == hidden:
+            continue
+        dim = ffn.down_proj.out_features
+        replacement = SwiGLU(dim, hidden=hidden, dropout=ffn.dropout.p)
+        replacement.to(device=ffn.down_proj.weight.device, dtype=ffn.down_proj.weight.dtype)
+        layer.ffn = replacement
+        changed += 1
+    return changed
 
 
 class GroupedQueryAttention(nn.Module):

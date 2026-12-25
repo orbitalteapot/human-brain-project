@@ -22,7 +22,7 @@ import torch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_sleep import QUICK, TOLD, journal, tiny, trainer  # noqa: E402,F401
 
-from brain.agency.tuning import PLANS, Tuner, grow, identity_block, tune, ungrow  # noqa: E402
+from brain.agency.tuning import GROWTH_PLANS, PLANS, Tuner, grow, identity_block, tune, ungrow  # noqa: E402
 
 
 def _workspace_out(model, seed=0):
@@ -119,7 +119,7 @@ def test_it_learns_which_plans_help():
         tried.append(plan)
         tuner.credit(plan, {"kept": True, "learned": 0.5 if plan == "focused" else 0.01,
                             "forgetting": 0.0})
-    assert set(tried) == set(PLANS) - {"grow"}
+    assert set(tried) == set(PLANS) - set(GROWTH_PLANS)
     picks = [tuner.choose(temperature=0.2)[0] for _ in range(50)]
     assert picks.count("focused") > 40
 
@@ -134,7 +134,10 @@ def test_forgetting_costs_more_than_learning_earns():
 
 
 def test_it_asks_to_grow_only_when_practice_stops_paying(trainer):
+    from brain.growth import measure
+
     tuner = Tuner()
+    tuner.set_budget(measure(trainer))           # measured on this machine (test_growth_budget.py)
     assert tuner.can_grow(trainer.model, trainer.cfg)[0] is False
     for _ in range(3):
         tuner.credit("steady", {"kept": True, "learned": 0.001, "forgetting": 0.0})
@@ -144,12 +147,13 @@ def test_it_asks_to_grow_only_when_practice_stops_paying(trainer):
     tuner.max_layers = len(trainer.model.prefrontal_cortex.workspace.layers)
     assert tuner.can_grow(trainer.model, trainer.cfg)[0] is False
     tuner.max_layers = 48
-    tuner.memory_budget_bytes = 1.0
+    tuner.budget, tuner.memory_budget_bytes = None, 1.0
     able, why = tuner.can_grow(trainer.model, trainer.cfg)
     assert not able and "budget" in why
     copy = Tuner()
     copy.load_state(tuner.state())
-    assert copy.records["steady"].tries == 3 and copy.memory_budget_bytes == 1.0
+    # What it learned is carried; the budget is measured again where it is used.
+    assert copy.records["steady"].tries == 3 and copy.memory_budget_bytes is None
 
 
 # ------------------------------------------------------- changing its code

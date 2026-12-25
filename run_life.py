@@ -102,6 +102,18 @@ def grow_now(args, own, cfg, device, schedule, log=print, research=None) -> bool
         trainer.self_model = SelfModel.load(life_file)
     tuner = Tuner()
     load_tuner(tuner, args.checkpoint)
+    # The room its core has to grow, measured here at the start and again every night
+    # (brain/growth/budget.py): its days train ``beings`` rows at once.
+    from brain.growth import measure
+
+    trainer.growth_measure = dict(batch=max(int(getattr(args, "beings", 4) or 4), 4),
+                                  cap_gb=getattr(args, "memory_budget_gb", None))
+
+    def budget():
+        return measure(trainer, **trainer.growth_measure)
+
+    tuner.set_budget(budget())
+    log(f"[grow] {tuner.room()}")
     called = Identity.load(args.checkpoint, args.name).world_name
     worlds = reference_worlds(cfg, args.beings, args.seed, house=live_in_world.house_options(args),
                               **live_in_world.body_option(args))
@@ -121,7 +133,9 @@ def grow_now(args, own, cfg, device, schedule, log=print, research=None) -> bool
         revary(worlds, live_in_world.house_options(args), schedule.days_done + 1)
         metrics = live_day(life, schedule, log=log, log_every=max(args.log_every, 1))
         phases = night_phases(trainer, args.checkpoint, args.corpora, args.journal, tuner,
-                              state=args.state)
+                              state=args.state, measure=budget,
+                              record=(lambda row: research.night("growth", accelerated=True, **row))
+                              if research is not None else None)
         if phases:                               # >>> improve: as night.py wires it
             from brain.agency.sleep import text_root
 

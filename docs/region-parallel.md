@@ -15,6 +15,9 @@ twice over:
    optimizer on a host, gradients exchanged per window, held equal to the one-machine
    step by tests. Still the path for any region that trains away from the coordinator.
    Below from *Where the brain is heavy*.
+3. **The core itself across machines** (`train.py --core-shard`): the workspace's layer
+   stack pipelined over the Spark and one or more core shards, so the main brain can be
+   larger than one machine. Below: *The core across machines*.
 
 ## Frozen encoders served by many hosts
 
@@ -518,6 +521,95 @@ that depends on the real GPUs (the plan estimates it from their measured through
 At batch 2, two micro-batches are single rows and run less efficiently on a CPU; their
 gain is on a GPU at batch 10. `train.py --split` logs `split_<sense>_core_wait`,
 `split_<sense>_host_wait` and the bytes each way every step.
+
+## The core across machines
+
+Everything above moves the senses off the Spark. The core — workspace, memory, self,
+choosing, drives — stayed on one machine, so the main brain could never be larger than
+it. `brain/regionparallel/pipeline.py` pipelines its growing part, the global workspace's
+stack of layers, over 2+ processes with `torch.distributed` (NCCL between GPUs, gloo on
+CPUs).
+
+**How a step works.** The stack is cut into contiguous stages: the Spark keeps the first
+(and all the rest of the brain), each core shard one more. Wherever the workspace runs —
+every window of a media step, and the slow target's copy — the Spark splits the rows into
+micro-batches (2 by default), runs its layers on the first and sends the result on while
+it runs the second; the last stage sends the workspace's output back, and the Spark
+carries on. Gradients of that output go back the same way, stage by stage. At the step
+each shard sends its squared gradient norm, the Spark clips by the norm over all of them
+(the one-machine global clip) and sends the coefficient, the schedule's learning rates and
+the slow copy's momentum; each side steps AdamW and its part of the slow copy.
+
+**Growth re-partitions.** `CorePipeline.grow` gathers the stack back to the Spark, grows it
+as one machine grows it (`brain/growth/ops.py`), and cuts it again in proportion to each
+stage's share. The cut follows each process's memory (the Spark at half its own, since it
+also runs the rest), or `--core-bounds 0,8,24`.
+
+**Saved whole.** A checkpoint is the one-machine checkpoint: the shards' layers, their slow
+copies and their Adam moments gathered by parameter name, the optimizer's groups saved by
+name. It loads on one machine with nothing converted; a split run loads it and hands each
+shard its part.
+
+**The link, and who may join.** `torch.distributed` has neither authentication nor
+encryption and cannot sit behind the device layer's TLS-PSK (NCCL and gloo open their own
+sockets). So (`corelink.py`):
+
+* a core shard is an enrolled device (`./hbp add NAME`) the owner names for the run
+  (`--core-shard NAME`); it is admitted at the Spark's core port (47478) over TLS-PSK as
+  that device — unknown, revoked or unnamed devices fail the handshake — and is given its
+  rank, the rendezvous address and a one-time session token inside that channel;
+* the rendezvous (47479) and every tensor bind only to the core link the owner declared
+  (`--core-link 192.168.100.0/30`): an IP literal of this machine, private or link-local,
+  inside that network — never a wildcard, a hostname or a public address — and
+  `GLOO_SOCKET_IFNAME`/`NCCL_SOCKET_IFNAME` pin both backends to its interface;
+* every process proves the token (an HMAC of its rank) before a weight moves.
+
+What that does not give is secrecy on the link itself: anyone on the core's cable could
+read or alter activations. It must be a link nobody else is on — the direct cable between
+two Sparks (their 200 Gb/s ports), or a GPU PC on its own subnet — which is also why a home
+LAN is refused unless declared as the core link.
+
+```bash
+# on the shard (enrolled with ./hbp add core2 on the Spark; the code on stdin):
+python -m brain.regionparallel shard --join - --spark 192.168.100.1 --link 192.168.100.2 \
+    --core-link 192.168.100.0/30 < code.txt
+# on the Spark:
+python train.py corpora/ --preset spark --core-shard core2 --core-link 192.168.100.0/30 \
+    --core-address 192.168.100.1
+```
+
+**When it pays.** It is for a workspace larger than one machine, not for speed: windows
+follow one another (each carries memory to the next), so within a window the stages take
+turns and micro-batches overlap only part of it. Across one stage boundary a step moves
+each window's workspace activations there and back, their gradients back, and the slow
+copy's activations — at the `spark` preset (width 2560, 76 workspace tokens, 10 × 16
+windows, bf16) about **187 MB each way a step**:
+
+| link | each way, a step | of a ~24 s step (both ways) |
+|---|---|---|
+| 1 GbE | 1.5 s | ~12% |
+| 10 GbE | 0.15 s | ~1% |
+| 200 Gb/s (two Sparks' direct ports) | 7 ms | — |
+
+Replicating the core instead (data-parallel, the other way to use two machines) would move
+every gradient every step — 7.9 GB, 63 s on 1 GbE ([distributed.md](distributed.md)) —
+which is why the core is pipelined, not replicated. Over 1 GbE the pipeline would cost an
+eighth of every step, and the home network is shared, not the core's own link: use 10 GbE
+or better on a dedicated link; the direct cable between two Sparks is the case it is built
+for.
+
+**Held equal to one machine** (`tests/test_core_pipeline.py`): two gloo processes on this
+CPU, the shard admitted over TLS-PSK on loopback (loopback is allowed only in tests), a
+media step of a tiny brain with workspace layers 1–2 on the shard: the loss equal, every
+gradient on both sides within 2×10⁻⁷ of the largest gradient, the weights after the step
+(slow copy and Adam included) within 1% of one learning-rate step; the same after growing
+one layer deeper and 64 units wider and cutting the four layers again (0–1 here, 2–3
+there); the whole checkpoint loaded on one process with identical weights and moments,
+and training on. Not run: NCCL, two real GPUs or Sparks, bf16 autocast across the link, the
+8-bit optimizer's state moved between machines, the throughput and the overlap the
+micro-batches buy on real hardware, the life's own nights on shards (they grow and train
+on one machine; the owner's `train.py` runs are where shards are wired today), and a brain
+whose workspace is too large to gather on the Spark for growth.
 
 ## Only on the real machines
 
