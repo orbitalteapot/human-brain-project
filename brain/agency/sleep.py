@@ -372,6 +372,9 @@ class _Snapshot:
                           for k, v in trainer.model.state_dict().items()}
             self.target = {k: v.detach().to("cpu", copy=True)
                            for k, v in trainer.target.state_dict().items()}
+        # What the trainer holds on other machines keeps an undo point there (its own).
+        hold = getattr(trainer, "hold_elsewhere", None)
+        self.elsewhere = hold() if callable(hold) else None
         self.steps = trainer.steps
         self.curriculum = dict(trainer.curriculum.state())
         self.scheduler = copy.deepcopy(trainer.scheduler.state_dict())
@@ -389,6 +392,8 @@ class _Snapshot:
         else:
             trainer.model.load_state_dict(self.model)
             trainer.target.load_state_dict(self.target)
+        if self.elsewhere is not None:
+            trainer.restore_elsewhere(self.elsewhere)
         trainer.steps = self.steps
         trainer.curriculum.load_state(self.curriculum)
         trainer.scheduler.load_state_dict(self.scheduler)

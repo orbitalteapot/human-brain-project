@@ -159,7 +159,7 @@ class Tuner:
         if not hasattr(stack, "layers"):
             return False, "its workspace is not a stack it can extend"
         if kind == "deepen":
-            layers = len(stack.layers)
+            layers = ops.layer_count(model)
             if layers >= self.max_layers:
                 return False, f"its workspace already has {layers} layers, the most allowed"
             per_layer = sum(p.numel() for p in stack.layers[-1].parameters())
@@ -180,7 +180,7 @@ class Tuner:
             units = ops.widen_step(hidden)
             if hidden + units > ops.MAX_WIDTH_RATIO * ops.default_hidden(dim):
                 return False, f"its workspace's feed-forward is already {hidden} units, the widest allowed"
-            count = 3 * dim * units * len(stack.layers)
+            count = 3 * dim * units * ops.layer_count(model)
             act = self.budget.unit_activation * units if self.budget is not None else 0.0
             able, why = self._fits(count, act, what=f"{units} more units a layer")
         elif kind == "memory":
@@ -351,10 +351,10 @@ def tune(trainer, plan_name: str, journal, corpus, episodic=None, self_model=Non
         except ops.Refused as refused:
             return {"plan": plan_name, "slept": False, "kept": False, "grew": False,
                     "reason": f"it did not grow: {refused}",
-                    "workspace_layers": len(trainer.model.prefrontal_cortex.workspace.layers)}
+                    "workspace_layers": ops.layer_count(trainer.model)}
     owners = [g for g in trained if g is not None and not g.undone]
     learning = [p for g in ([growth] if growth is not None else []) + owners for p in g.params]
-    layers = len(trainer.model.prefrontal_cortex.workspace.layers)
+    layers = ops.layer_count(trainer.model)
     seen: List[float] = []
     gate = None
     try:
@@ -400,7 +400,7 @@ def tune(trainer, plan_name: str, journal, corpus, episodic=None, self_model=Non
     report["grew"] = bool(growth is not None and not growth.undone)
     if growth is not None:
         report["growth"] = growth.row()
-    report["workspace_layers"] = len(trainer.model.prefrontal_cortex.workspace.layers)
+    report["workspace_layers"] = ops.layer_count(trainer.model)
     report["workspace_layers_tried"] = layers
     return report
 

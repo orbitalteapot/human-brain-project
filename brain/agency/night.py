@@ -40,6 +40,11 @@ its result's ``cut_short``, and the night's report keeps it beside the phase. Wi
 ``abandon=False`` (an accelerated day's night, whose trainer the next day trains at once) a
 phase still running is waited for, and only the phases after it are given up.
 
+**A part of the brain lost mid-night ends the night the same way.** Where its core trains
+on more than one machine, a phase that loses one (its error says ``abandons_night``) leaves
+the brain half-changed across them: the night is abandoned there and then, nothing of it is
+saved, and its report says why (``NightReport.lost``).
+
 **Every night is remembered** — in its autobiography, with what each phase did, so the
 self knows it slept and what changed in it.
 
@@ -160,6 +165,9 @@ class NightReport:
     #: The phase left behind still running when the night had to end ("" if none): what it
     #: was working on may still be changing, so nothing of tonight is saved.
     abandoned: str = ""
+    #: Why the night was abandoned when a part of the brain on another machine was lost in
+    #: it ("" otherwise): ``abandoned`` names the phase it was lost in.
+    lost: str = ""
 
     @property
     def cut_short(self) -> List[str]:
@@ -173,7 +181,9 @@ class NightReport:
             lines.append(f"  {phase['phase']:11s} {phase.get('minutes', 0):5.1f} min  {phase.get('summary', '')}")
             if phase.get("cut_short") and str(phase["cut_short"]) not in str(phase.get("summary", "")):
                 lines.append(f"  {'':11s} {'':5s}      cut short: {phase['cut_short']}")
-        if self.abandoned:
+        if self.lost:
+            lines.append(f"  abandoned in {self.abandoned}: {self.lost}; nothing of tonight is saved")
+        elif self.abandoned:
             lines.append(f"  {self.abandoned} was still running when the night had to end: left "
                          f"behind, and nothing of tonight is saved")
         return "\n".join(lines)
@@ -253,7 +263,8 @@ def run_night(phases: Dict[str, Phase], window: Window, *,
     for index, (name, share) in enumerate(order):
         if report.abandoned:
             report.phases.append({"phase": name, "minutes": 0.0, "summary": (
-                f"skipped: {report.abandoned} was still running when the night had to end")})
+                f"skipped: the night was abandoned in {report.abandoned} ({report.lost})" if report.lost
+                else f"skipped: {report.abandoned} was still running when the night had to end")})
             continue
         now = clock()
         left = minutes_between(now, deadline)
@@ -273,6 +284,13 @@ def run_night(phases: Dict[str, Phase], window: Window, *,
             result, left_behind = _watched(name, run, budget, clock, now, stop, grace, abandon)
         except Exception as error:  # noqa: BLE001 — a bad dream does not cost the morning
             result, left_behind = {"summary": f"failed: {type(error).__name__}: {error}", "kept": False}, False
+            if getattr(error, "abandons_night", False):
+                # A part of the brain on another machine was lost mid-phase: the brain is
+                # half-changed across machines, so the night ends here and nothing is saved.
+                report.abandoned, report.lost = name, str(error)
+                report.changed = False
+                result = {"summary": f"abandoned: {error}", "kept": False, "cut_short": f"lost: {error}"}
+                log(f"[night] {name}: {error} — the night is abandoned; nothing of tonight will be saved")
         if left_behind:
             report.abandoned = name
             report.changed = False             # what it left may still be changing: nothing is saved
@@ -342,6 +360,7 @@ def tune_phase(trainer, journal, corpus, tuner, episodic=None, self_model=None,
         else:
             room = tuner.room()
         stores = [s for s in (episodic, getattr(trainer, "episodic", None)) if s is not None]
+        tonight_began = len(getattr(trainer, "growths", []))
         asked = []
         if checkpoint is not None:
             # The owner's growth plan, never the being's: only the owner's commands write it.
@@ -362,6 +381,8 @@ def tune_phase(trainer, journal, corpus, tuner, episodic=None, self_model=None,
         from ..growth import ops
 
         over = ops.enforce(trainer, tuner.budget, since=grown)
+        if len(getattr(trainer, "growths", [])) > tonight_began:
+            ops.recut(trainer)            # across machines: each holds what its room says again
         summary = f"{describe_round(report, why)}; {room}"
         if asked:
             summary = ("as its owner asked, " + "; ".join(g.detail for g in asked)

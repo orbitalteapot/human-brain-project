@@ -34,6 +34,13 @@ Run it from cron or a systemd timer (docs/night.md):
 It will not sleep a checkpoint a training run is writing. It loads the trainer exactly
 as ``sleep.py`` does; a night in which something was kept is saved with
 ``trainer.save`` (validated, rotated, atomic).
+
+**Across machines** (``--core-shard NAME --core-link CIDR --core-address IP``): the
+workspace trains on this machine and the core shards named, over the core link only
+(``brain/regionparallel/lifecore.py``). The night decides at its start: across the shards
+that came if the brain fits them, on this machine alone if no shard came and it fits here,
+or it waits and says so (exit 0, nothing trained). A shard lost mid-night abandons it:
+nothing is saved, and it exits 1.
 """
 
 from __future__ import annotations
@@ -91,6 +98,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--self-change", choices=["auto", "propose", "off"], default="auto")
     parser.add_argument("--self-approve-tools", choices=["on", "off"], default="on")
     # <<< improve
+    from brain.regionparallel.lifecore import add_arguments as core_arguments
+
+    core_arguments(parser)
     args = parser.parse_args(argv)
 
     window = Window.parse(args.window)
@@ -108,8 +118,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if lock is not None:
         print(explain(lock, choice))
     device = resolve_device(choice)
-    trainer = LifespanTrainer(Brain(cfg), cfg, device, total_steps=args.total_steps,
-                              curriculum=Curriculum(cfg))
+    # The core across machines, when the owner named core shards: decided now, for the
+    # whole night (brain/regionparallel/lifecore.py).
+    from brain.regionparallel.lifecore import make_trainer, night_for
+
+    core = night_for(args, cfg, device, life_copy=False, batch=args.batch_size)
+    if core is not None and core.waits:
+        print(f"Not sleeping across machines tonight: {core.why}")
+        return 0
+    trainer = make_trainer(core, cfg, lambda model: LifespanTrainer(
+        model, cfg, device, total_steps=args.total_steps, curriculum=Curriculum(cfg)))
     if args.checkpoint.exists():
         trainer.load(args.checkpoint)
     episodes = args.state.with_suffix(".episodes")
@@ -173,6 +191,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     try:
         report = run_night(phases, window)
         print(report.describe())
+        if report.abandoned and not report.lost:
+            core = None                  # a phase still runs on it: it ends with this process
         if report.abandoned:
             # The night ended on time without that phase, which may still be changing the
             # brain, its autobiography and the tuner: none of them is saved tonight.
@@ -192,6 +212,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             trainer.self_model.save(args.checkpoint.with_suffix(args.checkpoint.suffix + ".self.json"))
         save_tuner(tuner, args.checkpoint)
     finally:
+        if core is not None:
+            core.close()
         if device.type == "cuda":
             release(args.checkpoint.parent, device=str(device))
     return 0
