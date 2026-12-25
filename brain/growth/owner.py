@@ -1,0 +1,290 @@
+"""Growth the owner asks for: ``./hbp grow``, after adding hardware.
+
+The night grows the core on its own only when practice stops paying, and one step at a
+time. When the owner gives the brain more to live on — more memory, a second machine —
+they can ask for the largest brain the resources now allow:
+
+* **Planned from what is there now.** The budget is measured again on the core's device
+  (``budget.py``); the plan spends most of the room to grow (``SPEND``: the rest is
+  left for the estimates' error) on a deeper and wider workspace, alternately, and on a
+  larger memory when its stores are filling. ``./hbp grow --plan`` shows it and changes
+  nothing.
+* **Reached over the next nights, in steps.** Asking writes the plan beside the
+  checkpoint (``<checkpoint>.growth.json``). Each night, before it tunes, the night takes
+  the next step (``tonight``): one layer, a quarter more width, or half again the
+  memory — each function-preserving and checked against the budget measured that night
+  (a step that no longer fits waits, and says so). The round that follows trains the new
+  capacity under sleep's guard; the guard may undo the round's weights, never the
+  growth: the owner asked for it, and a grown part at birth computes nothing new.
+* **Never shrinks.** A plan's target is never below the brain's current size in any
+  dimension, and nothing here takes anything away.
+* **Keeps its identity.** The brain is the same brain, grown: the checks of
+  ``brain/eval/growth.py`` hold at every step (tests/test_growth_owner.py).
+* **Recorded as growth.** Each step is a ``growth`` episode in its autobiography ("I
+  grew, as my owner asked: ...") and, where a life keeps one, a ``night`` row with phase
+  ``growth`` in the research record.
+
+Only the owner's commands write a plan (``python -m brain.growth grow``, ``./hbp grow``);
+nothing the being can run imports this module (tests/test_growth_owner.py).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import time
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Callable, Dict, List, Optional, Sequence
+
+from . import ops
+from .budget import Budget, GB
+
+#: Share of the room to grow a plan spends; the rest stays for the estimates' error.
+SPEND = 0.85
+#: Share of the room memory may take in a plan, when the stores are filling.
+MEMORY_SHARE = 0.15
+#: The deepest workspace a plan reaches (the tuner's ``max_layers``).
+MAX_LAYERS = 48
+
+
+def plan_path(checkpoint: Path) -> Path:
+    checkpoint = Path(checkpoint)
+    return checkpoint.with_name(checkpoint.name + ".growth.json")
+
+
+@dataclass
+class Shape:
+    layers: int
+    hidden: int                 # the workspace feed-forward's units
+    capacity: int               # episodes
+    parameters: int = 0         # trainable
+
+    def at_least(self, other: "Shape") -> "Shape":
+        return Shape(max(self.layers, other.layers), max(self.hidden, other.hidden),
+                     max(self.capacity, other.capacity), max(self.parameters, other.parameters))
+
+    def describe(self) -> str:
+        return (f"{self.layers} workspace layers x {self.hidden} feed-forward units, memory "
+                f"{self.capacity:,} episodes"
+                + (f", {self.parameters / 1e9:.2f}B trainable" if self.parameters else ""))
+
+
+def shape_of(cfg, budget: Budget) -> Shape:
+    hidden = int(getattr(cfg, "workspace_ffn_hidden", 0) or 0) or ops.default_hidden(cfg.model_dim)
+    return Shape(int(cfg.transformer_layers), hidden, int(cfg.episodic_capacity), budget.trainable)
+
+
+def layer_parameters(budget: Budget, cfg, hidden: int, now_hidden: int) -> int:
+    """One workspace layer's parameters at feed-forward width ``hidden``."""
+    return int(budget.per_layer + 3 * cfg.model_dim * (hidden - now_hidden))
+
+
+def largest(cfg, budget: Budget, memory_filling: bool = True, max_layers: int = MAX_LAYERS,
+            spend: float = SPEND) -> Shape:
+    """The largest shape the budget allows from ``cfg``'s brain: depth and width added
+    alternately while they fit, memory first when its stores are filling."""
+    now = shape_of(cfg, budget)
+    target = Shape(now.layers, now.hidden, now.capacity, now.parameters)
+    room = budget.room * spend
+    if memory_filling and budget.episode_bytes > 0:
+        best = target.capacity
+        while True:
+            more = ops.memory_step(best)
+            cost = (more - now.capacity) * budget.episode_bytes
+            if cost > room * MEMORY_SHARE:
+                break
+            best = more
+        room -= (best - now.capacity) * budget.episode_bytes
+        target.capacity = best
+    ceiling = int(ops.MAX_WIDTH_RATIO * ops.default_hidden(cfg.model_dim))
+    deeper = True
+    stuck = 0
+    while stuck < 2:
+        if deeper and target.layers < max_layers:
+            count = layer_parameters(budget, cfg, target.hidden, now.hidden)
+            cost = budget.cost(count, budget.layer_activation)
+            if cost <= room:
+                room -= cost
+                target.layers += 1
+                target.parameters += count
+                stuck = 0
+            else:
+                stuck += 1
+        elif not deeper:
+            units = ops.widen_step(target.hidden)
+            count = 3 * cfg.model_dim * units * target.layers
+            cost = budget.cost(count, budget.unit_activation * units)
+            if target.hidden + units <= ceiling and cost <= room:
+                room -= cost
+                target.hidden += units
+                target.parameters += count
+                stuck = 0
+            else:
+                stuck += 1
+        else:
+            stuck += 1
+        deeper = not deeper
+    return target.at_least(now)
+
+
+def steps_between(now: Shape, target: Shape) -> List[str]:
+    """The nightly steps from ``now`` to ``target``, in order: memory, then deeper and
+    wider alternately."""
+    out: List[str] = []
+    capacity = now.capacity
+    while capacity < target.capacity:
+        capacity = min(ops.memory_step(capacity), target.capacity)
+        out.append("memory")
+    layers, hidden = now.layers, now.hidden
+    deeper = True
+    while layers < target.layers or hidden < target.hidden:
+        if deeper and layers < target.layers:
+            layers += 1
+            out.append("deepen")
+        elif hidden < target.hidden:
+            hidden = min(hidden + ops.widen_step(hidden), target.hidden)
+            out.append("widen")
+        deeper = not deeper
+    return out
+
+
+@dataclass
+class OwnerPlan:
+    """What the owner asked for, and how far the nights have taken it."""
+
+    asked_at: float
+    start: Dict[str, int]
+    target: Dict[str, int]
+    per_night: int = 1
+    budget: Dict[str, object] = field(default_factory=dict)
+    done: List[Dict[str, object]] = field(default_factory=list)
+    waited: List[Dict[str, object]] = field(default_factory=list)
+    status: str = "growing"
+
+    def save(self, path: Path) -> Path:
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_suffix(path.suffix + ".tmp")
+        temporary.write_text(json.dumps(asdict(self), indent=1), encoding="utf-8")
+        os.replace(temporary, path)
+        return path
+
+    @classmethod
+    def load(cls, path: Path) -> Optional["OwnerPlan"]:
+        path = Path(path)
+        if not path.exists():
+            return None
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            return cls(**{k: v for k, v in data.items() if k in cls.__dataclass_fields__})
+        except (OSError, ValueError, TypeError):
+            return None
+
+
+def describe_plan(cfg, budget: Budget, target: Shape, per_night: int = 1) -> List[str]:
+    now = shape_of(cfg, budget)
+    steps = steps_between(now, target)
+    nights = -(-len(steps) // max(per_night, 1)) if steps else 0
+    lines = ["Room on this machine (measured now):", *[f"  {line}" for line in budget.lines()],
+             f"Now:    {now.describe()}",
+             f"Target: {target.describe()}"]
+    if not steps:
+        lines.append("Nothing to grow: it is already the largest this machine allows "
+                     "(add memory or a machine, then ask again).")
+        return lines
+    added = target.parameters - now.parameters
+    lines.append(f"Growth: +{added / 1e6:.0f}M parameters, ~{budget.cost(added) / GB:.1f} GB of "
+                 f"training state, in {len(steps)} steps over {nights} night{'s' if nights != 1 else ''} "
+                 f"({', '.join(f'{steps.count(k)} {k}' for k in ops.KINDS if k in steps)})")
+    lines.append("Each step keeps what it computes and who it is; the round after it trains the new "
+                 "capacity; it never shrinks; each step is in its autobiography and the record.")
+    return lines
+
+
+def ask(checkpoint: Path, cfg, budget: Budget, per_night: int = 1,
+        memory_filling: bool = True) -> OwnerPlan:
+    """The owner asks: the largest shape now, written beside the checkpoint."""
+    now = shape_of(cfg, budget)
+    target = largest(cfg, budget, memory_filling=memory_filling).at_least(now)
+    plan = OwnerPlan(asked_at=time.time(), start=asdict(now), target=asdict(target),
+                     per_night=max(int(per_night), 1),
+                     budget={"device": budget.device, "room_gb": round(budget.room / GB, 3),
+                             "for_state_gb": round(budget.for_state / GB, 3),
+                             "optimizer": budget.optimizer},
+                     status="growing" if steps_between(now, target) else "reached")
+    plan.save(plan_path(checkpoint))
+    return plan
+
+
+def _current(trainer) -> Shape:
+    stack = ops.workspace(trainer.model)
+    ffn = ops._swiglu(stack.layers[-1])
+    return Shape(len(stack.layers), ffn.down_proj.in_features if ffn is not None else 0,
+                 int(trainer.cfg.episodic_capacity),
+                 sum(p.numel() for p in trainer._trainable))
+
+
+def tonight(trainer, checkpoint: Path, budget: Optional[Budget] = None, stores: Sequence = (),
+            record: Optional[Callable[[Dict[str, object]], None]] = None,
+            log: Callable[[str], None] = print) -> List[ops.Growth]:
+    """Tonight's steps of the owner's plan, if one is waiting. Returns what grew."""
+    path = plan_path(checkpoint)
+    plan = OwnerPlan.load(path)
+    if plan is None or plan.status != "growing":
+        return []
+    target = Shape(**plan.target)
+    grown: List[ops.Growth] = []
+    for _ in range(max(int(plan.per_night), 1)):
+        now = _current(trainer)
+        steps = steps_between(Shape(now.layers, now.hidden, now.capacity), target)
+        if not steps:
+            plan.status = "reached"
+            break
+        kind = steps[0]
+        try:
+            if kind == "widen":
+                units = min(ops.widen_step(now.hidden), target.hidden - now.hidden)
+                growth = ops.widen(trainer, units=units, budget=budget, seed=len(plan.done))
+            elif kind == "memory":
+                growth = ops.grow_memory(trainer, stores,
+                                         capacity=min(ops.memory_step(now.capacity), target.capacity),
+                                         budget=budget)
+            else:
+                growth = ops.deepen(trainer, budget)
+        except ops.Refused as refused:
+            plan.waited.append({"at": time.time(), "kind": kind, "why": str(refused)})
+            plan.waited = plan.waited[-20:]
+            log(f"[growth] the owner's next step ({kind}) waits: {refused}")
+            break
+        growth.after["by"] = "the owner"
+        grown.append(growth)
+        row = dict(growth.row(), by="the owner", step=len(plan.done) + 1,
+                   target=dict(plan.target))
+        plan.done.append(row)
+        text = f"I grew, as my owner asked: {growth.detail}."
+        self_model = getattr(trainer, "self_model", None)
+        if self_model is not None and hasattr(self_model, "remember_self"):
+            self_model.remember_self(kind="growth", text=text, salience=0.7)
+        if record is not None:
+            try:
+                record(row)
+            except Exception as error:  # noqa: BLE001 — the record's failure never undoes growth
+                log(f"[growth] not recorded: {type(error).__name__}: {error}")
+        log(f"[growth] {text}")
+    if not steps_between(_current(trainer), target):
+        plan.status = "reached"
+    plan.save(path)
+    return grown
+
+
+def status(checkpoint: Path) -> str:
+    plan = OwnerPlan.load(plan_path(checkpoint))
+    if plan is None:
+        return "no growth asked for"
+    target = Shape(**plan.target)
+    text = (f"{plan.status}: toward {target.describe()}; {len(plan.done)} step"
+            f"{'s' if len(plan.done) != 1 else ''} taken")
+    if plan.waited and plan.status == "growing":
+        text += f"; last waited: {plan.waited[-1]['why']}"
+    return text

@@ -36,6 +36,51 @@ def cmd_room(args) -> int:
     return 0
 
 
+def cmd_grow(args) -> int:
+    """The owner asks for the largest brain this machine now allows (``owner.py``)."""
+    from . import owner
+    from .budget import measure_config
+
+    cfg, source = _config(args.checkpoint, args.preset)
+    budget = measure_config(cfg, args.device, batch=args.batch, life_copy=args.life,
+                            cap_gb=args.memory_budget_gb)
+    filling = True
+    episodes = args.checkpoint.with_name(args.checkpoint.name + ".episodes")
+    if episodes.exists():
+        try:
+            import torch
+
+            stored = torch.load(episodes, map_location="cpu", weights_only=False)
+            filling = int(stored.get("count", 0)) >= 0.5 * int(stored.get("capacity", 1))
+        except Exception:  # noqa: BLE001 — unknown: plan as if it were filling
+            filling = True
+    target = owner.largest(cfg, budget, memory_filling=filling).at_least(owner.shape_of(cfg, budget))
+    print(f"Growing the core ({source}):")
+    for line in owner.describe_plan(cfg, budget, target, args.per_night):
+        print(f"  {line}")
+    if not filling:
+        print("  (its memory is less than half full: it is not planned to grow; ask again later)")
+    print(f"  Now: {owner.status(args.checkpoint)}")
+    if args.plan:
+        print("\nThat is the plan; nothing was changed. Without --plan the next nights grow it.")
+        return 0
+    plan = owner.ask(args.checkpoint, cfg, budget, per_night=args.per_night, memory_filling=filling)
+    if plan.status == "reached":
+        print("\nNothing to grow: it already is the largest this machine allows.")
+        return 0
+    print(f"\nAsked: {owner.plan_path(args.checkpoint)}. From tonight, each night takes "
+          f"{plan.per_night} step{'s' if plan.per_night != 1 else ''} before it tunes; "
+          f"`python -m brain.growth status` (./hbp grow --status) says how far it is.")
+    return 0
+
+
+def cmd_status(args) -> int:
+    from . import owner
+
+    print(owner.status(args.checkpoint))
+    return 0
+
+
 def parser() -> argparse.ArgumentParser:
     top = argparse.ArgumentParser(prog="python -m brain.growth", description=__doc__)
     sub = top.add_subparsers(dest="command", required=True)
@@ -55,6 +100,13 @@ def parser() -> argparse.ArgumentParser:
 
     room = common(sub.add_parser("room", help="the room the core has to grow on this machine, now"))
     room.set_defaults(func=cmd_room)
+    grow = common(sub.add_parser("grow", help="ask for the largest brain this machine allows; the "
+                                              "next nights grow it in steps (--plan: show only)"))
+    grow.add_argument("--plan", action="store_true", help="show the plan; change nothing")
+    grow.add_argument("--per-night", type=int, default=1, help="steps a night takes (1)")
+    grow.set_defaults(func=cmd_grow)
+    state = common(sub.add_parser("status", help="how far the growth you asked for has come"))
+    state.set_defaults(func=cmd_status)
     return top
 
 

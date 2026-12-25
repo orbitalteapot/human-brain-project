@@ -207,9 +207,11 @@ def end_of_day(schedule: LifeSchedule, metrics: Dict[str, float], seconds: float
 # ------------------------------------------------------------------ nights
 def night_phases(trainer, checkpoint: Path, corpora: Path, journal: Path, tuner,
                  state: Optional[Path] = None, batch_size: int = 4,
-                 max_forgetting: float = 0.02, measure=None) -> Dict[str, object]:
+                 max_forgetting: float = 0.02, measure=None, record=None) -> Dict[str, object]:
     """The night's phases on ``trainer`` (consolidate, practice, connect, tune).
-    ``measure``: its memory budget, measured again in the tune phase (``brain.growth``)."""
+    ``measure``: its memory budget, measured again in the tune phase (``brain.growth``);
+    the owner's growth plan beside ``checkpoint`` is stepped there, ``record`` given each
+    growth's row."""
     from ..agency.night import connect_phase, consolidate_phase, tonight, tune_phase
     from ..agency.practice import practice_phase
     from ..agency.sleep import text_root
@@ -225,7 +227,8 @@ def night_phases(trainer, checkpoint: Path, corpora: Path, journal: Path, tuner,
         "practice": practice_phase(trainer, journal, corpus, None, trainer.self_model,
                                    state=state, logs=checkpoint, **common),
         "tune": tune_phase(trainer, journal, corpus, tuner, None, trainer.self_model,
-                           since=began, measure=measure, **common),
+                           since=began, measure=measure, checkpoint=checkpoint, record=record,
+                           **common),
     }
     connect = connect_phase(trainer, journal, corpus, since=began, **common)
     if connect is not None:

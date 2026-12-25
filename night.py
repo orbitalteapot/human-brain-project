@@ -134,7 +134,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         "practice": practice_phase(trainer, journal, corpus, episodic, trainer.self_model,
                                    state=args.state, logs=args.checkpoint, **common),
         "tune": tune_phase(trainer, journal, corpus, tuner, episodic, trainer.self_model,
-                           since=began, measure=budget, **common),
+                           since=began, measure=budget, checkpoint=args.checkpoint, **common),
     }
     connect = connect_phase(trainer, journal, corpus, since=began, **common)
     if connect is not None:

@@ -133,7 +133,9 @@ def grow_now(args, own, cfg, device, schedule, log=print, research=None) -> bool
         revary(worlds, live_in_world.house_options(args), schedule.days_done + 1)
         metrics = live_day(life, schedule, log=log, log_every=max(args.log_every, 1))
         phases = night_phases(trainer, args.checkpoint, args.corpora, args.journal, tuner,
-                              state=args.state, measure=budget)
+                              state=args.state, measure=budget,
+                              record=(lambda row: research.night("growth", accelerated=True, **row))
+                              if research is not None else None)
         if phases:                               # >>> improve: as night.py wires it
             from brain.agency.sleep import text_root
 

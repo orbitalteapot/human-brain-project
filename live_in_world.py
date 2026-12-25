@@ -820,8 +820,12 @@ class Living:
                                                       trainer.self_model, **common)
             phases["practice"] = practice_phase(trainer, journal, corpus, None, trainer.self_model,
                                                 state=learnable, logs=args.checkpoint, **common)
-            phases["tune"] = tune_phase(trainer, journal, corpus, self.tuner, None,
-                                        trainer.self_model, since=began, measure=budget, **common)
+            research = self.research
+            phases["tune"] = tune_phase(
+                trainer, journal, corpus, self.tuner, None, trainer.self_model, since=began,
+                measure=budget, checkpoint=args.checkpoint,
+                record=(lambda row: research.night("growth", **row)) if research is not None else None,
+                **common)
             connect = connect_phase(trainer, journal, corpus, since=began, **common)
             if connect is not None:
                 phases["connect"] = connect

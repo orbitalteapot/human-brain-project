@@ -43,6 +43,7 @@ target (EMA copy) grows identically, so it computes what it did too.
 from __future__ import annotations
 
 import copy
+import dataclasses
 import time
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional, Sequence
@@ -131,8 +132,13 @@ def _options(trainer) -> Dict[str, object]:
 
 def check(trainer, parameters: int, activation: float = 0.0, resident: float = 0.0,
           budget: Optional[Budget] = None, what: str = "it") -> Budget:
-    """The budget measured now, the tighter with ``budget``; raises ``Refused`` when
-    growth costing this does not fit."""
+    """The budget measured now, the tighter with ``budget`` (its limits; the training
+    state is always the trainer's as it is now, so a budget measured before an earlier
+    growth cannot be spent twice); raises ``Refused`` when growth costing this does not fit."""
+    if budget is not None:
+        now = sum(p.numel() for p in getattr(trainer, "_trainable", None) or
+                  [p for p in trainer.model.parameters() if p.requires_grad])
+        budget = dataclasses.replace(budget, trainable=int(now))
     measured = measure(trainer, **_options(trainer)).tighter(budget)
     able, why = measured.allows(parameters, activation, resident)
     if not able:

@@ -10,8 +10,9 @@ schedules), world (the world PC: the Godot world server, the person-runner, the 
 gpu (the GPU PC: feature, teacher and ASR hosts), anchors (the anchors' log on another
 machine), all (one GPU machine for spark, world and gpu).
 
-The rest: down, status, logs, check, enrol, participants, visitors, visit, pair, resume,
-as-life, owner, record, update, backup, restore, build, config, compose. `./hbp COMMAND --help`.
+The rest: down, status, logs, check, enrol, participants, visitors, visit, pair, add, grow,
+resume, as-life, owner, record, update, backup, restore, build, config, compose.
+`./hbp COMMAND --help`.
 `./hbp visit` runs the Godot visit client on the PC you visit from (a desktop program, not a
 container), with your own join token: it needs no Docker there, only the repository.
 
@@ -1203,6 +1204,22 @@ def cmd_resume(args) -> int:
                       check=False).returncode
 
 
+def cmd_grow(args) -> int:
+    """The owner asks the life's core to grow to the largest the Spark now allows (after
+    adding memory or a machine): planned from the budget measured now, reached over the
+    next nights in steps (brain/growth/owner.py). --plan shows it and changes nothing."""
+    cfg, home, docker = prepared(args)
+    if "spark" not in roles_of(cfg):
+        raise SystemExit("./hbp grow runs on the Spark (the machine the core trains on)")
+    if args.status:
+        words = ["status"]
+    else:
+        words = ["grow", *(["--plan"] if args.plan else []), "--per-night", str(args.per_night)]
+        if args.memory_budget_gb:
+            words += ["--memory-budget-gb", str(args.memory_budget_gb)]
+    return docker.run(growth_command(cfg, home, docker, words), check=False).returncode
+
+
 def cmd_pair(args) -> int:
     cfg, home, docker = prepared(args)
     address = args.address or (net_hosts(cfg["nets"]["life"])[1] if single(cfg) else
@@ -2315,6 +2332,14 @@ def parser() -> argparse.ArgumentParser:
     vi.add_argument("--godot", default="", help="the Godot binary (default: $GODOT_BIN, else "
                                                 "world/realistic/get_godot.py's, fetched once if absent)")
     vi.set_defaults(func=cmd_visit, client=[], docker=False)
+    gr = common(sub.add_parser("grow", help="after adding hardware: grow the core to the largest it now "
+                                            "allows, over the next nights (--plan: show only)"))
+    gr.add_argument("--plan", action="store_true", help="show the plan; change nothing")
+    gr.add_argument("--status", action="store_true", help="how far the growth you asked for has come")
+    gr.add_argument("--per-night", type=int, default=1, help="growth steps a night takes (1)")
+    gr.add_argument("--memory-budget-gb", type=float, default=None,
+                    help="your limit on its training state (it can only lower the measured budget)")
+    gr.set_defaults(func=cmd_grow)
     pr = common(sub.add_parser("pair", help="a join code for a device (the GPU PC's hosts, a phone)"))
     pr.add_argument("name")
     pr.add_argument("--address", default="", help="this Spark's address as the device reaches it")
