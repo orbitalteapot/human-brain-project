@@ -154,14 +154,46 @@ def kind_of(domain: str) -> str:
 
 
 #: Further measures: domain -> (probe, the means that apply). A probe takes the cycle's
-#: context and returns an ``improvement.Score`` or None (not measurable now). This is
-#: where an embodied battery or a memory battery joins what it reads about itself.
-PROBES: Dict[str, Tuple[Callable[["Context"], Optional[M.Score]], Tuple[str, ...]]] = {}
+#: context and returns an ``improvement.Score`` or None (not measurable now: a brain with no
+#: body has no body to test). This is where an embodied battery or a memory battery joins
+#: what it reads about itself: ``brain/eval/probes.py``'s are registered below. A probe that
+#: takes them is given the survey's ``deadline`` (looked at before every item, as the survey
+#: does), ``limit`` (the items an earlier survey it is compared with scored) and ``seed``.
+PROBES: Dict[str, Tuple[Callable[..., Optional[M.Score]], Tuple[str, ...]]] = {}
+#: The items each probe plans, when it said (what a survey cut short by its deadline is
+#: measured against).
+PROBE_ITEMS: Dict[str, int] = {}
 
 
-def register_probe(domain: str, probe: Callable[["Context"], Optional[M.Score]],
-                   means: Sequence[str] = ("tune", "code")) -> None:
+def register_probe(domain: str, probe: Callable[..., Optional[M.Score]],
+                   means: Sequence[str] = ("tune", "code"), items: Optional[int] = None) -> None:
     PROBES[domain] = (probe, tuple(m for m in means if m in MEANS))
+    if items is not None:
+        PROBE_ITEMS[domain] = int(items)
+
+
+def register_standard_probes() -> List[str]:
+    """The body and memory batteries (``brain/eval/probes.py``) in the night's survey; each
+    measures only a brain that has what it tests. Returns their domains."""
+    from ..eval.probes import STANDARD
+
+    for domain, (probe, items, means) in STANDARD.items():
+        register_probe(domain, probe, means, items=items)
+    return list(STANDARD)
+
+
+def _probe(probe, ctx: "Context", **given) -> Optional[M.Score]:
+    """``probe(ctx, ...)`` with only the keywords it takes (one written for ``probe(ctx)``
+    alone still works, and is not cut short by the deadline)."""
+    import inspect
+
+    try:
+        accepted = inspect.signature(probe).parameters
+    except (TypeError, ValueError):
+        return probe(ctx)
+    if any(p.kind == p.VAR_KEYWORD for p in accepted.values()):
+        return probe(ctx, **given)
+    return probe(ctx, **{k: v for k, v in given.items() if k in accepted})
 
 
 def weaknesses(measured: M.Survey, self_model=None, extra: Dict[str, M.Score] = None) -> List[Weakness]:
@@ -447,6 +479,7 @@ class Context:
     seed: int = 0
     logs: Optional[Path] = None            # the checkpoint prefix its logs go beside
     log: Callable[[str], None] = lambda message: None
+    state: Optional[Path] = None           # its mind state (a life memory lives beside it)
 
     @property
     def toolbox(self):
@@ -993,9 +1026,16 @@ def _survey(ctx: Context, domains: Optional[Sequence[str]], seed: int, toolbox,
                 measured.cut = True
                 measured.missing[domain] = "its deadline came before it"
                 continue
-            score = probe(ctx)
+            limit = (limits or {}).get(domain)
+            score = _probe(probe, ctx, deadline=deadline, limit=limit, seed=seed)
             if score is not None:
                 measured.scores[domain] = score
+                planned = PROBE_ITEMS.get(domain, score.n)
+                planned = min(planned, int(limit)) if limit is not None else planned
+                # Its items count as answered, so the survey it is compared with asks the same.
+                measured.planned[domain], measured.answered[domain] = max(planned, score.n), score.n
+                if score.n < planned:
+                    measured.cut = True
     return measured
 
 
@@ -1243,7 +1283,7 @@ def night_context(trainer, journal, corpus, episodic=None, self_model=None, *, c
                           journal=Path(journal) if journal else None, texts=texts, gate=gate,
                           tuner=tuner, config=config, seed=int(seed),
                           logs=Path(checkpoint) if checkpoint else None,
-                          log=log or (lambda message: None))
+                          log=log or (lambda message: None), state=Path(state) if state else None)
         finally:
             model.basal_ganglia.to(ganglia_dtype)
             model.train(was_training)
@@ -1263,6 +1303,7 @@ def improve_phase(trainer, journal, corpus, episodic=None, self_model=None, *, c
     """
     config = config or ImproveConfig(**{k: v for k, v in options.items()
                                         if k in ImproveConfig.__dataclass_fields__})
+    register_standard_probes()             # its body and its memory, where it has them
 
     def run(minutes: float) -> Dict[str, object]:
         started = time.monotonic()

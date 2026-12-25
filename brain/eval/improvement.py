@@ -351,7 +351,7 @@ class Survey:
         """How much of it was scored, in words: "" when all of it was."""
         if not self.cut:
             return ""
-        families = [(self.scored()[d], self.planned[d]) for d in self.planned if d != CONVERSATION]
+        families = [(self.scored()[d], self.planned[d]) for d in self.planned if family_of(d)]
         if not families:
             return "cut short by its deadline"
         least, most = min(n for n, _ in families), max(n for n, _ in families)
