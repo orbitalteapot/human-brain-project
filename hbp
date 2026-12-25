@@ -2103,7 +2103,7 @@ def cmd_update(args) -> int:
 def backup_volumes(cfg: dict) -> List[str]:
     out: List[str] = []
     for role in roles_of(cfg) + (["anchors"] if "anchors" in cfg["roles"] else []):
-        out += BACKUP_VOLUMES.get(role, ())
+        out += [v for v in BACKUP_VOLUMES.get(role, ()) if v not in out]     # the Spark's and the gateway's share two
     return out
 
 

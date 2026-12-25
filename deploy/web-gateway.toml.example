@@ -45,6 +45,10 @@ refuse = []
 
 robots = true
 audit_log = "/var/lib/hbp-web/web.jsonl"
+# "full": the query and the address as they left the house, a refusal's reason, the page's
+# SHA-256. "minimal" (the gateway on another PC; ./hbp writes it there): when, what kind, who,
+# refused and its code, how much came back; never a query, an address or a host.
+audit_detail = "full"
 
 # How names are resolved. "system": this machine's resolver (systemd-resolved's stub,
 # 127.0.0.53, the one home address its unit allows). Without systemd-resolved: "resolv.conf"
@@ -54,3 +58,14 @@ audit_log = "/var/lib/hbp-web/web.jsonl"
 # says where names go and what the unit must allow.
 resolver = "system"
 resolv_conf = "/etc/resolv.conf"
+
+# The gateway on another PC (world/web_remote.py; in containers ./hbp writes these: docs/computer.md,
+# "Where it runs"). On the gateway PC: where it listens for the Spark, the pre-shared key's
+# file, and the Spark's address(es), the only ones answered (anyone else is closed before a
+# byte is read). On the Spark, in place of the look-ups here: the gateway PC's address and
+# the same key's file; the names are stripped here before anything is sent.
+listen = ""                          # e.g. "0.0.0.0:47480"
+listen_key = ""                      # e.g. "/etc/hbp/gateway.key"
+listen_from = []                     # e.g. ["192.168.1.10"]
+remote = ""                          # e.g. "gpupc:47480"
+remote_key = ""

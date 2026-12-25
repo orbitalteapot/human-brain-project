@@ -863,6 +863,9 @@ def test_where_its_computers_gateway_runs_follows_the_roles():
     assert hbp.role_profiles(_cfg("spark")) == ["spark", "gate"]                  # the Spark no longer runs it
     assert hbp.role_profiles(_cfg("gateway", gateway={"from": ["192.168.1.10"]})) == ["gateway"]
     assert hbp.images_for(_cfg("gateway")) == ["hbp:gpu"]
+    assert hbp.backup_volumes(_cfg("all")) == ["life-home", "record", "record-home", "web-state", "web-config",
+                                               "world-home", "people-home", "host-home", "search-config"]
+    assert hbp.backup_volumes(remote) == ["host-home", "web-state", "web-config", "search-config"]
     assert hbp.compose_files(remote)[-1].name == "compose.gateway.yaml"
     assert "compose.gateway.yaml" not in [f.name for f in hbp.compose_files(relay)]
     assert "gateway" in hbp.SERVICES_BY_PROFILE["gateway"] and "gateway" not in hbp.SERVICES_BY_PROFILE["spark"]

@@ -953,7 +953,7 @@ def test_the_mind_looks_things_up_at_its_computer(servers, tmp_path):
 def test_the_gate_keeps_its_door_to_the_internet_from_it():
     from brain.guard.selfchange import is_protected, protection_reason, touched
 
-    for path in ("world/web_gateway.py", "world/web_privacy.py", "world/web-blocklist.txt",
+    for path in ("world/web_gateway.py", "world/web_privacy.py", "world/web_remote.py", "world/web-blocklist.txt",
                  "deploy/web-gateway.toml.example", "deploy/systemd/system/hbp-web-gateway.service",
                  "deploy/systemd/system/hbp-web-names.service", "deploy/searxng/hbp-searxng.service",
                  "deploy/searxng/settings.yml"):
