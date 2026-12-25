@@ -1494,8 +1494,10 @@ def add_here(args) -> int:
     if "core" in chosen:
         print("\nA core shard needs a direct link to the Spark (a cable between them, its own subnet; "
               "docs/region-parallel.md, The core across machines). On this machine, with that link up:\n\n"
-              "  python -m brain.regionparallel shard --join - --link THIS_MACHINES_ADDRESS_ON_THE_LINK < code.txt\n\n"
-              "and on the Spark your training run names it (--core-shard NAME, --core-link CIDR).")
+              "  python -m brain.regionparallel shard --join - --spark SPARKS_ADDRESS_ON_THE_LINK \\\n"
+              "      --link THIS_MACHINES_ADDRESS_ON_THE_LINK --core-link THE_LINKS_CIDR < code.txt\n\n"
+              "and on the Spark your training run names it (train.py --core-shard NAME --core-link CIDR "
+              "--core-address ADDRESS). Nothing binds anywhere but that link.")
     print(f"\nDone here: {', '.join(chosen)}. On the Spark ({host}), ./hbp status lists this machine "
           "and what it gives the brain.")
     return code

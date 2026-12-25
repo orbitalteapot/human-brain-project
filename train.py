@@ -116,6 +116,15 @@ def main() -> None:
     parser.add_argument("corpora", type=Path, help="folder holding video/ text/ speech/")
     common_arguments(parser, "checkpoints/brain.pt")
     add_split_arguments(parser)
+    # The core across machines (brain/regionparallel/pipeline.py): the workspace's later
+    # layers on enrolled core shards, over the core's own link only (corelink.py).
+    parser.add_argument("--core-shard", action="append", default=[], metavar="NAME",
+                        help="an enrolled device (./hbp add NAME) that holds part of the workspace")
+    parser.add_argument("--core-link", action="append", default=[], metavar="CIDR",
+                        help="the core link's network: the direct cable's own subnet")
+    parser.add_argument("--core-address", default="", help="this machine's address on the core link")
+    parser.add_argument("--core-bounds", default="", help="where the stages cut, e.g. 0,8,24 (default: by memory)")
+    parser.add_argument("--core-micro-batches", type=int, default=2)
     args = parser.parse_args()
 
     cfg = load_config(args.checkpoint, args.set, getattr(args, 'preset', None),
@@ -156,6 +165,13 @@ def main() -> None:
         trainer.load(args.checkpoint)
     else:
         trainer.begin_life()          # a new brain: reading starts from the teacher's lexicon
+    core = None
+    if args.core_shard:
+        from brain.regionparallel.pipeline import start_core
+
+        core = start_core(trainer, args.core_shard, args.core_address, args.core_link,
+                          micro_batches=args.core_micro_batches,
+                          bounds=[int(b) for b in args.core_bounds.split(",")] if args.core_bounds else None)
 
     from brain.regions.sources import LocalFeatures
 
@@ -252,7 +268,9 @@ def main() -> None:
         print("\nStopping; saving.")
     finally:
         release(args.checkpoint.parent)
-        trainer.save(args.checkpoint)
+        trainer.save(args.checkpoint)           # whole: the core shards' layers gathered by name
+        if core is not None:
+            core.stop()
         hours = (time.time() - started) / 3600
         print(f"Saved {args.checkpoint} at step {trainer.steps} after {hours:.2f}h.")
         if trainer.regions is not None:
