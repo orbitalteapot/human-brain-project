@@ -1,0 +1,11 @@
+# The world PC's own desktop as the world server's display (./hbp setup world --display host):
+# Godot's Vulkan renderer (Forward+, every quality setting) on the GPU through the desktop's
+# X server. The container gets that X server's socket: anything that can talk to it can see
+# and type into your desktop. Allow it for this account only: xhost +SI:localuser:#10010
+services:
+  world:
+    environment:
+      HBP_RENDER: host
+      DISPLAY: ${HBP_DISPLAY:-:0}
+    volumes:
+      - /tmp/.X11-unix:/tmp/.X11-unix:ro

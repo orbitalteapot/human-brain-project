@@ -30,7 +30,9 @@ What it checks (each only where the role needs it):
   answers a second of sound with JSON; on the world PC the world says (admin ``hello``)
   whether it was started with ``--asr`` and kept the address (home network only);
 * **the life's own account** (on the Spark, once ``deploy/accounts.sh`` installed the
-  system units): the life runs as ``hbp-life`` and cannot read the owner's tokens and
+  system units; in containers, ``./hbp check`` inspects the containers from the host and
+  runs this inside the owner's container, where the writer, the anchors and the chain are
+  checked as here): the life runs as ``hbp-life`` and cannot read the owner's tokens and
   keys; the record is owned by ``hbp-record``; the record's writer runs as ``hbp-record``,
   lets only the life's account write and refuses every other (``SO_PEERCRED``); the
   newest daily anchor on another machine's log (``brain/research/anchor.py``) is under 26
@@ -489,8 +491,20 @@ def check_minds(checklist: Checklist, path: Optional[Path]) -> None:
             checklist.add(f"mind: {name}", OK, "templates (no model configured)")
 
 
+def in_containers() -> bool:
+    """Whether this runs in one of the deployment's containers (deploy/container/Dockerfile
+    sets HBP_CONTAINER): the accounts, units and timers are then containers, which
+    ./hbp check inspects from the host."""
+    return bool(os.environ.get("HBP_CONTAINER"))
+
+
 def check_containment(checklist: Checklist) -> None:
     from brain.guard.containment import available
+
+    if in_containers() and os.getuid() != 10001:
+        checklist.add("containment", SKIP, "in containers the self-change sandbox is the life's own: "
+                      "./hbp check probes it in the life's container")
+        return
 
     held, why = available()
     checklist.add("containment", OK if held else FAIL, why,
@@ -502,6 +516,11 @@ def check_containment(checklist: Checklist) -> None:
 def check_schedule(checklist: Checklist, crontab: Optional[str] = None,
                    systemctl: Optional[Callable[[str], str]] = None) -> None:
     """A cron entry or a systemd unit runs the life (its night inside it) or night.py."""
+    if in_containers() and crontab is None and systemctl is None:
+        checklist.add("night schedule", SKIP, "in containers: the night runs inside the life, whose container "
+                      "restarts with the machine; the battery and the anchors run by the house's clock "
+                      "(deploy/container/clock.py; ./hbp check sees them running)")
+        return
     if crontab is None:
         try:
             crontab = subprocess.run(["crontab", "-l"], capture_output=True, text=True,
@@ -655,9 +674,13 @@ def check_accounts(checklist: Checklist, record_root: Path = RECORD_ROOT,
     old copy), who owns the record, whom the record's writer lets write, and how old the
     newest anchor is."""
     installed = (Path(unit_dir) / "hbp-life.service").exists()
+    contained = in_containers() and not installed
     life = lookup(LIFE_ACCOUNT)
     record_account = lookup(RECORD_ACCOUNT)
-    if not installed:
+    if contained:
+        checklist.add("life's account", SKIP, "in containers: ./hbp check inspects the life's container from "
+                      "the host (its account, its internal network, its mounts, what it cannot reach)")
+    elif not installed:
         checklist.add("life's account", SKIP, "the life's system units are not installed: it runs as "
                       "your own account (single-user). sudo deploy/accounts.sh --owner $USER "
                       "--install-units separates it (docs/setup.md)")
@@ -710,14 +733,14 @@ def check_accounts(checklist: Checklist, record_root: Path = RECORD_ROOT,
     record_root = Path(record_root)
     if installed or record_root.exists():
         _check_record_owner(checklist, record_root, life, record_account, readable)
-    if installed or socket_path:
+    if installed or contained or socket_path:
         _check_writer(checklist, socket_path or os.environ.get("HBP_RECORD_SOCKET") or
                       "/run/hbp-record/record.sock", life, record_account)
     anchors = Path(anchors) if anchors is not None else record_root / "anchors.jsonl"
-    if installed or anchors.exists():
+    if installed or contained or anchors.exists():
         _check_anchor(checklist, anchors, now)
     if (record_root / "days").is_dir():
-        _check_chain(checklist, record_root, anchors, now, weekly=installed)
+        _check_chain(checklist, record_root, anchors, now, weekly=installed or contained)
 
 
 def _check_record_owner(checklist: Checklist, root: Path, life, record_account,
@@ -840,6 +863,10 @@ def _check_anchor(checklist: Checklist, path: Path, now: Optional[float]) -> Non
         return
     fix = ("ANCHOR_TARGETS in /etc/hbp/record.env; sudo systemctl enable --now hbp-anchor.timer; "
            "sudo systemctl start hbp-anchor.service; journalctl -u hbp-anchor")
+    if in_containers():
+        fix = ("./hbp setup spark --anchors HOST (the anchors' machine), ./hbp up; the first now: ./hbp record "
+               "--net python -m brain.research.anchor push --root /srv/hbp/research --key "
+               "/srv/hbp/record/.ssh/hbp-anchor --ssh hbp-anchor@anchors; ./hbp logs record-jobs")
     if not found:
         checklist.add("daily anchor", FAIL, f"no anchor in {path} yet: nothing shows the record was not "
                       f"rewritten", fix)
@@ -884,7 +911,8 @@ def _check_chain(checklist: Checklist, root: Path, anchors: Path, now: Optional[
     if full is None:
         if weekly:
             checklist.add("record's chain", WARN, said + "; no whole walk kept yet",
-                          "sudo systemctl enable --now hbp-verify.timer (each Sunday: anchor check --full)")
+                          ("the record-jobs container walks it each Sunday at 07:20 (./hbp logs record-jobs)" if in_containers()
+                           else "sudo systemctl enable --now hbp-verify.timer (each Sunday: anchor check --full)"))
         else:
             checklist.add("record's chain", OK, said)
         return
@@ -894,7 +922,8 @@ def _check_chain(checklist: Checklist, root: Path, anchors: Path, now: Optional[
         checklist.add("record's chain", FAIL, f"{said}; but {when}, found: {str(full.get('problem'))[:300]}", fix)
     elif weekly and days > FULL_WALK_DAYS:
         checklist.add("record's chain", WARN, f"{said}; {when}, found it intact: older than "
-                      f"{FULL_WALK_DAYS:g} days", "is hbp-verify.timer running? journalctl -u hbp-verify")
+                      f"{FULL_WALK_DAYS:g} days", "is record-jobs running? ./hbp logs record-jobs" if in_containers()
+                      else "is hbp-verify.timer running? journalctl -u hbp-verify")
     else:
         checklist.add("record's chain", OK, f"{said}; {when}, found it intact ({time.monotonic() - began:.1f} s)")
 

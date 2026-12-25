@@ -142,6 +142,8 @@ PROTECTED: Tuple[str, ...] = (
     "night.py",
     "system_check.py",
     "deploy/",                    # what starts its life and when its night runs
+    "hbp",                        # the owner's one command for the containers (deploy/compose.yaml)
+    ".dockerignore",
     ".git",
     ".github/",
     ".claude/",

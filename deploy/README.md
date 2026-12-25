@@ -1,6 +1,34 @@
-# Units and cron entries for the life
+# Deploying the life
 
-Installed per machine as `docs/setup.md` says, step by step. Paths assume the repository
+**Containers are the way** ([docs/setup.md](../docs/setup.md)): `./hbp` at the top of the
+repository sets a machine up, builds its images there, gives each container its own
+folders, tokens and keys, and starts them. Three commands a machine: `./hbp setup ROLE`,
+`./hbp fetch`, `./hbp up`.
+
+| File | What it is |
+|---|---|
+| `../hbp` | the owner's one command: `setup`, `build`, `fetch`, `up`, `down`, `status`, `logs`, `check`, `enrol`, `participants`, `visitors`, `pair`, `resume`, `as-life`, `owner`, `record`, `update`, `backup`, `restore`, `config`, `compose` (`./hbp COMMAND --help`). Standard library only; its settings are `~/.config/hbp` (`HBP_HOME`) |
+| `compose.yaml` | every service, by profile: `spark` (`life`, `coordinator`, `writer`, `page`, `door`, `web-net`, `gateway`, `searxng`, `web-names`, `record-jobs`), `world` (`world`; `people`, `library`), `gpu` (`asr`; `features`, `teacher`), `anchors`, the owner's `tools` and the `provision-*` services `./hbp up` runs first. The networks: `life`, `page`, `record` internal (no route out), `web` and `world` ordinary |
+| `compose.gpu.yaml` | the GPU for `life`, `world` (with the driver's graphics), `features`, `teacher`, `asr` (NVIDIA device reservations) |
+| `compose.all.yaml` | one machine for every role: the world and the GPU hosts on the life's network |
+| `compose.display.yaml` | the world PC's own desktop as the world server's display (Vulkan, Forward+) |
+| `compose.selfchange.yaml` | the self-change gate's own sandbox inside the life's container (lifts seccomp and AppArmor for it: the owner's decision; docs/security-review.md, "In containers") |
+| `container/Dockerfile` | the one image of every Python part: `BASE` (default `python:3.13-slim-trixie`; NGC PyTorch where its Python is 3.13+), PyTorch (PyPI's CUDA build, or PyTorch's CPU index for `--cpu`), `requirements.txt`, the accounts (distinct uids), the owner's commit with its history (a git bundle) at `/opt/hbp/code`, read-only to every role |
+| `container/Dockerfile.world` | the world PC's image: Godot 4.4.1 (fetched by `world/realistic/get_godot.py`, SHA-512 checked), Xvfb, Mesa, VirtualGL 3.1.5 (SHA-256 checked) |
+| `container/Dockerfile.anchors` | the anchors' sshd (`debian:trixie-slim`, `openssh-server`), with `anchor-append.sh` as the one command |
+| `container/entry.sh` | what each container runs, by role (`life`, `writer`, `page`, `gateway`, `clock`, `provision`, ...) |
+| `container/provision.py` | folders, owners, modes, tokens and keys in the volumes, as each account (what `accounts.sh` did) |
+| `container/clock.py` | the schedules by the house's clock (`world/locale.json`): the 05:30 battery, the 06:10 anchor, the Sunday walk, the gateway's names when the registry changes |
+| `container/fence.py` | the firewall of its computer's gateway and SearXNG (the public internet only), and the check they make before they start |
+| `container/bridge.py` | the life pass of a withdrawal, from the owner's container to a life container, through a socket `./hbp` holds for that one run |
+| `container/world.sh` | the Godot world server in its container: `gpu` (Xvfb + VirtualGL EGL), `cpu` (llvmpipe), `host` (the desktop's display), `headless` |
+| `container/health.py` | the containers' health checks |
+| `container/anchors-entry.sh`, `anchors-sshd.conf` | the anchors' sshd: its host key, the one authorized key with the forced command, the log append-only |
+
+## Without containers: accounts, systemd units and cron
+
+[docs/setup-without-containers.md](../docs/setup-without-containers.md) (the documented
+alternative). Installed per machine as that page says, step by step. Paths assume the repository
 at `~/human-brain-project` with a virtual environment in `.venv`; edit `life.env` (copied
 to `~/.config/hbp/life.env`) rather than the units.
 
@@ -18,7 +46,7 @@ to `~/.config/hbp/life.env`) rather than the units.
 | `cron/hbp.cron` | DGX Spark | the same as cron entries, for a machine without systemd user units |
 | `life.env.example` | DGX Spark | every setting the units read |
 
-**The life under its own account** (`docs/setup.md`, step 5; `docs/security-review.md`, H1
+**The life under its own account** (`docs/setup-without-containers.md`, step 5; `docs/security-review.md`, H1
 and M8): system units instead of the user units above, everything under `/srv/hbp`.
 
 | File | Machine | What it does |

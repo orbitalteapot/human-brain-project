@@ -199,8 +199,19 @@ stripped from them (`docs/research/consent.md`).
 
 ## Setting it up (the Spark)
 
-The gateway runs beside the life, as its own account; SearXNG on the same machine, on a
-Unix socket only the gateway's account can open.
+**In containers** (the way: [setup.md](setup.md)) there is nothing to do: `./hbp up` on the
+Spark starts the gateway (`gateway`, account 10003) and the house's SearXNG (`searxng`,
+SearXNG's own image, pinned), sharing one network namespace whose firewall lets them reach
+the public internet only (`web-net`, `deploy/container/fence.py`: the same ranges as the
+unit's `IPAddressDeny`); SearXNG listens on a Unix socket in a volume only the gateway
+mounts, safe search strict, JSON on (`deploy/searxng/settings.yml`, with a secret key of its
+own). Your names and blocklist: `~/.config/hbp/web-names.txt` and `web-blocklist.txt`, then
+`./hbp up`. Ask it yourself: `./hbp owner python -m world.web_gateway search "how do clouds
+form"`; `./hbp check` probes its wall. The registry's names reach it through `web-names`,
+which writes them again whenever the registry changes.
+
+**Without containers** the gateway runs beside the life, as its own account; SearXNG on the
+same machine, on a Unix socket only the gateway's account can open.
 
 ```bash
 sudo deploy/accounts.sh --owner $USER --install-units     # makes hbp-web, /etc/hbp/web-gateway.toml,

@@ -28,6 +28,18 @@ makes names an address, a single-label name, a local suffix (``.local``, ``.lan`
 ``.home.arpa``, ``.internal``, ``.ts.net``...), this machine's own name, or a name listed
 in ``HBP_HOME_NAMES`` (comma-separated).
 
+``home_peer(address)`` is for the servers' clients: a home address that is not one of
+Docker's own networks (``HBP_NOT_HOME``, comma-separated ranges, which ./hbp sets for the
+life's page and the research page). Behind Docker's NAT a server can see a client as the
+bridge's gateway address (its userland proxy, or a container elsewhere on the machine),
+which is a private address: counted as home, every such client would be home. In
+containers the pages see each client's own address from the door (``trusted_proxy``), and
+Docker's ranges are never home, so a client the door did not vouch for is refused.
+
+``trusted_proxy()`` is the address a server takes ``X-Forwarded-For`` from
+(``HBP_TRUSTED_PROXY``, the door's address as the container sees it), or None: then the
+header is ignored, whoever sends it.
+
 This is the one implementation in Python; the realistic world's ``minds.gd``
 (``home_address``) checks the same ranges.
 """
@@ -78,6 +90,58 @@ def private_address(host: Optional[str]) -> bool:
 
 #: The same test by its older name (``world/people_minds.py``).
 home_address = private_address
+
+#: Ranges that are never home for a server's clients, whatever ``HOME_RANGES`` says:
+#: Docker's own networks in containers (./hbp writes them).
+NOT_HOME_ENV = "HBP_NOT_HOME"
+#: The one address a server takes a client's own address from (``X-Forwarded-For``).
+TRUSTED_PROXY_ENV = "HBP_TRUSTED_PROXY"
+
+
+def not_home_ranges(text: Optional[str] = None) -> Tuple[ipaddress._BaseNetwork, ...]:
+    """The ranges in ``HBP_NOT_HOME`` (or ``text``): comma- or space-separated CIDRs. A
+    range that cannot be read is an error, never a silently wider home."""
+    value = os.environ.get(NOT_HOME_ENV, "") if text is None else text
+    out = []
+    for word in value.replace(",", " ").split():
+        try:
+            out.append(ipaddress.ip_network(word, strict=False))
+        except ValueError:
+            raise ValueError(f"{NOT_HOME_ENV}: {word!r} is not an address range") from None
+    return tuple(out)
+
+
+def home_peer(host: Optional[str], not_home: Optional[Tuple[ipaddress._BaseNetwork, ...]] = None) -> bool:
+    """Whether a server's client at ``host`` is on the home network: a home address
+    (``private_address``) outside Docker's own networks (``HBP_NOT_HOME``)."""
+    if not private_address(host):
+        return False
+    ranges = not_home_ranges() if not_home is None else not_home
+    if not ranges:
+        return True
+    address = ipaddress.ip_address((host or "").strip("[]").split("%")[0])
+    if getattr(address, "ipv4_mapped", None):
+        address = address.ipv4_mapped
+    return not any(address in network for network in ranges if network.version == address.version)
+
+
+def trusted_proxy() -> Optional[str]:
+    """The address whose ``X-Forwarded-For`` a server believes (``HBP_TRUSTED_PROXY``: the
+    door in containers), or None: the header is then never believed."""
+    value = os.environ.get(TRUSTED_PROXY_ENV, "").strip()
+    if not value:
+        return None
+    ipaddress.ip_address(value)                  # an address, never a name or "*"
+    return value
+
+
+def uvicorn_proxy_options() -> dict:
+    """uvicorn.run's options for client addresses: believe ``X-Forwarded-For`` from the door
+    only (``trusted_proxy``), else never (uvicorn would otherwise take it from 127.0.0.1)."""
+    proxy = trusted_proxy()
+    if proxy is None:
+        return {"proxy_headers": False}
+    return {"proxy_headers": True, "forwarded_allow_ips": proxy}
 
 
 def home_network(url_or_host: str, resolve: bool = True) -> Tuple[bool, str]:

@@ -40,7 +40,7 @@ from starlette.concurrency import run_in_threadpool
 
 import ipaddress
 
-from world.home_network import private_address, trusted_host
+from world.home_network import home_peer, trusted_host
 
 from .capture import public, reason_refused, research_token, token_matches
 from .record import ParticipantRefused, ResearchPaused
@@ -68,7 +68,7 @@ def refusal(request: Request, token: str) -> Optional[JSONResponse]:
     """Why a request is refused, or None: off the home network (403), or without the
     token (401)."""
     host = request.client.host if request.client is not None else ""
-    if not private_address(host):
+    if not home_peer(host):
         return JSONResponse({"error": "the research API answers the home network only"},
                             status_code=403)
     if not trusted_host(request.headers.get("host")):

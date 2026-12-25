@@ -1,0 +1,272 @@
+"""Folders, owners, modes, tokens and keys in the volumes: what deploy/accounts.sh did for the
+accounts, done for the containers (./hbp up runs it first, every time; it is idempotent).
+
+    provision.py spark | world | gpu         (as root, in the image, the volumes mounted)
+
+It runs as root with only the capabilities to give files their owners, and no network. What
+is inside a role's own folder is written as that role's account (``setpriv``), never as root,
+so a link the life planted in its folder is never followed by root (as accounts.sh used
+``runuser``). The owner's own copies of the tokens go to the owner's settings folder
+(``/hbp-config``, ~/.config/hbp on the host), owner-only and the owner's.
+
+Accounts (deploy/container/Dockerfile): hbp-life 10001, hbp-record 10002 (group
+hbp-research 10100), hbp-web 10003, hbp-page 10004, hbp-world 10010, hbp-host 10011,
+hbp-people 10012, hbp-library 10013; SearXNG's own 977. The owner: HBP_OWNER_UID.
+"""
+
+from __future__ import annotations
+
+import os
+import secrets
+import subprocess
+import sys
+from pathlib import Path
+from typing import List, Optional, Sequence
+
+LIFE, RECORD, WEB, PAGE, WORLD, HOST, PEOPLE = 10001, 10002, 10003, 10004, 10010, 10011, 10012
+RESEARCH, SEARXNG = 10100, 977
+CONFIG = Path("/hbp-config")
+CODE = Path("/opt/hbp/code")
+OWNER = int(os.environ.get("HBP_OWNER_UID") or 0)
+
+LIFE_HOME = Path("/srv/hbp/life")
+LIFE_REPO = LIFE_HOME / "human-brain-project"
+RECORD_ROOT = Path("/srv/hbp/research")
+RECORD_HOME = Path("/srv/hbp/record")
+
+
+def say(text: str) -> None:
+    print(f"[provision] {text}", flush=True)
+
+
+def new_token() -> str:
+    return secrets.token_hex(24)
+
+
+def as_user(uid: int, gid: int, argv: Sequence[str], data: Optional[str] = None,
+            groups: Sequence[int] = ()) -> subprocess.CompletedProcess:
+    """``argv`` as that account (no capabilities, umask 077), never as root."""
+    group_args = ["--groups", ",".join(str(g) for g in groups)] if groups else ["--clear-groups"]
+    command = ["setpriv", f"--reuid={uid}", f"--regid={gid}", *group_args, "--inh-caps=-all", "--",
+               "sh", "-c", 'umask 077; exec "$@"', "sh", *argv]
+    done = subprocess.run(command, input=data, text=True, capture_output=True,
+                          env={"PATH": os.environ["PATH"], "HOME": "/tmp", "LANG": "C.UTF-8"})
+    if done.returncode != 0:
+        raise SystemExit(f"[provision] as uid {uid}: {' '.join(argv)}: {done.stderr.strip() or done.stdout.strip()}")
+    return done
+
+
+def write_as(uid: int, gid: int, path: Path, text: str, mode: int) -> None:
+    """``path`` written by that account: a new file moved into place (never through a link)."""
+    as_user(uid, gid, ["sh", "-c", 'tmp="$1.new.$$"; rm -f "$tmp"; cat > "$tmp" && chmod "$2" "$tmp" && mv -f "$tmp" "$1"',
+                       "sh", str(path), f"{mode:o}"], data=text)
+
+
+def read_as(uid: int, gid: int, path: Path) -> str:
+    done = subprocess.run(["setpriv", f"--reuid={uid}", f"--regid={gid}", "--clear-groups", "--inh-caps=-all",
+                           "--", "cat", str(path)], capture_output=True, text=True)
+    return done.stdout if done.returncode == 0 else ""
+
+
+def root_dir(path: Path, uid: int, gid: int, mode: int) -> None:
+    """A volume's own folder (the mount point: never a link) with its owner and mode."""
+    path.mkdir(parents=True, exist_ok=True)
+    os.lchown(path, uid, gid)
+    os.chmod(path, mode)
+
+
+def root_file(path: Path, text: str, uid: int, gid: int, mode: int) -> None:
+    """A file in a folder only root writes (web-config, search-config)."""
+    tmp = path.with_name(path.name + ".new")
+    if tmp.is_symlink() or tmp.exists():
+        tmp.unlink()
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    with os.fdopen(fd, "w") as handle:
+        handle.write(text)
+    os.chown(tmp, uid, gid)
+    os.chmod(tmp, mode)
+    os.replace(tmp, path)
+
+
+def token_in(text: str) -> str:
+    value = (text or "").strip()
+    return value if len(value) >= 32 and "\n" not in value else ""
+
+
+def owner_file(name: str) -> Path:
+    return CONFIG / name
+
+
+def read_owner(name: str) -> str:
+    path = owner_file(name)
+    if path.is_symlink() or not path.is_file():
+        return ""
+    return path.read_text(encoding="utf-8", errors="replace")
+
+
+def write_owner(name: str, text: str, mode: int = 0o600) -> None:
+    """The owner's own copy, in the owner's settings folder (the host's ~/.config/hbp)."""
+    if not OWNER:
+        raise SystemExit("[provision] HBP_OWNER_UID is not set (./hbp setup)")
+    as_user(OWNER, OWNER, ["sh", "-c", 'tmp="$1.new.$$"; rm -f "$tmp"; cat > "$tmp" && chmod "$2" "$tmp" && mv -f "$tmp" "$1"',
+                           "sh", str(owner_file(name)), f"{mode:o}"], data=text)
+
+
+# ------------------------------------------------------------------ the Spark
+def spark() -> None:
+    # The volumes' own folders.
+    root_dir(LIFE_HOME, LIFE, LIFE, 0o750)
+    root_dir(RECORD_ROOT, RECORD, RESEARCH, 0o2750)
+    root_dir(RECORD_HOME, RECORD, RESEARCH, 0o750)
+    root_dir(Path("/run/hbp-record"), RECORD, RESEARCH, 0o755)
+    root_dir(Path("/run/hbp-web"), WEB, WEB, 0o755)
+    root_dir(Path("/var/lib/hbp-web"), WEB, WEB, 0o750)
+    root_dir(Path("/etc/hbp-web"), 0, WEB, 0o750)
+    root_dir(Path("/etc/hbp-searxng"), 0, SEARXNG, 0o750)
+    root_dir(Path("/run/hbp-web-names"), RECORD, WEB, 0o750)
+    root_dir(Path("/run/hbp-searxng"), SEARXNG, SEARXNG, 0o750)
+    root_dir(Path("/srv/hbp/models"), 0, 0, 0o755)
+
+    # The life's own clone of the code: its self-changes commit there; the owner's changes
+    # come in as merges (./hbp update). Made as the life, from this image's code.
+    if not (LIFE_REPO / ".git").is_dir():
+        say(f"the life's own clone of the code: {LIFE_REPO}")
+        as_user(LIFE, LIFE, ["git", "clone", "--quiet", "--no-local", str(CODE), str(LIFE_REPO)])
+    for part in ("checkpoints", "workspace", "corpora", "research", "experiments"):
+        as_user(LIFE, LIFE, ["mkdir", "-p", str(LIFE_REPO / part)])
+    as_user(LIFE, LIFE, ["chmod", "0700", *(str(LIFE_REPO / p) for p in ("research", "checkpoints", "workspace"))])
+    as_user(LIFE, LIFE, ["mkdir", "-p", str(LIFE_HOME / ".config/hbp"), str(LIFE_HOME / ".brain")])
+    as_user(LIFE, LIFE, ["chmod", "0700", str(LIFE_HOME / ".config"), str(LIFE_HOME / ".config/hbp"),
+                         str(LIFE_HOME / ".brain")])
+
+    # An earlier checkout's data (./hbp import DIR): copied only into empty places.
+    source = Path("/hbp-from")
+    if source.is_dir():
+        for part, target, who in (("checkpoints", LIFE_REPO / "checkpoints", (LIFE, LIFE)),
+                                  ("workspace", LIFE_REPO / "workspace", (LIFE, LIFE)),
+                                  ("corpora", LIFE_REPO / "corpora", (LIFE, LIFE)),
+                                  ("research", RECORD_ROOT, (RECORD, RESEARCH))):
+            if not (source / part).is_dir():
+                continue
+            if any(p.name not in (".token", ".page-token", "anchors.jsonl", "verified.jsonl")
+                   for p in target.iterdir()):
+                say(f"kept {target} as it is ({part} not copied over it)")
+                continue
+            say(f"copying {part} into {target}")
+            subprocess.run(["cp", "-a", "--no-preserve=ownership", f"{source / part}/.", f"{target}/"], check=True)
+            subprocess.run(["chown", "-R", "-h", f"{who[0]}:{who[1]}", str(target)], check=True)
+
+    # The record: the writer's account owns it, its readers' group reads it; the visitors'
+    # join tokens stay the record account's alone (deploy/record-modes.sh, as accounts.sh).
+    subprocess.run(["chown", "-R", "-h", f"{RECORD}:{RESEARCH}", str(RECORD_ROOT)], check=True)
+    as_user(RECORD, RESEARCH, ["touch", str(RECORD_ROOT / "anchors.jsonl"), str(RECORD_ROOT / "verified.jsonl")])
+    modes = (CODE / "deploy" / "record-modes.sh").read_text()
+    as_user(RECORD, RESEARCH, ["sh", "-s", "--", str(RECORD_ROOT)], data=modes)
+
+    # The research token: one value, two copies (the record's, which its readers' group reads;
+    # the life's own, which its research API answers with).
+    token = (token_in(read_as(RECORD, RESEARCH, RECORD_ROOT / ".token"))
+             or token_in(read_as(LIFE, LIFE, LIFE_REPO / "research" / ".token")) or new_token())
+    write_as(RECORD, RESEARCH, RECORD_ROOT / ".token", token + "\n", 0o640)
+    write_as(LIFE, LIFE, LIFE_REPO / "research" / ".token", token + "\n", 0o600)
+
+    # The owner's page token: the owner's copy and the life's own.
+    page = (token_in(read_owner("page-token"))
+            or token_in(read_as(LIFE, LIFE, LIFE_REPO / "research" / ".page-token")) or new_token())
+    write_owner("page-token", page + "\n")
+    write_as(LIFE, LIFE, LIFE_REPO / "research" / ".page-token", page + "\n", 0o600)
+
+    # The world's being token: what the life joins its world with, its only key to it. The
+    # admin token stays the owner's (a copy here is taken back).
+    being = token_in(read_owner("world-being-token"))
+    if being:
+        write_as(LIFE, LIFE, LIFE_HOME / ".config/hbp/world-being-token", being + "\n", 0o600)
+    else:
+        say("NOTE: no world-being-token in ~/.config/hbp yet: copy the world PC's there "
+            "(./hbp setup spark --being-token-file FILE); the life cannot join its world without it")
+    as_user(LIFE, LIFE, ["rm", "-f", str(LIFE_HOME / ".config/hbp/world-admin-token")])
+    devices = read_owner("devices.json")
+    if devices.strip():
+        write_as(LIFE, LIFE, LIFE_HOME / ".brain" / "devices.json", devices, 0o600)
+
+    # The anchor key (the record's alone) and how it reaches the anchors' machine: through
+    # the door's relay, "anchors" port 47422 on the record network's gateway.
+    as_user(RECORD, RESEARCH, ["mkdir", "-p", str(RECORD_HOME / ".ssh")])
+    as_user(RECORD, RESEARCH, ["chmod", "0700", str(RECORD_HOME / ".ssh")])
+    key = RECORD_HOME / ".ssh" / "hbp-anchor"
+    if not key.exists():
+        as_user(RECORD, RESEARCH, ["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C",
+                                   "hbp-record@spark anchors", "-f", str(key)])
+        say("made the anchor key")
+    port = os.environ.get("HBP_ANCHOR_RELAY_PORT", "47422")
+    write_as(RECORD, RESEARCH, RECORD_HOME / ".ssh" / "config",
+             "# The anchors' machine, through the door's relay on the record network (./hbp).\n"
+             f"Host anchors\n    Port {port}\n    IdentityFile {key}\n    IdentitiesOnly yes\n"
+             f"    UserKnownHostsFile {RECORD_HOME}/.ssh/known_hosts\n", 0o600)
+    public = read_as(RECORD, RESEARCH, key.with_suffix(".pub"))
+    if public.strip():
+        write_owner("anchor-key.pub", public, 0o644)
+
+    # Its computer's web gateway: its settings, the owner's names to strip and blocklist
+    # (root's; the gateway reads them through its group, and cannot change them).
+    for name in ("web-gateway.toml", "web-names.txt", "web-blocklist.txt"):
+        text = read_owner(name)
+        root_file(Path("/etc/hbp-web") / name, text, 0, WEB, 0o640)
+    # The house's SearXNG: safe search strict, JSON on, a secret key of its own (kept).
+    settings = Path("/etc/hbp-searxng/settings.yml")
+    old = settings.read_text() if settings.is_file() and not settings.is_symlink() else ""
+    secret = ""
+    for line in old.splitlines():
+        if line.strip().startswith("secret_key:"):
+            secret = line.split(":", 1)[1].strip().strip('"')
+    if len(secret) < 32:
+        secret = secrets.token_hex(32)
+    template = (CODE / "deploy" / "searxng" / "settings.yml").read_text()
+    root_file(settings, template.replace("REPLACED-BY-INSTALL", secret), 0, SEARXNG, 0o640)
+    say("spark: done (the life's clone, the record's modes, the tokens, the anchor key, the gateway's settings)")
+
+
+# ------------------------------------------------------------------ the world PC
+def world() -> None:
+    home = Path("/srv/hbp/world")
+    root_dir(home, WORLD, WORLD, 0o750)
+    root_dir(Path("/srv/hbp/world-assets"), 0, 0, 0o755)
+    root_dir(Path("/srv/hbp/people"), PEOPLE, PEOPLE, 0o700)
+    as_user(WORLD, WORLD, ["mkdir", "-p", str(home / "godot-import")])
+    # Its admin token (the owner's: scenarios, the remote, the embodied measures) and its being
+    # token (the life's), each kept by the world and copied to the owner (~/.config/hbp).
+    for name, own in (("world-admin-token", "admin-token"), ("world-being-token", "being-token")):
+        value = (token_in(read_owner(name)) or token_in(read_as(WORLD, WORLD, home / own)) or new_token())
+        write_as(WORLD, WORLD, home / own, value + "\n", 0o600)
+        write_owner(name, value + "\n")
+    admin = token_in(read_owner("world-admin-token"))
+    # The person-runner hosts people with the admin token, as on the world PC before.
+    write_as(PEOPLE, PEOPLE, Path("/srv/hbp/people/admin-token"), admin + "\n", 0o600)
+    for name, mode in (("visitors.json", 0o640), ("household.json", 0o640)):
+        text = read_owner(name)
+        if text.strip():
+            write_as(WORLD, WORLD, home / name, text, mode)
+            if name == "household.json":
+                write_as(PEOPLE, PEOPLE, Path("/srv/hbp/people/household.json"), text, 0o600)
+    say("world: done (its tokens, the visitors file, the household)")
+
+
+# ------------------------------------------------------------------ the GPU PC
+def gpu() -> None:
+    root_dir(Path("/srv/hbp/host"), HOST, HOST, 0o700)
+    root_dir(Path("/srv/hbp/models"), 0, 0, 0o755)
+    say("gpu: done")
+
+
+def main(argv: List[str]) -> int:
+    roles = argv or []
+    if not roles:
+        print(__doc__)
+        return 2
+    for role in roles:
+        {"spark": spark, "world": world, "gpu": gpu}[role]()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -46,7 +46,7 @@ the record, the life's own rules are the ones watching.
 
 ## The record's writer process
 
-On the Spark set up with `deploy/accounts.sh` (`docs/setup.md`, step 5; the owner's
+On the Spark set up with `deploy/accounts.sh` (`docs/setup-without-containers.md`, step 5; the owner's
 decision on `docs/security-review.md` H1 and M8) the life does not write the record
 itself. It runs as `hbp-life`; the record (`/srv/hbp/research`) belongs to `hbp-record`,
 whose one process, `python -m brain.research.recorder` (`hbp-record.service`), writes it.

@@ -20,6 +20,11 @@ browser on the home network opens (a page from the internet can make that browse
 requests to home addresses), local accounts on the machines, and the being itself, which
 may change its unprotected code and write helper tools (`docs/self-change.md`).
 
+The deployment is now containers ([setup.md](setup.md)); "In containers", below, maps each
+boundary the accounts drew to the container boundary that keeps it. Where this review names
+an account or a unit, the accounts' setup ([setup-without-containers.md](setup-without-containers.md))
+still works as written.
+
 Since the review the system is no longer fully isolated: the being's computer may read
 the public web through one door, a read-only gateway under its own account. What that
 door must withstand, and how, is its own section below ("Its computer: the one door to
@@ -86,7 +91,7 @@ is not refused by `touched()`, passes the contained test run, and runs at the ne
 
 **Status: mitigated, as the owner decided** (recommendations 1 and 2 below, and M8's
 anchors), in `deploy/accounts.sh`, `deploy/systemd/system/`, `brain/research/recorder.py`
-and `brain/research/anchor.py` (`docs/setup.md`, step 5):
+and `brain/research/anchor.py` (`docs/setup-without-containers.md`, step 5):
 
 * **The life runs as `hbp-life`**, a system account that owns `/srv/hbp/life` and nothing
   else: its own clone of the code (its self-change commits there, and stays automatic),
@@ -812,6 +817,50 @@ run as `hbp-web` (`deploy/systemd/system/hbp-web-gateway.service`); the life ask
 
 Tested in `tests/test_computer.py` with fakes on loopback only (a resolver and an
 allow-list given to the gateway for the test; every other private address still refused).
+
+---
+
+## In containers: the same boundaries (the default deployment, added after the review)
+
+The owner decided that the deployment be as simple as possible: every part a container,
+with the GPU where it needs one (`./hbp`, `deploy/compose.yaml`, [setup.md](setup.md)). The
+accounts, units and sandboxes this review asked for (H1, M8, H5, M10, its computer) are the
+earlier way ([setup-without-containers.md](setup-without-containers.md)) and still work.
+Each boundary they drew is kept by a container boundary, as below. Every container but two
+runs as an account of its own (distinct uids: the life 10001, the record 10002, the
+gateway 10003, the research page 10004, the world 10010, the GPU hosts 10011, the
+person-runner 10012, the library 10013, the anchors' log 10020; the owner's tools as the
+owner's own uid), with no capabilities (`cap_drop: ALL`), `no-new-privileges` and a
+read-only root; the two are root for one thing each, briefly (provisioning the volumes;
+setting the gateway's firewall). Probed end to end in `tests/test_containers.py`
+(`HBP_DOCKER_TESTS=1`); the composed configuration is checked without Docker in
+`tests/test_hbp.py`.
+
+| What the accounts kept | How (accounts, systemd) | How (containers) | |
+|---|---|---|---|
+| The life cannot reach the internet (H1) | `IPAddressDeny=any`, the home ranges allowed (cgroup BPF) | it is on an **internal network** (`internal: true`: no route out at all). Its world is reached through the door's relay to the one address `./hbp setup` was given (the world PC, TCP 8800); the devices reach it through the door (47475, 47476) | stronger: of the home network it reaches its world only. The Spark itself stays reachable at the network's gateway address, as `localhost` was allowed before: a service of yours on the Spark that answers on every address answers the life too (none of the deployment's forwards to the internet; an Ollama there could pull models: bind it to 127.0.0.1) |
+| The life cannot read the record, the anchor key, `record.env` (H1, M8) | modes, `InaccessiblePaths` | not mounted in its container: the record's volume, the record's home (the key), the writer's settings (its environment) are only in the writer's, the record's jobs' and the owner's tools' containers | stronger: not there to read |
+| The life writes the record only through the writer; the writer reads the peer's account from the socket (M8) | `SO_PEERCRED`, `--life-user hbp-life --admin-user OWNER` | the socket is a file in a volume the writer mounts read-write and the life (and the owner's tools) read-only: they can connect, not replace it. The containers share the machine's user namespace, so `SO_PEERCRED` gives each peer's own uid: the writer lets 10001 (the life) and the owner's uid write, and refuses every other account (tested: the research page's uid is refused) | equal. Needs Docker without `userns-remap` changing uids per container (the default) |
+| Only the writer writes the record; it has no network (M8) | `hbp-record` owns it; `PrivateNetwork=yes` | the record's volume is mounted read-write by the writer, and by the record's own account's containers (its jobs, its tools: participants add, the anchors); the writer has `network_mode: none`; the research page and the owner's tools mount it read-only | equal, with one exception: `hbp-anchor.service` saw the record read-only but for its two files (`ReadOnlyPaths`); a volume cannot be read-only file by file, so the anchor job mounts the record read-write. It is the same account and the image's code, as the writer is: no other party can write it |
+| The life's page and the research API answer the home network only, by each client's own address (M3, M4, M10) | the page's own check on the socket's peer | the **door** (nginx on the host's network, so it sees every client's own address; nothing is published through Docker's proxy) lets in the home ranges after denying every Docker network on the machine, and hands the page `X-Forwarded-For` with the client's address. The page believes that header from the door's address only (`HBP_TRUSTED_PROXY`; uvicorn's own default, which trusted it from 127.0.0.1, is off) and never counts Docker's ranges as home (`HBP_NOT_HOME`): a client the door did not vouch for, the host reaching the page through Docker's bridge, a container on another Docker network, appears in a Docker range and is refused (tested) | equal, with a second wall (the door) that the life's code cannot change. Docker's userland proxy, which would make every client appear as the bridge's gateway, is never in the way: the door is not behind it, and the world's and the ASR host's published ports are IPv4 only (the proxy serves IPv6 and loopback). Accepted, as before: a process on the Spark itself reaches the life's container through Docker's bridge from the same address the door uses, so it can name any address in that header; every local account on the Spark counted as home before (127.0.0.1), and the page token is wanted all the same |
+| Its computer's gateway: one door to the internet, refusing the house (its computer, above) | `hbp-web`; `IPAddressDeny` of the home ranges; SearXNG on a socket only `hbp-web` may open | the gateway (10003) and SearXNG (977) share one network namespace, held by `web-net`, which sets an nftables firewall there once as root (the same list as `UNIT_DENIED`: the house, the host, every private, loopback, link-local, overlay, benchmarking, multicast and reserved range) and then holds nothing; neither has `CAP_NET_ADMIN`. Each checks the wall before it starts (a datagram to a home address must be refused by the kernel) and does not start without it. SearXNG listens on a Unix socket in a volume only the gateway mounts. The gateway's own checks (SSRF, DNS rebinding, redirects, ports) are its code, unchanged | equal |
+| Each account holds its own tokens (H1, H5, M10) | modes; `accounts.sh` | provisioning (`deploy/container/provision.py`, root in a container with no network) writes each copy into its owner's volume as that account (`setpriv`, never through a link): the research token (the record's 0640, the life's 0600), the page token (yours, the life's), the being token (the life's 0600; it holds no admin token), the world's tokens (the world's 0600, the person-runner's), the anchor key (the record's). Each container mounts its own volume only | equal |
+| The life's code is its own clone; everything else runs the owner's (H1, M7) | `/srv/hbp/life/human-brain-project`; `/srv/hbp/code` with its venv, read-only to it | its clone is its own volume, made from the image's code (with the owner's history) at its first start; the image's code and Python environment are root's and the root is read-only. The owner's changes come in as merges (`./hbp update`), its self-changes kept. The protected paths are unchanged, and `hbp` is added | equal |
+| The life's settings: it reads them, cannot change them | `/etc/hbp/life.env` root:hbp-life 0640 | its environment, and the same file mounted read-only | equal |
+| What the owner runs as the life runs in its sandbox (H1) | `deploy/as_life.py`: a transient unit with the life's unit's sandbox | `./hbp as-life`: in the life's container itself (`docker compose exec`, `umask 077`) or a fresh container of the life's own service (its account, network, mounts). The life pass of a withdrawal runs this way too, from the owner's container through a socket `./hbp` holds for that one run, which runs only `python -m brain.research.governance life` (`deploy/container/bridge.py`) | equal; there is no second description of the sandbox to drift from |
+| The self-change gate's own sandbox (`brain/guard/containment.py`) | unprivileged user namespaces (the owner allowed them on DGX OS) | **not by default.** Docker's default seccomp and AppArmor profiles refuse user namespaces in a container, so the gate finds no containment and keeps its autonomy off: `auto` acts as `propose` (it asks the owner), and its helper tools need approval. `./hbp setup spark --self-change-sandbox` (`deploy/compose.selfchange.yaml`) lifts seccomp and AppArmor for the life's container only, so the gate can make its sandbox there, at the price of those two profiles for that container | a capability the containers cannot give without loosening the life's own container: the owner's decision |
+| The anchors' other machine (M8) | `hbp-anchor`, forced command, `chattr +a`, the Spark's key | a small sshd container: the Spark's key (made by provisioning, as the record's account) is its one authorized key, with `restrict` and the forced command, in a file root owns (the log's account cannot change what its key may run); the log is that account's, append-only (`chattr +a`, where the volume's file system keeps it; it says so where not). The Spark's record jobs reach it through the door's relay from their own internal network only | equal, a little stronger (`authorized_keys` root's) |
+| The schedules keep the house's clock | timers with `Europe/Oslo` | `deploy/container/clock.py` reads the zone from `world/locale.json` (the image's): the battery at 05:30 in the life's own container, the anchor at 06:10 and the walk on Sundays in `record-jobs`; the night inside the life as before | equal |
+| Logs | the journal | each container's `json-file` log, capped (20 MB × 5) | |
+
+**New with containers.** Anyone in the `docker` group is root on that machine (they can
+start a container with the host's root mounted): only the owner, as only the owner had
+`sudo`. The images are built on each machine from the owner's commit; their bases
+(`python:3.13-slim-trixie`, `nginx:1.30-alpine`, SearXNG's image, `debian:trixie-slim`) and
+Godot and VirtualGL (checked by SHA-512 and SHA-256) are the downloads at set-up, with the
+models and the assets. Not tested here: a GPU (the life, the hosts, the world's rendering
+through VirtualGL), arm64, NVIDIA's NGC images, AppArmor (this machine runs none), and the
+sandbox overlay with Ubuntu's restriction on user namespaces.
 
 ---
 

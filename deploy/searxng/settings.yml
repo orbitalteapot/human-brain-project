@@ -19,6 +19,10 @@ use_default_settings:
 general:
   debug: false
   instance_name: "home"
+  # Wikipedia and Wikidata ask every client for a contact address (Wikimedia's rule for
+  # automated clients); SearXNG then leaves them out without one, and the other engines
+  # answer. Give one only if you want them, and know it goes with every search to them:
+  # contact_url: "mailto:someone@example.org"
   # No statistics of what is searched.
   enable_metrics: false
 

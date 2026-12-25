@@ -46,7 +46,7 @@ import pandas as pd
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 
-from world.home_network import private_address
+from world.home_network import home_peer, uvicorn_proxy_options
 
 from . import _charts as c
 from .analysis import BrokenRecord, _sessions, check, head, load, read_registry
@@ -201,7 +201,7 @@ def create_app(root: Path = DEFAULT_ROOT, token: Optional[str] = None, allow_ide
 
     def home(request: Request) -> None:
         host = request.client.host if request.client else None
-        if not private_address(host):
+        if not home_peer(host):
             raise HTTPException(403, "the research page is for the home network only")
 
     def bearer(request: Request) -> None:
@@ -430,7 +430,7 @@ def main(argv=None) -> int:
     print(f"Research page on port {args.port}; token: {where}"
           f"{'' if args.token_file else ' (readable only by you)'}. "
           f"{'Names can be asked for.' if args.allow_identified else 'Everything served is pseudonymised.'}")
-    uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
+    uvicorn.run(app, host=args.host, port=args.port, log_level="warning", **uvicorn_proxy_options())
     return 0
 
 

@@ -2,7 +2,7 @@
 published SHA-512), into world/realistic/bin/.
 
     python world/realistic/get_godot.py                    # latest stable, this OS
-    python world/realistic/get_godot.py --version 4.4.1    # a given version
+    python world/realistic/get_godot.py --version 4.4.1    # a given version (no API call; checksum required)
     python world/realistic/get_godot.py --platform windows # for another machine
     python world/realistic/get_godot.py --print            # just say where it is / would be
 
@@ -29,6 +29,7 @@ from typing import Optional
 HERE = Path(__file__).resolve().parent
 BIN = HERE / "bin"
 API = "https://api.github.com/repos/godotengine/godot/releases"
+DOWNLOAD = "https://github.com/godotengine/godot/releases/download"
 UA = {"User-Agent": "hbp-realistic-world-get-godot/1.0"}
 MIN_VERSION = (4, 3)
 
@@ -76,15 +77,20 @@ def main(argv=None) -> int:
         return 0 if found else 1
     if args.version == "latest":
         release = json.loads(_get(f"{API}/latest"))
+        version = release["tag_name"].replace("-stable", "")
+        assets = {a["name"]: a["browser_download_url"] for a in release.get("assets", [])}
     else:
-        release = json.loads(_get(f"{API}/tags/{args.version}-stable"))
-    version = release["tag_name"].replace("-stable", "")
+        # A given version needs no API call (which is rate-limited, and refused behind some
+        # proxies, as in a container build): its files are at the release's own address,
+        # and its checksum is then required.
+        version = args.version
+        base = f"{DOWNLOAD}/{version}-stable/"
+        assets = {name: base + name for name in (asset_name(version, args.platform), "SHA512-SUMS.txt")}
     major_minor = tuple(int(x) for x in version.split(".")[:2])
     if major_minor < MIN_VERSION:
         print(f"Godot {version} is older than {MIN_VERSION}; pick a newer one", file=sys.stderr)
         return 1
     name = asset_name(version, args.platform)
-    assets = {a["name"]: a["browser_download_url"] for a in release.get("assets", [])}
     if name not in assets:
         print(f"no {name} in release {version}", file=sys.stderr)
         return 1
@@ -94,6 +100,9 @@ def main(argv=None) -> int:
             parts = line.split()
             if len(parts) == 2:
                 sums[parts[1]] = parts[0]
+    if args.version != "latest" and name not in sums:
+        print(f"no published checksum for {name} in {version}: not installed", file=sys.stderr)
+        return 1
     print(f"Downloading {name} ...")
     blob = _get(assets[name])
     if name in sums and hashlib.sha512(blob).hexdigest() != sums[name]:

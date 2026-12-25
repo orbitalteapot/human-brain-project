@@ -32,7 +32,8 @@ Read the first two before your first visit. The rest when you need them.
 | Page | What it is |
 |---|---|
 | [../operations.md](../operations.md) | Daily and weekly checks, failures, enrolling and withdrawing people, updating the code, backups, the robot day. |
-| [../setup.md](../setup.md) | Setting up every machine, the life's own account and the record's writer. |
+| [../setup.md](../setup.md) | Setting up every machine as containers (`./hbp`): the life, its record's writer, the pages, the world, the hosts, the anchors. |
+| [../setup-without-containers.md](../setup-without-containers.md) | The alternative: a venv, systemd units, the life and the record's writer under accounts of their own. |
 | [../rehearsal.md](../rehearsal.md) | Every guide followed end to end on one machine: what failed, what was fixed, what only the real machines can show, and a checklist for them. |
 | [../security-review.md](../security-review.md) | The services and the research data, finding by finding. |
 | [../people.md](../people.md) | The people of the house and the rule about what they are. |

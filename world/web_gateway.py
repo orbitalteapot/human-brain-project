@@ -248,6 +248,9 @@ def system_resolver(host: str, port: int) -> List[Tuple[int, Tuple]]:
 # ------------------------------------------------------------------ names, without systemd-resolved
 #: systemd-resolved's stub resolver: the one home address the gateway's unit allows.
 RESOLVED_STUB = "127.0.0.53"
+#: Docker's embedded name server, in a container's own network namespace (deploy/compose.yaml:
+#: the gateway's firewall, deploy/container/fence.py, lets the namespace's loopback through).
+DOCKER_DNS = "127.0.0.11"
 #: What the gateway's unit refuses (``IPAddressDeny`` in
 #: ``deploy/systemd/system/hbp-web-gateway.service``; a test keeps the two the same): a DNS
 #: server in these ranges must be allowed by address in a drop-in.
@@ -517,6 +520,8 @@ def resolver_note(setting: Any = "system", resolv_conf: PathLike = "/etc/resolv.
         except (ValueError, OSError):
             continue
         address = ipaddress.ip_address(host)
+        if host == DOCKER_DNS and os.environ.get("HBP_CONTAINER"):
+            continue                 # Docker's own name server, on the container's loopback: its firewall allows it
         if host != RESOLVED_STUB and any(address in n for n in UNIT_DENIED if n.version == address.version):
             blocked.append(host)
     if not blocked:
