@@ -80,7 +80,11 @@ and piece of furniture is a CC0 scan.*
 - **The NVIDIA Container Toolkit** on a machine with a GPU (DGX OS has it; on a PC: install
   `nvidia-container-toolkit`, then `sudo nvidia-ctk runtime configure --runtime=docker &&
   sudo systemctl restart docker`). `./hbp setup` builds GPU images where Docker has the NVIDIA
-  runtime, CPU images elsewhere (`--cpu`, `--gpu` to choose).
+  runtime, CPU images elsewhere (`--cpu`, `--gpu` to choose). On the Spark the life gets its
+  GPU through the toolkit's **CDI** (Container Device Interface: `nvidia-ctk cdi`, toolkit
+  1.12 or newer, and Docker 25 or newer with CDI on, as newer Docker releases have it by
+  default; `docker info --format '{{json .CDISpecDirs}}'` lists its folders). Without it the
+  life keeps NVIDIA's runtime, and the gate container below takes the gate's contained runs.
 - **Your own account in the `docker` group** (`sudo usermod -aG docker $USER`, then log in
   again), and `git` and any Python 3.9 or newer for `./hbp` itself (DGX OS's will do).
   Being in the `docker` group is being root on that machine: it is for you, the owner, alone.
@@ -204,15 +208,56 @@ root: it asks for your password through `sudo`, or prints the two commands to ru
 life without it. On a machine without AppArmor it is skipped (Docker ignores the option
 there), and the seccomp profile is what holds.
 
-The gate probes its sandbox when the life starts (`./hbp logs life | grep self-change`:
-`containment holds`) and keeps a change that passes the whole suite, run contained, by
-itself (`--self-change auto`). Where the probe fails, it asks you instead (`propose`) and
-the log says why; `./hbp check` probes it too ("life: the gate's sandbox"), and checks that
-what Docker's default refuses still is ("life: what Docker's default refuses"). To leave the
-profiles out: `./hbp setup spark --no-self-change-sandbox`; then every change waits for you.
-Not yet tried with the GPU: NVIDIA's hook mounts over part of the life's `/proc`, which may
-keep the kernel from giving the sandbox a `/proc` of its own; the probe then says so by name
-([deploy/container/README.md](../deploy/container/README.md), "The GPU").
+**The GPU and the sandbox.** The kernel lets the sandbox mount a `/proc` of its own only where
+nothing is mounted over the container's, and NVIDIA's runtime hook mounts a tmpfs at
+`/proc/driver/nvidia` in every container it gives the GPU. So the life gets its GPU another
+way, and the gate has a second place to run its contained work:
+
+1. **CDI first.** `./hbp setup spark` (as root, through `sudo`) writes NVIDIA's spec
+   (`nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml`) and the life's own copy,
+   `/etc/cdi/hbp-life.json` (vendor and class `hbp.local/gpu`): the same device nodes, driver
+   libraries, environment and hooks, without anything it would mount under `/proc`
+   (`deploy/container/cdi.py` says what it leaves out and why; `./hbp setup` prints it). The
+   life asks for `hbp.local/gpu=all` under `runc` (`deploy/compose.life-cdi.yaml`), so neither
+   NVIDIA's hook nor its runtime touches its `/proc`. It also installs `hbp-cdi.service`,
+   which writes both specs again at every boot before Docker starts the life (a driver update
+   renames the libraries a spec names). Where Docker or the toolkit has no CDI, or the spec
+   cannot be written, the life keeps NVIDIA's runtime reservation
+   (`deploy/compose.life-gpu.yaml`) and `./hbp setup`, `./hbp up` and `./hbp check` say why.
+   `--no-gpu-cdi` chooses the runtime yourself. The other machines' GPU containers (the
+   world, the feature, teacher and ASR hosts) keep NVIDIA's runtime: nothing in them makes
+   namespaces of its own, and the runtime needs no spec kept current.
+2. **The gate container.** Beside the life runs `gate` (`brain/guard/sidecar.py`): CPU only,
+   no GPU, no network, the life's own seccomp and AppArmor profiles, an account of its own
+   (`hbp-gate`, 10005), memory, CPU and process limits (`./hbp setup` keeps them in
+   `hbp.json`: `gate_memory`, 16g, and `gate_cpus`, 4). Of the life's it has only what the
+   life stages for a run (read-only) and its socket, which answers the life's account alone.
+   Where the life's own sandbox does not hold, the gate stages a copy of the changed code for
+   it, and the gate container runs the whole suite on its own copy in its own sandbox, exactly
+   as the life would, and answers with the result. Its helpers still need the life's own sandbox: there they
+   wait for you.
+
+**Which is in use, and why**: the life's start says it (`./hbp logs life | grep self-change`):
+`[self-change] containment holds (...)` and `(auto)` when its own sandbox holds;
+`[self-change] containment holds in the gate container, not here (...)` and `(auto)` when the
+gate container takes the runs; `containment does NOT hold here (...)` and `propose` when
+neither does. `./hbp check` has the same in rows of its own: "life's GPU" (`CDI (...)`, or
+NVIDIA's runtime and why), "life: the gate's sandbox" (green, or skipped with the reason when
+the gate container takes the runs), **"self-change: where it is tested"** ("in the life's own
+container" or "in the gate container"; red when nowhere), and the gate container's: "gate
+container" (its account, no network, no GPU, its mounts, its limits, the life's profiles),
+"gate: its sandbox", "gate: what Docker's default refuses", "gate: who may ask" (the life is
+answered, another account refused). `./hbp as-life --cwd /opt/hbp/code python -m
+brain.guard.containment` prints both probes and where the work runs.
+
+**A self-change applied automatically**, to see it once: `./hbp as-life --cwd /opt/hbp/code
+python deploy/container/selfchange_trial.py` ends `Kept by itself: passed the whole test
+suite, contained ...` (`contained in the gate container ...` when that is the path; a
+throwaway repository in `/tmp`, nothing of the life's). The being's own: `./hbp as-life python
+-m brain.guard.selfchange list` shows its changes, `applied` with the author `Self-change` in
+its clone's history. Where the gate asks instead, the log and `./hbp check` say why. To leave
+the profiles (and the gate container) out: `./hbp setup spark --no-self-change-sandbox`;
+then every change waits for you.
 
 ## The world PC
 
@@ -405,7 +450,11 @@ ran in its own container under Xvfb on the CPU and a being saw through it; the `
 mode's path (Xvfb, VirtualGL's EGL back end, Godot) ran with Mesa's software EGL device in
 place of the GPU's. The gate's sandbox held in the life's container with its seccomp
 profile, kept a passing change by itself, and refused what Docker's default refuses
-(`tests/test_selfchange_container.py`). The owner's registration in `./hbp up` ran with the
+(`tests/test_selfchange_container.py`). With a file over the life's `/proc/meminfo` standing
+in for NVIDIA's mount, the life's own sandbox did not hold, the gate container's did, and the
+change was tested there and kept by itself; with a stand-in for NVIDIA's CDI spec the life got
+its device and libraries through its own copy of the spec and its own sandbox held. The
+owner's registration in `./hbp up` ran with the
 participants command itself on a record folder (no Docker), and `./hbp visit`'s own command
 line, headless, joined the Godot world with the join token it wrote; another token was
 refused (`tests/test_hbp_visit.py`); its run in the containers

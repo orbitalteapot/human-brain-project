@@ -4,10 +4,16 @@ The self-change gate tests a change to the being's own code in a sandbox of its 
 (`brain/guard/containment.py`): `unshare` makes a user namespace with mount, network, IPC and
 PID namespaces in it, mount(8) covers your files with empty filesystems, and the code runs
 there with no capabilities at all. Docker's defaults refuse that inside a container, so the
-life's container (and only it) runs with what is below: the owner's narrow exception,
-`deploy/compose.selfchange.yaml`, on by default on the Spark. Everything else Docker's
-defaults give the container stays: its own account, no capabilities, `no-new-privileges`, a
-read-only root, its internal network, its volumes.
+life's container and the gate container beside it (and only those two) run with what is
+below: the owner's narrow exception, `deploy/compose.selfchange.yaml`, on by default on the
+Spark. Everything else Docker's defaults give the containers stays: their own accounts, no
+capabilities, `no-new-privileges`, a read-only root, the life's internal network (the gate
+container has none), their volumes.
+
+Where the sandbox runs: in the life's own container where its probe holds; else in the gate
+container (below, "The GPU"), where that one answers and its own probe holds; else nowhere,
+and the gate asks you (`propose`). The life's start, `./hbp check` and
+`python -m brain.guard.containment` say which, and why.
 
 | File | What it is |
 |---|---|
@@ -16,7 +22,9 @@ read-only root, its internal network, its volumes.
 | `seccomp_life.py` | the two rules (`ADDITIONS`), and the commands that write the profile, check it, and refresh upstream |
 | `apparmor-hbp-life` | the life's AppArmor profile `hbp-life`: Docker's `docker-default` (moby/profiles `apparmor/template.go` at `apparmor/v0.3.1`, as Docker renders it), changed only on the lines marked `hbp:` |
 | `refused.py` | tries, in the life's container, what Docker's default refuses (`keyctl`, `bpf`, `kexec_load`, `init_module`, mounting outside a user namespace, ...); `./hbp check` runs it |
-| `selfchange_trial.py` | a trial of the gate in the life's container: a one-line change in a throwaway repository, tested contained and kept by itself, or not (the rehearsal's check on the Spark) |
+| `selfchange_trial.py` | a trial of the gate in the life's container: a one-line change in a throwaway repository, tested contained (here or in the gate container) and kept by itself, or not (the rehearsal's check on the Spark) |
+| `cdi.py` | the life's GPU through CDI: NVIDIA's spec (`nvidia-ctk cdi generate`) without what it mounts under `/proc`, under the life's own kind `hbp.local/gpu` (below, "The GPU"); `write` (as root), `filter`, `check` |
+| `hbp-cdi.service` | writes NVIDIA's spec and the life's copy again at every boot, before Docker starts the life (`./hbp setup spark` installs it with a root-owned copy of `cdi.py` in `/usr/local/lib/hbp/`) |
 | `LICENSE.moby-profiles` | the Apache License 2.0, under which moby/profiles is published (Copyright The Moby Authors); it covers `seccomp-default.json`, `seccomp-life.json` (a modified copy) and `apparmor-hbp-life` (made from Docker's template) |
 
 ## seccomp: what is added, and why
@@ -82,33 +90,105 @@ Docker starts the life again) and loads it with `apparmor_parser -r`, as root (`
 Ubuntu 24.04's `apparmor_parser` 4.0.1 (`apparmor_parser -QK -M /etc/apparmor.d/abi/4.0`).
 Not loaded anywhere yet: the machine it was made on has no AppArmor.
 
+## The GPU: CDI first, and the gate container where that is not enough
+
+The kernel lets a user namespace mount a fresh `/proc` (the sandbox's own, for its own PID
+namespace) only where nothing is mounted over the container's. NVIDIA's legacy container hook
+(libnvidia-container: Docker's `nvidia` runtime and its device reservations) mounts a tmpfs at
+`/proc/driver/nvidia` in every container it gives the GPU, and `systempaths=unconfined` does not
+lift it: with the GPU that way, the life's own sandbox cannot hold. Two layers:
+
+**1. The life's GPU through CDI** (`cdi.py`, `../compose.life-cdi.yaml`). With the Container
+Device Interface Docker itself puts in the container exactly what a spec lists. `./hbp setup
+spark` checks that the toolkit can generate a spec (`nvidia-ctk cdi generate --help`) and
+that Docker reads CDI specs (`docker info --format '{{json .CDISpecDirs}}'` lists its folders;
+Docker 25 and newer, with `"features": {"cdi": true}` in `/etc/docker/daemon.json` where it is
+not on by default), and then, as root (`sudo`):
+
+* installs this `cdi.py` as `/usr/local/lib/hbp/cdi.py` (root's; the life cannot change it),
+* writes NVIDIA's own spec, `nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml` (left alone
+  where another `nvidia.*` spec in that folder already names `nvidia.com/gpu`: two would
+  conflict),
+* writes the life's copy, `/etc/cdi/hbp-life.json`, from NVIDIA's spec in JSON: the same device
+  nodes, driver libraries, programs, environment and hooks, under a vendor and class of its own
+  (`hbp.local/gpu`, so it never collides with `nvidia.com/gpu`), **without** any mount whose
+  container path is `/proc` or under it (a tmpfs at `/proc/driver/nvidia`, the driver's
+  `params`, `version`, `registry` or a GPU's folder bound back), without any device node there,
+  and without a hook that mounts there: NVIDIA's `disable-device-node-modification` (newer
+  toolkits; it binds a changed `/proc/driver/nvidia/params` over the driver's, so that the
+  driver in a container does not try to make device nodes: the life has no capability to make
+  one anyway) and any hook whose arguments name a path under `/proc`,
+* installs and enables `hbp-cdi.service` (where systemd runs), which does the last two again at
+  every boot before Docker starts the life: a driver update renames the libraries the spec
+  names, and a spec naming the old ones would keep the life's container from starting.
+
+`./hbp setup` prints what was left out. The life then asks for `hbp.local/gpu=all`, under
+`runc` (not NVIDIA's runtime, which a machine may have as Docker's default, and whose hook
+would mount over `/proc/driver/nvidia` again), with `NVIDIA_VISIBLE_DEVICES=void` should that
+runtime run all the same. `./hbp up` and `./hbp update` write the spec again when a file it
+names is gone or `cdi.py` changed; `./hbp check` ("life's GPU") says which files are gone.
+Where CDI is not there (no `nvidia-ctk cdi`, Docker without CDI, `sudo` refused, the toolkit
+failing), the life keeps NVIDIA's runtime reservation (`../compose.life-gpu.yaml`), and
+`./hbp setup`, `./hbp up` and `./hbp check` say why; `--no-gpu-cdi` chooses that yourself. The
+other machines' GPU containers keep the runtime (`../compose.gpu.yaml`): they make no
+namespaces of their own, so its mount over `/proc` costs them nothing, and it needs no spec.
+
+**2. The gate container** (`brain/guard/sidecar.py`, compose service `gate`). Wherever the
+life's own sandbox still does not hold (CDI not there, or anything else over its `/proc`), the
+gate's contained runs go to a container beside the life: CPU only, no GPU, `network_mode:
+none`, these same seccomp and AppArmor profiles and `systempaths=unconfined`, its own account
+`hbp-gate` (10005), no capabilities, `no-new-privileges`, a read-only root. It runs this
+image's code (root's), not the life's clone. Of the life's it has two volumes: `gate-stage`
+(read-only: what the life stages for a run, a copy of the changed code; the stage is setgid
+`hbp-gate`, so what the life puts there is that group's to read, 0640) and `gate-sock` (its
+Unix socket; the life mounts it read-only, so it can connect, not replace it). No record, no
+token, not the life's home, not its code's history. Its socket answers the life's account
+alone (`SO_PEERCRED`, read before a byte of the request), and refuses every other (tested: its
+own, the record's, root). A job: its name in the stage, the command, an environment from an
+allow-list (thread counts and Python's own switches; `LD_PRELOAD`, `PATH` and the rest are
+dropped and said), a `/tmp` size (at most 4 GiB) and a time limit (at most two hours). The gate
+container copies the job into its own private tmpfs without following a link, runs it with
+`containment.run`, exactly the work the life would run, and answers with the exit status and
+the last 256 KiB of each output stream. One job at a time; nothing runs unless its own probe
+holds; the box there sees neither the stage, nor its work space, nor its socket, nor this
+image's code. The container has 16 GiB of memory (with its tmpfs), 4 CPUs, 2048 processes and
+no core dumps (`gate_memory`, `gate_cpus` in `hbp.json`).
+
+A change tested there is kept as one tested in the life's container: the gate commits it to
+the life's clone under `Self-change`, and its commit and record say `passed the whole test
+suite, contained in the gate container`. Its helpers are not run there: a helper it approves
+itself needs the life's own sandbox, and waits for you without it.
+
 ## On the Spark
 
 ```bash
 sudo aa-status | grep hbp-life                     # loaded, enforce
-./hbp check                                        # life's seccomp, life's AppArmor, life's /proc,
-                                                   # life: the gate's sandbox, life: what Docker's default refuses
+ls -l /etc/cdi/hbp-life.json /usr/local/lib/hbp/cdi.py; systemctl is-enabled hbp-cdi   # CDI: written, enabled
+./hbp check                                        # life's seccomp, life's AppArmor, life's /proc, life's GPU,
+                                                   # life: the gate's sandbox, self-change: where it is tested,
+                                                   # life: what Docker's default refuses, gate container,
+                                                   # gate: its sandbox, ... refuses, gate: who may ask
 ./hbp logs life | grep self-change                 # [self-change] containment holds (...): ... (auto)
+./hbp as-life grep ' /proc/' /proc/self/mountinfo  # through CDI: nothing of NVIDIA's (no /proc/driver/nvidia)
 ./hbp as-life --cwd /opt/hbp/code python deploy/container/selfchange_trial.py   # Kept by itself
 ./hbp as-life python /opt/hbp/code/deploy/container/refused.py                  # all refused
+./hbp compose exec -T gate python /opt/hbp/code/deploy/container/refused.py     # all refused
 sudo journalctl -k -b | grep 'apparmor="DENIED"' | grep hbp-life                # nothing
 ```
 
 If the sandbox does not hold under `hbp-life`, the kernel log names what was refused
 (`operation="mount"` with its `flags`, `name` and `srcname`): that is the rule to add to
 `apparmor-hbp-life`, as narrow as the line shows (`./hbp up` installs and loads it again;
-`/etc/apparmor.d/hbp-life` is overwritten from this file). Until then the gate asks you instead of deciding (`propose`), and
-`./hbp setup spark --no-self-change-sandbox` leaves both profiles out.
+`/etc/apparmor.d/hbp-life` is overwritten from this file). Until then the gate asks you instead
+of deciding (`propose`), and `./hbp setup spark --no-self-change-sandbox` leaves both profiles
+(and the gate container) out.
 
-**The GPU: the one thing likely to stop it, not testable here.** The kernel lets a user
-namespace mount a fresh `/proc` only where `/proc` is fully visible. NVIDIA's container hook
-mounts a tmpfs at `/proc/driver/nvidia` in a container given the GPU (a CDI spec may bind a
-file there too), which covers part of `/proc` as Docker's masks do; `systempaths=unconfined`
-does not lift it. If that is so on the Spark, the probe says so by name ("... cannot mount a
-/proc of its own here: ... /proc/driver/nvidia is mounted over it"), `./hbp check`'s "life:
-the gate's sandbox" is red with that reason, and the gate asks you (`propose`), safely, as
-before. `tests/test_selfchange_container.py` shows that path with a file over `/proc/meminfo`
-standing in for the driver's mount. What would let it hold then, each your decision: the
-life's GPU through CDI with a spec that mounts nothing under `/proc`; or the gate's contained
-runs in a CPU-only container of their own beside the life, with these profiles and no GPU
-(not built); or leaving it at `propose`.
+Which path is in use: through CDI, the life's own sandbox should hold ("self-change: where it
+is tested": in the life's own container). If it does not, and the probe says "... cannot mount
+a /proc of its own here: ... is mounted over it", something still covers its `/proc` (`./hbp
+as-life grep ' /proc/' /proc/self/mountinfo` names it; a toolkit hook the filter does not know
+yet, lxcfs); the gate container then takes the runs ("in the gate container"), and that line is
+worth a rule in `cdi.py`. If "life's GPU" says NVIDIA's runtime, the gate container takes them
+by design. `tests/test_selfchange_container.py` shows both paths with a file over
+`/proc/meminfo` standing in for the driver's mount, and the CDI path with a stand-in for
+NVIDIA's spec.

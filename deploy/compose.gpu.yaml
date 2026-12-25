@@ -1,6 +1,11 @@
-# The GPU for the services that use one (./hbp adds this file on a machine set up with a GPU).
-# Needs the NVIDIA Container Toolkit (DGX OS has it; on a PC: nvidia-container-toolkit, then
-# `sudo nvidia-ctk runtime configure --runtime=docker && sudo systemctl restart docker`).
+# The GPU for the hosts that use one (./hbp adds this file on a machine set up with a GPU):
+# the feature, teacher and ASR hosts and the world, through NVIDIA's container runtime (a device
+# reservation). Needs the NVIDIA Container Toolkit (DGX OS has it; on a PC:
+# nvidia-container-toolkit, then `sudo nvidia-ctk runtime configure --runtime=docker && sudo
+# systemctl restart docker`). Nothing in these makes namespaces of its own, so the runtime's
+# mount over /proc/driver/nvidia costs them nothing, and the reservation needs no spec to keep
+# current. The life's GPU is in a file of its own: compose.life-cdi.yaml (CDI, nothing over its
+# /proc) or compose.life-gpu.yaml (this reservation), as ./hbp setup found (docs/setup.md).
 x-gpu: &gpu
   deploy:
     resources:
@@ -11,10 +16,6 @@ x-gpu: &gpu
             capabilities: [gpu, compute, utility]
 
 services:
-  life:
-    <<: *gpu
-    environment:
-      NVIDIA_DRIVER_CAPABILITIES: compute,utility
   features: *gpu
   teacher: *gpu
   asr: *gpu

@@ -21,9 +21,11 @@ to make progress on. The gate then:
    record, and runs from the next start. In ``propose`` mode it waits for you.
    Nothing is ever pushed.
 
-**Autonomy needs containment.** ``auto`` only takes effect where ``containment.available()``
-holds; elsewhere the gate would have to run code nobody read with your permissions, so
-the change waits for you instead and says why.
+**Autonomy needs containment.** ``auto`` only takes effect where containment holds
+(``containment.choose()``): here, where its probe holds; else, in the containers, in the gate
+container beside the life (``sidecar.py``), where that one answers and its own probe holds.
+Elsewhere the gate would have to run code nobody read with your permissions, so the change
+waits for you instead and says why.
 
 **What it cannot change** (``PROTECTED``) — not because it might be clumsy, but
 because a self that can edit these can make any claim about itself true:
@@ -327,12 +329,17 @@ class SelfChange:
             handle.write(json.dumps(asdict(change)) + "\n")
 
     def effective_mode(self) -> Tuple[str, str]:
+        mode, why, _where = self._mode_and_where()
+        return mode, why
+
+    def _mode_and_where(self) -> Tuple[str, str, Optional[containment.Where]]:
+        """The mode it acts in, why when that is not the owner's, and where a test run goes."""
         if self.mode != "auto":
-            return self.mode, ""
-        held, why = containment.available()
-        if not held:
-            return "propose", f"containment is not available on this machine ({why}), so changes wait for you"
-        return "auto", ""
+            return self.mode, "", None
+        where = containment.choose()
+        if not where:
+            return "propose", f"containment is not available on this machine ({where.why}), so changes wait for you", None
+        return "auto", "", where
 
     # --------------------------------------------------------------- gate
     def propose(self, reason: str, diff: str) -> Change:
@@ -355,18 +362,24 @@ class SelfChange:
             applied = _git(where, "apply", "--whitespace=nowarn", "-", input=diff, check=False)
             if applied.returncode != 0:
                 return self._decide(change, "refused", f"does not apply: {applied.stderr.strip()[:300]}")
-            mode, why = self.effective_mode()
-            if mode == "auto":
-                result = containment.run(
-                    self.test_command, where, hide=[self.repo], timeout=self.timeout,
-                    env={"OMP_NUM_THREADS": "1", "MKL_NUM_THREADS": "1", "PYTHONDONTWRITEBYTECODE": "1"},
-                    tmp_size="4g")
+            mode, why, contained = self._mode_and_where()
+            if mode == "auto" and contained is not None:
+                try:
+                    result = containment.run_in(
+                        contained, self.test_command, where, hide=[self.repo], timeout=self.timeout,
+                        env={"OMP_NUM_THREADS": "1", "MKL_NUM_THREADS": "1", "PYTHONDONTWRITEBYTECODE": "1"},
+                        tmp_size="4g")
+                except containment.Unavailable as error:
+                    change.detail = f"the {contained.place} could not take the test run ({error}), so it waits for you"
+                    return self._decide(change, "new", change.detail)
                 change.tests = (result.stdout + "\n" + result.stderr)[-3000:]
                 if result.timed_out:
                     return self._decide(change, "failed", f"the tests did not finish in {self.timeout:.0f} s")
                 if result.returncode != 0:
                     return self._decide(change, "failed", "the tests failed on the changed code")
-                change.detail = f"passed the whole test suite, contained (against {head[:10]})"
+                change.detail = ("passed the whole test suite, contained"
+                                 + (" in the gate container" if contained.place == containment.GATE else "")
+                                 + f" (against {head[:10]})")
                 change.status = "passed"
                 return self._apply(change, head)
             change.detail = why or "waiting for the owner"
@@ -428,7 +441,9 @@ class SelfChange:
         return self._decide(change, "undone", f"reverted {change.commit[:10]}")
 
     def describe(self, limit: int = 10) -> str:
-        mode, why = self.effective_mode()
+        mode, why, where = self._mode_and_where()
+        if where is not None and where.place == containment.GATE:
+            why = "its changes are tested in the gate container"
         lines = [f"Self-change: {mode}" + (f" ({why})" if why else "")]
         for change in sorted(self.changes.values(), key=lambda c: c.created)[-limit:]:
             lines.append(f"  {change.id}  {change.status:8s}  {', '.join(change.files)[:60]}  "

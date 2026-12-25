@@ -10,8 +10,9 @@ so a link the life planted in its folder is never followed by root (as accounts.
 (``/hbp-config``, ~/.config/hbp on the host), owner-only and the owner's.
 
 Accounts (deploy/container/Dockerfile): hbp-life 10001, hbp-record 10002 (group
-hbp-research 10100), hbp-web 10003, hbp-page 10004, hbp-world 10010, hbp-host 10011,
-hbp-people 10012, hbp-library 10013; SearXNG's own 977. The owner: HBP_OWNER_UID.
+hbp-research 10100), hbp-web 10003, hbp-page 10004, hbp-gate 10005, hbp-world 10010,
+hbp-host 10011, hbp-people 10012, hbp-library 10013; SearXNG's own 977. The owner:
+HBP_OWNER_UID.
 """
 
 from __future__ import annotations
@@ -23,7 +24,7 @@ import sys
 from pathlib import Path
 from typing import List, Optional, Sequence
 
-LIFE, RECORD, WEB, PAGE, WORLD, HOST, PEOPLE = 10001, 10002, 10003, 10004, 10010, 10011, 10012
+LIFE, RECORD, WEB, PAGE, GATE, WORLD, HOST, PEOPLE = 10001, 10002, 10003, 10004, 10005, 10010, 10011, 10012
 RESEARCH, SEARXNG = 10100, 977
 CONFIG = Path("/hbp-config")
 CODE = Path("/opt/hbp/code")
@@ -126,6 +127,16 @@ def spark() -> None:
     root_dir(Path("/run/hbp-web-names"), RECORD, WEB, 0o750)
     root_dir(Path("/run/hbp-searxng"), SEARXNG, SEARXNG, 0o750)
     root_dir(Path("/srv/hbp/models"), 0, 0, 0o755)
+    # The gate container's (with the gate's sandbox: compose.selfchange.yaml mounts them here):
+    # the stage is the life's to write and the gate's group's to read (setgid: what the life
+    # puts there is the gate's group's); the socket's folder is the gate container's.
+    if os.path.ismount("/srv/hbp/gate-stage"):
+        root_dir(Path("/srv/hbp/gate-stage"), LIFE, GATE, 0o750)
+        # setgid by its owner, with the gate's group: root here has no CAP_FSETID, and the kernel
+        # drops the bit from a chmod by anyone outside the folder's group.
+        as_user(LIFE, LIFE, ["chmod", "2750", "/srv/hbp/gate-stage"], groups=[GATE])
+    if os.path.ismount("/run/hbp-gate"):
+        root_dir(Path("/run/hbp-gate"), GATE, GATE, 0o755)
 
     # The life's own clone of the code: its self-changes commit there; the owner's changes
     # come in as merges (./hbp update). Made as the life, from this image's code.
