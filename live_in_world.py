@@ -803,12 +803,22 @@ class Living:
             self.tuner = Tuner()
             load_tuner(self.tuner, args.checkpoint)
             # <<< life
+            # The room its core has to grow, measured tonight on this machine
+            # (brain/growth/budget.py) — with the life's own copy of the weights resident
+            # beside the copy the night trains.
+            from brain.growth import measure
+
+            def budget():
+                return measure(trainer, batch=4, life_copy=True,
+                               cap_gb=getattr(args, "memory_budget_gb", None))
+
+            self.tuner.set_budget(budget())
             phases["consolidate"] = consolidate_phase(trainer, journal, corpus, None,
                                                       trainer.self_model, **common)
             phases["practice"] = practice_phase(trainer, journal, corpus, None, trainer.self_model,
                                                 state=learnable, logs=args.checkpoint, **common)
             phases["tune"] = tune_phase(trainer, journal, corpus, self.tuner, None,
-                                        trainer.self_model, since=began, **common)
+                                        trainer.self_model, since=began, measure=budget, **common)
             connect = connect_phase(trainer, journal, corpus, since=began, **common)
             if connect is not None:
                 phases["connect"] = connect
@@ -1578,6 +1588,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--save-every", type=int, default=500)
     parser.add_argument("--log-every", type=int, default=20)
     parser.add_argument("--total-steps", type=int, default=200_000)
+    parser.add_argument("--memory-budget-gb", type=float, default=None,
+                        help="the most training memory growing its core may reach (measured on "
+                             "this machine every night, brain/growth/budget.py; this can only "
+                             "lower it)")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--home", default=None,
                         help="live in an imported home (world/realistic/homes/NAME, made by python -m "

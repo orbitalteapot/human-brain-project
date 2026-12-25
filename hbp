@@ -2136,7 +2136,25 @@ def cmd_check(args) -> int:
                     command += [flag, f"/srv/hbp/owner/.config/hbp/{name}"]
         code |= docker.run(owner_command(cfg, home, command, live=live, interactive=False, workdir="/opt/hbp/code"),
                            check=False).returncode
+    if "spark" in roles:
+        # The room the core has to grow, measured on the Spark now (brain/growth/budget.py).
+        print("\nRoom to grow (python -m brain.growth room):")
+        docker.run(growth_command(cfg, home, docker, ["room"], interactive=False), check=False)
     return code
+
+
+# ------------------------------------------------------------------ growing the core
+#: The life's checkpoint, as its container sees it.
+LIFE_CHECKPOINT = f"{LIFE_REPO}/checkpoints/life.pt"
+
+
+def growth_command(cfg: dict, home: Path, docker: Docker, words: Sequence[str],
+                   interactive: Optional[bool] = None) -> List[str]:
+    """``python -m brain.growth WORDS`` as the life, with the image's code (which it cannot
+    change), on its checkpoint: the same device and memory the life trains on."""
+    return as_life_command(cfg, home, docker, ["python", "-m", "brain.growth", *words,
+                                               "--checkpoint", LIFE_CHECKPOINT],
+                           cwd="/opt/hbp/code", interactive=interactive)
 
 
 SERVICES_BY_PROFILE = {

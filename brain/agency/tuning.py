@@ -25,7 +25,14 @@ projections. The optimizer keeps every existing parameter's statistics; the new 
 start fresh; the slow-moving target copy grows with it. If the round that follows is
 not kept, the layer is taken out again. Growth is only considered once ordinary tuning
 has stopped helping — capacity is what it asks for when practice no longer pays — and
-never past ``max_layers`` or a memory budget the owner sets.
+never past ``max_layers`` or the memory budget.
+
+**The memory budget is measured, never assumed** (``brain/growth/budget.py``): the core
+device's memory, less what stays resident beside the training state and a headroom,
+measured again at every start and every night, so new hardware raises it by itself. A
+tuner nobody measured a budget for does not grow at all. What a parameter costs follows
+the optimizer actually in use (8-bit moments or fp32 ones, ``bytes_per_parameter``).
+The owner's ``--memory-budget-gb`` can only lower it.
 """
 
 from __future__ import annotations
@@ -59,7 +66,10 @@ PLANS: Dict[str, Plan] = {
 }
 FORGETTING_PENALTY = 10.0      # nats of credit lost per unit of relative forgetting
 PLATEAU = 0.01                 # learned below this (nats) counts as practice not paying
-BYTES_PER_PARAMETER = 7.4      # weights + gradients + Adam moments + master copy, mixed precision
+#: Weights + gradients + 8-bit Adam moments + the slow copy, in bf16: the presets' figure. A
+#: tuner uses the measured optimizer's own (``Tuner.bytes_per_parameter``, from the budget):
+#: plain AdamW keeps fp32 moments and costs almost twice this.
+BYTES_PER_PARAMETER = 7.4
 
 
 @dataclass
@@ -80,13 +90,38 @@ class Tuner:
     records: Dict[str, PlanRecord] = field(default_factory=dict)
     history: List[Dict[str, object]] = field(default_factory=list)
     max_layers: int = 48
+    #: What the training state may reach: measured (``set_budget``), never carried from
+    #: an earlier start. None — nobody measured one here — means it does not grow.
     memory_budget_bytes: Optional[float] = None
     seed: int = 0
+    #: Bytes per parameter of the optimizer in use (the budget's measurement).
+    bytes_per_parameter: float = BYTES_PER_PARAMETER
+    budget: Optional[object] = field(default=None, repr=False, compare=False)
+    #: The last budget measured, for reading (``state``); never used to decide.
+    last_budget: Dict[str, object] = field(default_factory=dict)
 
     def __post_init__(self):
         for name in PLANS:
             self.records.setdefault(name, PlanRecord())
         self._random = random.Random(self.seed + len(self.history))
+
+    # ---------------------------------------------------------------- budget
+    def set_budget(self, budget, cap_gb: Optional[float] = None) -> None:
+        """The budget measured now (``brain.growth.measure``): what growth may reach."""
+        if cap_gb:
+            budget.with_cap(cap_gb)
+        self.budget = budget
+        self.memory_budget_bytes = float(budget.for_state)
+        self.bytes_per_parameter = float(budget.bytes_per_parameter)
+        self.last_budget = {"room_gb": round(budget.room / 1e9, 3),
+                            "for_state_gb": round(budget.for_state / 1e9, 3),
+                            "layers_left": budget.layers_left, "device": budget.device,
+                            "optimizer": budget.optimizer, "measured_at": budget.measured_at}
+
+    def room(self) -> str:
+        from ..growth.budget import report_line
+
+        return report_line(self.budget)
 
     # --------------------------------------------------------------- choosing
     def plateaued(self, window: int = 3) -> bool:
@@ -99,13 +134,18 @@ class Tuner:
         layers = len(model.prefrontal_cortex.workspace.layers)
         if layers >= self.max_layers:
             return False, f"its workspace already has {layers} layers, the most allowed"
-        if self.memory_budget_bytes is not None:
-            per_layer = sum(p.numel() for p in model.prefrontal_cortex.workspace.layers[-1].parameters())
-            trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
-            needed = (trainable + per_layer) * BYTES_PER_PARAMETER
-            if needed > self.memory_budget_bytes:
-                return False, (f"a layer would bring training to {needed / 1e9:.1f} GB, over the "
-                               f"{self.memory_budget_bytes / 1e9:.1f} GB budget")
+        if self.memory_budget_bytes is None:
+            return False, "no memory budget was measured here; growth waits for a night that measures one"
+        per_layer = sum(p.numel() for p in model.prefrontal_cortex.workspace.layers[-1].parameters())
+        if self.budget is not None:
+            able, why = self.budget.allows(per_layer, self.budget.layer_activation)
+            if not able:
+                return False, f"a layer does not fit: {why}"
+        trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
+        needed = (trainable + per_layer) * self.bytes_per_parameter
+        if needed > self.memory_budget_bytes:
+            return False, (f"a layer would bring training to {needed / 1e9:.1f} GB, over the "
+                           f"{self.memory_budget_bytes / 1e9:.1f} GB budget")
         if not self.plateaued():
             return False, "ordinary tuning is still paying off"
         return True, "practice has stopped paying; asking for capacity"
@@ -146,7 +186,8 @@ class Tuner:
         return outcome
 
     def describe(self) -> str:
-        lines = ["How it tunes itself (mean outcome in nats: learned minus forgetting):"]
+        lines = ["How it tunes itself (mean outcome in nats: learned minus forgetting):",
+                 f"  {self.room()}"]
         for name, plan in PLANS.items():
             r = self.records[name]
             lines.append(f"  {name:8s} lr x{plan.lr_scale:<4g} new {plan.journal_share:.0%} "
@@ -157,15 +198,17 @@ class Tuner:
     def state(self) -> Dict[str, object]:
         return {"records": {k: asdict(v) for k, v in self.records.items()},
                 "history": list(self.history), "max_layers": self.max_layers,
-                "memory_budget_bytes": self.memory_budget_bytes}
+                "last_budget": dict(self.last_budget)}
 
     def load_state(self, state: Dict[str, object]) -> None:
+        """What it learned about training itself. The memory budget is not carried: it is
+        measured again where the tuner is used (a stored figure may be another machine's)."""
         for name, row in dict(state.get("records") or {}).items():
             if name in PLANS:
                 self.records[name] = PlanRecord(**row)
         self.history = list(state.get("history") or [])
         self.max_layers = int(state.get("max_layers", self.max_layers))
-        self.memory_budget_bytes = state.get("memory_budget_bytes", self.memory_budget_bytes)
+        self.last_budget = dict(state.get("last_budget") or {})
 
 
 # ------------------------------------------------------------------ growing

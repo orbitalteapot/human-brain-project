@@ -244,6 +244,9 @@ class LifespanTrainer:
         self.optimizer, optimizer_name = build_optimizer(
             groups, cfg.learning_rate, cfg.weight_decay, cfg.use_8bit_optimizer
         )
+        # What its state costs per parameter follows this, not the presets' assumption
+        # (``brain/growth/budget.py``: the room it has to grow).
+        self.optimizer_name = optimizer_name
         self.scheduler = warmup_cosine(
             self.optimizer, cfg.warmup_steps, total_steps, cfg.min_learning_rate_ratio
         )

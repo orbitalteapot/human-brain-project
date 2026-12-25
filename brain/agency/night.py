@@ -216,18 +216,33 @@ def consolidate_phase(trainer, journal, corpus, episodic=None, self_model=None, 
 
 
 def tune_phase(trainer, journal, corpus, tuner, episodic=None, self_model=None,
-               temperature: float = 1.0, since: Optional[int] = None, **options) -> Phase:
+               temperature: float = 1.0, since: Optional[int] = None,
+               measure: Optional[Callable[[], object]] = None, **options) -> Phase:
     """``since``: the journal offset the night began at, so tuning trains on tonight's
-    material even after consolidation marked it (``tonight(journal)``)."""
+    material even after consolidation marked it (``tonight(journal)``).
+
+    ``measure``: the memory budget, measured now (``brain.growth.measure`` on this
+    trainer by default) — every night, so a machine with more memory raises it by
+    itself; the tuner grows only inside it."""
+    from ..growth import measure as measure_budget
     from .tuning import describe_round, tune
 
     def run(minutes: float) -> Dict[str, object]:
+        try:
+            tuner.set_budget(measure() if measure is not None else measure_budget(trainer))
+        except Exception as error:  # noqa: BLE001 — no budget means no growth, not no night
+            tuner.budget, tuner.memory_budget_bytes = None, None
+            room = f"room to grow: not measured ({type(error).__name__}: {error})"
+        else:
+            room = tuner.room()
         plan, why = tuner.choose(trainer.model, trainer.cfg, temperature=temperature)
         report = tune(trainer, plan, journal, corpus, episodic, self_model, minutes=minutes,
                       since=since, **options)
         if report.get("slept"):
             tuner.credit(plan, report)
-        return {"summary": describe_round(report, why), "kept": report.get("kept"), "plan": plan}
+        return {"summary": f"{describe_round(report, why)}; {room}", "kept": report.get("kept"),
+                "plan": plan, "report": {"room_to_grow_gb": dict(tuner.last_budget).get("room_gb"),
+                                         "layers_left": dict(tuner.last_budget).get("layers_left")}}
     return run
 
 
