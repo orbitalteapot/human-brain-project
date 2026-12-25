@@ -12,8 +12,11 @@ degrades to asking.
 
 from __future__ import annotations
 
+import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import textwrap
 from pathlib import Path
 
@@ -63,6 +66,44 @@ def test_the_interpreter_survives_hiding_where_it_lives(tmp_path):
                              tmp_path / "box", hide=[Path(sys.prefix)], timeout=120)
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "ok"
+
+
+FSTAB = """LABEL=hbp-no-such-label / ext4 defaults 0 1
+/dev/disk/cloud/azure_resource-part1 /mnt auto defaults,nofail,x-systemd.after=cloud-init.service,_netdev,comment=cloudconfig 0 2
+"""
+
+
+@pytest.fixture
+def odd_fstab(tmp_path, monkeypatch):
+    """mount(8), first on PATH, reading this FSTAB in place of /etc/fstab (LIBMOUNT_FSTAB).
+    In /var/tmp where it can be, which the box does not hide, so every mount there uses it."""
+    real = shutil.which("mount")
+    if real is None:
+        pytest.skip("no mount command here")
+    place = Path(tempfile.mkdtemp(prefix="hbp-fstab-", dir="/var/tmp")) if os.access("/var/tmp", os.W_OK) \
+        else tmp_path / "fstab"
+    place.mkdir(exist_ok=True)
+    (place / "fstab").write_text(FSTAB)
+    wrapper = place / "mount"
+    wrapper.write_text(f'#!/bin/sh\n{{ echo "$*" >> "{place}/calls"; }} 2>/dev/null || true\n'
+                       f'LIBMOUNT_FSTAB="{place}/fstab"; export LIBMOUNT_FSTAB\nexec "{real}" "$@"\n')
+    wrapper.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{place}{os.pathsep}{os.environ.get('PATH', '')}")
+    yield place
+    shutil.rmtree(place, ignore_errors=True)
+
+
+@needs_containment
+def test_containment_takes_nothing_from_the_machines_fstab(tmp_path, odd_fstab):
+    """The box's mounts are its namespace's own. A cloud VM lists /mnt with userspace options
+    (nofail, x-systemd.*): remounting it failed with "failed to update userspace mount table"
+    where the account cannot write mount(8)'s own table (GitHub's runners, where containment was
+    then reported unavailable); a LABEL= the machine does not have failed the remount of / with
+    "can't find". Neither is read now."""
+    result = containment.run(["sh", "-c", "echo ok > mine.txt"], tmp_path / "box", timeout=60)
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / "box" / "mine.txt").read_text() == "ok\n"
+    assert (odd_fstab / "calls").read_text().strip()          # it was this mount(8) that ran
 
 
 @needs_containment

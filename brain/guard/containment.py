@@ -84,44 +84,51 @@ WRITE=""; i=0
 while [ "$i" -lt "$NWRITE" ]; do WRITE="$WRITE
 $1"; shift; i=$((i+1)); done
 
-mount --make-rprivate / || exit 90
+# Every mount here is this namespace's own, so none is written to mount(8)'s table of
+# userspace options (-n: /run/mount/utab, the machine's, which it cannot write), and a
+# remount takes its options from the mount itself, not from the machine's /etc/fstab
+# (--options-source=mtab). An fstab line with userspace options (a cloud VM's /mnt:
+# nofail,_netdev,x-systemd.*) otherwise fails the remount with "failed to update
+# userspace mount table", and one whose LABEL= or UUID= is not on this machine fails it
+# with "can't find".
+mount -n --make-rprivate / || exit 90
 # Staging: the box and the kept paths are bound here before anything is hidden.
-mount -t tmpfs -o size=1m,mode=0755 none /mnt || exit 91
-mkdir -p /mnt/box /mnt/keep /mnt/w && mount --bind "$BOX" /mnt/box || exit 92
+mount -n -t tmpfs -o size=1m,mode=0755 none /mnt || exit 91
+mkdir -p /mnt/box /mnt/keep /mnt/w && mount -n --bind "$BOX" /mnt/box || exit 92
 n=0
 while IFS= read -r w; do
   [ -z "$w" ] && continue
-  n=$((n+1)); mkdir -p "/mnt/w/$n" && mount --bind "$w" "/mnt/w/$n" || exit 89
+  n=$((n+1)); mkdir -p "/mnt/w/$n" && mount -n --bind "$w" "/mnt/w/$n" || exit 89
 done <<EOF
 $WRITE
 EOF
 n=0
 while IFS= read -r k; do
   [ -z "$k" ] && continue
-  n=$((n+1)); mkdir -p "/mnt/keep/$n" && mount --rbind "$k" "/mnt/keep/$n" || exit 93
+  n=$((n+1)); mkdir -p "/mnt/keep/$n" && mount -n --rbind "$k" "/mnt/keep/$n" || exit 93
 done <<EOF
 $KEEP
 EOF
-mount -o remount,bind,ro / || exit 94
+mount -n --options-source=mtab -o remount,bind,ro / || exit 94
 # Every other mount read-only as well (all but the kernel's own and the staging area).
 while read -r _ _ _ _ m _; do
   m=$(printf '%b' "$m")
   case "$m" in
     /|/proc|/proc/*|/sys|/sys/*|/dev|/dev/*|/mnt|/mnt/*) continue ;;
   esac
-  mount -o remount,bind,ro "$m" 2>/dev/null || true
+  mount -n --options-source=mtab -o remount,bind,ro "$m" 2>/dev/null || true
 done < /proc/self/mountinfo
 # Its own shared memory; nothing of /run (the session bus, the user's systemd, docker's
 # socket: unix sockets are files, and no network namespace closes them).
-if [ -d /dev/shm ]; then mount -t tmpfs -o "size=$TMP_SIZE,mode=1777" none /dev/shm || exit 101; fi
+if [ -d /dev/shm ]; then mount -n -t tmpfs -o "size=$TMP_SIZE,mode=1777" none /dev/shm || exit 101; fi
 for r in /run /var/run; do
   if [ -d "$r" ] && [ ! -L "$r" ]; then
-    mount -n -t tmpfs -o size=1m,mode=0755 none "$r" && mount -n -o remount,bind,ro "$r" || exit 102
+    mount -n -t tmpfs -o size=1m,mode=0755 none "$r" && mount -n --options-source=mtab -o remount,bind,ro "$r" || exit 102
   fi
 done
 while IFS= read -r h; do
   [ -z "$h" ] && continue
-  if [ -d "$h" ]; then mount -t tmpfs -o size=1m,mode=0755 none "$h" || exit 95; fi
+  if [ -d "$h" ]; then mount -n -t tmpfs -o size=1m,mode=0755 none "$h" || exit 95; fi
 done <<EOF
 $HIDE
 EOF
@@ -131,7 +138,7 @@ while IFS= read -r k; do
   [ -z "$k" ] && continue
   n=$((n+1))
   if [ -z "$(ls -A "$k" 2>/dev/null)" ]; then
-    mkdir -p "$k" && mount --rbind "/mnt/keep/$n" "$k" && mount -o remount,bind,ro "$k" || exit 96
+    mkdir -p "$k" && mount -n --rbind "/mnt/keep/$n" "$k" && mount -n --options-source=mtab -o remount,bind,ro "$k" || exit 96
   fi
 done <<EOF
 $KEEP
@@ -139,17 +146,17 @@ EOF
 # The covers themselves become read-only: nothing it writes lands anywhere but its box.
 while IFS= read -r h; do
   [ -z "$h" ] && continue
-  if [ -d "$h" ]; then mount -o remount,bind,ro "$h" || exit 97; fi
+  if [ -d "$h" ]; then mount -n --options-source=mtab -o remount,bind,ro "$h" || exit 97; fi
 done <<EOF
 $HIDE
 EOF
 # (A bind remount: it changes the mount, not the tmpfs under it, whose options mount(8)
 # would otherwise read back and give again, with an owner this namespace cannot name.)
-mount -o remount,bind,ro /mnt || exit 98
-mount -t tmpfs -o "size=$TMP_SIZE,mode=1777" none /tmp || exit 99
+mount -n --options-source=mtab -o remount,bind,ro /mnt || exit 98
+mount -n -t tmpfs -o "size=$TMP_SIZE,mode=1777" none /tmp || exit 99
 # Its own /proc: the machine's processes (their command lines, which can hold a token
 # given as an argument) are not its to see.
-mount -t proc -o nosuid,nodev,noexec proc /proc || exit 103
+mount -n -t proc -o nosuid,nodev,noexec proc /proc || exit 103
 export HOME=/mnt/box TMPDIR=/tmp
 cd /mnt/box || exit 100
 # The code itself runs with no capabilities at all, even in its own namespace: as root
