@@ -139,7 +139,10 @@ load by parameter name (`optimizer_names` in the checkpoint).
 
 **The night chooses** among them (`brain/agency/tuning.py`: `grow`, `widen`, `remember`)
 once practice has stopped paying, with the same credit it gives every plan: untried first,
-then by what each did for it. [night.md](night.md).
+then by what each did for it. What grew is trained on the night's rows read as moments and
+kept only if held-out moments are better with it than without it
+([night.md](night.md#growing-inside-the-budget)); new units are tried as a feed-forward of
+their own beside each layer's until then, and folded in when they stay.
 
 **The owner asks** after adding hardware:
 

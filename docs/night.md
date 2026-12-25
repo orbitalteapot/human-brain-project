@@ -92,16 +92,23 @@ memory raises it by itself. Its summary ends with the figure: `room to grow: 14.
   deeper), `widen` (a quarter more feed-forward units in every workspace layer) and
   `remember` (half again the episodic stores' capacity, only when they are nearly full).
   Untried ones first, then by the same credit as every plan. Each is function-preserving at
-  the moment it happens (`brain/growth/ops.py`), refuses past the budget it measures itself,
-  and is taken out again if the round after it is not kept. A tuner without a measured
-  budget does not grow (a conversation's `/tune` measures one at its start).
+  the moment it happens (`brain/growth/ops.py`) and refuses past the budget it measures
+  itself. The night's text steps never pass through the workspace, so after every text step
+  the round takes a step on the same rows read as *moments* (as the connect phase does) that
+  moves only what grew: the new layer, or the new units, tried as a feed-forward of their own
+  beside each layer's. What grew stays only if the round is kept **and** held-out moments are
+  better with it than without it (a lesion); new units are then folded into the
+  feed-forward, their Adam moments with them. More memory has nothing to train and stays if
+  the round is kept. A tuner without a measured budget does not grow (a conversation's
+  `/tune` measures one at its start).
 * **What it must end with.** After the round, the night checks the brain against the
   budget it measured and undoes any growth that does not fit, whatever code grew it.
 * **The owner's plan first.** When the owner asked (`./hbp grow`, `<checkpoint>.growth.json`),
   the phase takes the plan's next step before it chooses — one layer, a quarter more width
-  or more memory, as the plan orders them — and the round trains what it added (`steady`).
-  The guard may undo the round's weights; the growth stays, because the owner asked and a
-  grown part at birth computes nothing new. A step that no longer fits waits and says so.
+  or more memory, as the plan orders them — and the round (`steady`) trains what it added
+  on its moments, as above. No lesion judges it and the guard may undo the round's weights,
+  never the growth: the owner asked, and a grown part at birth computes nothing new. A step
+  that no longer fits waits and says so.
 * **Told as growth.** A kept growth is a `growth` episode in its autobiography ("I grew in
   the night: its workspace grew from 24 to 25 layers." / "I grew, as my owner asked: …"),
   and in a life with a research record a `night` row with phase `growth` (who asked, what,
