@@ -476,6 +476,8 @@ class RobotWorld(WorldClient):
                 words = list(self.transcriber(audio.pcm, audio.rate))
             except Exception as error:  # noqa: BLE001 — a deaf tick, not a dead body
                 self.log(f"[robot] transcription failed: {type(error).__name__}: {error}")
+            for heard in words:                       # recognised from its microphones: speech
+                heard.source = heard.source or "speech"
         self._heard.extend(words)
         self._sounds.extend(audio.sounds)
         if audio.pcm and self.want_audio and self.name:

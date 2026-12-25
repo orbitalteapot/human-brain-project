@@ -272,8 +272,17 @@ def create_app(
     # Every handler that touches the session or the mind is `async def` on purpose:
     # they run one at a time on the event loop. A plain `def` would be sent to a thread
     # pool, and two turns could then interleave inside one hippocampal trace.
-    def take_turn(text: str) -> Dict[str, Any]:
-        """One turn, decided by the self when there is one."""
+    def take_turn(text: str, source: str = "typed", confidence: Optional[float] = None,
+                  **how: Any) -> Dict[str, Any]:
+        """One turn, decided by the self when there is one. ``source``: how its words came,
+        ``typed`` on the page or ``speech`` its microphone heard (``confidence``: how sure the
+        ear was; ``how``: which ear); the life's record says so (``capture.reaching``)."""
+        from ..research.capture import reaching
+
+        with reaching(source, confidence, **how):
+            return _turn(text)
+
+    def _turn(text: str) -> Dict[str, Any]:
         if mind is None:
             result = session.respond(text)
             return {
@@ -406,7 +415,7 @@ def create_app(
         if mind is not None and not _same_origin(request.headers):
             return JSONResponse({"error": "conversation is taken only from this page"},
                                 status_code=403)
-        return JSONResponse(take_turn(str(payload.get("text", ""))))
+        return JSONResponse(take_turn(str(payload.get("text", "")), source="typed"))
 
     @app.get("/api/tools")
     async def tools() -> JSONResponse:
@@ -528,14 +537,17 @@ def create_app(
                         continue
                     session.listen(chunk, rate)
                 elif kind == "say":
-                    await socket.send_json(take_turn(str(message.get("text", ""))))
+                    await socket.send_json(take_turn(str(message.get("text", "")), source="typed"))
                 elif kind == "listen":
                     # The *user* has finished talking; transcribe what came in. This is
-                    # the ear, not a mouth — nothing about it produces sound.
+                    # the ear, not a mouth — nothing about it produces sound. The turn is
+                    # speech, with how sure the ear was and which ear it was.
                     heard = session.transcribe()
                     if heard.get("text", "").strip():
                         await socket.send_json({"type": "heard", **heard})
-                        await socket.send_json(take_turn(heard["text"]))
+                        ear = {"ear": str(heard["backend"])} if heard.get("backend") else {}
+                        await socket.send_json(take_turn(heard["text"], source="speech",
+                                                         confidence=heard.get("confidence"), **ear))
                     else:
                         await socket.send_json({"type": "heard", "text": "", **heard})
                 elif kind == "settings":

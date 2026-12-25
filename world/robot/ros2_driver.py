@@ -221,8 +221,9 @@ class Ros2Driver(RobotDriver):
 
     # -------------------------------------------------------------- senses
     def _heard_text(self, message) -> None:
+        # The robot's own recogniser's words (speech/text): someone's voice, how sure unknown.
         with self._lock:
-            self._words.append(Heard(speaker="", text=str(message.data)))
+            self._words.append(Heard(speaker="", text=str(message.data), source="speech"))
 
     def _heard_audio(self, message) -> None:
         with self._lock:

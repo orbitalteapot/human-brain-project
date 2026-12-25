@@ -323,17 +323,15 @@ class ForkLife:
         return int(ticks)
 
     def tick(self) -> None:
-        from world.api import MEDIA_SPEAKERS
+        from .capture import heard_data
 
         living = self.living
         obs = living.being.observation
         if self.on_row is not None and obs is not None and not self.captures:
-            for heard in obs.heard:
+            for heard in obs.heard:            # as the life's capture writes them, source included
                 if heard.text and not heard.own:
-                    self.on_row("heard", {"text": heard.text, "speaker": heard.speaker,
-                                          "media": heard.speaker in MEDIA_SPEAKERS,
-                                          "distance": heard.distance, "loudness": heard.loudness},
-                                who=heard.speaker or "", tick=obs.tick)
+                    data, who = heard_data(heard)
+                    self.on_row("heard", data, who=who, tick=obs.tick)
         living.tick()
         self.ticks += 1
         for tick, heard, speaker, reply in living.replies[self.replies_seen:]:
