@@ -750,12 +750,14 @@ func _lamp(spec: Dictionary) -> void:
 	var sw: Vector2 = spec["switch"]
 	var plate: MeshInstance3D = Props.box(Vector3(0.08, 0.12, 0.08), assets.plain(Color(0.95, 0.95, 0.93), 0.4), C.p2g(sw.x, sw.y, C.SWITCH_HEIGHT), node)
 	plate.name = "switch"
+	for part in node.get_children():           # the glass lets the light through: no shadow of it
+		(part as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var light := OmniLight3D.new()
 	light.name = "light"
 	light.light_color = Color(1.0, 0.84, 0.64)
-	light.light_energy = 1.6
+	light.light_energy = 1.0
 	light.omni_range = 7.5
-	light.omni_attenuation = 1.1
+	light.omni_attenuation = 1.3
 	light.shadow_enabled = true
 	light.position = C.p2g(at.x, at.y, z - 0.15)
 	node.add_child(light)

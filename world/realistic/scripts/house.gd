@@ -109,7 +109,7 @@ static func styled(world) -> void:
 	for id in world.builder.lamps:            # the rooms' lamps take the day's lamp colour too
 		var lamp: OmniLight3D = world.builder.lamps[id]["light"]
 		lamp.light_color = lamp_tint
-		lamp.light_energy = 1.6 * intensity
+		lamp.light_energy = 1.0 * intensity
 	world.update_sky()
 	world.builder.set_season(world.season_view())   # snow, the tree, the flag (visual)
 

@@ -65,7 +65,7 @@ const LOOKS := {
 	"trim": [Color(0.55, 0.38, 0.23), 0.6, 0.0],
 	"trim_white": [Color(0.94, 0.94, 0.92), 0.5, 0.0],
 	"fence_white": [Color(0.93, 0.93, 0.9), 0.7, 0.0],
-	"snow": [Color(0.92, 0.94, 0.97), 0.85, 0.0],
+	"snow": [Color(0.96, 0.975, 1.0), 0.7, 0.0],      # white with a soft sheen, a touch blue as snow is
 	"roof_dark": [Color(0.17, 0.17, 0.18), 0.6, 0.0],
 }
 

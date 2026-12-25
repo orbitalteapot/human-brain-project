@@ -338,6 +338,33 @@ def test_the_midsummer_eve_bonfire_burns_in_the_garden_from_half_past_eight_to_e
 
 
 # ------------------------------------------------------------------ Godot, the same --
+def test_godot_draws_snow_white_in_low_winter_light():
+    """docs/house-winter.png showed the snow beige: the January noon sun (8 degrees up in Oslo)
+    was drawn orange, the snow a grey-cream, and its shade the sky's warm grey. The sun is warm
+    only near the horizon now, the snow is white, and the sky's ambient on it is a cool white."""
+    from test_realistic_world import GODOT, PROJECT
+
+    if GODOT is None:
+        pytest.skip("no Godot 4.3+ binary (set GODOT_BIN or run get_godot.py)")
+    path = Path(os.environ.get("TMPDIR", "/tmp")) / f"snow-{os.getpid()}.json"
+    path.write_text(json.dumps({"seed": 0, "points": [], "days": [], "instants": [], "worlds": []}))
+    try:
+        done = subprocess.run([GODOT, "--headless", "--path", str(PROJECT), "--script",
+                               str(Path(__file__).with_name("godot_seasons_checks.gd")), "--", str(path)],
+                              capture_output=True, text=True, timeout=300)
+    finally:
+        path.unlink()
+    line = next(x for x in done.stdout.splitlines() if x.startswith("CHECKS "))
+    look = json.loads(line[len("CHECKS "):])["snow_look"]
+    assert look["cover"] == 1.0                                     # 22 cm lies
+    r, g, b = look["sun"]
+    assert b / r > 0.85                                             # a white sun, not an orange one
+    assert min(look["snow"]) >= 0.95 and look["roughness"] <= 0.75   # white snow with a sheen
+    r, g, b = look["ambient"]
+    assert b >= g >= r and look["sky_share"] < 0.7                  # its shade cool, as under a sky
+
+
+
 def _queries():
     days = [dt.date(2026, 12, 21), dt.date(2027, 1, 16), dt.date(2027, 2, 13), SPRING, dt.date(2027, 5, 17),
             dt.date(2027, 6, 21), dt.date(2027, 7, 16), dt.date(2027, 9, 23), AUTUMN, dt.date(2028, 2, 29),

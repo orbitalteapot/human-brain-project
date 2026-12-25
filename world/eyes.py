@@ -36,7 +36,7 @@ from .place import DOOR_HEIGHT, WALL_HEIGHT
 
 SKIN = (0.86, 0.7, 0.56)                      # anyone without a look of their own
 CEILING = (0.93, 0.92, 0.88)
-SNOW = (0.92, 0.94, 0.97)          # snow lying in the garden (world/seasons.py); Godot's is the same
+SNOW = (0.96, 0.975, 1.0)          # snow lying in the garden (world/seasons.py); Godot's is the same
 SNOW_COVER_CM = 5.0                # it covers the ground at this depth, in patches below it
 GLASS = 0.01                     # how far the mirror's glass stands off its wall
 

@@ -59,6 +59,14 @@ autumn colours from late September. Without a date it is summer, as the house wa
 
 ![Midsummer Eve, 21:45: the bonfire in the fire pit, the light evening, the pennant](house-midsummer.png)
 
+![A winter evening, 17:30 on 21 January: the living room lit by its ceiling lamp, the stove lit](house-lamps.png)
+
+Every room has its ceiling lamp, a white glass shade on a cord with a real light under it
+and a switch plate on the wall by the room's way in (`docs/world.md`, "The lamps"). Snow is
+drawn white in winter light: the sun is warm only near the horizon (Oslo's January noon sun,
+8° up, is white), the snow's own colour is a near-white with a soft sheen, and lying snow
+turns a share of the sky's ambient a cool blue-white, so its shade is blue-grey, not beige.
+
 These are the **placeholder** house, rendered here under Xvfb on the CPU (llvmpipe, the
 compatibility renderer, `quality medium`) with nothing fetched, by `python
 scripts/house_pictures.py --xvfb` (`scripts/house_pictures.gd` places the cameras): every surface is a
