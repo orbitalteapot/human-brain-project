@@ -59,7 +59,7 @@ import numpy as np
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 
-from world.home_network import private_address, same_origin, trusted_host
+from world.home_network import home_peer, same_origin, trusted_host, uvicorn_proxy_options
 
 # Imported at module scope, not inside create_app: this file uses postponed annotation
 # evaluation, and FastAPI resolves route signatures through the *module* namespace. A
@@ -110,7 +110,7 @@ def _client_refusal(client: Optional[str], headers) -> Optional[str]:
     """Why a request or socket is refused before its token is looked at: a client off the
     home network, an internet name in ``Host``, or a browser page from another origin.
     Starlette's in-process test client calls itself ``testclient``."""
-    if client != "testclient" and not private_address(client):
+    if client != "testclient" and not home_peer(client):
         return "the life's page answers the home network only"
     if not trusted_host(headers.get("host")):
         return "the life's page answers home-network names only (an address, a local name, or one in HBP_HOME_NAMES)"
@@ -629,4 +629,6 @@ def serve(app, host: str = "127.0.0.1", port: int = 8080) -> None:
     import uvicorn
 
     print(f"Interface: http://{host}:{port}  (it asks for the owner's page token)")
-    uvicorn.run(app, host=host, port=port, log_level="warning", ws_max_size=MAX_FRAME)
+    # A client's own address: from the door's X-Forwarded-For in containers (HBP_TRUSTED_PROXY),
+    # else the socket's, never a header anyone else sends (world/home_network.py).
+    uvicorn.run(app, host=host, port=port, log_level="warning", ws_max_size=MAX_FRAME, **uvicorn_proxy_options())
