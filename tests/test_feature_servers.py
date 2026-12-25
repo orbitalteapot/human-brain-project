@@ -312,3 +312,42 @@ def test_a_host_with_other_weights_is_refused_and_this_machine_fills_in(hosts):
         assert any("No connected host serves the vision encoder" in line for line in hosts.said)
     finally:
         pool.stop()
+
+
+def _spawn_without_corpus(hosts, name: str) -> None:
+    """A feature host as ./hbp starts it on a GPU PC set up without --media: no corpus."""
+    code = hosts.registry.join_code(hosts.registry.add(name), f"127.0.0.1:{hosts.server.port}")
+    env = dict(os.environ, OMP_NUM_THREADS="1", MKL_NUM_THREADS="1", PYTHONPATH=str(ROOT))
+    hosts.processes[name] = subprocess.Popen(
+        [sys.executable, "-m", "brain.regionparallel", "host", "--join", code,
+         "--coordinator", f"127.0.0.1:{hosts.server.port}", "--device", "cpu",
+         "--workdir", str(hosts.folder / f"work-{name}")],
+        env=env, cwd=str(ROOT), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def test_a_host_without_a_corpus_gives_a_life_its_sight_and_hearing(hosts):
+    """A life sends its world's frames and sound itself (raw input, never a corpus window):
+    a feature host started without --media (the GPU PC as ./hbp sets it up) serves it every
+    sense. Found in the two-machine rehearsal: such a host served the speaker model alone,
+    and the life's infancy paused for ever, "no connected host serves vision, hearing"."""
+    _spawn_without_corpus(hosts, "bare")
+    life = FeaturePool(hosts.server, SPECS, Path("."), CFG, log=hosts.said.append, raw_only=True).start()
+    try:
+        assert hosts.serving(life, 1)
+        assert wait_for(lambda: not life.missing(), 60), life.refused
+        frames = torch.rand(2, 1, 3, 28, 28)
+        served = life.raw("vision", frames, timeout=60)
+        local = build_encoder(SPECS["vision"])(frames)
+        assert set(served) == set(local)
+        for name in local:
+            assert torch.allclose(served[name].float(), local[name].float(), atol=1e-3)
+    finally:
+        life.stop()
+    # A training run's pool (corpus windows) is still refused by such a host, as before:
+    # it would ask it for windows it cannot read.
+    training = hosts.pool()
+    try:
+        assert wait_for(lambda: "no media corpus" in training.refused.get("bare/vision", ""), 60), training.refused
+        assert set(training.missing()) == {"vision", "hearing"}
+    finally:
+        training.stop()

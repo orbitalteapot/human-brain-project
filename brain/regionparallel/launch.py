@@ -203,7 +203,7 @@ def start_features(args, cfg, device: torch.device, media_root: Optional[Path], 
                          "hosts can read the same windows from their copies.")
     pool = FeaturePool(server, specs, media_root or Path("."), cfg, devices=names or None,
                        local_device=str(device) if here else None,
-                       fallback_after=5.0 if here else float("inf"), log=log).start()
+                       fallback_after=5.0 if here else float("inf"), log=log, raw_only=raw_only).start()
     log(f"Senses: {describe_choice(here, True)}.")
     return HostFeatures(pool, log=log), server
 

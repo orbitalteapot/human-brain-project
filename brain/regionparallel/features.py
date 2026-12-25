@@ -160,9 +160,12 @@ class FeaturePool:
                  local_device: Optional[str] = None, fallback_after: float = 30.0,
                  reference_digests: Optional[Dict[str, str]] = None,
                  devices: Optional[Sequence[str]] = None,
-                 log: Callable[[str], None] = print, tick: float = 0.02):
+                 log: Callable[[str], None] = print, tick: float = 0.02, raw_only: bool = False):
         self.server = server
         self.cfg = cfg
+        # A life's pool: it only ever sends its own raw input (a world's frames and sound),
+        # never corpus windows, so a host without a media corpus can serve it every sense.
+        self.raw_only = bool(raw_only)
         self.specs = dict(specs)
         self.media_root = Path(media_root)
         self.slots_per_host = max(1, int(slots_per_host))
@@ -414,7 +417,7 @@ class FeaturePool:
             from dataclasses import asdict
 
             try:
-                session.send("serve", encoders=serve, cfg=asdict(self.cfg))
+                session.send("serve", encoders=serve, cfg=asdict(self.cfg), raw_only=self.raw_only)
             except (OSError, ValueError):
                 self._lost(worker, "could not be told what to serve")
 
