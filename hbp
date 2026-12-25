@@ -1889,17 +1889,22 @@ def cmd_backup(args) -> int:
     """A stopped life's volumes and your settings into DIR (docs/operations.md, section 9)."""
     cfg, home, docker = prepared(args)
     target = Path(args.dir).expanduser().resolve() / f"hbp-{dt.date.today().isoformat()}"
+    if target.exists():                                  # a second backup today: beside the first
+        target = target.with_name(f"{target.name}-{dt.datetime.now():%H%M%S}")
     target.mkdir(parents=True, exist_ok=False)
     os.chmod(target, 0o700)
+    uid, gid = cfg["owner"]["uid"], cfg["owner"]["gid"]
     services = docker.output([*compose(cfg, home, role_profiles(cfg)), "ps", "--status", "running", "--services"],
                              check=False).split()
     docker.run([*compose(cfg, home, role_profiles(cfg)), "stop"], check=False)
     try:
         image = images_for(cfg)[0] if images_for(cfg) else "hbp-anchors:local"
         for volume in backup_volumes(cfg):
+            # Read as root (every account's files), written as the owner's alone.
             docker.run(["docker", "run", "--rm", "--network", "none", "-v", f"{cfg['project']}_{volume}:/v:ro",
-                        "-v", f"{target}:/backup", "--entrypoint", "tar", image,
-                        "-C", "/v", "--numeric-owner", "--xattrs", "-cpf", f"/backup/{volume}.tar", "."])
+                        "-v", f"{target}:/backup", "--entrypoint", "sh", image, "-c",
+                        f"tar -C /v --numeric-owner --xattrs -cpf /backup/{volume}.tar . && "
+                        f"chown {int(uid)}:{int(gid)} /backup/{volume}.tar && chmod 0600 /backup/{volume}.tar"])
         with tarfile.open(target / "settings.tar", "w") as tar:
             tar.add(str(home), arcname="hbp")
         os.chmod(target / "settings.tar", 0o600)
@@ -1911,9 +1916,36 @@ def cmd_backup(args) -> int:
     return 0
 
 
+def restore_settings(source: Path, home: Path) -> bool:
+    """The backup's settings and tokens (settings.tar) into ``home``, when it has none (a new
+    machine after a lost disk): the owner's files only, never through a link. True if done."""
+    archive = source / "settings.tar"
+    if (home / "hbp.json").exists() or not archive.is_file():
+        return False
+    home.mkdir(parents=True, exist_ok=True)
+    os.chmod(home, 0o700)
+    with tarfile.open(archive) as tar:
+        for member in tar.getmembers():
+            name = member.name[len("hbp/"):] if member.name.startswith("hbp/") else ""
+            if not member.isfile() or not name or "/" in name or name in (".", ".."):
+                continue                                 # its own folder's files, nothing else
+            text = tar.extractfile(member).read().decode("utf-8", errors="replace")
+            write_private(home / name, text, 0o644 if member.mode & 0o044 == 0o044 else 0o600)
+    return (home / "hbp.json").exists()
+
+
 def cmd_restore(args) -> int:
-    cfg, home, docker = prepared(args)
+    home = hbp_home()
     source = Path(args.dir).expanduser().resolve()
+    if not source.is_dir() or not any(source.glob("*.tar")):
+        raise SystemExit(f"No backup at {source}: give the folder ./hbp backup wrote (DIR/hbp-YYYY-MM-DD).")
+    if restore_settings(source, home):
+        print(f"Your settings and tokens are back in {home} (from the backup's settings.tar).")
+    cfg, home, docker = prepared(args)
+    missing = missing_images(cfg, docker)
+    if missing:
+        raise SystemExit(f"The images are not here yet ({', '.join(missing)}): ./hbp build first (it takes your "
+                         f"settings as they are), then ./hbp restore {args.dir} again.")
     docker.run([*compose(cfg, home, role_profiles(cfg)), "stop"], check=False)
     image = images_for(cfg)[0] if images_for(cfg) else "hbp-anchors:local"
     for volume in backup_volumes(cfg):
@@ -1929,9 +1961,10 @@ def cmd_restore(args) -> int:
         docker.run(["docker", "run", "--rm", "--network", "none", "-v", f"{name}:/v", "-v", f"{source}:/backup:ro",
                     "--entrypoint", "sh", image, "-c",
                     f"find /v -mindepth 1 -delete && tar -C /v --numeric-owner --xattrs -xpf /backup/{volume}.tar"])
-    print("Restored. Before the life starts: run every withdrawal made since that backup again, and re-baseline the "
-          "anchors (docs/operations.md, section 9: ./hbp record --net python -m brain.research.anchor rebase ...). "
-          "Then ./hbp up.")
+    anchors = (", and re-baseline the anchors (./hbp record --net python -m brain.research.anchor rebase ...)"
+               if cfg["spark"].get("anchors") else "")
+    print(f"Restored. Before the life starts: run every withdrawal made since that backup again{anchors} "
+          f"(docs/operations.md, section 9). Then ./hbp up.")
     return 0
 
 

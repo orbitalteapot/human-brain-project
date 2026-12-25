@@ -18,6 +18,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tarfile
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -434,6 +435,47 @@ def test_after_up_the_anchors_key_comes_with_what_to_do_with_it(tmp_path, capsys
     cfg["spark"]["anchors"] = "nas.lan"
     hbp.say_after_up(cfg, home)
     assert "No anchors' machine yet" not in capsys.readouterr().out
+
+
+def test_a_second_backup_the_same_day_goes_beside_the_first_and_is_the_owners(tmp_path, monkeypatch, capsys):
+    _run(tmp_path, monkeypatch, "setup", "all", "--yes", "--owner-name", "Kari", "--no-build", "--cpu",
+         "--owner-uid", "1000:1000")
+    _, ran = _run(tmp_path, monkeypatch, "backup", str(tmp_path / "backups"))
+    _run(tmp_path, monkeypatch, "backup", str(tmp_path / "backups"))
+    made = sorted(p.name for p in (tmp_path / "backups").iterdir())
+    assert len(made) == 2 and made[0] == f"hbp-{dt.date.today().isoformat()}" and made[1].startswith(made[0] + "-")
+    assert all(stat.S_IMODE((tmp_path / "backups" / m).stat().st_mode) == 0o700 for m in made)
+    tars = [c for c in ran if c[:3] == ["docker", "run", "--rm"] and "/backup" in " ".join(c)]
+    assert tars and all("chown 1000:1000 /backup/" in c[-1] and "chmod 0600" in c[-1] for c in tars)
+    with tarfile.open(tmp_path / "backups" / made[0] / "settings.tar") as tar:
+        assert "hbp/hbp.json" in tar.getnames()
+
+
+def test_restore_on_a_new_machine_brings_the_settings_back_first(tmp_path, monkeypatch, capsys):
+    home = tmp_path / "hbp"
+    _run(tmp_path, monkeypatch, "setup", "all", "--yes", "--owner-name", "Kari", "--no-build", "--cpu",
+         "--owner-uid", "1000:1000")
+    (home / "owner.token").write_text("o" * 43 + "\n")
+    os.chmod(home / "owner.token", 0o600)
+    _run(tmp_path, monkeypatch, "backup", str(tmp_path / "backups"))
+    backup = next((tmp_path / "backups").iterdir())
+    (backup / "record.tar").write_bytes(b"")                     # the volumes' archives (a dry run writes none)
+    shutil.rmtree(home)                                          # the disk was lost: no settings here
+    capsys.readouterr()
+    _, ran = _run(tmp_path, monkeypatch, "restore", str(backup))
+    out = capsys.readouterr().out
+    assert "Your settings and tokens are back" in out and hbp.load(home)["owner"]["name"] == "Kari"
+    assert (home / "owner.token").read_text() == "o" * 43 + "\n"
+    assert stat.S_IMODE((home / "owner.token").stat().st_mode) == 0o600
+    assert stat.S_IMODE(home.stat().st_mode) == 0o700
+    assert "re-baseline" not in out and "Then ./hbp up." in out    # no anchors' machine: nothing to re-baseline
+    assert any("record.tar" in " ".join(c) for c in ran)
+    # Settings here are kept as they are; a folder that is no backup is said plainly.
+    hbp.save(hbp.merge(hbp.load(home), {"owner": {"name": "Kari N."}}), home)
+    _run(tmp_path, monkeypatch, "restore", str(backup))
+    assert hbp.load(home)["owner"]["name"] == "Kari N."
+    with pytest.raises(SystemExit, match="No backup at"):
+        _run(tmp_path, monkeypatch, "restore", str(tmp_path / "nothing"))
 
 
 class FailingBuild(hbp.Docker):
