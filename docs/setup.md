@@ -438,6 +438,34 @@ are set to Europe/Oslo too. The night the clocks go forward has three hours betw
 and 05:00, the night they go back five; each phase's budget is cut from what is really
 left. Moving the house is `locale.json`.
 
+## Adding a machine
+
+One command for any machine you add later — a GPU PC, a CPU PC, a second Spark:
+
+```bash
+./hbp add pc32                    # on the Spark: enrols it and prints the line to run on it
+./hbp add --join brain1.…         # on pc32, in its clone of this repository
+```
+
+On the new machine `./hbp add --join` reads what it has (cores, memory, NVIDIA GPUs),
+suggests what it can run — the senses' encoders, the teacher, an aux brain, its computer's
+internet gateway, a core shard — says why, and asks you about each; it sets up the ones you
+confirm (`./hbp setup gpu` for the encoders and the teacher, the gateway's own role) and
+prints the exact command for an aux brain or a core shard. `--roles encoders,teacher` instead
+of being asked; `--yes` takes the suggestions but never the gateway or a core shard unless
+named; `--detect` only shows. Then `./hbp up` there, and on the Spark `./hbp status` lists
+every machine, its roles and what it gives the brain (its GPU, cores and memory, its aux
+brains, its measured link).
+
+After adding memory or a machine, `./hbp grow --plan` shows the largest brain the Spark now
+allows and `./hbp grow` asks for it: the next nights grow it in steps
+([hardware.md](hardware.md#growing-the-main-brain)). A core shard (part of the main brain's
+workspace on another machine) needs a dedicated link — the direct cable between two Sparks
+— and is started from a training run ([region-parallel.md](region-parallel.md#the-core-across-machines)).
+
+Nothing joins on its own: a machine takes part only because you ran `./hbp add` on the Spark
+and on it ([distributed.md](distributed.md#boundary-first)).
+
 ## The first-day checklist
 
 In this order:

@@ -98,6 +98,44 @@ class EpisodicStore:
             setattr(self, name, new)
         self.episodes.extend([None] * (size - held))
 
+    def grow_capacity(self, capacity: int) -> int:
+        """Hold up to ``capacity`` episodes from now on (never fewer than now). Every
+        episode stays, with its vector, its visual signature and its text, and is found
+        exactly as before; a full ring is laid out oldest first, so the next episode goes
+        after the newest instead of overwriting the oldest. Memory is still taken as the
+        ring fills (``reserve``). Returns the capacity it had."""
+        before = self.capacity
+        capacity = int(capacity)
+        if capacity <= before:
+            return before
+        if self.count >= before and self.pointer:
+            # Unroll the ring: rows [pointer, capacity) are older than [0, pointer).
+            order = list(range(self.pointer, before)) + list(range(self.pointer))
+            index = torch.tensor(order, device=self.vectors.device)
+            self.vectors = self.vectors[index].clone()
+            self.visual = self.visual[index].clone()
+            self.has_visual = self.has_visual[index].clone()
+            moved: List[Optional[Episode]] = [None] * before
+            for position, row in enumerate(order):
+                episode = self.episodes[row]
+                if episode is not None:
+                    episode.index = position
+                moved[position] = episode
+            self.episodes = moved
+        self.capacity = capacity
+        self.pointer = self.count
+        return before
+
+    def shrink_capacity(self, capacity: int) -> None:
+        """Back to ``capacity`` (undoing ``grow_capacity``): what it holds beyond that, the
+        oldest, is let go."""
+        capacity = int(capacity)
+        if capacity >= self.capacity:
+            return
+        stored = sorted((e for e in self.episodes if e is not None), key=lambda e: e.timestamp)
+        self.capacity = capacity
+        self._keep_only(stored[-capacity:])
+
     def __len__(self) -> int:
         return self.count
 
@@ -273,8 +311,11 @@ class EpisodicStore:
 
     @classmethod
     def load(
-        cls, path: Union[str, Path], device: Union[str, torch.device] = "cpu"
+        cls, path: Union[str, Path], device: Union[str, torch.device] = "cpu",
+        capacity: Optional[int] = None,
     ) -> "EpisodicStore":
+        """``capacity``: at least this many (a brain whose memory grew since this file was
+        written, ``cfg.episodic_capacity``); never fewer than the file's."""
         payload = torch.load(path, map_location="cpu", weights_only=False)
         store = cls(payload["dim"], payload["capacity"], device=device,
                     identity_dim=payload.get("identity_dim"))
@@ -291,6 +332,8 @@ class EpisodicStore:
         for record in payload["episodes"]:
             store.episodes[record["index"]] = Episode(**record)
         store.count, store.pointer = payload["count"], payload["pointer"]
+        if capacity is not None and int(capacity) > store.capacity:
+            store.grow_capacity(int(capacity))
         return store
 
     def export_text(self, path: Union[str, Path], limit: int = 1000) -> None:

@@ -156,7 +156,8 @@ def main(argv=None, read=input) -> None:
                         help="may it approve helpers it wrote? They then always run contained, "
                              "without network; only where containment holds. Default on")
     parser.add_argument("--memory-budget-gb", type=float, default=None,
-                        help="the most training memory growing its core may reach")
+                        help="the most training memory growing its core may reach (measured "
+                             "on this machine; this can only lower it)")
     from brain.regionparallel.launch import add_feature_arguments
 
     add_feature_arguments(parser)    # its senses, served by the feature hosts
@@ -208,7 +209,7 @@ def main(argv=None, read=input) -> None:
 
     state = MindState.load_or_new(args.state, device)
     episodes = args.state.with_suffix(".episodes")
-    episodic = (EpisodicStore.load(episodes) if episodes.exists()
+    episodic = (EpisodicStore.load(episodes, capacity=cfg.episodic_capacity) if episodes.exists()
                 else EpisodicStore(cfg.model_dim, cfg.episodic_capacity,
                                    identity_dim=cfg.identity_dim))
     session = InteractionSession(brain, cfg, device, state=state, episodic=episodic,
@@ -244,8 +245,15 @@ def main(argv=None, read=input) -> None:
     toolbox.hidden = [p for p in (args.checkpoint.resolve().parent, args.corpora.resolve(), repo)
                       if p.exists()]
     mind.selfchange = SelfChange(repo, mode=args.self_change) if (repo / ".git").exists() else None
-    if args.memory_budget_gb:
-        mind.tuner.memory_budget_bytes = args.memory_budget_gb * 1e9
+    # The room its core has to grow, measured on this machine now (brain/growth/budget.py);
+    # --memory-budget-gb can only lower it. A conversation's /tune grows only inside it.
+    try:
+        from brain.growth import measure_config
+
+        mind.tuner.set_budget(measure_config(cfg, device, cap_gb=args.memory_budget_gb))
+        print(mind.tuner.room())
+    except Exception as error:  # noqa: BLE001 — without a budget it does not grow; it still talks
+        print(f"Room to grow not measured ({type(error).__name__}: {error}); it will not grow here.")
     held, why = containment.available()
     if args.self_change == "auto" or toolbox.self_approval:
         where = containment.choose() if not held else containment.Where(containment.HERE, why)

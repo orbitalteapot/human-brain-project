@@ -73,7 +73,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--batch-size", type=int, default=4)
     parser.add_argument("--max-forgetting", type=float, default=0.02)
     parser.add_argument("--memory-budget-gb", type=float, default=None,
-                        help="the most training memory growing its core may reach")
+                        help="the most training memory growing its core may reach (it is "
+                             "measured on this machine every night; this can only lower it)")
     parser.add_argument("--total-steps", type=int, default=TRAINING_TOTAL_STEPS)
     parser.add_argument("--device", default="auto")
     parser.add_argument("--preset", default=None)
@@ -108,11 +109,22 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if args.checkpoint.exists():
         trainer.load(args.checkpoint)
     episodes = args.state.with_suffix(".episodes")
-    episodic = EpisodicStore.load(episodes) if episodes.exists() else None
+    episodic = (EpisodicStore.load(episodes, capacity=cfg.episodic_capacity)
+                if episodes.exists() else None)
     tuner = Tuner()
     load_tuner(tuner, args.checkpoint)
-    if args.memory_budget_gb:
-        tuner.memory_budget_bytes = args.memory_budget_gb * 1e9
+    # The room it has to grow, measured on this machine tonight (brain/growth/budget.py);
+    # --memory-budget-gb can only lower it.
+    from brain.growth import measure
+
+    trainer.growth_measure = dict(batch=args.batch_size, cap_gb=args.memory_budget_gb)
+
+    def budget():
+        return measure(trainer, **trainer.growth_measure)
+
+    tuner.set_budget(budget())
+    for line in tuner.budget.lines():
+        print(line)
 
     corpus = text_root(args.corpora)
     common = dict(batch_size=args.batch_size, max_forgetting=args.max_forgetting)
@@ -122,7 +134,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         "practice": practice_phase(trainer, journal, corpus, episodic, trainer.self_model,
                                    state=args.state, logs=args.checkpoint, **common),
         "tune": tune_phase(trainer, journal, corpus, tuner, episodic, trainer.self_model,
-                           since=began, **common),
+                           since=began, measure=budget, checkpoint=args.checkpoint, **common),
     }
     connect = connect_phase(trainer, journal, corpus, since=began, **common)
     if connect is not None:

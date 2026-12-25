@@ -216,18 +216,75 @@ def consolidate_phase(trainer, journal, corpus, episodic=None, self_model=None, 
 
 
 def tune_phase(trainer, journal, corpus, tuner, episodic=None, self_model=None,
-               temperature: float = 1.0, since: Optional[int] = None, **options) -> Phase:
+               temperature: float = 1.0, since: Optional[int] = None,
+               measure: Optional[Callable[[], object]] = None, checkpoint=None,
+               record: Optional[Callable[[Dict[str, object]], None]] = None, **options) -> Phase:
     """``since``: the journal offset the night began at, so tuning trains on tonight's
-    material even after consolidation marked it (``tonight(journal)``)."""
+    material even after consolidation marked it (``tonight(journal)``).
+
+    ``measure``: the memory budget, measured now (``brain.growth.measure`` on this
+    trainer by default) — every night, so a machine with more memory raises it by
+    itself; the tuner grows only inside it.
+
+    ``checkpoint``: where the owner's growth plan is kept (``./hbp grow``,
+    ``brain/growth/owner.py``): tonight's step of it is taken first, and the round
+    trains what it added. ``record``: a growth's row for the research record."""
+    from ..growth import measure as measure_budget
     from .tuning import describe_round, tune
 
     def run(minutes: float) -> Dict[str, object]:
-        plan, why = tuner.choose(trainer.model, trainer.cfg, temperature=temperature)
+        try:
+            tuner.set_budget(measure() if measure is not None else measure_budget(trainer))
+        except Exception as error:  # noqa: BLE001 — no budget means no growth, not no night
+            tuner.budget, tuner.memory_budget_bytes = None, None
+            room = f"room to grow: not measured ({type(error).__name__}: {error})"
+        else:
+            room = tuner.room()
+        stores = [s for s in (episodic, getattr(trainer, "episodic", None)) if s is not None]
+        asked = []
+        if checkpoint is not None:
+            # The owner's growth plan, never the being's: only the owner's commands write it.
+            from ..growth.owner import tonight as owners_step
+
+            asked = owners_step(trainer, checkpoint, tuner.budget, stores, record=record, fold=False)
+        if asked:
+            plan, why = "steady", "training what the owner's growth added"
+        else:
+            plan, why = tuner.choose(trainer.model, trainer.cfg, temperature=temperature,
+                                     stores=stores)
+        grown = len(getattr(trainer, "growths", []))
         report = tune(trainer, plan, journal, corpus, episodic, self_model, minutes=minutes,
-                      since=since, **options)
+                      since=since, budget=tuner.budget, trained=asked, **options)
         if report.get("slept"):
             tuner.credit(plan, report)
-        return {"summary": describe_round(report, why), "kept": report.get("kept"), "plan": plan}
+        # Whatever grew it, the brain the night ends with must fit the budget it measured.
+        from ..growth import ops
+
+        over = ops.enforce(trainer, tuner.budget, since=grown)
+        summary = f"{describe_round(report, why)}; {room}"
+        if asked:
+            summary = ("as its owner asked, " + "; ".join(g.detail for g in asked)
+                       + f". {summary}")
+        if over:
+            report["grew"] = False
+            summary += "; over the budget, so undone: " + "; ".join(g.detail for g in over)
+        result = {"summary": summary, "kept": report.get("kept"), "plan": plan,
+                  "report": {"room_to_grow_gb": dict(tuner.last_budget).get("room_gb"),
+                             "layers_left": dict(tuner.last_budget).get("layers_left")}}
+        if asked:
+            result["growth"] = [dict(g.row(), by="the owner") for g in asked]
+        if report.get("grew") and report.get("growth"):
+            row = dict(report["growth"], by="the night", plan=plan)
+            result.setdefault("growth", []).append(row)
+            if self_model is not None and hasattr(self_model, "remember_self"):
+                self_model.remember_self(kind="growth", text=f"I grew in the night: "
+                                         f"{report['growth']['detail']}.", salience=0.6)
+            if record is not None:
+                try:
+                    record(row)
+                except Exception:  # noqa: BLE001 — the record's failure never undoes growth
+                    pass
+        return result
     return run
 
 
