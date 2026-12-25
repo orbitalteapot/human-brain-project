@@ -54,9 +54,7 @@ class Eyes:
                 rows.append((wall.a[0], wall.a[1], wall.b[0], wall.b[1], z0, z1))
                 colors.append(wall.color)
                 tags.append(wall.id)
-                kinds.append(0)
-            if wall.kind == "window":           # the glass: faint, see-through (not drawn)
-                pass
+                kinds.append(0)                 # a window's glass is see-through: not drawn
         for door in world.place.doors:
             rows.append((door.a[0], door.a[1], door.b[0], door.b[1], 0.0, DOOR_HEIGHT))
             colors.append(door.color)
@@ -148,7 +146,6 @@ class Eyes:
         mirror — ``(image, depth, glass, mirror)``."""
         from .world import FIELD_OF_VIEW
 
-        world = self.world
         self._lights = self._sources()
         fov = FIELD_OF_VIEW if fov is None else float(fov)
         f = (size / 2.0) / math.tan(fov / 2.0)

@@ -968,7 +968,7 @@ class Person:
     def _refuge(self) -> str:
         """Where to wait out of the session's room: their day's own place if it is not in
         it, else the first of ``REFUGES`` that is not."""
-        world, room = self.world, self.mode_room
+        world = self.world
         candidates = []
         planned = world.plans.get(self.routine)
         if planned is not None:
@@ -1539,7 +1539,7 @@ class Person:
         return True, Action(verb="sit", target=furniture)
 
     def _face(self, target) -> Tuple[bool, Optional[Action]]:
-        world, me = self.world, self.agent
+        me = self.agent
         tx, ty = self._point(target)
         want = math.atan2(ty - me.y, tx - me.x)
         delta = _wrap(want - me.heading)
