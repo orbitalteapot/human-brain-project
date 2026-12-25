@@ -23,7 +23,7 @@ import torch
 from .. import modalities
 from ..config import Config
 from ..curiosity import Curiosity
-from ..data.tokenizer import ByteTokenizer, tokenizer_for
+from ..data.tokenizer import tokenizer_for
 from ..memory.episodic import familiarity
 from ..memory.recollection import on_heard, on_said                       # life memory
 from ..memory import EntityStore, EpisodicStore, EventSegmenter, MindState

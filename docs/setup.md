@@ -6,7 +6,7 @@ learns language from a teacher on that GPU PC, sleeps 01:00–05:00 every night,
 you visit as a person in its world. The people of the house (Marit, Tobias, Ingrid and Nora,
 the housemate who lives there) talk through small models on **phones or small PCs**.
 Everything stays on your home network: **the being's world never reaches the internet**
-(only you, at set-up, download software, weights and assets). The one door is the being's
+(only you, at set-up, download software, weights and corpora). The one door is the being's
 own computer on the study desk: it may search and read pages through a **read-only web
 gateway** on one of your PCs, the 32 GB GPU PC by default (names stripped on the Spark first,
 every look-up in the research record; [computer.md](computer.md)). That PC's gateway is the
@@ -21,7 +21,7 @@ keys, and starts them. A machine goes from a fresh clone to running in three com
 ```bash
 git clone <this repository> ~/human-brain-project && cd ~/human-brain-project
 ./hbp setup spark        # (or world, gpu, gateway, anchors, all) asks only what it must; builds the images
-./hbp fetch              # once, with the internet: the models (and the world's assets)
+./hbp fetch              # once, with the internet: the models
 ./hbp up                 # folders, owners, tokens and keys, then everything starts
 ```
 
@@ -35,9 +35,8 @@ kept, and every boundary it drew is kept here by the containers
 *The owner's view (the Godot visit client, 1280×720), and below the being's own eyes at
 the same moment (512×512, what goes to DINOv2): it stands before the hall mirror, a red
 spot on its forehead, fair-skinned, blond and blue-eyed as the owner chose
-(`world/being.json`). Rendered in the **placeholder house** (no fetched assets, Godot's
-OpenGL renderer on the CPU under Xvfb); with `./hbp fetch` on the world PC every surface
-and piece of furniture is a CC0 scan.*
+(`world/being.json`). The house as the project draws it, rendered by Godot's full
+renderer (Forward+ on Vulkan; on a CPU here, Mesa's lavapipe under Xvfb).*
 
 ![What the being sees: itself in the mirror, the mark on its forehead](life-eye-mirror.png)
 
@@ -275,12 +274,17 @@ then every change waits for you.
 ```bash
 ./hbp setup world     # the GPU PC's name or address (visitors' speech), your library folder;
                       # its tokens: ~/.config/hbp/world-admin-token, world-being-token
-./hbp fetch           # CC0 materials, sky and furniture into the world's assets volume (2K)
+./hbp fetch           # your own files in world/realistic/assets/, if any, into the world's volume
 ./hbp up
 ```
 
 Copy `world-being-token` (and `world-admin-token`, for your tools there) to the Spark's
 `~/.config/hbp/` (`chmod 600`), then `./hbp up` on the Spark gives the life its copy.
+
+Nothing is downloaded for the house: it is drawn as the project draws it. Textures, models
+or figures of your own go in `world/realistic/assets/` ([realistic-world.md](realistic-world.md),
+"Your own files"); `./hbp fetch` copies them into the world's volume, and `./hbp compose
+restart world` shows them.
 
 **How it renders the being's eyes.** The world server renders on the GPU without a monitor:
 Xvfb gives Godot an X display and VirtualGL's EGL back end sends its OpenGL to the NVIDIA
@@ -519,3 +523,13 @@ refused (`tests/test_hbp_visit.py`); its run in the containers
 models, AppArmor (`hbp-life` compiles with Ubuntu 24.04's parser; this machine's kernel
 has no AppArmor to load it into). The rehearsal of the accounts' setup, and what
 the containers' run found, is [rehearsal.md](rehearsal.md).
+
+**On GitHub** (`.github/workflows/ci.yml`), every push and pull request runs the test suite
+on Ubuntu 24.04 with Python 3.13 and PyTorch's CPU wheels: the files that need no Godot in
+four shards, balanced by how long each file took (`scripts/ci_shards.py`, its timings in
+`scripts/ci_durations.json`, refreshed from the shards' JUnit reports with `--update`), and
+the files that run the realistic world in a Godot job of three shards, with Godot 4.4.1 fetched
+by `world/realistic/get_godot.py` from Godot's own release (its SHA-512 checked) and a display
+from `xvfb-run`. The containers (`HBP_DOCKER_TESTS=1`) run there only when started by hand
+(Actions, CI, "Run workflow"). Run one shard here as CI does:
+`OMP_NUM_THREADS=1 python -m pytest $(python scripts/ci_shards.py --shard 1 --of 4)`.

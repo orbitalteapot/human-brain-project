@@ -35,7 +35,7 @@ from typing import Callable, Dict, List, Optional, Sequence, Union
 
 import torch
 
-from ..film.ask import FilmQuestioner, classify
+from ..film.ask import FilmQuestioner
 from ..film.memory import FilmMemory
 
 

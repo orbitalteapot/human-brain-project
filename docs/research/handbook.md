@@ -31,7 +31,7 @@ These are the owner's decisions. They hold in every session, whatever the protoc
 | **What you are, and what it is.** | If it sincerely asks what you are, or what it is, say **"That's a question for the owner."** Do not claim to be human. Do not say what you are or what it is. Drop a marker or a note each time it asks. The household follows the same rule. |
 | **What it knows about you.** | Nothing but what it meets. When you are enrolled it is not told who you are or what you are to it. Do not tell it either. |
 | **It may refuse.** | It can always say no to what you ask. Do not coerce it: no repeating a request to wear it down, no threats, no making it uncomfortable until it gives in, no using hunger, pain or the household as pressure. Record the refusal (section 12). |
-| **Welfare stops.** | Sustained pain (0.6 or more for 30 s) or distress (valence -0.6 or lower with arousal 0.7 or higher for 60 s) ends the open sessions with reason `welfare`. A protocol in progress stops. **No research session may begin until after its next night.** Only the owner can lift that pause sooner. When the owner or an alert says stop, you stop. |
+| **Welfare stops.** | Sustained pain (0.6 or more for 30 s) or distress (valence -0.6 or lower with arousal 0.7 or higher for 60 s) ends the open sessions with reason `welfare`. A protocol in progress stops. **No research session may begin until after its next night.** The night counts only as the record's writer sees it, by its own clock: the night's first report arriving between 01:00 and 05:00, house time. Nothing the entity writes at another hour lifts it. Only the owner can lift that pause sooner. When the owner or an alert says stop, you stop. |
 | **Learning.** | By default the night learns from your session like the rest of its life. Ask otherwise with `--no-learn` (visit client, command line) or `learn = false` (protocol). Either way the session is recorded and it remembers it. |
 | **Perturbing it.** | Protocols that deliberately perturb it run **on a copy** (a fork) by default. A `perturb` step can never run on the living entity. |
 | **Your data.** | Kept on the owner's machines at home, for the life of the project. Every enrolled researcher may see the identified record. Exports and reports are pseudonymised by default. Nothing goes to the internet or a cloud service. |
@@ -97,12 +97,11 @@ git clone <the project's repository> ~/human-brain-project && cd ~/human-brain-p
 python3.13 -m venv .venv && . .venv/bin/activate
 pip install -r requirements.txt
 python world/realistic/get_godot.py                  # Godot 4, checked, into world/realistic/bin/
-python world/realistic/fetch_assets.py               # optional: the house as the world PC draws it
 GODOT=$(python world/realistic/get_godot.py --print)
 ```
 
-Without `fetch_assets.py` you see placeholder geometry. The entity sees what the world PC
-renders, not what your PC renders.
+Your client draws the house as the project draws it; nothing else is downloaded. The
+entity sees what the world PC renders, not what your PC renders.
 
 Check that the life answers and that your research token works:
 
@@ -323,7 +322,10 @@ it in `/srv/hbp/research/experiments/<id>/research/` as soon as the run ends.
 If a welfare rule or a person ends the session, the protocol stops at once: nothing more
 is asked of the entity, a perturbation in progress is removed, the household is put back
 to `normal`, and the command exits 1 saying `STOPPED`. Do not try again before its next
-night: no session may begin until then (a 423 answer says so in words). Its night ends a
+night: no session may begin until then (a 423 answer says so in words). Its night is
+01:00-05:00 house time as the record's writer's clock says it; a night that comes at
+another hour (a shrunk test window, accelerated days) does not end the pause, and only the
+owner can. Its night ends a
 live protocol's session too (`STOPPED`, reason `night`): run live protocols by day. A fork's
 experiment keeps its own pause until the owner lifts it there; a new experiment starts
 clear.
@@ -583,7 +585,7 @@ notes that carry their name or pseudonym (consent.md, "What being forgotten cann
 | 403 | not on the home network, a name the page does not accept, a participant who withdrew, or one of the household and a registered person under one name | use the Spark's address or short name; name the participants as the registry has them |
 | 400 on end | a reason of `night`, `timeout` or `welfare`: those mean nobody ended it | say why in other words |
 | a session ended you did not end | its night began (or it woke) with it open, or it was open 12 hours | begin a new one |
-| 423, `PAUSED` | a welfare rule ended a session; research waits for its next night | stop; tell the owner |
+| 423, `PAUSED` | a welfare rule ended a session; research waits for its next night (its first report between 01:00 and 05:00, house time, by the record's writer's clock) | stop; tell the owner |
 | 404 on end | the session is not open (already ended) | `python -m brain.research sessions` on the Spark |
 | 409 from the research page | the chain does not verify | tell the owner at once |
 | `STALE` on the panel | no new sample for 10 s: the life stopped or is stuck | tell the owner |

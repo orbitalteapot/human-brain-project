@@ -179,25 +179,52 @@ def test_the_owner_visits_walks_and_is_heard(tmp_path):
     assert ("Owner", "hello little one") in heard                           # the being heard it
 
 
+def cpu_seconds(work) -> float:
+    """Seconds of this thread's CPU that ``work()`` took: what the work costs, whatever else
+    the machine is doing. On a loaded machine the scheduler takes the CPU away for a while;
+    the wall clock counts that time, this does not (a benchmark on the wall clock measured
+    956 ticks a second, and 591, on a shared machine with a load average of 9 to 12)."""
+    began = time.thread_time()
+    work()
+    return time.thread_time() - began
+
+
+def test_the_benchmark_clock_counts_the_work_and_not_the_wait():
+    """What the scheduler does to a loaded machine, as a sleep does it: the time off the
+    CPU is not counted, the time on it is."""
+    assert cpu_seconds(lambda: time.sleep(0.3)) < 0.05
+
+    def spin(seconds: float = 0.05) -> None:
+        began = time.thread_time()
+        while time.thread_time() - began < seconds:
+            pass
+    assert cpu_seconds(spin) >= 0.05
+    assert cpu_seconds(lambda: (spin(), time.sleep(0.3))) < 0.3
+
+
 def test_the_world_runs_much_faster_than_real_time():
+    """The reference world's cost in CPU time (``cpu_seconds``): a tick with one being and
+    three people costs at most a millisecond (200 times real time: a tick is 0.2 s of its
+    life), and a 224x224 view with the mirror in it at most 150 ms."""
     world = World(seed=0, start="16:35")                       # Marit, Tobias and Ingrid all at home
     world.join("Ada")
     world.place_agent("Ada", 3.6, 2.0, math.pi)
     world.run(5)
     assert sum(p.agent.present for p in world.people.values()) == 3
-    best = 0.0
-    for _ in range(3):
-        t0 = time.perf_counter()
+
+    def ticks() -> None:
         for _ in range(1000):
             world.act("Ada", Action(turn=0.2))
-        best = max(best, 1000 / (time.perf_counter() - t0))
-    print(f"\n  {best:.0f} ticks/s with one being and three people")
+    best = max(1000 / max(cpu_seconds(ticks), 1e-9) for _ in range(3))
+    print(f"\n  {best:.0f} ticks a CPU second with one being and three people "
+          f"({best * TICK_SECONDS:.0f} times real time)")
     assert best >= 1000
     world.set_view("Ada", 224)
     world.place_agent("Ada", 6.0, 6.5, math.pi / 2)            # the mirror: two passes
-    t0 = time.perf_counter()
-    for _ in range(10):
-        world.observe("Ada")
-    ms = (time.perf_counter() - t0) / 10 * 1000
-    print(f"  {ms:.1f} ms per 224x224 view with the mirror in it")
+
+    def views() -> None:
+        for _ in range(10):
+            world.observe("Ada")
+    ms = cpu_seconds(views) / 10 * 1000
+    print(f"  {ms:.1f} CPU ms per 224x224 view with the mirror in it")
     assert ms < 150

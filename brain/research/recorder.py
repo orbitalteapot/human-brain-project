@@ -28,7 +28,7 @@ operations: ``resume`` (lift the welfare pause before the entity's next night). 
 else is refused before a byte of theirs is read. Nobody may write the rows that are the
 writer's own (``RESERVED``: ``record.open``, ``day.begin``, ``session.begin``/``end``
 other than through ``begin``/``end``, ``welfare``, ``welfare.resume``, ``forget``,
-``record.verified``): welfare rows come from the rules running here, and a ``forget`` row
+``record.verified``, ``welfare.lifted``): welfare rows come from the rules running here, and a ``forget`` row
 only from the record pass, which runs here too (below), as does the ``record.verified`` row
 that says which closed days it rewrote and walked again (``verified.py``).
 
@@ -56,6 +56,18 @@ process (``--welfare-config``, default ``<root>/welfare.toml``), so they see eve
 whoever wrote it, end sessions themselves, keep their alerts in ``<root>/alerts.jsonl``,
 and the welfare pause is enforced here: a ``begin`` while it holds is refused with
 ``ResearchPaused``, whatever the life's code says.
+
+**The pause is lifted here too, by this process's clock.** The life writes its night's
+``report`` row; whether that row is the entity's next night is decided here, as it
+arrives: only when this process's clock, on the house's wall clock (``world/locale.json``:
+Europe/Oslo), says it came inside the night (``--night-window``, ``$HBP_NIGHT_WINDOW``,
+default 01:00-05:00), after the ``welfare`` row that paused, and as the first report of
+that night, does the writer write a ``welfare.lifted`` row, which lifts it. A report at any
+other time is kept as the plain row it is, with a ``note`` saying it lifted nothing. Every
+row's time is this process's clock: the life gives none (``event`` refuses a ``t``, and a
+time in a row's data decides nothing). ``welfare.lifted`` is the writer's own row, and so
+is ``record.open``, which says the pause as the writer held it, so a restart reads it back
+from rows the life cannot write (``record.pause_of``).
 
 **The protocol.** Each message is a 4-byte big-endian length, then that many bytes of
 UTF-8 JSON (one object). A request is ``{"op": ..., <arguments>}``; a request larger than
@@ -132,9 +144,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple, Union
 
-from .record import (DEFAULT_ROOT, GENESIS, RESUME, ParticipantRefused, ResearchPaused,
-                     ResearchRecord, Verdict, _clean, file_mode, list_sessions, private_folder,
-                     provenance, shared_with_group, verify)
+from .record import (DEFAULT_ROOT, GENESIS, LIFTED, NIGHT_ENV, NIGHT_WINDOW, RESUME, HouseNight,
+                     ParticipantRefused, ResearchPaused, ResearchRecord, Verdict, _clean, file_mode,
+                     list_sessions, private_folder, provenance, shared_with_group, verify)
 
 PathLike = Union[str, Path]
 
@@ -160,10 +172,11 @@ IDLE_SECONDS = 3600.0
 #: owner's account has ``ADMIN_CLIENTS`` places of its own.
 MAX_CLIENTS = 16
 ADMIN_CLIENTS = 4
-#: Rows only the writer writes: welfare rows come from the rules running here, sessions
+#: Rows only the writer writes: welfare rows come from the rules running here, the pause is
+#: lifted here (by its next night, judged by this process's clock, or the owner), sessions
 #: open and close through ``begin``/``end``, forgetting runs with the writer stopped.
 RESERVED = frozenset({"record.open", "day.begin", "session.begin", "session.end", "welfare",
-                      RESUME, "forget", "record.verified"})
+                      RESUME, LIFTED, "forget", "record.verified"})
 WRITES = frozenset({"event", "begin", "end", "mark", "note", "resume", "replay"})
 ADMIN = frozenset({"resume", "forget"})
 _HEADER = struct.Struct(">I")
@@ -353,7 +366,11 @@ class Recorder:
     else is refused. ``credentials(conn)`` gives a connection's (pid, uid, gid) — the
     kernel's (``SO_PEERCRED``) unless a test injects its own. ``welfare``: attach the
     welfare rules (``welfare_config``, default ``<root>/welfare.toml``). ``check_chain``:
-    check the chain it continues as it starts (``chain``: the verdict, None until then)."""
+    check the chain it continues as it starts (``chain``: the verdict, None until then).
+    ``night_window``: the entity's night on the house's wall clock (``HouseNight``:
+    default ``$HBP_NIGHT_WINDOW``, else 01:00-05:00, in ``world/locale.json``'s zone): a
+    night's report lifts the welfare pause only when this process's ``clock`` says it
+    arrived inside it (``record.py``, "The night that lifts it")."""
 
     def __init__(self, root: PathLike, socket_path: PathLike, life_uids: Iterable[int],
                  admin_uids: Iterable[int] = (), welfare: bool = True,
@@ -362,7 +379,8 @@ class Recorder:
                  idle_seconds: float = IDLE_SECONDS, io_seconds: float = IO_SECONDS,
                  max_request: int = MAX_REQUEST, socket_mode: int = 0o666,
                  credentials: Callable[[socket.socket], Tuple[int, int, int]] = peer_credentials,
-                 check_chain: bool = True, deposits_max: int = DEPOSITS_MAX_BYTES):
+                 check_chain: bool = True, deposits_max: int = DEPOSITS_MAX_BYTES,
+                 night_window: Optional[str] = None):
         self.root = Path(root)
         self.deposits_max = int(deposits_max)
         self.socket_path = Path(socket_path)
@@ -378,7 +396,8 @@ class Recorder:
         self.socket_mode = socket_mode
         self.credentials = credentials
         self.clock = clock
-        self.record = ResearchRecord(self.root, clock=clock)
+        self.night = HouseNight.configured(night_window)
+        self.record = ResearchRecord(self.root, clock=clock, night=self.night)
         self.monitor = None
         try:
             if welfare:
@@ -628,7 +647,8 @@ class Recorder:
                 if writes and not peer.opened:
                     record.event("record.open", {"pid": peer.pid, "uid": peer.uid,
                                                  "host": socket.gethostname(), "via": "recorder",
-                                                 "role": peer.role, "provenance": peer.provenance})
+                                                 "role": peer.role, "provenance": peer.provenance,
+                                                 "paused": record.paused})
                     peer.opened = True
                 result = handler(peer, request)
                 reply: Dict[str, Any] = {"ok": True, "result": result}
@@ -665,6 +685,7 @@ class Recorder:
                 "shared": shared_with_group(self.root),
                 "writer": {"pid": os.getpid(), "uid": os.getuid() if hasattr(os, "getuid") else None},
                 "allowed": {"life": sorted(self.life_uids), "admin": sorted(self.admin_uids)},
+                "night": str(self.night),
                 "chain": self.chain.describe() if self.chain is not None else "being checked"}
 
     def _op_event(self, peer: Peer, request: Dict[str, Any]) -> Dict[str, Any]:
@@ -1268,7 +1289,8 @@ def _serve(args) -> int:
     try:
         recorder = Recorder(args.root, args.socket, life, admin, welfare=not args.no_welfare,
                             welfare_config=args.welfare_config, socket_mode=int(args.socket_mode, 8),
-                            deposits_max=parse_size(args.deposits_max) if args.deposits_max else DEPOSITS_MAX_BYTES)
+                            deposits_max=parse_size(args.deposits_max) if args.deposits_max else DEPOSITS_MAX_BYTES,
+                            night_window=args.night_window)
     except (ValueError, OSError, RecordLocked) as error:     # a welfare.toml mistake is a ValueError
         print(f"The record's writer did not start: {error}", file=sys.stderr)
         return 1
@@ -1286,8 +1308,8 @@ def _serve(args) -> int:
     shared = "shared with its readers' group" if shared_with_group(args.root) else "owner-only"
     print(f"[recorder] writing {args.root} ({shared}) for uid(s) {sorted(life)} (the life) and "
           f"{sorted(admin)} (the owner) on {args.socket}; welfare "
-          f"{'watched here' if recorder.monitor is not None else 'NOT watched (--no-welfare)'}",
-          flush=True)
+          f"{'watched here' if recorder.monitor is not None else 'NOT watched (--no-welfare)'}; "
+          f"its night {recorder.night} by this process's clock", flush=True)
     try:
         recorder.serve_forever()
     finally:
@@ -1308,7 +1330,8 @@ def _status(args) -> int:
         hello = record.hello
         print(json.dumps({"root": hello.get("root"), "you": {"uid": hello.get("uid"), "role": hello.get("role")},
                           "writer": hello.get("writer"), "allowed": hello.get("allowed"),
-                          "welfare": hello.get("welfare"), "shared": hello.get("shared"),
+                          "welfare": hello.get("welfare"), "night": hello.get("night"),
+                          "shared": hello.get("shared"),
                           # As the writer found it when it started (the rows since are not in it):
                           # "python -m brain.research --root ROOT verify" checks it now.
                           "chain when it started": hello.get("chain"),
@@ -1362,6 +1385,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         parser.add_argument("--socket-mode", default="666",
                             help="the socket's mode, octal (default 666: anyone may connect; the "
                                  "peer's account decides)")
+        parser.add_argument("--night-window", default=os.environ.get(NIGHT_ENV) or NIGHT_WINDOW,
+                            help="the entity's night on the house's wall clock (world/locale.json's "
+                                 f"zone), HH:MM-HH:MM (default ${NIGHT_ENV}, else {NIGHT_WINDOW}): a "
+                                 "night's report lifts the welfare pause only when it arrives inside "
+                                 "it by this process's clock; give the life's --window")
         return _serve(parser.parse_args(argv))
     if command == "resume":
         parser.add_argument("--reason", required=True, help="why, in words (kept in the record)")

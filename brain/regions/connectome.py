@@ -55,7 +55,7 @@ from __future__ import annotations
 import contextlib
 import math
 from dataclasses import dataclass
-from typing import Dict, Iterable, Iterator, List, Optional, Sequence, Set, Tuple
+from typing import Dict, Iterable, Iterator, List, Optional, Set, Tuple
 
 import torch
 import torch.nn as nn
@@ -209,9 +209,6 @@ class Connectome(nn.Module):
 
     def sources_used(self) -> Set[str]:
         return {unkey(name)[0] for name in self.pathways if name not in self._silent}
-
-    def targets_fed(self) -> Set[str]:
-        return {unkey(name)[1] for name in self.pathways if name not in self._silent}
 
     @contextlib.contextmanager
     def silenced(self, names: Iterable[str]) -> Iterator[None]:

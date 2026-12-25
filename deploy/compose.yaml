@@ -142,6 +142,9 @@ services:
       HOME: /srv/hbp/record
       HBP_OWNER_UID: ${HBP_OWNER_UID:?the owner's uid}
       HBP_DEPOSITS_MAX: ${HBP_DEPOSITS_MAX:-}
+      # The entity's night as the writer judges a night's report (default 01:00-05:00, the
+      # house's time): the same window as the life's --window (brain/research/record.py).
+      HBP_NIGHT_WINDOW: ${HBP_NIGHT_WINDOW:-}
     volumes:
       - record:/srv/hbp/research
       - record-sock:/run/hbp-record

@@ -27,13 +27,15 @@ attends over what it saw and what was said with one mechanism.
 
 from __future__ import annotations
 
-import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import List, Optional, Tuple
 
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+
+# One RMSNorm for the core and the brain (fp32 statistics, a learned scale).
+from ..nn import RMSNorm
 
 # One layer's cache: (keys, values), each [B, n_kv_heads, T, head_dim].
 LayerCache = Tuple[torch.Tensor, torch.Tensor]
@@ -88,22 +90,6 @@ class CoreConfig:
     def effective_context(self) -> int:
         """Context length after RoPE scaling — how much film can be in view at once."""
         return int(self.max_position * self.rope_scaling)
-
-
-class RMSNorm(nn.Module):
-    def __init__(self, dim: int, eps: float = 1e-5):
-        super().__init__()
-        self.eps = eps
-        self.weight = nn.Parameter(torch.ones(dim))
-
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        # Computed in fp32 regardless of the activation dtype: the mean of squares
-        # over a few thousand channels overflows bf16's mantissa long before it
-        # overflows its exponent, and the resulting norm is visibly wrong.
-        dtype = x.dtype
-        x = x.float()
-        x = x * torch.rsqrt(x.pow(2).mean(-1, keepdim=True) + self.eps)
-        return (x * self.weight.float()).to(dtype)
 
 
 class RotaryEmbedding(nn.Module):

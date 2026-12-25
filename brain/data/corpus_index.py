@@ -31,7 +31,7 @@ import os
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence, Tuple, Union
+from typing import Dict, List, Optional, Tuple, Union
 
 INDEX_NAME = ".corpus_index.json"
 SUPPORTED = {".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v"}
@@ -192,20 +192,6 @@ def build(
             index.save(index_path(root))
     index.save(index_path(root))
     return index
-
-
-def load_or_build(root: Union[str, Path], rebuild: bool = False) -> CorpusIndex:
-    """The cached index, rebuilt if the file count no longer matches."""
-    root = Path(root)
-    path = index_path(root)
-    if not rebuild and path.exists():
-        try:
-            index = CorpusIndex.load(path)
-        except (ValueError, OSError):
-            index = None
-        if index is not None and len(index.entries) == len(walk(root)):
-            return index
-    return build(root, existing=None)
 
 
 def cached_paths(root: Union[str, Path]) -> Optional[List[Path]]:

@@ -91,7 +91,6 @@ The standard library only (``http.client``, ``html.parser``, ``urllib.robotparse
 from __future__ import annotations
 
 import argparse
-import gzip
 import hashlib
 import http.client
 import ipaddress

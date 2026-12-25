@@ -47,7 +47,7 @@ path stays clear, as swept), on the roof and on the bare trees, snow falling in 
 shower; the trees bare from November to April, in leaf from May (a lighter green), in
 autumn colours from late September. Without a date it is summer, as the house was drawn.
 
-![The placeholder house in winter: 21 January, a flag day, 22 cm of snow, noon](house-winter.png)
+![The house in winter: 21 January, a flag day, 22 cm of snow, noon](house-winter.png)
 
 ![The same in summer: 15 July, the pennant flying](house-summer.png)
 
@@ -67,15 +67,17 @@ drawn white in winter light: the sun is warm only near the horizon (Oslo's Janua
 8° up, is white), the snow's own colour is a near-white with a soft sheen, and lying snow
 turns a share of the sky's ambient a cool blue-white, so its shade is blue-grey, not beige.
 
-These are the **placeholder** house, rendered here under Xvfb on the CPU (llvmpipe, the
-compatibility renderer, `quality medium`) with nothing fetched, by `python
-scripts/house_pictures.py --xvfb` (`scripts/house_pictures.gd` places the cameras): every surface is a
-placeholder (`assets.gd`; the panelling, floorboards and cladding are patterns drawn at
-start, so even unfetched they read as boards). On the world PC `fetch_assets.py` fetches CC0
-textures for these roles too (`wall_panel`, `floor_pine`, `wall_cladding`, `trim_white`,
-`fence_white`, `roof_dark`, `snow`), and with SDFGI and auto-exposure the same scenes look
-far better. A role the day's variation swaps (`--vary`) is drawn with the swapped
-material; one it keeps as drawn keeps the house's look.
+This is the house as the project draws it, rendered by Godot's full renderer (Forward+ on
+Vulkan, `--quality high`: SDFGI, SSAO, SSIL, soft shadows), the one a world PC draws with on
+its GPU from a desktop (`./hbp setup world --display`), but run here on a CPU (Mesa's
+lavapipe, under Xvfb), by `python scripts/house_pictures.py --xvfb`
+(`scripts/house_pictures.gd` places the cameras). Every surface is the house's own (`assets.gd`: each role's colour and roughness, and the
+panelling, floorboards and cladding drawn as patterns at start); nothing is downloaded.
+Textures of the owner's own for these roles (`wall_panel`, `floor_pine`, `wall_cladding`,
+`trim_white`, `fence_white`, `roof_dark`, `snow`), if they register any
+(`docs/realistic-world.md`, "Your own files"), take their place. A role the day's variation
+swaps (`--vary`) is drawn with the swapped material; one it keeps as drawn keeps the
+house's look.
 
 ## Varying the designed house
 
@@ -128,13 +130,13 @@ What the light changes is **what is seen**, never the logic: the reference world
 level, waking and needs are those of the house as drawn. The curtains are drawn in the
 realistic world only (visual: sight and light in the logic pass the window as before).
 
-**Materials** are swapped among the fetched CC0 sets: `fetch_assets.py` fetches, beside
-each role the house uses, alternatives for the variation (`floor_wood_dark`,
-`floor_oak`, `floor_carpet`, `floor_tiles_dark`, `wall_paint`, `wall_paint_warm`,
-`wall_wallpaper`, `wall_exterior_brick`, `wall_exterior_wood`, `fabric_wool`,
-`fabric_velvet`, `fabric_linen`, `wood_oak`, `wood_walnut`). An alternative that was not
-fetched is drawn with the fetched texture of its role, coloured like the alternative;
-with nothing fetched, the placeholders' colours vary.
+**Materials** are swapped among the house's own: beside each role the house uses, it
+draws alternatives for the variation (`floor_wood_dark`, `floor_oak`, `floor_carpet`,
+`floor_tiles_dark`, `wall_paint`, `wall_paint_warm`, `wall_wallpaper`,
+`wall_exterior_brick`, `wall_exterior_wood`, `fabric_wool`, `fabric_velvet`,
+`fabric_linen`, `wood_oak`, `wood_walnut`), each with its own colour and roughness. Where
+the owner registered a texture of their own for a role but not for its alternative, the
+alternative is drawn with that texture, coloured like the alternative.
 
 **Furniture moves within its room and never blocks.** Each movable piece tries up to 8
 seeded displacements and takes the first that keeps it inside its room, clear of the

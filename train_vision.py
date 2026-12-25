@@ -15,7 +15,6 @@ os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 import argparse
 from pathlib import Path
 
-import torch
 from torch.utils.data import DataLoader
 
 from brain.data import MediaWindowDataset

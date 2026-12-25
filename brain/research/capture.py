@@ -812,7 +812,8 @@ class Capture:
 
 
 def open_capture(root, state_hz: float = STATE_HZ, log: Callable[[str], None] = print,
-                 token: bool = True, welfare: bool = False, socket=None) -> Capture:
+                 token: bool = True, welfare: bool = False, socket=None,
+                 night: Optional[str] = None) -> Capture:
     """Open the record at ``root`` for writing (``RecordLocked`` if another process
     writes it) and, for a life, make its API token if there is none yet. ``welfare``:
     attach the welfare rules to it (``brain/research/welfare.py``; ``<root>/welfare.toml``
@@ -821,7 +822,10 @@ def open_capture(root, state_hz: float = STATE_HZ, log: Callable[[str], None] = 
     ``socket``: the record's writer process (``recorder.py``) writes it instead; ``root``
     is then this process's own research folder (the token's). Its errors
     (``recorder.RECORDER_ERRORS``) say why it did not answer or refused. A writer that
-    watches no welfare rules is refused when ``welfare`` is asked (``ValueError``)."""
+    watches no welfare rules is refused when ``welfare`` is asked (``ValueError``).
+
+    ``night``: the life's night window (``--window``), which a record written here judges
+    a night's report by (``record.HouseNight``); the writer process keeps its own."""
     if socket:
         from .record import private_folder
         from .recorder import RemoteRecord
@@ -838,7 +842,9 @@ def open_capture(root, state_hz: float = STATE_HZ, log: Callable[[str], None] = 
         except BaseException:
             record.close()
             raise
-    record = ResearchRecord(root)
+    from .record import HouseNight
+
+    record = ResearchRecord(root, night=HouseNight.configured(night))
     try:
         if token:
             research_token(root)

@@ -289,13 +289,29 @@ def test_goals_are_checked_and_invalid_ones_refused():
     host.close()
 
 
-def test_a_slow_model_never_holds_the_world():
+@pytest.mark.parametrize("tick_cost", [0.0, 0.02], ids=["idle", "loaded"])
+def test_a_slow_model_never_holds_the_world(tick_cost):
+    """``loaded``: every tick takes 20 ms more, as on a machine busy with other work."""
     world = World(start="18:05", seed=0)
+    if tick_cost:
+        act = world.act
+
+        def slowly(*args, **kwargs):
+            time.sleep(tick_cost)
+            return act(*args, **kwargs)
+        world.act = slowly
     world.join("Ada")
     nora = world.agent("Nora")
     world.place_agent("Ada", nora.x + 1.0, nora.y - 0.3, math.pi)
-    model = ScriptedModel(lambda prompt: {"say": "Sorry, I was miles away.", "goal": {"do": "go", "to": "bedroom"}},
-                          delay=1.5)
+    # The model answers only when the test lets it (within 30 s): the world's 100 ticks are
+    # lived while it thinks, however long the machine takes over them (a model that took
+    # 1.5 s against a loop that had to finish sooner depended on the machine's load).
+    answer = threading.Event()
+
+    def slow(prompt):
+        answer.wait(30.0)
+        return {"say": "Sorry, I was miles away.", "goal": {"do": "go", "to": "bedroom"}}
+    model = ScriptedModel(slow)
     host = host_in(world, {"Nora": model})
     world.act("Ada", Action(say="Nora, where is the ball?"))
     world.act("Ada", Action())
@@ -303,11 +319,12 @@ def test_a_slow_model_never_holds_the_world():
     assert host.busy() and "says to you" in model.calls[0][-1]["content"]
     t0 = time.monotonic()
     heard = live(world, host, 100, settle=False)
-    assert time.monotonic() - t0 < 1.5                                 # the world did not wait
-    assert host.busy()
+    assert time.monotonic() - t0 < 20.0                                # the world did not wait (30 s)
+    assert host.busy() and world.tick >= 102                           # it lived on while she thought
     # The template answered from her beliefs when the model had not, and her routine went on.
     assert any("ball" in text and "living room" in text for _, text in heard), heard
     assert world.person("Nora").doing == "nora_home" and world.person("Nora").goal is None
+    answer.set()                                                       # her model answers now: too late
     host.settle(10.0)
     world.step()
     host.pump()
