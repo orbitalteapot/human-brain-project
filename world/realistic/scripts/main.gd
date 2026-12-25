@@ -5,7 +5,7 @@
 #   godot --path world/realistic -- --local            (server and visit client in one window)
 #   godot --path world/realistic -- --replay DIR [--from T --to T] [--speed X]   (scripts/replay.gd)
 #
-# Server options: --bind ADDR --start HH:MM --day N --speed X --seed N --no-people --weather
+# Server options: --bind ADDR --start HH:MM --day N --date YYYY-MM-DD --speed X --seed N --no-people --weather
 #   --hide-reflections --quality low|medium|high|ultra --placeholders --assets DIR --no-view
 #   --sun reference|solar --latitude L --longitude L --mind URL --mind-model NAME --mind-key-env VAR
 #   --asr URL --scenario NAME --scenario-options JSON --admin-token TOKEN --admin-token-file PATH
@@ -73,6 +73,7 @@ func _ready() -> void:
 		"clock": str(args.get("clock", "real")),
 		"start": str(args.get("start", "07:00")),
 		"day": int(args.get("day", 1)),
+		"date": str(args.get("date", "")),          # a simulated clock's first date (YYYY-MM-DD)
 		"speed": float(args.get("speed", 1.0)),
 		"seed": int(args.get("seed", 0)),
 		"people": not args.has("no_people"),

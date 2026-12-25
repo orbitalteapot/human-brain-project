@@ -36,6 +36,7 @@ var sky
 var mind
 var tick = 0
 var clock_mode = "sim"
+var sim_first_date := ""        # a simulated clock's first date (--date), "" for none (world/locale.py)
 var sim_seconds = 7.0 * 3600.0
 var real_start_day = 0
 var speed = 1.0
@@ -93,6 +94,7 @@ func setup(options: Dictionary) -> void:
 	var start = str(opts.get("start", "07:00")).split(":")
 	sim_seconds = (int(opts.get("day", 1)) - 1) * 86400.0 + int(start[0]) * 3600.0 + (int(start[1]) if start.size() > 1 else 0) * 60.0
 	real_start_day = int(Time.get_unix_time_from_system() / 86400.0)
+	sim_first_date = str(opts.get("date", ""))
 	can_render = DisplayServer.get_name() != "headless"
 	eyes_enabled = can_render and not bool(opts.get("no_view", false))
 	skills = Skills.new()
@@ -214,7 +216,26 @@ func day() -> int:
 	return int(floor(seconds() / 86400.0)) + 1
 
 
+# The calendar date in the house, as the reference world's ``date``: the real clock's today; a
+# simulated clock's first date (--date) moved on by its days; "" for a simulated clock given
+# none (it keeps no calendar). scripts/calendar.gd says what the day is in Norway.
+func date_string() -> String:
+	if clock_mode == "real":
+		return Time.get_date_string_from_system()
+	if sim_first_date == "":
+		return ""
+	var p := sim_first_date.split("-")
+	var first := int(Time.get_unix_time_from_datetime_dict({"year": int(p[0]), "month": int(p[1]),
+		"day": int(p[2]), "hour": 12, "minute": 0, "second": 0}))
+	return Time.get_date_string_from_unix_time(first + (day() - 1) * 86400)
+
+
 func day_of_year() -> int:
+	if clock_mode == "sim" and sim_first_date != "":
+		var d := date_string().split("-")
+		var start = Time.get_unix_time_from_datetime_dict({"year": int(d[0]), "month": 1, "day": 1})
+		var today = Time.get_unix_time_from_datetime_dict({"year": int(d[0]), "month": int(d[1]), "day": int(d[2])})
+		return int((today - start) / 86400) + 1
 	if clock_mode == "real":
 		var d = Time.get_date_dict_from_system()
 		var start = Time.get_unix_time_from_datetime_dict({"year": d["year"], "month": 1, "day": 1})

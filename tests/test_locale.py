@@ -65,3 +65,33 @@ def test_the_world_keeps_a_date_when_its_clock_has_one():
     fixed = dt.datetime(2027, 5, 17, 9, 30)
     real = World(seed=0, clock="real", now=lambda: fixed)
     assert real.date == dt.date(2027, 5, 17)
+
+
+def test_godot_keeps_the_same_calendar_and_date():
+    """scripts/calendar.gd says of every day of two years what world/locale.py says, and a
+    Godot world given --date keeps the date as the reference world does."""
+    import subprocess
+    from pathlib import Path
+
+    from test_realistic_world import GODOT, PROJECT
+
+    if GODOT is None:
+        pytest.skip("no Godot 4.3+ binary (set GODOT_BIN or run get_godot.py)")
+    first = dt.date(2026, 1, 1)
+    dates = [first + dt.timedelta(days=n) for n in range(2 * 365)]
+    done = subprocess.run([GODOT, "--headless", "--path", str(PROJECT), "--script",
+                           str(Path(__file__).with_name("godot_calendar_checks.gd")), "--",
+                           ",".join(d.isoformat() for d in dates)], capture_output=True, text=True, timeout=300)
+    said = done.stdout + done.stderr
+    assert "SCRIPT ERROR" not in said, said[-3000:]
+    line = next(x for x in done.stdout.splitlines() if x.startswith("CHECKS "))
+    out = json.loads(line[len("CHECKS "):])
+    for d in dates:
+        want = [{"english": o.english, "norwegian": o.norwegian, "public": o.public} for o in observances(d)]
+        assert out["days"][d.isoformat()] == want, d
+        assert out["seasons"][d.isoformat()] == season(d), d
+    assert out["easter"] == {str(y): easter(y).isoformat() for y in range(2024, 2031)}
+    world = World(seed=0, start="23:00", date="2026-12-24")
+    first_day = [world.date.isoformat(), world.date.timetuple().tm_yday]
+    world.set_time(1.0, day=2)
+    assert out["world"] == first_day + [world.date.isoformat(), world.date.timetuple().tm_yday]
