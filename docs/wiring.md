@@ -62,7 +62,7 @@ What was wrong, how it is fixed, and the test that follows the deployment to it:
 | **The world's token refusals were checked four ways.** The same check was written inline in the two clients, the visitor and the server. | one function, `world.join_tokens.refused_for_token` (and `token_refusal` to make one) | `test_wiring::test_every_client_and_the_server_ask_one_function_whether_a_token_was_refused` |
 | **Its weaknesses survey never read its body or its memory** (built, not reached). `register_probe` had no caller. | the night's improve phase registers the mirror mark test and who-said-what (`brain/eval/probes.py`), each only for a brain that has a body or a life memory, each looking at the survey's deadline before every item | `test_improve` (two tests) |
 | **`live.py --autonomous` did nothing** (built, not reached; documented as working). It set `session.autonomy`, which nothing read. | its loop runs while nobody speaks, on the page server's own loop (`brain/autonomy/loop.py` `unprompted`, `drive`); an awake-time consolidator nothing ever ran is gone, and the docs say its learning is the night's | `tests/test_autonomy.py` |
-| **`neutral_tokens` said the selfhood evaluation used it** (documented, missing). Nothing did. | its docstring and `docs/architecture.md` say what is and is not run | (Open) |
+| **`neutral_tokens` said the selfhood evaluation used it** (documented, missing). Nothing did. | the self-state ablation runs it on the brain: `brain/eval/selfstate.py`, in `selfcheck.py` and the daily battery, with a preregistered threshold | `tests/test_selfstate.py`, `test_research_protocols` |
 
 ## The capabilities, one by one
 
@@ -147,7 +147,7 @@ Paths are `file:line`. `hbp` is the `./hbp` script; `compose` is `deploy/compose
 
 | Capability | Deployed path | Status |
 |---|---|---|
-| Whether its self-state changes what it does (the ablation, "causal efficacy") | `brain/eval/selfhood.py` `causal_efficacy` scores given numbers; `brain/selfhood/system.py` `neutral_tokens` is the control; nothing runs the ablation on a brain | **Documented but missing** (now said so in `docs/architecture.md`; Open) |
+| Whether its self-state changes what it does (the ablation, "causal efficacy") | `entry` battery (`clock.py --at 05:30` → `brain.research.protocol battery`, the standard measures) → `brain/research/batteries.py` `selfstate` → `brain/eval/selfstate.py` `measure` (`neutral_tokens` and another moment's self-state on the same moments; the policy's draws, a permutation test, p < 0.05 and at least 5% of its choices changed) → its `measure` row → `brain/research/milestones.toml` `self_state_drives` and its trajectory; `selfcheck.py` loads the brain and runs it; preregistered: `studies/self-state/plan.toml`, `protocols/self-state.toml` | **Wired, but only unit-tested** (was documented but missing): `tests/test_selfstate.py` (untrained brains at chance, a policy built to read its self tokens above it, deterministic under a seed, `selfcheck.py`, its milestone), `test_research_protocols` (the battery's row in the record, the protocol's three arms on a fork) |
 
 ## Open
 
@@ -168,9 +168,6 @@ What is left, and what it would take:
   learns without its teacher. `./hbp check` now says so on the Spark. Setting it by itself
   would take `./hbp pair` or `./hbp add` reading the GPU PC's card and writing the
   Spark's preset (that part of `./hbp` is being changed by other work).
-* **The ablation.** Running the same moments with the real self-state and with
-  `neutral_tokens`, scoring the policy's choices with `causal_efficacy`, as a measure in
-  `selfcheck.py` (it would need the brain loaded, which `selfcheck.py` does not do now).
 * **The robot.** No role runs `--world robot:...`; a `robot` role would start the bridge
   and its safety layer beside the life ([robot.md](robot.md)).
 * **The feature hosts are not checked while the life runs.** `system_check.py` cannot

@@ -314,10 +314,11 @@ experiments/<id>/              never committed (/experiments/ in .gitignore; --e
 | `drift` | its self-state on fixed words, channel by channel, and the rise of its sense of disturbance under each kind of perturbation (`brain/eval/drift.py`) | 1.3 | 186 | 96 |
 | `memory` | the life-memory system on a simulated life: forgetting curve, who said what, where things are, recognition (`brain/eval/memory.py`) | 5.9 | 0 | 0 |
 | `embodied` | mirror mark, contingency, agency, ownership in held-out rooms (`brain/eval/embodied.py`) | 6.9 | 879 | 0 |
+| `selfstate` | whether its self-state drives its choices: the same moments with its real, neutral and another moment's self tokens, its policy's draws compared (`brain/eval/selfstate.py`; `arm` runs one arm, for `protocols/self-state.toml`) | 0.5 | 119 | 119 |
 | `practice` | N questions practised as turns (changes the fork); not in the standard battery | | | |
 
-The standard battery (`protocols/standard-battery.toml`) is the first six with their default
-arguments: **31.7 s on the tiny test brain** (64 wide, one thread), 3,610 passes through the
+The standard battery (`protocols/standard-battery.toml`) is the first seven with their default
+arguments (`selfstate` added since the timing below, about half a second more): **31.7 s on the tiny test brain** (64 wide, one thread), 3,610 passes through the
 workspace and 4,934 through the speech head. Measured in a fork of a tiny life on a shared,
 heavily loaded 4-core machine (several test suites running at once), so they read high.
 Every `measure` row carries its own `seconds`: the real figures on the Spark are in the

@@ -10,7 +10,7 @@ description = """
 Every standard measure, once, on a fork of the newest checkpoint: awareness (held-out
 injection, privileged self-knowledge, self-recognition, attribution), self and other on
 structures it never practised, every domain it can be scored on, drift, the memory system,
-and the embodied tests. Nothing is learned from it.
+the embodied tests, and whether its self-state drives its choices. Nothing is learned from it.
 """
 learn = false
 seed = 0
@@ -42,6 +42,10 @@ name = "memory"
 [[steps]]
 do = "measure"
 name = "embodied"
+
+[[steps]]
+do = "measure"
+name = "selfstate"
 
 [[steps]]
 do = "end"

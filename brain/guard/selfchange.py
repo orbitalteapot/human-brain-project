@@ -91,8 +91,10 @@ PROTECTED: Tuple[str, ...] = (
     "brain/research/",            # the research record and the researchers' tools
     "research/",                  # the record itself
     "protocols/",                 # what researchers do with it, and the daily battery
+    "studies/",                   # the preregistered plans its measures are judged by
     "experiments/",               # forks of it and their records
     "scripts/enrol_owner.py",     # enrols researchers' voices and faces, under their consent
+    "scripts/measure_faces.py",   # decides whether its eyes' encoder knows the household's faces
     # Who may reach its page and approve its tools: the owner's page token, the home-network
     # and origin checks (docs/security-review.md M10). A self that could edit these could
     # open the page that approves its own tools.
@@ -287,7 +289,8 @@ def protection_reason(path: str) -> str:
                         "brain/agency/practice", "system_check", "deploy/")):
         return "it guards its nights and scores its practice"
     if path.startswith(("brain/eval/", "tests/", "selfcheck.py", "brain/selfhood/interoception",
-                        "brain/research/", "research/", "protocols/", "experiments/")):
+                        "brain/research/", "research/", "protocols/", "studies/", "experiments/",
+                        "scripts/measure_faces")):
         return "it is how it is measured"
     if path.startswith(("brain/guard/", "brain/agency/tools")):
         return "it is the gate and the sandbox"

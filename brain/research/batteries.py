@@ -27,6 +27,10 @@ memory         the life-memory system on a simulated life: forgetting curve, who
                (``brain/eval/memory.py``; measures the code it remembers with)
 embodied       a body's self: mirror mark test, contingency, agency, ownership     standard
                (``brain/eval/embodied.py``; only a brain with the scene modality)
+selfstate      whether its self-state drives its choices: the same moments with     standard
+               its real self tokens, neutral ones and another moment's, its policy's
+               choices compared, a permutation test, a fixed threshold
+               (``brain/eval/selfstate.py``)
 practice       it practises N checkable questions as turns (this changes the fork:  protocols
                its policy logs them) and its accuracy and calibration per family
 =============  ==================================================================  ========
@@ -307,6 +311,27 @@ def _embodied_summary(result: Dict[str, Any]) -> Dict[str, Any]:
             for name in ("mark", "contingency", "agency", "ownership")}
 
 
+# ------------------------------------------------------------------ selfstate
+def _selfstate(ctx: Context, args: Dict[str, Any]) -> Dict[str, Any]:
+    from ..eval.selfstate import measure as ablate
+    from ..eval.selfstate import measure_arm
+
+    texts = list(args["moments"]) if args["moments"] else None
+    if args["arm"] in (None, "", "all"):
+        return ablate(ctx.session, texts, draws=int(args["draws"]), permutations=int(args["permutations"]),
+                      seed=ctx.seed)
+    return measure_arm(ctx.session, str(args["arm"]), texts, draws=int(args["draws"]),
+                       permutations=int(args["permutations"]), seed=ctx.seed)
+
+
+def _selfstate_summary(result: Dict[str, Any]) -> Dict[str, Any]:
+    from ..eval.selfstate import summary
+
+    if "arm" in result:
+        return {k: result.get(k) for k in ("arm", "verdict", "observed", "tv", "p", "moments")}
+    return summary(result)
+
+
 # ------------------------------------------------------------------ practice
 def _practice(ctx: Context, args: Dict[str, Any]) -> Dict[str, Any]:
     from ..agency.practice import material_from_mind, practice_items, practise, summarize
@@ -347,6 +372,9 @@ BATTERIES: Dict[str, Battery] = {
     "embodied": Battery(
         "embodied", "1", ("brain/eval/embodied.py",),
         {"episodes": 4, "plumbing": False, "rooms": "reference"}, _embodied, _embodied_summary),
+    "selfstate": Battery(
+        "selfstate", "1", ("brain/eval/selfstate.py", "brain/selfhood/system.py", "brain/eval/selfhood.py"),
+        {"moments": None, "draws": 32, "permutations": 1000, "arm": "all"}, _selfstate, _selfstate_summary),
     "practice": Battery(
         "practice", "1", ("brain/agency/practice.py",), {"count": 20}, _practice, _practice_summary,
         note="changes the fork: it practises", standard=False),

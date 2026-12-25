@@ -82,6 +82,21 @@ def test_the_owners_toolchain_and_test_collection_are_protected(repo, path):
     assert files == [] and ("protected" in why or "plain path" in why), why
 
 
+@pytest.mark.parametrize("path, reason", [
+    ("brain/eval/selfstate.py", "it is how it is measured"),
+    ("studies/self-state/plan.toml", "it is how it is measured"),
+    ("protocols/self-state.toml", "it is how it is measured"),
+    ("scripts/measure_faces.py", "it is how it is measured"),
+    ("selfcheck.py", "it is how it is measured"),
+])
+def test_its_new_measures_are_out_of_its_reach(repo, path, reason):
+    from brain.guard.selfchange import protection_reason
+
+    assert is_protected(path) and protection_reason(path) == reason
+    files, why = touched(repo, _new_file(repo, path))
+    assert files == [] and "protected" in why, why
+
+
 def test_its_own_code_and_tests_still_pass_the_gate(repo):
     for path in ("brain/helpers2.py", "tests/self/test_mine.py", "brain/agency/new_skill.py"):
         files, why = touched(repo, _new_file(repo, path))

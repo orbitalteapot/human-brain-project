@@ -288,7 +288,7 @@ comes free from the being's own next moment, and each with a measurement:
 | Module | What it does | Trained by | Measured by |
 |---|---|---|---|
 | [`interoception`](../brain/selfhood/interoception.py) | Its own state as **workspace tokens** | the workspace objectives | gradient must reach the encoder |
-| [`affect`](../brain/selfhood/affect.py) | Valence/arousal from appraisal | prosody measured from the waveform | ablation must change behaviour (the scorer exists; no measure runs the ablation on a brain yet) |
+| [`affect`](../brain/selfhood/affect.py) | Valence/arousal from appraisal | prosody measured from the waveform | ablation must change behaviour: its self tokens neutralised and shuffled on the same moments, its choices compared (`brain/eval/selfstate.py`, in `selfcheck.py` and the daily battery; [introspection.md](introspection.md#does-its-self-state-drive-its-choices)) |
 | [`metacognition`](../brain/selfhood/metacognition.py) | Confidence in its own answer | whether it was actually right | AUROC vs chance 0.5 |
 | [`agency`](../brain/selfhood/agency.py) | What its own attention changed | the state it actually arrived in | control ≈ 0 where actions don't matter |
 | [`self_model`](../brain/selfhood/self_model.py) | Autobiography and capability | its own scored history | recall across a restart |
@@ -339,7 +339,7 @@ signal carries nothing, and it is worth acting on rather than waiting out.
 | Report validity gap | 0.0 | it is confabulating |
 | Source memory | 0.5 | no self/world boundary |
 | Continuity | 1/candidates | it has states but no history |
-| Causal efficacy | p > 0.05 | the module is decoration — delete it (scored by `causal_efficacy`; not yet run on a brain by `selfcheck.py`: [wiring.md](wiring.md#open)) |
+| Causal efficacy | p > 0.05, or under 5% of its choices changed | the module is decoration — delete it (the self-state ablation on the brain: `brain/eval/selfstate.py`, run by `selfcheck.py` and the daily battery) |
 | Curiosity gain | p > 0.05 | learning progress is not informative |
 
 ### What this is not
