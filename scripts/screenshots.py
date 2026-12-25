@@ -60,8 +60,28 @@ def launch(godot: str, args, xvfb: bool, log: Path) -> subprocess.Popen:
     if xvfb:
         command = (["xvfb-run", "-a", "-s", "-screen 0 1280x720x24"] + command
                    + ["--rendering-driver", "opengl3"])
+    # Its own process group: under xvfb-run, Godot and Xvfb are its children, and stopping
+    # it must stop them too (stop()).
     return subprocess.Popen(command + ["--"] + list(args), stdout=log.open("w"),
-                            stderr=subprocess.STDOUT)
+                            stderr=subprocess.STDOUT, start_new_session=True)
+
+
+def stop(process: subprocess.Popen) -> None:
+    """Stop a launched process and everything in its group (xvfb-run's Godot and Xvfb)."""
+    import signal
+
+    try:
+        os.killpg(process.pid, signal.SIGTERM)
+    except (ProcessLookupError, PermissionError):
+        return
+    try:
+        process.wait(10)
+    except subprocess.TimeoutExpired:
+        pass
+    try:
+        os.killpg(process.pid, signal.SIGKILL)          # whatever of the group is still there
+    except (ProcessLookupError, PermissionError):
+        pass
 
 
 def main(argv=None) -> int:
@@ -133,12 +153,8 @@ def main(argv=None) -> int:
         world.close()
     finally:
         for process in (visit, server):
-            if process is not None and process.poll() is None:
-                process.terminate()
-                try:
-                    process.wait(10)
-                except subprocess.TimeoutExpired:
-                    process.kill()
+            if process is not None:
+                stop(process)
     return 0
 
 
