@@ -26,18 +26,20 @@ items it never practises where the family has such structures:
   score conversation records (chance ~0).
 
 Each item is answered from the same starting state (restored before every item), by its
-own likelihood (``practice.answer``), so a measurement leaves it as it was. A survey given
-a ``deadline`` looks at the time between items and stops when it has come, whatever the
-brain's size: it takes the families in turn, an item of each, so a survey cut short has
-scored nearly as many items of every family (``Survey.scored``, ``Survey.cut``), and each
-score says on how many items it stands. A measurement after a means is limited to the items
-the one before it scored (``limits``), and before and after are compared on the items both
-scored (:func:`paired`), never on different ones. Where it has
+own likelihood (``practice.answer``), so a measurement leaves it as it was. Where it has
 a helper for a family, the helper is called on the question (contained, through its
 toolbox) and, if what the helper returns is exactly one of the options, that is its
 answer — using a tool is reading what the tool said. A helper that does not apply
 returns nothing and the answer is its own. Items are generated from a seed per domain,
 so the same seed gives the same items: before and after are **paired**.
+
+**A survey keeps to its time.** Given a ``deadline`` it looks at the time between items
+and stops when it has come, whatever the brain's size. It takes the families in turn, an
+item of each, so a survey cut short has scored nearly as many items of every family
+(``Survey.scored``, ``Survey.cut``, ``Survey.coverage``), and each score says on how many
+items it stands. A measurement after a means is limited to the items the one before it
+scored (``limits``), and before and after are compared on the items both scored
+(:func:`paired`), never on different ones.
 
 **The judgement** (:func:`judge`). A means is tried on a *target* domain, and the same
 measurement is taken of a *control* domain it was not aimed at, before and after. The
@@ -299,7 +301,8 @@ class Score:
 
     def only(self, keys: Sequence[str]) -> "Score":
         """This measurement on ``keys`` alone, in their order: value and n recomputed."""
-        place = {key: i for i, key in enumerate(self.keys())}
+        mine = self.keys()
+        place = {key: i for i, key in enumerate(mine)}
         picks = [place[key] for key in keys if key in place]
         outcomes = [self.outcomes[i] for i in picks]
         confidences = [self.confidences[i] for i in picks] if self.confidences else []
@@ -308,7 +311,7 @@ class Score:
         else:
             value = sum(outcomes) / len(outcomes) if outcomes else self.chance
         return dataclasses.replace(self, value=value, n=len(picks), outcomes=outcomes,
-                                   confidences=confidences, items=[self.keys()[i] for i in picks])
+                                   confidences=confidences, items=[mine[i] for i in picks])
 
 
 def paired(before: Score, after: Score) -> Tuple[Score, Score]:
