@@ -19,6 +19,7 @@ raised before, so callers that caught those keep working.
 from __future__ import annotations
 
 import contextlib
+import os
 from typing import Callable, Iterator, Optional, Sequence, TypeVar
 
 T = TypeVar("T")
@@ -32,6 +33,11 @@ class NotFetched(OSError, ValueError):
 
 
 def fetch_command(name: str) -> str:
+    """How the owner fetches ``name``. In the containers (``HBP_CONTAINER``) the models volume
+    is read-only to everything that loads from it: ``./hbp fetch`` on the host fills it."""
+    if os.environ.get("HBP_CONTAINER"):
+        # Callers put the command in backticks: this closes the first and opens the last.
+        return f"./hbp fetch` on the host, outside the containers; it runs `scripts/fetch_models.py {name}"
     return f"python scripts/fetch_models.py {name}"
 
 

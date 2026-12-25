@@ -797,10 +797,16 @@ func _make_ui() -> void:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
+var _markup: RegEx = null
+
+
 func _log(text: String) -> void:
 	if chat_log != null:
 		chat_log.append_text(text + "\n")
-	print(text.replace("[b]", "").replace("[/b]", "").replace("[i]", "").replace("[/i]", ""))
+	# The terminal gets the words without the talk log's markup ([b], [i], [color=...]).
+	if _markup == null:
+		_markup = RegEx.create_from_string("\\[/?(b|i|u|color)(=[^\\]]*)?\\]")
+	print(_markup.sub(text, "", true))
 
 
 # ------------------------------------------------------------- the owner's voice --

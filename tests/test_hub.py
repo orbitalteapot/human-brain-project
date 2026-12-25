@@ -47,6 +47,17 @@ def no_network(monkeypatch):
     return calls
 
 
+def test_in_the_containers_the_owner_is_told_to_run_hbp_fetch(monkeypatch):
+    """The life's log, in its container, names the owner's command (./hbp fetch on the host:
+    the models volume is read-only in there), and still the script it runs."""
+    monkeypatch.setenv("HBP_CONTAINER", "1")
+    said = f"fetch it once with `{hub.fetch_command(ABSENT)}`"
+    assert "`./hbp fetch` on the host" in said and f"`scripts/fetch_models.py {ABSENT}`" in said
+    assert said.count("`") == 4
+    monkeypatch.delenv("HBP_CONTAINER")
+    assert hub.fetch_command(ABSENT) == f"python scripts/fetch_models.py {ABSENT}"
+
+
 def test_a_model_not_fetched_is_refused_from_the_cache_without_a_connection(no_network):
     from huggingface_hub import constants
     from transformers import AutoConfig, AutoTokenizer

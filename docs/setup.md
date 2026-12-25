@@ -150,10 +150,14 @@ cp world-being-token world-admin-token ~/.config/hbp/    # from the world PC (be
 ./hbp up              # then ./hbp status, ./hbp logs life -f, ./hbp check
 ```
 
-`setup` asks four things: **your name** (as you will tell it to the life), **the world
-PC** (its name or address on the home network), **the anchors' other machine** (Enter
-for later) and **the gateway PC** (`--gateway`: the PC that runs its computer's gateway, the
-32 GB GPU PC; Enter for later, and its computer has no connection until then). Everything else has a default you can give on its command line
+`setup` asks five things: **your name** (as you will tell it to the life), **the world
+PC** (its name or address on the home network), **the anchors' other machine** (a NAS or
+another PC that keeps the record's daily fingerprint; Enter for later, then `./hbp setup spark
+--anchors HOST`), **the gateway PC** (`--gateway`: the PC that runs its computer's gateway, the
+32 GB GPU PC; Enter for later, and its computer has no connection until then) and **this
+Spark's name or address** (Enter for its host name); on one machine, `all`, only your name,
+the anchors' machine and this machine's name. Set up again, it asks none of them again: an
+option changes one. Everything else has a default you can give on its command line
 (`./hbp setup --help`): the preset (`--preset spark-donor`), its senses (`--modalities
 text,hearing,scene`, add `,vision` to see), more options for `run_life.py` (`--life-args`),
 your visitor name in the world (`--avatar Owner`, the name it listens to for being named).
@@ -383,7 +387,31 @@ brain.research.anchor push --root /srv/hbp/research --key /srv/hbp/record/.ssh/h
 
 `./hbp setup all` on one GPU machine with enough memory for the brain, the world and the
 hosts: the world and the GPU hosts join the life's internal network, so it reaches them
-there; nothing else changes.
+there; nothing else changes. It asks your name, the anchors' machine and this machine's name
+on the home network (no world PC: the world is here).
+
+**Without a GPU: the first day rehearsed on one machine.** Before the real machines (or to
+learn the commands on any Linux box with Docker), the whole first day runs on the CPU, with
+the tiny brain and stand-ins for what needs a GPU or the models. As a fresh owner did it
+([rehearsal.md](rehearsal.md), "A fresh owner's first day, in containers"):
+
+```bash
+./hbp setup all --preset cpu --modalities text,scene --asr-args=--stand-in \
+    --life-args "--accelerated-days 2 --day-steps 2 --beings 1 --accelerated-night-minutes 0.2 --self-change propose"
+./hbp enrol --voice me.wav      # no ./hbp fetch: the tiny brain needs no model
+./hbp up
+```
+
+What differs from the real machines: CPU images (chosen where Docker has no NVIDIA runtime)
+take PyTorch from PyTorch's CPU index (`--torch-index pypi` where that cannot be reached: a
+larger image); the tiny brain (`--preset cpu`, 17M: the plumbing, not learning) needs no
+donor and no teacher, so `./hbp fetch` is skipped (on `all` it would download the GPU PC's
+models, about 20 GB, that nothing here uses); the ASR host is a stand-in (typed words reach
+the life, spoken ones are not understood); an accelerated day is two steps of one being,
+not 200 of four; the self-change gate proposes rather than testing a change itself (its
+whole test suite in the sandbox would hold the CPU for long). Everything else, the record,
+the boundaries, `./hbp check`, the visit, the people's registry, the welfare pause, `./hbp
+update`, `backup` and `restore`, is the real thing.
 
 ## Phones and small PCs: the people's models
 
@@ -475,7 +503,8 @@ In this order:
    (`chmod 600`). Fill each person's `mind` in `~/.config/hbp/household.json` and `./hbp up`
    again; `./hbp logs world` says who talks through which model.
 2. **Phones / small PCs**: `llama-server --host 0.0.0.0` (or Ollama).
-3. **Spark**: `./hbp setup spark` (with `--gateway gpupc`), `./hbp fetch`, `./hbp up`. It prints the anchor key's
+3. **Spark**: `./hbp setup spark` (with `--gateway gpupc`), `./hbp fetch`, then enrol yourself
+   (step 7: its first `./hbp up` is its first moment), then `./hbp up`. It prints the anchor key's
    line, and registers you as the owner with a join token of your own
    (`~/.config/hbp/owner.token`, for step 10). Copy the visitors file it wrote
    (`~/.config/hbp/visitors.json`) to the world PC's `~/.config/hbp/` and run `./hbp visitors
@@ -491,11 +520,14 @@ In this order:
    `system_check.py` inside the containers, a fix under each red). Then cut each off the
    internet, the gateway PC's gateway excepted: `./hbp offline --apply` (or at the router);
    `./hbp check` says "closed".
-7. **Enrol the owner** on the Spark, before its first day, so it knows you from its first
-   moment: record 10–30 s of yourself speaking on your PC (`arecord -d 20 -f S16_LE -r 16000
-   me.wav`), copy it to the Spark, then `./hbp enrol --voice me.wav` (`scripts/enrol_owner.py`
-   as the life, in its container, with the life stopped: your name, your visitor name, your
-   voice's print). Then `./hbp up`.
+7. **Enrol the owner** on the Spark, before its first day (before its first `./hbp up`, step
+   3), so it knows you from its first moment: record 10–30 s of yourself speaking on your PC
+   (`arecord -d 20 -f S16_LE -r 16000 me.wav`), copy it to the Spark, then `./hbp enrol --voice
+   me.wav` (`scripts/enrol_owner.py` as the life, in its container, with the life stopped: your
+   name, your visitor name, your voice's print). Then `./hbp up`. Enrolled later, it knows you
+   from then on: `./hbp enrol` stops the life first and says to start it again. Your voice's
+   print needs the GPU PC's feature host (step 4); until then it knows your voice by its
+   signature, and says so: enrol again once the GPU PC is up.
 8. **Its infancy**: `./hbp logs life -f` prints each accelerated step;
    `living in real time (2 accelerated day(s) behind it)` when it moves into the world.
 9. Open `http://spark:8080/mind`: its body, needs, regions and thoughts, live (the page
@@ -618,7 +650,11 @@ refused (`tests/test_hbp_visit.py`); its run in the containers
 (`tests/test_containers.py`) was not. Not run here: a GPU, arm64, NGC images, the real
 models, AppArmor (`hbp-life` compiles with Ubuntu 24.04's parser; this machine's kernel
 has no AppArmor to load it into). The rehearsal of the accounts' setup, and what
-the containers' run found, is [rehearsal.md](rehearsal.md).
+the containers' run found, is [rehearsal.md](rehearsal.md). There too: a new owner's first
+day as this page writes it, on one CPU machine as an ordinary account in the `docker` group,
+from `git clone` to `./hbp restore` (the tiny brain named in the world, a researcher let in,
+paused by the welfare rule, forgotten, the owner's commit merged into the life's clone, a
+backup restored), with what it found and what changed.
 
 **On GitHub** (`.github/workflows/ci.yml`), every push and pull request runs the test suite
 on Ubuntu 24.04 with Python 3.13 and PyTorch's CPU wheels: the files that need no Godot in

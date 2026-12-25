@@ -18,6 +18,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tarfile
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -292,6 +293,498 @@ def test_withdraw_refuses_while_the_life_runs(tmp_path, monkeypatch):
     assert code == 1
 
 
+# ------------------------------------------------------------------ a fresh owner's first day (docs/rehearsal.md)
+def _asking(monkeypatch, answers=None):
+    """Every question setup asks, answered as a person would (Enter: the default)."""
+    asked = []
+
+    def ask(question, default="", yes=False, required=False):
+        asked.append(question)
+        for start, answer in (answers or {}).items():
+            if question.startswith(start):
+                return answer
+        return default
+
+    monkeypatch.setattr(hbp, "ask", ask)
+    return asked
+
+
+def test_setup_again_asks_nothing_it_has_asked_before(tmp_path, monkeypatch):
+    asked = _asking(monkeypatch, {"Your name": "Kari Nordmann"})
+    _run(tmp_path, monkeypatch, "setup", "all", "--no-build", "--cpu", "--owner-uid", "1000")
+    assert [q.split(":")[0].split(" (")[0] for q in asked] == [
+        "Your name, as you will tell it to the life", "The anchors' other machine",
+        "This machine's name or address on the home network"]
+    assert "NAS" in asked[1] and "Enter for none yet" in asked[1]        # what it is, for a newcomer
+    # Setup again (to change the life's options, as docs/operations.md says): nothing is asked,
+    # an anchors' machine left for later included.
+    asked.clear()
+    _run(tmp_path, monkeypatch, "setup", "all", "--no-build", "--life-args", "--accelerated-days 1")
+    assert asked == []
+    cfg = hbp.load(tmp_path / "hbp")
+    assert cfg["spark"]["anchors"] == "" and cfg["spark"]["life_args"] == "--accelerated-days 1"
+    # The option gives it later, and takes it away again.
+    _run(tmp_path, monkeypatch, "setup", "all", "--no-build", "--anchors", "nas.lan")
+    assert hbp.load(tmp_path / "hbp")["spark"]["anchors"] == "nas.lan" and asked == []
+    _run(tmp_path, monkeypatch, "setup", "all", "--no-build", "--anchors", "")
+    assert hbp.load(tmp_path / "hbp")["spark"]["anchors"] == "" and asked == []
+    # A Spark of its own: the gateway PC left for later is not asked again either.
+    asked.clear()
+    _run(tmp_path / "s", monkeypatch, "setup", "spark", "--no-build", "--cpu", "--owner-uid", "1000",
+         "--world", "worldpc")
+    assert any(q.startswith("The PC that runs its computer's gateway") for q in asked)
+    asked.clear()
+    _run(tmp_path / "s", monkeypatch, "setup", "spark", "--no-build", "--life-args=--fast")
+    assert asked == []
+    # A world PC set up again is not asked for the GPU PC's ASR host either.
+    asked.clear()
+    _run(tmp_path / "w", monkeypatch, "setup", "world", "--no-build", "--cpu", "--owner-uid", "1000")
+    assert len(asked) == 1 and "ASR" in asked[0]
+    _run(tmp_path / "w", monkeypatch, "setup", "world", "--no-build", "--people")
+    assert len(asked) == 1
+
+
+def test_setup_again_builds_nothing_when_the_images_are_there(tmp_path, monkeypatch, capsys):
+    built, ran = [], []
+
+    class Quiet(hbp.Docker):                      # a Docker that runs nothing, and is not a dry run
+        def run(self, command, check=True, input=None, capture=False, cwd=None):
+            ran.append(list(command))
+            return subprocess.CompletedProcess(command, 0, "", "")
+
+        def output(self, command, check=True):
+            return ""
+
+    monkeypatch.setenv("HBP_HOME", str(tmp_path / "hbp"))
+    monkeypatch.setattr(hbp, "Docker", Quiet)
+    monkeypatch.setattr(hbp, "build", lambda *a, **k: built.append(k))
+    monkeypatch.setattr(hbp, "missing_images", lambda cfg, docker: ["hbp:cpu"])
+    assert hbp.main(["setup", "all", "--yes", "--owner-name", "Kari", "--cpu", "--owner-uid", "1000"]) == 0
+    assert len(built) == 1
+    monkeypatch.setattr(hbp, "missing_images", lambda cfg, docker: [])
+    assert hbp.main(["setup", "all", "--life-args", "--accelerated-days 1"]) == 0
+    assert len(built) == 1 and "not built again" in capsys.readouterr().out
+    assert any("provision-spark" in c for c in ran)          # provisioned all the same
+    assert hbp.main(["setup", "all", "--torch-index", "pypi"]) == 0      # what goes into them: built
+    assert len(built) == 2
+
+
+def test_enrol_says_what_comes_next_whether_the_life_ran_or_not(tmp_path, monkeypatch, capsys):
+    _run(tmp_path, monkeypatch, "setup", "all", "--yes", "--owner-name", "Kari", "--no-build", "--cpu",
+         "--owner-uid", "1000")
+    voice = tmp_path / "me.wav"
+    voice.write_bytes(b"RIFF")
+    capsys.readouterr()
+    _, ran = _run(tmp_path, monkeypatch, "enrol", "--voice", str(voice))          # before its first up
+    assert "Then: ./hbp up (it knows you from its first moment)" in capsys.readouterr().out
+    assert not any(" stop " in " ".join(c) + " " for c in ran)
+    assert any("scripts/enrol_owner.py" in c and "--avatar" in c for c in ran)
+    monkeypatch.setattr(hbp, "running", lambda *a: True)
+    _, ran = _run(tmp_path, monkeypatch, "enrol", "--voice", str(voice))
+    out = capsys.readouterr().out
+    assert "Stopping the life" in out and "Start it again: ./hbp up" in out
+    assert any(c[-3:] == ["stop", "coordinator", "life"] for c in ran)
+
+
+def test_in_the_containers_the_registry_says_the_owners_next_command_not_a_path(tmp_path, monkeypatch, capsys):
+    """participants add, token and withdraw run in the record's container, where the join
+    token's path and the visitors file are inside a volume: they say ./hbp's commands."""
+    sys.path.insert(0, str(REPO))
+    from brain.research.participants import main as participants
+
+    common = ["--root", str(tmp_path / "research"), "--visitors-file", str(tmp_path / "visitors.json")]
+    monkeypatch.setenv("HBP_CONTAINER", "1")
+    assert participants(common + ["add", "Anna", "--role", "researcher", "--consent-version", "2"]) == 0
+    out = capsys.readouterr().out
+    assert "`./hbp participants handover R01 DIR`" in out and "copy that to the world PC" not in out
+    assert participants(common + ["token", "R01"]) == 0
+    out = capsys.readouterr().out
+    assert "`./hbp participants handover R01 DIR`" in out and "join/R01.token" not in out
+    assert participants(common + ["visitors"]) == 0
+    assert "Copy it to the world PC" not in capsys.readouterr().out             # ./hbp says where it went
+    monkeypatch.delenv("HBP_CONTAINER")
+    assert participants(common + ["add", "Bo", "--role", "researcher", "--consent-version", "2"]) == 0
+    assert "copy that to the world PC" in capsys.readouterr().out          # the accounts' way, as before
+
+
+def test_handover_says_how_the_researcher_visits(tmp_path, capsys):
+    cfg, home, record, world, docker = _owner_world(tmp_path, "spark")
+    docker.run(hbp.record_command(cfg, home, [*hbp.participants_base(), "add", "Anna Berg", "--role", "researcher",
+                                              "--consent-version", "2"], interactive=False))
+    (record / ".token").write_text("r" * 48 + "\n")             # the research token (provisioning's)
+    capsys.readouterr()
+    assert hbp.handover(cfg, home, docker, ["R01", str(tmp_path / "out")]) == 0
+    out = capsys.readouterr().out
+    assert "./hbp visit worldpc --name 'Anna Berg' --token DIR/R01.token --research http://spark:8080" in out
+    assert (tmp_path / "out" / "R01.token").read_text().strip() == (record / "join" / "R01.token").read_text().strip()
+    cfg["roles"] = ["all"]                                    # the world is here: they visit this machine
+    hbp.handover(cfg, home, docker, ["R01", str(tmp_path / "out")])
+    assert "./hbp visit spark --name 'Anna Berg'" in capsys.readouterr().out
+
+
+def test_setup_says_what_comes_next_the_first_time_and_after(tmp_path, monkeypatch, capsys):
+    _asking(monkeypatch, {"Your name": "Kari"})
+    _run(tmp_path, monkeypatch, "setup", "all", "--no-build", "--cpu", "--owner-uid", "1000")
+    out = capsys.readouterr().out
+    assert "./hbp fetch" in out and "./hbp enrol --voice me.wav" in out and out.index("enrol") < out.index("./hbp up")
+    _run(tmp_path, monkeypatch, "setup", "all", "--no-build", "--life-args", "--accelerated-days 1")
+    out = capsys.readouterr().out
+    assert "Next: ./hbp up" in out and "./hbp fetch" not in out
+    # A world PC has no one to enrol.
+    _run(tmp_path / "w", monkeypatch, "setup", "world", "--no-build", "--cpu", "--owner-uid", "1000", "--asr", "")
+    assert "enrol" not in capsys.readouterr().out
+
+
+def test_after_up_the_anchors_key_comes_with_what_to_do_with_it(tmp_path, capsys):
+    home = tmp_path / "hbp"
+    home.mkdir()
+    (home / "anchor-key.pub").write_text("ssh-ed25519 AAAAkey hbp-record@spark anchors\n")
+    (home / "world-being-token").write_text("b" * 48)
+    cfg = _cfg("all", spark={"anchors": ""})
+    hbp.say_after_up(cfg, home)
+    out = capsys.readouterr().out
+    assert "No anchors' machine yet" in out and "./hbp setup anchors --key 'ssh-ed25519 AAAAkey" in out
+    assert "./hbp setup all --anchors HOST" in out
+    cfg["spark"]["anchors"] = "nas.lan"
+    hbp.say_after_up(cfg, home)
+    assert "No anchors' machine yet" not in capsys.readouterr().out
+
+
+def test_a_second_backup_the_same_day_goes_beside_the_first_and_is_the_owners(tmp_path, monkeypatch, capsys):
+    _run(tmp_path, monkeypatch, "setup", "all", "--yes", "--owner-name", "Kari", "--no-build", "--cpu",
+         "--owner-uid", "1000:1000")
+    _, ran = _run(tmp_path, monkeypatch, "backup", str(tmp_path / "backups"))
+    _run(tmp_path, monkeypatch, "backup", str(tmp_path / "backups"))
+    made = sorted(p.name for p in (tmp_path / "backups").iterdir())
+    assert len(made) == 2 and made[0] == f"hbp-{dt.date.today().isoformat()}" and made[1].startswith(made[0] + "-")
+    assert all(stat.S_IMODE((tmp_path / "backups" / m).stat().st_mode) == 0o700 for m in made)
+    tars = [c for c in ran if c[:3] == ["docker", "run", "--rm"] and "/backup" in " ".join(c)]
+    assert tars and all("chown 1000:1000 /backup/" in c[-1] and "chmod 0600" in c[-1] for c in tars)
+    with tarfile.open(tmp_path / "backups" / made[0] / "settings.tar") as tar:
+        assert "hbp/hbp.json" in tar.getnames()
+
+
+def test_restore_on_a_new_machine_brings_the_settings_back_first(tmp_path, monkeypatch, capsys):
+    home = tmp_path / "hbp"
+    _run(tmp_path, monkeypatch, "setup", "all", "--yes", "--owner-name", "Kari", "--no-build", "--cpu",
+         "--owner-uid", "1000:1000")
+    (home / "owner.token").write_text("o" * 43 + "\n")
+    os.chmod(home / "owner.token", 0o600)
+    _run(tmp_path, monkeypatch, "backup", str(tmp_path / "backups"))
+    backup = next((tmp_path / "backups").iterdir())
+    (backup / "record.tar").write_bytes(b"")                     # the volumes' archives (a dry run writes none)
+    shutil.rmtree(home)                                          # the disk was lost: no settings here
+    capsys.readouterr()
+    _, ran = _run(tmp_path, monkeypatch, "restore", str(backup))
+    out = capsys.readouterr().out
+    assert "Your settings and tokens are back" in out and hbp.load(home)["owner"]["name"] == "Kari"
+    assert (home / "owner.token").read_text() == "o" * 43 + "\n"
+    assert stat.S_IMODE((home / "owner.token").stat().st_mode) == 0o600
+    assert stat.S_IMODE(home.stat().st_mode) == 0o700
+    assert "re-baseline" not in out and "Then ./hbp up." in out    # no anchors' machine: nothing to re-baseline
+    assert any("record.tar" in " ".join(c) for c in ran)
+    # Settings here are kept as they are; a folder that is no backup is said plainly.
+    hbp.save(hbp.merge(hbp.load(home), {"owner": {"name": "Kari N."}}), home)
+    _run(tmp_path, monkeypatch, "restore", str(backup))
+    assert hbp.load(home)["owner"]["name"] == "Kari N."
+    with pytest.raises(SystemExit, match="No backup at"):
+        _run(tmp_path, monkeypatch, "restore", str(tmp_path / "nothing"))
+
+
+def test_a_withdrawal_writes_the_visitors_file_again_as_the_records_account(tmp_path, monkeypatch, capsys):
+    _run(tmp_path, monkeypatch, "setup", "all", "--yes", "--owner-name", "Kari", "--no-build", "--cpu",
+         "--owner-uid", "1000")
+    capsys.readouterr()
+    _, ran = _run(tmp_path, monkeypatch, "participants", "withdraw", "R01", "--yes")
+    words = [" ".join(c) for c in ran]
+    at = next(i for i, w in enumerate(words) if " withdraw R01 " in w + " ")
+    assert " owner run python -m brain.research.participants" in words[at]          # the owner's container
+    after = [w for w in words[at + 1:] if "record-tool run" in w]
+    assert after and after[0].endswith(" visitors")                                # then the record's account
+    out = capsys.readouterr().out
+    assert "./hbp visitors" not in out and "Then: ./hbp up" in out
+    # The registry's own words, in the owner's container where the record is read-only.
+    sys.path.insert(0, str(REPO))
+    import errno as errno_
+    from brain.research import participants as P
+
+    common = ["--root", str(tmp_path / "research"), "--visitors-file", str(tmp_path / "visitors.json")]
+    assert P.main(common + ["add", "Anna", "--role", "researcher", "--consent-version", "2"]) == 0
+    capsys.readouterr()
+
+    real = P.write_visitors_file
+
+    def read_only(*a, **k):                  # the record pass writes it (in the writer); main's own write fails
+        if sys._getframe(1).f_code.co_name == "main":
+            raise OSError(errno_.EROFS, "Read-only file system", "/srv/hbp/research/visitors.json.tmp")
+        return real(*a, **k)
+
+    monkeypatch.setattr(P, "write_visitors_file", read_only)
+    monkeypatch.setenv("HBP_CONTAINER", "1")
+    monkeypatch.chdir(tmp_path)                                    # the life's stores' defaults: here
+    monkeypatch.delenv("HBP_EXPERIMENTS", raising=False)
+    P.main(common + ["withdraw", "R01", "--yes"])
+    out = capsys.readouterr().out
+    assert "./hbp writes it again without them" in out and "Errno 30" not in out
+
+
+class TakenVolumes(hbp.Docker):
+    """Every volume exists and holds something: a running deployment."""
+
+    def __init__(self):
+        super().__init__(dry=False)
+
+    def run(self, command, check=True, input=None, capture=False, cwd=None):
+        self.ran.append(list(command))
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    def output(self, command, check=True):
+        self.ran.append(list(command))
+        return "checkpoints\n" if "ls -A /v | head -1" in command else ""
+
+
+def test_restore_refuses_a_living_deployment_before_it_stops_anything(tmp_path, monkeypatch):
+    _run(tmp_path, monkeypatch, "setup", "all", "--yes", "--owner-name", "Kari", "--no-build", "--cpu",
+         "--owner-uid", "1000:1000")
+    backup = tmp_path / "hbp-2026-12-25"
+    backup.mkdir()
+    for volume in ("life-home", "record"):
+        (backup / f"{volume}.tar").write_bytes(b"")
+    docker = TakenVolumes()
+    monkeypatch.setattr(hbp, "Docker", lambda dry=False, verbose=False: docker)
+    monkeypatch.setattr(hbp, "missing_images", lambda cfg, d: [])
+    with pytest.raises(SystemExit, match="nothing stopped: hbp_life-home, hbp_record hold a life already"):
+        hbp.main(["restore", str(backup)])
+    assert not any(c[-1:] == ["stop"] for c in docker.ran)
+    docker.ran.clear()
+    assert hbp.main(["restore", str(backup), "--force"]) == 0
+    words = [" ".join(c) for c in docker.ran]
+    stop = next(i for i, w in enumerate(words) if w.endswith(" stop"))
+    created = [i for i, w in enumerate(words) if w.startswith("docker volume create")]
+    assert created and stop < created[0]
+    assert "--label com.docker.compose.project=hbp --label com.docker.compose.volume=life-home hbp_life-home" \
+        in words[created[0]]
+
+
+class FailingBuild(hbp.Docker):
+    """A docker whose builds fail, as a build that could not fetch torch does (``fail``: the
+    image whose build fails; every build by default)."""
+
+    def __init__(self, fail=""):
+        super().__init__(dry=True)
+        self.fail = fail
+
+    def run(self, command, check=True, input=None, capture=False, cwd=None):
+        self.ran.append(list(command))
+        code = 1 if command[:2] == ["docker", "build"] and self.fail in command[-1] else 0
+        if check and code:
+            raise AssertionError("build() must look at the code itself")
+        return subprocess.CompletedProcess(command, code, "", "")
+
+
+def test_the_worlds_image_is_built_on_the_code_free_stage(monkeypatch):
+    """A new commit changes only the code: the world's X, VirtualGL and Godot are on the hbp
+    image's deps stage (hbp-deps:VARIANT), so ./hbp update does not fetch them again."""
+    monkeypatch.setattr(hbp, "bundle", lambda repo, dest, dirty=False: "c0ffee")
+    docker = hbp.Docker(dry=True)
+    hbp.build(_cfg("all", variant="cpu"), docker, ["spark", "world", "gpu"])
+    builds = [c for c in docker.ran if c[:2] == ["docker", "build"]]
+    tags = [c[c.index("-t") + 1] for c in builds]
+    assert tags == ["hbp:cpu-next", "hbp-deps:cpu-next", "hbp-world:cpu-next"]
+    assert builds[1][builds[1].index("--target") + 1] == "deps"
+    assert "HBP_DEPS_IMAGE=hbp-deps:cpu-next" in builds[2] and "HBP_IMAGE=hbp:cpu-next" in builds[2]
+    # Only when all are built does each take its name.
+    assert [c[2:] for c in docker.ran if c[:2] == ["docker", "tag"]] == [
+        ["hbp:cpu-next", "hbp:cpu"], ["hbp-deps:cpu-next", "hbp-deps:cpu"], ["hbp-world:cpu-next", "hbp-world:cpu"]]
+    docker = hbp.Docker(dry=True)
+    hbp.build(_cfg("spark", variant="gpu"), docker, ["spark"])          # no world here: no deps image
+    assert [c[c.index("-t") + 1] for c in docker.ran if c[:2] == ["docker", "build"]] == ["hbp:gpu-next"]
+    world = (REPO / "deploy" / "container" / "Dockerfile.world").read_text()
+    stages = [line.split()[1] for line in world.splitlines() if line.startswith("FROM ")]
+    assert stages == ["${HBP_IMAGE}", "${HBP_DEPS_IMAGE}", "system"]
+    assert world.index("apt-get") < world.index("FROM system") and "COPY --from=code /opt/hbp/code " in world
+    assert "AS deps" in (REPO / "deploy" / "container" / "Dockerfile").read_text()
+
+
+class LabelDocker(hbp.Docker):
+    def __init__(self, label):
+        super().__init__(dry=False)
+        self.label = label
+
+    def output(self, command, check=True):
+        return self.label + "\n" if command[:3] == ["docker", "image", "inspect"] else ""
+
+
+def test_images_older_than_the_checkout_are_said_with_the_command_that_takes_it_in():
+    head = subprocess.run(["git", "-C", str(REPO), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    cfg = _cfg("all", variant="cpu")
+    assert hbp.images_behind(cfg, LabelDocker(head)) == ""
+    said = hbp.images_behind(cfg, LabelDocker("0123456789abcdef" * 2 + "01234567"))
+    assert "0123456789ab" in said and head[:12] in said and "./hbp update" in said
+    for quiet in ("", "<no value>", f"{'a' * 40} (working tree)"):          # older images, --dirty builds
+        assert hbp.images_behind(cfg, LabelDocker(quiet)) == ""
+    assert hbp.images_behind(_cfg("anchors"), LabelDocker("x" * 40)) == ""   # no hbp image there
+    assert 'LABEL org.hbp.source="${HBP_SOURCE}"' in (REPO / "deploy" / "container" / "Dockerfile").read_text()
+
+
+def test_a_build_that_fails_says_what_to_do(monkeypatch):
+    monkeypatch.setattr(hbp, "bundle", lambda repo, dest, dirty=False: "c0ffee")
+    cfg = _cfg("all", variant="cpu")
+    with pytest.raises(SystemExit) as stopped:
+        hbp.build(cfg, FailingBuild(), ["spark"])
+    said = str(stopped.value)
+    assert "hbp:cpu did not build" in said and "asks nothing it has" in said
+    assert "--torch-index pypi" in said and "--ca-file" in said and "20 GB" in said
+    # With torch already from PyPI (a GPU image, or --torch-index pypi), that hint is left out.
+    for changes in ({"variant": "gpu"}, {"variant": "cpu", "torch_index": "pypi"}):
+        with pytest.raises(SystemExit) as stopped:
+            hbp.build(_cfg("all", **changes), FailingBuild(), ["spark"])
+        assert "--torch-index pypi" not in str(stopped.value) and "--ca-file" in str(stopped.value)
+    with pytest.raises(SystemExit, match="hbp-anchors:local did not build"):
+        hbp.build(cfg, FailingBuild(), ["anchors"])
+    # The world's image stops (Debian's mirror out of reach): nothing takes its name, the
+    # ones built before it are let go, and what runs stays as it was.
+    docker = FailingBuild(fail="hbp-world")
+    with pytest.raises(SystemExit, match="hbp-world:cpu did not build"):
+        hbp.build(cfg, docker, ["spark", "world"])
+    assert not [c for c in docker.ran if c[:2] == ["docker", "tag"]]
+    assert [c[-1] for c in docker.ran if c[:3] == ["docker", "image", "rm"]] == ["hbp:cpu-next", "hbp-deps:cpu-next"]
+
+
+def test_root_as_the_owner_is_refused_before_a_build_not_after(tmp_path, monkeypatch):
+    monkeypatch.setattr(hbp, "owner_ids", lambda: (0, 0))
+    monkeypatch.setattr(hbp, "build", lambda *a, **k: pytest.fail("built for an owner provisioning refuses"))
+    with pytest.raises(SystemExit, match="runs as root here.*--owner-uid"):
+        _run(tmp_path, monkeypatch, "setup", "all", "--yes", "--owner-name", "Kari", "--cpu")
+    # Only the settings (--no-build): said, and up refuses before provisioning anything.
+    code, _ = _run(tmp_path, monkeypatch, "setup", "all", "--yes", "--owner-name", "Kari", "--cpu", "--no-build")
+    assert code == 0
+    with pytest.raises(SystemExit, match="usermod -aG docker"):
+        _run(tmp_path, monkeypatch, "up")
+    # Under sudo the owner is the one who ran it; --owner-uid names the account.
+    code, ran = _run(tmp_path, monkeypatch, "setup", "all", "--yes", "--no-build", "--owner-uid", "1000:1000")
+    assert code == 0 and hbp.load(tmp_path / "hbp")["owner"]["uid"] == 1000
+
+
+def test_a_checkout_git_will_not_read_is_said_plainly(tmp_path):
+    with pytest.raises(SystemExit, match="git clone it"):
+        hbp.git_out(tmp_path, "rev-parse", "HEAD")
+    repo = tmp_path / "repo"
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    (fake / "git").write_text("#!/bin/sh\necho \"fatal: detected dubious ownership in repository at '$2'\" >&2\nexit 128\n")
+    (fake / "git").chmod(0o755)
+    old = os.environ["PATH"]
+    os.environ["PATH"] = f"{fake}:{old}"
+    try:
+        with pytest.raises(SystemExit, match="not through sudo or as root"):
+            hbp.bundle(repo, tmp_path / "code.bundle")
+    finally:
+        os.environ["PATH"] = old
+
+
+class StatusDocker(hbp.Docker):
+    """A running stack where the life starts again and again (a model not fetched), the ASR
+    host is unhealthy and the rest is well."""
+
+    def __init__(self):
+        super().__init__(dry=False)
+
+    def run(self, command, check=True, input=None, capture=False, cwd=None):
+        command = list(command)
+        self.ran.append(command)
+        if command[:2] == ["docker", "logs"]:
+            said = {"c-tool": ("", "usage: ...\n"), "c-life": ("[clock] battery: next at 05:30\n",
+                               "Preset spark-donor: ...\n--language-init donor:Qwen/Qwen3.5-2B-Base: not in the "
+                               "local Hugging Face cache; fetch it once with `./hbp fetch` on the host\n"),
+                    "c-asr": ("", "x" * 400 + "\n")}[command[-1]]
+            return subprocess.CompletedProcess(command, 0, said[0], said[1])
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    def output(self, command, check=True):
+        command = list(command)
+        self.ran.append(command)
+        if "ps" in command and "-q" in command:
+            return "c-life\nc-asr\nc-writer\n"
+        if command[:2] == ["docker", "inspect"]:
+            def one(cid, service, restarts=0, health=None, status="running", code=0, policy="unless-stopped"):
+                return {"Id": cid, "Config": {"Labels": {"com.docker.compose.service": service}},
+                        "RestartCount": restarts, "HostConfig": {"RestartPolicy": {"Name": policy}},
+                        "State": {"Status": status, "ExitCode": code, "Restarting": False,
+                                  "Running": status == "running",
+                                  **({"Health": {"Status": health}} if health else {})}}
+            return json.dumps([one("c-life", "life", 5, "healthy"), one("c-asr", "asr", 0, "unhealthy"),
+                               one("c-writer", "writer", 0, "healthy"),
+                               one("c-page", "page", 0, "unhealthy", "exited", 143),       # stopped by hand
+                               one("c-tool", "owner", 0, None, "exited", 2, "no")])
+        return ""
+
+
+def test_status_names_what_keeps_failing_with_its_last_words(tmp_path):
+    cfg = _cfg("all", variant="cpu")
+    stopped = []
+    lines = hbp.troubles(cfg, tmp_path, StatusDocker(), stopped)
+    text = "\n".join(lines)
+    assert stopped == ["page"] and "page" not in text                 # stopped on purpose: not a trouble
+    assert "owner: stopped (exit 2)" in text                         # a one-shot that failed is
+    assert "life: started again 5 times; it said last:" in text and "`./hbp fetch` on the host" in text
+    assert "[clock]" not in text                                   # its schedule's lines are not its trouble
+    assert "asr: unhealthy" in text and "x" * 237 + "..." in text   # a long line is cut
+    assert "writer" not in text
+
+
+class GrowingDocker(hbp.Docker):
+    """A life running, its schedule as given (None: no schedule file yet)."""
+
+    def __init__(self, schedule):
+        super().__init__(dry=False)
+        self.schedule = schedule
+
+    def output(self, command, check=True):
+        return "c-life\n" if "ps" in command else ""
+
+    def run(self, command, check=True, input=None, capture=False, cwd=None):
+        assert f"cd {hbp.LIFE_REPO} &&" in command[-1]           # exec starts in the image's folder
+        if self.schedule is None:
+            return subprocess.CompletedProcess(command, 1, "", "cat: no such file")
+        return subprocess.CompletedProcess(command, 0, json.dumps(self.schedule), "")
+
+
+def test_check_knows_the_life_is_growing_up_and_its_page_is_not_there_yet(tmp_path):
+    cfg = _cfg("all", variant="cpu")
+    growing = {"stage": "accelerated", "accelerated_days": 2, "days_done": 0, "steps_today": 4, "day_steps": 10}
+    assert hbp.life_growing(cfg, tmp_path, GrowingDocker(growing)) == \
+        "growing up: accelerated day 1 of 2 (4/10 steps)"
+    assert hbp.life_growing(cfg, tmp_path, GrowingDocker(None)) == "starting: no schedule yet"
+    real = {"stage": "realtime", "accelerated_days": 2, "days_done": 2}
+    assert hbp.life_growing(cfg, tmp_path, GrowingDocker(real)) == ""
+
+
+def test_the_checks_verdict_is_said_once_and_in_order(capsys):
+    report = hbp.Report()
+    report.add("door", True, "nginx")
+    report.add("life's page", None, "not yet: it is growing up")
+    assert report.show("From the host: ") == 0
+    out = capsys.readouterr().out
+    assert out.rstrip().endswith("From the host: all green.") and "[skip] life's page" in out
+    report.add("writer", False, "not running")
+    assert report.show() == 1 and capsys.readouterr().out.rstrip().endswith("1 red.")
+
+
+def test_the_lifes_health_is_not_healthy_before_it_has_begun(tmp_path, monkeypatch):
+    health = _load("hbp_health", CONTAINER / "health.py")
+    monkeypatch.setattr(health.urllib.request, "build_opener",
+                        lambda *a: SimpleNamespace(open=lambda *a, **k: (_ for _ in ()).throw(OSError("refused"))))
+    repo = tmp_path / "life"
+    monkeypatch.setattr(health, "Path", lambda p: repo if p == "/srv/hbp/life/human-brain-project" else Path(p))
+    assert health.life() is False                                  # no schedule yet: not "healthy"
+    (repo / "checkpoints").mkdir(parents=True)
+    (repo / "checkpoints" / "life.pt.life.json").write_text(json.dumps(
+        {"stage": "accelerated", "accelerated_days": 2, "days_done": 1}))
+    assert health.life() is True                                   # growing up: its page is not there yet
+
+
 # ------------------------------------------------------------------ the owner's join token, and the visit
 class LocalDocker(hbp.Docker):
     """What ./hbp runs in the record's and the owner's containers, run here on a record folder
@@ -495,8 +988,8 @@ def test_the_visit_command_line_for_each_place_you_visit_from(tmp_path, monkeypa
     words = _visit(tmp_path, monkeypatch, capsys, "192.168.1.20", "--name", "Anna", "--token", str(theirs),
                    "--research", "http://spark:8080", "--no-tts", "--headless", "--", "--quit-after", "30")
     assert words[:2] == [str(godot), "--headless"]
-    assert words[words.index("--") + 1:] == [
-        "--visit", "192.168.1.20:8800", "--name", "Anna", "--join-token-file", str(theirs), "--mic",
+    assert words[words.index("--") + 1:] == [                    # headless: no microphone, no voices
+        "--visit", "192.168.1.20:8800", "--name", "Anna", "--join-token-file", str(theirs),
         "--research", "http://spark:8080", "--research-token-file", str(tmp_path / "handover" / "research.token"),
         "--quit-after", "30"]
     for given, address in (("worldpc:9000", "worldpc:9000"), ("fd00::5", "[fd00::5]:8800"),
@@ -549,6 +1042,7 @@ def test_the_visit_fetches_godot_once_if_it_is_not_here(tmp_path, monkeypatch, c
     fetched = tmp_path / "bin" / "Godot_v4.4.1-stable_linux.x86_64"
     script = tmp_path / "get_godot.py"
     script.write_text("import sys, pathlib\n"
+                      "print('Run the world:  godot --path world/realistic -- --server')\n"
                       f"exe = pathlib.Path({str(fetched)!r})\n"
                       f"log = pathlib.Path({str(tmp_path / 'calls')!r})\n"
                       "log.open('a').write(' '.join(sys.argv[1:]) + '\\n')\n"
@@ -559,6 +1053,8 @@ def test_the_visit_fetches_godot_once_if_it_is_not_here(tmp_path, monkeypatch, c
     monkeypatch.setattr(hbp, "GET_GODOT", script)
     assert hbp.find_godot(fetch=False) == ""
     assert hbp.find_godot() == str(fetched)
+    out = capsys.readouterr().out
+    assert "Fetching Godot" in out and "Run the world" not in out        # the world's command is not the visit's
     assert hbp.find_godot() == str(fetched)
     calls = (tmp_path / "calls").read_text().splitlines()
     assert calls == ["--print", "--print", f"--version {hbp.godot_version()}", "--print", "--print"]

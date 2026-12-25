@@ -11,8 +11,12 @@
 #             Vulkan (Forward+) renderer on the GPU, every quality setting.
 #   headless  no views at all (the world without the being's eyes).
 ARG HBP_IMAGE=hbp:cpu
-FROM ${HBP_IMAGE}
+# The hbp image without its code (deploy/container/Dockerfile, stage deps): what a new commit
+# does not change. The world's system is built on it, so ./hbp update fetches none of it again.
+ARG HBP_DEPS_IMAGE=hbp-deps:cpu
+FROM ${HBP_IMAGE} AS code
 
+FROM ${HBP_DEPS_IMAGE} AS system
 ARG GODOT_VERSION=4.4.1
 ARG VIRTUALGL_VERSION=3.1.5
 ARG VIRTUALGL_SHA256_AMD64=df3f7788ce41b182a47c0d298e5cd6d2d63579522cb41825970b7726e825485e
@@ -40,15 +44,28 @@ RUN --mount=type=secret,id=ca,required=false set -eu; \
     apt-get update; apt-get install -y --no-install-recommends "$deb"; rm -rf /var/lib/apt/lists/* "$deb"
 
 # Godot, the version the world was made with, from its release, checked against the
-# published SHA-512 (world/realistic/get_godot.py).
+# published SHA-512 (world/realistic/get_godot.py, taken from the code by its content alone:
+# into /opt/hbp/godot, which the code's world/realistic/bin points to below).
+COPY --from=code /opt/hbp/code/world/realistic/get_godot.py /opt/hbp/godot/get_godot.py
 RUN --mount=type=secret,id=ca,required=false set -eu; \
     if [ -s /run/secrets/ca ]; then export SSL_CERT_FILE=/run/secrets/ca; fi; \
-    python /opt/hbp/code/world/realistic/get_godot.py --version "$GODOT_VERSION"; \
-    chmod -R go-w /opt/hbp/code/world/realistic/bin; \
+    python /opt/hbp/godot/get_godot.py --version "$GODOT_VERSION"; \
+    chmod -R go-w /opt/hbp/godot
+
+# The code, as the hbp image has it (the owner's commit, root's, read-only to every role).
+FROM system
+COPY --from=code /opt/hbp/code /opt/hbp/code
+COPY --from=code /opt/hbp/source /opt/hbp/source
+COPY --from=code /etc/gitconfig /etc/gitconfig
+RUN set -eu; \
+    rm -rf /opt/hbp/code/world/realistic/bin /opt/hbp/code/world/realistic/.godot; \
+    ln -s /opt/hbp/godot/bin /opt/hbp/code/world/realistic/bin; \
     ln -s /srv/hbp/world/godot-import /opt/hbp/code/world/realistic/.godot; \
     mkdir -p /srv/hbp/world /srv/hbp/world-assets /srv/hbp/people; \
     chown 10010:10010 /srv/hbp/world; chown 10012:10012 /srv/hbp/people; chmod 0700 /srv/hbp/people
 
+WORKDIR /opt/hbp/code
+ENTRYPOINT ["/opt/hbp/code/deploy/container/entry.sh"]
 ENV NVIDIA_DRIVER_CAPABILITIES=all \
     HBP_RENDER=cpu
 CMD ["world"]

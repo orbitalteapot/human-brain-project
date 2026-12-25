@@ -9,6 +9,7 @@ listens on, a public endpoint, no cron entry), each of which must be red with it
 from __future__ import annotations
 
 import json
+import os
 import socket
 from pathlib import Path
 from types import SimpleNamespace
@@ -146,6 +147,15 @@ def test_the_peoples_minds_are_green_only_on_the_home_network(tmp_path):
     assert none.checks[0].state == FAIL and "household" in none.checks[0].detail
 
 
+def test_in_the_containers_a_full_disk_is_dockers_to_free(tmp_path, monkeypatch):
+    """The life's volumes are on Docker's disk: --checkpoint, the accounts' fix, moves nothing there."""
+    monkeypatch.setenv("HBP_CONTAINER", "1")
+    checklist = Checklist()
+    check_disk(checklist, tmp_path, needed_gb=1e9)
+    assert checklist.checks[-1].state == FAIL
+    assert "docker system df" in checklist.checks[-1].fix and "--checkpoint" not in checklist.checks[-1].fix
+
+
 def test_the_night_schedule_disk_memory_python_and_containment(tmp_path):
     from test_embodiment import tiny
 
@@ -162,6 +172,7 @@ def test_the_night_schedule_disk_memory_python_and_containment(tmp_path):
     assert checklist.checks[-1].state == OK
     check_disk(checklist, tmp_path, needed_gb=1e9)
     assert checklist.checks[-1].state == FAIL
+    assert "--checkpoint" in checklist.checks[-1].fix or os.environ.get("HBP_CONTAINER")
     check_memory(checklist, tiny("text,scene"), batch=2)
     assert checklist.checks[-1].state == OK
     check_python(checklist)
