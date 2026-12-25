@@ -116,7 +116,7 @@ syslog). Use it only while you watch.
 | always | the life (`run_life.py`) | `life` | `hbp-life.service` |
 | always | the device coordinator | `coordinator` | `hbp-coordinator.service` |
 | always | the research page, port 8090 | `page` (behind `door`) | `hbp-research-page.service` |
-| always | its computer's gateway and the house's SearXNG | `gateway`, `searxng` (`web-net`) | `hbp-web-gateway.service`, `hbp-searxng.service` |
+| always | its computer's gateway and the house's SearXNG, on the gateway PC (the 32 GB GPU PC); on the Spark, the web relay that asks it ([computer.md](computer.md), "Where it runs") | `gateway`, `searxng` (`web-net`); `web-relay` | `hbp-web-gateway.service`, `hbp-searxng.service` |
 | 01:00-05:00 | its night, inside the life (diary, relive, consolidate, practice, connect, tune, improve) | `life` | (`hbp-life`) |
 | 05:30 | the daily battery on a fork of the newest checkpoint, on the CPU | `life` (beside it, in its container) | `hbp-battery.timer` |
 | 06:10 (up to 10 min later) | the daily anchor: the record's newest hash and its verified prefix's to another machine, after a routine check of the chain | `record-jobs` | `hbp-anchor.timer` |
@@ -941,7 +941,8 @@ written to the record as a `safety` row.
 life's clone in the life's). On the machine they are Docker volumes, `hbp_<name>` (`docker
 volume ls`): `life-home` (the life's clone, checkpoints, workspace, corpora, its tokens),
 `record` (the record), `record-home` (the anchor key), `web-state` (the gateway's audit
-log), `models`, `world-home` (the world's tokens, visitors file, household). Your own:
+log; on the Spark the web relay's, with every look-up as it left the house; on the gateway PC
+the gateway's, with none), `models`, `world-home` (the world's tokens, visitors file, household). Your own:
 `~/.config/hbp` (`hbp.json`, what compose reads, your page token, the world's tokens and
 your join token, `owner.token`).
 The anchors' log is append-only even for root: `docker volume rm` refuses it until the

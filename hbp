@@ -5,13 +5,17 @@
     ./hbp fetch                  # once, with the internet: the models (and corpora)
     ./hbp up                     # folders, owners, tokens and keys, then everything starts
 
-Roles: spark (the DGX Spark: the life, its record, its pages, its computer's gateway, the
-schedules), world (the world PC: the Godot world server, the person-runner, the library),
-gpu (the GPU PC: feature, teacher and ASR hosts), anchors (the anchors' log on another
-machine), all (one GPU machine for spark, world and gpu).
+Roles: spark (the DGX Spark: the life, its record, its pages, the schedules), world (the
+world PC: the Godot world server, the person-runner, the library), gpu (the GPU PC: feature,
+teacher and ASR hosts), gateway (its computer's read-only web gateway and the house's SearXNG,
+the one part with the internet: the 32 GB GPU PC by default, ./hbp setup gpu gateway --join
+CODE), anchors (the anchors' log on another machine), all (one GPU machine for spark, world,
+gpu and gateway).
 
-The rest: down, status, logs, check, enrol, participants, visitors, visit, pair, resume,
-as-life, owner, record, update, backup, restore, build, config, compose. `./hbp COMMAND --help`.
+The rest: down, status, logs, check, offline, enrol, participants, visitors, visit, pair,
+resume, as-life, owner, record, update, backup, restore, build, config, compose. `./hbp
+COMMAND --help`. `./hbp offline` says how to cut this machine off the internet once `./hbp
+fetch` and `./hbp up` have run (all but the gateway's own way out).
 `./hbp visit` runs the Godot visit client on the PC you visit from (a desktop program, not a
 container), with your own join token: it needs no Docker there, only the repository.
 
@@ -41,13 +45,13 @@ import tempfile
 import threading
 import time
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 REPO = Path(__file__).resolve().parent
 DEPLOY = REPO / "deploy"
 COMPOSE = DEPLOY / "compose.yaml"
-ROLES = ("spark", "world", "gpu", "anchors", "all")
-NETS = ("life", "page", "record", "web", "world")
+ROLES = ("spark", "world", "gpu", "gateway", "anchors", "all")
+NETS = ("life", "page", "record", "web", "world", "relay")
 #: Where the networks' /24s are taken from (each checked against the machine's own routes
 #: and Docker's networks first).
 POOL = ipaddress.ip_network("10.231.0.0/16")
@@ -58,13 +62,21 @@ DOOR_HEALTH = 18079
 #: The door's port for the record's jobs to the anchors' machine, on the record network's
 #: gateway only (the anchors' machine itself listens on 2222).
 ANCHOR_RELAY = 47422
+#: The gateway PC's one port for the Spark (world/web_remote.py GATEWAY_PORT): the Spark's door
+#: listens on it on the web relay's network and passes it there.
+GATEWAY_PORT = 47480
+#: The pre-shared key between the Spark's web relay and the gateway PC (owner-only here; ./hbp
+#: up gives the relay or the gateway a copy it reads and cannot change).
+GATEWAY_KEY = "gateway.key"
+GATEWAY_CODE_PREFIX = "hbpgw1."
 LIFE_UID, RECORD_UID, WEB_UID, PAGE_UID, WORLD_UID, RESEARCH_GID = 10001, 10002, 10003, 10004, 10010, 10100
 LIFE_REPO = "/srv/hbp/life/human-brain-project"
 DEFAULT_BASE = "python:3.13-slim-trixie"
 CPU_TORCH_INDEX = "https://download.pytorch.org/whl/cpu"
 #: Volumes a backup keeps (the sockets, the models, the world's assets (the owner's own
 #: files, copied in again by ./hbp fetch) and the gateway's names are made again).
-BACKUP_VOLUMES = {"spark": ("life-home", "record", "record-home", "web-state", "web-config", "search-config"),
+BACKUP_VOLUMES = {"spark": ("life-home", "record", "record-home", "web-state", "web-config"),
+                  "gateway": ("web-state", "web-config", "search-config"),
                   "world": ("world-home", "people-home"), "gpu": ("host-home",),
                   "anchors": ("anchor-home", "anchor-keys")}
 
@@ -93,7 +105,8 @@ def defaults() -> dict:
         "base": "",                          # the image's base (Dockerfile BASE); "" = python:3.13-slim-trixie
         "torch_index": "",                   # "" = PyPI (CUDA) for gpu, PyTorch's CPU index for cpu; "pypi"
         "bind": "0.0.0.0",
-        "spark": {"address": "", "world": "", "anchors": "", "preset": "spark-donor",
+        # gateway: the PC that runs its computer's gateway (name or address), when not this one.
+        "spark": {"address": "", "world": "", "anchors": "", "gateway": "", "preset": "spark-donor",
                   "modalities": "text,hearing,scene", "life_args": "", "home_names": "",
                   "self_change_sandbox": True, "battery": True,
                   # The life's GPU: through CDI where Docker and the toolkit have it (gpu_cdi, the
@@ -106,20 +119,29 @@ def defaults() -> dict:
         "gpu": {"features_join": "", "teacher_join": "", "teacher_args": "", "asr_args": "", "device": "",
                 "media": ""},
         "anchors": {"key": "", "from": "", "port": 2222},
+        # The gateway PC: the Spark's address(es), the only ones it answers (from the join code).
+        "gateway": {"from": [], "spark": ""},
         "nets": {},
     }
 
 
 #: 2: the self-change gate's sandbox in the life's container is on by default (the narrow
 #: exception: deploy/compose.selfchange.yaml); a version-1 file's "off" was only the old default.
-SETTINGS_VERSION = 2
+#: 3: its computer's gateway is a role of its own (gateway); a Spark set up before ran it, and
+#: keeps it until ./hbp setup spark --gateway ADDRESS moves it to another PC.
+SETTINGS_VERSION = 3
 
 
 def migrate(given: dict) -> dict:
     """Settings an earlier ./hbp wrote, brought up to this one's (setup says what they are)."""
-    if int(given.get("version") or 1) < 2 and isinstance(given.get("spark"), dict) \
+    version = int(given.get("version") or 1)
+    if version < 2 and isinstance(given.get("spark"), dict) \
             and given["spark"].get("self_change_sandbox") is False:
         given["spark"]["self_change_sandbox"] = True
+    roles = given.get("roles")
+    if version < 3 and isinstance(roles, list) and "spark" in roles and "gateway" not in roles \
+            and not (given.get("spark") or {}).get("gateway"):
+        roles.append("gateway")
     given["version"] = SETTINGS_VERSION
     return given
 
@@ -166,7 +188,7 @@ def roles_of(cfg: dict) -> List[str]:
     """The machine's roles, ``all`` spelled out."""
     out: List[str] = []
     for role in cfg.get("roles") or []:
-        for one in (("spark", "world", "gpu") if role == "all" else (role,)):
+        for one in (("spark", "world", "gpu", "gateway") if role == "all" else (role,)):
             if one not in out:
                 out.append(one)
     return out
@@ -178,6 +200,34 @@ def single(cfg: dict) -> bool:
 
 def variant(cfg: dict) -> str:
     return cfg.get("variant") or "cpu"
+
+
+def gateway_mode(cfg: dict) -> str:
+    """Where its computer's gateway runs, as this machine sees it: "local" (here, beside the
+    life: the life asks it on its socket), "remote" (here, for the Spark on another machine:
+    the gateway PC), "relay" (on another PC: this Spark's web relay asks it), "" (none here)."""
+    roles = roles_of(cfg)
+    if "gateway" in roles:
+        return "local" if "spark" in roles else "remote"
+    if "spark" in roles and (cfg["spark"].get("gateway") or "").strip():
+        return "relay"
+    return ""
+
+
+def machine_name(cfg: dict) -> str:
+    """What the owner calls this machine, by its roles."""
+    roles = roles_of(cfg)
+    if single(cfg):
+        return "this machine"
+    if "spark" in roles:
+        return "the Spark"
+    if "world" in roles:
+        return "the world PC"
+    if "gpu" in roles:
+        return "the GPU PC"
+    if "gateway" in roles:
+        return "the gateway PC"
+    return "the anchors' machine" if "anchors" in roles else "this machine"
 
 
 # ------------------------------------------------------------------ networks
@@ -215,6 +265,21 @@ def choose_nets(taken: Iterable[ipaddress._BaseNetwork], names: Sequence[str] = 
         if len(out) == len(names):
             return out
     raise SystemExit(f"no free /24 in {POOL} for the deployment's networks")
+
+
+def ensure_nets(cfg: dict, docker: "Docker") -> bool:
+    """A /24 for each network the settings do not have yet (a network added in a later
+    version: the web relay's), overlapping nothing of the machine's or the others'. True if
+    any was added."""
+    nets = dict(cfg.get("nets") or {})
+    missing = [name for name in NETS if name not in nets]
+    if not missing:
+        return False
+    taken = [*host_networks(), *[ipaddress.ip_network(s, strict=False) for s in docker_subnets(docker)],
+             *[ipaddress.ip_network(c, strict=False) for c in nets.values()]]
+    nets.update(choose_nets(taken, missing))
+    cfg["nets"] = nets
+    return True
 
 
 def net_hosts(cidr: str) -> Tuple[str, str]:
@@ -286,11 +351,25 @@ def anchors_target(cfg: dict) -> str:
     return text if ":" in text else f"{text}:{cfg['anchors'].get('port') or 2222}"
 
 
+def gateway_target(cfg: dict) -> str:
+    """The gateway PC's host:port, for the door's relay (empty: none, or the gateway is here)."""
+    if gateway_mode(cfg) != "relay":
+        return ""
+    text = cfg["spark"]["gateway"].strip().split("://", 1)[-1].split("/", 1)[0]
+    if text.startswith("["):
+        host, _, rest = text[1:].partition("]")
+        return f"[{host}]:{rest[1:] if rest.startswith(':') else GATEWAY_PORT}"
+    if text.count(":") > 1:                                   # an IPv6 address without brackets
+        return f"[{text}]:{GATEWAY_PORT}"
+    return text if ":" in text else f"{text}:{GATEWAY_PORT}"
+
+
 def compose_env(cfg: dict, home: Path, docker_nets: Iterable[str] = ()) -> Dict[str, object]:
     nets = cfg["nets"]
     life_gw, life_ip = net_hosts(nets["life"])
     page_gw, page_ip = net_hosts(nets["page"])
     record_gw, _ = net_hosts(nets["record"])
+    relay = {"HBP_NET_RELAY": nets["relay"], "HBP_RELAY_GW": net_hosts(nets["relay"])[0]} if nets.get("relay") else {}
     var = variant(cfg)
     world = cfg["world"]
     gpu = cfg["gpu"]
@@ -332,6 +411,10 @@ def compose_env(cfg: dict, home: Path, docker_nets: Iterable[str] = ()) -> Dict[
         "HBP_LIFE_CDI_DEVICE": CDI_DEVICE,
         "HBP_GATE_MEMORY": cfg["spark"].get("gate_memory") or "16g",
         "HBP_GATE_CPUS": cfg["spark"].get("gate_cpus") or "4",
+        **relay,
+        # The gateway PC: its one port, and the Spark's address(es), the only ones it answers.
+        "HBP_GATEWAY_PORT": GATEWAY_PORT,
+        "HBP_GATEWAY_FROM": ",".join(cfg["gateway"].get("from") or []) if gateway_mode(cfg) == "remote" else "",
     }
 
 
@@ -429,9 +512,17 @@ def door_conf(cfg: dict, docker_nets: Iterable[str] = ()) -> str:
         streams.append(f"""
   # The record's jobs to the anchors' machine (only from the record's network).
   server {{ listen {record_gw}:{ANCHOR_RELAY}; allow {nets['record']}; deny all; proxy_pass {anchors}; }}""")
+    gateway = gateway_target(cfg)
+    if gateway and nets.get("relay"):
+        relay_gw, _ = net_hosts(nets["relay"])
+        streams.append(f"""
+  # Its computer's web relay to the gateway PC's one port (only from the relay's network: the
+  # life's has no route here; TLS with a pre-shared key end to end, which the door never holds).
+  server {{ listen {relay_gw}:{GATEWAY_PORT}; allow {nets['relay']}; deny all; proxy_pass {gateway}; }}""")
     return f"""# The door (deploy/compose.yaml, service door): nginx on the host's network. Written by ./hbp
 # up from hbp.json; it is the only way into the life's and the research page's networks, and
-# the only way out of the life's (to its world). Clients come in from the home network only.
+# the only way out of the life's (to its world), the record's (to the anchors' machine) and the
+# web relay's (to the gateway PC). Clients come in from the home network only.
 worker_processes 1;
 pid /tmp/nginx.pid;
 error_log stderr warn;
@@ -462,18 +553,55 @@ stream {{{''.join(streams)}
 
 
 def gateway_toml(cfg: dict) -> str:
+    """Its computer's gateway's settings for this machine (``gateway_mode``): the gateway beside
+    the life; the gateway PC's, which answers the Spark alone and keeps no query; or the Spark's
+    web relay, which strips the names here and asks the gateway PC."""
+    mode = gateway_mode(cfg)
+    shipped = '"/opt/hbp/code/world/web-blocklist.txt", "/etc/hbp/web-blocklist.txt"'
+    if mode == "remote":
+        spark = ", ".join(f'"{a}"' for a in cfg["gateway"].get("from") or [])
+        return f"""# Its computer's read-only web gateway on the gateway PC (world/web_gateway.py,
+# world/web_remote.py, docs/computer.md). Written by ./hbp from hbp.json; ./hbp up gives the
+# gateway a copy it reads and cannot change. It answers the Spark alone, on one port, over TLS
+# with the key from the join code; the names were stripped on the Spark, and are again here
+# (the household's; web-names.txt beside this file if you put any there). Its log keeps no
+# query and no address. Your sites to block: web-blocklist.txt beside this file.
+socket = "/run/hbp-web/web.sock"
+life_user = []
+admin_user = ["{cfg['owner']['uid']}"]
+searxng = "unix:/run/hbp-searxng/searxng.sock"
+safe_search = "strict"
+blocklist = [{shipped}]
+names = ["/opt/hbp/code/world/household.json", "/etc/hbp/web-names.txt"]
+audit_log = "/var/lib/hbp-web/web.jsonl"
+audit_detail = "minimal"
+resolver = "system"
+listen = "0.0.0.0:{GATEWAY_PORT}"
+listen_key = "/etc/hbp/{GATEWAY_KEY}"
+listen_from = [{spark}]
+"""
+    common = f"""socket = "/run/hbp-web/web.sock"
+life_user = ["{LIFE_UID}"]
+admin_user = ["{cfg['owner']['uid']}"]
+safe_search = "strict"
+blocklist = [{shipped}]
+names = ["/run/hbp-web-names/names.txt", "/opt/hbp/code/world/household.json", "/etc/hbp/web-names.txt"]
+audit_log = "/var/lib/hbp-web/web.jsonl"
+"""
+    if mode == "relay":
+        return f"""# Its computer's web relay on the Spark (world/web_remote.py, docs/computer.md): the gateway
+# runs on {cfg['spark']['gateway']}. Written by ./hbp from hbp.json. It answers the life and you on the
+# gateway's socket, strips the names (the registry's, the household's, web-names.txt beside
+# this file), emails and phones here, refuses your blocklist (web-blocklist.txt), and asks the
+# gateway PC over TLS with the pre-shared key from ./hbp pair gateway, through the door.
+{common}remote = "web-gateway:{GATEWAY_PORT}"
+remote_key = "/etc/hbp/{GATEWAY_KEY}"
+"""
     return f"""# Its computer's read-only web gateway in its container (world/web_gateway.py,
 # docs/computer.md). Written by ./hbp from hbp.json; ./hbp up gives the gateway a copy it
 # reads and cannot change. Your own names and blocklist: web-names.txt, web-blocklist.txt
 # beside this file.
-socket = "/run/hbp-web/web.sock"
-life_user = ["{LIFE_UID}"]
-admin_user = ["{cfg['owner']['uid']}"]
-searxng = "unix:/run/hbp-searxng/searxng.sock"
-safe_search = "strict"
-blocklist = ["/opt/hbp/code/world/web-blocklist.txt", "/etc/hbp/web-blocklist.txt"]
-names = ["/run/hbp-web-names/names.txt", "/opt/hbp/code/world/household.json", "/etc/hbp/web-names.txt"]
-audit_log = "/var/lib/hbp-web/web.jsonl"
+{common}searxng = "unix:/run/hbp-searxng/searxng.sock"
 resolver = "system"
 """
 
@@ -500,11 +628,15 @@ def render(cfg: dict, home: Path, docker_nets: Iterable[str] = ()) -> List[Path]
         # life.env (its settings), the door door.conf.
         written.append(write_private(home / "life.env", env_file(life_env(cfg)), 0o644))
         written.append(write_private(home / "door.conf", door_conf(cfg, docker_nets), 0o644))
+    if gateway_mode(cfg):
         written.append(write_private(home / "web-gateway.toml", gateway_toml(cfg)))
-        for name, text in OWNER_FILES.items():
-            path = home / name
-            if not path.exists():
-                written.append(write_private(path, text, 0o644 if name == "welfare.toml" else 0o600))
+    # The owner's own files: the welfare rules and the names to strip where the life is; the
+    # sites to block wherever its computer's gateway or relay is.
+    owned = [n for n in OWNER_FILES if "spark" in roles or (n == "web-blocklist.txt" and gateway_mode(cfg))]
+    for name in owned:
+        path = home / name
+        if not path.exists():
+            written.append(write_private(path, OWNER_FILES[name], 0o644 if name == "welfare.toml" else 0o600))
     return written
 
 
@@ -557,6 +689,8 @@ def compose_files(cfg: dict) -> List[Path]:
         files.append(DEPLOY / "compose.display.yaml")
     if sandbox_on(cfg):
         files.append(DEPLOY / "compose.selfchange.yaml")
+    if gateway_mode(cfg) == "remote":
+        files.append(DEPLOY / "compose.gateway.yaml")
     return files
 
 
@@ -793,6 +927,10 @@ def role_profiles(cfg: dict) -> List[str]:
         out.append("spark")
         if sandbox_on(cfg):
             out.append("gate")
+    if "gateway" in roles:
+        out.append("gateway")
+    elif gateway_mode(cfg) == "relay":
+        out.append("web-relay")
     if "world" in roles:
         out.append("world")
         if cfg["world"].get("people"):
@@ -869,7 +1007,7 @@ def build(cfg: dict, docker: Docker, roles: Sequence[str], dirty: bool = False, 
     with tempfile.TemporaryDirectory(prefix="hbp-build-") as scratch:
         context = Path(scratch) / "context"
         context.mkdir()
-        if any(r in roles for r in ("spark", "world", "gpu")):
+        if any(r in roles for r in ("spark", "world", "gpu", "gateway")):
             source = bundle(REPO, context / "code.bundle", dirty=dirty)
             requirements = subprocess.run(["git", "-C", str(REPO), "show", "HEAD:requirements.txt"],
                                           capture_output=True, text=True, check=True).stdout
@@ -897,7 +1035,7 @@ def images_for(cfg: dict) -> List[str]:
     var = variant(cfg)
     roles = roles_of(cfg)
     out = []
-    if any(r in roles for r in ("spark", "world", "gpu")):
+    if any(r in roles for r in ("spark", "world", "gpu", "gateway")):
         out.append(f"hbp:{var}")
     if "world" in roles:
         out.append(f"hbp-world:{var}")
@@ -931,6 +1069,24 @@ def cmd_setup(args) -> int:
     roles = list(dict.fromkeys([*(cfg.get("roles") or []), *args.roles]))
     if "all" in roles:
         roles = ["all"] + [r for r in roles if r == "anchors"]
+    # Its computer's gateway: here (the role), or on another PC (--gateway ADDRESS), not both.
+    joins = [c for c in (args.join, args.gateway_join) if c]
+    gateway_codes = [c for c in joins if "".join(c.split()).startswith(GATEWAY_CODE_PREFIX)]
+    device_joins = [c for c in joins if c not in gateway_codes]
+    if args.gateway is not None and args.gateway.strip():
+        if "gateway" in args.roles:
+            raise SystemExit("Its computer's gateway runs here (the role gateway) or on another PC (--gateway "
+                             "ADDRESS), not both.")
+        if "gateway" in roles and "all" not in roles:
+            roles.remove("gateway")
+            print(f"Its computer's gateway moves to {args.gateway.strip()}: it no longer runs here "
+                  "(./hbp up stops it).")
+    if "gateway" in args.roles and cfg["spark"].get("gateway"):
+        print(f"Its computer's gateway runs here now, no longer on {cfg['spark']['gateway']}.")
+        cfg["spark"]["gateway"] = ""
+    if gateway_codes and "gateway" not in roles and "all" not in roles:
+        raise SystemExit("That is a gateway join code (./hbp pair gateway): give this machine the role too, "
+                         "./hbp setup gateway --join CODE (with gpu or world if it has them).")
     cfg["roles"] = roles
     if args.project:
         cfg["project"] = args.project
@@ -963,6 +1119,12 @@ def cmd_setup(args) -> int:
             "The anchors' other machine (name or address; Enter for none yet)", yes=yes)
         spark["address"] = args.address or spark["address"] or ask(
             "This Spark's name or address, as the GPU PC and phones reach it", socket.gethostname(), yes=yes)
+        if "gateway" not in every:
+            if args.gateway is not None:
+                spark["gateway"] = args.gateway.strip()
+            elif not spark.get("gateway"):
+                spark["gateway"] = ask("The PC that runs its computer's gateway, its one way to the internet (the "
+                                       "32 GB GPU PC by default): its name or address (Enter for none yet)", yes=yes)
         for key in ("preset", "modalities"):
             if getattr(args, key):
                 spark[key] = getattr(args, key)
@@ -998,14 +1160,16 @@ def cmd_setup(args) -> int:
         if args.world_args is not None:
             world["args"] = args.world_args
     if "gpu" in every:
-        if args.join:
-            gpu["features_join"] = gpu["teacher_join"] = args.join
+        if device_joins:
+            gpu["features_join"] = gpu["teacher_join"] = device_joins[0]
         for key in ("features_join", "teacher_join", "teacher_args", "asr_args"):
             value = getattr(args, key)
             if value is not None:
                 gpu[key] = value
         if args.media is not None:
             gpu["media"] = str(Path(args.media).expanduser().resolve()) if args.media else ""
+    if gateway_mode(cfg) == "remote":
+        setup_gateway(cfg, home, gateway_codes[0] if gateway_codes else "", args.spark_address, yes)
     if "anchors" in roles:
         anchors["key"] = args.key or anchors["key"] or ask(
             "The Spark's anchor key (the line ./hbp up printed on the Spark: ssh-ed25519 AAAA...)",
@@ -1014,9 +1178,7 @@ def cmd_setup(args) -> int:
             anchors["from"] = args.anchor_from
     if args.anchor_port:
         anchors["port"] = args.anchor_port
-    if not cfg.get("nets"):
-        taken = [*host_networks(), *[ipaddress.ip_network(s) for s in docker_subnets(docker)]]
-        cfg["nets"] = choose_nets(taken)
+    ensure_nets(cfg, docker)
     save(cfg, home)
     render(cfg, home, docker_subnets(docker))
     print(f"Settings: {home / 'hbp.json'} (roles: {', '.join(roles)}; {variant(cfg)} images)")
@@ -1035,9 +1197,146 @@ def cmd_setup(args) -> int:
         # (the world's being token, the Spark's anchor key) is there before anything starts.
         provision(cfg, home, docker)
         say_after_up(cfg, home)
+    say_gateway(cfg, home)
     print("\nNext:\n  ./hbp fetch        # once, with the internet: models"
-          + "\n  ./hbp up           # then: ./hbp status, ./hbp check (docs/setup.md)")
+          + "\n  ./hbp up           # then: ./hbp status, ./hbp check (docs/setup.md)"
+          + ("\n  ./hbp offline      # then: how to cut this machine off the internet" if offline_wanted(cfg) else ""))
     return 0
+
+
+# ------------------------------------------------------------------ its computer's gateway on another PC
+def encode_gateway_code(identity: str, key: bytes, addresses: Sequence[str]) -> str:
+    """The join code ./hbp pair gateway prints on the Spark: the pre-shared key, its identity
+    and the Spark's address(es), the only ones the gateway PC will answer."""
+    import base64
+    import hashlib
+
+    if len(key) != 32 or not identity or len(identity) > 64:
+        raise ValueError("a gateway key is 32 bytes with an identity")
+    words = [str(ipaddress.ip_address(a)).encode() for a in addresses]
+    if not words or len(words) > 8:
+        raise ValueError("one to eight Spark addresses")
+    payload = bytes([1]) + key + bytes([len(identity)]) + identity.encode() + bytes([len(words)])
+    payload += b"".join(bytes([len(w)]) + w for w in words)
+    text = base64.urlsafe_b64encode(payload + hashlib.sha256(payload).digest()[:4]).decode().rstrip("=")
+    return GATEWAY_CODE_PREFIX + text
+
+
+def decode_gateway_code(code: str) -> Tuple[str, bytes, List[str]]:
+    """(identity, key, the Spark's addresses) from a join code; SystemExit if it is not one."""
+    import base64
+    import hashlib
+
+    code = "".join(str(code).split())
+    if not code.startswith(GATEWAY_CODE_PREFIX):
+        raise SystemExit(f"Not a gateway join code (it starts {GATEWAY_CODE_PREFIX}): ./hbp pair gateway on the Spark.")
+    text = code[len(GATEWAY_CODE_PREFIX):]
+    try:
+        raw = base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+        payload, check = raw[:-4], raw[-4:]
+        if len(raw) < 40 or hashlib.sha256(payload).digest()[:4] != check:
+            raise ValueError("its check does not match: was it copied whole?")
+        if payload[0] != 1:
+            raise ValueError(f"version {payload[0]} is not this ./hbp's")
+        key, at = payload[1:33], 33
+        identity = payload[at + 1:at + 1 + payload[at]].decode()
+        at += 1 + payload[at]
+        count, at = payload[at], at + 1
+        addresses = []
+        for _ in range(count):
+            addresses.append(str(ipaddress.ip_address(payload[at + 1:at + 1 + payload[at]].decode())))
+            at += 1 + payload[at]
+        if at != len(payload) or not identity or not addresses:
+            raise ValueError("it does not hold a key, an identity and the Spark's address")
+    except (ValueError, IndexError, UnicodeDecodeError) as error:
+        raise SystemExit(f"That gateway join code does not read: {error}") from None
+    return identity, key, addresses
+
+
+def read_gateway_key(home: Path) -> Optional[Tuple[str, bytes]]:
+    try:
+        data = json.loads((home / GATEWAY_KEY).read_text())
+        identity, key = str(data["identity"]), bytes.fromhex(str(data["key"]))
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return (identity, key) if identity and len(key) == 32 else None
+
+
+def write_gateway_key(home: Path, identity: str, key: bytes) -> Path:
+    home.mkdir(parents=True, exist_ok=True)
+    return write_private(home / GATEWAY_KEY, json.dumps({"identity": identity, "key": key.hex()}) + "\n")
+
+
+def addresses_of(text: str) -> List[str]:
+    """Every address a comma-separated list of names and addresses stands for (names resolved
+    here, once), loopback left out."""
+    out: List[str] = []
+    for word in str(text or "").replace(" ", ",").split(","):
+        word = word.strip().strip("[]")
+        if not word:
+            continue
+        try:
+            found = [str(ipaddress.ip_address(word))]
+        except ValueError:
+            try:
+                found = [info[4][0] for info in socket.getaddrinfo(word, None, 0, socket.SOCK_STREAM)]
+            except OSError:
+                raise SystemExit(f"{word} does not resolve here: give its address") from None
+        for address in found:
+            address = address.split("%", 1)[0]
+            if not ipaddress.ip_address(address).is_loopback and address not in out:
+                out.append(address)
+    return out
+
+
+def source_address(host: str, port: int = GATEWAY_PORT) -> Optional[str]:
+    """The address this machine sends from to reach ``host`` (no packet leaves: a datagram
+    socket's connect only chooses the route)."""
+    try:
+        infos = socket.getaddrinfo(host, port, 0, socket.SOCK_DGRAM)
+    except OSError:
+        return None
+    for family, kind, proto, _, where in infos:
+        probe = socket.socket(family, kind, proto)
+        try:
+            probe.connect(where)
+            return probe.getsockname()[0].split("%", 1)[0]
+        except OSError:
+            continue
+        finally:
+            probe.close()
+    return None
+
+
+def setup_gateway(cfg: dict, home: Path, code: str, spark_address: Optional[str], yes: bool) -> None:
+    """The gateway PC: the key and the Spark's address from the join code (or kept from before),
+    --spark-address in place of the code's."""
+    gateway = cfg["gateway"]
+    if not code and not (read_gateway_key(home) and gateway.get("from")):
+        code = ask("The join code ./hbp pair gateway printed on the Spark", yes=yes, required=True)
+    if code:
+        identity, key, addresses = decode_gateway_code(code)
+        write_gateway_key(home, identity, key)
+        gateway["from"] = addresses
+        print(f"The gateway's key is in {home / GATEWAY_KEY} (owner-only); it answers the Spark "
+              f"({', '.join(addresses)}) alone.")
+    if spark_address:
+        gateway["from"] = addresses_of(spark_address)
+        print(f"The gateway answers {', '.join(gateway['from'])} alone (--spark-address).")
+
+
+def say_gateway(cfg: dict, home: Path) -> None:
+    mode = gateway_mode(cfg)
+    if mode == "relay" and not read_gateway_key(home):
+        print(f"\nIts computer's gateway runs on {cfg['spark']['gateway']}. Pair them: ./hbp pair gateway here, "
+              f"then on that PC ./hbp setup gpu gateway --join CODE (or world gateway, or gateway alone).")
+    elif mode == "remote":
+        print(f"\nIts computer's gateway answers the Spark ({', '.join(cfg['gateway'].get('from') or [])}) on port "
+              f"{GATEWAY_PORT}, over TLS with the key from the join code; ./hbp up starts it, ./hbp check probes it.")
+    elif mode == "" and "spark" in roles_of(cfg):
+        print("\nIts computer has no gateway yet (its look-ups are refused, \"no connection\"): ./hbp setup spark "
+              "--gateway ADDRESS for the PC that runs it (then ./hbp pair gateway), or ./hbp setup spark gateway to "
+              "run it here.")
 
 
 def copy_token(source: Path, target: Path) -> None:
@@ -1054,12 +1353,14 @@ def prepared(args) -> Tuple[dict, Path, Docker]:
     home = hbp_home()
     cfg = load(home)
     docker = Docker(dry=getattr(args, "dry_run", False), verbose=getattr(args, "verbose", False))
+    if ensure_nets(cfg, docker):                  # a network a later version added (the web relay's)
+        save(cfg, home)
     render(cfg, home, docker_subnets(docker))
     return cfg, home, docker
 
 
 def provision(cfg: dict, home: Path, docker: Docker, extra: Sequence[str] = ()) -> None:
-    for role in ("world", "gpu", "spark"):
+    for role in ("world", "gpu", "gateway", "spark"):
         if role in roles_of(cfg):
             docker.run([*compose(cfg, home, [f"provision-{role}"]), "run", "--rm", "--no-deps", *extra,
                         f"provision-{role}"])
@@ -1109,6 +1410,9 @@ def say_after_up(cfg: dict, home: Path) -> None:
     if "world" in roles and "spark" not in roles:
         print(f"The world's tokens are in {home} (world-admin-token, world-being-token): copy both to the "
               f"Spark's ~/.config/hbp/ (chmod 600)")
+    if gateway_mode(cfg) == "remote":
+        print(f"Its computer's gateway answers the Spark ({', '.join(cfg['gateway'].get('from') or [])}) alone, on "
+              f"port {GATEWAY_PORT} (TLS, the key from the join code); ./hbp check here and on the Spark.")
 
 
 def cmd_down(args) -> int:
@@ -1204,11 +1508,62 @@ def cmd_resume(args) -> int:
 
 def cmd_pair(args) -> int:
     cfg, home, docker = prepared(args)
+    if args.name == "gateway":
+        return pair_gateway(cfg, home, args)
     address = args.address or (net_hosts(cfg["nets"]["life"])[1] if single(cfg) else
                                 (cfg["spark"].get("address") or socket.gethostname()))
     return docker.run(as_life_command(cfg, home, docker, [
         "python", "-m", "brain.distributed", "pair", "--name", args.name, "--address", f"{address}:47475"],
         cwd="/opt/hbp/code"), check=False).returncode
+
+
+def pair_gateway(cfg: dict, home: Path, args) -> int:
+    """On the Spark: the pre-shared key between its web relay and the gateway PC (made once,
+    kept; --new makes another, and the old one stops at the next ./hbp up on both), and the
+    join code that carries it with this Spark's address."""
+    mode = gateway_mode(cfg)
+    if "spark" not in roles_of(cfg):
+        raise SystemExit("./hbp pair gateway runs on the Spark (it makes the code the gateway PC joins with).")
+    if mode == "local":
+        print("Its computer's gateway runs on this machine: there is nothing to pair.")
+        return 0
+    if mode != "relay":
+        raise SystemExit("First say which PC runs its computer's gateway: ./hbp setup spark --gateway ADDRESS "
+                         "(the 32 GB GPU PC by default).")
+    found = read_gateway_key(home)
+    if args.new or found is None:
+        import secrets
+
+        found = ("hbp-spark-" + secrets.token_hex(4), secrets.token_bytes(32))
+        write_gateway_key(home, *found)
+        print(f"A new key for its computer's gateway: {home / GATEWAY_KEY} (owner-only)."
+              + (" The old one stops at the next ./hbp up here." if args.new else ""))
+    host = gateway_target(cfg).rsplit(":", 1)[0].strip("[]")
+    if args.address:
+        addresses = addresses_of(args.address)
+    else:
+        # The address the gateway PC will see this Spark come from: the route's, then the one
+        # set up for the devices.
+        addresses = []
+        for address in [source_address(host) or "", *addresses_of_quietly(cfg["spark"].get("address") or "")]:
+            if address and address not in addresses and not ipaddress.ip_address(address).is_loopback:
+                addresses.append(address)
+    if not addresses:
+        raise SystemExit(f"Which address does {host} see this Spark come from? ./hbp pair gateway --address "
+                         "192.168.1.10")
+    code = encode_gateway_code(*found, addresses[:8])
+    print(f"\nIts computer's gateway, on {host}: there, run\n\n  ./hbp setup gpu gateway --join {code}\n\n"
+          f"(world gateway on the world PC, or gateway alone), then ./hbp up there. It will answer this Spark "
+          f"({', '.join(addresses[:8])}) alone, on port {GATEWAY_PORT}. Here: ./hbp up, then ./hbp check.\n"
+          "The code is the key: keep it to yourself, and do not leave it in a file or a chat.")
+    return 0
+
+
+def addresses_of_quietly(text: str) -> List[str]:
+    try:
+        return addresses_of(text)
+    except SystemExit:
+        return []
 
 
 # ------------------------------------------------------------------ people
@@ -1698,6 +2053,11 @@ def cmd_fetch(args) -> int:
                             "world/realistic/own_assets.py", "--from", "/hbp-own-assets",
                             "--dir", "/srv/hbp/world-assets"], check=False).returncode
         print("The world loads its assets when it next starts (./hbp compose restart world).")
+    # The images that come from a registry (the door's nginx; the gateway's SearXNG), so that ./hbp up
+    # needs no internet afterwards and the machine can be cut off (./hbp offline).
+    pulls = [*(["door"] if "spark" in roles else []), *(["searxng"] if "gateway" in roles else [])]
+    if pulls:
+        code |= docker.run([*compose(cfg, home, role_profiles(cfg)), "pull", *pulls], check=False).returncode
     print("Fetched." if code == 0 else "Something was not fetched: its reason is above.")
     return code
 
@@ -1743,7 +2103,7 @@ def cmd_update(args) -> int:
 def backup_volumes(cfg: dict) -> List[str]:
     out: List[str] = []
     for role in roles_of(cfg) + (["anchors"] if "anchors" in cfg["roles"] else []):
-        out += BACKUP_VOLUMES.get(role, ())
+        out += [v for v in BACKUP_VOLUMES.get(role, ()) if v not in out]     # the Spark's and the gateway's share two
     return out
 
 
@@ -1805,9 +2165,13 @@ class Report:
     def add(self, name: str, ok: Optional[bool], detail: str = "") -> None:
         self.rows.append((name, "ok" if ok else ("skip" if ok is None else "FAIL"), detail))
 
+    def note(self, name: str, detail: str) -> None:
+        """Something for the owner to do, not a fault (the internet still open, say)."""
+        self.rows.append((name, "note", detail))
+
     def show(self) -> int:
         for name, state, detail in self.rows:
-            mark = {"ok": "[ ok ]", "skip": "[skip]", "FAIL": "[FAIL]"}[state]
+            mark = {"ok": "[ ok ]", "skip": "[skip]", "FAIL": "[FAIL]", "note": "[note]"}[state]
             print(f"{mark} {name}: {detail}")
         reds = sum(1 for _, state, _ in self.rows if state == "FAIL")
         print(f"\n{'All green.' if not reds else f'{reds} red.'}")
@@ -1886,14 +2250,6 @@ def check_spark(cfg: dict, home: Path, docker: Docker, report: Report) -> None:
         report.add("writer's account", writer["Config"].get("User") == f"{RECORD_UID}:{RESEARCH_GID}", writer["Config"].get("User"))
     else:
         report.add("writer", False, "not running")
-    for service, mode in (("gateway", "container:"), ("searxng", "container:")):
-        info = inspect(docker, cfg, home, service)
-        report.add(f"{service}'s network", bool(info and info["HostConfig"].get("NetworkMode", "").startswith(mode)),
-                   (info or {}).get("HostConfig", {}).get("NetworkMode", "not running"))
-    if inspect(docker, cfg, home, "gateway"):
-        done = exec_in(cfg, home, docker, "gateway", ["python", "/opt/hbp/code/deploy/container/fence.py", "--check"])
-        report.add("gateway's wall", done.returncode == 0, "a home address is refused by its firewall" if done.returncode == 0
-                   else (done.stderr or done.stdout).strip()[-200:])
     door = inspect(docker, cfg, home, "door")
     report.add("door", bool(door and door["HostConfig"].get("NetworkMode") == "host" and door["State"]["Running"]),
                "nginx on the host's network" if door else "not running")
@@ -2094,6 +2450,418 @@ def check_gate(cfg: dict, home: Path, docker: Docker, report: Report) -> None:
                if answered and refused_other else f"the life: {life_said or 'no answer'}; another: {other or 'no answer'}")
 
 
+# ------------------------------------------------------------------ check: its computer's gateway
+#: In the gateway's container: SearXNG answers on its socket (its health page; no search leaves).
+SEARXNG_HEALTH = ("from world.web_gateway import _UnixHTTP\n"
+                  "for path in ('/healthz', '/config'):\n"
+                  "    c = _UnixHTTP('/run/hbp-searxng/searxng.sock', 10)\n"
+                  "    try:\n"
+                  "        c.request('GET', path)\n"
+                  "        status = c.getresponse().status\n"
+                  "    except OSError as e:\n"
+                  "        status = repr(e)\n"
+                  "    finally:\n"
+                  "        c.close()\n"
+                  "    if status == 200:\n"
+                  "        break\n"
+                  "print(path, status)\n")
+#: In the gateway's container: its own rules refuse the house (each address given, as a page).
+REFUSES_HOUSE = ("import json, sys\n"
+                 "from world.web_gateway import Gateway, load_config\n"
+                 "g = Gateway({**load_config('/etc/hbp/web-gateway.toml'), 'audit_log': ''}, log=lambda t: None)\n"
+                 "print(json.dumps({a: g.open(a).get('code') for a in sys.argv[1:]}))\n")
+
+
+def check_gateway(cfg: dict, home: Path, docker: Docker, report: Report) -> None:
+    """Its computer's gateway on this machine (beside the life, or the gateway PC): its
+    namespace and wall, SearXNG on its socket, its rules refusing the house, its way out; on
+    the gateway PC, its one port, whom it answers and what it keeps."""
+    mode = gateway_mode(cfg)
+    for service in ("gateway", "searxng"):
+        info = inspect(docker, cfg, home, service)
+        report.add(f"{service}'s network", bool(info and info["HostConfig"].get("NetworkMode", "").startswith("container:")),
+                   (info or {}).get("HostConfig", {}).get("NetworkMode", "not running"))
+    gateway = inspect(docker, cfg, home, "gateway")
+    if not gateway or not gateway["State"]["Running"]:
+        return
+    done = exec_in(cfg, home, docker, "gateway", ["python", "/opt/hbp/code/deploy/container/fence.py", "--check"])
+    report.add("gateway's wall", done.returncode == 0, "a home address is refused by its firewall" if done.returncode == 0
+               else (done.stderr or done.stdout).strip()[-200:])
+    said = (exec_in(cfg, home, docker, "gateway", ["python", "-c", SEARXNG_HEALTH]).stdout or "").split()
+    report.add("searxng", said[-1:] == ["200"], f"answers the gateway on its socket ({' '.join(said)})" if said[-1:] == ["200"]
+               else f"does not answer on its socket ({' '.join(said) or 'no answer'}): ./hbp logs gateway")
+    house = ["http://192.168.1.1/", "http://127.0.0.1:8080/", "http://10.0.0.1/"]
+    spark = [a for a in cfg["gateway"].get("from") or []] if mode == "remote" else []
+    house += [f"http://{a if ':' not in a else '[' + a + ']'}:8080/" for a in spark]
+    codes = _last_json(exec_in(cfg, home, docker, "gateway", ["python", "-c", REFUSES_HOUSE, *house]))
+    refused = bool(codes) and all(code == "private" for code in codes.values())
+    report.add("gateway: the house", refused, f"its rules refuse {len(codes)} home addresses"
+               + (f", the Spark's ({', '.join(spark)}) among them" if spark else "") if refused else f"NOT refused: {codes}")
+    out = (exec_in(cfg, home, docker, "gateway", ["python", "-c", PROBE_INTERNET]).stdout or "").strip()
+    report.add("gateway: the internet", out.startswith("reached"), "its one way out (through its own wall)"
+               if out.startswith("reached") else f"{out or 'no answer'}: its computer has no connection")
+    searxng = inspect(docker, cfg, home, "searxng")
+    logged = (searxng or {}).get("HostConfig", {}).get("LogConfig", {}).get("Type")
+    report.add("searxng's log", logged == "none", "Docker keeps none (an engine's error would name the search)"
+               if logged == "none" else f"Docker keeps it ({logged}): an engine's error can name a search there")
+    if mode != "remote":
+        return
+    # The gateway PC: its one port, published; the Spark alone let in; nothing of the look-ups kept.
+    net = inspect(docker, cfg, home, "web-net")
+    bound = ((net or {}).get("HostConfig", {}).get("PortBindings") or {}).get(f"{GATEWAY_PORT}/tcp") or []
+    report.add("gateway: its port", bool(bound), f"{GATEWAY_PORT}/tcp on {', '.join(b.get('HostIp') or '*' for b in bound)}"
+               if bound else f"{GATEWAY_PORT} is not published: ./hbp up")
+    rules = exec_in(cfg, home, docker, "web-net", ["nft", "list", "table", "inet", "hbp_fence"]).stdout or ""
+    let_in = fence_lets_in(rules)
+    want = sorted(cfg["gateway"].get("from") or [])
+    here = source_address(want[0]) if want else None
+    dropped_before = _fence_drops(rules)
+    tried = probe_port(here, GATEWAY_PORT) if here else "no address of this machine toward the Spark"
+    dropped = _fence_drops(exec_in(cfg, home, docker, "web-net", ["nft", "list", "table", "inet", "hbp_fence"]).stdout or "")
+    kept_out = tried == "closed" or dropped > dropped_before
+    report.add("gateway: who it answers", let_in == want and bool(want) and kept_out,
+               f"the Spark ({', '.join(want)}) alone; a connection from this machine ({here}) was "
+               + ("dropped by its firewall" if tried == "no answer" else "closed before a byte was read")
+               if let_in == want and want and kept_out else
+               f"its firewall lets in {let_in or 'nothing'} (the Spark: {want or 'not set'}); from here ({here}): {tried}")
+    toml = (home / "web-gateway.toml").read_text() if (home / "web-gateway.toml").exists() else ""
+    minimal = 'audit_detail = "minimal"' in toml
+    report.add("gateway: what it keeps", minimal, "no query, no address, no host in its log (audit_detail minimal); "
+               "the names were stripped on the Spark" if minimal else "its log keeps the queries: ./hbp up writes "
+               "audit_detail = \"minimal\"")
+
+
+def fence_lets_in(rules: str) -> List[str]:
+    """The addresses the gateway's firewall (``nft list table inet hbp_fence``) lets reach its port."""
+    out: List[str] = []
+    for line in rules.splitlines():
+        if "saddr" not in line or f"tcp dport {GATEWAY_PORT} accept" not in line:
+            continue
+        words = line.split("saddr", 1)[1].split("tcp dport", 1)[0]
+        for word in words.replace("{", " ").replace("}", " ").replace(",", " ").split():
+            try:
+                out.append(str(ipaddress.ip_address(word)))
+            except ValueError:
+                pass
+    return sorted(out)
+
+
+def _fence_drops(rules: str) -> int:
+    """Packets the gateway's firewall dropped at its port (the counter of that rule)."""
+    for line in rules.splitlines():
+        if f"tcp dport {GATEWAY_PORT} counter packets" in line and line.strip().endswith("drop"):
+            try:
+                return int(line.split("packets", 1)[1].split()[0])
+            except (IndexError, ValueError):
+                return 0
+    return 0
+
+
+def probe_port(host: str, port: int, wait: float = 4.0) -> str:
+    """A connection to host:port that sends nothing: "closed" (refused before a byte was
+    read), "no answer" (dropped), "refused" (nothing listens), or "waited" (it waited for a
+    handshake: it would have read one)."""
+    try:
+        conn = socket.create_connection((host, port), timeout=wait)
+    except socket.timeout:
+        return "no answer"
+    except ConnectionRefusedError:
+        return "refused"
+    except OSError as error:
+        return f"no answer ({error})"
+    try:
+        conn.settimeout(wait)
+        return "closed" if conn.recv(64) == b"" else "it answered"
+    except socket.timeout:
+        return "waited"
+    except OSError:
+        return "closed"
+    finally:
+        conn.close()
+
+
+#: In the web relay's container: the gateway PC answers this Spark's key and refuses a wrong one.
+RELAY_PROBE = ["python", "-m", "world.web_remote", "probe", "--config", "/etc/hbp/web-gateway.toml"]
+
+
+def check_relay(cfg: dict, home: Path, docker: Docker, report: Report) -> None:
+    """The Spark, its gateway on another PC: the relay's boundaries, the gateway PC reached
+    and authenticated through the door, and the life still without a way of its own there."""
+    relay = inspect(docker, cfg, home, "web-relay")
+    if not relay or not relay["State"]["Running"]:
+        report.add("web relay", False, "not running: ./hbp up")
+        return
+    project = cfg["project"]
+    networks = sorted((relay["NetworkSettings"].get("Networks") or {}).keys())
+    internal = all(json.loads(docker.output(["docker", "network", "inspect", n]))[0].get("Internal")
+                   for n in networks) if networks else False
+    user = relay["Config"].get("User")
+    named = {d: name.rsplit("_", 1)[-1] for d, (name, _) in mounts_of(relay).items()}
+    ok = internal and networks == [f"{project}_relay"] and user == f"{WEB_UID}:{WEB_UID}" \
+        and not {"record", "life-home", "search-config", "search-sock"} & set(named.values())
+    report.add("web relay", ok, f"its own account ({WEB_UID}), the relay's internal network only (its one way: the "
+               f"door's port to {gateway_target(cfg)}), no record and nothing of the life's" if ok else
+               f"runs as {user}, networks {networks} ({'internal' if internal else 'NOT internal'}), mounts {named}")
+    if read_gateway_key(home) is None:
+        report.add("gateway PC", False, f"no key: ./hbp pair gateway here, then ./hbp setup gpu gateway --join CODE on "
+                                        f"{cfg['spark']['gateway']}, then ./hbp up on both")
+        return
+    verdict = _last_json(exec_in(cfg, home, docker, "web-relay", RELAY_PROBE))
+    status = verdict.get("status") or {}
+    report.add("gateway PC: reachable", bool(verdict.get("reachable")),
+               f"{verdict.get('remote')} answers through the door" if verdict.get("reachable") else
+               f"{verdict.get('error') or 'no answer'}: is it up (./hbp up there) and the door's relay running?")
+    good = bool(verdict.get("authenticated")) and bool(verdict.get("wrong_key_refused"))
+    report.add("gateway PC: authenticated", good,
+               f"TLS 1.3 with the pre-shared key; a wrong key is refused; safe search {status.get('safe_search')}, "
+               f"{status.get('blocklist')} blocklist entries there" if good else
+               (verdict.get("error") or ("a wrong key was NOT refused" if verdict.get("authenticated") else "no answer")))
+    # The life has no way of its own to the gateway PC: not the relay's port, not the PC itself.
+    target = gateway_target(cfg).rsplit(":", 1)[0].strip("[]")
+    relay_gw = net_hosts(cfg["nets"]["relay"])[0]
+    life = inspect(docker, cfg, home, "life")
+    if life and life["State"]["Running"]:
+        probe = ("import socket, sys\nfor host in sys.argv[1:]:\n    try:\n"
+                 f"        socket.create_connection((host, {GATEWAY_PORT}), 4).close()\n        print('reached', host)\n"
+                 "    except OSError as e:\n        print('refused', host)\n")
+        out = (exec_in(cfg, home, docker, "life", ["python", "-c", probe, relay_gw, target]).stdout or "").split("\n")
+        reached = [line for line in out if line.startswith("reached")]
+        report.add("life: the gateway PC", not reached and any(out), "no way of its own (neither the door's port for "
+                   "the relay nor the gateway PC): it asks the relay on its socket" if not reached and any(out)
+                   else f"{reached or 'no answer'}")
+
+
+# ------------------------------------------------------------------ check: the way out to the internet
+PUBLIC_PROBES = (("1.1.1.1", 443), ("9.9.9.9", 443), ("8.8.8.8", 443))
+
+
+def internet_reached(probes: Sequence[Tuple[str, int]] = PUBLIC_PROBES, wait: float = 4.0) -> List[str]:
+    """Which public addresses this machine reaches (a TCP connection, closed at once; nothing sent)."""
+    found: List[str] = []
+
+    def one(host: str, port: int) -> None:
+        try:
+            socket.create_connection((host, port), timeout=wait).close()
+            found.append(f"{host}:{port}")
+        except OSError:
+            pass
+
+    threads = [threading.Thread(target=one, args=probe, daemon=True) for probe in probes]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(wait + 1)
+    return sorted(found)
+
+
+def offline_wanted(cfg: dict) -> bool:
+    """Whether this machine is one to cut off the internet after set-up (every one: the
+    gateway's own namespace keeps its way out where it runs)."""
+    return bool(roles_of(cfg) or "anchors" in (cfg.get("roles") or []))
+
+
+def check_offline(cfg: dict, home: Path, docker: Docker, report: Report,
+                  reached: Optional[Callable[[], List[str]]] = None) -> None:
+    """Whether this machine (and its containers on ordinary networks) still reaches the
+    internet: a note to close it (./hbp offline), or closed."""
+    name = machine_name(cfg)
+    keeps = " (its computer's gateway keeps its own way out: ./hbp offline leaves it that)" \
+        if "gateway" in roles_of(cfg) else ""
+    found = (reached or internet_reached)()
+    if found:
+        report.note(f"{name}: the internet",
+                    f"{name} can still reach the internet ({', '.join(found)}): you can close it now, once ./hbp fetch "
+                    f"and ./hbp up have run (./hbp offline says how){keeps}")
+    else:
+        report.add(f"{name}: the internet", True, f"closed: no route out ({', '.join(h for h, _ in PUBLIC_PROBES)} "
+                                                  f"unreachable){keeps}")
+    for service in ("world", "asr"):
+        if service not in [s for p in role_profiles(cfg) for s in SERVICES_BY_PROFILE.get(p, ())]:
+            continue
+        info = inspect(docker, cfg, home, service)
+        if not info or not info["State"]["Running"]:
+            continue
+        out = (exec_in(cfg, home, docker, service, ["python", "-c", PROBE_INTERNET]).stdout or "").strip()
+        if out.startswith("reached"):
+            report.note(f"{service}: the internet", f"{service} can still reach the internet: it needs none (./hbp "
+                                                    "offline closes it with the rest)")
+        else:
+            report.add(f"{service}: the internet", True, "closed")
+
+
+# ------------------------------------------------------------------ offline: closing the way out
+OFFLINE_TABLE = "hbp_offline"
+OFFLINE_RULES = Path("/etc/hbp/offline.nft")
+OFFLINE_UNIT = Path("/etc/systemd/system/hbp-offline.service")
+#: What stays reachable from a machine cut off the internet: the house (and this machine).
+OFFLINE_HOME4 = (*HOME_V4, "224.0.0.0/4", "255.255.255.255/32")
+OFFLINE_HOME6 = ("::1/128", "fc00::/7", "fe80::/10", "ff00::/8")
+
+
+def upstream_dns(paths: Sequence[str] = ("/run/systemd/resolve/resolv.conf", "/etc/resolv.conf")) -> List[str]:
+    """The DNS servers this machine's resolver asks (systemd-resolved's upstreams where it runs),
+    loopback left out."""
+    for path in paths:
+        try:
+            lines = Path(path).read_text().splitlines()
+        except OSError:
+            continue
+        found = []
+        for line in lines:
+            words = line.split("#", 1)[0].split()
+            if len(words) >= 2 and words[0] == "nameserver":
+                try:
+                    address = ipaddress.ip_address(words[1].split("%", 1)[0])
+                except ValueError:
+                    continue
+                if not address.is_loopback and str(address) not in found:
+                    found.append(str(address))
+        if found:
+            return found
+    return []
+
+
+def offline_rules(cfg: dict, dns: Sequence[str] = (), ntp: bool = False) -> str:
+    """nftables rules that close this machine's way to the internet and keep the house: what it
+    sends itself (output) and what its containers send (forward). Where its computer's gateway
+    runs, its namespace (the web network) keeps its way out, behind its own wall, and so do the
+    names it asks this machine's resolver for (``dns``: the resolver's upstream servers)."""
+    gateway = "gateway" in roles_of(cfg)
+    web = cfg.get("nets", {}).get("web") if gateway else None
+    public_dns = [a for a in dns if not any(ipaddress.ip_address(a) in ipaddress.ip_network(n)
+                                            for n in (*OFFLINE_HOME4, *OFFLINE_HOME6)
+                                            if ipaddress.ip_network(n).version == ipaddress.ip_address(a).version)]
+    dns4 = [a for a in public_dns if ipaddress.ip_address(a).version == 4]
+    dns6 = [a for a in public_dns if ipaddress.ip_address(a).version == 6]
+    out = [f"# {machine_name(cfg).capitalize()} cut off the internet (./hbp offline; docs/setup.md, \"Cutting the "
+           "machines off\"). Written by ./hbp offline; loaded by hbp-offline.service at every boot.",
+           "# The house stays reachable (the home ranges, this machine), so do Docker's own networks; nothing",
+           "# else, from this machine or from its containers."
+           + (" Its computer's gateway keeps its own way out (the web network, behind its own wall)." if gateway else ""),
+           f"table inet {OFFLINE_TABLE}", f"delete table inet {OFFLINE_TABLE}",
+           f"table inet {OFFLINE_TABLE} {{",
+           "    chain output {",
+           "        type filter hook output priority 0; policy accept;",
+           '        oif "lo" accept',
+           f"        ip daddr {{ {', '.join(OFFLINE_HOME4)} }} accept",
+           f"        ip6 daddr {{ {', '.join(OFFLINE_HOME6)} }} accept"]
+    for family, found in (("ip", dns4), ("ip6", dns6)):
+        if found:
+            out.append(f"        {family} daddr {{ {', '.join(found)} }} meta l4proto {{ udp, tcp }} th dport 53 accept"
+                       "   # the gateway's names, through this machine's resolver")
+    if ntp:
+        out.append("        udp dport 123 accept   # the clock (--ntp; better: the router's time server)")
+    out += ["        counter reject with icmpx admin-prohibited",
+            "    }",
+            "    chain forward {",
+            "        type filter hook forward priority -1; policy accept;",
+            f"        ip daddr {{ {', '.join(OFFLINE_HOME4)} }} accept",
+            f"        ip6 daddr {{ {', '.join(OFFLINE_HOME6)} }} accept"]
+    if web:
+        out.append(f"        ip saddr {web} accept   # its computer's gateway and SearXNG (web-net: their own wall)")
+    out += ["        counter reject with icmpx admin-prohibited",
+            "    }",
+            "}",
+            ""]
+    return "\n".join(out)
+
+
+def offline_unit(nft: str) -> str:
+    return f"""[Unit]
+Description=hbp: this machine cut off the internet (./hbp offline; the house stays reachable)
+Before=docker.service network-pre.target
+Wants=network-pre.target
+DefaultDependencies=no
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart={nft} -f {OFFLINE_RULES}
+ExecStop={nft} delete table inet {OFFLINE_TABLE}
+
+[Install]
+WantedBy=multi-user.target
+"""
+
+
+def cmd_offline(args) -> int:
+    """How to cut this machine off the internet after ./hbp fetch and ./hbp up (all but its
+    computer's gateway, where it runs); --apply does it here, as root; --undo opens it again."""
+    cfg, home, docker = prepared(args)
+    name = machine_name(cfg)
+    rules = offline_rules(cfg, upstream_dns() if "gateway" in roles_of(cfg) else (), ntp=args.ntp)
+    path = write_private(home / "offline.nft", rules, 0o644)
+    nft = shutil.which("nft") or "/usr/sbin/nft"
+    if args.apply or args.undo:
+        if args.undo:
+            script = (f"systemctl disable --now hbp-offline.service >/dev/null 2>&1; {nft} delete table inet "
+                      f"{OFFLINE_TABLE} 2>/dev/null; rm -f {OFFLINE_UNIT} {OFFLINE_RULES}; systemctl daemon-reload "
+                      ">/dev/null 2>&1; true")
+        else:
+            if not shutil.which("nft") and not docker.dry:
+                raise SystemExit("nftables is not installed here: sudo apt install nftables, then ./hbp offline --apply")
+            with tempfile.TemporaryDirectory(prefix="hbp-offline-") as scratch:
+                unit = Path(scratch) / "hbp-offline.service"
+                unit.write_text(offline_unit(nft))
+                os.chmod(scratch, 0o755)
+                os.chmod(unit, 0o644)
+                q = shlex.quote
+                script = (f"set -e; install -D -m 0644 {q(str(path))} {OFFLINE_RULES}; {nft} -c -f {OFFLINE_RULES}; "
+                          f"{nft} -f {OFFLINE_RULES}")
+                if SYSTEMD.is_dir():
+                    script += (f"; install -D -m 0644 {q(str(unit))} {OFFLINE_UNIT}; systemctl daemon-reload; "
+                               "systemctl enable hbp-offline.service >/dev/null 2>&1")
+                return _offline_as_root(docker, script, name, closing=True)
+        return _offline_as_root(docker, script, name, closing=False)
+    print(f"""How to cut {name} off the internet, once ./hbp fetch and ./hbp up have run here (the images, the models
+and the assets are then on this machine; ./hbp update and ./hbp build need it open again for a while).
+
+1. Here, with nftables (written for this machine: {path}):
+
+     ./hbp offline --apply     # as root (sudo asks): loads the rules now and at every boot (hbp-offline.service)
+     ./hbp check               # "{name}: the internet: closed"
+     ./hbp offline --undo      # opens it again (before ./hbp update or ./hbp build), then --apply again
+
+   What it keeps: the home network (10/8, 172.16/12, 192.168/16, 100.64/10, link-local, multicast), this
+   machine and Docker's own networks; what it closes: everything else, from this machine and from its
+   containers.""" + ("""
+   Its computer's gateway keeps its own way out: the web network (its namespace, behind its own wall that
+   refuses the house) and the names it asks this machine's resolver for""" + (f" ({', '.join(upstream_dns())})"
+                                                                              if upstream_dns() else "") + "."
+                     if "gateway" in roles_of(cfg) else "") + """
+   The clock: this machine keeps time from a time server; give it the router's (most serve NTP:
+   NTP=192.168.1.1 in /etc/systemd/timesyncd.conf), or --ntp keeps NTP to the internet open.
+
+2. Or at the router (it also covers what this machine's firewall cannot see): block this machine's address
+   from the internet ("parental controls", "access control", or a firewall rule for its address or MAC). Give
+   it a fixed address first (a DHCP reservation)."""
+          + ("" if "gateway" not in roles_of(cfg) else " Not this one: it runs its computer's gateway (use 1).")
+          + f"""
+
+The rules ({path}):
+
+{rules}""")
+    return 0
+
+
+def _offline_as_root(docker: Docker, script: str, name: str, closing: bool) -> int:
+    command = ["sh", "-c", script]
+    if os.geteuid() != 0:
+        if shutil.which("sudo") is None:
+            raise SystemExit(f"./hbp is not root and there is no sudo: as root, sh -c {shlex.quote(script)}")
+        command = ["sudo", *command]
+        if not docker.dry:
+            print("As root (sudo may ask for your password):")
+    done = docker.run(command, check=False)
+    if done.returncode != 0:
+        print(f"Not done ({done.returncode}): {name} is as it was.", file=sys.stderr)
+        return done.returncode
+    print(f"{name.capitalize()} is cut off the internet (the house stays reachable): ./hbp check says so; "
+          "./hbp offline --undo opens it again." if closing else f"{name.capitalize()} reaches the internet again: "
+          "./hbp offline --apply closes it.")
+    return 0
+
+
 def http_status(url: str, headers: Optional[Dict[str, str]] = None) -> Optional[int]:
     import urllib.error
     import urllib.request
@@ -2117,6 +2885,12 @@ def cmd_check(args) -> int:
         report.add(f"image {image}", exists, "built" if exists else "missing: ./hbp build")
     if "spark" in roles:
         check_spark(cfg, home, docker, report)
+    if gateway_mode(cfg) in ("local", "remote"):
+        check_gateway(cfg, home, docker, report)
+    elif gateway_mode(cfg) == "relay":
+        check_relay(cfg, home, docker, report)
+    if not args.no_internet_check:
+        check_offline(cfg, home, docker, report)
     for service in [s for p in role_profiles(cfg) for s in SERVICES_BY_PROFILE.get(p, ())]:
         if service == "life":
             continue
@@ -2144,8 +2918,8 @@ def cmd_check(args) -> int:
 
 
 SERVICES_BY_PROFILE = {
-    "spark": ("life", "coordinator", "writer", "page", "door", "web-net", "gateway", "searxng", "web-names",
-              "record-jobs"),
+    "spark": ("life", "coordinator", "writer", "page", "door", "web-names", "record-jobs"),
+    "gateway": ("web-net", "gateway", "searxng"), "web-relay": ("web-relay",),
     "world": ("world",), "people": ("people",), "library": ("library",), "gpu": ("asr",),
     "features": ("features",), "teacher": ("teacher",), "anchors": ("anchors",),
 }
@@ -2211,7 +2985,13 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--library", default=None, help="world: your library folder (films, books, music)")
     s.add_argument("--people", action=argparse.BooleanOptionalAction, default=None, help="world: the person-runner")
     s.add_argument("--world-args", default=None, help="world: more options for the world server")
-    s.add_argument("--join", default="", help="gpu: the join code ./hbp pair gpu-pc printed on the Spark (both hosts)")
+    s.add_argument("--join", default="", help="gpu: the join code ./hbp pair gpu-pc printed on the Spark (both hosts); "
+                                              "gateway: the one ./hbp pair gateway printed (told apart by itself)")
+    s.add_argument("--gateway-join", default="", help="gateway: its join code, beside a gpu --join in one command")
+    s.add_argument("--gateway", default=None, help="spark: the PC that runs its computer's gateway (the 32 GB GPU "
+                                                   "PC: its name or address); '' for none")
+    s.add_argument("--spark-address", default=None, help="gateway: the Spark's address(es) it answers, in place "
+                                                         "of the join code's")
     s.add_argument("--features-join", default=None, help="gpu: the feature host's join code (./hbp pair on the Spark)")
     s.add_argument("--teacher-join", default=None, help="gpu: the teacher host's join code")
     s.add_argument("--teacher-args", default=None, help="gpu: the teacher worker's options")
@@ -2232,7 +3012,7 @@ def parser() -> argparse.ArgumentParser:
     s.set_defaults(func=cmd_setup)
 
     b = common(sub.add_parser("build", help="build this machine's images (no registry: here, for this machine)"))
-    b.add_argument("--role", action="append", choices=("spark", "world", "gpu", "anchors"))
+    b.add_argument("--role", action="append", choices=("spark", "world", "gpu", "gateway", "anchors"))
     b.add_argument("--cpu", action="store_true")
     b.add_argument("--gpu", action="store_true")
     b.add_argument("--base", default="")
@@ -2261,7 +3041,32 @@ def parser() -> argparse.ArgumentParser:
     lg.set_defaults(func=cmd_logs)
     c = common(sub.add_parser("check", help="the boundaries, then system_check.py inside the containers"))
     c.add_argument("--no-system-check", action="store_true")
+    c.add_argument("--no-internet-check", action="store_true",
+                   help="do not try whether this machine still reaches the internet (a connection to 1.1.1.1, "
+                        "9.9.9.9 and 8.8.8.8 on 443, nothing sent)")
     c.set_defaults(func=cmd_check)
+    off = common(sub.add_parser("offline", help="how to cut this machine off the internet after fetch and up "
+                                                "(--apply: here, as root; --undo)",
+                                formatter_class=argparse.RawDescriptionHelpFormatter, description="""\
+How to cut this machine off the internet, once ./hbp fetch and ./hbp up have run here
+(docs/setup.md, "Cutting the machines off the internet"):
+
+  ./hbp offline             this machine's nftables rules and what they keep
+                            (written to ~/.config/hbp/offline.nft)
+  ./hbp offline --apply     load them now and at every boot, as root (sudo; hbp-offline.service)
+  ./hbp check               "...: the internet: closed" (before: "... can still reach the
+                            internet: you can close it now")
+  ./hbp offline --undo      open it again (./hbp update and ./hbp build need it for a while)
+
+They keep the home network, this machine and Docker's own networks, and close everything
+else, from the machine and from its containers. On the gateway PC its computer's gateway
+keeps its own way out (its namespace, behind its own wall), and its names. Or block the
+machine at the router (a fixed address, then "access control" or a firewall rule for it):
+the Spark, the world PC, the anchors' machine; not the gateway PC."""))
+    off.add_argument("--apply", action="store_true", help="load the rules now and at every boot (sudo)")
+    off.add_argument("--undo", action="store_true", help="remove them: the internet again (./hbp update needs it)")
+    off.add_argument("--ntp", action="store_true", help="keep NTP (UDP 123) to the internet open for the clock")
+    off.set_defaults(func=cmd_offline)
     cf = common(sub.add_parser("config", help="the compose configuration as docker compose reads it"))
     cf.add_argument("--quiet", action="store_true")
     cf.set_defaults(func=cmd_config)
@@ -2301,9 +3106,11 @@ def parser() -> argparse.ArgumentParser:
     vi.add_argument("--godot", default="", help="the Godot binary (default: $GODOT_BIN, else "
                                                 "world/realistic/get_godot.py's, fetched once if absent)")
     vi.set_defaults(func=cmd_visit, client=[], docker=False)
-    pr = common(sub.add_parser("pair", help="a join code for a device (the GPU PC's hosts, a phone)"))
-    pr.add_argument("name")
-    pr.add_argument("--address", default="", help="this Spark's address as the device reaches it")
+    pr = common(sub.add_parser("pair", help="a join code for a device (the GPU PC's hosts, a phone), or for "
+                                            "its computer's gateway on another PC (./hbp pair gateway)"))
+    pr.add_argument("name", help="the device's name; gateway: the gateway PC")
+    pr.add_argument("--address", default="", help="this Spark's address as the device (or the gateway PC) sees it")
+    pr.add_argument("--new", action="store_true", help="gateway: a new key (the old one stops at the next ./hbp up)")
     pr.set_defaults(func=cmd_pair)
     r = common(sub.add_parser("resume", help="lift the welfare pause (the reason is kept in the record)"))
     r.add_argument("--reason", required=True)

@@ -73,6 +73,12 @@ cannot write it): each operation, who asked, the query or address as it left the
 house, refused and why, how much came back and its SHA-256. Never the page's text. The
 life writes the same as ``web`` rows into the research record (``docs/computer.md``).
 
+**On another PC** (``world/web_remote.py``; the owner's choice, so the Spark can be cut off
+the internet): this process runs on the gateway PC with ``listen`` (one TCP port, the
+Spark's address alone, TLS 1.3 with a pre-shared key) and ``audit_detail = "minimal"`` (no
+query or address in its log), and on the Spark a relay answers this socket in its place
+(``remote``), strips the names there, and asks it.
+
 **The protocol** is the record writer's (``brain/research/recorder.py``): a 4-byte
 big-endian length, then that many bytes of UTF-8 JSON. A request is ``{"op": ...}``; a
 reply ``{"ok": true, "result": {...}}`` or ``{"ok": false, "error": {"type", "message"}}``.
@@ -163,7 +169,20 @@ DEFAULTS: Dict[str, Any] = {
     "user_agent": USER_AGENT,
     "resolver": "system",            # "system" | "resolv.conf" | ["9.9.9.9", ...] (DnsResolver)
     "resolv_conf": "/etc/resolv.conf",
+    # "full": the query and the address as they left the house, the reason of a refusal and the
+    # page's SHA-256; "minimal" (the gateway PC): when, what kind, who, refused and its code, how
+    # much came back, never a query, an address, a host or a hash.
+    "audit_detail": "full",
+    # The gateway on another PC (world/web_remote.py). On the Spark (the relay): its address and
+    # the key shared with it; on the gateway PC: where it listens, its key, and the Spark's
+    # address(es), the only ones it answers.
+    "remote": "",
+    "remote_key": "",
+    "listen": "",
+    "listen_key": "",
+    "listen_from": [],
 }
+AUDIT_DETAIL = ("full", "minimal")
 
 
 class Refused(Exception):
@@ -838,6 +857,8 @@ class Gateway:
         cfg = self.config
         if cfg["safe_search"] not in SAFE_SEARCH:
             raise ValueError(f"safe_search is one of {', '.join(SAFE_SEARCH)}, not {cfg['safe_search']!r}")
+        if cfg["audit_detail"] not in AUDIT_DETAIL:
+            raise ValueError(f"audit_detail is one of {', '.join(AUDIT_DETAIL)}, not {cfg['audit_detail']!r}")
         # Names: this machine's resolver, or DNS servers it asks itself (no systemd-resolved).
         self.resolver = resolver if resolver is not None else make_resolver(cfg["resolver"], cfg["resolv_conf"])
         self.allow = _networks(allow)
@@ -920,15 +941,26 @@ class Gateway:
         self._audit(result, who)
         return result
 
+    @property
+    def minimal(self) -> bool:
+        """Whether it keeps no trace of what was looked up (the gateway PC: audit_detail)."""
+        return self.config.get("audit_detail") == "minimal"
+
     def _audit(self, result: Dict[str, Any], who: str) -> None:
         path = self.config.get("audit_log")
         if not path:
             return
-        entry = {"t": round(time.time(), 3), "who": who, "op": result.get("op"),
-                 "query": result.get("query"), "url": result.get("url"), "refused": result.get("refused"),
-                 "reason": result.get("reason"), "chars": result.get("chars"), "sha256": result.get("sha256"),
-                 "count": result.get("count"), "sanitised": result.get("sanitised"),
-                 "removed": result.get("removed") or None}
+        if self.minimal:
+            entry = {"t": round(time.time()), "who": who, "op": result.get("op"), "refused": result.get("refused"),
+                     "code": result.get("code") if result.get("refused") else None, "chars": result.get("chars"),
+                     "count": result.get("count"), "sanitised": result.get("sanitised"),
+                     "removed": result.get("removed") or None}
+        else:
+            entry = {"t": round(time.time(), 3), "who": who, "op": result.get("op"),
+                     "query": result.get("query"), "url": result.get("url"), "refused": result.get("refused"),
+                     "reason": result.get("reason"), "chars": result.get("chars"), "sha256": result.get("sha256"),
+                     "count": result.get("count"), "sanitised": result.get("sanitised"),
+                     "removed": result.get("removed") or None}
         line = json.dumps({k: v for k, v in entry.items() if v is not None}, ensure_ascii=False) + "\n"
         try:
             with self._audit_lock:
@@ -1396,38 +1428,9 @@ class GatewayServer:
                 pass
 
     def handle(self, request: Any, role: str, uid: int) -> Dict[str, Any]:
-        if not isinstance(request, dict) or not isinstance(request.get("op"), str):
-            return {"ok": False, "error": {"type": "Protocol", "message": 'a request is {"op": ...}'}}
-        op = request["op"]
-        who = f"{role}:{uid}"
-        try:
-            if op == "hello":
-                return {"ok": True, "result": {"protocol": PROTOCOL, "role": role, "uid": uid,
-                                               "allowed": {"life": sorted(self.life_uids),
-                                                           "admin": sorted(self.admin_uids)},
-                                               **self.gateway.status()}}
-            if op == "status":
-                return {"ok": True, "result": self.gateway.status()}
-            if op == "search":
-                query = request.get("query")
-                if not isinstance(query, str):
-                    raise ValueError('"query" must be text')
-                page = request.get("page", 1)
-                if isinstance(page, bool) or not isinstance(page, int):
-                    raise ValueError('"page" must be a whole number')
-                return {"ok": True, "result": self.gateway.search(query, min(max(page, 1), 10), who=who)}
-            if op == "open":
-                url = request.get("url")
-                if not isinstance(url, str):
-                    raise ValueError('"url" must be text')
-                return {"ok": True, "result": self.gateway.open(url, who=who)}
-            return {"ok": False, "error": {"type": "Protocol", "message": f"no operation {op!r} (hello, search, "
-                                                                          f"open, status)"}}
-        except ValueError as error:
-            return {"ok": False, "error": {"type": "ValueError", "message": str(error)}}
-        except Exception as error:  # noqa: BLE001 — answered, logged; the gateway goes on
-            self.log(f"[web] {op} failed: {type(error).__name__}: {error}")
-            return {"ok": False, "error": {"type": "Error", "message": f"{type(error).__name__}: {error}"}}
+        return answer(self.gateway, request, f"{role}:{uid}",
+                      {"protocol": PROTOCOL, "role": role, "uid": uid,
+                       "allowed": {"life": sorted(self.life_uids), "admin": sorted(self.admin_uids)}}, self.log)
 
     def interrupt(self) -> None:
         self._stopping.set()
@@ -1461,6 +1464,43 @@ class GatewayServer:
 
     def __exit__(self, *_) -> None:
         self.stop()
+
+
+def answer(gateway: Any, request: Any, who: str, hello: Dict[str, Any],
+           log: Callable[[str], None] = print) -> Dict[str, Any]:
+    """One request to ``gateway`` (``hello``, ``status``, ``search``, ``open``), checked, and
+    its reply: the socket's and the gateway PC's listener's (world/web_remote.py) alike."""
+    if not isinstance(request, dict) or not isinstance(request.get("op"), str):
+        return {"ok": False, "error": {"type": "Protocol", "message": 'a request is {"op": ...}'}}
+    op = request["op"]
+    try:
+        if op == "hello":
+            return {"ok": True, "result": {**hello, **gateway.status()}}
+        if op == "status":
+            return {"ok": True, "result": gateway.status()}
+        if op == "search":
+            query = request.get("query")
+            if not isinstance(query, str):
+                raise ValueError('"query" must be text')
+            page = request.get("page", 1)
+            if isinstance(page, bool) or not isinstance(page, int):
+                raise ValueError('"page" must be a whole number')
+            return {"ok": True, "result": gateway.search(query, min(max(page, 1), 10), who=who)}
+        if op == "open":
+            url = request.get("url")
+            if not isinstance(url, str):
+                raise ValueError('"url" must be text')
+            return {"ok": True, "result": gateway.open(url, who=who)}
+        return {"ok": False, "error": {"type": "Protocol", "message": f"no operation {op!r} (hello, search, "
+                                                                      f"open, status)"}}
+    except ValueError as error:
+        return {"ok": False, "error": {"type": "ValueError", "message": str(error)}}
+    except Exception as error:  # noqa: BLE001 — answered, logged; the gateway goes on
+        # Where it keeps no trace of look-ups (the gateway PC), not the message either: it may
+        # carry an address.
+        quiet = bool(getattr(gateway, "minimal", False))
+        log(f"[web] {op} failed: {type(error).__name__}" + ("" if quiet else f": {error}"))
+        return {"ok": False, "error": {"type": "Error", "message": f"{type(error).__name__}: {error}"}}
 
 
 # ------------------------------------------------------------------ the life's side
@@ -1551,7 +1591,7 @@ def load_config(path: Optional[PathLike]) -> Dict[str, Any]:
     unknown = sorted(set(data) - set(DEFAULTS))
     if unknown:
         raise ValueError(f"{path}: unknown settings {', '.join(unknown)} (known: {', '.join(sorted(DEFAULTS))})")
-    for key in ("life_user", "admin_user", "blocklist", "names", "owner_names", "refuse", "ports"):
+    for key in ("life_user", "admin_user", "blocklist", "names", "owner_names", "refuse", "ports", "listen_from"):
         if key in data and isinstance(data[key], (str, int)) and key != "ports":
             data[key] = [data[key]]
     config.update(data)
@@ -1571,28 +1611,62 @@ def _serve(args) -> int:
         config["life_user"] = args.life_user
     if args.admin_user:
         config["admin_user"] = args.admin_user
+    remote = listener = None
     try:
-        gateway = Gateway(config)
+        if config.get("remote"):
+            # The Spark's relay: the gateway PC does the look-ups (world/web_remote.py).
+            from .web_remote import RemoteGateway
+
+            gateway = remote = RemoteGateway(config)
+        else:
+            gateway = Gateway(config)
         server = GatewayServer(gateway, config["socket"], account_ids(config["life_user"]),
                                account_ids(config["admin_user"]), socket_mode=int(args.socket_mode, 8))
+        if config.get("listen"):
+            # The gateway PC: the Spark asks over TLS with the pre-shared key, its address alone.
+            from .web_remote import RemoteServer
+
+            listener = RemoteServer(gateway, config["listen"], config["listen_key"], config["listen_from"])
+            listener.bind()
         server.bind()
-    except (ValueError, OSError, KeyError) as error:
+    except (ValueError, OSError, KeyError, ImportError) as error:
         print(f"The web gateway did not start: {error}", file=sys.stderr)
+        if listener is not None:
+            listener.stop()
         return 1
-    signal.signal(signal.SIGTERM, lambda *_: server.interrupt())
-    signal.signal(signal.SIGINT, lambda *_: server.interrupt())
-    note = resolver_note(config["resolver"], config["resolv_conf"])
-    if note:
-        print(f"[web] {note}", flush=True)
-    status = gateway.status()
-    print(f"[web] serving {config['socket']} for uid(s) {sorted(server.life_uids)} (the life) and "
-          f"{sorted(server.admin_uids)} (the owner); search: {status['searxng']}, safe search "
-          f"{status['safe_search']}; {status['blocklist']} blocklist entries; {status['names']} names "
-          f"stripped; robots.txt {'respected' if status['robots'] else 'IGNORED'}", flush=True)
+    def stop(*_):
+        server.interrupt()
+        if listener is not None:
+            listener.interrupt()
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+    if remote is None:
+        note = resolver_note(config["resolver"], config["resolv_conf"])
+        if note:
+            print(f"[web] {note}", flush=True)
+        status = gateway.status()
+        print(f"[web] serving {config['socket']} for uid(s) {sorted(server.life_uids)} (the life) and "
+              f"{sorted(server.admin_uids)} (the owner); search: {status['searxng']}, safe search "
+              f"{status['safe_search']}; {status['blocklist']} blocklist entries; {status['names']} names "
+              f"stripped; robots.txt {'respected' if status['robots'] else 'IGNORED'}"
+              + ("; audit: minimal (no query, no address)" if gateway.minimal else ""), flush=True)
+    else:
+        print(f"[web] serving {config['socket']} for uid(s) {sorted(server.life_uids)} (the life) and "
+              f"{sorted(server.admin_uids)} (the owner); {remote.sanitiser.count} names stripped here, "
+              f"{len(remote.blocklist)} blocklist entries here; the look-ups themselves on the gateway PC at "
+              f"{config['remote']} (TLS 1.3, a pre-shared key)", flush=True)
+    if listener is not None:
+        print(f"[web] answering the Spark ({', '.join(sorted(str(a) for a in listener.allow))}) on "
+              f"{listener.host or '0.0.0.0'}:{listener.port}, TLS 1.3 with a pre-shared key; anyone else is "
+              f"refused before a byte is read", flush=True)
+        listener.start()
     try:
         server.serve_forever()
     finally:
         server.stop()
+        if listener is not None:
+            listener.stop()
     return 0
 
 
