@@ -834,7 +834,7 @@ class Recorder:
                 "shared": shared_with_group(self.root),
                 "writer": {"pid": os.getpid(), "uid": os.getuid() if hasattr(os, "getuid") else None},
                 "allowed": {"life": sorted(self.life_uids), "admin": sorted(self.admin_uids),
-                            "relay": sorted(self.relay_uids)},
+                            **({"relay": sorted(self.relay_uids)} if self.relay_uids else {})},
                 "night": str(self.night),
                 "chain": self.chain.describe() if self.chain is not None else "being checked"}
 
