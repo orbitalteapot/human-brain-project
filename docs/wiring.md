@@ -18,8 +18,9 @@ which runs `live_in_world.py`'s life); the process parses its options and reache
 **How it is checked.** `tests/test_wiring.py` walks that path for every machine `./hbp`
 sets up (the Spark with its gateway beside it, on another PC or not yet; without the gate's
 sandbox; with its night moved; CPU and CDI; the world PC with and without its speech
-recogniser, its desktop or the reference world; the 32 GB GPU PC with the gateway; the 12 GB
-GPU PC; the anchors' machine; one machine for everything). It renders the compose files the
+recogniser, its desktop or the reference world; the 32 GB GPU PC with the gateway, and with
+the writer of its code changes beside it; the 12 GB GPU PC; the anchors' machine; one machine
+for everything, with and without a code writer). It renders the compose files the
 way Compose does (and checks that against `docker compose config` where Compose is
 installed), parses the life's real command line with `run_life.py`'s own parser, and checks
 that every socket, port, name and mount one side uses is where the other side serves it.
@@ -42,10 +43,13 @@ by design), and **1 was documented but missing**.
 
 After that pass: 28 wired and tested on the deployed path, 18 wired and unit-tested, 2 built
 but not reached (knowing a face from its camera; the robot, by design), and 1 documented
-but missing (the ablation that would show its self-state changes what it does).
+but missing (the ablation that would show its self-state changes what it does). Since then,
+changing its own code at night, which needed a voice it did not have, is written by the
+Claude model the owner chose, through the code writer on the gateway PC (below): 29 wired
+and tested, 17 wired and unit-tested.
 
-Now, with those three built: **30 are wired and tested on the deployed path** (knowing a
-face from its camera, and the robot as the robot role, join them), **19 wired and
+Now, with the three left built: **31 are wired and tested on the deployed path** (knowing a
+face from its camera, and the robot as the robot role, join them), **18 wired and
 unit-tested** (the self-state ablation joins them: in `selfcheck.py` and the daily battery,
 its deployed path the battery's, which no test follows into the containers), and none is
 built but not reached, documented but missing, or configured wrong. What is left is under
@@ -68,6 +72,7 @@ What was wrong, how it is fixed, and the test that follows the deployment to it:
 | **Its weaknesses survey never read its body or its memory** (built, not reached). `register_probe` had no caller. | the night's improve phase registers the mirror mark test and who-said-what (`brain/eval/probes.py`), each only for a brain that has a body or a life memory, each looking at the survey's deadline before every item | `test_improve` (two tests) |
 | **`live.py --autonomous` did nothing** (built, not reached; documented as working). It set `session.autonomy`, which nothing read. | its loop runs while nobody speaks, on the page server's own loop (`brain/autonomy/loop.py` `unprompted`, `drive`); an awake-time consolidator nothing ever ran is gone, and the docs say its learning is the night's | `tests/test_autonomy.py` |
 | **`neutral_tokens` said the selfhood evaluation used it** (documented, missing). Nothing did. | the self-state ablation runs it on the brain: `brain/eval/selfstate.py`, in `selfcheck.py` and the daily battery, with a preregistered threshold | `tests/test_selfstate.py`, `test_research_protocols` |
+| **Its nights could never change its code** (wired, but never reached: the `code` means needs a writer, and by default it had no voice). | The owner's decision: the Claude model they chose writes the change, at night only, through the code writer on the gateway PC (`world/code_writer.py`) and the Spark's code relay (`world/code_relay.py`); `./hbp` gives the life `--code-writer` and starts the relay, and the gateway PC's code writer with `--code-writer-key-file` and `--code-writer-model` ([self-change.md](self-change.md#who-writes-its-code-changes)) | `test_wiring` (the life's `--code-writer`, the relay's socket, record and window, the door's port, the code writer's settings, port and firewall, the key only in its volume); `tests/test_code_writer.py` (a tiny brain's night keeps a change through the gate) |
 
 ## The capabilities, one by one
 
@@ -99,7 +104,7 @@ Paths are `file:line`. `hbp` is the `./hbp` script; `compose` is `deploy/compose
 | Self-change through the gate, in the life's own sandbox | `deploy/compose.selfchange.yaml` (seccomp, AppArmor `hbp-life`, `systempaths=unconfined`) → `liw:333` `say_self_change` → `brain/guard/containment.py:471` `choose` | **Wired and tested on the deployed path** (`tests/test_life_profiles.py`, `test_wiring`) |
 | The life's GPU through CDI | `hbp:943` `ensure_cdi` → `deploy/compose.life-cdi.yaml` | **Wired and tested on the deployed path** |
 | The gate container, where the life's sandbox does not hold | `compose:142` gate → `entry:63` `brain.guard.sidecar serve --socket ... --stage ...` ↔ the life's `HBP_GATE_SOCKET`, `HBP_GATE_STAGE` (`compose.selfchange.yaml`) | **Wired and tested on the deployed path** |
-| Changing its own code at night | `liw:252` `improve_night` → `brain/agency/improve.py:874` `feasibility` (`code` needs a voice) | **Wired, but only unit-tested**: by default it has no voice (`--voice`), so it cannot write code changes; it still writes the helpers it knows. See Open |
+| Changing its own code at night | `hbp` `life_env` (`--code-writer /run/hbp-code/code.sock`, where the code relay runs) → `liw` `improve_night` → `code_writer_of` → `brain/agency/improve.py` `feasibility` (the relay's status) → `means_code` → `world/code_relay.py` `night_change` → the `code-sock` volume → `compose` code-relay → `entry` `world.code_relay serve` (by night, its own clock; the budget; names stripped; `code_writer` rows through the writer's `--relay-user`) → the door's port 47481 → the gateway PC's `compose` code-writer (`web-net`'s namespace; `compose.code-writer.yaml` publishes 47481 to the Spark alone) → `entry` `world.code_writer serve` → the Anthropic API → whole files → the gate | **Wired and tested on the deployed path** (`test_wiring`; the night itself against a fake Messages API in `tests/test_code_writer.py`; the real API only with a real key: `./hbp check --code-writer`). Was wired but never reached: no voice by default |
 | Friendship, and choosing to help, wait or decline | `liw:602` `_befriend` → `brain/selfhood/bonds.py:300` `Friendship` → `brain/agency/requests.py:509` `Errand` | **Wired, but only unit-tested** |
 | Films from your library | `./hbp setup world --library DIR` → `compose:407` library (alias `library`) → `entry:133` `world.library serve --port 8810` → `WORLD_ARGS --library http://library:8810` → the television → the frame to its vision; `liw:651` `_doing` | **Wired and tested on the deployed path** (was configured wrong: without vision it only heard the film) |
 | Activities (ball, the television, books, the radio, the stove, games) | the world's own (`world/realistic/scripts/activities.gd`, `world/world.py`) | **Wired, but only unit-tested** |
@@ -158,15 +163,6 @@ Paths are `file:line`. `hbp` is the `./hbp` script; `compose` is `deploy/compose
 
 What is left, and what it would take:
 
-* **Changing its own code needs a voice, and it has none by default.** The night's
-  `code` means asks its voice to write the change (`brain/agency/improve.py`,
-  `feasibility`). Without `--voice` it improves by practice, tuning and the helpers it
-  knows how to write, but never by changing its code. Giving it one is a single setting:
-  `./hbp setup spark --life-args "--voice remote:auto:Qwen/Qwen3.5-9B"` (the 27B with
-  `spark-max`), served by the teacher's worker. It is left to you because the voice also
-  words its replies by day: its own words would become the borrowed model's. A night-only
-  voice (`--code-voice`) would separate the two: an option in `live_in_world.py` and one
-  line in `improve_night`.
 * **The Spark's preset must follow the GPU PC's card.** With the 32 GB card the teacher
   worker serves Qwen3.5-27B and the senses DINOv2-L, which `spark-max` asks for;
   `spark-donor` (the default) asks for the 9B, which no device would host, and the life

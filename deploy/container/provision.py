@@ -10,9 +10,9 @@ so a link the life planted in its folder is never followed by root (as accounts.
 (``/hbp-config``, ~/.config/hbp on the host), owner-only and the owner's.
 
 Accounts (deploy/container/Dockerfile): hbp-life 10001, hbp-record 10002 (group
-hbp-research 10100), hbp-web 10003, hbp-page 10004, hbp-gate 10005, hbp-world 10010,
-hbp-host 10011, hbp-people 10012, hbp-library 10013; SearXNG's own 977. The owner:
-HBP_OWNER_UID.
+hbp-research 10100), hbp-web 10003, hbp-page 10004, hbp-gate 10005, hbp-code-relay 10006,
+hbp-code-writer 10007, hbp-world 10010, hbp-host 10011, hbp-people 10012, hbp-library 10013;
+SearXNG's own 977. The owner: HBP_OWNER_UID.
 """
 
 from __future__ import annotations
@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import List, Optional, Sequence
 
 LIFE, RECORD, WEB, PAGE, GATE, WORLD, HOST, PEOPLE = 10001, 10002, 10003, 10004, 10005, 10010, 10011, 10012
+CODE_RELAY, CODE_WRITER = 10006, 10007
 RESEARCH, SEARXNG = 10100, 977
 CONFIG = Path("/hbp-config")
 CODE = Path("/opt/hbp/code")
@@ -220,8 +221,9 @@ def spark() -> None:
         write_owner("anchor-key.pub", public, 0o644)
 
     web_files()
+    code_relay()
     say("spark: done (the life's clone, the record's modes, the tokens, the anchor key, its computer's "
-        "settings)")
+        "settings, its code relay's)")
 
 
 # ------------------------------------------------------------------ its computer's gateway
@@ -264,7 +266,51 @@ def gateway() -> None:
         secret = secrets.token_hex(32)
     template = (CODE / "deploy" / "searxng" / "settings.yml").read_text()
     root_file(settings, template.replace("REPLACED-BY-INSTALL", secret), 0, SEARXNG, 0o640)
-    say("gateway: done (its settings, its key, SearXNG's settings)")
+    code_writer()
+    say("gateway: done (its settings, its key, SearXNG's settings, the code writer's)")
+
+
+# ------------------------------------------------------------------ the writer of its code changes
+def _owned(folder: Path, name: str, uid: int, gid: int, mode: int, text: str) -> None:
+    """``name`` in a folder only root writes, from the owner's copy; none there when the owner
+    has none (a key removed at setup is removed here too)."""
+    path = folder / name
+    if text:
+        root_file(path, text, uid, gid, mode)
+    elif path.exists() or path.is_symlink():
+        path.unlink()
+
+
+def code_relay() -> None:
+    """The Spark's code relay (world/code_relay.py): its socket's folder (the life connects there),
+    its ledger, and its settings: code-relay.toml, the pairing key it shares with the gateway PC
+    and the owner's names (root's, its group's to read). Never an API key."""
+    if not os.path.ismount("/etc/hbp-code-relay"):
+        return
+    root_dir(Path("/run/hbp-code"), CODE_RELAY, CODE_RELAY, 0o755)
+    root_dir(Path("/var/lib/hbp-code-relay"), CODE_RELAY, CODE_RELAY, 0o750)
+    folder = Path("/etc/hbp-code-relay")
+    root_dir(folder, 0, CODE_RELAY, 0o750)
+    settings = read_owner("code-relay.toml")
+    for name in ("code-relay.toml", "gateway.key", "web-names.txt"):
+        _owned(folder, name, 0, CODE_RELAY, 0o640, read_owner(name) if settings else "")
+
+
+def code_writer() -> None:
+    """The gateway's machine's code writer (world/code_writer.py): its settings, the owner's API
+    key (its account's alone, 0600) and, on the gateway PC, the pairing key; its ledger and log;
+    the socket's folder a relay on this machine reaches it by. Without code-writer.toml (the owner
+    has none, or removed it): no key here either."""
+    if not os.path.ismount("/etc/hbp-code-writer"):
+        return
+    folder = Path("/etc/hbp-code-writer")
+    root_dir(folder, 0, CODE_WRITER, 0o750)
+    root_dir(Path("/var/lib/hbp-code-writer"), CODE_WRITER, CODE_WRITER, 0o750)
+    root_dir(Path("/run/hbp-code-link"), CODE_WRITER, CODE_RELAY, 0o750)
+    settings = read_owner("code-writer.toml")
+    _owned(folder, "code-writer.toml", 0, CODE_WRITER, 0o640, settings)
+    _owned(folder, "code-writer.key", CODE_WRITER, CODE_WRITER, 0o600, read_owner("code-writer.key") if settings else "")
+    _owned(folder, "gateway.key", 0, CODE_WRITER, 0o640, read_owner("gateway.key") if settings else "")
 
 
 # ------------------------------------------------------------------ the world PC

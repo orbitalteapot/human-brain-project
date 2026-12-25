@@ -346,7 +346,11 @@ class RemoteServer:
     ``allow_from``: the Spark's addresses. Anyone else's connection is closed before a byte
     of it is read (no handshake, no request). The Spark's must complete a TLS 1.3 handshake
     with the key in ``key_path`` (read again at every connection), then asks in the
-    gateway's own framing."""
+    gateway's own framing. ``max_request`` and ``tag`` (its log's) are a subclass's to change
+    (the code writer's listener, ``world/code_writer.py``, takes a night's files)."""
+
+    max_request = MAX_REQUEST
+    tag = "web"
 
     def __init__(self, gateway: Gateway, listen: str, key_path: PathLike, allow_from: Iterable[str], *,
                  max_clients: int = 8, log: Callable[[str], None] = print, handshake_seconds: float = CONNECT_SECONDS,
@@ -412,7 +416,7 @@ class RemoteServer:
             if not self.allowed(peer[0]):
                 # Before a byte is read: no handshake, no request.
                 self.refused += 1
-                self.log(f"[web] refused a connection from {peer[0]}: it answers the Spark alone")
+                self.log(f"[{self.tag}] refused a connection from {peer[0]}: it answers the Spark alone")
                 _close(conn)
                 continue
             with self._lock:
@@ -440,12 +444,12 @@ class RemoteServer:
                 conn = server_context(self._lookup).wrap_socket(raw, server_side=True)
             except (ssl.SSLError, OSError) as error:
                 self.failed += 1
-                self.log(f"[web] the handshake from {address} failed ({type(error).__name__}): not this "
+                self.log(f"[{self.tag}] the handshake from {address} failed ({type(error).__name__}): not this "
                          f"house's key")
                 return
             while not self._stopping.is_set():
                 try:
-                    request = receive_message(conn, MAX_REQUEST, IO_SECONDS, idle=self.idle_seconds)
+                    request = receive_message(conn, self.max_request, IO_SECONDS, idle=self.idle_seconds)
                 except GatewayError as error:
                     send_message(conn, {"ok": False, "error": {"type": "Protocol", "message": str(error)}})
                     return
