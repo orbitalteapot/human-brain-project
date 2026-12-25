@@ -1,0 +1,19 @@
+# The life's GPU through the Container Device Interface (./hbp adds this file where Docker and
+# the NVIDIA Container Toolkit have CDI: ./hbp setup spark writes the spec, as root). Docker puts
+# in exactly what the spec lists: the GPU's device nodes, the driver's libraries and NVIDIA's
+# hooks. The spec is the life's own copy of NVIDIA's (/etc/cdi/hbp-life.json, vendor and class
+# hbp.local/gpu) without anything it would mount under /proc: the kernel lets the self-change
+# gate's sandbox mount a /proc of its own only where nothing covers the container's
+# (deploy/container/cdi.py says what is left out and why). hbp-cdi.service writes it again at
+# every boot, before Docker starts the life.
+#
+# runc, not NVIDIA's runtime (which a machine may have as Docker's default): its legacy hook
+# would mount over /proc/driver/nvidia again. NVIDIA_VISIBLE_DEVICES=void says the same to it,
+# should it run all the same.
+services:
+  life:
+    runtime: runc
+    devices:
+      - "${HBP_LIFE_CDI_DEVICE:-hbp.local/gpu=all}"
+    environment:
+      NVIDIA_VISIBLE_DEVICES: void

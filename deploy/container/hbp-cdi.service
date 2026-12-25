@@ -1,0 +1,19 @@
+# The life's GPU spec (CDI), written again at every boot before Docker starts the life
+# (./hbp setup spark installs this and /usr/local/lib/hbp/cdi.py, as root). A driver update
+# changes the names of the driver's libraries, and a spec naming the old ones would keep the
+# life's container from starting. NVIDIA's own spec (/etc/cdi/nvidia.yaml) is written again as
+# well; the life's copy (/etc/cdi/hbp-life.json) is that spec without what it mounts under
+# /proc (deploy/container/cdi.py says why). When this fails, the specs stay as they were.
+[Unit]
+Description=The life's GPU spec for Docker (CDI, nothing under /proc): ./hbp
+Before=docker.service
+After=systemd-modules-load.service nvidia-persistenced.service
+
+[Service]
+Type=oneshot
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 -I /usr/local/lib/hbp/cdi.py write --out /etc/cdi/hbp-life.json --nvidia /etc/cdi/nvidia.yaml
+TimeoutStartSec=300
+
+[Install]
+WantedBy=multi-user.target

@@ -3,7 +3,8 @@
 # makes to its code waits for you). brain/guard/containment.py runs the code the being wrote
 # in user, mount, network, IPC and PID namespaces of its own (`unshare`), where it reaches
 # nothing of yours. Docker's defaults refuse that inside a container; this file allows what
-# the sandbox needs, for the life's container only, and nothing else (deploy/container/README.md):
+# the sandbox needs, for the life's container and the gate container only, and nothing else
+# (deploy/container/README.md):
 #
 # * seccomp: Docker's own default profile plus unshare (a new user namespace, with mount,
 #   network, IPC and PID namespaces) and the mount calls (container/seccomp-life.json, made
@@ -17,12 +18,32 @@
 #
 # Everything else stays: its own account, no capabilities, no-new-privileges, a read-only
 # root, its internal network and its volumes. The gate probes its sandbox at the life's
-# start and before every change (./hbp check probes it too); where it does not hold, the
+# start and before every change (./hbp check probes it too).
+#
+# The gate container (service gate, deploy/compose.yaml): where the life's own sandbox does not
+# hold (a GPU driver's hook mounted over part of its /proc), the gate's contained runs go
+# there: no GPU, no network, the same profiles, an account of its own. The life stages a run
+# in gate-stage (its to write, the gate container's to read) and asks through gate-sock (the
+# gate container's to answer, the life's to connect to, read-only). Where neither holds, the
 # gate asks you instead of deciding itself.
+x-sandbox: &sandbox
+  - no-new-privileges:true
+  - seccomp=./container/seccomp-life.json
+  - apparmor=hbp-life
+  - systempaths=unconfined
+
 services:
   life:
-    security_opt:
-      - no-new-privileges:true
-      - seccomp=./container/seccomp-life.json
-      - apparmor=hbp-life
-      - systempaths=unconfined
+    security_opt: *sandbox
+    environment:
+      HBP_GATE_SOCKET: /run/hbp-gate/gate.sock
+      HBP_GATE_STAGE: /srv/hbp/gate-stage
+    volumes:
+      - gate-stage:/srv/hbp/gate-stage
+      - gate-sock:/run/hbp-gate:ro
+  gate:
+    security_opt: *sandbox
+  provision-spark:
+    volumes:
+      - gate-stage:/srv/hbp/gate-stage
+      - gate-sock:/run/hbp-gate

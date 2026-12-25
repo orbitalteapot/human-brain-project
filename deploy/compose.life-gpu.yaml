@@ -1,0 +1,16 @@
+# The life's GPU through NVIDIA's container runtime (a device reservation): what ./hbp uses where
+# Docker or the NVIDIA Container Toolkit has no CDI (./hbp check says why). NVIDIA's hook then
+# mounts a tmpfs at /proc/driver/nvidia in the life's container, and the kernel refuses the
+# self-change gate's sandbox a /proc of its own there: the gate's contained runs go to the gate
+# container beside it (deploy/compose.selfchange.yaml), which has no GPU.
+services:
+  life:
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu, compute, utility]
+    environment:
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility

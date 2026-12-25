@@ -60,6 +60,14 @@ writer)
         --life-user "${HBP_LIFE_UID:-10001}" --admin-user "${HBP_OWNER_UID:?the owner's uid}" \
         --welfare-config "$welfare" "$@"
     ;;
+gate)
+    # The gate container (brain/guard/sidecar.py): the self-change gate's contained runs where
+    # the life's own sandbox does not hold. This image's code (root's, read-only), its own
+    # account, no network; it answers the life's account alone.
+    umask 077
+    exec python -m brain.guard.sidecar serve --socket /run/hbp-gate/gate.sock --stage /srv/hbp/gate-stage \
+        --work /srv/hbp/gate/work --allow-uid "${HBP_GATE_LIFE_UID:-10001}" "$@"
+    ;;
 page)
     # The research page: reads the record (its group), writes nothing.
     umask 077
@@ -164,7 +172,7 @@ run)
     ;;
 help|*)
     cat <<EOF
-This image is run by ./hbp (deploy/compose.yaml); its roles: life, as-life, writer, page,
+This image is run by ./hbp (deploy/compose.yaml); its roles: life, as-life, gate, writer, page,
 web-net, gateway, web-names, clock, provision, coordinator, features, teacher, asr,
 library, people, reference-world, world, run COMMAND. See docs/setup.md.
 EOF

@@ -69,13 +69,16 @@ what hides your files or make a read-only mount writable again.
 It is **probed, never assumed**. On every start it tries to read a hidden file, write
 outside its box, open a socket and unmount what hides things, and it holds only if all of
 those fail. Where the probe fails, `auto` becomes `propose` and self-approved helpers
-become pending. The life (`run_life.py`, `live_in_world.py`) says which when it starts
-(`[self-change] containment holds ...` or `... does NOT hold here (why)`), as `talk.py`
-does.
+become pending, unless the gate container holds (below): then its code changes are tested
+there and still kept by themselves. The life (`run_life.py`, `live_in_world.py`) says which
+when it starts (`[self-change] containment holds ...`, `... holds in the gate container, not
+here (why)` or `... does NOT hold here (why)`), as `talk.py` does;
+`python -m brain.guard.containment` prints both probes and where the work runs.
 
 **In containers** (the default deployment, [setup.md](setup.md)) the sandbox is made
 inside the life's container, which Docker's defaults would refuse. The life's container
-alone has a narrow exception, on by default on the Spark (`deploy/compose.selfchange.yaml`):
+(and the gate container beside it, below) alone have a narrow exception, on by default on
+the Spark (`deploy/compose.selfchange.yaml`):
 Docker's own seccomp profile plus `unshare` (a user namespace with mount, network, IPC and
 PID namespaces, nothing else) and the mount calls; AppArmor `hbp-life`, Docker's
 `docker-default` plus `userns,` and the sandbox's own mounts; and Docker's masks over
@@ -85,9 +88,35 @@ those paths instead. What Docker's default refuses stays refused (`keyctl`, `bpf
 changes. [deploy/container/README.md](../deploy/container/README.md) says what each rule
 allows and why; `./hbp check` probes the sandbox in the life's container and checks the
 refusals; `./hbp setup spark --no-self-change-sandbox` leaves the exception out, and then
-every change waits for you. With the GPU in the life's container, NVIDIA's hook mounts over
-part of its `/proc`, which may keep the sandbox from a `/proc` of its own: the probe then
-names it, and the gate asks you.
+every change waits for you.
+
+**With the GPU.** The kernel gives the sandbox a `/proc` of its own only where nothing is
+mounted over the container's, and NVIDIA's runtime hook mounts a tmpfs at
+`/proc/driver/nvidia` in every container it gives the GPU. So:
+
+1. **The life's GPU comes through CDI** where Docker and the NVIDIA Container Toolkit have it:
+   `./hbp setup spark` writes, as root, the life's own copy of NVIDIA's spec
+   (`/etc/cdi/hbp-life.json`, `hbp.local/gpu`): the same devices, libraries and hooks, nothing
+   mounted under `/proc`. Nothing of the GPU then covers its `/proc`, so its own sandbox can
+   hold with the GPU in the container (rehearsal.md's Spark checklist confirms it there).
+2. **Where it still does not hold** (no CDI, or anything else over its `/proc`), the gate's
+   contained runs go to **the gate container** beside the life (`brain/guard/sidecar.py`,
+   service `gate`): CPU only, no GPU, no network, the same profiles, an account of its own,
+   and of the life's only what the life stages for a run (read-only) and a socket that
+   answers the life's account alone. It runs exactly the work the life would, in the same
+   containment, which holds there because nothing covers its `/proc`; each run has a time
+   limit and its output is capped. The change is kept by itself as before, and its record
+   says `contained in the gate container`. Helpers it approves itself are not run there:
+   they need the life's own containment, and wait for you without it.
+3. **Neither:** the gate asks you (`propose`), as before, and says why.
+
+The gate chooses each time, in that order. Which is in use and why: the life's start line,
+and `./hbp check` ("life's GPU", "life: the gate's sandbox", "self-change: where it is tested",
+and the gate container's own rows). To see a change applied by itself:
+`./hbp as-life --cwd /opt/hbp/code python deploy/container/selfchange_trial.py` ends `Kept by
+itself: passed the whole test suite, contained ...`, and the being's own are
+`./hbp as-life python -m brain.guard.selfchange list` (`applied`, author `Self-change`).
+[setup.md](setup.md) has the steps.
 
 **Without containers** (the accounts' way), some distributions restrict unprivileged
 namespaces (Ubuntu 24.04 does through AppArmor). To allow them there:
@@ -95,7 +124,8 @@ namespaces (Ubuntu 24.04 does through AppArmor). To allow them there:
 because it affects every program on the machine.
 
 Containment is the standard container boundary, not a virtual machine. A kernel exploit
-could still cross it, and GPU devices stay usable.
+could still cross it, and GPU devices stay usable (in the life's container; the gate
+container has none). A contained run's output is capped (its end is kept).
 
 **A kept code change is not contained once it runs.** Containment covers *testing* a
 change. After it is kept, it runs at the next start as part of the brain, with the

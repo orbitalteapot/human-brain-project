@@ -191,6 +191,10 @@ def test_on_one_machine_the_door_relays_no_world_and_the_life_finds_it_on_its_ne
     assert env["HBP_WORLD_ALIAS"] == "world-relay"         # "world" is the world container itself
     assert "--asr http://asr:8300/v1" in env["HBP_WORLD_ARGS"]
     assert [f.name for f in hbp.compose_files(cfg)][-2:] == ["compose.all.yaml", "compose.selfchange.yaml"]
+    # The gate container comes with the gate's sandbox (it runs the gate's contained work where the
+    # life's own sandbox does not hold).
+    assert hbp.role_profiles(cfg) == ["spark", "gate", "world", "gpu"]
+    cfg["spark"]["self_change_sandbox"] = False
     assert hbp.role_profiles(cfg) == ["spark", "world", "gpu"]
 
 
