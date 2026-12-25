@@ -126,7 +126,7 @@ The rest of this page is the accounts' rehearsal of 24 December 2026.
 | `/srv/hbp` | a bind mount of a scratch folder | the scratch folder's parents are 0700 root: no service account could reach a path under it |
 | a GPU, the models | `--preset cpu` (17M), no downloads: `fetch_models.py` and `fetch_corpora.py` not run; the test suite's synthetic books (`tests/synthetic.py`, `write_books`) as `corpora/text` | no GPU, no network for weights |
 | the ASR host on the GPU PC | `python -m world.asr_host --port 8300 --device cpu --stand-in` | no Whisper weights |
-| the Godot world with a display | `godot --headless ... -- --server ...` (Godot 4.4.1), no `fetch_assets.py` | no display; no vision modality, so no frames were needed |
+| the Godot world with a display | `godot --headless ... -- --server ...` (Godot 4.4.1), the house as the project draws it | no display; no vision modality, so no frames were needed |
 | the house's SearXNG (`deploy/searxng/install.sh`) | a stand-in answering `/search?format=json` on `/run/hbp-searxng/searxng.sock` (0660, group `hbp-web`, folder 0750) that logs what it is asked | `install.sh` clones SearXNG and installs compilers from the internet |
 | sshd on the anchors' machine | an `ssh` stand-in on the record account's `PATH` that runs exactly the forced command (`sudo -n -u hbp-anchor SSH_ORIGINAL_COMMAND=<verb> /home/hbp-anchor/anchor-append.sh`, standard input passed through), allowed by one sudoers line | no sshd and no ssh client in the container. The script itself, its refusals and the append-only log were real |
 | `ssh-keygen` (openssh-client) | an ed25519 key in OpenSSH format made as `hbp-record` with Python's `cryptography` | not installed here |
@@ -152,7 +152,7 @@ artefact of cloning from this box, not from the project's remote.
 | `python -m world.library serve --root ~/library --port 8810 &` | serves; its start line was not in its log until it stopped (stdout not a terminal). Harmless by hand; in units the same buffering hid every service's log, fixed below |
 | `python -m world.asr_host --port 8300 --device cpu --stand-in` | "Speech to words at http://0.0.0.0:8300/v1/audio/transcriptions (home network only ...)" |
 | `$GODOT --headless --path world/realistic -- --server --port 8800 --quality high --library http://127.0.0.1:8810 --asr http://127.0.0.1:8300/v1` | prints where the admin and being tokens are (0600), the visitors file, the ASR address, "ready" |
-| `system_check.py --role world --world ws://127.0.0.1:8800 --admin-token-file ... --being-token-file ... --asr ...` | all green but `godot` (`GODOT_BIN` unset: `get_godot.py` was not run) and `assets` (placeholders). It said **"the life's token opens it"** of the admin token: wrong since the life holds only its being token (H5). **Fixed** (a0dd363), and setup.md's sentence too |
+| `system_check.py --role world --world ws://127.0.0.1:8800 --admin-token-file ... --being-token-file ... --asr ...` | all green but `godot` (`GODOT_BIN` unset: `get_godot.py` was not run) and `assets` (then a warning for a house without downloaded files; the house's own look is green now). It said **"the life's token opens it"** of the admin token: wrong since the life holds only its being token (H5). **Fixed** (a0dd363), and setup.md's sentence too |
 | copy `.admin-token`, `.being-token` to `~/.config/hbp/world-*-token`, `chmod 600` | done |
 
 ### 3. The Spark, single-user part (setup-without-containers.md, step 4)
@@ -382,7 +382,7 @@ tests (`tests/test_security_as_life.py`) check the call against the unit with a 
   hosts and their enrolment, `spark-donor`'s memory and speed, real speech through the ASR
   host, the people's models on phones.
 * SearXNG itself (`deploy/searxng/install.sh`) and real web pages through the gateway.
-* Godot with a display, fetched assets, the being's eyes (no vision modality here), a visit
+* Godot with a display, the being's eyes (no vision modality here), a visit
   with a window, a microphone or a headset.
 * A night at 01:00 in real time, closed days and the verified prefix's routine confirmation
   of them (the record held one day), a record restored from a backup (`anchor rebase`).
@@ -459,7 +459,7 @@ Tick each on the machines themselves. The life is set up as containers now
 - [ ] `system_check.py --role ...` green, or each red understood.
 
 **World PC**
-- [ ] `get_godot.py` and `fetch_assets.py` run; the world started with `--asr` and `--library`; it printed both token files (0600).
+- [ ] `get_godot.py` run (and `own_assets.py`, if you have files of your own); the world started with `--asr` and `--library`; it printed both token files (0600).
 - [ ] The admin and being tokens copied to the Spark's `~/.config/hbp/` (`chmod 600`).
 - [ ] `system_check.py --role world ... --visitors-file world/visitors.json` green, "world joins" refusing all three.
 - [ ] The people's models answer (`--role phone` on each); `world.people_host` running if people act on their own.

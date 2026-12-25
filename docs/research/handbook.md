@@ -97,12 +97,11 @@ git clone <the project's repository> ~/human-brain-project && cd ~/human-brain-p
 python3.13 -m venv .venv && . .venv/bin/activate
 pip install -r requirements.txt
 python world/realistic/get_godot.py                  # Godot 4, checked, into world/realistic/bin/
-python world/realistic/fetch_assets.py               # optional: the house as the world PC draws it
 GODOT=$(python world/realistic/get_godot.py --print)
 ```
 
-Without `fetch_assets.py` you see placeholder geometry. The entity sees what the world PC
-renders, not what your PC renders.
+Your client draws the house as the project draws it; nothing else is downloaded. The
+entity sees what the world PC renders, not what your PC renders.
 
 Check that the life answers and that your research token works:
 

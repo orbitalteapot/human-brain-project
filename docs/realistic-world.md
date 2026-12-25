@@ -42,7 +42,7 @@ world/realistic/            the Godot project (runs from this folder; no export 
   scripts/seasons.gd        the year where the house is (world/seasons.py's sun, cold, snow, showers, flag,
                             and the house's clock), read from world/locale.json; calendar.gd its calendar
   scripts/builder.gd, props.gd, sky.gd, assets.gd, layout.gd, model.gd, consts.gd, main.gd
-  fetch_assets.py           downloads CC0 materials, skies and models on the world PC
+  own_assets.py             registers your own files in assets/ (textures, models, figures); downloads nothing
   get_godot.py              downloads the official Godot build on the world PC (SHA-512 checked)
 world/being.json            how the being looks, the owner's choice: fair skin, blond hair, blue eyes
 world/realistic_client.py   RealisticWorld: the WorldClient contract over the socket (reconnects, timeouts)
@@ -58,10 +58,10 @@ tests/godot_look_checks.gd  the being's look in a headless Godot (tests/test_bei
 | | Minimum | Recommended |
 |---|---|---|
 | GPU | NVIDIA RTX 2060 / 3050 (6 GB), Vulkan 1.2 | RTX 3070 / 4070 or better (12 GB+) |
-| VRAM | 6 GB at `--quality medium`, 1K textures | 12 GB at `--quality high` (2K textures, SDFGI); 16 GB for `ultra` with 4K textures |
+| VRAM | 6 GB at `--quality medium` | 12 GB at `--quality high` (SDFGI); 16 GB for `ultra` |
 | CPU / RAM | 4 cores, 16 GB | 6+ cores, 32 GB |
 | OS | Windows 10/11 or Linux (Ubuntu 22.04+), a current NVIDIA driver | the same |
-| Disk | 1 GB (placeholders) | 3 to 6 GB with 2K assets |
+| Disk | 1 GB | 1 GB, and whatever your own textures and models take |
 | Network | wired gigabit to the Spark | the same, with port 8800/TCP open on the world PC |
 
 Each being with eyes adds a 224×224 render per tick: 5 frames per second, about 0.75 MB/s
@@ -83,47 +83,52 @@ cost; with VR, the headset's two eyes are.
    Ubuntu 25.10 and newer, `sudo apt install godot` (4.4.1) works as well. **No export
    templates are needed**: the world runs from the project folder, and every asset is
    loaded at run time, so there is no editor import step either.
-2. **Assets** (optional, recommended):
-
-   ```bash
-   python world/realistic/fetch_assets.py                 # 2K CC0 materials, night sky, furniture and props
-   python world/realistic/fetch_assets.py --res 4k        # sharper, needs more VRAM
-   python world/realistic/fetch_assets.py --dry-run       # what it would fetch
-   python world/realistic/fetch_assets.py --humans mpfb   # how to make realistic CC0 people (below)
-   python world/realistic/fetch_assets.py --humans rocketbox   # MIT-licensed people, if reachable
-   python world/realistic/fetch_assets.py --scan          # register files you put in assets/ yourself
-   ```
-
-   Everything goes to `world/realistic/assets/`, which git ignores, together with
-   `manifest.json` (what the world loads) and `LICENSES.md` (the source and licence of
-   every file). The script tries the asset ids it knows first, then searches the source's
-   API by keyword. A download that fails leaves the clean placeholder for that role, so a
-   partial fetch still runs. Rerunning the script skips files that are already there.
+2. **Nothing else to download.** The house is drawn by the project itself: every surface
+   has its colour, roughness and pattern (`assets.gd`: painted panelling, pine
+   floorboards, red cladding, snow), and every piece of furniture its geometry
+   (`props.gd`). By the owner's decision the project fetches no textures, models or
+   figures from third-party sites.
 3. **Python side**: `pip install websockets` (already in `requirements.txt`).
 
-### Realistic people
+### Your own files
 
-The figures are posed by the world's own joints. Every limb of the mannequin drives the
-matching bone of a skinned figure by direction, so any humanoid rig with recognisable bone
-names works: MPFB "game engine", Mixamo-style, Rocketbox `Bip01`, or Godot's humanoid
-profile. Put each figure in `assets/humans/<name>.glb`. The names are `being`, `visitor`,
-`Marit`, `Tobias`, `Ingrid`, `Nora` and `default`. The look-alike scenario uses `being` for the twin.
-Then run `--scan`.
+What you make or own yourself can replace the house's own look, role by role: photos of
+your own surfaces, the textures of your home's scan, models you made, figures of the
+household. Put them in `world/realistic/assets/` (git ignores it; nothing in it is ever
+committed), named by role:
 
-* **MakeHuman / MPFB2 for Blender (CC0), the best free source.** MakeHuman's official
-  assets are CC0, so a figure made from them is yours to use and share. The software is
-  AGPL/GPL, which does not cover what you export. `fetch_assets.py --humans mpfb` prints
-  the steps: Blender with MPFB2, a figure per person, a "game engine" rig, then export
-  to glTF.
-* **Microsoft Rocketbox (MIT).** 115 rigged, textured avatars on GitHub. The FBX files load
-  at run time (Godot 4.3+). Their textures sit in the repository's `Textures` folders. If
-  the figure looks grey, copy those textures next to the FBX.
-* **Mixamo**: a character or animation from your own Adobe account works for your own
-  use. Adobe's terms do not allow redistributing them, so the script never downloads
-  them. Keep them out of git; the folder's `.gitignore` already does this.
+```
+materials/<role>/albedo.jpg     the colour; beside it, if you have them, normal, roughness, ao, height (.jpg or .png)
+models/<role>/<name>.glb        a model (.glb, .gltf or .fbx), fitted into the piece's place
+humans/<name>.glb               a figure: being, visitor, Marit, Tobias, Ingrid, Nora, or default
+sky/night.jpg                   a night sky, equirectangular (.jpg, .png or .hdr)
+```
 
-Without figures, everyone is a jointed mannequin with skin, hair, clothes, eyes and a
-nose. It walks, sits, lies, reaches, points, waves and touches its face.
+```bash
+python world/realistic/own_assets.py            # registers them: assets/manifest.json
+python world/realistic/own_assets.py --roles    # the role names the world understands
+```
+
+The world loads `manifest.json` when it starts; a role without a file of yours keeps the
+house's own look, and `--placeholders` draws only the house's own look. A texture is mapped
+in world space, one repeat covering the role's width (`own_assets.py`'s `MATERIALS`: 0.6 m
+for fabric, 2.4 m for the pine floor, 3 m for grass), so a photo of about that much
+surface looks right. In containers, `./hbp fetch` on the world PC copies this folder into
+the world's assets volume, in place of what was there, and registers it there; restart
+the world to see it (`./hbp compose restart world`).
+
+### The people's figures
+
+Everyone is drawn as the project draws them: a jointed figure with skin, hair, clothes,
+eyes and a nose, posed by the world's own joints. It walks, sits, lies, reaches, points,
+waves and touches its face.
+
+A figure of your own (a skinned, rigged glTF or FBX you made) can take a person's place:
+`assets/humans/<name>.glb`, where the name is `being`, `visitor`, `Marit`, `Tobias`,
+`Ingrid`, `Nora` or `default` (anyone without their own; the look-alike scenario uses
+`being` for the twin), then `own_assets.py`. Every limb of the jointed figure drives the
+matching bone of yours by direction, so any humanoid rig with recognisable bone names
+works (a "game engine" rig, `Bip01`, Mixamo-style names, or Godot's humanoid profile).
 
 **The being's look.** The owner chose how the being looks: the character is from Norway,
 so it has fair skin, blond hair and blue eyes. That is `world/being.json`, which both worlds
@@ -133,9 +138,9 @@ crown) and its irises. So is the look-alike's, and the owner's visit client and 
 draw it from the `look` the world sends and records. What the being sees of itself in the
 mirror, and of the look-alike, has `state["look"]`: `{"skin": "fair", "hair": "blond",
 "eyes": "blue"}`. The people keep their own looks: their skin and hair come from their
-names, as before. A robot body keeps its robot look (`docs/body.md`). A fetched `being`
-figure replaces the mannequin with its own textures, so make it fair, blond and blue-eyed
-too (in MPFB2: a light skin, a blond hair asset, blue eyes).
+names, as before. A robot body keeps its robot look (`docs/body.md`). A `being` figure of
+your own replaces the jointed figure with its own textures, so make it fair, blond and
+blue-eyed too.
 
 ## Run the world
 
@@ -162,7 +167,7 @@ Server options (after `--`):
 | `--mind http://host:port/v1 --mind-model NAME [--mind-key-env VAR]` | the model for people whose card names none (llama.cpp server, Ollama, vLLM, LM Studio), on the home network. For people who also *act* on their own, use the person-runner (`docs/people.md`) |
 | `--asr http://host:port/v1` | turns visitors' microphone speech into words: the ASR host on the GPU PC, `python -m world.asr_host` (`--asr http://gpu-pc:8300/v1`; see "Speech to words" below), or any OpenAI-compatible `/audio/transcriptions` on the home network. An address off the home network is refused, as the people's models are (`No ASR: ...` at start; admin `hello` says `asr`: `on`, `off` or `refused`) |
 | `--scenario NAME --scenario-options JSON` | start a scenario |
-| `--placeholders`, `--assets DIR`, `--no-view` | ignore fetched assets; use another folder; never render eyes |
+| `--placeholders`, `--assets DIR`, `--no-view` | draw only the house's own look (your own files unused); your own files from another folder; never render eyes |
 | `--admin-token T` | admin messages must carry this token (see below); without it the world makes one |
 | `--admin-token-file PATH` | where a token the world makes is kept (default `world/realistic/.admin-token`, mode 0600) |
 | `--library URL` | the owner's library service (`python -m world.library serve`, see "Activities") |
@@ -177,7 +182,10 @@ without `view`. On Windows, run the server as a normal window: a small, unminimi
 window is enough, and it shows a status line. On a Linux server without a monitor, start
 an X session on the NVIDIA GPU (`nvidia-xconfig --allow-empty-initial-configuration
 --virtual=1920x1080`, or a dummy HDMI plug) and run with `DISPLAY` set. Xvfb works too,
-but renders on the CPU with `--rendering-driver opengl3`. That is how the tests here run.
+but renders on the CPU: with `--rendering-driver opengl3`, which is how the tests here run,
+or with `--rendering-driver vulkan` on Mesa's software Vulkan (lavapipe), Godot's full
+renderer, slower, which is how the pictures in the docs were made
+(`scripts/house_pictures.py`, `scripts/screenshots.py`; `--renderer` chooses).
 
 ### In a container
 
@@ -560,33 +568,32 @@ capsules that slide along what they hit.
 |---|---|---|
 | Godot Engine (and Jolt Physics, built into Godot 4.4+) | MIT | godotengine.org/license, github.com/jrouwe/JoltPhysics |
 | Godot's default UI font (Open Sans, bundled with the engine) | SIL Open Font License 1.1 | |
-| This project's scripts, data, shaders and placeholder geometry | the repository's licence | this repository |
-| Poly Haven textures, HDRIs and models | CC0 1.0 | polyhaven.com/license (API: api.polyhaven.com; send a descriptive User-Agent) |
-| ambientCG materials | CC0 1.0 | ambientcg.com (API v2: ambientcg.com/api/v2/full_json) |
-| MakeHuman / MPFB2 official assets (and figures made from them) | CC0 1.0 (the software: AGPL / GPL) | makehumancommunity.org |
-| Microsoft Rocketbox avatars (optional) | MIT | github.com/microsoft/Microsoft-Rocketbox |
-| Mixamo characters and animations (optional, yours) | Adobe terms: your own use, not redistributable | never fetched or committed |
+| This project's scripts, data, shaders, geometry, materials and patterns (the house's whole look) | the repository's licence | this repository |
+| Your own files in `world/realistic/assets/` | yours | your machines only: never committed |
 
-The licences of the fetched files are written beside them in
-`world/realistic/assets/LICENSES.md`. Nothing fetched is ever committed. These licence
-terms were recorded from the sources' published terms when this was written; the fetch
-script prints each source's licence page so you can check them on the day you fetch.
+Nothing else is drawn. By the owner's decision the world uses no textures, models or
+figures from third-party sites, and nothing is downloaded for it but Godot itself, from
+godotengine.org or Godot's own releases on GitHub (`get_godot.py`, checked against the
+release's SHA-512).
 
 ## What realism to expect
 
-On an RTX world PC with the fetched assets at `--quality high`, you get:
+On an RTX world PC with Godot's full renderer (Forward+) at `--quality high`, you get:
 
-* photoscanned PBR surfaces on floors, walls, roof, wood, fabric, stone and grass;
+* the house's own surfaces: painted panelling, pine floorboards with their grain and
+  knots, red cladding with its battens, snow with a soft sheen, each with its own
+  roughness, so light falls on them as on paint, wood and snow;
 * a physical sky with the sun and moon moving with the clock, stars at night and
   auto-exposure;
-* real-time global illumination (SDFGI) and soft shadows: daylight through the windows,
-  the fire flickering on the walls, the rooms' ceiling lamps lighting them on a winter
-  evening.
+* real-time global illumination (SDFGI), ambient occlusion and soft shadows: daylight
+  through the windows, the fire flickering on the walls, the rooms' ceiling lamps lighting
+  them on a winter evening.
 
-That is the look of a good modern indie game, not film. CC0 furniture models replace the
-placeholder blocks, scaled into the same footprints, so physics and sight do not change.
+`docs/houses.md` shows it: the same renderer, run on a CPU here. The furniture is clean,
+proportioned geometry, not scanned; your own models, if you add them, are scaled into the
+same footprints, so physics and sight do not change.
 
-People are MPFB or Rocketbox figures posed procedurally. The poses are walking, sitting,
+People are jointed figures (or your own) posed procedurally. The poses are walking, sitting,
 lying, reaching with IK, pointing, waving, touching the face and turning the head to
 look. They read as people but move more stiffly than motion capture. There is no cloth
 or hair simulation, no facial expression and no lip sync. Speech is text, spoken aloud
@@ -598,7 +605,8 @@ in the mirror. Its own head is hidden from its own eyes but not from the mirror,
 can see the mark on its forehead only in the glass.
 
 **What was run where this was built**: Godot 4.4.1 (the Ubuntu archive build), headless,
-and under Xvfb with the OpenGL compatibility renderer on the CPU (llvmpipe).
+and under Xvfb on the CPU: the OpenGL compatibility renderer (llvmpipe) for the tests,
+and Godot's full renderer, Forward+ on Vulkan (Mesa's lavapipe), for the pictures.
 Activities (`tests/test_realistic_activities.py`): with the library service and a
 generated library, a being on the sofa watched a film it chose (frames at 224 px equal
 to the library's, subtitles, `Heard("film")`, pause and seek), read a book from the
@@ -607,8 +615,9 @@ the television (red shot, then blue after a seek); the admin token was required.
 visit client under Xvfb showed the same film on its television (screenshot); its
 sound could not be heard here (no audio device). The tests
 cover the whole protocol, the logic, the people and their beliefs, the scenarios, the
-mirror and the rendered eyes, including the mirror reflection, a fetched-style material
-and model replacing their placeholders, the visit client hearing and being heard, and
+mirror and the rendered eyes, including the mirror reflection, an owner's own texture
+and model registered and loaded in place of the house's own (`own_assets.py`), the visit
+client hearing and being heard, and
 the local mode. The people (headless, `tests/godot_people_checks.gd` and over the socket):
 the shared talk vectors (`tests/people_talk.json`) and the soak's reproduction paced; the
 household living a day in each sample home with the same spot report as the reference
@@ -618,8 +627,9 @@ box turned to before they are opened; a being that never observes keeping the ne
 The being's look (headless, `tests/godot_look_checks.gd`): the same file read as the
 reference world reads it, the being and the look-alike drawn in it, what the being sees of
 both and the owner's view and the snapshots the same as the reference world's, the people's
-looks and a robot's as they were; the pictures in `docs/setup.md` were taken under Xvfb in
-the placeholder house.
+looks and a robot's as they were; the pictures in `docs/setup.md` were taken under Xvfb,
+the house as the project draws it, by Godot's full renderer (Forward+ on Vulkan) on the CPU
+(Mesa's lavapipe).
 The year (`tests/test_seasons.py`, headless): the sun, the house's clock across the changes
 of summer time, the cold, the snow, the showers and the flag computed by `seasons.gd` on
 825 hours of 55 dates and by Godot worlds with dates against the reference world's,
@@ -629,9 +639,10 @@ points, the household lighting and putting out the same lamps on a winter day an
 being's touch, the lamp seen, an imported home's lamps made alike, and the false-belief and
 mirror scenarios staged with the dark rooms lit at midwinter; the lamp-lit evening was
 rendered under Xvfb (`docs/houses.md`). The Norwegian house was rendered under Xvfb in winter and summer
-(`docs/houses.md`, "A Norwegian house"). The Forward+ look (SDFGI, SSR, volumetric fog, auto-exposure),
-real fetched assets, rigged human figures, VR, the microphone, text-to-speech and GPU
-performance can only be seen on the world PC. So can a real visit's film night: a
+(`docs/houses.md`, "A Norwegian house"), by Forward+ on the CPU (lavapipe): SDFGI, SSAO
+and SSIL at `--quality high`. SSR and volumetric fog (`ultra`), rigged figures of the
+owner's own, VR, the microphone, text-to-speech and GPU performance can only be seen on
+the world PC. So can a real visit's film night: a
 feature-length film from the NAS decoded at full rate, its sound in sync on the owner's
 speakers, the picture's smoothness at ten frames a second, and how it feels to sit
 beside the being while it watches.

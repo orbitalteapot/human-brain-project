@@ -2,7 +2,7 @@
 """The owner's one command: every part of the life as containers (docs/setup.md).
 
     ./hbp setup spark            # once per machine: asks only what it must, builds the images
-    ./hbp fetch                  # once, with the internet: the models (and corpora, assets)
+    ./hbp fetch                  # once, with the internet: the models (and corpora)
     ./hbp up                     # folders, owners, tokens and keys, then everything starts
 
 Roles: spark (the DGX Spark: the life, its record, its pages, its computer's gateway, the
@@ -62,8 +62,8 @@ LIFE_UID, RECORD_UID, WEB_UID, PAGE_UID, WORLD_UID, RESEARCH_GID = 10001, 10002,
 LIFE_REPO = "/srv/hbp/life/human-brain-project"
 DEFAULT_BASE = "python:3.13-slim-trixie"
 CPU_TORCH_INDEX = "https://download.pytorch.org/whl/cpu"
-#: Volumes a backup keeps (the sockets, the models, the fetched assets and the gateway's
-#: names are made again).
+#: Volumes a backup keeps (the sockets, the models, the world's assets (the owner's own
+#: files, copied in again by ./hbp fetch) and the gateway's names are made again).
 BACKUP_VOLUMES = {"spark": ("life-home", "record", "record-home", "web-state", "web-config", "search-config"),
                   "world": ("world-home", "people-home"), "gpu": ("host-home",),
                   "anchors": ("anchor-home", "anchor-keys")}
@@ -1036,7 +1036,6 @@ def cmd_setup(args) -> int:
         provision(cfg, home, docker)
         say_after_up(cfg, home)
     print("\nNext:\n  ./hbp fetch        # once, with the internet: models"
-          + (" and the world's assets" if "world" in every else "")
           + "\n  ./hbp up           # then: ./hbp status, ./hbp check (docs/setup.md)")
     return 0
 
@@ -1691,9 +1690,14 @@ def cmd_fetch(args) -> int:
         code |= docker.run([*base, "fetch", "run", "python", "scripts/fetch_models.py", "--role", "gpu-pc"],
                            check=False).returncode
     if "world" in roles and cfg["world"].get("kind") != "reference":
-        code |= docker.run([*base, "fetch", "run", "python", "world/realistic/fetch_assets.py",
-                            "--dir", "/srv/hbp/world-assets", *(["--res", args.res] if args.res else [])],
-                           check=False).returncode
+        # Nothing is downloaded for the world: the house is drawn as the project draws it. The
+        # owner's own files in world/realistic/assets/ (textures, models, figures) are copied
+        # into the world's assets volume, in place of what was there, and registered.
+        own = REPO / "world" / "realistic" / "assets"
+        code |= docker.run([*base, "-v", f"{own}:/hbp-own-assets:ro", "fetch", "run", "python",
+                            "world/realistic/own_assets.py", "--from", "/hbp-own-assets",
+                            "--dir", "/srv/hbp/world-assets"], check=False).returncode
+        print("The world loads its assets when it next starts (./hbp compose restart world).")
     print("Fetched." if code == 0 else "Something was not fetched: its reason is above.")
     return code
 
@@ -2238,9 +2242,9 @@ def parser() -> argparse.ArgumentParser:
     b.add_argument("--no-cache", action="store_true")
     b.set_defaults(func=cmd_build)
 
-    f = common(sub.add_parser("fetch", help="once, with the internet: models into the models volume"))
+    f = common(sub.add_parser("fetch", help="once, with the internet: models into the models volume; world: "
+                                            "your own files in world/realistic/assets/ into its assets volume"))
     f.add_argument("--corpora", action="store_true", help="spark: the books and speech too (fetch_corpora.py --all)")
-    f.add_argument("--res", default="", help="world: the assets' resolution (2k; 4k with 16 GB VRAM)")
     f.add_argument("--ca-file", default=None)
     f.set_defaults(func=cmd_fetch)
 

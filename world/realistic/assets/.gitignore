@@ -1,5 +1,5 @@
-# Fetched by fetch_assets.py on the world PC; never committed (licences: see docs/realistic-world.md
-# and the LICENSES.md the script writes here).
+# Your own files (own_assets.py registers them); never committed: they are yours, and may be
+# large or private (your home's textures).
 *
 !.gitignore
 !README.md

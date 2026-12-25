@@ -1,8 +1,9 @@
 # A human body in the world: a CharacterBody3D that walks with collisions, and a visual
 # figure posed procedurally — idle breathing, walking, sitting, lying, reaching and grabbing
 # with two-bone IK, pointing, waving, touching its own face, gaze. The figure is an
-# articulated mannequin; when a realistic CC0 figure was fetched (assets/humans), the
-# mannequin's joints drive that figure's skeleton instead (retargeted by limb direction).
+# articulated mannequin; when the owner registered a figure of their own (assets/humans,
+# own_assets.py), the mannequin's joints drive that figure's skeleton instead (retargeted by
+# limb direction).
 # A being's figure follows its body file (world/bodies/<name>.json, docs/body.md): its
 # eyes where its cameras are, its shoulders and arms as long as the file says, and a
 # robot's shell for a robot ("look": "robot"). A being's skin, hair and eyes are its look,
@@ -489,7 +490,7 @@ func _aim(node: Node3D, direction: Vector3, weight: float) -> void:
 
 # ------------------------------------------------------------------ realistic figure --
 class HumanRig:
-	# Drives a skinned CC0 figure from the mannequin's joints: each mapped bone is turned so
+	# Drives the owner's skinned figure from the mannequin's joints: each mapped bone is turned so
 	# that it points from its joint to its child joint the way the mannequin's limb does.
 	var skel: Skeleton3D
 	var pairs: Array = []      # [bone, child_bone, pivot_name, child_pivot_name]

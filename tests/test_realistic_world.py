@@ -280,39 +280,92 @@ def test_people_data_is_consistent():
             assert step[0] in kinds, step
 
 
-def test_asset_roles_are_all_fetched():
+def test_the_owners_own_files_have_a_name_for_every_role_the_house_draws():
     sys.path.insert(0, str(PROJECT))
     try:
-        import fetch_assets
+        import own_assets
     finally:
         sys.path.remove(str(PROJECT))
     house = _house()
     roles = {f.get("model") for f in house["furniture"] + house["things"]} - {"", None}
-    assert roles <= set(fetch_assets.MODELS)
+    assert roles <= set(own_assets.MODELS)
     looks = set(re.findall(r'^\t"(\w+)": \[Color', (PROJECT / "scripts" / "assets.gd").read_text(), re.M))
-    assert looks <= set(fetch_assets.MATERIALS)
+    assert looks == set(own_assets.MATERIALS)
     for zone in house["zones"]:
-        assert zone["floor"] in fetch_assets.MATERIALS
+        assert zone["floor"] in own_assets.MATERIALS
 
 
-def test_fetch_assets_registers_local_files(tmp_path):
+def test_nothing_is_downloaded_for_the_house():
+    """The owner's decision: no assets from third-party sites. The world draws its own look;
+    only files the owner puts in assets/ themselves are registered. Of the realistic
+    world's tools only get_godot.py reaches the internet (Godot, from its makers), and
+    ./hbp fetch only copies the owner's own folder in for the world."""
+    for tool in PROJECT.glob("*.py"):
+        source = tool.read_text()
+        reaches = any(word in source for word in ("urllib", "urlopen", "http.client", "requests", "socket"))
+        assert reaches == (tool.name == "get_godot.py"), tool.name
+    hbp = (ROOT / "hbp").read_text()
+    step = hbp[hbp.index("def cmd_fetch("):hbp.index("# ------------------------------------------------------------------ updating")]
+    world = step[step.index('if "world" in roles'):]
+    assert "own_assets.py" in world and "--from" in world and "--res" not in step
+
+
+def test_own_assets_registers_the_owners_files(tmp_path):
     sys.path.insert(0, str(PROJECT))
     try:
-        import fetch_assets
+        import own_assets
     finally:
         sys.path.remove(str(PROJECT))
     (tmp_path / "materials" / "grass").mkdir(parents=True)
     (tmp_path / "materials" / "grass" / "albedo.jpg").write_bytes(b"\xff\xd8\xff")
     (tmp_path / "materials" / "grass" / "normal.png").write_bytes(b"\x89PNG")
+    (tmp_path / "materials" / "floor_pine").mkdir()                    # no albedo: not used
+    (tmp_path / "materials" / "floor_pine" / "normal.jpg").write_bytes(b"\xff\xd8\xff")
+    (tmp_path / "models" / "sofa").mkdir(parents=True)
+    (tmp_path / "models" / "sofa" / "our-sofa.glb").write_bytes(b"glTF")
     (tmp_path / "humans").mkdir()
     (tmp_path / "humans" / "Marit.glb").write_bytes(b"glTF")
     (tmp_path / "humans" / "notes.txt").write_text("not a figure")
-    assert fetch_assets.main(["--scan", "--dir", str(tmp_path)]) == 0
+    (tmp_path / "sky").mkdir()
+    (tmp_path / "sky" / "night.jpg").write_bytes(b"\xff\xd8\xff")
+    assert own_assets.main(["--dir", str(tmp_path)]) == 0
     manifest = json.loads((tmp_path / "manifest.json").read_text())
     assert manifest["materials"]["grass"]["albedo"] == "albedo.jpg"
     assert manifest["materials"]["grass"]["normal"] == "normal.png"
-    assert manifest["humans"]["Marit"]["file"] == "humans/Marit.glb"
-    assert (tmp_path / "LICENSES.md").exists()
+    assert manifest["materials"]["grass"]["tile_m"] == own_assets.MATERIALS["grass"]
+    assert "floor_pine" not in manifest["materials"]
+    assert manifest["models"]["sofa"]["file"] == "models/sofa/our-sofa.glb"
+    assert manifest["humans"] == {"Marit": {"file": "humans/Marit.glb", "source": "your own"}}
+    assert manifest["hdri"]["night"]["file"] == "sky/night.jpg"
+
+
+def test_own_assets_copies_a_folder_in_place_of_what_was_there(tmp_path):
+    """What ./hbp fetch does on the world PC: the owner's folder into the world's assets
+    volume, in place of what an earlier run (or an earlier version's downloads) left there."""
+    sys.path.insert(0, str(PROJECT))
+    try:
+        import own_assets
+    finally:
+        sys.path.remove(str(PROJECT))
+    mine, volume = tmp_path / "mine", tmp_path / "volume"
+    (mine / "materials" / "wall_panel").mkdir(parents=True)
+    (mine / "materials" / "wall_panel" / "albedo.jpg").write_bytes(b"\xff\xd8\xff")
+    (mine / "README.md").write_text("not copied")
+    (volume / "hdri").mkdir(parents=True)
+    (volume / "hdri" / "night.hdr").write_bytes(b"old")
+    (volume / "materials" / "roof").mkdir(parents=True)
+    (volume / "materials" / "roof" / "albedo.jpg").write_bytes(b"old")
+    (volume / "LICENSES.md").write_text("old")
+    assert own_assets.main(["--from", str(mine), "--dir", str(volume)]) == 0
+    assert sorted(p.name for p in volume.iterdir()) == ["manifest.json", "materials"]
+    manifest = json.loads((volume / "manifest.json").read_text())
+    assert set(manifest["materials"]) == {"wall_panel"} and not manifest["hdri"]
+    assert (volume / "materials" / "wall_panel" / "albedo.jpg").stat().st_mode & 0o777 == 0o644
+    # Nothing of the owner's: no manifest, and the world draws the house's own look.
+    assert own_assets.main(["--from", str(tmp_path / "empty-does-not-exist"), "--dir", str(volume)]) == 2
+    (tmp_path / "empty").mkdir()
+    assert own_assets.main(["--from", str(tmp_path / "empty"), "--dir", str(volume)]) == 0
+    assert list(volume.iterdir()) == []
 
 
 # --------------------------------------------------------- the Godot project --
@@ -360,6 +413,79 @@ def godot_people_checks(*args, timeout=600) -> dict:
     line = next((x for x in done.stdout.splitlines() if x.startswith("CHECKS ")), None)
     assert line is not None, said[-4000:]
     return json.loads(line[len("CHECKS "):])
+
+
+OWN_FILES_CHECK = """extends SceneTree
+const Assets = preload("res://scripts/assets.gd")
+func _initialize() -> void:
+	var dir: String = OS.get_cmdline_user_args()[0]
+	var mine = Assets.new()
+	mine.setup(dir, true, false)
+	var floor_mat = mine.material("floor_pine")
+	var panel = mine.material("wall_panel")
+	var sofa = mine.model("sofa")
+	var sky = mine.sky_texture("night")
+	var built_in = Assets.new()
+	built_in.setup(dir, false, false)
+	var plain_floor = built_in.material("floor_pine")
+	print("CHECKS ", JSON.stringify({"albedo": floor_mat.albedo_texture.get_width(), "normal": floor_mat.normal_enabled,
+		"triplanar": floor_mat.uv1_triplanar, "panel": panel.albedo_texture.get_width(), "sofa": sofa != null,
+		"bed": mine.model("bed") == null, "sky": sky != null, "built_in": plain_floor.albedo_texture.get_width(),
+		"built_in_sofa": built_in.model("sofa") == null, "log": mine.log_lines + built_in.log_lines}))
+	if sofa != null:
+		sofa.free()
+	mine.free_all()
+	built_in.free_all()
+	quit(0)
+"""
+
+
+@needs_godot
+def test_the_world_loads_the_owners_own_files(tmp_path):
+    """assets.gd draws a role with the owner's registered texture and model, keeps the
+    house's own look for the rest, and draws only its own look with --placeholders."""
+    from PIL import Image
+
+    sys.path.insert(0, str(PROJECT))
+    try:
+        import own_assets
+    finally:
+        sys.path.remove(str(PROJECT))
+    import base64
+    import struct
+
+    mine = tmp_path / "assets"
+    (mine / "materials" / "floor_pine").mkdir(parents=True)
+    Image.new("RGB", (8, 8), (200, 150, 90)).save(mine / "materials" / "floor_pine" / "albedo.png")
+    Image.new("RGB", (8, 8), (128, 128, 255)).save(mine / "materials" / "floor_pine" / "normal.png")
+    (mine / "sky").mkdir()
+    Image.new("RGB", (16, 8), (5, 5, 20)).save(mine / "sky" / "night.png")
+    triangle = struct.pack("<9f", 0, 0, 0, 1, 0, 0, 0, 1, 0)
+    gltf = {"asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0}],
+            "meshes": [{"primitives": [{"attributes": {"POSITION": 0}}]}],
+            "buffers": [{"byteLength": len(triangle),
+                         "uri": "data:application/octet-stream;base64," + base64.b64encode(triangle).decode()}],
+            "bufferViews": [{"buffer": 0, "byteOffset": 0, "byteLength": len(triangle)}],
+            "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3",
+                           "min": [0, 0, 0], "max": [1, 1, 0]}]}
+    (mine / "models" / "sofa").mkdir(parents=True)
+    (mine / "models" / "sofa" / "our-sofa.gltf").write_text(json.dumps(gltf))
+    assert own_assets.main(["--dir", str(mine)]) == 0
+    script = tmp_path / "own_files_check.gd"
+    script.write_text(OWN_FILES_CHECK)
+    done = subprocess.run([GODOT, "--headless", "--path", str(PROJECT), "--script", str(script), "--", str(mine)],
+                          capture_output=True, text=True, timeout=300)
+    said = done.stdout + done.stderr
+    assert "SCRIPT ERROR" not in said, said[-4000:]
+    line = next((x for x in done.stdout.splitlines() if x.startswith("CHECKS ")), None)
+    assert line is not None, said[-4000:]
+    checks = json.loads(line[len("CHECKS "):])
+    assert checks["albedo"] == 8 and checks["normal"] and checks["triplanar"]       # the owner's texture
+    assert checks["panel"] == 512                                                   # the house's own pattern
+    assert checks["sofa"] and checks["bed"] and checks["sky"]
+    assert checks["built_in"] == 512 and checks["built_in_sofa"]                     # --placeholders: its own look
+    assert "assets: your own files: 1 materials, 1 models, 0 figures, 1 skies" in checks["log"]
+    assert any("the house's own look (--placeholders" in x for x in checks["log"])
 
 
 class GodotWorld:
