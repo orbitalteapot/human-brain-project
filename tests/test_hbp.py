@@ -374,6 +374,25 @@ def test_enrol_says_what_comes_next_whether_the_life_ran_or_not(tmp_path, monkey
     assert any(c[-3:] == ["stop", "coordinator", "life"] for c in ran)
 
 
+def test_in_the_containers_the_registry_says_the_owners_next_command_not_a_path(tmp_path, monkeypatch, capsys):
+    """participants add, token and withdraw run in the record's container, where the join
+    token's path and the visitors file are inside a volume: they say ./hbp's commands."""
+    sys.path.insert(0, str(REPO))
+    from brain.research.participants import main as participants
+
+    common = ["--root", str(tmp_path / "research"), "--visitors-file", str(tmp_path / "visitors.json")]
+    monkeypatch.setenv("HBP_CONTAINER", "1")
+    assert participants(common + ["add", "Anna", "--role", "researcher", "--consent-version", "2"]) == 0
+    out = capsys.readouterr().out
+    assert "`./hbp participants handover R01 DIR`" in out and "copy that to the world PC" not in out
+    assert participants(common + ["token", "R01"]) == 0
+    out = capsys.readouterr().out
+    assert "`./hbp participants handover R01 DIR`" in out and "join/R01.token" not in out
+    monkeypatch.delenv("HBP_CONTAINER")
+    assert participants(common + ["add", "Bo", "--role", "researcher", "--consent-version", "2"]) == 0
+    assert "copy that to the world PC" in capsys.readouterr().out          # the accounts' way, as before
+
+
 class FailingBuild(hbp.Docker):
     """A docker whose builds fail, as a build that could not fetch torch does."""
 
