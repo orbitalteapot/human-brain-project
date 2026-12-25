@@ -715,5 +715,8 @@ four shards, balanced by how long each file took (`scripts/ci_shards.py`, its ti
 the files that run the realistic world in a Godot job of three shards, with Godot 4.4.1 fetched
 by `world/realistic/get_godot.py` from Godot's own release (its SHA-512 checked) and a display
 from `xvfb-run`. The containers (`HBP_DOCKER_TESTS=1`) run there only when started by hand
-(Actions, CI, "Run workflow"). Run one shard here as CI does:
+(Actions, CI, "Run workflow"). A push that changes only documents or pictures skips that
+suite; `.github/workflows/docs.yml` runs the documents' own checks for it in seconds instead
+(every README link and picture resolves, and its first steps name commands that exist). Run
+one shard here as CI does:
 `OMP_NUM_THREADS=1 python -m pytest $(python scripts/ci_shards.py --shard 1 --of 4)`.
