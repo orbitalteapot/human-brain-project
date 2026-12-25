@@ -150,9 +150,10 @@ def headroom(memory: Dict[str, object]) -> float:
     return max(0.10 * total, 2 * GB)
 
 
-def neighbours(environ=None, sign: Path = CONTAINER_SIGN) -> Dict[str, float]:
+def neighbours(environ=None, sign: Optional[Path] = None) -> Dict[str, float]:
     """The Spark's other containers' share of its pool, when this runs among them."""
     environ = os.environ if environ is None else environ
+    sign = CONTAINER_SIGN if sign is None else sign
     given = environ.get("HBP_NEIGHBOURS_GB")
     if given:
         try:

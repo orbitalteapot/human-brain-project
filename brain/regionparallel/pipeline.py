@@ -41,13 +41,17 @@ on its own subnet — and refuses to bind anywhere else; the shard is admitted t
 device layer first (enrolled, unrevoked, named by the owner) and every process proves
 the session's one-time token before a tensor moves (``corelink.py``).
 
-**When it pays** (``docs/region-parallel.md``, "The core across machines"): each
-micro-batch's activations cross twice a window, forward and back. At the Spark preset
-(width 2560, 41 workspace tokens, 160 windows a step, bf16) that is ~67 MB a step each way
-per stage boundary — ~1.1 s on 1 GbE against a step of ~24 s, 0.05 s on 10 GbE, and a few
-milliseconds on the Sparks' 200 Gb/s ports. What does not pay over 1 GbE is the other way
-to use two machines: data-parallel replicas exchange every gradient, 7.9 GB a step, 63 s
-(``docs/distributed.md``). Nothing here has run on real Sparks.
+**When it pays** (``docs/region-parallel.md``, "The core across machines"). It is for a
+workspace larger than one machine, not for speed: windows follow one another (each
+carries memory to the next), so within a window the stages take turns and micro-batches
+only overlap part of it. Across one stage boundary a step moves each window's workspace
+activations there and back, their gradients back, and the slow copy's activations: at
+the Spark preset (width 2560, 76 workspace tokens, 10 x 16 windows, bf16) ~187 MB each way
+— 1.5 s on 1 GbE (about an eighth of a ~24 s step, both ways), 0.15 s on 10 GbE, 7 ms on
+the Sparks' 200 Gb/s ports. Replicating the core instead (data-parallel) would move every
+gradient, 7.9 GB a step, 63 s on 1 GbE (``docs/distributed.md``). And a home LAN is not a
+private link: ``corelink.py`` refuses it unless it is the core's own. Nothing here has run
+on real Sparks.
 """
 
 from __future__ import annotations
