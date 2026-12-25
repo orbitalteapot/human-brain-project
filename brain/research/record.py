@@ -91,7 +91,8 @@ fields they do not know, and the writer may add more):
   (sealed), ``"title"``, ``"chars"``, ``"sha256"`` (of the text it read), ``"results"``,
   ``"refused": bool``, ``"reason"``, ``"sanitised": bool`` (the gateway took names, emails
   or phone numbers out before it left the house), ``"removed"`` (how many of each, never
-  what), ``"truncated"``, ``"at_computer"}``. The text itself is in its life memory, not
+  what), ``"truncated"``, ``"at_computer"``, ``"shown"`` (it reached its screen),
+  ``"seconds"`` (how long the gateway took)}``. The text itself is in its life memory, not
   here.
 * ``welfare`` — a welfare rule fired: ``{"channel", "value", "rule", "action"}``; and
   (governance, ``brain/research/welfare.py``) ``"threshold"``, ``"seconds"`` (how long
