@@ -61,9 +61,11 @@ from __future__ import annotations
 import copy
 import json
 import math
+import os
 import random
 import tempfile
 import time
+import weakref
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence, Union
 
@@ -314,18 +316,62 @@ def _spread(windows: Sequence[torch.Tensor], limit: int) -> List[torch.Tensor]:
 
 
 # ------------------------------------------------------------ the snapshot
+#: Where undo snapshots go instead of memory: a folder, or "" for memory. Unset, a
+#: machine whose GPU shares the CPU's memory (a DGX Spark) writes them to disk.
+SNAPSHOT_DIR_ENV = "HBP_SNAPSHOT_DIR"
+
+
+def snapshot_folder(trainer) -> Optional[Path]:
+    """The folder a snapshot of ``trainer`` is written to, or None to keep it in memory.
+
+    On a discrete card a snapshot in the host's memory costs the card nothing. Where the
+    GPU and the CPU share one pool (unified memory), "off the device" is the same pool:
+    two nested snapshots of the weights and the EMA target held there were the largest
+    thing a night allocated beside the trainer (``brain.hardware.life_plan``), so there
+    they go to a file under ``$HBP_SNAPSHOT_DIR``, else ``~/.cache/hbp/snapshots`` (the
+    life's home, on disk in its container; never ``/tmp``, a memory-backed tmpfs there).
+    """
+    chosen = os.environ.get(SNAPSHOT_DIR_ENV)
+    if chosen is not None:
+        return Path(chosen).expanduser() if chosen.strip() else None
+    device = getattr(trainer, "device", torch.device("cpu"))
+    if torch.device(device).type != "cuda":
+        return None
+    try:
+        unified = bool(getattr(torch.cuda.get_device_properties(torch.device(device)),
+                               "is_integrated", False))
+    except Exception:  # noqa: BLE001 - no answer: keep it in memory, as before
+        return None
+    return Path.home() / ".cache" / "hbp" / "snapshots" if unified else None
+
+
 class _Snapshot:
-    """Everything an undone sleep must put back, held on the CPU.
+    """Everything an undone sleep must put back, held on the CPU, or on disk where the
+    CPU's memory is the GPU's (``snapshot_folder``).
 
     The weights are copied off the device so that sleeping a brain that nearly fills
     its card does not need a second card's worth of memory to be reversible.
     """
 
-    def __init__(self, trainer):
-        self.model = {k: v.detach().to("cpu", copy=True)
-                      for k, v in trainer.model.state_dict().items()}
-        self.target = {k: v.detach().to("cpu", copy=True)
-                       for k, v in trainer.target.state_dict().items()}
+    def __init__(self, trainer, folder: Optional[Path] = None):
+        folder = snapshot_folder(trainer) if folder is None else folder
+        self.file: Optional[Path] = None
+        if folder is not None:
+            folder.mkdir(parents=True, exist_ok=True)
+            handle, name = tempfile.mkstemp(prefix="undo-", suffix=".pt", dir=str(folder))
+            os.close(handle)
+            self.file = Path(name)
+            # A storage at a time through torch.save: the weights never sit whole in
+            # memory a second time. The file goes when the snapshot does.
+            torch.save({"model": trainer.model.state_dict(),
+                        "target": trainer.target.state_dict()}, self.file)
+            self._remove = weakref.finalize(self, Path.unlink, self.file, True)
+            self.model = self.target = None
+        else:
+            self.model = {k: v.detach().to("cpu", copy=True)
+                          for k, v in trainer.model.state_dict().items()}
+            self.target = {k: v.detach().to("cpu", copy=True)
+                           for k, v in trainer.target.state_dict().items()}
         self.steps = trainer.steps
         self.curriculum = dict(trainer.curriculum.state())
         self.scheduler = copy.deepcopy(trainer.scheduler.state_dict())
@@ -334,8 +380,15 @@ class _Snapshot:
                        if trainer.scaler.is_enabled() else None)
 
     def restore(self, trainer) -> None:
-        trainer.model.load_state_dict(self.model)
-        trainer.target.load_state_dict(self.target)
+        if self.file is not None:
+            # Mapped, not read: each tensor is copied into its parameter from the file.
+            saved = torch.load(self.file, map_location="cpu", weights_only=False, mmap=True)
+            trainer.model.load_state_dict(saved["model"])
+            trainer.target.load_state_dict(saved["target"])
+            del saved
+        else:
+            trainer.model.load_state_dict(self.model)
+            trainer.target.load_state_dict(self.target)
         trainer.steps = self.steps
         trainer.curriculum.load_state(self.curriculum)
         trainer.scheduler.load_state_dict(self.scheduler)
