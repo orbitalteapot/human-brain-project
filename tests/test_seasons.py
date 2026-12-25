@@ -234,7 +234,8 @@ def test_with_weather_cold_showers_fall_as_snow_and_are_reported_not_heard():
     assert world.snowing() and not world.raining() and state["snowing"] and not state["raining"]
     assert not [s for s in obs.sounds if s.kind == "rain"]                    # snow falls quietly
     assert world.sun() == pytest.approx(0.6 * seasons.sun_level(OSLO, snowy, world.clock))
-    assert state["snow_cm"] == pytest.approx(seasons.snow_cm(OSLO, snowy) + 1.0, abs=0.06)
+    earlier = seasons.fresh_cm(OSLO, 3, snowy, 0.0)                         # what earlier showers left
+    assert state["snow_cm"] == pytest.approx(seasons.snow_cm(OSLO, snowy) + earlier + 1.0, abs=0.06)
     assert state["outdoor_c"] < seasons.SNOW_BELOW_C and state["date"] == snowy.isoformat()
     from world.snapshots import state_of
     assert state_of(world)["env"]["snowing"] is True
@@ -245,6 +246,39 @@ def test_with_weather_cold_showers_fall_as_snow_and_are_reported_not_heard():
     summer.set_time(seasons.shower(3, day) + 0.5, day=(day - dt.date(2027, 7, 1)).days + 1)
     obs = summer.act("Ada", Action())
     assert summer.raining() and not summer.snowing() and [s for s in obs.sounds if s.kind == "rain"]
+
+
+def test_a_showers_snow_lies_for_days_melts_when_mild_and_is_the_same_for_the_same_seed_and_date():
+    """Fresh snow from a shower used to lie only until midnight. It lies on, settling, and a
+    mild spell melts it; it is counted from the season's start, so a world started on any day
+    has what the showers before it left, the same for the same seed."""
+    first = dt.date(2026, 11, 1)
+    days = [first + dt.timedelta(days=n) for n in range(180)]
+    snowy = next(d for d in days if d.month == 1 and seasons.snow_shower(OSLO, 3, d))
+    begins = seasons.shower(3, snowy)
+    end_of_shower = seasons.fresh_cm(OSLO, 3, snowy, begins + seasons.SHOWER_HOURS)
+    assert end_of_shower == pytest.approx(seasons.fresh_cm(OSLO, 3, snowy, 0.0) + 2.0)
+    after = snowy + dt.timedelta(days=1)
+    if seasons.snow_shower(OSLO, 3, after):
+        after += dt.timedelta(days=1)
+    next_morning = seasons.fresh_cm(OSLO, 3, snowy + dt.timedelta(days=1), 0.5)
+    assert next_morning == pytest.approx(end_of_shower * (1.0 - seasons.SETTLE_PER_DAY))   # a frosty night: it settles
+    assert next_morning > 1.5
+    # A world started the next day has it lying, with weather; without weather, only the typical year's.
+    start = snowy + dt.timedelta(days=1)
+    world = World(seed=3, people=False, weather=True, date=start.isoformat(), start="10:00")
+    assert world.snow_cm() == pytest.approx(seasons.snow_cm(OSLO, start) + seasons.fresh_cm(OSLO, 3, start, 10.0))
+    assert world.snow_cm() > seasons.snow_cm(OSLO, start) + 1.5
+    assert World(seed=3, people=False, date=start.isoformat(), start="10:00").snow_cm() == seasons.snow_cm(OSLO, start)
+    # The same seed and date, the same snow; another seed, other showers.
+    assert [seasons.fresh_cm(OSLO, 3, d, 12.0) for d in days] == [seasons.fresh_cm(OSLO, 3, d, 12.0) for d in days]
+    assert [seasons.fresh_cm(OSLO, 4, d, 12.0) for d in days] != [seasons.fresh_cm(OSLO, 3, d, 12.0) for d in days]
+    # Mild days melt it: the season's last snow shower's snow is gone within a fortnight of
+    # March thaw (settling alone would leave a quarter of it), and none lies by mid-April.
+    last = max(d for d in days if seasons.snow_shower(OSLO, 3, d))
+    assert last.month == 3 and seasons.fresh_cm(OSLO, 3, last, 23.9) > 1.5
+    assert seasons.fresh_cm(OSLO, 3, last + dt.timedelta(days=14), 0.0) == 0.0
+    assert seasons.fresh_cm(OSLO, 3, dt.date(2027, 4, 15), 0.0) == 0.0
 
 
 def test_the_eyes_see_snow_lying_in_the_garden():

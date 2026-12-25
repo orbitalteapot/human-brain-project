@@ -97,7 +97,7 @@ exactly as before, so tests and scenarios are unchanged.
 | the sun | NOAA's sun for Oslo at that hour, its offset from UTC (summer time) included: light from 10° below the horizon to full day 8° above | up 05:30–07:00, down 19:30–21:00 |
 | the garden's warmth | its air: Oslo's monthly normals of the day's lowest and highest, lowest at 03:00 and highest at 15:00, as warmth 0.5 + (°C − 22)/40 | 0.18 at night to 0.55 by day |
 | snow | a typical year's: lying from early December to early April (about 35 cm at its deepest, in early March) | none |
-| `weather=True` | a two-hour shower on three days in ten, the same days in both worlds; snow, not rain, when it begins below 1 °C | rain, the reference world's own days |
+| `weather=True` | a two-hour shower on three days in ten, the same days in both worlds; snow, not rain, when it begins below 1 °C, 2 cm of it, which lies on for days on top of the typical year's snow, settling (a tenth of its depth a day) and melting on days above freezing | rain, the reference world's own days |
 | the flag | flies on Norway's flag days from 08:00 (09:00 November to February) to sunset, by 21:00 at the latest | none |
 | the bonfire | burns in the garden's fire pit on Midsummer Eve, 20:30 to 23:00, while the household is out there | none |
 
@@ -116,7 +116,8 @@ and the flag of both worlds against each other.
 The normals are Oslo–Blindern's, rounded (`locale.json`'s `climate`; the Norwegian
 Meteorological Institute's 1991–2020 normals as recalled, to be checked at
 seklima.met.no); the snow is a degree-day model on them (`world/seasons.py` says its
-figures). Another town: set `place`, the coordinates, `timezone` and its rule
+figures). The showers' snow is counted from the season's start (August), shower by shower,
+so it is the same for the same seed and date however long the world has run. Another town: set `place`, the coordinates, `timezone` and its rule
 (`utc_offset_hours`, `summer_time`) and its `climate` in `locale.json`.
 
 ### People

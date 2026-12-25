@@ -516,8 +516,9 @@ class World(WorldClient):
         return seasons.outdoor_c(self.locale, self.date, self.clock)
 
     def snow_cm(self) -> float:
-        """Snow lying in the garden now (cm): a typical year's there, and what today's snow
-        shower has left; none in a world without a date."""
+        """Snow lying in the garden now (cm): a typical year's there, and what the snow
+        showers have left (with weather: they lie for days, melt when it is mild and settle);
+        none in a world without a date."""
         if self.date is None:
             return 0.0
         lying = seasons.snow_cm(self.locale, self.date)
