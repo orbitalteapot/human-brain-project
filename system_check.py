@@ -974,9 +974,15 @@ def check_web(checklist: Checklist, socket_path: Optional[str] = None, timeout: 
         checklist.add("web gateway", FAIL, f"it answers, but does not let {LIFE_ACCOUNT} (uid {life[0]}) ask "
                       f"(it lets {allowed})", "life_user = [\"hbp-life\"] in /etc/hbp/web-gateway.toml")
     else:
-        checklist.add("web gateway", OK, f"answers at {path} and lets the life ask (uid(s) {allowed}); "
+        remote = (f"; the look-ups on the gateway PC at {hello['remote']} (TLS with a pre-shared key"
+                  + ("" if hello.get("reachable") else f": NOT reached, {hello.get('error')}") + ")"
+                  if hello.get("remote") else "")
+        checklist.add("web gateway", OK if not hello.get("remote") or hello.get("reachable") else FAIL,
+                      f"answers at {path} and lets the life ask (uid(s) {allowed}); "
                       f"{hello.get('blocklist')} blocklist entries, {hello.get('names')} names stripped, "
-                      f"robots.txt {'respected' if hello.get('robots') else 'ignored'}")
+                      f"robots.txt {'respected' if hello.get('robots') else 'ignored'}{remote}",
+                      "" if not hello.get("remote") or hello.get("reachable") else
+                      "./hbp check on the Spark and on the gateway PC (docs/computer.md, \"Where it runs\")")
     refused = client.open("http://192.168.1.1/")
     if refused.get("refused") and refused.get("code") == "private":
         checklist.add("web: private", OK, "refuses a home-network target (192.168.1.1)")

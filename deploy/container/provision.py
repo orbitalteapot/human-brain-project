@@ -1,7 +1,7 @@
 """Folders, owners, modes, tokens and keys in the volumes: what deploy/accounts.sh did for the
 accounts, done for the containers (./hbp up runs it first, every time; it is idempotent).
 
-    provision.py spark | world | gpu         (as root, in the image, the volumes mounted)
+    provision.py spark | gateway | world | gpu     (as root, in the image, the volumes mounted)
 
 It runs as root with only the capabilities to give files their owners, and no network. What
 is inside a role's own folder is written as that role's account (``setpriv``), never as root,
@@ -120,12 +120,10 @@ def spark() -> None:
     root_dir(RECORD_ROOT, RECORD, RESEARCH, 0o2750)
     root_dir(RECORD_HOME, RECORD, RESEARCH, 0o750)
     root_dir(Path("/run/hbp-record"), RECORD, RESEARCH, 0o755)
-    root_dir(Path("/run/hbp-web"), WEB, WEB, 0o755)
-    root_dir(Path("/var/lib/hbp-web"), WEB, WEB, 0o750)
-    root_dir(Path("/etc/hbp-web"), 0, WEB, 0o750)
-    root_dir(Path("/etc/hbp-searxng"), 0, SEARXNG, 0o750)
+    # Its computer's way out: the gateway's socket, settings and audit log (here the gateway's own,
+    # or the web relay's when the gateway runs on another PC), the names it strips.
+    web_folders()
     root_dir(Path("/run/hbp-web-names"), RECORD, WEB, 0o750)
-    root_dir(Path("/run/hbp-searxng"), SEARXNG, SEARXNG, 0o750)
     root_dir(Path("/srv/hbp/models"), 0, 0, 0o755)
     # The gate container's (with the gate's sandbox: compose.selfchange.yaml mounts them here):
     # the stage is the life's to write and the gate's group's to read (setgid: what the life
@@ -218,12 +216,41 @@ def spark() -> None:
     if public.strip():
         write_owner("anchor-key.pub", public, 0o644)
 
-    # Its computer's web gateway: its settings, the owner's names to strip and blocklist
-    # (root's; the gateway reads them through its group, and cannot change them).
-    for name in ("web-gateway.toml", "web-names.txt", "web-blocklist.txt"):
+    web_files()
+    say("spark: done (the life's clone, the record's modes, the tokens, the anchor key, its computer's "
+        "settings)")
+
+
+# ------------------------------------------------------------------ its computer's gateway
+#: What the gateway (or, on the Spark, the web relay) reads from the owner's settings: root's,
+#: its group's to read, never its to change. gateway.key: the pre-shared key between the
+#: Spark's relay and the gateway PC (./hbp pair gateway; ./hbp setup gateway --join CODE).
+WEB_FILES = ("web-gateway.toml", "web-names.txt", "web-blocklist.txt", "gateway.key")
+
+
+def web_folders() -> None:
+    root_dir(Path("/run/hbp-web"), WEB, WEB, 0o755)
+    root_dir(Path("/var/lib/hbp-web"), WEB, WEB, 0o750)
+    root_dir(Path("/etc/hbp-web"), 0, WEB, 0o750)
+
+
+def web_files() -> None:
+    for name in WEB_FILES:
+        path = Path("/etc/hbp-web") / name
         text = read_owner(name)
-        root_file(Path("/etc/hbp-web") / name, text, 0, WEB, 0o640)
-    # The house's SearXNG: safe search strict, JSON on, a secret key of its own (kept).
+        if text or name != "gateway.key":
+            root_file(path, text, 0, WEB, 0o640)
+        elif path.exists() or path.is_symlink():
+            path.unlink()                       # no key on file: none here either
+
+
+def gateway() -> None:
+    """The gateway's machine (the gateway PC, or the Spark on one machine): its folders and
+    settings, and the house's SearXNG with a secret key of its own (kept)."""
+    web_folders()
+    root_dir(Path("/etc/hbp-searxng"), 0, SEARXNG, 0o750)
+    root_dir(Path("/run/hbp-searxng"), SEARXNG, SEARXNG, 0o750)
+    web_files()
     settings = Path("/etc/hbp-searxng/settings.yml")
     old = settings.read_text() if settings.is_file() and not settings.is_symlink() else ""
     secret = ""
@@ -234,7 +261,7 @@ def spark() -> None:
         secret = secrets.token_hex(32)
     template = (CODE / "deploy" / "searxng" / "settings.yml").read_text()
     root_file(settings, template.replace("REPLACED-BY-INSTALL", secret), 0, SEARXNG, 0o640)
-    say("spark: done (the life's clone, the record's modes, the tokens, the anchor key, the gateway's settings)")
+    say("gateway: done (its settings, its key, SearXNG's settings)")
 
 
 # ------------------------------------------------------------------ the world PC
@@ -275,7 +302,7 @@ def main(argv: List[str]) -> int:
         print(__doc__)
         return 2
     for role in roles:
-        {"spark": spark, "world": world, "gpu": gpu}[role]()
+        {"spark": spark, "gateway": gateway, "world": world, "gpu": gpu}[role]()
     return 0
 
 
