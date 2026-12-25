@@ -30,25 +30,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-from screenshots import choose_driver, godot_binary, godot_command, rendered_with  # noqa: E402
+from screenshots import choose_driver, godot_binary, godot_command, rendered_with, save_lean  # noqa: E402
 
 #: The shots put in docs/, and what they are called there.
 DOCS = {"winter-outside": "house-winter", "summer-outside": "house-summer", "snowing-window": "house-window-snow",
         "stove": "house-stove", "hall": "house-hall", "midsummer": "house-midsummer", "lamps": "house-lamps"}
-
-
-#: The docs' pictures stay lean (tests/test_readme_links.py holds the README's to this).
-LEAN_BYTES = 400_000
-
-
-def save_lean(image, path: Path) -> None:
-    """A PNG of the picture; over ``LEAN_BYTES``, in 256 colours, dithered."""
-    from PIL import Image
-
-    image.save(path, optimize=True)
-    if path.stat().st_size >= LEAN_BYTES:
-        palette = image.quantize(colors=256, method=Image.Quantize.FASTOCTREE)
-        image.quantize(palette=palette, dither=Image.Dither.FLOYDSTEINBERG).save(path, optimize=True)
 
 
 def main(argv=None) -> int:

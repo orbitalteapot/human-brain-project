@@ -56,6 +56,20 @@ HOUSEHOLD_EYES = 2.62                                 # then the being turns to 
 HOUSEHOLD_LINES = {"Marit": 2, "Tobias": 0, "Ingrid": 3, "Nora": 1}
 
 
+#: The docs' pictures stay lean (tests/test_readme_links.py holds the README's to this).
+LEAN_BYTES = 400_000
+
+
+def save_lean(image, path: Path) -> None:
+    """A PNG of the picture; over ``LEAN_BYTES``, in 256 colours, dithered."""
+    from PIL import Image
+
+    image.save(path, optimize=True)
+    if path.stat().st_size >= LEAN_BYTES:
+        palette = image.quantize(colors=256, method=Image.Quantize.FASTOCTREE)
+        image.quantize(palette=palette, dither=Image.Dither.FLOYDSTEINBERG).save(path, optimize=True)
+
+
 def godot_binary() -> str:
     sys.path.insert(0, str(PROJECT))
     try:
@@ -75,6 +89,9 @@ def free_port() -> int:
         return s.getsockname()[1]
 
 
+#: Each scene's pictures (kept under LEAN_BYTES).
+SCENE_PICTURES = {"mirror": ("life-owner-view.png", "life-eye-mirror.png"),
+                  "household": ("life-household.png", "life-eye-household.png")}
 #: Software rasterisers: a picture drawn by one of these was rendered on a CPU.
 CPU_DEVICES = ("llvmpipe", "lavapipe", "softpipe", "swiftshader")
 
@@ -341,6 +358,11 @@ def main(argv=None) -> int:
         if args.scene in (name, "all"):
             scene(args, godot, logs)
             print(f"rendered with: {rendered_with((logs / log).read_text(errors='replace'))}")
+            for picture in SCENE_PICTURES[name]:
+                if (args.out / picture).exists():
+                    from PIL import Image
+
+                    save_lean(Image.open(args.out / picture).convert("RGB"), args.out / picture)
     return 0
 
 
