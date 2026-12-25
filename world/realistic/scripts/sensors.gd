@@ -348,7 +348,9 @@ class RobotBody:
 		return faults.has(part + " overheated")
 
 	func update(seconds: float, speed: float, carrying: float, acting: bool, asleep: bool, surroundings: float,
-			docked: bool, activity_: String = "") -> Array:
+			docked: bool, activity_: String = "", air_c: float = NAN) -> Array:
+		# air_c: the air's temperature when the world knows it (a winter garden: world.gd's
+		# air_c, scripts/seasons.gd); else the warmth it feels (surroundings) stands for it.
 		var events = []
 		var b: Dictionary = spec.get("battery", {})
 		var th: Dictionary = spec.get("thermal", {})
@@ -390,7 +392,8 @@ class RobotBody:
 			if soc > float(b.get("low", 0.2)) + 0.05:
 				said_low = false
 		if not temperatures.is_empty():
-			var ambient = float(th.get("ambient_c", 22.0)) + (surroundings - 0.5) * float(th.get("ambient_per_warmth_c", 40.0))
+			var ambient = air_c if not is_nan(air_c) else \
+				float(th.get("ambient_c", 22.0)) + (surroundings - 0.5) * float(th.get("ambient_per_warmth_c", 40.0))
 			var heat = {"legs": legs, "arms": arms, "battery": power_w + charge_w}
 			for part in th.get("parts", {}):
 				var model: Dictionary = th["parts"][part]
@@ -573,7 +576,7 @@ static func live(world, a) -> bool:
 		if activity_ == "standing" and acting:
 			activity_ = "manipulating"
 	for text in robot.update(C.TICK_SECONDS, a.speed, carrying, acting, a.asleep, world.surroundings(a.x, a.y),
-			docked(world, a), activity_):
+			docked(world, a), activity_, world.air_c(a.x, a.y) if world.has_method("air_c") else NAN):
 		world._event(a, text)
 	var felt: Dictionary = robot.feel(n.energy, n.warmth, n.pain, n.health, C.TICK_SECONDS)
 	n.energy = felt["energy"]

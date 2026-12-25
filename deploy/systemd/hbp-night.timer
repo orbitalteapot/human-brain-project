@@ -1,8 +1,9 @@
 [Unit]
-Description=Human Brain Project: start the night at 00:55 (it sleeps 01:00-05:00)
+Description=Human Brain Project: start the night at 00:55 (it sleeps 01:00-05:00, Oslo's time)
 
 [Timer]
-OnCalendar=*-*-* 00:55:00
+# The house's clock, not the machine's (world/locale.json's zone; docs/setup.md).
+OnCalendar=*-*-* 00:55:00 Europe/Oslo
 Persistent=false
 
 [Install]

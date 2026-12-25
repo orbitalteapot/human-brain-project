@@ -119,6 +119,27 @@ address). Typed lines always reach the being as words. With the unit below, put
 `WORLD_ARGS=--asr http://gpu-pc:8300/v1 --library http://127.0.0.1:8810` in
 `~/.config/hbp/world.env`.
 
+**The house's clock.** The house is in Oslo (`world/locale.json`; the owner's choice of
+Norway), and everything that keeps time for the life keeps Oslo's: both worlds' real
+clocks (`--clock real`, the default), the life's night window (01:00–05:00, `--window`),
+`night.py`, the research tools' night and `--until`, and a robot's bridge. Each takes the
+time from the zone in `locale.json` (Europe/Oslo, summer time included), not from the
+machine's own zone, so a world PC or a Spark set to UTC still puts the being to bed at
+01:00 in Oslo. Python reads the zone database (on Windows `pip install tzdata`; without it,
+the rule in `locale.json`); Godot has none, and keeps the same rule
+(`utc_offset_hours` 1, `summer_time` "eu"), which a test checks against the database
+hour by hour. The window is measured in real time: the night the clocks go forward (the
+last Sunday of March) has three hours between 01:00 and 05:00, and the night they go
+back (the last Sunday of October) five; each phase's budget is cut from what is really
+left, so the night still ends at 04:45 by the house's clock. To check what time the
+house keeps: `python -c "from world.locale import load_locale; print(load_locale().now())"`.
+The systemd timers that start the night (`hbp-night.timer`, 00:55) and the battery after it
+(`hbp-battery.timer`, 05:30) name the zone too (`OnCalendar=... Europe/Oslo`); cron cannot,
+so with `deploy/cron/hbp.cron` set the Spark's zone to Europe/Oslo.
+Moving the house elsewhere is `locale.json`: the place, the coordinates, `timezone` and
+its rule, and its `climate` (the sun, the cold and the snow follow, `docs/world.md`,
+"The year where the house is").
+
 The library service only reads the folder and answers only clients on private addresses;
 films, books and music in it are what the television, the study shelf and the radio
 hold, in both worlds (`docs/realistic-world.md`, "Activities"; without `--library` the
@@ -304,7 +325,8 @@ token (`research/.token`). A researcher's token does not open the owner's page, 
 page token does not open the research API. Check it from your PC:
 `python system_check.py --role spark --life http://spark:8080 --page-token-file <a copy>`.
 
-(Without systemd: `deploy/cron/hbp.cron`.) **Its night is inside the life**: at 01:00 it
+(Without systemd: `deploy/cron/hbp.cron`.) **Its night is inside the life**: at 01:00 (the
+house's clock, Oslo's: "The house's clock" above) it
 goes to bed in the dark house, sleeps, and the night runs — the day's diary written, the
 day relived, then consolidate, practice, connect, tune, improve (its weakest measured
 domain: `brain/agency/improve.py`; `--voice`, `--self-change`, `--self-approve-tools`

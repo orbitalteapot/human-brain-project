@@ -22,6 +22,7 @@ const Assets = preload("res://scripts/assets.gd")
 const Props = preload("res://scripts/props.gd")
 const Humanoid = preload("res://scripts/humanoid.gd")
 const SkyScript = preload("res://scripts/sky.gd")
+const Seasons = preload("res://scripts/seasons.gd")
 const Eyes = preload("res://scripts/eyes.gd")
 const M = preload("res://scripts/model.gd")
 const VisitMedia = preload("res://scripts/visit_media.gd")
@@ -89,8 +90,8 @@ func start(address: String, options: Dictionary) -> void:
 	builder.build(self, layout, assets, quality != "low")
 	sky = SkyScript.new()
 	add_child(sky)
-	sky.setup(assets, quality, str(options.get("sun", "reference")), float(options.get("latitude", 59.9)),
-		float(options.get("longitude", 10.7)))
+	sky.setup(assets, quality, str(options.get("sun", "reference")), float(options.get("latitude", Seasons.locale()["latitude"])),
+		float(options.get("longitude", Seasons.locale()["longitude"])))
 	sky.builder = builder
 	sky.update(12.0, 172, false)
 	_make_player()
@@ -423,7 +424,21 @@ static func _voice_note(h: Dictionary) -> String:
 
 
 func _apply_state() -> void:
-	sky.update(float(state.get("clock", 12.0)), int(state.get("day_of_year", 172)), bool(state.get("raining", false)))
+	# The world says which sun it has (the real one where the house is, with a date) and what
+	# the garden looks like; a world that does not say keeps this client's --sun, as before.
+	var said: Dictionary = state.get("sky", {})
+	var falling := bool(state.get("raining", false))
+	if not said.is_empty():
+		sky.model = "solar" if bool(said.get("solar", false)) else "reference"
+		sky.date = str(said.get("date", "")) if sky.model == "solar" else ""
+		sky.latitude = float(said.get("latitude", sky.latitude))
+		sky.longitude = float(said.get("longitude", sky.longitude))
+		falling = bool(said.get("precipitating", falling))
+	sky.snow_cover = clampf(float(state.get("snow_cm", 0.0)) / 5.0, 0.0, 1.0)
+	sky.update(float(state.get("clock", 12.0)), int(state.get("day_of_year", 172)), falling)
+	builder.set_season({"date": str(state.get("date", "")), "snow_cm": float(state.get("snow_cm", 0.0)),
+		"snowing": bool(state.get("snowing", false)), "flag": bool(state.get("flag", false)),
+		"flag_day": bool(said.get("flag_day", false)), "bonfire": bool(state.get("bonfire", false))})
 	for id in state.get("doors", {}):
 		var open: bool = state["doors"][id]["open"]
 		if builder.doors.has(id) and bool(builder.doors[id].get("is_open", not open)) != open:

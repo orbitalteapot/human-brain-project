@@ -1,9 +1,12 @@
 # Day and night: the sun and moon move with the world's clock, the physical sky scatters
 # their light, stars come out at night, and the environment adapts (exposure, fog, GI).
+# The sun is the real one where the house is (scripts/seasons.gd, model "solar": the world
+# has a date), or the reference world's fixed day ("reference").
 extends Node3D
 
 const C = preload("res://scripts/consts.gd")
 const V = preload("res://scripts/variation.gd")
+const Seasons = preload("res://scripts/seasons.gd")
 
 var sun: DirectionalLight3D
 var moon: DirectionalLight3D
@@ -12,8 +15,10 @@ var world_env: WorldEnvironment
 var sky_mat: PhysicalSkyMaterial
 var mirrors_env: Array = []        # environments of reflection cameras, kept in step
 var model = "reference"           # reference | solar
-var latitude = 59.9
-var longitude = 10.7
+var latitude = 59.91
+var longitude = 10.75
+var date := ""                    # the date the real sun is drawn on; "" : the nominal one for day_of_year
+var snow_cover := 0.0             # 0..1: snow lying round the house, which lights the world from below
 var forward_plus = false
 var level = 1.0                   # 0 night .. 1 full day, what the logic calls the sun
 var raining = false
@@ -24,7 +29,7 @@ var lighting: Dictionary = {}
 
 
 func setup(assets, quality: String, sun_model: String, lat: float, lon: float) -> void:
-	model = sun_model
+	model = "solar" if sun_model == "solar" else "reference"   # "auto": the world says (world.gd)
 	latitude = lat
 	longitude = lon
 	forward_plus = RenderingServer.get_current_rendering_method() == "forward_plus"
@@ -122,16 +127,25 @@ static func reference_level(hours: float) -> float:
 	return C.smooth(5.5, 7.0, hours) * (1.0 - C.smooth(19.5, 21.0, hours))
 
 
+func here() -> Dictionary:
+	# The locale with this sky's latitude and longitude (--latitude/--longitude, else the file's).
+	var h: Dictionary = Seasons.locale().duplicate()
+	h["latitude"] = latitude
+	h["longitude"] = longitude
+	return h
+
+
+func _sun_date(day_of_year: int) -> String:
+	if date != "":
+		return date
+	return Seasons.date_of(Seasons.day_number("%04d-01-01" % Seasons.NOMINAL_YEAR) + day_of_year - 1)
+
+
 func sun_angles(hours: float, day_of_year: int) -> Vector2:
 	# (elevation, plan azimuth heading) of the sun, radians.
 	if model == "solar":
-		var decl = deg_to_rad(23.44) * sin(TAU * (284.0 + day_of_year) / 365.0)
-		var lat = deg_to_rad(latitude)
-		var hour_angle = deg_to_rad(15.0 * (hours - 12.0))
-		var sin_e = sin(lat) * sin(decl) + cos(lat) * cos(decl) * cos(hour_angle)
-		var elevation = asin(clampf(sin_e, -1.0, 1.0))
-		var az_north = atan2(sin(hour_angle), cos(hour_angle) * sin(lat) - tan(decl) * cos(lat)) + PI
-		return Vector2(elevation, PI / 2.0 - az_north)
+		var a: Array = Seasons.sun_angles(here(), _sun_date(day_of_year), hours)
+		return Vector2(a[0], a[1])
 	var f = (hours - 6.25) / 14.0
 	if f >= 0.0 and f <= 1.0:
 		return Vector2(deg_to_rad(52.0) * sin(PI * f), -PI * f)
@@ -141,8 +155,7 @@ func sun_angles(hours: float, day_of_year: int) -> Vector2:
 
 func light_level(hours: float, day_of_year: int) -> float:
 	if model == "solar":
-		var e = sun_angles(hours, day_of_year).x
-		return C.smooth(deg_to_rad(-6.0), deg_to_rad(8.0), e) * (0.6 if raining else 1.0)
+		return Seasons.sun_level(here(), _sun_date(day_of_year), hours) * (0.6 if raining else 1.0)
 	return reference_level(hours) * (0.6 if raining else 1.0)
 
 
@@ -168,13 +181,20 @@ func update(hours: float, day_of_year: int, is_raining: bool) -> void:
 	if lighting.has("sun_kelvin"):
 		sun.light_color = V.retint(sun.light_color, float(lighting["sun_kelvin"]), 5800.0)
 		sky_mat.turbidity = float(lighting.get("turbidity", 4.0))
-	sun.light_energy = (1.6 if not raining else 0.7) * seen
-	sun.visible = seen > 0.001
+	if raining:
+		sun.light_color = sun.light_color.lerp(Color(0.88, 0.9, 0.94), 0.8)    # an overcast sky's grey light
+	# Direct sunlight only while the sun is up; in twilight the sky alone lights the world.
+	var up := C.smooth(deg_to_rad(-2.0), deg_to_rad(3.0), e)
+	sun.light_energy = (1.6 if not raining else 0.7) * seen * up
+	sun.visible = seen * up > 0.001
+	sun.shadow_enabled = not raining                  # rain and snow come from an overcast sky
 	var moon_dir = Vector3(-dir.x, maxf(-dir.y, 0.25), -dir.z).normalized()
 	_aim(moon, moon_dir)
 	moon.light_energy = 0.06 * (1.0 - seen)
 	moon.visible = seen < 0.5
 	sky_mat.energy_multiplier = 0.15 + 0.85 * seen
+	# Snow on the ground throws the daylight back up: the sky's lower half is white, not earth.
+	sky_mat.ground_color = Color(0.25, 0.22, 0.18).lerp(Color(0.82, 0.85, 0.9), snow_cover)
 	for e2 in [env] + mirrors_env:
 		e2.ambient_light_energy = 0.25 + 0.75 * seen
 		e2.fog_density = 0.0015 + (0.01 if raining else 0.0)

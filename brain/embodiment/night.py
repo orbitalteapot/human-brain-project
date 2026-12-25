@@ -1,6 +1,7 @@
 """Night in the world: at the window's opening it goes to bed, sleeps, and the night runs.
 
-Between 01:00 and 05:00 local time (``brain/agency/night.py``'s ``Window``; any other the
+Between 01:00 and 05:00 in the house's local time (``brain/agency/night.py``'s ``Window``
+and ``house_clock``: Europe/Oslo, whatever zone the machine keeps; any other window the
 owner sets) a being that lives in a world goes to its bed — walking there the way its
 caregiver would, if it does not yet find its own way — lies down and sleeps
 (``verb="sleep"``). While its body sleeps, the brain's night runs: the phases
@@ -22,7 +23,8 @@ from typing import Callable, Dict, Optional, Sequence, Tuple
 
 from world.api import Action, Observation
 
-from ..agency.night import DEFAULT_PHASES, NightReport, Phase, Window, run_night
+from ..agency.night import (DEFAULT_PHASES, NightReport, Phase, Window, house_clock, later_by,
+                             minutes_between, run_night)
 from . import caregiver
 
 #: The night with a world: the day relived first, then the phases every night has.
@@ -108,12 +110,12 @@ def compressed(phases: Dict[str, Phase], window: Window, start: dt.datetime, min
     as many times faster as the window's remaining span is longer than ``minutes``, and
     the phases given their budgets in real minutes. Every phase keeps its share and its
     order; only the wall-clock length changes (an accelerated day's night, a test)."""
-    span = (window.closes(start) - start).total_seconds() / 60.0
+    span = minutes_between(start, window.closes(start))
     ratio = max(span / max(float(minutes), 1e-6), 1.0)
     origin = time.monotonic()
 
     def clock() -> dt.datetime:
-        return start + dt.timedelta(seconds=(time.monotonic() - origin) * ratio)
+        return later_by(start, (time.monotonic() - origin) * ratio / 60.0)
 
     def scaled(run: Phase) -> Phase:
         return lambda budget: run(budget / ratio)
@@ -130,7 +132,7 @@ class Night:
     each with its share (``compressed``) — for accelerated days and tests."""
 
     def __init__(self, window: Window, phases: Callable[[], Dict[str, Phase]],
-                 clock: Callable[[], dt.datetime] = dt.datetime.now,
+                 clock: Callable[[], dt.datetime] = house_clock,
                  order: Sequence[Tuple[str, float]] = EMBODIED_PHASES, margin: float = 15.0,
                  log: Callable[[str], None] = print,
                  after: Optional[Callable[[NightReport], None]] = None,

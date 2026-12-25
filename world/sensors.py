@@ -966,10 +966,12 @@ class RobotBody:
 
     def update(self, seconds: float, *, speed: float, carrying_kg: float = 0.0, acting: bool = False,
                asleep: bool = False, surroundings: float = 0.5, docked: bool = False,
-               activity: Optional[str] = None) -> List[str]:
+               activity: Optional[str] = None, air_c: Optional[float] = None) -> List[str]:
         """Move the battery and the temperatures on by ``seconds``; returns what it
         noticed happen (events). ``activity``: what the body is doing (``ACTIVITIES``),
-        for a body whose battery is its file's."""
+        for a body whose battery is its file's. ``air_c``: the air's temperature when the
+        world knows it (a winter garden, world/seasons.py); else the warmth it feels
+        (``surroundings``) stands for it."""
         events: List[str] = []
         b, th = self.spec.battery, self.spec.thermal
         draw = self.power(speed, carrying_kg, acting, asleep, activity)
@@ -995,7 +997,8 @@ class RobotBody:
             if self.soc > b.low + 0.05:
                 self._said_low = False
         if self.temperatures:
-            ambient = th.ambient_c + (surroundings - 0.5) * th.ambient_per_warmth_c
+            ambient = float(air_c) if air_c is not None else \
+                th.ambient_c + (surroundings - 0.5) * th.ambient_per_warmth_c
             heat = {"legs": draw["legs"], "arms": draw["arms"], "battery": self.power_w + charge_w}
             for part, model in th.parts.items():
                 t = self.temperatures[part]

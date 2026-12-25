@@ -531,11 +531,11 @@ class Capture:
     def close_stale(self, longest: Optional[float] = None, window=None,
                     now: Optional[float] = None) -> List[Dict[str, Any]]:
         """End the open research sessions nobody ended: one a night has come since it
-        began (``window``: the night's ``brain.agency.night.Window``, in this machine's
-        local time; a night that came while no life was running: reason ``NIGHT``), and one
+        began (``window``: the night's ``brain.agency.night.Window``, in the house's
+        local time, ``house_time``; a night that came while no life was running: reason ``NIGHT``), and one
         open more than ``longest`` seconds (reason ``TIMEOUT``). ``now``: Unix time (the
         record's clock by default). Returns the sessions ended; never raises."""
-        import datetime as dt
+        from brain.agency.night import house_time
 
         record = self.record
         now = float(now if now is not None else getattr(record, "clock", time.time)())
@@ -546,10 +546,10 @@ class Capture:
                 continue
             reason = None
             if window is not None:
-                began = dt.datetime.fromtimestamp(float(started))
+                began = house_time(float(started))
                 # The night it is in ends when that window closes; else the next one opens.
                 boundary = window.closes(began) if window.contains(began) else window.opens(began)
-                if boundary <= dt.datetime.fromtimestamp(now):
+                if boundary <= house_time(now):
                     reason = NIGHT
             if reason is None and longest is not None and longest > 0 and now - float(started) > longest:
                 reason = TIMEOUT

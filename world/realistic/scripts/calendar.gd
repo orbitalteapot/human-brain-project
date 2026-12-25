@@ -103,3 +103,38 @@ static func season(date: String, latitude: float = 59.9) -> String:
 	if latitude < 0.0:
 		index = (index + 2) % 4
 	return names[index]
+
+
+# Norway's official flag days, as world/locale.py's flag_days: the fixed dates, Easter Sunday,
+# Whit Sunday, and the Storting election day (the second Monday of September, every four
+# years from 2021).
+const FLAG_DAYS := [[1, 1, "New Year's Day", "første nyttårsdag"],
+	[1, 21, "Princess Ingrid Alexandra's birthday", "prinsesse Ingrid Alexandras fødselsdag"],
+	[2, 6, "Sámi National Day", "samefolkets dag"], [2, 21, "King Harald V's birthday", "kong Harald Vs fødselsdag"],
+	[5, 1, "Labour Day", "offentlig høytidsdag"], [5, 8, "Liberation Day", "frigjøringsdagen"],
+	[5, 17, "Constitution Day", "grunnlovsdagen"], [6, 7, "Union Dissolution Day", "unionsoppløsningen"],
+	[7, 4, "Queen Sonja's birthday", "dronning Sonjas fødselsdag"],
+	[7, 20, "Crown Prince Haakon's birthday", "kronprins Haakons fødselsdag"], [7, 29, "Olsok", "olsokdagen"],
+	[8, 19, "Crown Princess Mette-Marit's birthday", "kronprinsesse Mette-Marits fødselsdag"],
+	[12, 25, "Christmas Day", "første juledag"]]
+
+
+static func flag_days(year: int) -> Dictionary:
+	# {"YYYY-MM-DD": [English, Norwegian]}
+	var out := {}
+	for f in FLAG_DAYS:
+		out[date_string(year, int(f[0]), int(f[1]))] = [f[2], f[3]]
+	var e := _days(easter(year))
+	out[_from_days(e)] = ["Easter Sunday", "første påskedag"]
+	out[_from_days(e + 49)] = ["Whit Sunday", "første pinsedag"]
+	if year >= 2021 and (year - 2021) % 4 == 0:
+		var first := _days(date_string(year, 9, 1))
+		out[_from_days(first + (8 - _weekday(first)) % 7 + 7)] = ["Storting election day", "dagen for stortingsvalg"]
+	return out
+
+
+static func flag_day(date: String) -> Array:
+	# [English, Norwegian] if the date is a flag day in Norway, else [].
+	if date.length() < 10:
+		return []
+	return flag_days(int(date.substr(0, 4))).get(date.substr(0, 10), [])

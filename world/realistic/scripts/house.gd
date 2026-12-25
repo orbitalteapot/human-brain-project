@@ -77,12 +77,15 @@ static func style_assets(assets, variation: Dictionary) -> void:
 	var remap = {}
 	var shades = {}
 	if not mats.is_empty():
-		remap["wall_plaster"] = str(mats["walls"]["role"])
+		# Only a role the day swaps is remapped: one kept as drawn keeps the house's own look
+		# (house.json "look": the designed house's panelling and cladding).
+		var swapped := {"wall_plaster": str(mats["walls"]["role"]), "wall_exterior": str(mats["exterior"]["role"]),
+			"fabric": str(mats["fabric"]), "wood": str(mats["wood"])}
+		for role in swapped:
+			if swapped[role] != role:
+				remap[role] = swapped[role]
 		shades["wall_plaster"] = C.color_of(mats["walls"]["shade"])
-		remap["wall_exterior"] = str(mats["exterior"]["role"])
 		shades["wall_exterior"] = C.color_of(mats["exterior"]["shade"])
-		remap["fabric"] = str(mats["fabric"])
-		remap["wood"] = str(mats["wood"])
 	assets.remap = remap
 	assets.role_shades = shades
 
@@ -103,7 +106,8 @@ static func styled(world) -> void:
 		if light != null:
 			light.light_color = lamp_tint
 			light.light_energy = 1.4 * intensity
-	world.sky.update(world.clock(), world.day_of_year(), world.raining())
+	world.update_sky()
+	world.builder.set_season(world.season_view())   # snow, the tree, the flag (visual)
 
 
 static func logged(world) -> void:

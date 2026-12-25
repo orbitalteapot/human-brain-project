@@ -1,9 +1,17 @@
 {
-  "about": "Where the house is: its country, its place, where the sun is and what time it is there. Both worlds read this file (world/locale.py). The owner sets 'place' and the coordinates to their own town; the defaults are Oslo's.",
+  "about": "Where the house is: its country, its place, where the sun is, what time it is there and its climate. Both worlds read this file (world/locale.py, world/seasons.py; Godot's scripts/seasons.gd). The owner sets 'place', the coordinates, the zone and the climate to their own town's; the defaults are Oslo's. 'utc_offset_hours' and 'summer_time' say the zone's rule for Godot, which has no zone database ('eu': the last Sunday of March to the last Sunday of October; '' for none).",
   "country": "Norway",
   "place": "Oslo",
   "latitude": 59.91,
   "longitude": 10.75,
   "timezone": "Europe/Oslo",
-  "language": "English"
+  "utc_offset_hours": 1.0,
+  "summer_time": "eu",
+  "language": "English",
+  "climate": {
+    "about": "By month, January first: the mean daily lowest and highest temperature (°C) and the precipitation (mm). About the Norwegian Meteorological Institute's 1991-2020 normals for Oslo-Blindern, rounded (seklima.met.no has them for any station).",
+    "min_c": [-4.7, -4.8, -2.3, 1.4, 6.0, 10.2, 12.9, 12.1, 8.2, 3.7, -0.1, -3.9],
+    "max_c": [0.1, 0.9, 4.8, 10.6, 16.0, 19.9, 22.3, 20.9, 16.0, 9.6, 4.4, 0.9],
+    "precipitation_mm": [63, 46, 46, 47, 66, 80, 87, 103, 86, 96, 89, 66]
+  }
 }

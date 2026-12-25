@@ -76,6 +76,14 @@ class SessionEnded(StepFailed):
         super().__init__(f"session {sid} was ended ({self.reason}): the protocol stops here")
 
 
+def _house_wall() -> dt.datetime:
+    """The house's wall clock now (naive): the night window and ``--until`` are kept by it
+    (``brain.agency.night.house_clock``), whatever zone this machine keeps."""
+    from brain.agency.night import house_clock
+
+    return house_clock().replace(tzinfo=None)
+
+
 def _ticks(seconds: Optional[float] = None, ticks: Optional[int] = None) -> int:
     if ticks:
         return int(ticks)
@@ -620,7 +628,7 @@ class ForkTarget:
         self._verdict = None
         self._finished = False
         self.owner = owner
-        self.until = until                    # no measure begins after this (local time)
+        self.until = until                    # no measure begins after this (the house's time)
         self.world_kind, self.device, self.library = world, device, library
         self.corpora, self.admin_token, self.deliver, self.log = corpora, admin_token, deliver, log
         self.record: Optional[ResearchRecord] = None
@@ -849,7 +857,7 @@ class ForkTarget:
     def measure(self, name: str, args: Dict[str, Any], seed: int = 0) -> Dict[str, Any]:
         from .batteries import Context, measure
 
-        if self.until is not None and dt.datetime.now() >= self.until:
+        if self.until is not None and _house_wall() >= self.until:
             raise StepFailed(f"not measuring {name}: it is past {self.until:%H:%M}, and the night "
                              f"must not be competed with")
         life = self.life
@@ -1251,7 +1259,7 @@ def battery_command(args) -> int:
     from .protocol import PROTOCOLS, load, parse, run
 
     window = Window.parse(args.window)
-    if window.contains(dt.datetime.now()):
+    if window.contains(_house_wall()):
         print(f"[battery] not now: inside the night window {window}")
         return 0
     try:
@@ -1270,7 +1278,7 @@ def battery_command(args) -> int:
     protocol.seed = int(args.seed)
     token = token_from(args.token_file, args.token) if args.life else ""
     deliver = Deliverer(args.life, token, args.record)
-    now = dt.datetime.now()
+    now = _house_wall()                   # --until is on the house's clock, as the night is
     hours, minutes = (int(v) for v in args.until.split(":"))
     until = now.replace(hour=hours, minute=minutes, second=0, microsecond=0)
     if until <= now:

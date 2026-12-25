@@ -658,8 +658,10 @@ def main() -> None:
     parser.add_argument("--clock", choices=("real", "sim"), default="real")
     parser.add_argument("--start", default="07:00", help="simulated start time (with --clock sim)")
     parser.add_argument("--date", default=None,
-                        help="a simulated clock's first date, YYYY-MM-DD (with --clock sim): the household "
-                             "keeps Norway's days from it (world/household_days.py); none, and no calendar")
+                        help="a simulated clock's first date, YYYY-MM-DD (with --clock sim): the year where the "
+                             "house is, its sun, cold, snow and flag days (world/seasons.py), and Norway's days "
+                             "for the household (world/household_days.py); none, and no calendar (a real clock "
+                             "always has one)")
     parser.add_argument("--pace", choices=("realtime", "lockstep"), default="realtime")
     parser.add_argument("--speed", type=float, default=1.0, help="realtime ticks run this many times faster")
     parser.add_argument("--seed", type=int, default=0)

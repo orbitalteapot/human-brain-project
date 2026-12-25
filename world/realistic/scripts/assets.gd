@@ -16,6 +16,10 @@ var log_lines: Array = []
 # colour shade per role; empty when the house is not varied.
 var remap: Dictionary = {}
 var role_shades: Dictionary = {}
+# The house's own look (house.json "look.materials"): the role a surface is drawn with in this
+# house (the designed house is Norwegian: its plaster is painted panelling, its wood floors
+# pine, its render wooden cladding). The day's variation, when it swaps a role, comes first.
+var house_look: Dictionary = {}
 
 # Placeholder looks for each material role: colour, roughness, metallic.
 const LOOKS := {
@@ -53,7 +57,22 @@ const LOOKS := {
 	"fabric_linen": [Color(0.78, 0.74, 0.66), 0.95, 0.0],
 	"wood_oak": [Color(0.68, 0.5, 0.3), 0.6, 0.0],
 	"wood_walnut": [Color(0.36, 0.24, 0.16), 0.55, 0.0],
+	# A Norwegian house (the designed house's look): painted panelling, pine floorboards, wooden
+	# cladding painted red, white trim and fence; the frames, doors' posts and skirting ("trim").
+	"wall_panel": [Color(0.93, 0.91, 0.86), 0.8, 0.0],
+	"floor_pine": [Color(0.86, 0.66, 0.42), 0.5, 0.0],
+	"wall_cladding": [Color(0.55, 0.13, 0.1), 0.85, 0.0],
+	"trim": [Color(0.55, 0.38, 0.23), 0.6, 0.0],
+	"trim_white": [Color(0.94, 0.94, 0.92), 0.5, 0.0],
+	"fence_white": [Color(0.93, 0.93, 0.9), 0.7, 0.0],
+	"snow": [Color(0.92, 0.94, 0.97), 0.85, 0.0],
+	"roof_dark": [Color(0.17, 0.17, 0.18), 0.6, 0.0],
 }
+
+# Placeholder patterns: drawn here when nothing was fetched for the role, so the placeholders
+# still read as boards and cladding (a near-white texture the role's colour multiplies, mapped
+# in world space like the fetched ones). [pattern, metres one repeat covers]
+const PATTERNS := {"wall_panel": ["panel", 2.0], "floor_pine": ["floorboards", 2.4], "wall_cladding": ["cladding", 2.0]}
 
 
 func setup(assets_dir: String, use_assets: bool, quality_high: bool) -> void:
@@ -106,7 +125,7 @@ func material(asked: String, tint = null, world_scale: float = 1.0, shade = null
 	# space so no geometry needs UVs. ``tint`` overrides the placeholder colour; ``shade``
 	# (and the day's shade for the role) multiplies the colour; the day's variation may draw
 	# the role with another material (``remap``).
-	var role: String = remap.get(asked, asked)
+	var role: String = remap.get(asked, house_look.get(asked, asked))
 	var mult = Color(1, 1, 1)
 	if role_shades.has(asked):
 		mult = role_shades[asked]
@@ -161,11 +180,84 @@ func material(asked: String, tint = null, world_scale: float = 1.0, shade = null
 			mat.uv1_world_triplanar = true
 			mat.uv1_scale = Vector3.ONE / maxf(tile, 0.05)
 			mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	if mat.albedo_texture == null and PATTERNS.has(role):
+		var pattern: Array = PATTERNS[role]
+		mat.albedo_texture = pattern_texture(str(pattern[0]))
+		mat.uv1_triplanar = true
+		mat.uv1_world_triplanar = true
+		mat.uv1_scale = Vector3.ONE / (float(pattern[1]) * world_scale)
+		mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	if mult != Color(1, 1, 1):
 		mat.albedo_color = Color(mat.albedo_color.r * mult.r, mat.albedo_color.g * mult.g, mat.albedo_color.b * mult.b,
 			mat.albedo_color.a)
 	_materials[key] = mat
 	return mat
+
+
+func pattern_texture(kind: String) -> Texture2D:
+	# A placeholder's grain, made here once (no files): "panel" (painted tongue-and-groove
+	# boards, 12.5 cm), "floorboards" (pine boards, 15 cm, with joints, grain and knots),
+	# "cladding" (wide boards with battens over the joints, as Norwegian houses are clad).
+	var key := "pattern|" + kind
+	if _textures.has(key):
+		return _textures[key]
+	var n := 512
+	var img := Image.create(n, n, false, Image.FORMAT_RGB8)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(kind)
+	var grey := func(v: float) -> Color: return Color(v, v, v)
+	match kind:
+		"panel":
+			img.fill(grey.call(0.97))
+			for b in 16:
+				var x := b * 32
+				img.fill_rect(Rect2i(x + 2, 0, 30, n), grey.call(0.95 + rng.randf() * 0.04))
+				img.fill_rect(Rect2i(x, 0, 2, n), grey.call(0.62))            # the groove's shadow
+				img.fill_rect(Rect2i(x + 2, 0, 1, n), grey.call(0.86))
+		"floorboards":
+			for b in 16:
+				var x := b * 32
+				var joints := [rng.randi_range(0, n - 1)]
+				if rng.randf() < 0.6:
+					joints.append(posmod(int(joints[0]) + rng.randi_range(170, 340), n))
+				var cuts: Array = joints.duplicate()
+				cuts.sort()
+				var lengths := cuts.size()
+				for k in lengths:
+					var y0: int = cuts[k]
+					var y1: int = cuts[(k + 1) % lengths] if k + 1 < lengths else cuts[0] + n
+					var tone := 0.84 + rng.randf() * 0.14
+					for y in [y0, y0 - n]:
+						img.fill_rect(Rect2i(x, int(y), 32, y1 - y0), grey.call(tone))
+					for _g in 7:                                                    # grain along the board
+						var gx := x + rng.randi_range(2, 29)
+						var gtone := tone + rng.randf_range(-0.08, 0.05)
+						for y in [y0, y0 - n]:
+							img.fill_rect(Rect2i(gx, int(y), 1, y1 - y0), grey.call(gtone))
+					if rng.randf() < 0.5:                                           # a knot
+						var ky := posmod(y0 + rng.randi_range(20, maxi(21, y1 - y0 - 20)), n)
+						var kx := x + rng.randi_range(6, 22)
+						img.fill_rect(Rect2i(kx, ky, 5, 7), grey.call(tone * 0.62))
+						img.fill_rect(Rect2i(kx + 1, ky + 1, 3, 5), grey.call(tone * 0.5))
+				for y in joints:
+					img.fill_rect(Rect2i(x, int(y), 32, 1), grey.call(0.5))
+				img.fill_rect(Rect2i(x, 0, 1, n), grey.call(0.55))               # the gap between boards
+		"cladding":
+			for b in 8:
+				var x := b * 64
+				var tone := 0.9 + rng.randf() * 0.06
+				img.fill_rect(Rect2i(x, 0, 64, n), grey.call(tone))
+				for _g in 6:
+					img.fill_rect(Rect2i(x + rng.randi_range(16, 60), 0, 1, n), grey.call(tone - rng.randf_range(0.02, 0.07)))
+				img.fill_rect(Rect2i(x, 0, 12, n), grey.call(1.0))               # the batten over the joint
+				img.fill_rect(Rect2i(x + 12, 0, 3, n), grey.call(0.55))          # its shadow on the board
+				img.fill_rect(Rect2i(x, 0, 1, n), grey.call(0.7))
+		_:
+			img.fill(grey.call(1.0))
+	img.generate_mipmaps()
+	var tex := ImageTexture.create_from_image(img)
+	_textures[key] = tex
+	return tex
 
 
 func load_file_scene(path: String) -> Node3D:

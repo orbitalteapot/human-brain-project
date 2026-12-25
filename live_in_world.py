@@ -21,7 +21,7 @@ also sees the world's rendered view). A checkpoint without it gains a body here
 the whole brain — what it sees, hears and feels of its body — and its motor cortex acts.
 When someone speaks to it, the self decides how to answer (the Mind: consult, ask,
 think, report — as in ``talk.py``) and the answer is said aloud in the world. Between
-01:00 and 05:00 local time (``--window``) it goes to bed, sleeps, and the night runs:
+01:00 and 05:00 in the house's local time (``--window``) it goes to bed, sleeps, and the night runs:
 the day's diary written, the day relived, then consolidation, practice, new connections,
 tuning and improving itself where it measures weakest (``brain/embodiment/night.py``,
 ``brain/agency/improve.py``; ``--self-change``, ``--self-approve-tools`` and ``--voice``
@@ -1492,7 +1492,7 @@ def build_parser() -> argparse.ArgumentParser:
                         help="the body it lives in: world/bodies/NAME.json (default human_adult, the "
                              "reference body; optimus_like: a humanoid robot's, whose skills take "
                              "time and can fail; docs/body.md)")
-    parser.add_argument("--window", default="01:00-05:00", help="its night, local time")
+    parser.add_argument("--window", default="01:00-05:00", help="its night, the house's local time (world/locale.json)")
     parser.add_argument("--night-minutes", type=float, default=0.0,
                         help="compress a night into this many real minutes (0: the window)")
     parser.add_argument("--live-guidance", type=float, default=0.0,

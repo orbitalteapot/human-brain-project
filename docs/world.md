@@ -17,7 +17,8 @@ python -c "from world import World, Action; w = World(); o = w.join('Ada'); prin
 
 # Served: real local clock, real time, people with their routines.
 python -m world.server --port 8800
-#   --clock sim --start 07:00     simulated time instead of the machine's clock
+#   --clock sim --start 07:00     simulated time instead of the house's clock
+#   --date 2027-01-21             a simulated clock's first date: Oslo's sun, cold, snow, flag days
 #   --pace lockstep               step as soon as every connected being has acted
 #   --speed 4                     real-time pacing, four times faster
 #   --hide-reflections            reflections look like any other body
@@ -59,8 +60,10 @@ owner names it, the brain sends `{"type": "rename", "name": "Nova"}` (`World.ren
 `RealisticWorld.rename`): it is called that from then on, everyone in the house knows it
 by it, and it joins again as that (`brain/embodiment/identity.py`).
 
-With `--clock real` the world's time of day is the machine's local time, so night in
-the world is the being's real night (`docs/night.md`: it sleeps 01:00–05:00). A being
+With `--clock real` the world's time of day is the house's own clock: the zone in
+`world/locale.json` (Europe/Oslo, summer time included), whatever zone the machine keeps.
+Night in the world is the being's real night (`docs/night.md`: it sleeps 01:00–05:00 by
+the same clock; `docs/setup.md`, "The house's clock"). A being
 whose connection drops without `leave` keeps its body where it was (asleep in bed, say)
 and takes it back by joining with the same name.
 
@@ -77,7 +80,44 @@ and takes it back by joining with the same name.
 | garden | a tree, a bench, a low fence (1.1 m: you see over it) with a gate to the road |
 
 Food eaten is brought back by Marit each morning. Day and night follow the sun; with
-`weather=True` some days have two hours of rain (heard, darker, colder outside).
+`weather=True` some days have two hours of rain (heard, darker, colder outside). A world
+with a date lives Oslo's year (below, "The year where the house is").
+
+### The year where the house is
+
+The house is in Norway, by its owner's choice: `world/locale.json` says where (Oslo by
+default: its latitude, longitude, time zone and climate) and `world/locale.py` keeps
+Norway's calendar. A world **with a date** lives that place's year (`world/seasons.py`):
+a real clock always has one (today, in Oslo); a simulated clock has one when given
+`date="2027-01-21"` (`--date`). A world without a date keeps the reference day below,
+exactly as before, so tests and scenarios are unchanged.
+
+| | With a date | Without one |
+|---|---|---|
+| the sun | NOAA's sun for Oslo at that hour, its offset from UTC (summer time) included: light from 10° below the horizon to full day 8° above | up 05:30–07:00, down 19:30–21:00 |
+| the garden's warmth | its air: Oslo's monthly normals of the day's lowest and highest, lowest at 03:00 and highest at 15:00, as warmth 0.5 + (°C − 22)/40 | 0.18 at night to 0.55 by day |
+| snow | a typical year's: lying from early December to early April (about 35 cm at its deepest, in early March) | none |
+| `weather=True` | a two-hour shower on three days in ten, the same days in both worlds; snow, not rain, when it begins below 1 °C | rain, the reference world's own days |
+| the flag | flies on Norway's flag days from 08:00 (09:00 November to February) to sunset, by 21:00 at the latest | none |
+| the bonfire | burns in the garden's fire pit on Midsummer Eve, 20:30 to 23:00, while the household is out there | none |
+
+So in Oslo a December afternoon is dark by half past four (the sun sets at 15:12), and a
+midsummer night only dims (the sun is 6.7° below the horizon at its lowest, and the garden
+is still lit 0.15). Indoors stays warm, as a heated house does. Snow falls quietly: no
+`rain` sound, the light dimmed as in rain. The being sees snow lying in the garden (the
+rendered view's outdoor ground turns white, in patches below 5 cm) and feels the cold.
+`snapshot()` adds `date`, `outdoor_c`, `snow_cm`, `snowing`, `flag` and `bonfire` (and `raining` is
+false while snow falls); so does the session record's `env` (`world/snapshots.py`). With
+`sensors=` a robot's motors cool to the garden's real air (`docs/senses.md`). The
+realistic world draws all of it (`docs/houses.md`, "A Norwegian house") and computes it
+alike: `tests/test_seasons.py` checks the sun, the clock, the cold, the snow, the showers
+and the flag of both worlds against each other.
+
+The normals are Oslo–Blindern's, rounded (`locale.json`'s `climate`; the Norwegian
+Meteorological Institute's 1991–2020 normals as recalled, to be checked at
+seklima.met.no); the snow is a degree-day model on them (`world/seasons.py` says its
+figures). Another town: set `place`, the coordinates, `timezone` and its rule
+(`utc_offset_hours`, `summer_time`) and its `climate` in `locale.json`.
 
 ### People
 
@@ -368,7 +408,9 @@ and lintel (2.1–2.6; the glass between is clear), closed doors (0–2.1), furn
 (solid boxes; a piece of furniture never hides itself); things and bodies hide
 nothing; and its light is ≥ 0.05 (a lit lamp or fire is seen whenever in line of
 sight). Light: outdoors 0.06 + 0.94 × sun; indoors the room's share (0.7; the hall 0.5)
-× sun; sun rises 05:30–07:00 and sets 19:30–21:00 (smoothstep), × 0.6 in rain; a lit
+× sun; sun rises 05:30–07:00 and sets 19:30–21:00 (smoothstep) — in a world with a date,
+the sun's elevation there from −10° to 8° (smoothstep, `world/seasons.py`) — × 0.6 in rain
+or snow; a lit
 lamp adds 0.8 and the fire 0.6, falling linearly to 0 at 5 m, in the same room (or
 within 1.5 m). Nothing inside a closed container is seen. Asleep, nothing is seen.
 `seen` is sorted by distance, then id.
@@ -439,7 +481,7 @@ realistic world adds `speech`, a visitor's voice recognised by the ASR host, wit
 unset, so an old client sees the old protocol and an old observation parses. Sounds: 
 footsteps (0.25 × speed / 1.4 per tick, not one's own), door (0.5), thud (0.35–0.6),
 bump (0.3), crackle (lit fire, 0.25), lid, click, water, crunch, rattle (a locked door),
-rain. Bearings are relative to the head. A sleeper hears nothing below 0.5 and wakes at
+rain (not snow, which falls quietly). Bearings are relative to the head. A sleeper hears nothing below 0.5 and wakes at
 0.5. Everything heard, every sound (latest per source) and every event since a body's
 last observation arrive with its next one, up to the newest 600 of each
 (`UNOBSERVED_KEEP`: two minutes of something heard every tick): a body that never
@@ -485,7 +527,8 @@ reach it arrive as events too ("Marit gave you the apple", "someone touched you"
 **Needs** move per hour of world time as tabled in `world/body.py`: energy −0.055/h
 awake (−0.05/h more at a full walk), −0.025/h asleep; rest −1/16 per h awake, +1/7 per
 h asleep in a bed; warmth drifts towards its surroundings (0.5 indoors by day, 0.42 at
-night, 0.18 in the garden at night, +0.35 next to the fire, +0.12 in bed) with a
+night, 0.18 in the garden at night — in a world with a date the garden's air, 0.5 + (°C −
+22)/40, + 0.05 × sun, − 0.1 in rain or snow — +0.35 next to the fire, +0.12 in bed) with a
 15-minute time constant; pain decays with a 90 s time constant; health falls when
 starving, cold or hot, or in strong pain and recovers when all is well; at rest 0 it
 falls asleep, at health < 0.1 it faints. Nothing dies.
@@ -499,7 +542,9 @@ from these beliefs.
 
 ## Files
 
-`world/api.py` the contract · `world/world.py` the simulation · `world/activities.py` the
+`world/api.py` the contract · `world/world.py` the simulation · `world/locale.py`,
+`world/locale.json` where the house is and Norway's calendar · `world/seasons.py` its sun,
+cold, snow, weather and flag · `world/activities.py` the
 activities · `world/library.py` the owner's library · `world/place.py` the
 house as data · `world/geometry.py` sight and collision · `world/body.py` marks and
 needs · `world/household.json` the people, defined once · `world/household_days.py` their days in Norway · `world/people.py` people, routines,
@@ -512,4 +557,5 @@ nothing leaves the house ·
 `world/server.py`, `world/client.py`, `world/static/index.html` the socket and the
 owner's page · `tests/test_world.py`, `tests/test_world_people.py`,
 `tests/test_world_server.py`, `tests/world_visit.js`, `tests/test_activities.py`,
-`tests/test_people_host.py`, `tests/test_body_skills.py`, `tests/test_being_look.py`.
+`tests/test_people_host.py`, `tests/test_body_skills.py`, `tests/test_being_look.py`,
+`tests/test_locale.py`, `tests/test_seasons.py`.

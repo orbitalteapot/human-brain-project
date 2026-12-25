@@ -1,7 +1,7 @@
 # The night: 01:00–05:00
 
 The brain changes at night. The day supplies the material: what it lived, heard and was
-told. Between 01:00 and 05:00 (local time on the Spark), `night.py` puts that into the
+told. Between 01:00 and 05:00 (the house's time, Oslo's: `docs/setup.md`), `night.py` puts that into the
 brain, and the brain is done by morning. **Nothing waits for a week of training.** Every
 change made in a night is measured that same night and kept or undone before the
 window closes.
