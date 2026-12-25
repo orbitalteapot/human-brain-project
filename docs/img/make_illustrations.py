@@ -428,7 +428,7 @@ MACHINES = {
         ("writer", "magenta", "the record's only writer; no network"),
         ("page", "magenta", "the research page and its API"),
         ("record-jobs", "magenta", "anchors the record, daily at 06:10"),
-        ("gateway", "red", "+ searxng: its computer's web, read-only"),
+        ("web-relay", "red", "names stripped here; asks the gateway PC"),
     ]),
     "world": ("World PC, 16 GB", "setup world gpu --card 16gb", [
         ("world", "yellow", "the house, in Godot (GPU)"),
@@ -436,25 +436,28 @@ MACHINES = {
         ("people", "aqua", "the person-runner"),
         ("library", "yellow", "films, books and music"),
     ]),
-    "gpu": ("GPU PC, 32 GB", "setup gpu --card 32gb", [
+    "gpu": ("GPU PC, 32 GB", "setup gpu gateway --card 32gb", [
         ("features", "aqua", "DINOv2-L, Whisper's encoder"),
         ("teacher", "aqua", "Qwen3.5-27B, in 4-bit"),
+        ("gateway", "red", "+ searxng: its computer's web"),
     ]),
 }
 
 
 def where_it_runs(theme: str) -> str:
-    s = Svg(960, 700, theme, "Where it runs",
+    s = Svg(960, 760, theme, "Where it runs",
             "Diagram of the machines on the home network, each running containers set up with ./hbp. The DGX "
-            "Spark, 128 GB, runs life (the brain, 8 billion parameters with spark-max, its body and nights, on the GPU), writer (the research record's only "
-            "writer, with no network), page (the research page), record-jobs (the daily anchor) and gateway with "
-            "SearXNG (its computer's read-only web, the only containers that reach the internet); door (nginx) is "
-            "the only way in from the home network, and the life's way out to its world. The world PC, a 16 GB GPU "
-            "PC, runs world (Godot: the house and the being's eyes), asr (visitors' speech, Whisper large-v3), "
-            "people (the person-runner) and library. The GPU PC, a 32 GB card, runs features (DINOv2-L, Whisper's "
-            "encoder) and teacher (Qwen3.5-27B in 4-bit). The anchors' machine keeps an "
-            "append-only log of the record's anchors. Phones run the people's small models as apps. You visit with "
-            "a browser and the Godot visit client.")
+            "Spark, 128 GB, runs life (the brain, 8 billion parameters with spark-max, its body and nights, on "
+            "the GPU), writer (the research record's only writer, with no network), page (the research page), "
+            "record-jobs (the daily anchor) and web-relay (its computer's way to the gateway: names stripped on the "
+            "Spark); door (nginx) is the only way in from the home network, and the way out to its world, the "
+            "anchors' machine and the gateway. The world PC, a 16 GB GPU PC, runs world (Godot: the house and the "
+            "being's eyes), asr (visitors' speech, Whisper large-v3), people (the person-runner) and library. The "
+            "32 GB GPU PC runs features (DINOv2-L, Whisper's encoder), teacher (Qwen3.5-27B in 4-bit), and gateway "
+            "with SearXNG (its computer's read-only web, the only containers that reach the internet, answering the "
+            "Spark alone over TLS with a pre-shared key). The anchors' machine keeps an append-only log of the "
+            "record's anchors. Phones run the people's small models as apps. You visit with a browser and the "
+            "Godot visit client.")
     s.card()
     s.heading("Where it runs", "Every part a container on your home network (./hbp and Docker Compose); only its computer's gateway reaches the internet.")
 
@@ -474,21 +477,22 @@ def where_it_runs(theme: str) -> str:
         return h
 
     hs = machine(24, 100, 516, "spark", door=86)
-    # the door: the Spark's one way in from the home network, and the life's way out to its world
+    # the door: the Spark's one way in from the home network, and its ways out: to its world, the
+    # anchors' machine and its computer's gateway on the GPU PC
     dx, dy, dh = 454, 146, hs - 62
     s.rect(dx, dy, 70, dh, r=8, fill=s["card"], stroke=s["ink2"], sw=1.5)
     s.text(dx + 35, dy + 26, "door", size=14, weight=650, anchor="middle")
-    s.lines(dx + 35, dy + 48, ["nginx:", "the only", "way in;", "its way", "out to", "its world"], size=12, gap=16,
-            anchor="middle")
+    s.lines(dx + 35, dy + 48, ["nginx:", "the only", "way in", "and out:", "its world,", "the", "anchors,",
+                               "its web"], size=12, gap=16, anchor="middle")
     hw = machine(564, 100, 372, "world")
     hg = machine(564, 100 + hw + 18, 372, "gpu")
     # beyond: the internet, the anchors' machine, you; the phones
     by, ry = 100 + hs + 46, 100 + hw + 18 + hg + 26
-    s.box(24, by, 170, 96, "red", "The internet", ["reached only by the", "gateway, through its", "own firewall"], dashed=True)
+    s.box(24, by, 170, 96, None, "All on one machine", ["./hbp setup all: the", "machines' containers", "together"])
     s.box(206, by, 154, 96, "magenta", "Anchors' machine", ["an append-only log", "of the record's", "anchors"])
     s.box(372, by, 168, 96, None, "You", ["a browser: /mind and", "the research page;", "the visit client"], dashed=True)
-    s.box(564, ry, 180, 96, "aqua", "Phones, small PCs", ["the people's small", "models: apps, not", "containers"], dashed=True)
-    s.box(756, ry, 180, 96, None, "All on one machine", ["./hbp setup all: the", "three machines'", "containers together"])
+    s.box(564, ry, 180, 96, "red", "The internet", ["reached only by the", "gateway, through its", "own firewall"], dashed=True)
+    s.box(756, ry, 180, 96, "aqua", "Phones, small PCs", ["the people's small", "models: apps, not", "containers"], dashed=True)
     # links
     s.line(524, 186, 562, 186, arrow=True)
     s.line(562, 206, 526, 206, arrow=True)
@@ -496,19 +500,23 @@ def where_it_runs(theme: str) -> str:
     gy = 100 + hw + 18 + 70
     s.line(562, gy, 526, gy, arrow=True)
     s.text(543, gy - 8, "TLS", size=12, fill=s["ink2"], anchor="middle")
-    s.path(f"M936,170 L948,170 L948,{ry - 12} L654,{ry - 12} L654,{ry - 2}", arrow=True)
-    s.text(940, ry - 18, "the people's minds", size=12, fill=s["ink2"], anchor="end")
+    # the web relay's look-ups, through the door, to the gateway on the GPU PC (TLS, the Spark alone)
+    gx = 100 + hw + 18 + 46 + 2 * 46 + 19
+    s.path(f"M524,{dy + dh - 12} L548,{dy + dh - 12} L548,{gx} L562,{gx}", arrow=True)
+    s.text(552, gx + 16, "TLS", size=12, fill=s["ink2"])
+    s.path(f"M654,{gx + 19} L654,{ry - 2}", arrow=True)
+    s.path(f"M936,170 L948,170 L948,{ry + 48} L938,{ry + 48}", arrow=True)
+    s.text(940, ry - 8, "the people's minds", size=12, fill=s["ink2"], anchor="end")
     s.path(f"M470,{dy + dh} L470,{by - 14} L283,{by - 14} L283,{by - 2}", arrow=True)
     s.text(376, by - 20, "the daily anchor", size=12, fill=s["ink2"], anchor="middle")
     s.line(508, by - 2, 508, dy + dh + 2, arrow=True)
-    gw = 100 + 46 + 4 * 46 + 38
-    s.path(f"M110,{gw} L110,{by - 2}", arrow=True)
     fy = ry + 126
-    s.text(32, fy, "The life reaches its world, and the anchors' machine, only through the door; the GPU PC's hosts join it over TLS with a",
+    s.text(32, fy, "The Spark reaches its world, the anchors' machine and its computer's gateway only through the door; the GPU PC's hosts",
            size=13, fill=s["ink2"])
-    s.text(32, fy + 20, "pre-shared key; the world PC hears visitors through its own ASR host and asks the people's models on the phones.",
+    s.text(32, fy + 20, "and its gateway speak TLS with a pre-shared key; the world PC hears visitors through its own ASR host and asks the phones.",
            size=13, fill=s["ink2"])
-    s.text(32, fy + 40, "Dashed: not a container. The names are deploy/compose.yaml's services.", size=13, fill=s["ink2"])
+    s.text(32, fy + 40, "Dashed: not a container. The names are deploy/compose.yaml's services. After set-up, only the gateway keeps the internet.",
+           size=13, fill=s["ink2"])
     s.legend(24, by + 128, [("blue", "the being")], gap=0)
     s.legend(24, by + 152, [("red", "the internet")], gap=0)
     s.legend(162, by + 128, [("aqua", "borrowed models")], gap=0)

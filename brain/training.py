@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import functools
 import math
-import os
 import time
 from contextlib import nullcontext
 from dataclasses import asdict
@@ -46,13 +45,9 @@ from .ema import EmaTarget
 from .losses import (
     NegativeQueue,
     bits_per_byte,
-    ctc_loss,
     effective_rank,
     masked_contrastive_loss,
-    masked_mel_loss,
     masked_reconstruction_loss,
-    identity_invariance_loss,
-    object_mask_regularization,
     variance_covariance,
 )
 from .curiosity import Curiosity
@@ -68,6 +63,18 @@ from .memory import EpisodicStore, NarrativeCortex, batch_boundaries
 from .selfhood import CorrectnessLog, SelfModel, SelfNarrator
 from .optim import build_optimizer, parameter_groups
 from .schedule import warmup_cosine
+
+
+def _all_training(model: torch.nn.Module) -> bool:
+    """Whether every module of ``model`` is in training mode (what ``model.train()`` would
+    leave it in): a plain walk of the module tree, without ``modules()``' names and memo."""
+    stack = [model]
+    while stack:
+        module = stack.pop()
+        if not module.training:
+            return False
+        stack.extend(child for child in module._modules.values() if child is not None)
+    return True
 
 
 def experience_seconds(source: str, batch: Dict[str, object], cfg: Config) -> float:
@@ -229,8 +236,16 @@ class LifespanTrainer:
             device=device, dtype=cfg.torch_dtype
         )
 
-        self.audiovisual_queue = NegativeQueue(cfg.model_dim, cfg.negative_queue_size).to(device)
-        self.grounding_queue = NegativeQueue(cfg.model_dim, cfg.negative_queue_size).to(device)
+        # Each bank of negatives serves one objective, and exists only where it does:
+        # audio-visual alignment needs both senses, word-to-object grounding needs sight.
+        # (At full width each bank is negative_queue_size x model_dim floats that a brain
+        # made without those senses would hold and never read.)
+        self.audiovisual_queue = (
+            NegativeQueue(cfg.model_dim, cfg.negative_queue_size).to(device)
+            if self.sees and self.hears else None)
+        self.grounding_queue = (
+            NegativeQueue(cfg.model_dim, cfg.negative_queue_size).to(device)
+            if self.sees else None)
 
         groups = parameter_groups(self.model, cfg.weight_decay)
         groups[0]["params"] += [
@@ -544,7 +559,10 @@ class LifespanTrainer:
         }.get(source)
         if handler is None:
             raise ValueError(f"no training step for corpus {source!r}")
-        self.model.train()
+        # Into training mode, where any part is not in it already (nearly always every part
+        # is, step after step: setting it again walked the whole brain for nothing).
+        if not _all_training(self.model):
+            self.model.train()
         if source == "media" and self.media_rows is not None:
             metrics = self._in_parts(handler, batch)
         else:

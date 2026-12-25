@@ -5,9 +5,10 @@
 The three pictures are Godot's, full size: the red house in the snow on 21 January
 (``scripts/house_pictures.py --keep DIR``: ``DIR/winter-outside.png``), the being's own
 eyes before the hall mirror and the household on a winter evening
-(``scripts/screenshots.py``: ``life-eye-mirror.png``, ``life-household.png``). Rendered in
-the placeholder house: the banner says so in its small print. Inter is the typeface where
-it is installed (``/usr/share/fonts/opentype/inter``); otherwise DejaVu Sans.
+(``scripts/screenshots.py``: ``life-eye-mirror.png``, ``life-household.png``): the house as
+the project draws it, rendered by Godot's full renderer (Forward+) on a CPU, which the
+banner says in its small print. Inter is the typeface where it is installed
+(``/usr/share/fonts/opentype/inter``); otherwise DejaVu Sans.
 """
 
 from __future__ import annotations
@@ -78,7 +79,7 @@ def main(winter: Path, eye: Path, household: Path, out: Path = HERE / "hero.png"
         canvas.alpha_composite(rounded(picture, 14), (x, y))
         draw.text((x + 2, y + picture.height + 8), words, font=font("Inter-Medium", 20), fill=(170, 186, 208))
     small = font("Inter-Medium", 20)
-    note = "Pictures: the placeholder house, rendered by Godot on a CPU"
+    note = "Rendered by Godot's full renderer, on a CPU here"
     width = draw.textlength(note, font=small)
     draw.rounded_rectangle((W - width - 44, H - 46, W - 12, H - 12), radius=9, fill=(14, 23, 38, 210))
     draw.text((W - width - 28, H - 41), note, font=small, fill=(214, 225, 240))

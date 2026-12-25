@@ -1,0 +1,21 @@
+# The gateway PC (./hbp setup gpu gateway --join CODE, or with world): its computer's gateway
+# answers the Spark over the home network (world/web_remote.py, docs/computer.md). ./hbp adds
+# this file where the machine has the gateway role and not the life.
+#
+# * One port, published on IPv4 from the namespace the gateway and SearXNG share (web-net).
+#   Its firewall (container/fence.py) lets the Spark's address alone reach it and answers that
+#   connection only; every other address of the house is dropped, and nothing in the namespace
+#   can open a connection to the house.
+# * The gateway closes any other address's connection before it reads a byte, then wants a
+#   TLS 1.3 handshake with the key from ./hbp pair gateway (gateway.key, read again at every
+#   connection), then its own operations: search and open, under every rule it always had.
+# * Its audit log keeps no query and no address (audit_detail = "minimal", web-gateway.toml).
+services:
+  web-net:
+    environment:
+      HBP_FENCE_FROM: "${HBP_GATEWAY_FROM:?the Spark's address, from ./hbp setup gateway --join CODE}"
+      HBP_FENCE_PORT: ${HBP_GATEWAY_PORT:-47480}
+    ports: ["${HBP_BIND:-0.0.0.0}:${HBP_GATEWAY_PORT:-47480}:${HBP_GATEWAY_PORT:-47480}"]
+  gateway:
+    healthcheck:
+      test: ["CMD", "python", "/opt/hbp/code/deploy/container/health.py", "listening", "${HBP_GATEWAY_PORT:-47480}"]

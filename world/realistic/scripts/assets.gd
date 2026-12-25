@@ -1,7 +1,9 @@
-# Materials, models, skies and human figures: the fetched CC0 assets when they are there
-# (assets/manifest.json, written by fetch_assets.py on the world PC), clean placeholders when
-# they are not. Everything is loaded at run time (Image, GLTFDocument, FBXDocument), so the
-# project needs no editor import step.
+# Materials, models, a night sky and human figures. The house's own look is drawn here: a
+# colour, roughness and pattern for every surface, and props.gd's furniture. Files of the
+# owner's own (their textures, their home scan's, their models and figures) replace the
+# matching ones when they are registered in assets/manifest.json (own_assets.py). Everything
+# is loaded at run time (Image, GLTFDocument, FBXDocument), so the project needs no editor
+# import step.
 extends RefCounted
 
 var dir = ""
@@ -12,7 +14,7 @@ var _materials: Dictionary = {}
 var _models: Dictionary = {}
 var _textures: Dictionary = {}
 var log_lines: Array = []
-# The day's variation (scripts/house.gd): a role drawn with another fetched material, and a
+# The day's variation (scripts/house.gd): a role drawn with another material, and a
 # colour shade per role; empty when the house is not varied.
 var remap: Dictionary = {}
 var role_shades: Dictionary = {}
@@ -21,7 +23,7 @@ var role_shades: Dictionary = {}
 # pine, its render wooden cladding). The day's variation, when it swaps a role, comes first.
 var house_look: Dictionary = {}
 
-# Placeholder looks for each material role: colour, roughness, metallic.
+# The house's own look for each material role: colour, roughness, metallic.
 const LOOKS := {
 	"floor_wood": [Color(0.52, 0.36, 0.22), 0.55, 0.0],
 	"floor_tiles": [Color(0.78, 0.76, 0.72), 0.35, 0.0],
@@ -42,7 +44,7 @@ const LOOKS := {
 	"stone": [Color(0.5, 0.48, 0.45), 0.9, 0.0],
 	"bark": [Color(0.3, 0.22, 0.15), 0.95, 0.0],
 	"leaves": [Color(0.22, 0.42, 0.16), 0.8, 0.0],
-	# Alternatives the house's variation swaps in (variation.json; fetched like the rest).
+	# Alternatives the house's variation swaps in (variation.json).
 	"floor_wood_dark": [Color(0.34, 0.22, 0.14), 0.5, 0.0],
 	"floor_oak": [Color(0.68, 0.52, 0.34), 0.55, 0.0],
 	"floor_carpet": [Color(0.5, 0.46, 0.42), 1.0, 0.0],
@@ -69,9 +71,9 @@ const LOOKS := {
 	"roof_dark": [Color(0.17, 0.17, 0.18), 0.6, 0.0],
 }
 
-# Placeholder patterns: drawn here when nothing was fetched for the role, so the placeholders
-# still read as boards and cladding (a near-white texture the role's colour multiplies, mapped
-# in world space like the fetched ones). [pattern, metres one repeat covers]
+# The house's own patterns: drawn here unless the owner registered a texture for the role,
+# so the surfaces read as boards and cladding (a near-white texture the role's colour
+# multiplies, mapped in world space like a texture). [pattern, metres one repeat covers]
 const PATTERNS := {"wall_panel": ["panel", 2.0], "floor_pine": ["floorboards", 2.4], "wall_cladding": ["cladding", 2.0]}
 
 
@@ -84,11 +86,13 @@ func setup(assets_dir: String, use_assets: bool, quality_high: bool) -> void:
 		var parsed = JSON.parse_string(FileAccess.get_file_as_string(path))
 		if typeof(parsed) == TYPE_DICTIONARY:
 			manifest = parsed
-			log_lines.append("assets: manifest with %d materials, %d models, %d humans" % [
+			log_lines.append("assets: your own files: %d materials, %d models, %d figures, %d skies" % [
 				manifest.get("materials", {}).size(), manifest.get("models", {}).size(),
-				manifest.get("humans", {}).size()])
-	if manifest.is_empty():
-		log_lines.append("assets: none fetched; placeholders (run fetch_assets.py on the world PC)")
+				manifest.get("humans", {}).size(), manifest.get("hdri", {}).size()])
+	if not enabled:
+		log_lines.append("assets: the house's own look (--placeholders: files of your own are not used)")
+	elif manifest.is_empty():
+		log_lines.append("assets: the house's own look (no files of your own registered: own_assets.py)")
 
 
 func free_all() -> void:
@@ -122,7 +126,7 @@ func texture(path: String, srgb: bool = true) -> Texture2D:
 
 func material(asked: String, tint = null, world_scale: float = 1.0, shade = null) -> Material:
 	# A PBR material for a role ("floor_wood", "wall_plaster", ...), mapped triplanar in world
-	# space so no geometry needs UVs. ``tint`` overrides the placeholder colour; ``shade``
+	# space so no geometry needs UVs. ``tint`` overrides the role's own colour; ``shade``
 	# (and the day's shade for the role) multiplies the colour; the day's variation may draw
 	# the role with another material (``remap``).
 	var role: String = remap.get(asked, house_look.get(asked, asked))
@@ -145,7 +149,7 @@ func material(asked: String, tint = null, world_scale: float = 1.0, shade = null
 	mat.metallic = look[2]
 	var entry: Dictionary = manifest.get("materials", {}).get(role, {})
 	if entry.is_empty() and role != asked and not manifest.get("materials", {}).get(asked, {}).is_empty():
-		# The alternative was not fetched: the fetched role's texture, coloured like the alternative.
+		# No texture of the owner's for the alternative: the role's own texture, coloured like the alternative.
 		entry = manifest["materials"][asked]
 		var alt: Color = LOOKS.get(role, [Color(1, 1, 1)])[0]
 		var own: Color = LOOKS.get(asked, [Color(1, 1, 1)])[0]
@@ -195,7 +199,7 @@ func material(asked: String, tint = null, world_scale: float = 1.0, shade = null
 
 
 func pattern_texture(kind: String) -> Texture2D:
-	# A placeholder's grain, made here once (no files): "panel" (painted tongue-and-groove
+	# A surface's own grain, made here once (no files): "panel" (painted tongue-and-groove
 	# boards, 12.5 cm), "floorboards" (pine boards, 15 cm, with joints, grain and knots),
 	# "cladding" (wide boards with battens over the joints, as Norwegian houses are clad).
 	var key := "pattern|" + kind
@@ -304,7 +308,7 @@ func _load_scene(path: String) -> Node3D:
 
 
 func model(role: String) -> Node3D:
-	# A fresh copy of the fetched model for a role, or null (use a placeholder).
+	# A fresh copy of the owner's model for a role, or null (props.gd draws the piece).
 	if not enabled or role == "":
 		return null
 	if not _models.has(role):
@@ -317,7 +321,7 @@ func model(role: String) -> Node3D:
 
 
 func human(who: String) -> Node3D:
-	# A realistic figure for a person or a being, if one was fetched or exported for it.
+	# The owner's own figure for a person or a being, if they registered one for it.
 	if not enabled:
 		return null
 	var humans: Dictionary = manifest.get("humans", {})

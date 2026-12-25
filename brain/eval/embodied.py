@@ -47,12 +47,11 @@ from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 import torch
 
-from world.api import VERBS, Action, Observation
+from world.api import Action
 
 from ..embodiment.fake_world import FakeWorld
 from ..embodiment.forward import control as control_of, realized
-from ..embodiment.life import (Actor, Being, decide, efference, random_action, sent_and_felt,
-                               target_kind)
+from ..embodiment.life import (Actor, Being, efference, random_action, sent_and_felt, target_kind)
 from ..embodiment.senses import CHANGE, Moment, Perceiver, body_change, change
 
 HELD_OUT_SEED = 10_000           # every room here is one no life was ever lived in
@@ -94,7 +93,7 @@ def oracle(being: Being, moment: Moment, rng: random.Random) -> Tuple[Action, in
     """Synthetic, and privileged (it knows nobody else is in the room): touches itself
     exactly when it sees a body with a mark; otherwise goes up to the body it sees (its
     reflection — a mark shows only from near), or turns looking for one."""
-    from ..embodiment.caregiver import across, approach
+    from ..embodiment.caregiver import approach
 
     bodies = [s for s in moment.observation.seen if s.kind in ("being", "person")]
     if any(s.marks for s in bodies):

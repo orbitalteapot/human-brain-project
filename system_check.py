@@ -974,9 +974,15 @@ def check_web(checklist: Checklist, socket_path: Optional[str] = None, timeout: 
         checklist.add("web gateway", FAIL, f"it answers, but does not let {LIFE_ACCOUNT} (uid {life[0]}) ask "
                       f"(it lets {allowed})", "life_user = [\"hbp-life\"] in /etc/hbp/web-gateway.toml")
     else:
-        checklist.add("web gateway", OK, f"answers at {path} and lets the life ask (uid(s) {allowed}); "
+        remote = (f"; the look-ups on the gateway PC at {hello['remote']} (TLS with a pre-shared key"
+                  + ("" if hello.get("reachable") else f": NOT reached, {hello.get('error')}") + ")"
+                  if hello.get("remote") else "")
+        checklist.add("web gateway", OK if not hello.get("remote") or hello.get("reachable") else FAIL,
+                      f"answers at {path} and lets the life ask (uid(s) {allowed}); "
                       f"{hello.get('blocklist')} blocklist entries, {hello.get('names')} names stripped, "
-                      f"robots.txt {'respected' if hello.get('robots') else 'ignored'}")
+                      f"robots.txt {'respected' if hello.get('robots') else 'ignored'}{remote}",
+                      "" if not hello.get("remote") or hello.get("reachable") else
+                      "./hbp check on the Spark and on the gateway PC (docs/computer.md, \"Where it runs\")")
     refused = client.open("http://192.168.1.1/")
     if refused.get("refused") and refused.get("code") == "private":
         checklist.add("web: private", OK, "refuses a home-network target (192.168.1.1)")
@@ -1199,18 +1205,20 @@ def check_godot(checklist: Checklist) -> None:
 
 
 def check_assets(checklist: Checklist) -> None:
+    """The house is drawn as the project draws it; files of the owner's own, if they put any
+    in world/realistic/assets/ and registered them (own_assets.py), replace their roles."""
     manifest = ROOT / "world" / "realistic" / "assets" / "manifest.json"
-    if manifest.exists():
-        try:
-            count = len([k for k in json.loads(manifest.read_text()) if not k.startswith("_")
-                         and k != "written"])
-        except (OSError, ValueError):
-            count = 0
-        checklist.add("assets", OK, f"{manifest} ({count or 'some'} roles)")
-    else:
-        checklist.add("assets", WARN, "placeholders only (no fetched assets)",
-                      "python world/realistic/fetch_assets.py — CC0 materials, sky, furniture "
-                      "(on the world PC; needs those sites, not the being).")
+    if not manifest.exists():
+        checklist.add("assets", OK, "the house's own look (no files of your own registered)")
+        return
+    try:
+        data = json.loads(manifest.read_text())
+        count = sum(len(v) for v in data.values() if isinstance(v, dict))
+    except (OSError, ValueError):
+        checklist.add("assets", WARN, f"{manifest} does not read",
+                      "python world/realistic/own_assets.py (registers your files again)")
+        return
+    checklist.add("assets", OK, f"your own files: {count} registered in {manifest}")
 
 
 def check_llama(checklist: Checklist, url: str = "http://127.0.0.1:8080") -> None:

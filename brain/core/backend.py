@@ -39,7 +39,7 @@ import gc
 import importlib
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterator, List, Optional, Sequence, Union
+from typing import Iterator, List, Optional, Sequence
 
 import torch
 import torch.nn as nn

@@ -6,13 +6,16 @@ learns language from a teacher on that GPU PC, sleeps 01:00–05:00 every night,
 you visit as a person in its world. With a **32 GB and a 16 GB GPU PC** the Spark holds the
 largest brain that fits it (`--preset spark-max`): the 32 GB PC serves the teacher and the
 senses, the 16 GB PC is the world PC and recognises visitors' speech
-([hardware.md](hardware.md) has every part's memory). The people of the house (Marit, Tobias, Ingrid and Nora,
-the housemate who lives there) talk through small models on **phones or small PCs**.
+([hardware.md](hardware.md) has every part's memory). The people of the house (Marit,
+Tobias, Ingrid and Nora, the housemate who lives there) talk through small models on
+**phones or small PCs**.
 Everything stays on your home network: **the being's world never reaches the internet**
-(only you, at set-up, download software, weights and assets). The one door is the being's
+(only you, at set-up, download software, weights and corpora). The one door is the being's
 own computer on the study desk: it may search and read pages through a **read-only web
-gateway** on the Spark (names stripped first, every look-up in the research record;
-[computer.md](computer.md)).
+gateway** on one of your PCs, the 32 GB GPU PC by default (names stripped on the Spark first,
+every look-up in the research record; [computer.md](computer.md)). That PC's gateway is the
+one part with a way out: once set up, the Spark and every other machine can be cut off the
+internet (below, "Cutting the machines off").
 
 **Every part runs as a container, with the GPU where it needs one.** One command, `./hbp`
 at the top of the repository, sets a machine up, builds its images there (no registry: the
@@ -21,8 +24,8 @@ keys, and starts them. A machine goes from a fresh clone to running in three com
 
 ```bash
 git clone <this repository> ~/human-brain-project && cd ~/human-brain-project
-./hbp setup spark        # (or world, gpu, anchors, all) asks only what it must; builds the images
-./hbp fetch              # once, with the internet: the models (and the world's assets)
+./hbp setup spark        # (or world, gpu, gateway, anchors, all) asks only what it must; builds the images
+./hbp fetch              # once, with the internet: the models
 ./hbp up                 # folders, owners, tokens and keys, then everything starts
 ```
 
@@ -36,9 +39,8 @@ kept, and every boundary it drew is kept here by the containers
 *The owner's view (the Godot visit client, 1280×720), and below the being's own eyes at
 the same moment (512×512, what goes to DINOv2): it stands before the hall mirror, a red
 spot on its forehead, fair-skinned, blond and blue-eyed as the owner chose
-(`world/being.json`). Rendered in the **placeholder house** (no fetched assets, Godot's
-OpenGL renderer on the CPU under Xvfb); with `./hbp fetch` on the world PC every surface
-and piece of furniture is a CC0 scan.*
+(`world/being.json`). The house as the project draws it, rendered by Godot's full
+renderer (Forward+ on Vulkan; on a CPU here, Mesa's lavapipe under Xvfb).*
 
 ![What the being sees: itself in the mirror, the mark on its forehead](life-eye-mirror.png)
 
@@ -46,33 +48,35 @@ and piece of furniture is a CC0 scan.*
 
 | Machine (`./hbp setup ROLE`) | Its containers | Not containers |
 |---|---|---|
-| **DGX Spark** (`spark`; arm64, DGX OS: Docker and the NVIDIA Container Toolkit are there) | `life` (the brain, on the GPU: its infancy, then real time; its night 01:00–05:00 inside it; the daily battery at 05:30 beside it), `coordinator` (the enrolled devices), `writer` (the research record's only writer, no network), `page` (the research page), `door` (the way in from the home network, and the life's one way out, to its world), `web-net` + `gateway` + `searxng` (its computer's read-only web gateway and the house's own search), `web-names` (the names the gateway strips), `record-jobs` (the daily anchor at 06:10, the record's whole walk on Sundays) | |
+| **DGX Spark** (`spark`; arm64, DGX OS: Docker and the NVIDIA Container Toolkit are there) | `life` (the brain, on the GPU: its infancy, then real time; its night 01:00–05:00 inside it; the daily battery at 05:30 beside it), `coordinator` (the enrolled devices), `writer` (the research record's only writer, no network), `page` (the research page), `door` (the way in from the home network, and the life's one way out, to its world), `web-relay` (its computer's way to the gateway PC: the names stripped here, on its own internal network), `web-names` (the names the relay strips), `record-jobs` (the daily anchor at 06:10, the record's whole walk on Sundays) | |
 | **World PC** (`world`; amd64, an NVIDIA GPU) | `world` (the Godot world server; it renders the being's eyes on the GPU), `people` (the person-runner, `--people`), `library` (your films, books and music, `--library DIR`) | the **visit client** you visit with (Godot's window, microphone, a VR headset): a desktop program, as before, started by `./hbp visit` on whichever PC you visit from |
 | **GPU PC** (`gpu`; amd64, a 12 GB card; may be the world PC) | `features` (DINOv2-B, Whisper turbo's encoder), `teacher` (Qwen3.5-9B in 4-bit), `asr` (visitors' speech into words) | |
-| **The 32 GB GPU PC** (`gpu --card 32gb`; with `spark-max`) | `features` (DINOv2-L, Whisper turbo's encoder, the speaker model), `teacher` (Qwen3.5-27B in 4-bit): ~27 GB of 32, estimated | |
+| **The 32 GB GPU PC** (`gpu --card 32gb`; with `spark-max`) | `features` (DINOv2-L, Whisper turbo's encoder, the speaker model), `teacher` (Qwen3.5-27B in 4-bit): ~27 GB of its card, estimated; and the gateway PC by default (below) | |
 | **The 16 GB GPU PC** as the world PC (`world gpu --card 16gb`) | `world` (Godot, the being's eyes), `asr` (Whisper large-v3, the full model), `people`, `library`: ~11 GB of 16, estimated | the visit client, as on any world PC |
+| **The gateway PC** (`gateway`; the 32 GB GPU PC by default: `./hbp setup gpu gateway --card 32gb`; any machine can take it, the world PC's best not) | `web-net` + `gateway` + `searxng` (its computer's read-only web gateway and the house's own search, behind their own firewall: the public internet, and the Spark's address alone on port 47480; ~1-2 GB of the PC's memory, no GPU) | |
 | **The anchors' other machine** (`anchors`; anything with Docker: a NAS, the GPU PC) | `anchors` (an sshd whose one key, the Spark's, may only append an anchor line or read the log) | |
-| **One GPU machine for everything** (`all`) | everything of the Spark, the world PC and the GPU PC, wired together on the machine | |
+| **One GPU machine for everything** (`all`) | everything of the Spark, the world PC, the GPU PC and the gateway, wired together on the machine (the gateway beside the life, on its socket) | |
 | **Phones / small PCs** | | the people's small models: **apps**, not containers (Termux's `llama-server` on Android). A PC may run Ollama, natively or as its own container (`docker run -d -p 11434:11434 ollama/ollama`) |
 
 ```
    home network only (no route to the internet for any of this, but its computer's gateway)
  ┌──────────────────────────────── DGX Spark ──────────────────────────────────┐
  │ door (nginx, the host's network): :8080 → life, :8090 → page, :47475/6 →    │
- │   life; the life's way out: its world on the world PC                        │
- │ ┌ internal network (no route out) ┐  ┌ no network ┐  ┌ web-net (firewall:   │
- │ │ life (+ coordinator, battery)   │──│ writer     │  │ the internet only)   │
- │ │   record-sock ───────────────────▶│  record    │  │ gateway, searxng     │
- │ │   web-sock ─────────────────────────────────────▶│  (Unix sockets)       │
+ │   life; the life's way out: its world on the world PC; the relay's: :47480   │
+ │ ┌ internal network (no route out) ┐  ┌ no network ┐  ┌ its own internal net │
+ │ │ life (+ coordinator, battery)   │──│ writer     │  │ web-relay (names     │
+ │ │   record-sock ───────────────────▶│  record    │  │ stripped here)       │
+ │ │   web-sock ─────────────────────────────────────▶│  (the gateway's sock) │
  │ └─────────────────────────────────┘  └────────────┘  └──────────────────────┘
- └──────┬──────────────────────────────┬─────────────────────────┬─────────────┘
-        │ ws :8800                     │ TLS-PSK :47476           │ TLS-PSK :47475
- ┌──────┴───────── world PC ──────┐ ┌──┴──────── GPU PC ─────────┴──────────────┐
- │ world (Godot; Xvfb + VirtualGL │ │ features, teacher, asr :8300              │
- │ on the GPU): :8800             │ │ (one 12 GB PC: all three; spark-max: a    │
- │ people, library                │◀┤  32 GB PC features + teacher, and asr on  │
- │ (+ asr on a 16 GB world PC)    │ │  the 16 GB world PC)                      │
- └──────┬─────────────────────────┘ └───────────────────────────────────────────┘
+ └──────┬──────────────────────────────┬────────────────────┬──────────┬───────┘
+        │ ws :8800                     │ TLS-PSK :47476      │ :47475   │ TLS-PSK :47480
+ ┌──────┴───────── world PC ──────┐ ┌──┴──────── GPU PC (32 GB) ───────┴──────────┴───┐
+ │ world (Godot; Xvfb + VirtualGL │ │ features, teacher (+ asr :8300 on one 12 GB PC; │
+ │ on the GPU): :8800             │ │ with spark-max on the 16 GB world PC)           │
+ │ people, library (+ asr :8300   │ │ ┌ web-net (firewall: the internet, and the Spark ┐│
+ │ on spark-max's 16 GB world PC) │◀┤ │ alone on :47480) gateway, searxng            ──┼┼──▶ the internet
+ └──────┬─────────────────────────┘ │ └────────────────────────────────────────────────┘│
+        │                           └──────────────────────────────────────────────────┘
         │ HTTP :8080 / :11434 (OpenAI-compatible)
  ┌──────┴──────── phones / small PCs ───────────────────────────────────────────┐
  │ llama-server (or Ollama): the people's models (each person's "mind")         │
@@ -126,26 +130,30 @@ not seen on the machine: `./hbp as-life python -c "import torch; print(torch.cud
 | world PC | phones / small PCs | TCP 8080 / 11434 | the people's models |
 | world PC | GPU PC | TCP 8300 | visitors' spoken words (the ASR host) |
 | Spark (its door) | anchors' machine | TCP 2222 | the daily anchor (ssh, one forced command) |
+| Spark (its door) | gateway PC | TCP 47480 | its computer's look-ups (TLS 1.3, a pre-shared key; the Spark's address alone) |
+| gateway PC (`gateway`, `searxng`) | the internet | TCP 80, 443, 8080, 8443; DNS | search and pages, read-only |
 | your PC / headset | world PC | TCP 8800 | visiting |
 | your browser, researchers' PCs | Spark | TCP 8080, 8090 | the life's page and research API; the research page |
 
 Ports are published on IPv4 only, and the Spark's door answers home-network addresses
-only. After set-up you can firewall every machine off the internet but the Spark's
-gateway (`gateway`, `searxng`: outbound HTTP, HTTPS and DNS).
+only. After set-up you can cut every machine off the internet but the gateway PC's
+gateway (`gateway`, `searxng`: outbound HTTP, HTTPS and DNS, from their own namespace):
+`./hbp offline` says how on each machine (below, "Cutting the machines off").
 
 ## The DGX Spark
 
 ```bash
-./hbp setup spark     # your name; the world PC's name or address; the anchors' machine (or later)
+./hbp setup spark     # your name; the world PC; the anchors' machine (or later); the gateway PC (gpupc)
 ./hbp fetch           # the teacher's tokenizer and the donor (Qwen3.5-2B) into the models volume
                       # (--corpora: the books and speech too)
 cp world-being-token world-admin-token ~/.config/hbp/    # from the world PC (below); chmod 600
 ./hbp up              # then ./hbp status, ./hbp logs life -f, ./hbp check
 ```
 
-`setup` asks three things: **your name** (as you will tell it to the life), **the world
-PC** (its name or address on the home network) and **the anchors' other machine** (Enter
-for later). Everything else has a default you can give on its command line
+`setup` asks four things: **your name** (as you will tell it to the life), **the world
+PC** (its name or address on the home network), **the anchors' other machine** (Enter
+for later) and **the gateway PC** (`--gateway`: the PC that runs its computer's gateway, the
+32 GB GPU PC; Enter for later, and its computer has no connection until then). Everything else has a default you can give on its command line
 (`./hbp setup --help`): the preset (`--preset spark-donor`), its senses (`--modalities
 text,hearing,scene`, add `,vision` to see), more options for `run_life.py` (`--life-args`),
 your visitor name in the world (`--avatar Owner`, the name it listens to for being named).
@@ -188,9 +196,12 @@ the world in real time. Its night runs inside it, its daily battery at 05:30 bes
 its own container, the daily anchor at 06:10 and the weekly walk on Sundays in
 `record-jobs`, all by the house's clock (below).
 
-**Its computer's gateway** needs nothing more: `gateway` and `searxng` start with the rest,
-behind their own firewall (the public internet only). Your own names to strip and sites to
-block: `~/.config/hbp/web-names.txt`, `web-blocklist.txt` (then `./hbp up`).
+**Its computer's gateway** runs on the gateway PC (below); here the web relay starts with
+the rest and asks it, once the two are paired: `./hbp pair gateway` prints a join code for
+the gateway PC (the key, and this Spark's address, the one it will answer). Your own names to
+strip and sites to block: `~/.config/hbp/web-names.txt`, `web-blocklist.txt` (then `./hbp
+up`); the names never leave the Spark. On one machine, or with `./hbp setup spark gateway`,
+the gateway runs here instead ([computer.md](computer.md), "Where it runs").
 
 **Commands as the life** go through `./hbp as-life COMMAND`: in the life's running container
 (its account, its network, its mounts, `umask 077`), or a fresh container of its own when it
@@ -270,12 +281,17 @@ then every change waits for you.
 ```bash
 ./hbp setup world     # the GPU PC's name or address (visitors' speech), your library folder;
                       # its tokens: ~/.config/hbp/world-admin-token, world-being-token
-./hbp fetch           # CC0 materials, sky and furniture into the world's assets volume (2K)
+./hbp fetch           # your own files in world/realistic/assets/, if any, into the world's volume
 ./hbp up
 ```
 
 Copy `world-being-token` (and `world-admin-token`, for your tools there) to the Spark's
 `~/.config/hbp/` (`chmod 600`), then `./hbp up` on the Spark gives the life its copy.
+
+Nothing is downloaded for the house: it is drawn as the project draws it. Textures, models
+or figures of your own go in `world/realistic/assets/` ([realistic-world.md](realistic-world.md),
+"Your own files"); `./hbp fetch` copies them into the world's volume, and `./hbp compose
+restart world` shows them.
 
 **How it renders the being's eyes.** The world server renders on the GPU without a monitor:
 Xvfb gives Godot an X display and VirtualGL's EGL back end sends its OpenGL to the NVIDIA
@@ -308,19 +324,29 @@ itself). Guests only with `--world-args --allow-guests`.
 
 ```bash
 ./hbp pair gpu-pc                                 # on the Spark: prints a join code
-./hbp setup gpu --join <CODE>                     # here: the feature and teacher hosts
-./hbp fetch                                       # DINOv2-B, Whisper turbo, the speaker model, Qwen3.5-9B
+./hbp pair gateway                                # on the Spark: and one for its computer's gateway
+./hbp setup gpu gateway --join <CODE> --gateway-join <GATEWAY CODE>   # here: the hosts, and the gateway
+./hbp fetch                                       # DINOv2-B, Whisper turbo, the speaker model, Qwen3.5-9B;
+                                                  # SearXNG's image
 ./hbp up
 ```
+
+**The gateway** (the role `gateway`, on the 32 GB GPU PC by default): `web-net`, `gateway`
+and `searxng`, behind their own firewall, which lets them reach the public internet and
+never the house, and lets the Spark's address alone reach port 47480; the gateway wants the
+key from the join code there (TLS 1.3), and its log keeps no query and no address
+([computer.md](computer.md), "Where it runs"). One code at a time works too: `./hbp setup gpu
+--join <CODE>`, then `./hbp setup gateway --join <GATEWAY CODE>` (the roles add up). `./hbp
+check` here shows its firewall, SearXNG, and that it refuses the house.
 
 **Two GPU PCs, a 32 GB and a 16 GB card** (`--preset spark-max` on the Spark, the largest
 brain that fits it: [hardware.md](hardware.md)). `--card` says which plan a PC follows
 (`brain/machines.py`), and so which hosts it runs and which models it fetches:
 
 ```bash
-# the 32 GB PC: the teacher (Qwen3.5-27B in 4-bit) and the frozen senses (DINOv2-L,
-# Whisper's encoder, the speaker model)
-./hbp setup gpu --card 32gb --join <CODE>
+# the 32 GB PC: the teacher (Qwen3.5-27B in 4-bit), the frozen senses (DINOv2-L, Whisper's
+# encoder, the speaker model) and its computer's gateway (in the PC's memory, no GPU)
+./hbp setup gpu gateway --card 32gb --join <CODE> --gateway-join <GATEWAY CODE>
 ./hbp fetch && ./hbp up
 # the 16 GB PC: the world PC, and the speech recogniser beside it (Whisper large-v3)
 ./hbp setup world gpu --card 16gb
@@ -369,6 +395,38 @@ address on that person's card in the household file (above). An **aux brain** th
 may consult: `./hbp pair phone` on the Spark, then `python -m brain.distributed worker
 --join <CODE> --aux phone=llamacpp:http://127.0.0.1:8080` on the phone.
 
+## Cutting the machines off the internet
+
+Once `./hbp fetch` and `./hbp up` have run on a machine, nothing on it needs the internet
+again but its computer's gateway on the gateway PC (and `./hbp update` or `./hbp build`, for a
+while, when you bring in a new commit). `./hbp check` says, on every machine, whether it can
+still reach it: **"the Spark: the internet: the Spark can still reach the internet (1.1.1.1:443):
+you can close it now"**, or "closed: no route out". `./hbp offline` says how, for that
+machine:
+
+```bash
+./hbp offline             # the rules for this machine, and what they keep (written to ~/.config/hbp/offline.nft)
+./hbp offline --apply     # as root (sudo): load them now and at every boot (hbp-offline.service)
+./hbp check               # "...: the internet: closed"
+./hbp offline --undo      # open again (before ./hbp update), then --apply again
+```
+
+The rules (nftables, a table of their own, `hbp_offline`) keep the home network (10/8,
+172.16/12, 192.168/16, 100.64/10, link-local, multicast), the machine itself and Docker's own
+networks, and refuse everything else, from the machine and from its containers alike. On the
+gateway PC they keep the gateway's namespace's way out (the `web` network, behind its own
+wall) and the names it asks the machine's resolver for (its upstream DNS servers, if they
+are public); its feature, teacher and ASR hosts lose the internet with the rest. The clock:
+give each machine the router's time server (most routers serve NTP: `NTP=192.168.1.1` in
+`/etc/systemd/timesyncd.conf`), or `./hbp offline --ntp` keeps NTP to the internet open.
+
+**Or at the router**, which also covers what a machine's own firewall cannot see: give the
+Spark, the world PC (and the anchors' machine) a fixed address (a DHCP reservation) and block
+each from the internet ("parental controls", "access control", or a firewall rule for its
+address or MAC). Not the gateway PC: it runs the gateway; use `./hbp offline` there. Names of
+the house may still be resolved by the router for a closed machine; nothing it sends
+leaves.
+
 ## The house's clock
 
 The house is in Oslo (`world/locale.json`), and everything that keeps time for the life
@@ -389,19 +447,22 @@ In this order:
    (`chmod 600`). Fill each person's `mind` in `~/.config/hbp/household.json` and `./hbp up`
    again; `./hbp logs world` says who talks through which model.
 2. **Phones / small PCs**: `llama-server --host 0.0.0.0` (or Ollama).
-3. **Spark**: `./hbp setup spark`, `./hbp fetch`, `./hbp up`. It prints the anchor key's
+3. **Spark**: `./hbp setup spark` (with `--gateway gpupc`), `./hbp fetch`, `./hbp up`. It prints the anchor key's
    line, and registers you as the owner with a join token of your own
    (`~/.config/hbp/owner.token`, for step 10). Copy the visitors file it wrote
    (`~/.config/hbp/visitors.json`) to the world PC's `~/.config/hbp/` and run `./hbp visitors
    --install` there.
-4. **GPU PC**: `./hbp pair gpu-pc` on the Spark, then `./hbp setup gpu --join <CODE>`,
-   `./hbp fetch`, `./hbp up` there. With two GPU PCs (`spark-max`): `--card 32gb` on the 32
-   GB PC; the 16 GB PC is the world PC, set up in step 1 as `./hbp setup world gpu --card
-   16gb`.
+4. **GPU PC** (the 32 GB one): `./hbp pair gpu-pc` and `./hbp pair gateway` on the Spark,
+   then `./hbp setup gpu gateway --join <CODE> --gateway-join <GATEWAY CODE>` (with
+   `spark-max`: `--card 32gb` too), `./hbp fetch`, `./hbp up` there. On the Spark, `./hbp
+   check` shows "gateway PC: reachable" and "gateway PC: authenticated". With two GPU PCs
+   the 16 GB one is the world PC, set up in step 1 as `./hbp setup world gpu --card 16gb`.
 5. **Anchors' machine**: `./hbp setup anchors --key '...'`, `./hbp up`; on the Spark
    `./hbp setup spark --anchors <that machine>` (if not given), `./hbp up`.
 6. **Every machine**: `./hbp check` until it is green (the boundaries from the host, then
-   `system_check.py` inside the containers, a fix under each red).
+   `system_check.py` inside the containers, a fix under each red). Then cut each off the
+   internet, the gateway PC's gateway excepted: `./hbp offline --apply` (or at the router);
+   `./hbp check` says "closed".
 7. **Enrol the owner** on the Spark, before its first day, so it knows you from its first
    moment: record 10–30 s of yourself speaking on your PC (`arecord -d 20 -f S16_LE -r 16000
    me.wav`), copy it to the Spark, then `./hbp enrol --voice me.wav` (`scripts/enrol_owner.py`
@@ -441,14 +502,44 @@ a CPU, and the first real days on the Spark will replace them.
 beings at once in copies of the reference house, one in a kitchen that resets so it can
 learn to eat; a caregiver's hand guides it at first and fades by the end of day 2; each
 day ends with a compressed night. On the Spark an accelerated step is estimated at
-5–10 s with `spark-donor`, so the two days take about one to two hours. With `spark-max`
-a step is about 2.1 times the arithmetic (counted from its regions' parameters and
-tokens: ~0.70 PFLOP for its 4 beings x 16 windows with the backward pass and the
-recompute, against ~0.33 for `spark-donor`), so an estimated 15–30 s with the beings'
-moments at the 30–60 TFLOP/s the Spark may sustain in bf16, and the two days about **two
-to three and a half hours** (400 learning steps and two compressed nights). Its
-undo snapshots go to disk, a few seconds each. All estimates: nothing has run on the
-Spark, and its first day's log prints the real seconds per step.
+5–10 s, so the two days (400 steps and two 10-minute nights) take about an hour to an hour
+and a half. That is an estimate scaled from this repository's machine: there the fast
+reference house now ticks 1.6–1.9 times as fast, but a step is mostly the brain's own
+training, so the tiny brain's accelerated step got only about 3% faster (0.144 to 0.140 s,
+paired measurements on a shared 4-core CPU), and with a brain thousands of times larger on
+the Spark's GPU the house's share is smaller still. Measure the Spark itself with
+`python scripts/bench.py --preset spark-donor --device cuda accelerated` (or run everything
+on the tiny brain with `python scripts/bench.py`). With `spark-max` a step is about 2.1
+times the arithmetic (counted from its regions' parameters and tokens: ~0.70 PFLOP for its
+4 beings x 16 windows with the backward pass and the recompute, against ~0.33 for
+`spark-donor`), so an estimated 15–30 s with the beings' moments at the 30–60 TFLOP/s the
+Spark may sustain in bf16, and the two days about **two to three and a half hours**; its
+undo snapshots go to disk, a few seconds each. Nothing has run on the Spark: its first
+day's log prints the real seconds per step.
+
+**What the speed-ups gave, measured** (`scripts/bench.py`, the tiny brain on this
+repository's 4-core CPU, shared with other work: process time, the best of many runs, the
+old code and the new run alternately so both saw the same load; the Godot rows are wall
+time, across a socket):
+
+| | before | now |
+|---|---|---|
+| the reference world, one being and the household (07:00 / 16:30 / a winter afternoon) | 2,200 / 1,850 / 1,700 ticks/s | 4,100 / 3,000 / 2,700 ticks/s |
+| the reference world with a 224×224 view | 7.4–9.3 ms a tick | 3.8–3.9 ms a tick |
+| a life's tick end to end (senses, brain, Mind, research record; in-process house) | 12.3 ms | 11.0 ms |
+| an accelerated step (four beings, three ticks each) | 0.144 s | 0.140 s |
+| a night's text step (consolidate, tune, the connect round's steps) | 6.1 ms | 5.5 ms |
+| a night's step on a lived stretch (relive) | 115 ms | 113 ms |
+| the Godot world under `--pace lockstep`, headless, a being acting at once | 30 ticks/s (33 ms an act) | 180 ticks/s (5.5 ms an act) |
+| a tiny life over the network in Godot (lockstep, headless, no Mind) | 19–20 ticks/s | 35–43 ticks/s |
+
+A night's phases have budgets, so a faster step is more steps in a phase, not a shorter
+night. A night compressed into 3 minutes after 600 lived ticks (`python scripts/bench.py
+night`), the old and the new code side by side on this machine: diary 0.1–0.3 s, relive (49
+stretches) 15–17 s, consolidate and practice their budgets (27 and 34 s; about 1,400 text
+steps in consolidate's), connect 8–9 s, tune (100 steps) 2–3 s, improve 28–29 s against a
+20-second budget. With other work on the machine the phases' times moved more between runs
+than between the two versions; the steps above, measured in pairs, are the comparison.
 
 **Day 2: it moves into the realistic world, and you can talk to it.** It sleeps every
 night; it walks, looks, touches and picks things up (expect wandering more than errands);
@@ -500,3 +591,13 @@ refused (`tests/test_hbp_visit.py`); its run in the containers
 models, AppArmor (`hbp-life` compiles with Ubuntu 24.04's parser; this machine's kernel
 has no AppArmor to load it into). The rehearsal of the accounts' setup, and what
 the containers' run found, is [rehearsal.md](rehearsal.md).
+
+**On GitHub** (`.github/workflows/ci.yml`), every push and pull request runs the test suite
+on Ubuntu 24.04 with Python 3.13 and PyTorch's CPU wheels: the files that need no Godot in
+four shards, balanced by how long each file took (`scripts/ci_shards.py`, its timings in
+`scripts/ci_durations.json`, refreshed from the shards' JUnit reports with `--update`), and
+the files that run the realistic world in a Godot job of three shards, with Godot 4.4.1 fetched
+by `world/realistic/get_godot.py` from Godot's own release (its SHA-512 checked) and a display
+from `xvfb-run`. The containers (`HBP_DOCKER_TESTS=1`) run there only when started by hand
+(Actions, CI, "Run workflow"). Run one shard here as CI does:
+`OMP_NUM_THREADS=1 python -m pytest $(python scripts/ci_shards.py --shard 1 --of 4)`.

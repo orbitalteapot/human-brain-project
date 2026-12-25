@@ -7,7 +7,8 @@ brain can be built with ``modalities = text`` alone, ``text,hearing``, or
 **A modality that is off is not built.** No region, no parameter, no EMA copy, no
 feature-host spec, no loader for it — and nothing in the core that only exists to serve
 it: the hippocampus's recall of what it saw or heard, word-to-object binding and
-audio-visual alignment (the association cortex), slot prediction (the cerebellum), the
+audio-visual alignment (the association cortex) with vision's temporal integration that
+only alignment trains, slot prediction (the cerebellum), the
 prefrontal pool over sound, the affect head that predicts prosody, and — when there is
 no sense at all — affect's gain on perception. Every trainable parameter of such a
 brain takes gradient (``tests/test_modalities.py``).
@@ -193,7 +194,10 @@ def change_modalities(payload: dict, cfg, model_keys: Iterable[str],
     fresh = sorted(keys - set(model))
     gained = [m for m in now if m not in was]
     lost = [m for m in was if m not in now]
-    regions = set(REGION.values()) | {PART_REGION[m] for m in gained if m in PART_REGION}
+    # A gained sense's own region is "built fresh"; anything else new is what it brings
+    # to the rest of the brain (vision's temporal integration, with hearing, included).
+    regions = {REGION[m] for m in gained if m in REGION} | {PART_REGION[m] for m in gained
+                                                            if m in PART_REGION}
     core_new = sorted(r for r in _regions_of(fresh) if r not in regions)
     lines = [f"This brain was made with {text(was)}; it is loaded with {text(now)}."]
     if gained:
@@ -202,7 +206,7 @@ def change_modalities(payload: dict, cfg, model_keys: Iterable[str],
             + "; ".join(f"the {REGION[m].replace('_', ' ')} is built fresh and starts "
                         f"untrained" if m in REGION else f"{PART[m]} is built fresh and starts "
                         f"untrained" for m in gained if m in REGION or m in PART)
-            + (f", and what {text(gained)} brings into the core is new too "
+            + (f", and what {text(gained)} brings to the rest of the brain is new too "
                f"({', '.join(core_new)})" if core_new else "")
             + f" ({len(fresh)} tensors in all).")
     if lost:

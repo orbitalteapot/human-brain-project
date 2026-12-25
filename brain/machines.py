@@ -215,8 +215,8 @@ SPARK_GB = 128.0
 #: compare the plan with the machine they run on.
 SPARK_HEADROOM: Dict[str, Tuple[float, str]] = {
     "os": (6.0, "DGX OS, its desktop and services"),
-    "containers": (3.0, "writer, page, door, web-names, coordinator, record jobs, clock (and "
-                        "the web gateway and SearXNG, until they move to the 32 GB PC)"),
+    "containers": (3.0, "writer, page, door, web-relay, web-names, coordinator, record jobs, "
+                        "clock (the web gateway and SearXNG are on the 32 GB PC)"),
     "runtime": (4.0, "the life's CUDA context, Python heap and threads, outside its tensors"),
     "page cache": (8.0, "kept free for checkpoint writes and the record's reads"),
 }

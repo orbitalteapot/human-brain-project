@@ -37,8 +37,8 @@ import torch
 from world.api import TICK_SECONDS, VERBS, Action, Observation, WorldClient
 
 from . import activities, caregiver
-from .senses import (EFFERENCE, LOCOMOTION, MAX_LOOK, Moment, Perceiver, body_change, change,
-                     drive, efference, frame_of, stack)
+from .senses import (LOCOMOTION, MAX_LOOK, Moment, Perceiver, body_change, change, drive,
+                     efference, frame_of, stack)
 
 #: Reward scales.
 HOMEOSTASIS = 3.0
@@ -199,14 +199,23 @@ def sent_and_felt(model, outputs, moments: Sequence[Moment], sent: Sequence[Acti
                 moment, after = result
                 rows, mask = change(moment, after)
                 body = body_change(moment, after)
-            for n, (values, m) in enumerate(zip(rows[:count], mask[:count])):
-                changes[row, n], masks[row, n] = torch.tensor(values), m
+            _fill_changes(changes[row], masks[row], rows, mask, count)
             bodies.append(body)
         felt = feel(changes, masks, torch.tensor(bodies, dtype=torch.float32))
         for being, value in zip(beings, felt.tolist()):
             being.last_agency = float(value)
 
     return done
+
+
+def _fill_changes(changes: torch.Tensor, masks: torch.Tensor, rows, mask, count: int) -> None:
+    """``changes[n], masks[n] = rows[n], mask[n]`` for the first ``count`` tokens (as many
+    as both have), written at once rather than a token at a time."""
+    n = min(len(rows), len(mask), count)
+    if n <= 0:
+        return
+    changes[:n] = torch.as_tensor(rows[:n], dtype=torch.float32)
+    masks[:n] = torch.as_tensor(mask[:n], dtype=torch.float32)
 
 
 def random_action(moment: Moment, rng: random.Random) -> Tuple[Action, int]:
@@ -381,9 +390,7 @@ def collate(ticks: Sequence[Sequence[TickRecord]], bootstrap: torch.Tensor, cfg,
     mask_t = torch.zeros(count, length, things)
     for b, row in enumerate(ticks):
         for t, tick in enumerate(row):
-            for n, (values, m) in enumerate(zip(tick.change[:things], tick.change_mask[:things])):
-                change_t[b, t, n] = torch.as_tensor(values, dtype=torch.float32)
-                mask_t[b, t, n] = float(m)
+            _fill_changes(change_t[b, t], mask_t[b, t], tick.change, tick.change_mask, things)
     world["change"], world["change_mask"] = change_t, mask_t
     world["bootstrap"] = bootstrap.float().reshape(count)
     text = torch.stack([torch.stack([t.text for t in row]) for row in ticks])

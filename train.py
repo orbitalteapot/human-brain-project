@@ -33,7 +33,6 @@ import argparse
 import time
 from pathlib import Path
 
-import torch
 from torch.utils.data import DataLoader
 
 from brain import Brain

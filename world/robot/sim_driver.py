@@ -45,6 +45,7 @@ from typing import Dict, List, Optional, Tuple
 
 from ..api import TICK_SECONDS, Action
 from ..bodies import BodySpec, load_body
+from ..geometry import wrap as _wrap
 from .driver import (AudioChunk, CameraFrame, Contact, Person, Pose, RobotDriver, Sensing, Skill,
                      SkillResult)
 
@@ -609,10 +610,6 @@ class SimDriver(RobotDriver):
                 temperatures={k: round(v, 2) for k, v in self.temperatures.items()},
                 ambient=self.ambient, faults=list(self.faults), estop=self.estop_pressed, reset=reset,
                 clock=self.world.clock, day=self.world.day)
-
-
-def _wrap(angle: float) -> float:
-    return (angle + math.pi) % (2.0 * math.pi) - math.pi
 
 
 def _tid(skill: Skill) -> Optional[str]:

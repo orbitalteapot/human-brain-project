@@ -2,9 +2,9 @@
 
 While it grows up the being lives in the designed house *varied constantly* — the light
 (where the sun stands, how warm and bright it is, whether a lamp is on), the materials
-(floors, walls, fabrics and wood swapped among the fetched CC0 sets; placeholder colours
-when none are fetched), the furniture (moved a little within its room, never into a
-doorway, a path or a research scenario's spot), clutter on the surfaces, and which inner
+(floors, walls, fabrics and wood swapped among the house's own, or the owner's textures
+for them), the furniture (moved a little within its room, never into a doorway, a path
+or a research scenario's spot), clutter on the surfaces, and which inner
 doors stand open and how far the curtains are drawn — so what it learns is the room, not
 one picture of it. Later it moves into a scan of its owner's real home (``docs/houses.md``).
 

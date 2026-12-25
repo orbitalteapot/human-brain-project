@@ -25,11 +25,9 @@ on which a step runs without a sense it was given.
 
 from __future__ import annotations
 
-import math
 import threading
-import time
 from pathlib import Path
-from typing import Callable, Dict, Iterable, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 import torch
 import torch.nn as nn

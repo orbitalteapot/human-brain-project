@@ -26,6 +26,7 @@ var raining = false
 # stands and how its day runs, how hazy, how clouded, how warm, how bright indoors. It
 # changes what is seen, never the logic's sun level. Empty: as drawn.
 var lighting: Dictionary = {}
+var night_sky: Texture2D           # the stars (or the owner's own night sky), drawn once the day has gone
 
 
 func setup(assets, quality: String, sun_model: String, lat: float, lon: float) -> void:
@@ -54,7 +55,8 @@ func setup(assets, quality: String, sun_model: String, lat: float, lon: float) -
 	sky_mat.ground_color = Color(0.25, 0.22, 0.18)
 	sky_mat.energy_multiplier = 1.0
 	var night = assets.sky_texture("night")
-	sky_mat.night_sky = night if night != null else _stars()
+	night_sky = night if night != null else _stars()
+	sky_mat.night_sky = night_sky
 	var sky = Sky.new()
 	sky.sky_material = sky_mat
 	sky.process_mode = Sky.PROCESS_MODE_REALTIME if forward_plus else Sky.PROCESS_MODE_AUTOMATIC
@@ -195,6 +197,11 @@ func update(hours: float, day_of_year: int, is_raining: bool) -> void:
 	moon.light_energy = 0.06 * (1.0 - seen)
 	moon.visible = seen < 0.5
 	sky_mat.energy_multiplier = 0.15 + 0.85 * seen
+	# The physical sky adds its night sky at every hour: the stars are taken away by day (with
+	# Forward+'s exposure they showed as dots in a noon sky) and come out at dusk.
+	var stars: Texture2D = night_sky if seen < 0.35 else null
+	if sky_mat.night_sky != stars:
+		sky_mat.night_sky = stars
 	# Snow on the ground throws the daylight back up: the sky's lower half is white, not earth.
 	sky_mat.ground_color = Color(0.25, 0.22, 0.18).lerp(Color(0.82, 0.85, 0.9), snow_cover)
 	for e2 in [env] + mirrors_env:

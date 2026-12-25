@@ -58,7 +58,7 @@ import torch
 import torch.nn.functional as F
 
 from .optim import attach_parameters, detach_parameters
-from .regions.connectome import Connectome, Probe, brain_dtype, unkey
+from .regions.connectome import Connectome, Probe, brain_dtype
 
 Objective = Callable[..., torch.Tensor]     # (trainer, states, tokens) -> loss
 
@@ -307,18 +307,28 @@ def _number(value) -> float:
     return float(value.detach()) if torch.is_tensor(value) else float(value)
 
 
+def _quiet(model, silenced: Sequence[str] = ()) -> contextlib.ExitStack:
+    """A pass the connectome neither gathers evidence from nor measures (with
+    ``silenced`` pathways lesioned) — nothing, for a brain without one."""
+    stack = contextlib.ExitStack()
+    connectome = connectome_of(model)
+    if connectome is not None:
+        stack.enter_context(probing(model, Probe(evidence=False, measure=False)))
+        stack.enter_context(connectome.silenced(silenced))
+    return stack
+
+
 @torch.no_grad()
 def held_out_loss(trainer, windows: Sequence[torch.Tensor], gate: float, batch_size: int,
                   objective: Optional[Objective] = None, silenced: Sequence[str] = ()) -> float:
     """Mean moment loss on ``windows`` in eval mode, with ``silenced`` pathways lesioned.
     Nothing measured here moves the record pruning reads."""
     model = trainer.model
-    connectome = connectome_of(model)
     was_training = model.training
     model.eval()
     total, count = 0.0, 0
     try:
-        with probing(model, Probe(evidence=False, measure=False)), connectome.silenced(silenced):
+        with _quiet(model, silenced):
             for start in range(0, len(windows), batch_size):
                 rows = torch.stack(list(windows[start:start + batch_size]))
                 loss, _, _ = moments(trainer, rows, gate, objective)
@@ -331,24 +341,36 @@ def held_out_loss(trainer, windows: Sequence[torch.Tensor], gate: float, batch_s
 
 def pathway_step(trainer, tokens: torch.Tensor, gate: float,
                  objective: Optional[Objective] = None, evidence: bool = True) -> Dict[str, float]:
-    """One step on ``tokens`` as moments that moves only the connectome's pathways.
-
-    The optimizer's own moments for them are used and nothing else in the brain takes
-    a step; the schedule and the slow target do not advance. Evidence is gathered on
-    the same pass."""
+    """One step on ``tokens`` as moments that moves only the connectome's pathways
+    (``moments_step``). Evidence is gathered on the same pass."""
     connectome = connectome_of(trainer)
     params = [p for p in connectome.parameters() if p.requires_grad]
     if not params:
         return {}
+    probe = Probe(evidence=evidence, measure=True)
+    out = moments_step(trainer, tokens, gate, params, objective, probe=probe)
+    probe.observe(connectome)
+    return out
+
+
+def moments_step(trainer, tokens: torch.Tensor, gate: float, params: Sequence[torch.nn.Parameter],
+                 objective: Optional[Objective] = None,
+                 probe: Optional[Probe] = None) -> Dict[str, float]:
+    """One step on ``tokens`` as moments that moves only ``params`` — the connectome's
+    pathways at night, or a layer the workspace grew (``agency/tuning.py``): what the
+    night's text steps cannot reach, since they never pass through ``encode``.
+
+    The optimizer's own moments for them are used and nothing else in the brain takes
+    a step; the schedule and the slow target do not advance. ``probe``: the
+    connectome's, for the pass (none: it gathers and measures nothing)."""
+    params = list(params)
     model = trainer.model
     model.train()
-    probe = Probe(evidence=evidence, measure=True)
-    with probing(model, probe):
+    with (probing(model, probe) if probe is not None else _quiet(model)):
         loss, terms, _ = moments(trainer, tokens, gate, objective)
         scale = trainer.scaler.get_scale() if trainer.scaler.is_enabled() else 1.0
-        inputs = params + list(probe.tapped)
+        inputs = params + (list(probe.tapped) if probe is not None else [])
         grads = torch.autograd.grad(loss * scale, inputs, allow_unused=True)
-    probe.observe(connectome)
     grads = [None if g is None else g / scale for g in grads[:len(params)]]
     if not all(g is None or bool(torch.isfinite(g).all()) for g in grads):
         return {"moments": float(loss.detach()), "skipped": 1.0}

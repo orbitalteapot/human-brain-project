@@ -22,7 +22,7 @@ from torch.utils.data import IterableDataset
 
 from ..config import Config
 from ._shard import shard
-from .tokenizer import ByteTokenizer, tokenizer_for
+from .tokenizer import tokenizer_for
 
 SUPPORTED = {".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v"}
 
