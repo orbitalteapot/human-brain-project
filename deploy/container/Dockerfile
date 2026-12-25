@@ -120,6 +120,8 @@ RUN set -eu; \
 # (A stage of its own, so that a new commit rebuilds only what follows.)
 FROM deps
 ARG HBP_SOURCE=unknown
+# Which commit is in it, for ./hbp to compare with the owner's checkout (metadata only).
+LABEL org.hbp.source="${HBP_SOURCE}"
 COPY code.bundle /tmp/code.bundle
 RUN set -eu; \
     git init --quiet -b main /opt/hbp/code; \

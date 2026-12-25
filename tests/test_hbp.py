@@ -513,6 +513,27 @@ def test_the_worlds_image_is_built_on_the_code_free_stage(monkeypatch):
     assert "AS deps" in (REPO / "deploy" / "container" / "Dockerfile").read_text()
 
 
+class LabelDocker(hbp.Docker):
+    def __init__(self, label):
+        super().__init__(dry=False)
+        self.label = label
+
+    def output(self, command, check=True):
+        return self.label + "\n" if command[:3] == ["docker", "image", "inspect"] else ""
+
+
+def test_images_older_than_the_checkout_are_said_with_the_command_that_takes_it_in():
+    head = subprocess.run(["git", "-C", str(REPO), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    cfg = _cfg("all", variant="cpu")
+    assert hbp.images_behind(cfg, LabelDocker(head)) == ""
+    said = hbp.images_behind(cfg, LabelDocker("0123456789abcdef" * 2 + "01234567"))
+    assert "0123456789ab" in said and head[:12] in said and "./hbp update" in said
+    for quiet in ("", "<no value>", f"{'a' * 40} (working tree)"):          # older images, --dirty builds
+        assert hbp.images_behind(cfg, LabelDocker(quiet)) == ""
+    assert hbp.images_behind(_cfg("anchors"), LabelDocker("x" * 40)) == ""   # no hbp image there
+    assert 'LABEL org.hbp.source="${HBP_SOURCE}"' in (REPO / "deploy" / "container" / "Dockerfile").read_text()
+
+
 def test_a_build_that_fails_says_what_to_do(monkeypatch):
     monkeypatch.setattr(hbp, "bundle", lambda repo, dest, dirty=False: "c0ffee")
     cfg = _cfg("all", variant="cpu")

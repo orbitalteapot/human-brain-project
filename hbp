@@ -1144,6 +1144,22 @@ def provision(cfg: dict, home: Path, docker: Docker, extra: Sequence[str] = ()) 
                         f"provision-{role}"])
 
 
+def images_behind(cfg: dict, docker: Docker) -> str:
+    """A note when this machine's images hold another commit than the checkout (a git pull
+    since the last build: ./hbp update takes it in), else ""."""
+    if docker.dry or not any(i.startswith("hbp:") for i in images_for(cfg)):
+        return ""
+    label = docker.output(["docker", "image", "inspect", "--format", '{{index .Config.Labels "org.hbp.source"}}',
+                           f"hbp:{variant(cfg)}"], check=False).strip()
+    if not label or label.startswith("<") or "(working tree)" in label:     # older images, --dirty builds
+        return ""
+    head = subprocess.run(["git", "-C", str(REPO), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    if not head or label.split()[0] == head:
+        return ""
+    return (f"NOTE: the images hold commit {label[:12]}, your checkout is at {head[:12]}: ./hbp update takes it "
+            f"into the images and the life's clone.")
+
+
 def missing_images(cfg: dict, docker: Docker) -> List[str]:
     if docker.dry:
         return []
@@ -1157,6 +1173,9 @@ def cmd_up(args) -> int:
     if missing:
         print(f"Building what is missing: {', '.join(missing)}")
         build(cfg, docker, roles_of(cfg) + (["anchors"] if "anchors" in cfg["roles"] else []), ca_file=args.ca_file)
+    behind = images_behind(cfg, docker)
+    if behind:
+        print(behind, file=sys.stderr)
     problem = ensure_apparmor(cfg, docker, interactive=tty())
     if problem:
         raise SystemExit(f"Not starting: {problem}")
@@ -1206,6 +1225,9 @@ def cmd_down(args) -> int:
 def cmd_status(args) -> int:
     cfg, home, docker = prepared(args)
     docker.run([*compose(cfg, home, role_profiles(cfg)), "ps", "-a"])
+    behind = images_behind(cfg, docker)
+    if behind:
+        print(f"\n{behind}")
     stopped: List[str] = []
     unwell = troubles(cfg, home, docker, stopped)
     if stopped:
@@ -1822,6 +1844,9 @@ def cmd_visit(args) -> int:
 def cmd_fetch(args) -> int:
     cfg, home, docker = prepared(args)
     roles = roles_of(cfg)
+    behind = images_behind(cfg, docker)              # the fetch runs the images' scripts, not the checkout's
+    if behind:
+        print(behind, file=sys.stderr)
     ca = ["-v", f"{Path(args.ca_file).resolve()}:/hbp-ca.pem:ro", "-e", "SSL_CERT_FILE=/hbp-ca.pem",
           "-e", "REQUESTS_CA_BUNDLE=/hbp-ca.pem", "-e", "PIP_CERT=/hbp-ca.pem"] if args.ca_file else []
     base = [*compose(cfg, home, ["tools"]), "run", "--rm", "--no-deps", *ca]
