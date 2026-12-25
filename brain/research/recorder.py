@@ -24,8 +24,11 @@ markers, notes, and its world snapshot files (``{"op": "replay", "file", "offset
 "last", "info"}``, in pieces: the file is kept in the record's ``replay/`` folder, its hash
 checked against what the life sealed, and its ``replay`` row written here;
 ``brain/research/replay.py``, ``send``/``receive``). The owner's account (``--admin-user``) may do that and the owner's own
-operations: ``resume`` (lift the welfare pause before the entity's next night). Anyone
-else is refused before a byte of theirs is read. Nobody may write the rows that are the
+operations: ``resume`` (lift the welfare pause before the entity's next night). The code
+relay's account (``--relay-user``; ``world/code_relay.py``) may say hello and write
+``code_writer`` rows (``RELAY_KINDS``) and nothing else, and no one else may write those rows:
+the record of every exchange with the writer of its code changes is the relay's, never the
+life's. Anyone else is refused before a byte of theirs is read. Nobody may write the rows that are the
 writer's own (``RESERVED``: ``record.open``, ``day.begin``, ``session.begin``/``end``
 other than through ``begin``/``end``, ``welfare``, ``welfare.resume``, ``forget``,
 ``record.verified``, ``welfare.lifted``): welfare rows come from the rules running here, and a ``forget`` row
@@ -205,6 +208,10 @@ ANSWERED_KEPT = 1024
 ANSWERED_BYTES = 16 << 20
 _REQUEST_ID = re.compile(r"[0-9a-f]{32}")
 ADMIN = frozenset({"resume", "forget"})
+#: Rows only the code relay writes (``--relay-user``): its exchanges with the writer of the
+#: entity's code changes (``world/code_relay.py``). The relay may write nothing else.
+RELAY_KINDS = frozenset({"code_writer"})
+RELAY_CLIENTS = 4
 _HEADER = struct.Struct(">I")
 
 
@@ -470,7 +477,7 @@ class Recorder:
                  max_request: int = MAX_REQUEST, socket_mode: int = 0o666,
                  credentials: Callable[[socket.socket], Tuple[int, int, int]] = peer_credentials,
                  check_chain: bool = True, deposits_max: int = DEPOSITS_MAX_BYTES,
-                 night_window: Optional[str] = None):
+                 night_window: Optional[str] = None, relay_uids: Iterable[int] = ()):
         self.root = Path(root)
         self.deposits_max = int(deposits_max)
         self.socket_path = Path(socket_path)
@@ -478,6 +485,7 @@ class Recorder:
             raise ValueError(f"{self.socket_path} is too long for a Unix socket (107 bytes at most)")
         self.life_uids = frozenset(int(u) for u in life_uids)
         self.admin_uids = frozenset(int(u) for u in admin_uids)
+        self.relay_uids = frozenset(int(u) for u in relay_uids) - self.life_uids - self.admin_uids
         if not self.life_uids and not self.admin_uids:
             raise ValueError("no account may write: give the life's account (--life-user)")
         self.log = log
@@ -621,7 +629,8 @@ class Recorder:
             except OSError as error:
                 self._refuse(conn, "Refused", f"whose connection this is cannot be read: {error}")
                 continue
-            role = "admin" if uid in self.admin_uids else "life" if uid in self.life_uids else None
+            role = ("admin" if uid in self.admin_uids else "life" if uid in self.life_uids
+                    else "relay" if uid in self.relay_uids else None)
             if role is None:
                 self.log(f"[recorder] refused uid {uid} (pid {pid}): not an account that may write")
                 self._refuse(conn, "Refused", f"uid {uid} may not write this record (only the life's "
@@ -629,7 +638,7 @@ class Recorder:
                 continue
             # The life's connections are bounded; the owner's have places of their own, so
             # the life cannot keep the owner out (of ``resume``).
-            limit = self.max_clients if role == "life" else ADMIN_CLIENTS
+            limit = self.max_clients if role == "life" else RELAY_CLIENTS if role == "relay" else ADMIN_CLIENTS
             with self._clients_lock:
                 busy = sum(1 for _, r in self._clients.values() if r == role) >= limit
                 if not busy:
@@ -704,7 +713,7 @@ class Recorder:
         key = id(conn)
         try:
             while not self._stopping.is_set():
-                limit = self.max_request if peer.role == "life" else max(self.max_request, ADMIN_MAX_REQUEST)
+                limit = self.max_request if peer.role != "admin" else max(self.max_request, ADMIN_MAX_REQUEST)
                 try:
                     request = receive_message(conn, limit, self.io_seconds, idle=self.idle_seconds)
                 except RecorderProtocolError as error:
@@ -749,6 +758,10 @@ class Recorder:
             return {"ok": False, "error": {"type": "Protocol", "message": f"no operation {op!r}"}}
         if not peer.hello and op != "hello":
             return {"ok": False, "error": {"type": "Protocol", "message": "say hello first"}}
+        if peer.role == "relay" and op not in ("hello", "event"):
+            return {"ok": False, "error": {"type": "Refused", "message": f"{op} is not the code relay's: it writes "
+                                                                         f"{', '.join(sorted(RELAY_KINDS))} rows "
+                                                                         f"and nothing else"}}
         if op == "deposit":                      # its files and checks never hold the record's lock
             return self._deposit(peer, request)
         record = self.record
@@ -820,7 +833,8 @@ class Recorder:
                 "uid": peer.uid, "welfare": self.monitor is not None and self.monitor.enabled,
                 "shared": shared_with_group(self.root),
                 "writer": {"pid": os.getpid(), "uid": os.getuid() if hasattr(os, "getuid") else None},
-                "allowed": {"life": sorted(self.life_uids), "admin": sorted(self.admin_uids)},
+                "allowed": {"life": sorted(self.life_uids), "admin": sorted(self.admin_uids),
+                            "relay": sorted(self.relay_uids)},
                 "night": str(self.night),
                 "chain": self.chain.describe() if self.chain is not None else "being checked"}
 
@@ -828,6 +842,9 @@ class Recorder:
         kind = _text(request, "kind", limit=64, required=True)
         if kind in RESERVED:
             raise _Refused(f"a {kind} row is the writer's own to write")
+        if (kind in RELAY_KINDS) != (peer.role == "relay"):
+            raise _Refused(f"a {kind} row is not this account's to write (the code relay writes "
+                           f"{', '.join(sorted(RELAY_KINDS))} rows, and only those)")
         data = _object(request, "data")
         tick = request.get("tick")
         if tick is not None and (isinstance(tick, bool) or not isinstance(tick, int)):
@@ -1484,7 +1501,7 @@ def _serve(args) -> int:
         recorder = Recorder(args.root, args.socket, life, admin, welfare=not args.no_welfare,
                             welfare_config=args.welfare_config, socket_mode=int(args.socket_mode, 8),
                             deposits_max=parse_size(args.deposits_max) if args.deposits_max else DEPOSITS_MAX_BYTES,
-                            night_window=args.night_window)
+                            night_window=args.night_window, relay_uids=account_ids(args.relay_user))
     except (ValueError, OSError, RecordLocked) as error:     # a welfare.toml mistake is a ValueError
         print(f"The record's writer did not start: {error}", file=sys.stderr)
         return 1
@@ -1568,6 +1585,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                             help="the account that may write (the life's: hbp-life); repeatable")
         parser.add_argument("--admin-user", action="append", default=[], metavar="ACCOUNT",
                             help="the account that may also lift the welfare pause (the owner's)")
+        parser.add_argument("--relay-user", action="append", default=[], metavar="ACCOUNT",
+                            help="the code relay's account: it writes code_writer rows and nothing else "
+                                 "(world/code_relay.py)")
         parser.add_argument("--welfare-config", type=Path, default=None,
                             help="the welfare rules (default <root>/welfare.toml, else the defaults)")
         parser.add_argument("--no-welfare", action="store_true",
