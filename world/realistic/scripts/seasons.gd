@@ -308,3 +308,12 @@ static func flag_hours(here: Dictionary, date: String) -> Array:
 static func flag_flying(here: Dictionary, date: String, hours: float) -> bool:
 	var h := flag_hours(here, date)
 	return not h.is_empty() and hours >= float(h[0]) and hours < float(h[1])
+
+
+# The Midsummer Eve bonfire in the garden's fire pit, 20:30 to 23:00 on 23 June.
+const BONFIRE_HOURS := [20.5, 23.0]
+
+
+static func bonfire(date: String, hours: float) -> bool:
+	var p := ymd(date)
+	return p[1] == 6 and p[2] == 23 and hours >= BONFIRE_HOURS[0] and hours < BONFIRE_HOURS[1]

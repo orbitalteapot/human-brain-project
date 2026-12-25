@@ -280,3 +280,13 @@ def flag_hours(locale: Locale, day: dt.date) -> Optional[Tuple[float, float]]:
 def flag_flying(locale: Locale, day: dt.date, hours: float) -> bool:
     hours_up = flag_hours(locale, day)
     return hours_up is not None and hours_up[0] <= hours < hours_up[1]
+
+
+#: The Midsummer Eve bonfire (sankthansbål) in the garden's fire pit: lit when the household
+#: comes out into the garden (world/household_days.py: half past eight) until Marit goes home.
+BONFIRE_HOURS = (20.5, 23.0)
+
+
+def bonfire(day: dt.date, hours: float) -> bool:
+    """The fire pit burns: Midsummer Eve (23 June), 20:30 to 23:00."""
+    return day.month == 6 and day.day == 23 and BONFIRE_HOURS[0] <= hours < BONFIRE_HOURS[1]

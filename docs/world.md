@@ -99,13 +99,14 @@ exactly as before, so tests and scenarios are unchanged.
 | snow | a typical year's: lying from early December to early April (about 35 cm at its deepest, in early March) | none |
 | `weather=True` | a two-hour shower on three days in ten, the same days in both worlds; snow, not rain, when it begins below 1 °C | rain, the reference world's own days |
 | the flag | flies on Norway's flag days from 08:00 (09:00 November to February) to sunset, by 21:00 at the latest | none |
+| the bonfire | burns in the garden's fire pit on Midsummer Eve, 20:30 to 23:00, while the household is out there | none |
 
 So in Oslo a December afternoon is dark by half past four (the sun sets at 15:12), and a
 midsummer night only dims (the sun is 6.7° below the horizon at its lowest, and the garden
 is still lit 0.15). Indoors stays warm, as a heated house does. Snow falls quietly: no
 `rain` sound, the light dimmed as in rain. The being sees snow lying in the garden (the
 rendered view's outdoor ground turns white, in patches below 5 cm) and feels the cold.
-`snapshot()` adds `date`, `outdoor_c`, `snow_cm`, `snowing` and `flag` (and `raining` is
+`snapshot()` adds `date`, `outdoor_c`, `snow_cm`, `snowing`, `flag` and `bonfire` (and `raining` is
 false while snow falls); so does the session record's `env` (`world/snapshots.py`). With
 `sensors=` a robot's motors cool to the garden's real air (`docs/senses.md`). The
 realistic world draws all of it (`docs/houses.md`, "A Norwegian house") and computes it

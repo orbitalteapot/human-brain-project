@@ -19,6 +19,7 @@ const SHOTS := [
 	{"name": "winter-outside", "date": "2027-01-21", "start": "12:15", "at": [12.0, -7.6, 1.7], "look": [5.0, -1.5, 3.4]},
 	{"name": "summer-outside", "date": "2027-07-15", "start": "13:00", "at": [12.0, -7.6, 1.7], "look": [5.0, -1.5, 3.4]},
 	{"name": "snowing-outside", "date": "2027-01-22", "start": "12:10", "seed": 2, "weather": true, "at": [12.0, -7.6, 1.7], "look": [5.0, -1.5, 3.4]},
+	{"name": "midsummer", "date": "2027-06-23", "start": "21:45", "at": [12.5, -7.4, 1.6], "look": [6.0, -4.5, 1.4]},
 	{"name": "hall", "date": "2027-01-21", "start": "12:15", "at": [6.45, 3.6, 1.6], "look": [5.3, 0.4, 0.7]},
 ]
 

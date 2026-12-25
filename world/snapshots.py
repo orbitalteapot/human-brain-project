@@ -37,7 +37,7 @@ and ``t`` (Unix time, seconds) where it applies:
 milliradians (integers), the clock in whole seconds since midnight::
 
     {"env":    {"clock", "day", "sun" (0..100), "rain", "var" (the house variation in force, "" if none),
-                and in a world with a date "date", "outdoor_c", "snow_cm", "snowing", "flag"},
+                and in a world with a date "date", "outdoor_c", "snow_cm", "snowing", "flag", "bonfire"},
      "bodies": {id: {"name", "kind" (being|person|visitor), "present", "x", "y", "z", "h" (heading),
                      "gy", "gp" (gaze yaw, pitch), "pose" (standing|sitting|lying|fallen), "asleep",
                      "hold" (a thing's id or null), "say" (speaking now), "gest", "at" (what a gesture

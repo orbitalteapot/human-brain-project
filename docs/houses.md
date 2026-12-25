@@ -35,8 +35,10 @@ room, and the routines and scenarios that light it are unchanged. Outside, the h
 clad in red-painted boards with battens over the joints, the roof is dark, the fence
 white. Inside the front door stand a shoe and boot shelf and coats on their pegs. In the
 garden a white flagpole flies the Norwegian flag on Norway's flag days (from 08:00, 09:00
-in the dark months, to sunset and by 21:00) and the pennant (vimpel) the rest of the time.
-The flagpole and the shelf are scenery, drawn only: they block nobody and hide nothing, in
+in the dark months, to sunset and by 21:00) and the pennant (vimpel) the rest of the time,
+and an iron fire pit holds the Midsummer Eve bonfire (sankthansbål), lit from 20:30 to 23:00
+on 23 June while the household is out in the garden. The flagpole, the fire pit and the
+shelf are scenery, drawn only (the bonfire is light, not a fire in the logic): they block nobody and hide nothing, in
 either world. An imported home has no `look`, and is drawn as before.
 
 The garden follows the year where the house is when the world has a date (`docs/world.md`,
@@ -54,6 +56,8 @@ autumn colours from late September. Without a date it is summer, as the house wa
 ![The wood-burning stove lit on a winter evening, 17:30 on 21 January](house-stove.png)
 
 ![The hall: the shoe and boot shelf and the coats inside the front door, pine floorboards](house-hall.png)
+
+![Midsummer Eve, 21:45: the bonfire in the fire pit, the light evening, the pennant](house-midsummer.png)
 
 These are the **placeholder** house, rendered here under Xvfb on the CPU (llvmpipe, the
 compatibility renderer, `quality medium`) with nothing fetched, by `python

@@ -783,6 +783,8 @@ func _scenery() -> void:
 		_flagpole(C.v2(scenery["flagpole"]))
 	if scenery.has("shoe_shelf"):
 		_shoe_shelf(scenery["shoe_shelf"])
+	if scenery.has("fire_pit"):
+		_fire_pit(C.v2(scenery["fire_pit"]))
 	var trees: Array = layout.data.get("scenery", {}).get("trees", [])
 	var i = 0
 	for t in trees:
@@ -808,6 +810,7 @@ var _snowfall: Array = []         # CPUParticles3D round the house (none fall th
 var _trees: Array = []             # Node3D visuals of the garden's and the scenery's trees
 var _flag: Node3D = null
 var _pennant: Node3D = null
+var _bonfire: Node3D = null        # the fire pit's fire (Midsummer Eve)
 const SNOW_COVER_CM := 5.0        # snow covers the ground at this depth, in patches below it (world/eyes.py)
 
 
@@ -815,8 +818,8 @@ func set_season(view: Dictionary) -> void:
 	# Snow lying in the garden and on the roof, falling when it snows; the trees as the year has
 	# them; the flag up on a flag day, the pennant otherwise (visual only: the logic is the
 	# world's, scripts/seasons.gd). A world without a date: summer, as the house was drawn.
-	var key := "%s|%.1f|%s|%s" % [str(view.get("date", "")), float(view.get("snow_cm", 0.0)),
-		str(view.get("snowing", false)), str(view.get("flag", false))]
+	var key := "%s|%.1f|%s|%s|%s" % [str(view.get("date", "")), float(view.get("snow_cm", 0.0)),
+		str(view.get("snowing", false)), str(view.get("flag", false)), str(view.get("bonfire", false))]
 	if key == str(season.get("key", "")):
 		return
 	season = view.duplicate()
@@ -840,6 +843,11 @@ func set_season(view: Dictionary) -> void:
 	if _flag != null:
 		_flag.visible = bool(view.get("flag", false))
 		_pennant.visible = not _flag.visible
+	if _bonfire != null:
+		var lit := bool(view.get("bonfire", false))
+		_bonfire.visible = lit
+		for n in _bonfire.find_children("*", "CPUParticles3D", true, false):
+			n.emitting = lit
 
 
 static func _leaves_of(date: String) -> String:
@@ -1056,6 +1064,64 @@ static func _pennant_texture() -> Texture2D:
 		img.fill_rect(Rect2i(x, h / 2 - stripe / 2, 1, maxi(1, stripe)), Color(0.0, 0.13, 0.36))
 	img.generate_mipmaps()
 	return ImageTexture.create_from_image(img)
+
+
+func _fire_pit(at: Vector2) -> void:
+	# An iron fire pit (bålpanne) on its legs in the garden, logs in it; on Midsummer Eve the
+	# household's bonfire burns in it (scripts/seasons.gd's bonfire; visual only, as the
+	# flagpole: it blocks nobody, and the logic keeps no fire there).
+	var iron = assets.plain(Color(0.1, 0.09, 0.085), 0.7, 0.4)
+	var node := Node3D.new()
+	node.name = "fire_pit"
+	node.position = C.p2g(at.x, at.y, 0.0)
+	root.add_child(node)
+	for k in 3:
+		var a := TAU * k / 3.0
+		Props.box(Vector3(0.04, 0.32, 0.04), iron, Vector3(cos(a) * 0.3, 0.16, sin(a) * 0.3), node)
+	Props.cyl(0.18, 0.16, iron, Vector3(0, 0.38, 0), node, 0.42)                  # the bowl
+	var wood = assets.material("bark")
+	for k in 4:
+		var log_ = Props.cyl(0.04, 0.45, wood, Vector3(0, 0.5, 0), node, -1.0, Vector3(0, TAU * k / 4.0 + 0.3, 1.2))
+		log_.position += Vector3(cos(TAU * k / 4.0) * 0.08, 0, -sin(TAU * k / 4.0) * 0.08)
+	_bonfire = Node3D.new()
+	_bonfire.name = "bonfire"
+	node.add_child(_bonfire)
+	var light = OmniLight3D.new()
+	light.light_color = Color(1.0, 0.55, 0.22)
+	light.light_energy = 3.0
+	light.omni_range = 9.0
+	light.position = Vector3(0, 1.0, 0)
+	_bonfire.add_child(light)
+	var flames = CPUParticles3D.new()
+	flames.amount = 90
+	flames.lifetime = 0.9
+	flames.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+	flames.emission_sphere_radius = 0.2
+	flames.direction = Vector3(0, 1, 0)
+	flames.spread = 15.0
+	flames.gravity = Vector3(0, 1.0, 0)
+	flames.initial_velocity_min = 0.3
+	flames.initial_velocity_max = 0.7
+	flames.scale_amount_min = 1.0
+	flames.scale_amount_max = 2.0
+	var quad = QuadMesh.new()
+	quad.size = Vector2(0.16, 0.24)
+	var fmat = StandardMaterial3D.new()
+	fmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	fmat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	fmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	fmat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	fmat.vertex_color_use_as_albedo = true
+	quad.material = fmat
+	flames.mesh = quad
+	var ramp = Gradient.new()
+	ramp.set_color(0, Color(1.0, 0.8, 0.3, 0.9))
+	ramp.set_color(1, Color(0.8, 0.15, 0.02, 0.0))
+	flames.color_ramp = ramp
+	flames.position = Vector3(0, 0.55, 0)
+	flames.emitting = false
+	_bonfire.add_child(flames)
+	_bonfire.visible = false
 
 
 func _shoe_shelf(spec: Dictionary) -> void:

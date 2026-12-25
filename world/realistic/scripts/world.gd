@@ -343,7 +343,7 @@ func season_state() -> Dictionary:
 	if date == "":
 		return {}
 	return {"date": date, "outdoor_c": snappedf(outdoor_c(), 0.1), "snow_cm": snappedf(snow_cm(), 0.1),
-		"snowing": snowing(), "flag": flag_up()}
+		"snowing": snowing(), "flag": flag_up(), "bonfire": Seasons.bonfire(date, clock())}
 
 
 # ------------------------------------------------------------------------- agents --
@@ -1978,7 +1978,8 @@ func season_view() -> Dictionary:
 	# What the garden looks like today (builder.set_season; the visit client is sent it too).
 	var date := date_string()
 	return {"date": date, "snow_cm": snow_cm(), "snowing": snowing(), "flag": flag_up(),
-		"flag_day": date != "" and not Calendar.flag_day(date).is_empty()}
+		"flag_day": date != "" and not Calendar.flag_day(date).is_empty(),
+		"bonfire": date != "" and Seasons.bonfire(date, clock())}
 
 
 func _live(a) -> void:

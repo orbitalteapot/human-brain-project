@@ -293,6 +293,16 @@ def test_the_flag_flies_from_eight_until_sunset_and_never_after_nine():
     assert seasons.flag_hours(OSLO, dt.date(2027, 5, 18)) is None
 
 
+def test_the_midsummer_eve_bonfire_burns_in_the_garden_from_half_past_eight_to_eleven():
+    world = World(seed=0, people=False, date="2027-06-23", start="20:00")
+    assert world.snapshot()["bonfire"] is False
+    world.set_time(21.0)
+    assert world.snapshot()["bonfire"] is True
+    world.set_time(23.0)
+    assert world.snapshot()["bonfire"] is False
+    assert not seasons.bonfire(dt.date(2027, 6, 24), 21.0)
+
+
 # ------------------------------------------------------------------ Godot, the same --
 def _queries():
     days = [dt.date(2026, 12, 21), dt.date(2027, 1, 16), dt.date(2027, 2, 13), SPRING, dt.date(2027, 5, 17),
@@ -307,7 +317,7 @@ def _queries():
         {"options": {"date": "2027-01-01", "seed": 3, "weather": True},
          "times": [[h, d] for d in (1, 13, 44, 75, 160) for h in (3.0, 9.5, 12.25, 15.75, 22.0)]},
         {"options": {"date": "2027-03-27", "seed": 5, "weather": False, "start": "23:00"},
-         "times": [[1.5, 2], [2.5, 2], [3.5, 2], [12.0, 2], [2.5, 218], [12.0, 52]]},
+         "times": [[1.5, 2], [2.5, 2], [3.5, 2], [12.0, 2], [2.5, 218], [12.0, 52], [21.0, 89], [23.5, 89]]},
         {"options": {"seed": 0}, "times": [[5.75, 1], [12.0, 3], [20.5, 7]]},
         {"options": {"seed": 0, "sun": "solar"}, "times": [[5.75, 1], [22.5, 2]]},
     ]
@@ -387,5 +397,5 @@ def test_godot_has_the_same_sun_clock_cold_snow_weather_and_flag():
             assert close(got["indoors"], world.surroundings(2.5, 2.0)), where
             if world.date is not None:
                 assert close(got["air_c"], world.air_c(3.0, -3.0)), where
-            for key in ("date", "outdoor_c", "snow_cm", "snowing", "flag"):
+            for key in ("date", "outdoor_c", "snow_cm", "snowing", "flag", "bonfire"):
                 assert (key in got["snapshot_keys"]) == (world.date is not None), (where, key)

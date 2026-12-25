@@ -385,7 +385,8 @@ func _apply(t: float, jumped: bool) -> void:
 	sky.snow_cover = clampf(float(env.get("snow_cm", 0.0)) / 5.0, 0.0, 1.0)
 	sky.update(hours, day_of_year, bool(env.get("rain", false)) or bool(env.get("snowing", false)))
 	builder.set_season({"date": dated, "snow_cm": float(env.get("snow_cm", 0.0)), "snowing": bool(env.get("snowing", false)),
-		"flag": bool(env.get("flag", false)), "flag_day": dated != "" and not Seasons.Calendar.flag_day(dated).is_empty()})
+		"flag": bool(env.get("flag", false)), "flag_day": dated != "" and not Seasons.Calendar.flag_day(dated).is_empty(),
+		"bonfire": bool(env.get("bonfire", false))})
 	for id in state.get("doors", {}):
 		var open: bool = bool(state["doors"][id].get("open", false))
 		if builder.doors.has(id) and bool(builder.doors[id].get("is_open", not open)) != open:

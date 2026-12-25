@@ -438,7 +438,7 @@ func _apply_state() -> void:
 	sky.update(float(state.get("clock", 12.0)), int(state.get("day_of_year", 172)), falling)
 	builder.set_season({"date": str(state.get("date", "")), "snow_cm": float(state.get("snow_cm", 0.0)),
 		"snowing": bool(state.get("snowing", false)), "flag": bool(state.get("flag", false)),
-		"flag_day": bool(said.get("flag_day", false))})
+		"flag_day": bool(said.get("flag_day", false)), "bonfire": bool(state.get("bonfire", false))})
 	for id in state.get("doors", {}):
 		var open: bool = state["doors"][id]["open"]
 		if builder.doors.has(id) and bool(builder.doors[id].get("is_open", not open)) != open:

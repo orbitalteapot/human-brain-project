@@ -535,7 +535,8 @@ class World(WorldClient):
         if self.date is None:
             return {}
         return {"date": self.date.isoformat(), "outdoor_c": round(self.outdoor_c(), 1),
-                "snow_cm": round(self.snow_cm(), 1), "snowing": self.snowing(), "flag": self.flag_up()}
+                "snow_cm": round(self.snow_cm(), 1), "snowing": self.snowing(), "flag": self.flag_up(),
+                "bonfire": seasons.bonfire(self.date, self.clock)}
 
     # ------------------------------------------------------------------ agents --
     def _spawn(self, name: str, kind: str, height: float = 1.7,
