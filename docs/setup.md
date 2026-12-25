@@ -16,7 +16,8 @@ step 6).
 
 *The owner's view (the Godot visit client, 1280×720), and below the being's own eyes at
 the same moment (512×512, what goes to DINOv2): it stands before the hall mirror, a red
-spot on its forehead. Rendered here with the **placeholder geometry** (no fetched assets,
+spot on its forehead, fair-skinned, blond and blue-eyed as the owner chose
+(`world/being.json`). Rendered here in the **placeholder house** (no fetched assets,
 Godot's OpenGL renderer on the CPU under Xvfb); on the world PC `fetch_assets.py` replaces
 every surface and piece of furniture with CC0 scans, and Forward+ adds global
 illumination. `python scripts/screenshots.py --out docs` makes both again.*

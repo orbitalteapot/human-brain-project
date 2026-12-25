@@ -243,6 +243,16 @@ capsule `body_radius` wide; a `"look": "robot"` body is drawn as a white shell w
 face plate and hands, never as a human figure. The owner's visit client draws it the same
 way (`shape` in the snapshot).
 
+**Its look.** In a human body the being has the look the owner chose for it: the character
+is from Norway, so fair skin, blond hair and blue eyes. That is a setting of its own,
+`world/being.json` (`world/being.py`, `scripts/being.gd`), not part of a body file, so it
+goes with the being from body to body; a body file's `"look"` only says whether the body is
+drawn as a human or as a robot. A robot body keeps its robot look, whatever the being file
+says: the shell, the face plate, the hands as they were, and no `look` in what is seen of it
+or in the snapshots. Moved back into a human body, the being looks itself again. Both worlds
+draw it so (the reference world's eyes too; `docs/world.md`, "The being's look"), and
+`tests/test_being_look.py` checks that the robot's colours are unchanged.
+
 ## Adding another robot's body
 
 1. Copy `world/bodies/optimus_like.json` to `world/bodies/<name>.json`.
@@ -272,4 +282,6 @@ reference world (the shared scenario allows 15%).
 they are held · `world/bodies.py` loading, checking, the chances · `world/skills.py` skills
 over time and the floor plan (reference world) · `world/realistic/scripts/skills.gd` the
 same in the realistic world · `world/realistic/scripts/humanoid.gd` the figure ·
-`brain/checkpoint.py` (`migrate_world_verbs`) · `tests/test_body_skills.py`.
+`world/being.json` how the being looks in a human body ·
+`brain/checkpoint.py` (`migrate_world_verbs`) · `tests/test_body_skills.py` ·
+`tests/test_being_look.py`.

@@ -7,7 +7,8 @@ Two pictures:
 
 * ``life-owner-view.png`` — the owner's view (the visit client, 1280x720): standing in the
   hall behind the being, which stands before the hall mirror; its reflection, with the red
-  spot on its forehead, looks back.
+  spot on its forehead, looks back. The being has the look in ``world/being.json`` (fair
+  skin, blond hair, blue eyes: the owner's choice).
 * ``life-eye-mirror.png`` — the being's own eyes at that moment (its rendered view, 512x512,
   what borrowed vision sends to DINOv2): itself in the glass, the mark on its forehead.
 
@@ -79,6 +80,7 @@ def main(argv=None) -> int:
     from PIL import Image
 
     godot = godot_binary()
+    args.out = args.out.resolve()            # the visit client works in the Godot project's folder
     args.out.mkdir(parents=True, exist_ok=True)
     port = free_port()
     logs = Path(os.environ.get("TMPDIR", "/tmp"))
@@ -109,6 +111,7 @@ def main(argv=None) -> int:
         # The owner walks in with the visit client and takes a picture after a few seconds;
         # the being keeps acting (lockstep: the world steps as it acts).
         shot = args.out / "life-owner-view.png"
+        shot.unlink(missing_ok=True)                    # "saved" only for a picture taken now
         key = logs / f"screenshot-owner-{port}.token"          # the owner joins with this run's admin token
         key.touch(mode=0o600)
         key.chmod(0o600)
