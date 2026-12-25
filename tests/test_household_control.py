@@ -5,8 +5,9 @@
   admin token required), each change an event the world reports and the being notices
   as it would (people leaving the room it is in);
 * ``brain/embodiment/addressee.py``: a researcher's line naming the being beats later
-  household chatter; a line between two people is not answered; the owner's line wins
-  ties; one person speaking to it is answered as before.
+  household chatter; a line between two people is not answered; a remark said to the
+  room is not answered; the owner's line wins ties; one person speaking to it is
+  answered as before.
 
 Each mode is checked over a scripted minute (or a few) of the reference world, and
 ``quiet`` and ``elsewhere`` in the realistic world (Godot) too.
@@ -325,6 +326,7 @@ def test_a_line_between_two_people_is_not_answered():
                             [_person("Marit", 1.0, 5.0, 3.1)]), name="Nova") is None
     # "the owner" in a line is no one's name: the deflection answering it is for it.
     ears.names.add("owner")
+    ears.choose(_obs(898, [Heard("Nova", "What are you?", own=True)]), name="Nova")
     deflection = Heard("Marit", "That's a question for the owner.", 0.0, 1.5, 0.4)
     assert ears.choose(_obs(900, [deflection]), name="Nova") is deflection
 
@@ -346,6 +348,40 @@ def test_the_owners_line_wins_ties_and_one_speaker_is_answered_as_before():
         return [getattr(ears.choose(_obs(t, lines), name="Nova", owner="Owner"), "text", None)
                 for t, lines in ((1, [owner, guest]), (2, [Heard("Marit", "Tobias, come here", 0, 3, 0.25)]))]
     assert run() == run()
+
+
+def test_a_remark_said_to_the_room_is_heard_not_answered():
+    """The household says things to no one as they go about their day ("I'll be in the
+    garden for a while."). Answering each began a conversation the being had not chosen
+    (``docs/soak.md``, finding A). Such an aside is heard, not answered, however near
+    and facing it the speaker is; a line that speaks to someone is answered as before,
+    and so is the same remark once they are talking, its owner's, or a participant's."""
+    marit = _person("Marit", 0.0, 1.0, 0.0)                         # close, and facing it
+    for line in ("I'll be in the garden for a while.", "This book is all about clouds.",
+                 "There, the fire is lit. That's warmer!", "Dinner's on."):
+        ears = Addressee()
+        assert ears.choose(_obs(10, [Heard("Marit", line, 0.0, 1.0, 1.0)], [marit]), name="Nova") is None, line
+        assert ears.explain()[0]["cues"]["aside"] == 1.0
+    for line in ("Good morning! I brought fresh bread.", "Shall we have coffee and waffles?",
+                 "Dinner's ready. There's plenty, help yourself.", "Come and sit down, everyone.",
+                 "Look how light it still is.", "Nova is getting big.", "God jul!", "is anyone there"):
+        ears = Addressee()
+        said = ears.choose(_obs(10, [Heard("Marit", line, 0.0, 1.0, 1.0)], [marit]), name="Nova")
+        assert said is not None and said.text == line, line
+    # Talking with her: her remark is part of it. After it speaks to no one, a reply too.
+    ears = Addressee()
+    ears.choose(_obs(10, [Heard("Marit", "Hello, Nova!", 0.0, 1.0, 1.0)], [marit]), name="Nova")
+    assert ears.choose(_obs(20, [Heard("Marit", "That was a good lunch.", 0.0, 1.0, 1.0)], [marit]),
+                       name="Nova") is not None
+    assert ears.choose(_obs(400, [Heard("Marit", "That was a good lunch.", 0.0, 1.0, 1.0)], [marit]),
+                       name="Nova") is None                         # a minute later: an aside
+    ears.choose(_obs(500, [Heard("Nova", "ball", own=True)]), name="Nova")
+    assert ears.choose(_obs(510, [Heard("Marit", "I'll be in the garden for a while.", 0.0, 1.0, 1.0)],
+                            [marit]), name="Nova") is not None
+    # Its owner's and a participant's remarks are for it, as before.
+    for speaker, kwargs in (("Owner", {"owner": "Owner"}), ("Anna", {"participants": {"Anna"}})):
+        line = Heard(speaker, "The snow came early this year.", 0.0, 2.0, 0.33)
+        assert Addressee().choose(_obs(3, [line]), name="Nova", **kwargs) is line
 
 
 def test_session_participants_come_from_the_open_sessions():

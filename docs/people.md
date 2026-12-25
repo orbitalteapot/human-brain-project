@@ -145,10 +145,25 @@ The being is not given a belief about where it lives. It hears it, as it hears e
 a line like "You live here with us in Oslo, Norway." reaches its life memory from the
 world's observations (`LifeMemory.observe`, every tick of its life), is kept verbatim across
 restarts, and is what it recalls when asked "Where do I live?" (`tests/test_life_memory.py`).
+"Where am I from?" and "Where are we?" are made only of words too common to search by, and
+"What is this place?" shares none with the answer. What they share is their form: the
+lifelog indexes a statement of where someone lives or what they are called by its form
+("you live ...", "we are from ...", "your name is ..."; `STATEMENT_FORMS` in
+`brain/memory/lifelog.py`), and recall answers a question of that form with those
+statements, the ones about whom it asks first (`QUESTION_FORMS` in
+`brain/memory/recollection.py`). Ingrid's "I live just down the road" is her home, not its.
+An unrelated question does not bring them up. A lifelog written before the forms were
+indexed gets them the first time it is opened for writing.
 At night its day is relived with the words it heard (the `relive` phase,
 `brain/embodiment/night.py`), and practice checks what it was told: a question it asked the people it lives with and
 their answer is one of its `told` facts, put to it as they would ask it ("Where do you
-live?", `brain/agency/practice.py`, `tests/test_practice.py`).
+live?", `brain/agency/practice.py`, `tests/test_practice.py`). So is what they tell it
+unasked, about itself or one of them: "You live here with us in Oslo, Norway." said to it
+is practised as "Who told you ...?" (Marit), "What did Marit tell you about yourself?" and
+"Where do you live?"; "Tobias is nine." as "How old is Tobias?". The answer is always the
+line as it was said, and who said it is kept. It practises the lines its transcript keeps
+(the ones it answered), so a research session that asked not to be learned from is left
+out as before.
 
 ## How they talk with it
 
@@ -173,6 +188,12 @@ model, or the model hosting them):
 - **At most six answers a minute** of world time, to anyone (closing lines and gestures
   answered count). A hosted model's own unasked lines count too, and are refused past
   it ("has said enough for now").
+
+The being's side is its own (`brain/embodiment/addressee.py`): it answers the line most
+likely said to it, if any. A remark one of them makes to the room ("I'll be in the garden
+for a while.") is heard, not answered, unless they are already talking with it. Its
+greetings, questions and conversations are answered as before, and it is free to speak
+first (`docs/soak.md`, finding A's remainder).
 
 The numbers are the constants at the top of `world/conversation.py` (`ANSWERS`,
 `REST_SECONDS`, `LAPSE_SECONDS`, `TURN_SECONDS`, `PER_MINUTE`, `REMARK_CHANCE`). They

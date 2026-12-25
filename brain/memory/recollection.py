@@ -42,7 +42,7 @@ from typing import TYPE_CHECKING, Callable, Deque, Dict, List, Optional, Sequenc
 
 import numpy as np
 
-from .lifelog import LifeLog, content_words, words
+from .lifelog import STATEMENT_FORMS, LifeLog, content_words, words
 from .people import PeopleMemory, Recognition, ago, appearance
 from .voiceprint import VoiceListener                                         # voiceprint
 
@@ -83,6 +83,27 @@ GONE = re.compile(r"\b(?:while i was (?:gone|away|out)|since i (?:left|was (?:he
 WHERE = re.compile(r"\bwhere(?:'s| is| are| was| were| did (?:i|you|we|they|\w+) "
                    r"(?:leave|put|see|last see|find|drop))\s+(?:the |my |a |your |our )?"
                    r"([a-z]+(?: [a-z]+){0,2})", re.IGNORECASE)
+#: Questions made only of common words, by the statements that answer them
+#: (``lifelog.STATEMENT_FORMS``): "Where am I from?", "Where are we?" and "What is this
+#: place?" share no uncommon word with "You live here with us in Oslo, Norway.", and every
+#: word of the first two is too common to be indexed. Their form is what they share.
+QUESTION_FORMS: Dict[str, "re.Pattern[str]"] = {
+    "home": re.compile(
+        r"\bwhere\s+(?:do|did|does)\s+(?:i|we|you)\s+(?:live|come\s+from|grow\s+up)\b"
+        r"|\bwhere\s+(?:am\s+i|are\s+(?:we|you)|is\s+(?:he|she))\s+from\b"
+        r"|\bwhere\s+(?:am\s+i|are\s+we|is\s+(?:this|here))(?:\s+(?:now|right\s+now))?\s*(?:[?.!]|$)"
+        r"|\bwhere\s+(?:was|were)\s+(?:i|we|you)\s+born\b"
+        r"|\bwhere(?:'s|\s+is)\s+(?:my\s+|our\s+|your\s+)?home\b"
+        r"|\bwhere\s+is\s+(?:this|our|my|your)\s+(?:house|home|place)\b"
+        r"|\b(?:what|which)\s+(?:country|town|city|place)\s+(?:is\s+(?:this|it|here)|am\s+i\s+in"
+        r"|are\s+(?:we|you)\s+in|do\s+(?:i|we|you)\s+live\s+in)\b"
+        r"|\bwhat(?:'s|\s+is)\s+this\s+place\b|\bwhat\s+place\s+is\s+this\b"),
+    "name": re.compile(
+        r"\bwho\s+(?:am\s+i|are\s+you)\s*(?:[?.!]|$)|\bwhat(?:'s|\s+is)\s+(?:my|your)\s+name\b"
+        r"|\bwhat\s+(?:am\s+i|are\s+you)\s+called\b|\bwhat\s+do\s+(?:people|they|you|we)\s+call\s+(?:me|you)\b"),
+}
+FORM_MATCH = 0.6                 # a statement of the form a question asks for
+FORM_ROWS = 400                  # the newest statements of a form that are weighed
 RELEVANT = 0.2                   # below this a row is not a memory of what was asked
 FEEL_EVERY = 300.0               # seconds between rows of how it feels, at most
 GONE_AFTER = 60.0                # seconds out of sight before someone has left
@@ -103,6 +124,50 @@ class Query:
     thing: str = ""
     kinds: Tuple[str, ...] = ()
     since_visit: bool = False
+    form: str = ""                        # a QUESTION_FORMS name: its statements answer it
+    about: str = ""                       # whom it asks about: "me" (itself) or a pid
+
+
+def question_form(text: str) -> str:
+    """The form (``QUESTION_FORMS``) of a question, or ""."""
+    lowered = str(text or "").lower().replace("\u2019", "'")
+    return next((name for name, pattern in QUESTION_FORMS.items() if pattern.search(lowered)), "")
+
+
+def _subject(text: str) -> str:
+    """Whom a statement of a form is about, by the first person word of the sentence
+    that states it: "you" (the one told), "we", "i" (the one telling), or "" (someone
+    named, or no one)."""
+    lowered = str(text or "").lower().replace("\u2019", "'")
+    for sentence in re.split(r"(?<=[.!?])\s+", lowered):
+        if sentence.rstrip().endswith("?") or not any(
+                pattern.search(sentence) for pattern in STATEMENT_FORMS.values()):
+            continue
+        found = re.search(r"\b(you|your|yours|we|our|us|i|my|me)\b", sentence)
+        word = found.group(1) if found else ""
+        return {"your": "you", "yours": "you", "our": "we", "us": "we", "my": "i",
+                "me": "i"}.get(word, word)
+    return ""
+
+
+def _about(row: Dict[str, object], about: str) -> float:
+    """1 if a statement row is about ``about`` ("me": the being itself, or a pid), -1 if
+    it is about someone else, 0 if it does not say. "You live in Oslo" heard is about it;
+    "I live down the road" heard from Ingrid is about Ingrid; its own "I live here" is
+    about it."""
+    subject, kind = _subject(str(row.get("text", ""))), row.get("k")
+    if not subject:
+        return 0.0
+    if kind in ("heard", "told"):
+        if subject in ("you", "we"):
+            target = {"me"} | ({str(row.get("who"))} if subject == "we" and row.get("who") else set())
+        else:
+            target = {str(row.get("who") or "")}
+    elif kind == "said":
+        target = {"me"} if subject in ("i", "we") else {str(row.get("to") or "")}
+    else:
+        return 0.0
+    return 1.0 if about in target else -1.0
 
 
 def _day_start(moment: dt.datetime) -> dt.datetime:
@@ -763,6 +828,13 @@ class LifeMemory:
             query.thing = (known[0] if known else (said[-1] if said else "")).rstrip("s") \
                 if not (known and known[0] in ("glass", "news", "bus")) else known[0]
         query.since_visit = bool(GONE.search(text))
+        query.form = question_form(text)
+        if query.form:
+            # "where is home", "where are we": a question of a form, not a thing to find;
+            # about the asker when they ask in the first person, else about itself
+            query.thing = ""
+            mine = re.search(r"\b(?:i|my|me|am i)\b", lowered)
+            query.about = asker if (asker and mine) else "me"
         skip = set(QUESTION_WORDS) | set(WEEKDAYS) | set(PARTS_OF_DAY) | {
             "yesterday", "today", "tonight", "ago", "week", "month", "year", "minutes", "hours",
             "days", "weeks", "months", "years", "minute", "hour", "day", "leave", "left", "put"}
@@ -816,6 +888,18 @@ class LifeMemory:
             re.search(r"\b(?:my|mine|me|i)\b", text.lower()))
 
         scores: Dict[int, float] = {}
+        formed: set = set()                        # rows of the question's form
+        if query.form and mode != "meaning":
+            # The statements of the form it asks for ("You live here ...", "We live in
+            # ..."), however common their words: the newest FORM_ROWS of them, those
+            # about whom it asks first ("I live down the road" is Ingrid's home, not its).
+            ids = log.postings(f"form:{query.form}")
+            ids = ids[(ids >= lo) & (ids < hi)]
+            if candidates is not None:
+                ids = np.intersect1d(ids, candidates)
+            formed = set(ids[-FORM_ROWS:].tolist())
+            for row in formed:
+                scores[row] = FORM_MATCH + 0.3 * _about(log.row(row), query.about)
         if query.terms:
             vector = log.embedder(" ".join(query.terms))
             for row, score in log.nearest(vector, 40, lo, hi, candidates=candidates):
@@ -827,7 +911,7 @@ class LifeMemory:
                 top = max(s for _, s in keyword)
                 for row, score in keyword:
                     scores[row] = scores.get(row, 0.0) + 0.4 * score / max(top, 1e-9) + 0.25
-        else:
+        elif not query.form:
             pool = candidates if candidates is not None else np.arange(max(lo, hi - 400), hi)
             for row in np.asarray(pool)[-400:].tolist():
                 scores[row] = 0.5

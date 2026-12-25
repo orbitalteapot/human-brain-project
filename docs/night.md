@@ -9,7 +9,7 @@ window closes.
 | Phase | Share of the night | What it does | Kept only if |
 |---|---|---|---|
 | **consolidate** | 20% | What it was told reaches the weights, mixed with replay of what it already knew | Held-out text got no worse than 2% |
-| **practice** | 25% | It answers checkable questions — who said it, how it knows, what it was told, what it read, what someone who did not see believes — by its own likelihood, then learns the right answers, its self-predictions, and when its confidence is right | As above; its confidence training only if its error on held-back items did not rise |
+| **practice** | 25% | It answers checkable questions — who said it, how it knows, what it was told (asked or not, and by whom), what it read, what someone who did not see believes — by its own likelihood, then learns the right answers, its self-predictions, and when its confidence is right | As above; its confidence training only if its error on held-back items did not rise |
 | **connect** | 25% | **New connections form between regions** where the evidence says they would help; mature ones that never came to matter are pruned | As above, for the round that trained them |
 | **tune** | 15% | It trains its core the way it has learned works for it, or grows a workspace layer | As above |
 | **improve** | 15% | It aims at its weakest measured domain and chooses how to get better: practise it, write a helper tool, change its own code, or tune its core (`brain/agency/improve.py`, [self-change.md](self-change.md#improving-itself-every-night)) | The target rose more than a control domain did (or, with no control, beyond chance); a code change is measured the next night and undone if it made things worse |
@@ -27,7 +27,11 @@ language gives each option; its confidence is its metacognition head reading tha
 answer. Each family has structures it practises and structures it never does — second-
 order belief and deception for false belief, quotes cut to fragments, things you said in
 conversation for "how do you know", the reverse direction for told facts, continuing a
-passage, and "will I ask for help?". `/selfother` in `talk.py` measures only those, each
+passage, and "will I ask for help?". What it was told is not only what it asked: a
+statement someone made to it about itself or someone it knows ("Your name is Nova.",
+"Tobias is nine.") is practised as who told it, what that person told it, and the
+question its form plainly answers ("How old is Tobias?"), always as it was said and by
+whom. `/selfother` in `talk.py` measures only those, each
 against controls (chance; true-belief versions where answering "where it was" is wrong;
 the options shuffled; for self-prediction, an observer who knows only the item type and
 the same words with its self taken out), and reports what it practised separately, as

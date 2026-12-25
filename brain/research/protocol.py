@@ -845,6 +845,10 @@ def build_parser() -> argparse.ArgumentParser:
                                                       "scenarios and say")
     live.add_argument("--admin-token-file", type=Path, default=None,
                       help="the life's world's admin token (else $WORLD_ADMIN_TOKEN)")
+    live.add_argument("--lent-admin-token-file", type=Path, default=None,
+                      help="the owner's admin token lent to this run as the life's account: its own "
+                           "file, 0600; read once and deleted, let go after the last step that speaks "
+                           "to the world (docs/operations.md, section 7)")
     _common(runner)
     battery = sub.add_parser("battery", help="the standard battery on a fork of the newest checkpoint, "
                                              "its measures written into the life's record")

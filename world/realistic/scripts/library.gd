@@ -10,6 +10,8 @@
 #   GET /book/<id>/pages                {"pages": [...]}
 extends Node
 
+const Address = preload("res://scripts/address.gd")
+
 signal loaded
 
 var url := ""
@@ -20,12 +22,18 @@ var starts: Dictionary = {}       # film id -> PackedFloat64Array of line starts
 var pages: Dictionary = {}        # book id -> Array[String]
 var loaded_ok := false
 var _pending: Dictionary = {}     # what is being fetched now (one request each)
+var _target: Dictionary = {}      # address.gd's for_http: the Host header a short name needs
 
 
 func setup(base_url: String) -> void:
 	url = base_url.strip_edges().trim_suffix("/")
-	if url != "" and not url.begins_with("http"):
+	if url != "" and not url.contains("://"):
 		url = "http://" + url
+	if url != "":
+		# A host Godot's HTTP client takes: a short name ("pc") by its address (address.gd).
+		_target = Address.for_http(url)
+		if str(_target["error"]) == "":
+			url = str(_target["url"]).trim_suffix("/")
 	if url == "":
 		return
 	get_json("/catalogue", func(data):
@@ -50,6 +58,7 @@ func get_json(path: String, done: Callable) -> void:
 	var http = HTTPRequest.new()
 	http.timeout = 60.0
 	add_child(http)
+	Address.prepare(http, _target)
 	http.request_completed.connect(func(result: int, code: int, _headers, body: PackedByteArray):
 		var data = null
 		if result == HTTPRequest.RESULT_SUCCESS and code >= 200 and code < 300:
@@ -58,7 +67,7 @@ func get_json(path: String, done: Callable) -> void:
 			push_warning("library: %s failed (%d, %d)" % [path, result, code])
 		http.queue_free()
 		done.call(data))
-	if http.request(url + path) != OK:
+	if http.request(url + path, _target.get("headers", PackedStringArray())) != OK:
 		http.queue_free()
 		done.call(null)
 
@@ -68,6 +77,7 @@ func get_bytes(path: String, done: Callable) -> void:
 	var http = HTTPRequest.new()
 	http.timeout = 30.0
 	add_child(http)
+	Address.prepare(http, _target)
 	http.request_completed.connect(func(result: int, code: int, headers: PackedStringArray, body: PackedByteArray):
 		var h = {}
 		for line in headers:
@@ -79,7 +89,7 @@ func get_bytes(path: String, done: Callable) -> void:
 			done.call(body, h)
 		else:
 			done.call(PackedByteArray(), h))
-	if http.request(url + path) != OK:
+	if http.request(url + path, _target.get("headers", PackedStringArray())) != OK:
 		http.queue_free()
 		done.call(PackedByteArray(), {})
 

@@ -178,7 +178,8 @@ brain.research.recorder resume --reason TEXT` where the record has its own write
 `python -m brain.research resume --life http://127.0.0.1:8080 --reason TEXT`). A fork's experiment keeps its own pause in its own record:
 a fork has no night, so a new run on that experiment is refused until the owner resumes
 it there (`python -m brain.research --root experiments/<id>/research resume --reason
-TEXT`); a new experiment starts clear.
+TEXT`; on the Spark with its own accounts as the life's account, through
+`deploy/as_life.py`: `docs/operations.md`, section 5); a new experiment starts clear.
 
 ## Forks
 
@@ -251,13 +252,17 @@ experiments/<id>/              never committed (/experiments/ in .gitignore; --e
   lifelog may hold a few moments past the save (rows are only ever added to it; the forked
   life opens it as the life would after a stop).
 * **Its record reaches the research side.** On the Spark with its own accounts a fork runs
-  as the life's account, so its record is in the life's folder. When a run ends, the record
+  as the life's account, inside the life's service's sandbox (`deploy/as_life.py`: no
+  internet, no home folders; a fork runs the life's own code), so its record is in the
+  life's folder. When a run ends, the record
   alone is sent through the record's writer (`$HBP_RECORD_SOCKET`, or `--record-socket`),
   which checks its chain and keeps it in `<record>/experiments/<id>/`, readable by the
   record's readers, and writes an `experiment.deposit` row (its head hash) into the life's
-  record. A later run on the same fork is kept only if its record continues the one kept.
-  `python -m brain.research.fork deposit` sends any that did not go (the writer was
-  down); `list` and `prune` show and free the copies. `prereg check`, `study`, blind coding
+  record. A later run on the same fork is kept only if its record continues the one kept,
+  and only while every fork's record kept there stays under a cap together (32 GiB;
+  `HBP_DEPOSITS_MAX` in `/etc/hbp/record.env`): past it the writer refuses, saying so, and
+  the copy stays until it is sent. `python -m brain.research.fork deposit` sends any that
+  did not go (the writer was down); `list` and `prune` show and free the copies. `prereg check`, `study`, blind coding
   and the research page read forks' records there and in `experiments/` beside the
   record (single-user).
 
@@ -269,6 +274,16 @@ experiments/<id>/              never committed (/experiments/ in .gitignore; --e
   learned in a fork), no borrowed models (`--voice`, `--consult`), no feature hosts (its
   borrowed senses are dark: the hosts serve the life), no self-change and no self-approved
   tools, on `--device cpu` by default. Its life memory keeps the fork's own time.
+* **Its computer** reaches the internet as the life's does, through the house's read-only
+  web gateway (`docs/computer.md`), and its look-ups are `web` rows in the experiment's
+  record. The life's unit names the gateway's socket (`HBP_WEB_SOCKET`); a fork is made by
+  the battery's unit or by hand, which do not, so a fork takes `$HBP_WEB_SOCKET` when it
+  is set, else the gateway's own socket, `/run/hbp-web/web.sock`, when it is there
+  (`targets.fork_web_socket`). With neither its computer has no connection, as the life's
+  has none without a gateway. The gateway answers only the accounts it lets ask (`life_user`:
+  `hbp-life`), so a fork run as another account has its look-ups refused, said in its rows. A
+  `computer` step (`on = false`) switches the connection off for the session, on a fork as
+  in the life.
 * **Its record is the experiment's.** The runner opens `experiments/<id>/research/` (its
   `record.open` provenance names the source checkpoint's fingerprint) and hands it to the
   forked life, which captures itself into it (`capture.md`) and never opens a record from
@@ -352,7 +367,12 @@ An owner who prefers ten minutes of shared GPU at 05:30, when nobody visits, set
 A live protocol needs the life's page server (`--life`, `http://spark:8080`), the research
 token (`--token-file`, else `$RESEARCH_TOKEN`, else `research/.token`), and for `say`,
 `scenario` and `household` steps the life's world (`--live-world ws://worldpc:8800`) with
-its admin token (`--admin-token-file`, else `$WORLD_ADMIN_TOKEN`). Every address must be on the home network
+its admin token (`--admin-token-file`, else `$WORLD_ADMIN_TOKEN`). One with `measure` steps
+runs on the Spark as the life's account (its checkpoint is the life's), and the owner lends
+it the admin token for that run alone (`--lent-admin-token-file`, a file of the life's
+account's, 0600: read once and deleted, and let go before the first step after the last
+that speaks to the world; `docs/operations.md`, section 7). The world's connection, which
+holds the token, is closed that way in every live run. Every address must be on the home network
 (`world/home_network.py`): the client refuses anything else before sending a byte and
 ignores proxy settings. What differs from a fork:
 

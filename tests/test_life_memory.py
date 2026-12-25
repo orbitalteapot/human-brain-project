@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import dataclasses
 import datetime as dt
+import json
 import socket
 import wave
 from pathlib import Path
@@ -269,9 +270,75 @@ def test_where_it_lives_is_learned_from_what_it_is_told(tmp_path, clock):
     assert ("Marit", told) in heard
     life.close()
     again = LifeMemory(tmp_path / "memory", clock=clock, block=256, lists=16)
-    for question in ("Where do I live?", "What country do I live in?", "What did Marit say about Norway?"):
+    for question in ("Where do I live?", "What country do I live in?", "What did Marit say about Norway?",
+                     "Where am I from?", "Where are we?", "What is this place?"):
         found = again.recall(question, k=1)
         assert found and found[0]["text"] == told and found[0]["name"] == "Marit", (question, found)
+    again.close()
+
+
+def test_questions_made_only_of_common_words_find_the_statements_that_answer_them(life, clock):
+    """"Where am I from?" and "Where are we?" have no word uncommon enough to be indexed,
+    and "What is this place?" none that the answer shares. Their form is what they share
+    with "You live here with us in Oslo, Norway." (``QUESTION_FORMS`` against the
+    lifelog's ``STATEMENT_FORMS``), so they find it, and an unrelated question does not."""
+    home = ("Where am I from?", "Where are we?", "What is this place?", "Where do I live?")
+    for question in home:
+        assert life.recall(question, k=3) == [], "nothing until it is told"
+    for speaker, line in (("Tobias", "I can kick the ball really far."),
+                          ("Marit", "Good morning! I'm Marit. God jul!"),
+                          ("Marit", "You live here with us in Oslo, Norway."),
+                          ("Ingrid", "I live just down the road, by the school."),
+                          ("Tobias", "The ball is in the garden."),
+                          ("Marit", "Shall we have coffee and waffles?")):
+        clock.t += 30
+        life.heard(speaker, line)
+    told = "You live here with us in Oslo, Norway."
+    for question in home:
+        found = life.recall(question, k=3)
+        assert found[0]["text"] == told and found[0]["name"] == "Marit", (question, found)
+    # Ingrid's own home is hers: asked by her, hers comes first.
+    ingrid = life.people.by_name("Ingrid").pid
+    assert life.recall("Where do I live?", k=1, asker=ingrid)[0]["name"] == "Ingrid"
+    # A statement that shares no word with the question but its form.
+    clock.t += 30
+    life.heard("Nora", "You are from Norway, like all of us.")
+    assert life.recall("Where am I from?", k=1)[0]["text"] == "You are from Norway, like all of us."
+    # Unrelated questions do not pull those lines.
+    lines = {told, "I live just down the road, by the school.", "You are from Norway, like all of us."}
+    for question in ("What did Tobias say about the ball?", "Where is the ball?", "Where are we going?",
+                     "How old is Tobias?", "What is your favourite colour?"):
+        found = life.recall(question, k=3)
+        assert not lines & {r["text"] for r in found}, (question, found)
+    assert life.recall("What did Tobias say about the ball?", k=1)[0]["name"] == "Tobias"
+
+
+def test_a_lifelog_indexed_before_statement_forms_is_indexed_again_once(tmp_path, monkeypatch):
+    """The forms are part of the word index, which is derived from the rows: a log
+    written before they were indexed gets them the first time it is opened for writing,
+    in its sealed blocks and its tail, and nothing else in it changes."""
+    from brain.memory import lifelog
+
+    monkeypatch.setattr(lifelog, "STATEMENT_FORMS", {})                 # as it was
+    log = LifeLog(tmp_path / "log", dim=32, block=64, lists=4)
+    for i in range(100):
+        text = "You live here with us in Oslo, Norway." if i in (10, 90) else f"the cup is on shelf {i}"
+        log.append({"t": 1000.0 + i, "k": "heard", "who": "P1", "text": text})
+    assert log.sealed == 1 and not len(log.postings("form:home"))
+    before = (log.postings("cup").tolist(), log.nearest(np.ones(32), 5))
+    log.close()
+    meta = json.loads((tmp_path / "log" / "meta.json").read_text())
+    meta.pop("terms", None)
+    (tmp_path / "log" / "meta.json").write_text(json.dumps(meta))
+    monkeypatch.undo()
+
+    reader = LifeLog(tmp_path / "log", writable=False)                  # a reader rewrites nothing
+    assert 10 not in reader.postings("form:home").tolist()
+    reader.close()
+    again = LifeLog(tmp_path / "log")
+    assert again.postings("form:home").tolist() == [10, 90]
+    assert (again.postings("cup").tolist(), again.nearest(np.ones(32), 5)) == before
+    assert json.loads((tmp_path / "log" / "meta.json").read_text())["terms"] == lifelog.TERMS_VERSION
     again.close()
 
 

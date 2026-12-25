@@ -13,6 +13,7 @@ extends Node
 
 const C = preload("res://scripts/consts.gd")
 const Library = preload("res://scripts/library.gd")
+const Address = preload("res://scripts/address.gd")
 
 const PICTURE := 480                 # the width of the film drawn on the owner's television
 const PICTURE_FPS := 10.0
@@ -88,7 +89,7 @@ func joined(m: Dictionary) -> void:
 	if library.url != "" or str(m.get("library", "")) == "":
 		return
 	var url := str(m["library"])
-	var host: String = visit.url.split("://")[-1].split("/")[0].rsplit(":", true, 1)[0]
+	var host: String = Address.host_of(visit.url)
 	for loop in ["127.0.0.1", "localhost"]:
 		url = url.replace("//" + loop + ":", "//" + host + ":")
 	library.setup(url)

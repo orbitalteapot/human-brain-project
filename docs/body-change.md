@@ -54,12 +54,19 @@ take and how often they fail, a battery. The brain reads 22 numbers of it — th
 | battery, robot | `battery` set; `look`/`kind` a robot | 1 | 0, 0 | 1, 1 |
 | sense_vision ... sense_temperature | the senses it has | 1 | vision, hearing, touch, temperature | all six (+ depth, battery) |
 
-`world.bodies` does not list a body's sensors yet; they are read from a `senses` field
-when a file has one, else follow its kind: a human body sees (no depth), hears, feels
-touch and warmth; a robot like the one its owner chose has a camera with depth,
-microphones and a speaker, touch and bumps, battery and temperature. When `world.bodies`
-is not installed the brain uses its own copy of the two bodies (`bodies.KNOWN`, taken
-from the same files; a test checks the two agree whenever the files are there).
+The senses are read from the body file's `sensors` section (`world/sensors.py`,
+`bodies.senses_of`), so the file decides, not the body's kind. Every body sees, feels
+touch and the warmth around it; it hears when it has microphones, senses depth when it
+has a depth sensor (`active` or `stereo`; the ideal set's exact depth buffer is the
+world's, not a sense), and senses a battery when it has one. So `human_adult` (ideal
+sensors) sees, hears, feels touch and warmth; `optimus_like` (a camera with depth,
+microphones and a speaker, touch and bumps, battery and temperature) has all six; and
+another robot's file with `"depth": {"mode": "none"}` and `"hearing": {"microphones": 0}`
+is told it neither senses depth nor hears (its world is not asked for depth, and a change
+into it loses hearing as a modality). When `world.bodies` is not installed the brain uses
+its own copy of the two bodies (`bodies.KNOWN`, taken from the same files, senses
+included; a test checks the two agree whenever the files are there), and a body with no
+sensors to read follows its kind.
 
 **Where it goes.** Three places, each through a reading (`scene.BodyInput`) whose weight
 starts at **zero** and draws nothing from the random stream:

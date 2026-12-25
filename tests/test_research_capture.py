@@ -174,10 +174,11 @@ def test_heard_rows_keep_where_the_words_came_from_and_how_sure(tmp_path, monkey
     assert (data["is the kettle on?"]["source"], data["is the kettle on?"]["confidence"]) == ("speech", 0.312)
     assert data["hello there"]["source"] == "typed" and "confidence" not in data["hello there"]
     assert not {"source", "confidence"} & set(data["tea, anyone?"])
-    # Outside the world: the caller says what it knows (talk.py: typed); the page does not.
+    # Outside the world: the caller says what it knows (talk.py: typed; the page: typed or
+    # speech, below); words given without it carry none.
     capture = open_capture(tmp_path / "words", token=False)
     capture.words("typed words", speaker="Anna", via="terminal", source="typed")
-    capture.words("from the page", speaker="Anna", via="page")
+    capture.words("from somewhere", speaker="Anna", via="page")
     capture.close()
     words = [row["data"] for row in rows(tmp_path / "words", kinds=["heard"])]
     assert [w.get("source") for w in words] == ["typed", None]
@@ -317,6 +318,65 @@ def test_a_turn_taken_on_the_page_is_recorded_and_not_learned_from_in_a_quiet_se
     assert [row["data"]["text"] for row in heard] == ["hello from the page", "a quiet question"]
     assert [row["data"]["answers"] for row in said] == [row["seq"] for row in heard]
     assert said[1]["session"] == quiet and said[0]["data"]["text"] == first["reply"]
+
+
+def test_the_pages_lines_say_whether_they_were_typed_or_heard(tmp_path, monkeypatch):
+    """A line typed on the life's page (``/api/say``, or ``say`` on its socket) is ``typed``;
+    one its microphone heard is ``speech``, with how sure the ear was and which ear it was."""
+    from brain.interface.server import bearer, create_app
+    from brain.research.capture import reached
+
+    living = _living(tmp_path, monkeypatch, world=lambda: FakeWorld(seed=4, chatter=0.0))
+    app = create_app(session=living.session, mode="live", mind=living.mind,
+                     checkpoint=living.args.checkpoint, research=living.research)
+    page = _owner(app, client=("127.0.0.1", 50000))
+    monkeypatch.setattr(living.session, "transcribe", lambda: {"text": "is the kettle on", "confidence": 0.42137,
+                                                               "backend": "whisper", "learned": ""})
+    assert page.post("/api/say", json={"text": "typed on the page"}).status_code == 200
+    with page.websocket_connect("/live", headers=bearer(app)) as live:
+        live.send_json({"type": "say", "text": "typed on its socket"})
+        assert live.receive_json()["type"] == "reply"
+        live.send_json({"type": "listen"})
+        assert live.receive_json() == {"type": "heard", "text": "is the kettle on", "confidence": 0.42137,
+                                       "backend": "whisper", "learned": ""}
+        assert live.receive_json()["type"] == "reply"
+    assert reached() == {}                                 # said for the turn, and no longer
+    living.close()
+    heard = {row["data"]["text"]: row["data"] for row in rows(tmp_path / "research", kinds=["heard"])
+             if row["data"].get("via") == "page"}
+    assert heard["typed on the page"]["source"] == heard["typed on its socket"]["source"] == "typed"
+    assert not {"confidence", "ear"} & (set(heard["typed on the page"]) | set(heard["typed on its socket"]))
+    spoken = heard["is the kettle on"]
+    assert (spoken["source"], spoken["confidence"], spoken["ear"]) == ("speech", 0.421, "whisper")
+
+
+def test_the_borrowed_ear_says_how_sure_it_was_of_the_words_as_the_asr_host_does():
+    """Whisper's language probability is no measure of its words: the page's borrowed ear
+    gives the ASR host's confidence (``world/asr_host.py``), so the record's ``confidence``
+    means one thing wherever speech was heard."""
+    import math
+
+    import numpy as np
+
+    from brain.periphery.ear import WhisperEar
+    from world.asr_host import Segment, line_confidence
+
+    said = [SimpleNamespace(text=" is the kettle", avg_logprob=-0.2, no_speech_prob=0.1),
+            SimpleNamespace(text=" on", avg_logprob=-1.5, no_speech_prob=0.3)]
+
+    class Model:
+        def transcribe(self, audio, language=None, beam_size=1):
+            return iter(said), SimpleNamespace(language_probability=0.99)
+
+    ear = WhisperEar.__new__(WhisperEar)
+    ear.model, ear.language = Model(), None
+    heard = ear.listen(np.zeros(16_000, dtype=np.float32), 16_000)
+    expected = line_confidence([Segment("is the kettle", avg_logprob=-0.2, no_speech_prob=0.1),
+                                Segment("on", avg_logprob=-1.5, no_speech_prob=0.3)])
+    assert heard["text"] == "is the kettle on" and math.isclose(heard["confidence"], expected)
+    assert heard["confidence"] < 0.99
+    said[:] = [SimpleNamespace(text=" hello")]               # it did not say how sure: not known
+    assert ear.listen(np.zeros(16_000, dtype=np.float32), 16_000)["confidence"] is None
 
 
 def _free_port() -> int:

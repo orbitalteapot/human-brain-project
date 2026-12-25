@@ -24,6 +24,8 @@ as before.
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import dataclasses
 import hmac
 import json
@@ -143,6 +145,51 @@ def _num(value: Any, digits: int = 4) -> Optional[float]:
     except (TypeError, ValueError):
         return None
     return round(value, digits) if math.isfinite(value) else None
+
+
+def heard_data(heard) -> Tuple[Dict[str, Any], str]:
+    """A ``world.api.Heard`` as a ``heard`` row holds it, and the row's ``who``: its words,
+    who, from how far and how loud, whether it was a film's line (``media``: no ``who``),
+    and ``source`` and ``confidence`` when the world gave them. The life's capture and a
+    fork's rows without a record of their own (``targets.ForkLife``) write the same."""
+    from world.api import MEDIA_SPEAKERS
+
+    media = heard.speaker in MEDIA_SPEAKERS
+    data = {"text": heard.text, "speaker": heard.speaker, "media": media,
+            "distance": _num(heard.distance, 3), "loudness": _num(heard.loudness, 3),
+            "bearing": _num(getattr(heard, "bearing", 0.0), 3)}
+    if getattr(heard, "source", ""):
+        data["source"] = str(heard.source)
+    if getattr(heard, "confidence", None) is not None:
+        data["confidence"] = _num(heard.confidence, 3)
+    return data, "" if media else (heard.speaker or "")
+
+
+# How the words of a turn taken outside the world reached it, while that turn is taken.
+# The life's page knows (typed, or its microphone's speech and how sure its ear was); the
+# life, which records the turn where it wraps the Mind, does not: ``reaching`` says it for
+# the turn, ``reached`` reads it.
+_REACHED: "contextvars.ContextVar[Dict[str, Any]]" = contextvars.ContextVar("reached", default={})
+
+
+@contextlib.contextmanager
+def reaching(source: str, confidence: Optional[float] = None, **more: Any):
+    """While a turn outside the world is taken: its words came this way (``source``:
+    ``typed`` or ``speech``, as ``world.api.HEARD_SOURCES``; ``confidence``: for speech, how
+    sure the ear was, 0..1; ``more``: what else the row should say, such as which ear)."""
+    how: Dict[str, Any] = {"source": str(source), **more}
+    if _num(confidence, 3) is not None:
+        how["confidence"] = _num(confidence, 3)
+    token = _REACHED.set(how)
+    try:
+        yield how
+    finally:
+        _REACHED.reset(token)
+
+
+def reached() -> Dict[str, Any]:
+    """How the words of the turn being taken reached it (``reaching``), or {} when nobody said."""
+    return dict(_REACHED.get())
 
 
 def plain(value: Any) -> Any:
@@ -351,24 +398,16 @@ class Capture:
         it was a film's line (``media``) rather than someone in the room. ``source`` and
         ``confidence`` when the world gave them: a line recognised from a voice is not a
         typed one, and the recogniser may have been unsure of it (an invented phrase)."""
-        from world.api import MEDIA_SPEAKERS
-
-        media = heard.speaker in MEDIA_SPEAKERS
-        data = {"text": heard.text, "speaker": heard.speaker, "media": media,
-                "distance": _num(heard.distance, 3), "loudness": _num(heard.loudness, 3),
-                "bearing": _num(heard.bearing, 3)}
-        if getattr(heard, "source", ""):
-            data["source"] = str(heard.source)
-        if getattr(heard, "confidence", None) is not None:
-            data["confidence"] = _num(heard.confidence, 3)
+        data, who = heard_data(heard)
         data.update(extra)
-        return self.write("heard", data, who="" if media else (heard.speaker or ""), tick=tick)
+        return self.write("heard", data, who=who, tick=tick)
 
     def words(self, text: str, speaker: str = "", tick: Optional[int] = None,
               **extra) -> Optional[Dict[str, Any]]:
         """Words that reached it outside the world (a typed turn, the page). ``source``
-        (``typed``) when the caller knows it: the page's ``/api/say`` and its microphone
-        are not told apart there, so its rows carry none."""
+        (``typed``, ``speech``) and ``confidence`` when the caller knows them: ``talk.py``'s
+        lines are typed; the page says, for each turn, whether its line was typed or heard
+        by its microphone (``reaching``)."""
         return self.write("heard", {"text": text, "speaker": speaker, "media": False, **extra},
                           who=speaker or "", tick=tick)
 

@@ -30,6 +30,7 @@
 extends Node
 
 const Minds = preload("res://scripts/minds.gd")
+const Address = preload("res://scripts/address.gd")
 
 const POLL_SECONDS := 1.0
 const FEED_SECONDS := 8.0
@@ -43,6 +44,7 @@ const SKY := Color(0.34, 0.71, 0.91)             # every other bar
 var visit
 var on := false                    # research mode is on (a home-network address and a token)
 var base := ""                     # http://spark:8080
+var _target := {}                  # where calls go (address.gd's for_http): a short name, by its address
 var blind := false
 var learn := true
 var protocol := ""
@@ -89,6 +91,16 @@ func setup(the_visit, options: Dictionary) -> void:
 	if not Minds.home_network(base):
 		_refuse("research: %s is not on the home network: refused, research mode is off" % base)
 		return
+	# Godot's HTTP client takes no host shorter than four letters (http://vm:8080): such a
+	# name is resolved once, here, its address checked again, and the calls go there with
+	# the name in their Host header (address.gd).
+	_target = Address.for_http(base)
+	if str(_target["error"]) != "":
+		_refuse("research: %s: %s: research mode is off" % [base, _target["error"]])
+		return
+	if str(_target["address"]) != "" and not Minds.home_address(str(_target["address"])):
+		_refuse("research: %s is not on the home network: refused, research mode is off" % base)
+		return
 	_token = str(options.get("research_token", "")) if options.get("research_token", true) is String else ""
 	if _token == "" and options.has("research_token_file"):
 		var path := str(options["research_token_file"])
@@ -119,6 +131,8 @@ func setup(the_visit, options: Dictionary) -> void:
 	_write.request_completed.connect(_on_written)
 	_poll = _request_node(3.0)
 	_poll.request_completed.connect(_on_polled)
+	for node in [_write, _poll]:
+		Address.prepare(node, _target)
 	_script = scripted_steps(OS.get_cmdline_user_args(), options)
 	panel.visible = options.has("observer") and not blind
 	_hud.visible = true
@@ -187,8 +201,10 @@ func _call(method: String, path: String, body, what: String, done: Callable, fai
 
 
 func _headers() -> PackedStringArray:
-	return PackedStringArray(["Authorization: Bearer " + _token, "Content-Type: application/json",
+	var out := PackedStringArray(["Authorization: Bearer " + _token, "Content-Type: application/json",
 		"Accept: application/json"])
+	out.append_array(_target.get("headers", PackedStringArray()))
+	return out
 
 
 func _pump() -> void:
@@ -199,7 +215,7 @@ func _pump() -> void:
 		if why == "":
 			var method := HTTPClient.METHOD_POST if c["method"] == "POST" else HTTPClient.METHOD_GET
 			var data := JSON.stringify(c["body"]) if c["body"] != null else ""
-			err = _write.request(base + str(c["path"]), _headers(), method, data)
+			err = _write.request(str(_target.get("url", base)) + str(c["path"]), _headers(), method, data)
 			if err == OK:
 				_busy = true
 				return
@@ -409,7 +425,7 @@ func _poll_state() -> void:
 	if blind or not on or not panel.visible or _polling or _now() < _next_poll:
 		return
 	_next_poll = _now() + POLL_SECONDS
-	if _poll.request(base + "/api/research/state", _headers(), HTTPClient.METHOD_GET) == OK:
+	if _poll.request(str(_target.get("url", base)) + "/api/research/state", _headers(), HTTPClient.METHOD_GET) == OK:
 		_polling = true
 
 

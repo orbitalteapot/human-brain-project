@@ -154,8 +154,9 @@ run install -d -o root -g root -m 0755 "$ETC"
 
 # The life's own clone of the code: it may change it (self-change commits here); the
 # owner's checkout stays the owner's. Updated by the owner with (a merge commit once the life
-# has commits of its own, so git needs a name for it):
-#   sudo -u hbp-life git -C $LIFE_REPO -c user.name=Owner -c user.email=owner@localhost \
+# has commits of its own, so git needs a name for it), as the life's account inside its
+# service's sandbox (its hooks and git config are the life's to write; deploy/as_life.py):
+#   $CODE/deploy/as_life.py git -C $LIFE_REPO -c user.name=Owner -c user.email=owner@localhost \
 #       pull --no-rebase --no-edit
 # git reads another account's repository only if the reader trusts it (safe.directory), and
 # for a local clone or pull only from the reader's own ~/.gitconfig (a -c on the command
