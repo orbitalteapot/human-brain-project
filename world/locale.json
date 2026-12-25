@@ -1,0 +1,9 @@
+{
+  "about": "Where the house is: its country, its place, where the sun is and what time it is there. Both worlds read this file (world/locale.py). The owner sets 'place' and the coordinates to their own town; the defaults are Oslo's.",
+  "country": "Norway",
+  "place": "Oslo",
+  "latitude": 59.91,
+  "longitude": 10.75,
+  "timezone": "Europe/Oslo",
+  "language": "English"
+}

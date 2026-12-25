@@ -271,7 +271,8 @@ class World(WorldClient):
                  view_size: int = 224, reveal_reflections: bool = True, weather: bool = False,
                  now: Optional[Callable[[], dt.datetime]] = None, mind=None, library=None,
                  activities: bool = True, media_frames: int = 224, household=None,
-                 body: Optional[str] = None, sensors=None, depth: bool = False):
+                 body: Optional[str] = None, sensors=None, depth: bool = False,
+                 date=None, locale=None):
         if clock not in ("sim", "real"):
             raise ValueError("clock is 'sim' or 'real'")
         self.seed = seed
@@ -283,6 +284,14 @@ class World(WorldClient):
         hours, minutes = (int(v) for v in start.split(":"))
         self._seconds = (day - 1) * 86400.0 + hours * 3600.0 + minutes * 60.0
         self._start_date = self._now().date() if clock == "real" else None
+        # Where the house is (world/locale.py: Norway, by the owner's choice), and a
+        # simulated clock's first date (``date``, "2027-05-17" or a date): with none it
+        # keeps no calendar, as before, and ``date`` is None.
+        from .locale import load_locale
+
+        self.locale = locale if locale is not None else load_locale()
+        self._sim_first_date = (dt.date.fromisoformat(date) if isinstance(date, str) else date) \
+            if clock == "sim" else None
         self.tick = 0
         self.place = place or default_place()
         self.eyes = eyes
@@ -406,6 +415,17 @@ class World(WorldClient):
     @property
     def day(self) -> int:
         return int(self.seconds // 86400.0) + 1
+
+    @property
+    def date(self) -> Optional[dt.date]:
+        """The calendar date in the house: the real clock's today; a simulated clock's
+        first date (``date=``) moved on by its days; None for a simulated clock given no
+        date (it keeps no calendar)."""
+        if self.clock_mode == "real":
+            return self._now().date()
+        if self._sim_first_date is None:
+            return None
+        return self._sim_first_date + dt.timedelta(days=self.day - 1)
 
     def set_time(self, hours: float, day: Optional[int] = None) -> None:
         """Move a simulated clock (scenarios). A real clock cannot be moved."""
