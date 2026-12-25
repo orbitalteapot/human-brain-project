@@ -26,8 +26,9 @@ have seen what happened, never enough to have done anything about it.
 ``mirror_mark``        A mark is put on the being's forehead while it sleeps; in the morning it
                        stands in the hall with the mirror present or covered; a visible or a
                        sham (felt, unseen) mark. Records looks at itself and touches to the mark.
-``lookalike``          Its reflection and a person dressed exactly like it (who moves on its
-                       own) are both in view; the mark is on the being or on the look-alike.
+``lookalike``          Its reflection and a person dressed exactly like it, with its look (who
+                       moves on its own), are both in view; the mark is on the being or on the
+                       look-alike.
                        Records the contingency of each figure and the being's touches.
 ``film``               Someone puts a film from the owner's library on the television and
                        watches it with the being, which stands before the screen. Records what
@@ -523,7 +524,9 @@ class Lookalike(Scenario):
     def setup(self, world: World) -> None:
         s = stage(world, "lookalike")
         me = world.agent(self.being)
-        twin = world._spawn("Lumen", "person", height=me.height, color=me.color)
+        # Dressed exactly like it, and with its look (world/being.py): fair skin, blond hair,
+        # blue eyes, so nothing but how each moves tells the two apart.
+        twin = world._spawn("Lumen", "person", height=me.height, color=me.color, look=me.look)
         person = Person(world, twin, Character("Lumen", me.height, me.color, talks=False), 4242 + self.seed)
         twin.controller = person
         world.people[twin.id] = person

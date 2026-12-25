@@ -1,0 +1,98 @@
+"""How the being looks: fair skin, blond hair, blue eyes, by the owner's choice
+(``world/being.json``).
+
+The owner decided the character is from Norway, and the being looks it. Both worlds read
+the one file — the reference world here, the realistic world in
+``world/realistic/scripts/being.gd`` — so the being looks the same in either: drawn in its
+own eyes and in the mirror (``world/eyes.py``, ``humanoid.gd``), described to whoever sees
+it (``Seen.state["look"]``), and in the owner's view, the snapshots and the replays
+(``"look"`` beside its ``"color"``).
+
+    from world.being import load_look
+    look = load_look()               # world/being.json
+    look.words()                     # {'skin': 'fair', 'hair': 'blond', 'eyes': 'blue'}
+    look.skin_color                  # (0.96, 0.82, 0.74)
+
+The file names the look in words, and gives each word its colour, so the owner chooses
+"fair" and "blond", not numbers. The look is the human body's: a body whose file says
+``"look": "robot"`` (``optimus_like``) keeps its robot look, a white shell and a black face
+plate (``docs/body.md``). The people of the house keep their own looks; nothing here
+changes them. The look-alike of the ``lookalike`` scenario copies the being's.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Dict, Optional, Tuple, Union
+
+BEING_FILE = Path(__file__).with_name("being.json")
+PARTS = ("skin", "hair", "eyes")
+RGB = Tuple[float, float, float]
+
+
+@dataclass(frozen=True)
+class Look:
+    """Skin, hair and eyes: the words the owner chose and the colours they mean."""
+
+    skin: str = "fair"
+    hair: str = "blond"
+    eyes: str = "blue"
+    skin_color: RGB = (0.96, 0.82, 0.74)
+    hair_color: RGB = (0.88, 0.74, 0.46)
+    eye_color: RGB = (0.27, 0.5, 0.8)
+
+    def words(self) -> Dict[str, str]:
+        """What someone who sees it can say of it (``Seen.state["look"]``)."""
+        return {"skin": self.skin, "hair": self.hair, "eyes": self.eyes}
+
+    def colors(self) -> Dict[str, RGB]:
+        return {"skin": self.skin_color, "hair": self.hair_color, "eyes": self.eye_color}
+
+    def to_dict(self) -> Dict[str, object]:
+        """The words and their colours, as the snapshots and the owner's view carry it (the
+        colours as the file gives them, so both worlds write the same numbers)."""
+        return {**self.words(), "colors": {part: [float(c) for c in rgb] for part, rgb in self.colors().items()}}
+
+
+def _rgb(value, what: str) -> RGB:
+    if not isinstance(value, (list, tuple)) or len(value) != 3:
+        raise ValueError(f"{what}: a colour is [red, green, blue], each 0 to 1, not {value!r}")
+    rgb = tuple(float(c) for c in value)
+    if not all(0.0 <= c <= 1.0 for c in rgb):
+        raise ValueError(f"{what}: each of red, green and blue is 0 to 1, not {value!r}")
+    return rgb  # type: ignore[return-value]
+
+
+def load_look(path: Union[str, Path, None] = None) -> Look:
+    """The being's look in ``path`` (default ``world/being.json``); fair, blond and blue if
+    there is no file. A file that cannot be read, or a word it gives no colour, is an
+    error, not a quiet default: the owner chose this look."""
+    path = Path(path) if path is not None else BEING_FILE
+    if not path.exists():
+        return Look()
+    data = json.loads(path.read_text())
+    chosen = data.get("look") or {}
+    palette = data.get("colors") or {}
+    words, colors = {}, {}
+    for part in PARTS:
+        word = str(chosen.get(part, getattr(Look, part)))
+        known = palette.get(part) or {}
+        if word not in known:
+            raise ValueError(f"{path}: the being's {part} is {word!r}, which 'colors' does not give "
+                             f"(it gives {', '.join(sorted(k for k in known if k != 'about')) or 'none'})")
+        words[part] = word
+        colors[part] = _rgb(known[word], f"{path}: {part} {word!r}")
+    return Look(words["skin"], words["hair"], words["eyes"], colors["skin"], colors["hair"], colors["eyes"])
+
+
+def shown(agent) -> Optional[Look]:
+    """The look a body shows: its look (a being's, or a look-alike's copy of it), unless it
+    lives in a robot body, which keeps its robot look. None for anyone without one (the
+    people of the house, visitors)."""
+    look = getattr(agent, "look", None)
+    spec = getattr(agent, "spec", None)
+    if look is None or (spec is not None and getattr(spec, "look", "human") == "robot"):
+        return None
+    return look

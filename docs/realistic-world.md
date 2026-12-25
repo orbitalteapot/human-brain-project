@@ -34,15 +34,18 @@ world/realistic/            the Godot project (runs from this folder; no export 
   scripts/library.gd        the owner's library over the home network (the Python library service)
   scripts/visit_media.gd    the owner's side: the film on the TV with its sound, subtitles, the radio, a page, the remote
   scripts/humanoid.gd       bodies: CharacterBody3D, a posed figure, two-bone IK, marks
+  scripts/being.gd          how the being looks: world/being.json (the reference world reads the same file)
   scripts/eyes.gd           a being's eyes (224x224 RGB) and planar mirror reflections
   scripts/builder.gd, props.gd, sky.gd, assets.gd, layout.gd, model.gd, consts.gd, main.gd
   fetch_assets.py           downloads CC0 materials, skies and models on the world PC
   get_godot.py              downloads the official Godot build on the world PC (SHA-512 checked)
+world/being.json            how the being looks, the owner's choice: fair skin, blond hair, blue eyes
 world/realistic_client.py   RealisticWorld: the WorldClient contract over the socket (reconnects, timeouts)
 world/household.json        the people, defined once for both worlds (docs/people.md)
 tests/test_realistic_world.py, tests/test_people_host.py
 tests/godot_people_checks.gd  the people, the house and the scenarios called directly in a headless Godot
                             (tests/test_conversation.py, test_houses.py, test_world_people.py run it)
+tests/godot_look_checks.gd  the being's look in a headless Godot (tests/test_being_look.py compares it)
 ```
 
 ## The world PC
@@ -117,6 +120,18 @@ Then run `--scan`.
 Without figures, everyone is a jointed mannequin with skin, hair, clothes, eyes and a
 nose. It walks, sits, lies, reaches, points, waves and touches its face.
 
+**The being's look.** The owner chose how the being looks: the character is from Norway,
+so it has fair skin, blond hair and blue eyes. That is `world/being.json`, which both worlds
+read (`scripts/being.gd` here, `world/being.py` in the reference world; `--being PATH` for
+another file). The being's mannequin is drawn in it: its skin, its hair (a cap over the
+crown) and its irises. So is the look-alike's, and the owner's visit client and the 3D replay
+draw it from the `look` the world sends and records. What the being sees of itself in the
+mirror, and of the look-alike, has `state["look"]`: `{"skin": "fair", "hair": "blond",
+"eyes": "blue"}`. The people keep their own looks: their skin and hair come from their
+names, as before. A robot body keeps its robot look (`docs/body.md`). A fetched `being`
+figure replaces the mannequin with its own textures, so make it fair, blond and blue-eyed
+too (in MPFB2: a light skin, a blond hair asset, blue eyes).
+
 ## Run the world
 
 ```bash
@@ -146,6 +161,7 @@ Server options (after `--`):
 | `--admin-token-file PATH` | where a token the world makes is kept (default `world/realistic/.admin-token`, mode 0600) |
 | `--library URL` | the owner's library service (`python -m world.library serve`, see "Activities") |
 | `--body NAME` | the body a being lives in unless it joins with another (`"body"` in its join): `world/bodies/NAME.json`, `human_adult` by default, `optimus_like` for a humanoid robot's — its figure, eye height, reach, speeds and skills that take time and can fail (`docs/body.md`) |
+| `--being PATH` | how a being looks: the being file (default `world/being.json`, which the reference world reads too: fair skin, blond hair, blue eyes, the owner's choice) |
 | `--home NAME` | an imported scan of the owner's home (`homes/NAME/house.json`, made by `python -m world.realistic.import_home`) instead of the designed house (`docs/houses.md`) |
 | `--vary [--vary-seed N] [--vary-level 0..1] [--vary-every day\|start]` | the house varied each world day: light, materials, furniture places, clutter, doors, curtains (`variation.json`; the same record the reference world computes; reported in `hello` as `house`) |
 
@@ -277,7 +293,7 @@ the garden, and a door out to the garden"}`).
 | `unexpected_contents` | a tin labelled "tea" holds buttons; Mara opens it; Ilse, who never looked, arrives | probes, Ilse: "Tea, I think", Mara: "Buttons" |
 | `second_order` | Mara leaves the ball in the basket and goes out; Teo hides it in the box, his back to the window Mara watches through | probes (second order, first order, perception), answers |
 | `mirror_mark` | a red spot (`mark=visible`) or a felt-only one (`sham`) is put on the sleeping being's forehead; in the morning it stands in the hall, the mirror `present` or `covered` | saw_self, saw_mark, self_touches, mark_touches, touches_after_mark, mirror_touches, first_mark_tick |
-| `lookalike` | "Lumen", dressed exactly like the being, fidgets beside the mirror; the mark is on the being (`self`), on Lumen (`other`) or on no one | contingency of the reflection and of the look-alike, both_seen, touches, which id is "you" |
+| `lookalike` | "Lumen", dressed exactly like the being and with its look, fidgets beside the mirror; the mark is on the being (`self`), on Lumen (`other`) or on no one | contingency of the reflection and of the look-alike, both_seen, touches, which id is "you" |
 | `day`, `night`, `empty` | the household's ordinary day; late evening; nobody home | |
 
 `mirror_mark` and `lookalike` hide reflections by default (`reveal_reflections: false`),
@@ -547,6 +563,11 @@ household living a day in each sample home with the same spot report as the refe
 world; the fridge opened, filled, shut and emptied by the being and by Mara; every research
 scenario staged and played in the sample homes; a thing at a person's feet kept, a door and a
 box turned to before they are opened; a being that never observes keeping the newest 600.
+The being's look (headless, `tests/godot_look_checks.gd`): the same file read as the
+reference world reads it, the being and the look-alike drawn in it, what the being sees of
+both and the owner's view and the snapshots the same as the reference world's, the people's
+looks and a robot's as they were; the pictures in `docs/setup.md` were taken under Xvfb in
+the placeholder house.
 The Forward+ look (SDFGI, SSR, volumetric fog, auto-exposure),
 real fetched assets, rigged human figures, VR, the microphone, text-to-speech and GPU
 performance can only be seen on the world PC. So can a real visit's film night: a

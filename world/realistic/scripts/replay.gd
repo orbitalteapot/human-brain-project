@@ -475,7 +475,7 @@ func _make_body(id: String, a: Dictionary):
 		slot = being_slots.size()
 		being_slots[id] = slot
 	h.setup(id, who, kind, float(a.get("height", 170)) / 100.0, Color(float(col[0]), float(col[1]), float(col[2])), slot,
-		assets, figure)
+		assets, figure, {}, a.get("look", {}))      # the being's look as it was recorded (scripts/being.gd)
 	h.smooth_motion = true
 	add_child(h)
 	h.set_collision_enabled(false)

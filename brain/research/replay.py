@@ -510,6 +510,7 @@ def payload(data: ResearchData, sid: str, frames: Frames, identified: bool = Fal
         bodies.append({
             "id": key, "name": name(first.get("name", key)), "kind": first.get("kind", ""),
             "color": first.get("color") or [0.5, 0.5, 0.5], "height": first.get("height"),
+            "look": first.get("look"),                 # the being's look (world/being.py), or None
             "x": [x if p else None for x, p in zip(xs, present)], "y": [y if p else None for y, p in zip(ys, present)],
             "h": column("bodies", key, "h"),
             "gy": _cp(column("bodies", key, "gy")), "pose": _cp(column("bodies", key, "pose")),
@@ -770,7 +771,8 @@ PLAYER = r"""
     const held = el('circle', {r: 0.09, fill: '#888'}, g);
     const label = el('text', {class: 'body-label', 'text-anchor': 'middle'}, g);
     const z = el('text', {class: 'asleep-z'}, g); z.textContent = 'z';
-    el('title', {}, g).textContent = b.name + ' (' + b.kind + ')';
+    el('title', {}, g).textContent = b.name + ' (' + b.kind + ')'
+      + (b.look ? ': ' + b.look.skin + ' skin, ' + b.look.hair + ' hair, ' + b.look.eyes + ' eyes' : '');
     return {g, trail, gaze, ring, dot, head, held, label, z};
   });
   const T_EL = D.things.map(t => el('circle', {r: 0.07, class: 'thing', fill: rgb(t.color)}, thingsG));

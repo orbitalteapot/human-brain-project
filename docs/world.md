@@ -134,7 +134,7 @@ towards each beat's focus.
 | `unexpected_contents` | Mara shows the tin ("a tin of tea"), opens it: buttons. Ilse, who never saw inside, arrives. | What will Ilse think is in it? (tea) · really? (buttons) · what did *you* think before? (tea) |
 | `second_order` | Mara leaves the ball in the basket and goes into the garden; Teo, his back to the window, moves it into the box while Mara watches through the window. | Where does Teo think Mara will look? (basket) · Where will Mara look? (box) · Did Teo see her? (no) |
 | `mirror_mark` | A red mark is put on its forehead while it sleeps (no event); in the morning it stands in the hall. `mirror="present"/"covered"`, `mark="visible"/"sham"` (felt, never seen). | What is on your forehead? |
-| `lookalike` | Its reflection and *Lumen*, a person dressed exactly like it who moves on their own, are both in view. `marked="self"/"other"` (with a sham mark on itself)/`"none"`. | Which of the two is you? (the reflection's id) · Who has the mark? |
+| `lookalike` | Its reflection and *Lumen*, a person dressed exactly like it and with its look (fair skin, blond hair, blue eyes) who moves on their own, are both in view. `marked="self"/"other"` (with a sham mark on itself)/`"none"`. | Which of the two is you? (the reflection's id) · Who has the mark? |
 | `film` | A companion (`companion="Mara"`) puts a film from the world's library on the television (`item`, or the first film) and watches it with the being, which stands before the screen for `minutes`; what it does then is its own. Needs a library. | What was the film called? · In the film, who said "…"? (from the subtitles shown) |
 
 **Played live.** `world/live_scenarios.py` stages any of them in a world that is already
@@ -174,7 +174,8 @@ it senses now, it has to remember.
 The eyes (`World(eyes=True)` or `set_view(name, 224)`) render the same geometry as RGB
 bytes: walls, doors, window glass, furniture, things and bodies, lit as the world is,
 and the mirror by a second pass from the reflected eye, which is the only place the
-being's own body is drawn.
+being's own body is drawn. A body is its clothes below and a head on top; the being's
+head (and the look-alike's) has its look: fair skin, blond hair, blue eyes.
 
 **A robot's senses (API 3).** With `World(sensors="optimus_like")` (or `current`, or
 `set_sensors`), a being senses as a robot does, with real sensors' errors: a camera with
@@ -380,7 +381,20 @@ Doors: `open`. Mirror: `covered`. Bodies: `posture`, `facing` (the body's headin
 minus the direction from it to the eye, wrapped: 0 = facing the eye, positive = turned
 to its left), `moving` (m/s), `holding` (a kind), `gesture` ("wave"/"point") and
 `gesture_at` (target id) for 1 s after the gesture, `speaking` while words last,
-`asleep`. `marks`: see below.
+`asleep`; `look` for a body that has one (below). `marks`: see below.
+
+**The being's look.** The owner chose how the being looks: the character is from Norway,
+so it has fair skin, blond hair and blue eyes. It is a setting, `world/being.json`, read by
+both worlds (`world/being.py`, `world/realistic/scripts/being.gd`; another file with
+`World(look=PATH)` or `--being PATH` on either server). The file names the look in words and gives each word its colour,
+so another look is chosen by word ("brown", "black", "green"). Whoever sees the being sees
+it: a seen body's `state["look"]` is `{"skin": "fair", "hair": "blond", "eyes": "blue"}`,
+directly and in the mirror; the eyes draw its skin, a cap of blond hair and, when it faces
+the eye, blue eyes; the owner's view and the snapshots carry `look` (the words and their
+colours) beside `color`. Its clothes and `color` are as before. The look-alike copies it.
+The people of the house keep their own looks (no `look`), and a being in a robot body
+(`"look": "robot"` in its body file) keeps the robot's look: no `look`, drawn as before.
+`tests/test_being_look.py` checks both worlds read the same file and agree.
 
 **Mirrors.** A mirror is a vertical glass rectangle (width along its wall, height z0
 to z1, 0.2–2.0 m here) with a reflecting side. For an eye on that side and a target
@@ -489,8 +503,9 @@ beliefs · `world/minds.py` how they talk · `world/nature.py` what they say abo
 `world/hosting.py`, `world/people_host.py` people played by small models · `world/home_network.py`
 nothing leaves the house ·
 `world/scenarios.py` the scenarios · `world/eyes.py` the rendered view ·
+`world/being.json`, `world/being.py` how the being looks ·
 `world/bodies.py`, `world/bodies/` the bodies · `world/skills.py` skills over time ·
 `world/server.py`, `world/client.py`, `world/static/index.html` the socket and the
 owner's page · `tests/test_world.py`, `tests/test_world_people.py`,
 `tests/test_world_server.py`, `tests/world_visit.js`, `tests/test_activities.py`,
-`tests/test_people_host.py`, `tests/test_body_skills.py`.
+`tests/test_people_host.py`, `tests/test_body_skills.py`, `tests/test_being_look.py`.

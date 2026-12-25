@@ -7,7 +7,8 @@ Two pictures:
 
 * ``life-owner-view.png`` — the owner's view (the visit client, 1280x720): standing in the
   hall behind the being, which stands before the hall mirror; its reflection, with the red
-  spot on its forehead, looks back.
+  spot on its forehead, looks back. The being has the look in ``world/being.json`` (fair
+  skin, blond hair, blue eyes: the owner's choice).
 * ``life-eye-mirror.png`` — the being's own eyes at that moment (its rendered view, 512x512,
   what borrowed vision sends to DINOv2): itself in the glass, the mark on its forehead.
 
@@ -59,8 +60,28 @@ def launch(godot: str, args, xvfb: bool, log: Path) -> subprocess.Popen:
     if xvfb:
         command = (["xvfb-run", "-a", "-s", "-screen 0 1280x720x24"] + command
                    + ["--rendering-driver", "opengl3"])
+    # Its own process group: under xvfb-run, Godot and Xvfb are its children, and stopping
+    # it must stop them too (stop()).
     return subprocess.Popen(command + ["--"] + list(args), stdout=log.open("w"),
-                            stderr=subprocess.STDOUT)
+                            stderr=subprocess.STDOUT, start_new_session=True)
+
+
+def stop(process: subprocess.Popen) -> None:
+    """Stop a launched process and everything in its group (xvfb-run's Godot and Xvfb)."""
+    import signal
+
+    try:
+        os.killpg(process.pid, signal.SIGTERM)
+    except (ProcessLookupError, PermissionError):
+        return
+    try:
+        process.wait(10)
+    except subprocess.TimeoutExpired:
+        pass
+    try:
+        os.killpg(process.pid, signal.SIGKILL)          # whatever of the group is still there
+    except (ProcessLookupError, PermissionError):
+        pass
 
 
 def main(argv=None) -> int:
@@ -79,6 +100,7 @@ def main(argv=None) -> int:
     from PIL import Image
 
     godot = godot_binary()
+    args.out = args.out.resolve()            # the visit client works in the Godot project's folder
     args.out.mkdir(parents=True, exist_ok=True)
     port = free_port()
     logs = Path(os.environ.get("TMPDIR", "/tmp"))
@@ -109,6 +131,7 @@ def main(argv=None) -> int:
         # The owner walks in with the visit client and takes a picture after a few seconds;
         # the being keeps acting (lockstep: the world steps as it acts).
         shot = args.out / "life-owner-view.png"
+        shot.unlink(missing_ok=True)                    # "saved" only for a picture taken now
         key = logs / f"screenshot-owner-{port}.token"          # the owner joins with this run's admin token
         key.touch(mode=0o600)
         key.chmod(0o600)
@@ -130,12 +153,8 @@ def main(argv=None) -> int:
         world.close()
     finally:
         for process in (visit, server):
-            if process is not None and process.poll() is None:
-                process.terminate()
-                try:
-                    process.wait(10)
-                except subprocess.TimeoutExpired:
-                    process.kill()
+            if process is not None:
+                stop(process)
     return 0
 
 

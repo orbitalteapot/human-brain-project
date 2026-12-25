@@ -41,6 +41,8 @@ milliradians (integers), the clock in whole seconds since midnight::
                      "gy", "gp" (gaze yaw, pitch), "pose" (standing|sitting|lying|fallen), "asleep",
                      "hold" (a thing's id or null), "say" (speaking now), "gest", "at" (what a gesture
                      is at), "zone", "doing", "height", "color",
+                     "look" (a being, or its look-alike: {"skin", "hair", "eyes", "colors"},
+                     world/being.py; absent for anyone else and for a robot body),
                      "skill" (a being with a body file: the skill under way, "" for none; docs/body.md),
                      "bat" (a body with a battery: its charge, whole percent; docs/senses.md)}},
      "things": {id: {"kind", "x", "y", "z", "on", "by" (held by), "open", "lit", "full", "hidden", "color"}},
@@ -70,6 +72,8 @@ import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Tuple, Union
+
+from .being import shown as shown_look
 
 FORMAT = "hbp-world-snapshots"
 VERSION = 1
@@ -151,6 +155,9 @@ def state_of(world, variation: Optional[str] = None) -> Dict[str, Any]:
             "zone": world.place.zone_at(a.x, a.y) if a.present else "away",
             "doing": str(getattr(controller, "doing", "") or "") if controller is not None else "",
             "height": qp(a.height), "color": [round(float(c), 2) for c in a.color]}
+        look = shown_look(a)                                   # the being's look (world/being.py)
+        if look is not None:
+            bodies[a.id]["look"] = look.to_dict()
         if getattr(a, "spec", None) is not None:               # API 3: the skill under way
             bodies[a.id]["skill"] = a.skill.verb if a.skill is not None else ""
         senses = getattr(a, "senses", None)
