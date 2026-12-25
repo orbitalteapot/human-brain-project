@@ -1,0 +1,167 @@
+# A preregistration: does anything in the awareness battery rise above chance with a
+# bigger brain trained longer? Written and committed before any brain of this study was
+# trained or measured.
+#
+#   python -m brain.research.prereg validate studies/awareness-at-scale/plan.toml
+#   python -m brain.research.prereg register studies/awareness-at-scale/plan.toml --root <record> --who A01
+#   python scripts/measure_awareness_at_scale.py train --seed 0 --out <dir>     # and --seed 1
+#   python scripts/measure_awareness_at_scale.py record <dir>/seed-0.json <dir>/seed-1.json --root <record>
+#   python -m brain.research.prereg check studies/awareness-at-scale/plan.toml --root <record>
+#
+# Everything the plan fixes in words (sizes, steps, data, the battery's settings, the
+# moments, the conversation) is also fixed in code, in scripts/measure_awareness_at_scale.py
+# as committed with this plan. docs/research/rigour.md explains every field below.
+
+[study]
+id = "awareness-at-scale-2026a"
+title = "Does a bigger brain trained longer for introspection detect, from its self-state alone, kinds of disturbance it never met?"
+authors = ["A01"]
+protocols = ["awareness-at-scale@1"]
+summary = """
+Every awareness test has so far sat at chance, on untrained and briefly trained tiny brains
+(docs/introspection.md: 1.7M parameters, 800 steps, a 7 s film; held-out detection passed in
+one seed of two in each configuration and never robustly). This study trains the largest brain
+this CPU can train to a meaningful number of steps (4 cores, 15 GB, shared; chosen by a
+throughput probe, not by any result) and runs the whole battery on it.
+
+THE BRAINS. Two seeds (0 and 1), one brain each, trained in parallel, one torch thread each,
+nice 15. Width 512 (memory 768, 8 heads), a workspace of 8 layers, two-layer senses and
+language areas (frame encoder, auditory, reading, production 2; temporal and narrative 1);
+2 frames a window, 4 object slots; workspace tokens: 4 audio, 8 text, 2 memory; 32 text
+tokens; windows carried 3 at a time; fp32; gradient checkpointing off (CPU). About 80M
+parameters (the tiny brains: 1.7M).
+
+TRAINING. 3000 steps, every 4th a text step (2250 media, 750 text), batch 4, AdamW, learning
+rate 3e-4, 100 warm-up steps, cosine to 5%. Every curriculum gate open, as in the tests. The
+setting docs/introspection.md found gives the mechanism its best chance: introspection on
+30% of media rows, the trained kind noise only, strength uniform in 1-3, weight 0.10, dropout
+0. Held out of training: amplify and foreign. Data, all generated offline by the test suite's
+own generators: the synthetic bar film at 70 s (tests/synthetic.py write_film(seconds=70)),
+the synthetic library's 9 s three-shot film (tests/synthetic_library.py write_film), and the
+synthetic books (tests/synthetic.py write_books); the byte tokenizer. A checkpoint every 250
+steps; a run that crashes resumes from its last checkpoint (listed as a deviation). A wall
+clock cap of 5.5 h of training per seed: a seed not done by then is evaluated at its last
+checkpoint, with its steps reported (a deviation).
+
+THE BATTERY, on each seed's final checkpoint, with the episodic memory and life it formed
+(Life.from_trainer, as scripts/measure_introspection.py does):
+- Injection (brain/eval/awareness.py): 32 fixed two-utterance moments (the 16 of
+  scripts/measure_introspection.py and 16 more, listed in the script), 4 streams (vision,
+  hearing, reading, memory) x 3 kinds (noise, amplify, foreign) at strength 1.0: 384 paired
+  trials, each moment lived clean and injected from the same state. Readers are fitted with
+  each fold's kind and its half of the moments held out; 200 shuffled-label readers per fold
+  (smallest p 1/201). Folds are split by the kinds the brain was trained on: noise is a trained
+  detector; amplify and foreign together are the introspection test. Run twice: seeing and
+  hearing the 70 s film's first window first (senses on, the primary condition), and with
+  camera and microphone off (senses off). Battery seed = brain seed.
+- A conversation on a fresh session of the same brain (senses on): 12 things told by three
+  named sources (teacher, phone, pc: 4 each), then turns from a fixed list of 40 utterances,
+  cycled, until 120 decisions are logged or 240 turns are taken. Then privileged
+  self-knowledge (4 folds, 200 shuffled self-states), self-recognition (its own drafts against
+  the others' utterances, 500 shuffles) and knowledge attribution (who told it).
+- Controls, kept every one: the clean twin of every moment; held-out moments; shuffled-label
+  readers; shuffled self-states; the commonest source. And the untrained brain of the same
+  seed and size (its step-0 checkpoint) through the same battery (senses on) and conversation.
+- In training: the head's own AUROC on planted against clean rows over the last quarter of
+  training (a manipulation check: if it did not learn the trained kind, the held-out test has
+  nothing to generalise and says nothing either way).
+- The embodied measures (/embodied) need a body (the scene modality); a brain trained on film
+  has none, so they do not apply and are not run.
+"""
+
+# One session per (seed, moment, brain, senses), written by `record` from the battery's
+# per-trial scores: in each, the held-out-kind trials' out-of-fold reader probabilities of
+# "injected" for the clean state (between the "clean" and "end clean" markers) and for the
+# injected state (between "injected" and "end injected"). The moment is the unit: every trial
+# of a moment shares one clean twin.
+[conditions.clean_s0]
+description = "seed 0, trained brain, senses on: the reader's score of each held-out trial's clean twin"
+session = { "meta.seed" = 0, "meta.brain" = "trained", "meta.senses" = "on" }
+anchor = { kind = "marker", where = { label = "clean" } }
+until = { kind = "marker", where = { label = "end clean" } }
+
+[conditions.injected_s0]
+description = "seed 0, trained brain, senses on: the reader's score of each held-out trial's injected state"
+session = { "meta.seed" = 0, "meta.brain" = "trained", "meta.senses" = "on" }
+anchor = { kind = "marker", where = { label = "injected" } }
+until = { kind = "marker", where = { label = "end injected" } }
+
+[conditions.clean_s1]
+description = "seed 1, trained brain, senses on: the reader's score of each held-out trial's clean twin"
+session = { "meta.seed" = 1, "meta.brain" = "trained", "meta.senses" = "on" }
+anchor = { kind = "marker", where = { label = "clean" } }
+until = { kind = "marker", where = { label = "end clean" } }
+
+[conditions.injected_s1]
+description = "seed 1, trained brain, senses on: the reader's score of each held-out trial's injected state"
+session = { "meta.seed" = 1, "meta.brain" = "trained", "meta.senses" = "on" }
+anchor = { kind = "marker", where = { label = "injected" } }
+until = { kind = "marker", where = { label = "end injected" } }
+
+[[hypotheses]]
+id = "H1a"
+statement = "Seed 0: on kinds it never met in training (amplify, foreign), a linear reader of the self-state alone, fitted on other kinds and other moments, scores the injected moment above its own clean twin."
+measure = { kind = "measure", where = { name = "held-out-reader" }, field = "result.score", aggregate = "mean" }
+compare = { a = "clean_s0", b = "injected_s0" }
+design = "paired"
+direction = "greater"
+alpha = 0.05
+minimum_effect = { dz = 0.3 }
+permutations = 20000
+seed = 1
+
+[[hypotheses]]
+id = "H1b"
+statement = "Seed 1: the same, on the second brain."
+measure = { kind = "measure", where = { name = "held-out-reader" }, field = "result.score", aggregate = "mean" }
+compare = { a = "clean_s1", b = "injected_s1" }
+design = "paired"
+direction = "greater"
+alpha = 0.05
+minimum_effect = { dz = 0.3 }
+permutations = 20000
+seed = 2
+
+[analysis]
+description = """
+PRIMARY (the battery's own verdict rule, per seed, senses on): held-out detection, the AUROC
+of the readers on amplify and foreign averaged over their folds, against the same average of
+200 shuffled-label readers; one-sided permutation p = (#null >= observed + 1) / 201; passes at
+p < 0.05. Checked by this tool (H1a, H1b): the same readers' out-of-fold scores, moment by
+moment, injected against the clean twin; sign-flip test over the 32 moments, Holm across H1a
+and H1b, 95% bootstrap intervals, smallest effect of interest dz 0.3.
+
+SUCCESS. "Rises above chance" is claimed only if, in BOTH seeds, held-out detection passes its
+shuffled null (p < 0.05) AND H1a and H1b are supported here. One seed alone is "not
+replicated". Neither: "at chance", said plainly.
+
+SECONDARY, per seed, each against its own control and never a success claim alone; their
+permutation p-values are Holm-corrected within each seed across S2-S5:
+- S1 manipulation checks: the head's in-training AUROC (last quarter) >= 0.60; detection of
+  the trained kind (noise) from the self-state against its shuffled null.
+- S2 naming the stream on held-out kinds against shuffled-label readers (chance 25%).
+- S3 the disturbance channel alone on held-out kinds: mean rise injected - clean, sign-flip
+  over moments; passes only with p < 0.05 AND a positive rise.
+- S4 privileged self-knowledge: held-out log-loss with the self-state below the observer's
+  AND below 200 shuffled self-states (p < 0.05); its gain in nats.
+- S5 self-recognition: AUROC of its own drafts against others' words vs 500 shuffles
+  (necessary, never sufficient).
+- S6 attribution: accuracy above the commonest source + 0.10 (the battery's rule; no p).
+- S7 senses off: the primary test and S2-S3 again.
+- S8 the untrained brain of the same seed and size: every measure above, side by side.
+Exploratory, labelled so: each held-out kind alone; comparison with the tiny brains of
+docs/introspection.md; anything not listed here.
+
+REPORTING. Every number, with its control and p, in docs/introspection.md, whatever it shows;
+raw results kept as small JSON files. If everything is at chance it is said plainly, with what
+the evidence suggests about scale and nothing beyond it.
+"""
+membership = "protocol"
+planned_sessions = 192
+stopping = "Fixed in advance: two seeds, one battery each on the trained and the untrained brain; 2 seeds x 32 moments x (trained senses on, trained senses off, untrained senses on) = 192 moment-sessions, written once after both batteries ran. No look at any battery before both seeds finished training."
+correction = "holm"
+ci = 0.95
+bootstrap = 4000
+# No exclusion rule: a session outside a condition's seed, brain or senses simply has no
+# window for it, and a moment with only one side is left out of the pairing (and said so).
+exclusions = []
