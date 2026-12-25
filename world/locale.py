@@ -23,7 +23,7 @@ import json
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
-from typing import Dict, List, Optional, Union
+from typing import Dict, List, Optional, Tuple, Union
 
 try:
     from zoneinfo import ZoneInfo
@@ -32,10 +32,26 @@ except ImportError:  # pragma: no cover — Python 3.9+ has it
 
 LOCALE_FILE = Path(__file__).with_name("locale.json")
 
+#: Oslo's climate by month, January first: the mean daily lowest and highest temperature
+#: (°C) and the precipitation (mm). About the Norwegian Meteorological Institute's
+#: 1991-2020 normals for Oslo-Blindern, rounded (check them at seklima.met.no). The
+#: seasons (world/seasons.py) are made from these; world/locale.json can give another
+#: place's.
+OSLO_MIN_C = (-4.7, -4.8, -2.3, 1.4, 6.0, 10.2, 12.9, 12.1, 8.2, 3.7, -0.1, -3.9)
+OSLO_MAX_C = (0.1, 0.9, 4.8, 10.6, 16.0, 19.9, 22.3, 20.9, 16.0, 9.6, 4.4, 0.9)
+OSLO_PRECIPITATION_MM = (63.0, 46.0, 46.0, 47.0, 66.0, 80.0, 87.0, 103.0, 86.0, 96.0, 89.0, 66.0)
+
 
 @dataclass(frozen=True)
 class Locale:
-    """The country and place the house is in, where the sun is, and its time zone."""
+    """The country and place the house is in, where the sun is, its time zone and its
+    climate.
+
+    ``utc_offset_hours`` and ``summer_time`` say the zone's rule as Godot keeps it (it has
+    no zone database): the standard offset from UTC, and ``"eu"`` for the European Union's
+    summer time (the last Sunday of March to the last Sunday of October, changing at 01:00
+    UTC) or ``""`` for none. Python takes the zone database's word (``timezone``) and
+    falls back to the rule; tests/test_seasons.py checks the two agree."""
 
     country: str = "Norway"
     place: str = "Oslo"
@@ -43,20 +59,49 @@ class Locale:
     longitude: float = 10.75
     timezone: str = "Europe/Oslo"
     language: str = "English"
+    utc_offset_hours: float = 1.0
+    summer_time: str = "eu"
+    min_c: Tuple[float, ...] = OSLO_MIN_C
+    max_c: Tuple[float, ...] = OSLO_MAX_C
+    precipitation_mm: Tuple[float, ...] = OSLO_PRECIPITATION_MM
 
     def zone(self) -> Optional[dt.tzinfo]:
         if ZoneInfo is None:
             return None
         try:
             return ZoneInfo(self.timezone)
-        except Exception:  # noqa: BLE001 — no tz database: the machine's own time
+        except Exception:  # noqa: BLE001 — no tz database: the file's rule
             return None
 
     def now(self) -> dt.datetime:
-        """The time there now (aware, in its zone; the machine's local time if the zone
-        database is missing)."""
+        """The time there now (aware, in its zone), whatever zone this machine keeps."""
+        return self.at(dt.datetime.now(dt.timezone.utc))
+
+    def at(self, instant: dt.datetime) -> dt.datetime:
+        """The house's time at ``instant`` (aware, or naive UTC): aware, in its zone (the
+        file's rule when there is no zone database)."""
+        if instant.tzinfo is None:
+            instant = instant.replace(tzinfo=dt.timezone.utc)
         zone = self.zone()
-        return dt.datetime.now(zone) if zone is not None else dt.datetime.now()
+        if zone is not None:
+            return instant.astimezone(zone)
+        offset = rule_offset_at(self, instant)
+        return instant.astimezone(dt.timezone(dt.timedelta(hours=offset)))
+
+    def wall_now(self) -> dt.datetime:
+        """The house's wall clock now, naive: what the clock on its kitchen wall says."""
+        return self.now().replace(tzinfo=None)
+
+    def utc_offset(self, day: dt.date, hours: float) -> float:
+        """The house's offset from UTC (hours) when its wall clock says ``hours`` on
+        ``day``. In the hour summer time skips, the offset before it; in the hour it
+        repeats, summer time's (the zone database's ``fold=0``)."""
+        zone = self.zone()
+        if zone is None:
+            return rule_offset(self, day, hours)
+        seconds = int(round(min(max(hours, 0.0), 24.0) * 3600.0))
+        wall = dt.datetime.combine(day, dt.time()) + dt.timedelta(seconds=seconds)
+        return wall.replace(tzinfo=zone).utcoffset().total_seconds() / 3600.0
 
     def today(self) -> dt.date:
         return self.now().date()
@@ -79,7 +124,48 @@ def load_locale(path: Union[str, Path, None] = None) -> Locale:
             known[name] = float(known[name])
             if not -90.0 <= known[name] <= 180.0:
                 raise ValueError(f"{path}: {name} {known[name]} is not on the earth")
+    if "utc_offset_hours" in known:
+        known["utc_offset_hours"] = float(known["utc_offset_hours"])
+    climate = data.get("climate", {})
+    for name in ("min_c", "max_c", "precipitation_mm"):
+        if name in climate:
+            months = tuple(float(v) for v in climate[name])
+            if len(months) != 12:
+                raise ValueError(f"{path}: climate.{name} needs twelve months, not {len(months)}")
+            known[name] = months
     return Locale(**known)
+
+
+# ------------------------------------------------------------- the clock's rule
+def _last_sunday(year: int, month: int) -> dt.date:
+    """The last Sunday of ``month`` (March or October)."""
+    last = dt.date(year, month + 1, 1) - dt.timedelta(days=1)
+    return last - dt.timedelta(days=(last.weekday() + 1) % 7)
+
+
+def rule_offset(locale: Locale, day: dt.date, hours: float) -> float:
+    """The offset from UTC by the file's rule, for a wall-clock time there (as
+    ``Locale.utc_offset``; scripts/seasons.gd keeps the house's clock with this)."""
+    base = float(locale.utc_offset_hours)
+    if locale.summer_time != "eu":
+        return base
+    # The change is at 01:00 UTC: at base + 1 on the wall in March (02:00 in Oslo, which
+    # jumps to 03:00), at base + 2 in October (03:00, back to 02:00).
+    spring, autumn = _last_sunday(day.year, 3), _last_sunday(day.year, 10)
+    after_spring = day > spring or (day == spring and hours >= base + 2.0)
+    before_autumn = day < autumn or (day == autumn and hours < base + 2.0)
+    return base + 1.0 if after_spring and before_autumn else base
+
+
+def rule_offset_at(locale: Locale, instant: dt.datetime) -> float:
+    """The offset from UTC by the file's rule at an instant (aware, or naive UTC)."""
+    utc = (instant.astimezone(dt.timezone.utc) if instant.tzinfo is not None else instant).replace(tzinfo=None)
+    base = float(locale.utc_offset_hours)
+    if locale.summer_time != "eu":
+        return base
+    spring = dt.datetime.combine(_last_sunday(utc.year, 3), dt.time(1))
+    autumn = dt.datetime.combine(_last_sunday(utc.year, 10), dt.time(1))
+    return base + 1.0 if spring <= utc < autumn else base
 
 
 # ------------------------------------------------------------------ the year in Norway
@@ -180,3 +266,47 @@ def season(day: dt.date, locale: Optional[Locale] = None) -> str:
     if locale is not None and locale.latitude < 0:
         index = (index + 2) % 4
     return names[index]
+
+
+# ------------------------------------------------------------------ the flag days
+#: Norway's official flag days (offisielle flaggdager) on fixed dates: (month, day,
+#: English, Norwegian). The royal birthdays are those of today's royal family.
+FLAG_DAYS = (
+    (1, 1, "New Year's Day", "første nyttårsdag"),
+    (1, 21, "Princess Ingrid Alexandra's birthday", "prinsesse Ingrid Alexandras fødselsdag"),
+    (2, 6, "Sámi National Day", "samefolkets dag"),
+    (2, 21, "King Harald V's birthday", "kong Harald Vs fødselsdag"),
+    (5, 1, "Labour Day", "offentlig høytidsdag"),
+    (5, 8, "Liberation Day", "frigjøringsdagen"),
+    (5, 17, "Constitution Day", "grunnlovsdagen"),
+    (6, 7, "Union Dissolution Day", "unionsoppløsningen"),
+    (7, 4, "Queen Sonja's birthday", "dronning Sonjas fødselsdag"),
+    (7, 20, "Crown Prince Haakon's birthday", "kronprins Haakons fødselsdag"),
+    (7, 29, "Olsok", "olsokdagen"),
+    (8, 19, "Crown Princess Mette-Marit's birthday", "kronprinsesse Mette-Marits fødselsdag"),
+    (12, 25, "Christmas Day", "første juledag"),
+)
+
+
+def flag_days(year: int) -> Dict[dt.date, Tuple[str, str]]:
+    """Every flag day of ``year``: ``{date: (English, Norwegian)}``. Besides the fixed
+    dates, Easter Sunday and Whit Sunday, and the day of the Storting election: by custom
+    the second Monday of September, every four years from 2021 (the King in Council sets
+    it; a year that sets another day needs it here)."""
+    e = easter(year)
+    days = {dt.date(year, m, d): (english, norwegian) for m, d, english, norwegian in FLAG_DAYS}
+    days[e] = ("Easter Sunday", "første påskedag")
+    days[e + dt.timedelta(days=49)] = ("Whit Sunday", "første pinsedag")
+    if year >= 2021 and (year - 2021) % 4 == 0:
+        days[_nth_monday(year, 9, 2)] = ("Storting election day", "dagen for stortingsvalg")
+    return days
+
+
+def flag_day(day: dt.date) -> Optional[Tuple[str, str]]:
+    """``(English, Norwegian)`` if ``day`` is a flag day in Norway, else None."""
+    return flag_days(day.year).get(day)
+
+
+def _nth_monday(year: int, month: int, n: int) -> dt.date:
+    first = dt.date(year, month, 1)
+    return first + dt.timedelta(days=(0 - first.weekday()) % 7 + 7 * (n - 1))

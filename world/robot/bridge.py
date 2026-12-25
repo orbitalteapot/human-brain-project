@@ -89,6 +89,14 @@ PAST = {"walk_to": "you arrived at {what}", "grasp": "you took hold of {what}",
         "gesture": "you {gesture}"}
 
 
+def _house_now() -> dt.datetime:
+    """The house's wall clock (world/locale.json: Europe/Oslo), whatever zone the robot's
+    computer keeps: its night is the house's night, as in the worlds."""
+    from world.locale import load_locale
+
+    return load_locale().wall_now()
+
+
 class RobotWorld(WorldClient):
     """A robot body as a world. ``driver``: the body; ``safety``: a ``SafetyLayer``, or
     the ``SafetyConfig`` to build one with (default: ``world/robot/safety.toml``);
@@ -145,7 +153,7 @@ class RobotWorld(WorldClient):
         self.tick = 0
         self.joined = False
         self.sensing: Optional[Sensing] = None
-        self.started = dt.date.today()
+        self.started = _house_now().date()
         self.sent: Deque[Tuple[int, Action, List[Skill]]] = deque(maxlen=500)   # the chain, for tests
         self._heard: List[Heard] = []
         self._sounds: List[Sound] = []
@@ -494,7 +502,7 @@ class RobotWorld(WorldClient):
         body = self._body(sensing)
         clock, day = sensing.clock, sensing.day
         if clock is None:
-            now = dt.datetime.now()
+            now = _house_now()                     # the house's clock, as the worlds keep it
             clock = now.hour + now.minute / 60.0 + now.second / 3600.0
             day = (now.date() - self.started).days + 1
         heard, self._heard = self._heard, []

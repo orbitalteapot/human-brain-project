@@ -26,6 +26,7 @@ const Assets = preload("res://scripts/assets.gd")
 const Props = preload("res://scripts/props.gd")
 const Humanoid = preload("res://scripts/humanoid.gd")
 const SkyScript = preload("res://scripts/sky.gd")
+const Seasons = preload("res://scripts/seasons.gd")
 const Eyes = preload("res://scripts/eyes.gd")
 const M = preload("res://scripts/model.gd")
 const SUFFIX := ".jsonl.gz"
@@ -123,8 +124,8 @@ func _ready() -> void:
 	builder.build(self, layout, assets, quality != "low")
 	sky = SkyScript.new()
 	add_child(sky)
-	sky.setup(assets, quality, str(options.get("sun", "reference")), float(options.get("latitude", 59.9)),
-		float(options.get("longitude", 10.7)))
+	sky.setup(assets, quality, str(options.get("sun", "reference")), float(options.get("latitude", Seasons.locale()["latitude"])),
+		float(options.get("longitude", Seasons.locale()["longitude"])))
 	sky.builder = builder
 	_make_camera()
 	_make_ui()
@@ -376,7 +377,14 @@ func _apply(t: float, jumped: bool) -> void:
 	var hours := float(env.get("clock", 43200)) / 3600.0
 	var doy := Time.get_datetime_dict_from_unix_time(int(t))
 	var day_of_year := int((t - Time.get_unix_time_from_datetime_dict({"year": doy["year"], "month": 1, "day": 1})) / 86400.0) + 1
-	sky.update(hours, day_of_year, bool(env.get("rain", false)))
+	var dated := str(env.get("date", ""))             # a world with a date: its sun, its snow, its flag
+	if dated != "":
+		sky.model = "solar"
+		sky.date = dated
+		day_of_year = Seasons.day_of_year(dated)
+	sky.update(hours, day_of_year, bool(env.get("rain", false)) or bool(env.get("snowing", false)))
+	builder.set_season({"date": dated, "snow_cm": float(env.get("snow_cm", 0.0)), "snowing": bool(env.get("snowing", false)),
+		"flag": bool(env.get("flag", false)), "flag_day": dated != "" and not Seasons.Calendar.flag_day(dated).is_empty()})
 	for id in state.get("doors", {}):
 		var open: bool = bool(state["doors"][id].get("open", false))
 		if builder.doors.has(id) and bool(builder.doors[id].get("is_open", not open)) != open:

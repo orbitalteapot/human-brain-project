@@ -68,7 +68,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--journal", type=Path, default=None,
                         help="default: <corpora>/text/learned/journal.txt, as talk.py writes it")
     parser.add_argument("--state", type=Path, default=Path("checkpoints/mind.state"))
-    parser.add_argument("--window", default="01:00-05:00", help="local time, HH:MM-HH:MM")
+    parser.add_argument("--window", default="01:00-05:00", help="the house's local time (world/locale.json), HH:MM-HH:MM")
     parser.add_argument("--wait", action="store_true", help="wait for the window to open")
     parser.add_argument("--batch-size", type=int, default=4)
     parser.add_argument("--max-forgetting", type=float, default=0.02)

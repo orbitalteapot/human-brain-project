@@ -31,8 +31,12 @@ bad dream does not cost the morning.
 **Every night is remembered** — in its autobiography, with what each phase did, so the
 self knows it slept and what changed in it.
 
-The window is the machine's local time; ``Window("01:00", "05:00")`` by default and any
-other the owner sets. A window may cross midnight (``23:30``–``04:00``).
+The window is the house's local time (``world/locale.json``: Europe/Oslo, summer time
+included), whatever zone the machine keeps: ``house_clock``. ``Window("01:00", "05:00")``
+by default and any other the owner sets. A window may cross midnight (``23:30``–``04:00``).
+Its length is real time: the night the clocks go forward (late March) has three hours
+between 01:00 and 05:00, the night they go back (late October) five, and each phase's
+budget is cut from what is really left.
 """
 
 from __future__ import annotations
@@ -49,6 +53,37 @@ MARGIN_MINUTES = 15.0
 #: Short phases run first when a caller provides them, outside the default order: the
 #: diary is written about the day before the night changes anything (brain/memory/diary.py).
 EARLY_PHASES: Tuple[Tuple[str, float], ...] = (("diary", 0.02),)
+
+
+def house_clock() -> dt.datetime:
+    """The house's local time now (aware, in its zone): the clock the night is kept by,
+    and the world's real clock too (``world.locale``)."""
+    from world.locale import load_locale
+
+    return load_locale().now()
+
+
+def house_time(timestamp: float) -> dt.datetime:
+    """The house's local time at a Unix time (aware)."""
+    from world.locale import load_locale
+
+    return load_locale().at(dt.datetime.fromtimestamp(float(timestamp), dt.timezone.utc))
+
+
+def minutes_between(earlier: dt.datetime, later: dt.datetime) -> float:
+    """Real minutes from ``earlier`` to ``later``. Aware times are counted in UTC: an
+    aware datetime's own arithmetic counts wall time within its zone, so across a change
+    of summer time it would be an hour out."""
+    if earlier.tzinfo is not None and later.tzinfo is not None:
+        earlier, later = earlier.astimezone(dt.timezone.utc), later.astimezone(dt.timezone.utc)
+    return (later - earlier).total_seconds() / 60.0
+
+
+def later_by(when: dt.datetime, minutes: float) -> dt.datetime:
+    """``when`` plus real minutes (in its own zone again, if it is aware)."""
+    if when.tzinfo is None:
+        return when + dt.timedelta(minutes=minutes)
+    return (when.astimezone(dt.timezone.utc) + dt.timedelta(minutes=minutes)).astimezone(when.tzinfo)
 
 
 @dataclass(frozen=True)
@@ -76,16 +111,17 @@ class Window:
         return start <= t < end if start < end else (t >= start or t < end)
 
     def closes(self, now: dt.datetime) -> dt.datetime:
-        """When the window that ``now`` is in (or the next one) closes."""
+        """When the window that ``now`` is in (or the next one) closes: on the wall clock
+        of ``now``'s zone (an aware ``now`` gives an aware time in the same zone)."""
         start, end = self._times()
-        close = dt.datetime.combine(now.date(), end)
+        close = dt.datetime.combine(now.date(), end, tzinfo=now.tzinfo)
         if close <= now:
             close += dt.timedelta(days=1)
         return close
 
     def opens(self, now: dt.datetime) -> dt.datetime:
         start, _ = self._times()
-        opening = dt.datetime.combine(now.date(), start)
+        opening = dt.datetime.combine(now.date(), start, tzinfo=now.tzinfo)
         if opening <= now:
             opening += dt.timedelta(days=1)
         return opening
@@ -115,7 +151,7 @@ Phase = Callable[[float], Dict[str, object]]   # minutes -> report with "summary
 def run_night(phases: Dict[str, Phase], window: Window, *,
               order: Sequence[Tuple[str, float]] = DEFAULT_PHASES,
               margin: float = MARGIN_MINUTES,
-              clock: Callable[[], dt.datetime] = dt.datetime.now,
+              clock: Callable[[], dt.datetime] = house_clock,
               log: Callable[[str], None] = print) -> NightReport:
     """Run the night's phases inside the window. ``phases`` maps a name to a callable
     taking its time budget in minutes; a name without one is skipped and says why."""
@@ -127,10 +163,10 @@ def run_night(phases: Dict[str, Phase], window: Window, *,
         report.phases.append({"phase": "night", "minutes": 0.0,
                               "summary": f"not inside {window}; it sleeps at night"})
         return report
-    deadline = window.closes(began) - dt.timedelta(minutes=margin)
+    deadline = later_by(window.closes(began), -margin)
     remaining_shares = [share for _, share in order]
     for index, (name, share) in enumerate(order):
-        left = (deadline - clock()).total_seconds() / 60.0
+        left = minutes_between(clock(), deadline)
         weight = share / max(sum(remaining_shares[index:]), 1e-9)
         budget = left * weight
         if budget < 1.0:
@@ -141,7 +177,7 @@ def run_night(phases: Dict[str, Phase], window: Window, *,
         if run is None:
             report.phases.append({"phase": name, "minutes": 0.0, "summary": "not part of this brain yet"})
             continue
-        log(f"[night] {name}: {budget:.0f} min (until {(clock() + dt.timedelta(minutes=budget)).strftime('%H:%M')})")
+        log(f"[night] {name}: {budget:.0f} min (until {later_by(clock(), budget).strftime('%H:%M')})")
         started = time.monotonic()
         try:
             result = dict(run(budget) or {})
@@ -213,11 +249,11 @@ def connect_phase(trainer, journal, corpus, **options) -> Optional[Phase]:
     return run
 
 
-def wait_for(window: Window, clock: Callable[[], dt.datetime] = dt.datetime.now,
+def wait_for(window: Window, clock: Callable[[], dt.datetime] = house_clock,
              sleep: Callable[[float], None] = time.sleep, log: Callable[[str], None] = print) -> None:
     now = clock()
     if window.contains(now):
         return
     opening = window.opens(now)
     log(f"Waiting until {opening.strftime('%H:%M')} to sleep.")
-    sleep(max((opening - now).total_seconds(), 0.0))
+    sleep(max(minutes_between(now, opening) * 60.0, 0.0))

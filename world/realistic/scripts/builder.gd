@@ -716,6 +716,14 @@ func _scenery() -> void:
 		i += 1
 
 
+var season: Dictionary = {}        # what the garden looks like now (set_season)
+
+
+func set_season(view: Dictionary) -> void:
+	# Snow in the garden, the tree as the year has it, the flag up or down (visual only).
+	season = view
+
+
 func _probes() -> void:
 	for zone in layout.zones:
 		if not bool(zone.get("indoor", false)):

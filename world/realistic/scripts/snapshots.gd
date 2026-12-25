@@ -140,6 +140,7 @@ func state() -> Dictionary:
 	var tick: int = world.tick
 	var env := {"clock": int(round(fmod(world.seconds(), 86400.0))) % 86400, "day": world.day(),
 		"sun": roundi(world.sun() * 100.0), "rain": world.raining(), "var": _house_key}
+	env.merge(world.season_state())              # a world with a date: snow, the air, the flag
 	var bodies := {}
 	for a in world.agents.values():
 		var doing := ""

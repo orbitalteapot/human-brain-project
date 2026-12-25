@@ -103,7 +103,8 @@ static func styled(world) -> void:
 		if light != null:
 			light.light_color = lamp_tint
 			light.light_energy = 1.4 * intensity
-	world.sky.update(world.clock(), world.day_of_year(), world.raining())
+	world.update_sky()
+	world.builder.set_season(world.season_view())   # snow, the tree, the flag (visual)
 
 
 static func logged(world) -> void:

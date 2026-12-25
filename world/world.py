@@ -31,7 +31,7 @@ from typing import Callable, Deque, Dict, Iterable, List, Optional, Tuple
 
 import numpy as np
 
-from . import sensing
+from . import seasons, sensing
 from .api import TICK_SECONDS, VERBS, Action, Body, Heard, Observation, Seen, Sound, WorldClient
 from .bodies import BodySpec, load_body, object_info
 from .body import FACE_PLACES, Mark, Needs
@@ -237,8 +237,10 @@ class World(WorldClient):
     ----------
     seed: all chance in the world (people's small variations, stumbling) comes from it.
     clock: ``"sim"`` — time moves ``TICK_SECONDS`` per tick from ``start`` on ``day``;
-        ``"real"`` — the time of day is the machine's local clock (``now`` overrides it),
-        so night in the world is the being's real night.
+        ``"real"`` — the time of day is the house's own clock (``world/locale.json``:
+        Europe/Oslo, summer time included, whatever zone the machine keeps; ``now``
+        overrides it with a naive wall-clock time), so night in the world is the being's
+        real night.
     people: the household (Mara, Teo, Ilse and Nell, the housemate) with their
         routines; ``False`` for an empty house; or a list of ``people.Character``.
     household: the household file (``world/household.json`` by default): role cards,
@@ -249,7 +251,8 @@ class World(WorldClient):
         the reflection keeps the thing's id. ``False`` makes a reflection look like any
         other thing (an opaque id of its own, ``reflection`` false): telling a
         reflection from a body is then the being's to work out.
-    weather: rain some days (sound, less light, colder outside).
+    weather: rain some days (sound, less light, colder outside); in a world with a date,
+        snow when it is cold there (``world/seasons.py``).
     mind: how people talk (``minds.TemplateMind`` by default; ``minds.LLMMind`` or a
         callable for open conversation).
     library: the owner's films, books and music (``world.library.Library``) for the
@@ -264,6 +267,14 @@ class World(WorldClient):
         name such as ``"optimus_like"``, or a sensors section); None for the ideal senses
         of API 1-2. ``set_sensors`` changes one being's, ``set_depth`` asks for depth.
     depth: API 3 — every being that joins (with eyes) is given a depth image too.
+    date: a simulated clock's first date ("2027-01-15" or a date). A world with a date (a
+        real clock always has one) lives the year where the house is (``world/seasons.py``):
+        the sun stands where it does there that day, the garden is as cold as it usually is
+        then, snow lies after cold weeks, and the flag flies on flag days. Without one, the
+        reference day, as before.
+    locale: where the house is (``world/locale.py``; ``world/locale.json`` by default).
+    sun: ``"auto"`` (the real sun with a date, the reference day without), ``"reference"``
+        or ``"solar"`` (a dateless world's day N drawn as day 172 + N of the year).
     """
 
     def __init__(self, seed: int = 0, clock: str = "sim", start: str = "07:00", day: int = 1,
@@ -272,24 +283,30 @@ class World(WorldClient):
                  now: Optional[Callable[[], dt.datetime]] = None, mind=None, library=None,
                  activities: bool = True, media_frames: int = 224, household=None,
                  body: Optional[str] = None, sensors=None, depth: bool = False,
-                 date=None, locale=None):
+                 date=None, locale=None, sun: str = "auto"):
         if clock not in ("sim", "real"):
             raise ValueError("clock is 'sim' or 'real'")
+        if sun not in ("auto", "reference", "solar"):
+            raise ValueError("sun is 'auto', 'reference' or 'solar'")
         self.seed = seed
         self.sensors = sensors                   # API 3: every being's sensors (world/sensors.py)
         self.depth = depth                       # API 3: and a depth image beside its view
         self.rng = random.Random(seed)
         self.clock_mode = clock
-        self._now = now or dt.datetime.now
-        hours, minutes = (int(v) for v in start.split(":"))
-        self._seconds = (day - 1) * 86400.0 + hours * 3600.0 + minutes * 60.0
-        self._start_date = self._now().date() if clock == "real" else None
-        # Where the house is (world/locale.py: Norway, by the owner's choice), and a
-        # simulated clock's first date (``date``, "2027-05-17" or a date): with none it
-        # keeps no calendar, as before, and ``date`` is None.
+        # Where the house is (world/locale.py: Norway, by the owner's choice). A real clock
+        # keeps the house's time, not the machine's: a world PC set to UTC still has
+        # night at 01:00 in Oslo.
         from .locale import load_locale
 
         self.locale = locale if locale is not None else load_locale()
+        self.sun_model = sun
+        self._now = now or self.locale.wall_now
+        hours, minutes = (int(v) for v in start.split(":"))
+        self._seconds = (day - 1) * 86400.0 + hours * 3600.0 + minutes * 60.0
+        self._start_date = self._now().date() if clock == "real" else None
+        self._sun_at: Tuple[float, float] = (-1.0, 0.0)          # (seconds, level): once a tick
+        # A simulated clock's first date (``date``, "2027-05-17" or a date): with none it
+        # keeps no calendar, as before, and ``date`` is None.
         self._sim_first_date = (dt.date.fromisoformat(date) if isinstance(date, str) else date) \
             if clock == "sim" else None
         self.tick = 0
@@ -434,19 +451,83 @@ class World(WorldClient):
         day = self.day if day is None else day
         self._seconds = (day - 1) * 86400.0 + hours * 3600.0
 
-    def sun(self) -> float:
-        hour = self.clock
-        light = _smooth(5.5, 7.0, hour) * (1.0 - _smooth(19.5, 21.0, hour))
-        return light * (0.6 if self.raining() else 1.0)
+    # ---------------------------------------------------------- the year, the sun --
+    def solar(self) -> bool:
+        """Whether the sun is the real one where the house is (world/seasons.py): with a
+        date, unless asked for the reference day."""
+        return self.sun_model == "solar" or (self.sun_model == "auto" and self.date is not None)
 
-    def raining(self) -> bool:
+    def sun_date(self) -> dt.date:
+        """The date the sun is drawn on: the world's, or a dateless world's nominal one."""
+        return self.date or seasons.nominal_date(self.day)
+
+    def sun(self) -> float:
+        """The light of day, 0 night .. 1 day; × 0.6 while rain or snow falls."""
+        seconds = self.seconds
+        if self._sun_at[0] == seconds:
+            return self._sun_at[1]
+        hour = self.clock
+        if self.solar():
+            light = seasons.sun_level(self.locale, self.sun_date(), hour)
+        else:
+            light = _smooth(5.5, 7.0, hour) * (1.0 - _smooth(19.5, 21.0, hour))
+        level = light * (0.6 if self.precipitating() else 1.0)
+        self._sun_at = (seconds, level)
+        return level
+
+    def sun_angles(self) -> Tuple[float, float]:
+        """Where the sun is (elevation, plan heading; radians), for a world with a date."""
+        return seasons.sun_angles(self.locale, self.sun_date(), self.clock)
+
+    def precipitating(self) -> bool:
+        """Rain or snow is falling (``weather``)."""
         if not self.weather:
             return False
+        if self.date is not None:                    # the same days in both worlds
+            return seasons.precipitating(self.seed, self.date, self.clock)
         rng = random.Random(self.seed * 7919 + self.day)
         if rng.random() > 0.3:
             return False
         start = rng.uniform(8.0, 18.0)
         return start <= self.clock < start + 2.0
+
+    def raining(self) -> bool:
+        """Rain is falling: precipitation, unless it is cold enough to be snow."""
+        return self.precipitating() and not self.snowing()
+
+    def snowing(self) -> bool:
+        """Snow is falling: the day's shower began below ``seasons.SNOW_BELOW_C``."""
+        return (self.precipitating() and self.date is not None
+                and seasons.snow_shower(self.locale, self.seed, self.date))
+
+    def outdoor_c(self) -> Optional[float]:
+        """The air in the garden now (°C), in a world with a date; None without one."""
+        if self.date is None:
+            return None
+        return seasons.outdoor_c(self.locale, self.date, self.clock)
+
+    def snow_cm(self) -> float:
+        """Snow lying in the garden now (cm): a typical year's there, and what today's snow
+        shower has left; none in a world without a date."""
+        if self.date is None:
+            return 0.0
+        lying = seasons.snow_cm(self.locale, self.date)
+        if self.weather:
+            lying += seasons.fresh_cm(self.locale, self.seed, self.date, self.clock)
+        return lying
+
+    def flag_up(self) -> bool:
+        """The flag flies in the garden: a flag day in Norway, from 08:00 (09:00 in the
+        dark months) to sunset, by 21:00 at the latest."""
+        return self.date is not None and seasons.flag_flying(self.locale, self.date, self.clock)
+
+    def season_state(self) -> Dict[str, object]:
+        """The year in the garden now, for the snapshot and the record: empty without a
+        date (as before)."""
+        if self.date is None:
+            return {}
+        return {"date": self.date.isoformat(), "outdoor_c": round(self.outdoor_c(), 1),
+                "snow_cm": round(self.snow_cm(), 1), "snowing": self.snowing(), "flag": self.flag_up()}
 
     # ------------------------------------------------------------------ agents --
     def _spawn(self, name: str, kind: str, height: float = 1.7,
@@ -1595,10 +1676,14 @@ class World(WorldClient):
         return zone.indoor if zone else False
 
     def surroundings(self, x: float, y: float) -> float:
-        """How warm it is here, 0 cold .. 1 hot (0.5 comfortable)."""
+        """How warm it is here, 0 cold .. 1 hot (0.5 comfortable). Indoors the house is
+        kept warm; the garden of a world with a date is as warm as the air there then
+        (world/seasons.py), and the sun on it warms, rain or snow chills."""
         sun = self.sun()
         if self._indoor(x, y):
             level = 0.42 + 0.08 * sun
+        elif self.date is not None:
+            level = seasons.warmth_of(self.outdoor_c()) + (0.05 * sun if not self.precipitating() else -0.1)
         else:
             level = 0.18 + 0.32 * sun + (0.05 * sun if not self.raining() else -0.1)
         zone = self.place.zone_at(x, y)
@@ -1607,6 +1692,14 @@ class World(WorldClient):
                 distance = math.hypot(x - furn.center[0], y - furn.center[1])
                 level += 0.35 * max(0.0, 1.0 - distance / 3.0)
         return level
+
+    def air_c(self, x: float, y: float) -> Optional[float]:
+        """The air's temperature here when the world knows it (°C): the garden's in a world
+        with a date, for a robot's thermal sense (world/sensing.py); None elsewhere, where
+        the warmth it feels stands for it."""
+        if self.date is None or self._indoor(x, y):
+            return None
+        return self.outdoor_c()
 
     def _live(self, agent: Agent) -> None:
         needs = agent.needs
@@ -2092,7 +2185,7 @@ class World(WorldClient):
                            "hidden": hidden, "color": thing.color, "size": thing.size})
         return {
             "tick": self.tick, "clock": _r(self.clock), "day": self.day, "sun": _r(self.sun()),
-            "raining": self.raining(), "agents": agents, "things": things,
+            "raining": self.raining(), **self.season_state(), "agents": agents, "things": things,
             "doors": [{"id": d.id, "open": d.open, "locked": d.locked} for d in self.doors.values()],
             "mirrors": [{"id": m.id, "covered": m.covered} for m in self.mirrors.values()],
             "fire": any(f.lit for f in self.furniture.values() if f.fire),

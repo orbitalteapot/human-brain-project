@@ -728,7 +728,9 @@ class Soak:
         from brain.research import protocol as P
         from brain.research.targets import battery_command
 
-        now = dt.datetime.now()
+        from brain.agency.night import house_clock
+
+        now = house_clock().replace(tzinfo=None)                                # the night's clock
         away = now + dt.timedelta(hours=12)
         window = f"{away:%H:%M}-{away + dt.timedelta(minutes=1):%H:%M}"        # never now
         until = (now - dt.timedelta(minutes=2)).strftime("%H:%M")                # tomorrow

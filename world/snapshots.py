@@ -36,7 +36,8 @@ and ``t`` (Unix time, seconds) where it applies:
 **The state** (``state_of``), quantised: positions in centimetres and angles in
 milliradians (integers), the clock in whole seconds since midnight::
 
-    {"env":    {"clock", "day", "sun" (0..100), "rain", "var" (the house variation in force, "" if none)},
+    {"env":    {"clock", "day", "sun" (0..100), "rain", "var" (the house variation in force, "" if none),
+                and in a world with a date "date", "outdoor_c", "snow_cm", "snowing", "flag"},
      "bodies": {id: {"name", "kind" (being|person|visitor), "present", "x", "y", "z", "h" (heading),
                      "gy", "gp" (gaze yaw, pitch), "pose" (standing|sitting|lying|fallen), "asleep",
                      "hold" (a thing's id or null), "say" (speaking now), "gest", "at" (what a gesture
@@ -139,6 +140,8 @@ def state_of(world, variation: Optional[str] = None) -> Dict[str, Any]:
         variation = variation_key((getattr(world.place, "info", None) or {}).get("variation"))
     env = {"clock": int(round(world.seconds % 86400.0)) % 86400, "day": int(world.day),
            "sun": int(round(world.sun() * 100)), "rain": bool(world.raining()), "var": variation}
+    if hasattr(world, "season_state"):
+        env.update(world.season_state())             # a world with a date: snow, the air, the flag
     bodies: Dict[str, Any] = {}
     for a in world.agents.values():
         controller = a.controller

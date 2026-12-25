@@ -25,6 +25,8 @@ const Skills = preload("res://scripts/skills.gd")
 const Sensors = preload("res://scripts/sensors.gd")     # API 3: a robot's senses
 const House = preload("res://scripts/house.gd")
 const HouseholdSpots = preload("res://scripts/household_spots.gd")
+const Seasons = preload("res://scripts/seasons.gd")
+const Calendar = preload("res://scripts/calendar.gd")
 
 signal ticked(tick: int)
 
@@ -39,6 +41,10 @@ var clock_mode = "sim"
 var sim_first_date := ""        # a simulated clock's first date (--date), "" for none (world/locale.py)
 var sim_seconds = 7.0 * 3600.0
 var real_start_day = 0
+var here: Dictionary = {}       # where the house is: world/locale.json, with --latitude/--longitude
+var sun_option := "auto"        # --sun: auto (the real sun with a date) | reference | solar
+var _sun_at := -1.0             # the sun once a tick: when it was last worked out ...
+var _sun_level := 0.0           # ... and what it was
 var speed = 1.0
 var seed_value = 0
 var rng = RandomNumberGenerator.new()
@@ -93,8 +99,14 @@ func setup(options: Dictionary) -> void:
 	smooth = bool(opts.get("smooth", false))
 	var start = str(opts.get("start", "07:00")).split(":")
 	sim_seconds = (int(opts.get("day", 1)) - 1) * 86400.0 + int(start[0]) * 3600.0 + (int(start[1]) if start.size() > 1 else 0) * 60.0
-	real_start_day = int(Time.get_unix_time_from_system() / 86400.0)
+	here = Seasons.locale().duplicate()
+	if opts.has("latitude"):
+		here["latitude"] = float(opts["latitude"])
+	if opts.has("longitude"):
+		here["longitude"] = float(opts["longitude"])
+	real_start_day = int(floor(Seasons.wall_seconds(here, Time.get_unix_time_from_system()) / 86400.0))
 	sim_first_date = str(opts.get("date", ""))
+	sun_option = str(opts.get("sun", "auto"))
 	can_render = DisplayServer.get_name() != "headless"
 	eyes_enabled = can_render and not bool(opts.get("no_view", false))
 	skills = Skills.new()
@@ -117,8 +129,7 @@ func setup(options: Dictionary) -> void:
 	sky = SkyScript.new()
 	sky.name = "Sky"
 	add_child(sky)
-	sky.setup(assets, quality, str(opts.get("sun", "reference")), float(opts.get("latitude", 59.9)),
-		float(opts.get("longitude", 10.7)))
+	sky.setup(assets, quality, sun_option, float(here["latitude"]), float(here["longitude"]))
 	sky.builder = builder
 	_things_root = Node3D.new()
 	_things_root.name = "Things"
@@ -199,12 +210,12 @@ func _exit_tree() -> void:
 
 # ------------------------------------------------------------------------ the clock --
 func seconds() -> float:
+	# A real clock is the house's (world/locale.json: Europe/Oslo, summer time included),
+	# whatever zone this PC keeps.
 	if clock_mode == "real":
-		var now = Time.get_datetime_dict_from_system()
-		var unix = Time.get_unix_time_from_system()
-		var bias: float = float(Time.get_time_zone_from_system().get("bias", 0)) * 60.0
-		var local_day = int((unix + bias) / 86400.0)
-		return (local_day - real_start_day) * 86400.0 + now["hour"] * 3600.0 + now["minute"] * 60.0 + now["second"]
+		var wall := Seasons.wall_seconds(here, Time.get_unix_time_from_system())
+		var local_day := int(floor(wall / 86400.0))
+		return (local_day - real_start_day) * 86400.0 + fposmod(wall, 86400.0)
 	return sim_seconds
 
 
@@ -221,7 +232,7 @@ func day() -> int:
 # none (it keeps no calendar). scripts/calendar.gd says what the day is in Norway.
 func date_string() -> String:
 	if clock_mode == "real":
-		return Time.get_date_string_from_system()
+		return Seasons.date_of(int(floor(Seasons.wall_seconds(here, Time.get_unix_time_from_system()) / 86400.0)))
 	if sim_first_date == "":
 		return ""
 	var p := sim_first_date.split("-")
@@ -231,16 +242,9 @@ func date_string() -> String:
 
 
 func day_of_year() -> int:
-	if clock_mode == "sim" and sim_first_date != "":
-		var d := date_string().split("-")
-		var start = Time.get_unix_time_from_datetime_dict({"year": int(d[0]), "month": 1, "day": 1})
-		var today = Time.get_unix_time_from_datetime_dict({"year": int(d[0]), "month": int(d[1]), "day": int(d[2])})
-		return int((today - start) / 86400) + 1
-	if clock_mode == "real":
-		var d = Time.get_date_dict_from_system()
-		var start = Time.get_unix_time_from_datetime_dict({"year": d["year"], "month": 1, "day": 1})
-		var today = Time.get_unix_time_from_datetime_dict(d)
-		return int((today - start) / 86400) + 1
+	var date := date_string()
+	if date != "":
+		return Seasons.day_of_year(date)
 	return 172 + day()                 # simulated days start at midsummer, like long light days
 
 
@@ -250,23 +254,93 @@ func set_time(hours: float, the_day: int = -1) -> void:
 		return
 	var d = day() if the_day < 0 else the_day
 	sim_seconds = (d - 1) * 86400.0 + hours * 3600.0
-	if sky != null:
-		sky.update(clock(), day_of_year(), raining())
+	update_sky()
+
+
+# ------------------------------------------------------------------ the year, the sun --
+# As the reference world: a world with a date (the real clock always, a simulated one given
+# --date) lives the year where the house is (scripts/seasons.gd); without one, the reference
+# day, as before.
+func solar() -> bool:
+	return sun_option == "solar" or (sun_option != "reference" and date_string() != "")
+
+
+func sun_date() -> String:
+	var date := date_string()
+	return date if date != "" else Seasons.nominal_date(day())
+
+
+func update_sky() -> void:
+	if sky == null:
+		return
+	sky.model = "solar" if solar() else "reference"
+	sky.date = sun_date() if solar() else ""
+	sky.update(clock(), day_of_year(), precipitating())
 
 
 func sun() -> float:
-	return sky.light_level(clock(), day_of_year()) if sky != null else SkyScript.reference_level(clock())
+	# The light of day, 0 night .. 1 day; x 0.6 while rain or snow falls.
+	var now := seconds()
+	if _sun_at == now:
+		return _sun_level
+	var light := Seasons.sun_level(here, sun_date(), clock()) if solar() else SkyScript.reference_level(clock())
+	_sun_level = light * (0.6 if precipitating() else 1.0)
+	_sun_at = now
+	return _sun_level
 
 
-func raining() -> bool:
+func precipitating() -> bool:
+	# Rain or snow is falling (--weather): with a date the same days as the reference world.
 	if not weather:
 		return false
+	var date := date_string()
+	if date != "":
+		return Seasons.precipitating(seed_value, date, clock())
 	var r = RandomNumberGenerator.new()
 	r.seed = seed_value * 7919 + day()
 	if r.randf() > 0.3:
 		return false
 	var start = r.randf_range(8.0, 18.0)
 	return clock() >= start and clock() < start + 2.0
+
+
+func raining() -> bool:
+	return precipitating() and not snowing()
+
+
+func snowing() -> bool:
+	var date := date_string()
+	return precipitating() and date != "" and Seasons.snow_shower(here, seed_value, date)
+
+
+func outdoor_c() -> float:
+	# The air in the garden (°C); NAN without a date.
+	var date := date_string()
+	return Seasons.outdoor_c(here, date, clock()) if date != "" else NAN
+
+
+func snow_cm() -> float:
+	var date := date_string()
+	if date == "":
+		return 0.0
+	var lying := Seasons.snow_cm(here, date)
+	if weather:
+		lying += Seasons.fresh_cm(here, seed_value, date, clock())
+	return lying
+
+
+func flag_up() -> bool:
+	var date := date_string()
+	return date != "" and Seasons.flag_flying(here, date, clock())
+
+
+func season_state() -> Dictionary:
+	# The year in the garden now (the reference world's season_state): empty without a date.
+	var date := date_string()
+	if date == "":
+		return {}
+	return {"date": date, "outdoor_c": snappedf(outdoor_c(), 0.1), "snow_cm": snappedf(snow_cm(), 0.1),
+		"snowing": snowing(), "flag": flag_up()}
 
 
 # ------------------------------------------------------------------------- agents --
@@ -612,7 +686,9 @@ func _step() -> void:
 		_sync_body(a)
 	for t in things.values():
 		_update_thing_visual(t)
-	sky.update(clock(), day_of_year(), raining())
+	update_sky()
+	if tick % 25 == 0:
+		builder.set_season(season_view())        # snow in the garden, the tree, the flag (visual)
 	if tick % 5 == 0:
 		for fid in furniture:
 			if bool(furniture[fid].get("fire", false)):
@@ -1867,11 +1943,15 @@ func deliver_audio(speaker_name: String, pcm: PackedByteArray, rate: int) -> voi
 
 # ------------------------------------------------------------------------ needs --
 func surroundings(x: float, y: float) -> float:
+	# Indoors the house is kept warm; the garden of a world with a date is as warm as the air
+	# there then (scripts/seasons.gd), the sun on it warms, rain or snow chills.
 	var level = 0.0
 	var s = sun()
 	var p = Vector2(x, y)
 	if layout.is_indoor(p):
 		level = 0.42 + 0.08 * s
+	elif date_string() != "":
+		level = Seasons.warmth_of(outdoor_c()) + (0.05 * s if not precipitating() else -0.1)
 	else:
 		level = 0.18 + 0.32 * s + (0.05 * s if not raining() else -0.1)
 	var zone: String = layout.zone_at(p)
@@ -1880,6 +1960,20 @@ func surroundings(x: float, y: float) -> float:
 		if bool(f.get("fire", false)) and bool(f.get("lit", false)) and layout.zone_at(f["center"]) == zone:
 			level += 0.35 * maxf(0.0, 1.0 - p.distance_to(f["center"]) / 3.0)
 	return level
+
+
+func air_c(x: float, y: float) -> float:
+	# The garden's air (°C) in a world with a date, for a robot's thermal sense; NAN elsewhere.
+	if date_string() == "" or layout.is_indoor(Vector2(x, y)):
+		return NAN
+	return outdoor_c()
+
+
+func season_view() -> Dictionary:
+	# What the garden looks like today (builder.set_season; the visit client is sent it too).
+	var date := date_string()
+	return {"date": date, "snow_cm": snow_cm(), "snowing": snowing(), "flag": flag_up(),
+		"flag_day": date != "" and not Calendar.flag_day(date).is_empty()}
 
 
 func _live(a) -> void:
@@ -2589,7 +2683,10 @@ func snapshot() -> Dictionary:
 	var speech = []
 	for s in transcript.slice(maxi(0, transcript.size() - 30)):
 		speech.append({"tick": s[0], "speaker": s[1], "text": s[2]})
+	var year := season_state()
+	year["sky"] = {"solar": solar(), "date": sun_date(), "latitude": here["latitude"], "longitude": here["longitude"],
+		"precipitating": precipitating(), "flag_day": bool(season_view()["flag_day"])}
 	return {"tick": tick, "clock": C.r4(clock()), "day": day(), "day_of_year": day_of_year(), "sun": C.r4(sun()),
-		"raining": raining(), "agents": list, "things": thing_list, "doors": door_list, "mirrors": mirror_list,
+		"raining": raining()}.merged(year).merged({"agents": list, "things": thing_list, "doors": door_list, "mirrors": mirror_list,
 		"fires": fires, "opened": opened, "speech": speech, "lockstep": lockstep, "house": House.key(self),
-		"activities": activities.snapshot() if activities != null else null}
+		"activities": activities.snapshot() if activities != null else null})

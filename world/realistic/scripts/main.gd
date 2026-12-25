@@ -7,7 +7,9 @@
 #
 # Server options: --bind ADDR --start HH:MM --day N --date YYYY-MM-DD --speed X --seed N --no-people --weather
 #   --hide-reflections --quality low|medium|high|ultra --placeholders --assets DIR --no-view
-#   --sun reference|solar --latitude L --longitude L --mind URL --mind-model NAME --mind-key-env VAR
+#   --sun auto|reference|solar --latitude L --longitude L (where the house is: world/locale.json
+#   by default; auto: the real sun there with a date, the reference day without one)
+#   --mind URL --mind-model NAME --mind-key-env VAR
 #   --asr URL --scenario NAME --scenario-options JSON --admin-token TOKEN --admin-token-file PATH
 #   --library URL (the owner's library service: python -m world.library serve) --quit-after SECONDS
 #   --snapshots DIR [--snapshots-rate HZ] [--snapshots-when always|session] (scripts/snapshots.gd)
@@ -30,6 +32,7 @@ const C = preload("res://scripts/consts.gd")
 const World = preload("res://scripts/world.gd")
 const NetServer = preload("res://scripts/net_server.gd")
 const Scenarios = preload("res://scripts/scenarios.gd")
+const Seasons = preload("res://scripts/seasons.gd")
 
 var args: Dictionary = {}
 var world
@@ -82,9 +85,9 @@ func _ready() -> void:
 		"quality": str(args.get("quality", "high")),
 		"placeholders": args.has("placeholders"),
 		"no_view": args.has("no_view"),
-		"sun": str(args.get("sun", "reference")),
-		"latitude": float(args.get("latitude", 59.9)),
-		"longitude": float(args.get("longitude", 10.7)),
+		"sun": str(args.get("sun", "auto")),
+		"latitude": float(args.get("latitude", Seasons.locale()["latitude"])),       # world/locale.json
+		"longitude": float(args.get("longitude", Seasons.locale()["longitude"])),
 		"mind": str(args.get("mind", "template")),
 		"mind_model": str(args.get("mind_model", "local")),
 		"mind_key_env": str(args.get("mind_key_env", "")),

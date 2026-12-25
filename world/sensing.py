@@ -179,7 +179,8 @@ def live(world, agent) -> bool:
             activity = "manipulating"
     for text in robot.update(TICK_SECONDS, speed=agent.speed, carrying_kg=carrying, acting=acting,
                              asleep=agent.asleep, surroundings=world.surroundings(agent.x, agent.y),
-                             docked=docked(world, agent), activity=activity):
+                             docked=docked(world, agent), activity=activity,
+                             air_c=world.air_c(agent.x, agent.y) if hasattr(world, "air_c") else None):
         world._event(agent, text)
     felt = robot.feel(needs.energy, needs.warmth, needs.pain, needs.health, TICK_SECONDS)
     needs.energy, needs.pain, needs.health = felt["energy"], felt["pain"], felt["health"]
