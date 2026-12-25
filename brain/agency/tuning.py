@@ -22,19 +22,25 @@ slowly and keeps the rest.
 output projections at zero, so it is an exact identity: the brain computes precisely
 what it did before, and the block only begins to matter as training moves those
 projections. The optimizer keeps every existing parameter's statistics; the new ones
-start fresh; the slow-moving target copy grows with it. If the round that follows is
-not kept, the layer is taken out again. Growth is only considered once ordinary tuning
-has stopped helping — capacity is what it asks for when practice no longer pays — and
-never past ``max_layers`` or a memory budget the owner sets.
+start fresh; the slow-moving target copy grows with it. The night's text steps never
+pass through the workspace, so the round reads its rows as *moments* too, as the
+connect phase does (``brain/connectome_training.py``): after every text step, a step
+on the same rows that moves only the new block. It stays only if the round is kept and
+held-out moments are better with it than without it (a lesion); otherwise it is taken
+out again. Growth is only considered once ordinary tuning has stopped helping —
+capacity is what it asks for when practice no longer pays — and never past
+``max_layers`` or a memory budget the owner sets.
 """
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import math
 import random
 from dataclasses import asdict, dataclass, field
-from typing import Callable, Dict, List, Optional, Tuple
+from pathlib import Path
+from typing import Callable, Dict, Iterator, List, Optional, Tuple
 
 import torch
 import torch.nn as nn
@@ -226,9 +232,35 @@ def _set_lr(trainer, base: List[float], scale: float) -> None:
         group["lr"] = b * factors[min(i, len(factors) - 1)]
 
 
+@contextlib.contextmanager
+def _without(trainer, growth: Growth) -> Iterator[None]:
+    """The workspace with the grown block taken out, for a lesion."""
+    layers = trainer.model.prefrontal_cortex.workspace.layers
+    index = next(i for i, layer in enumerate(layers) if layer is growth.block)
+    del layers[index]
+    try:
+        yield
+    finally:
+        layers.insert(index, growth.block)
+
+
+def _held_out_moments(trainer, journal, corpus, options) -> List[torch.Tensor]:
+    """Held-out windows of the ordinary corpus, as the round's guard draws them."""
+    from .sleep import corpus_paths, held_out_windows
+
+    paths = corpus_paths(Path(corpus), Path(journal))
+    return held_out_windows(paths, trainer.cfg, int(options["sequence_length"]),
+                            int(options.get("eval_windows", 32)), int(options.get("seed", 0)))
+
+
 def tune(trainer, plan_name: str, journal, corpus, episodic=None, self_model=None,
          run: Optional[Callable] = None, **options) -> Dict[str, object]:
-    """One round of the plan: grow if it says so, train with sleep's guard, keep or undo."""
+    """One round of the plan: grow if it says so, train with sleep's guard, keep or undo.
+
+    A grown block is trained on the round's rows read as moments (the module
+    docstring), and kept only if the round is and a lesion on held-out moments says it
+    helps: ``lesion`` is the held-out moment loss without it minus with it."""
+    from ..connectome_training import alongside, held_out_loss, moments_step, reading_gate
     from .sleep import sleep
 
     run = run or sleep
@@ -236,21 +268,42 @@ def tune(trainer, plan_name: str, journal, corpus, episodic=None, self_model=Non
     base = list(trainer.scheduler.base_lrs)
     growth = grow(trainer) if plan.grow else None
     layers = len(trainer.model.prefrontal_cortex.workspace.layers)
+    seen: List[float] = []
     try:
         _set_lr(trainer, base, plan.lr_scale)
         options.setdefault("max_steps", plan.steps)
         options.setdefault("journal_share", plan.journal_share)
-        report = run(trainer, journal, corpus, episodic, self_model, **options)
+        if growth is None:
+            report = run(trainer, journal, corpus, episodic, self_model, **options)
+        else:
+            # Moments need two rows at least for the world model's prediction of the next.
+            options.setdefault("sequence_length",
+                               max(2, min(int(trainer.cfg.sequence_length), 4)))
+            gate = reading_gate(trainer)
+            with alongside(trainer, lambda rows: moments_step(trainer, rows, gate,
+                                                              growth.params)) as seen:
+                report = run(trainer, journal, corpus, episodic, self_model, **options)
     except BaseException:
         if growth is not None:
             ungrow(trainer, growth)
         raise
     finally:
         _set_lr(trainer, base, 1.0)
-    if growth is not None and not report.get("kept"):
+    if growth is not None and report.get("kept"):
+        held_out = _held_out_moments(trainer, journal, corpus, options)
+        batch = int(options.get("batch_size", 4))
+        with_it = held_out_loss(trainer, held_out, gate, batch)
+        with _without(trainer, growth):
+            without = held_out_loss(trainer, held_out, gate, batch)
+        report["lesion"] = without - with_it
+        report["moment_loss_trained"] = (seen[0], seen[-1]) if seen else None
+        if not report["lesion"] > 0.0:
+            ungrow(trainer, growth)
+    elif growth is not None:
         ungrow(trainer, growth)
     report["plan"] = plan_name
-    report["grew"] = bool(growth is not None and report.get("kept"))
+    report["grew"] = bool(growth is not None
+                          and growth.block in trainer.model.prefrontal_cortex.workspace.layers)
     report["workspace_layers"] = len(trainer.model.prefrontal_cortex.workspace.layers)
     report["workspace_layers_tried"] = layers
     return report
